@@ -20,6 +20,30 @@ while recomputing attribution. Progress and unrelated block completions retain
 the text/graph window and comparison cards. Tag visibility is part of the
 decoration key, including when the tag revision is zero.
 
+A [graph window](../crates/gitcomet-ui-gpui/src/view/panes/history/indexed_graph.rs)
+paints the displayed rows. Extra rows needed to decide whether to repeat
+author initials keep only the lane information used for that decision.
+When commit text arrives later, the presentation reuses the same graph rows.
+Looking up a selected lane outside the displayed window can replay a single
+row without evicting the displayed geometry.
+
+Near the first and last blocks, a narrower viewport can already fit inside
+the current or pending window. The [view](../crates/gitcomet-ui-gpui/src/view/panes/history/indexed.rs)
+reuses that window while it depends on the same text blocks, presentation,
+selection and tags. A smaller set of source blocks releases the extra rows.
+Returning to displayed rows cancels a jump that could replace them.
+
+[Find](../crates/gitcomet-ui-gpui/src/view/panes/history/find.rs) highlights
+visible text as the user types. A paged history waits for typing to settle
+or for Enter before scanning all loaded rows. An indexed search uses the
+displayed projection and stash labels together, even if a refresh fails.
+The [search worker](../crates/gitcomet-state/src/history_find/cache.rs)
+publishes sorted chunks of 32-bit positions. When raw and visible positions
+agree, they share the same allocation. Otherwise the worker maps the hits
+and omits hidden helpers. The store and view share the visible chunks.
+Replaying a completed query can reuse the raw chunks and checks for
+cancellation between them.
+
 History lanes stay 28 design pixels apart at the default font size. The
 font and UI scale determine lane spacing and node size. Loading more history,
 scrolling and resizing the graph leave that spacing unchanged. Overflow

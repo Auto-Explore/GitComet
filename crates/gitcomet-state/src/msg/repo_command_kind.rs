@@ -59,7 +59,7 @@ pub enum RepoCommandKind {
     },
     Push,
     PushWithTags {
-        request: gitcomet_core::tag_push::TagPushRequest,
+        push: super::TagPushCommand,
     },
     PushAfterCommit {
         target: SafePushAfterCommitTarget,
@@ -608,7 +608,7 @@ impl RepoCommandKind {
             Self::SquashRef { .. } | Self::SquashCommits { .. } => "Squash",
             Self::RewordCommit { .. } => "Edit commit message",
             Self::Push | Self::PushAfterCommit { .. } => "Push",
-            Self::PushWithTags { request } => request.mode.label(),
+            Self::PushWithTags { push } => push.request.mode.label(),
             Self::ForcePush | Self::ForcePushWithLease { .. } => "Force push",
             Self::PushSetUpstream { .. } => "Push and set upstream",
             Self::SetUpstreamBranch { .. } => "Set upstream",

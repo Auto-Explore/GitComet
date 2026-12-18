@@ -230,27 +230,44 @@ fn menu_commit(ix: usize) -> gitcomet_core::domain::Commit {
     }
 }
 
+fn open_three_commits(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    submodule: bool,
+) {
+    open_history(view, cx);
+    let opening = cx.update(|_, app| {
+        view.read(app)
+            .sidebar_pane
+            .read(app)
+            .file_history_pane()
+            .expect("opened file history")
+            .read(app)
+            .opening_for_test()
+    });
+    push_state(view, cx, |state| {
+        let repo = &mut state.repos[0];
+        repo.history_state.set_file_history_for_test(
+            PATH.into(),
+            opening,
+            gitcomet_core::domain::LogPage {
+                commits: (0..3).map(menu_commit).collect(),
+                next_cursor: None,
+            },
+        );
+        if submodule {
+            repo.head_gitlink_paths.insert(PATH.into());
+        }
+    });
+}
+
 /// Opens the tab over a loaded three-commit history and right-clicks row 1.
 fn right_click_row_1(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     submodule: bool,
 ) {
-    push_state(view, cx, |state| {
-        let repo = &mut state.repos[0];
-        repo.history_state.file_history_path = Some(PATH.into());
-        repo.history_state.file_history = Loadable::Ready(
-            gitcomet_core::domain::LogPage {
-                commits: (0..3).map(menu_commit).collect(),
-                next_cursor: None,
-            }
-            .into(),
-        );
-        if submodule {
-            repo.head_gitlink_paths.insert(PATH.into());
-        }
-    });
-    open_history(view, cx);
+    open_three_commits(view, cx, submodule);
     let center = cx.debug_bounds("picker_prompt_item_1").unwrap().center();
     cx.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::default());
     cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
@@ -264,18 +281,7 @@ fn right_click_row_1(
 #[gpui::test]
 fn picking_a_commit_from_a_contributed_view_shows_history(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_view(cx);
-    push_state(&view, cx, |state| {
-        let repo = &mut state.repos[0];
-        repo.history_state.file_history_path = Some(PATH.into());
-        repo.history_state.file_history = Loadable::Ready(
-            gitcomet_core::domain::LogPage {
-                commits: (0..3).map(menu_commit).collect(),
-                next_cursor: None,
-            }
-            .into(),
-        );
-    });
-    open_history(&view, cx);
+    open_three_commits(&view, cx, false);
     click(cx, "repository_view_0");
     click(cx, "sidebar_tab_file_history");
     assert!(shows(cx, "panels_review"), "the tab alone leaves the view");

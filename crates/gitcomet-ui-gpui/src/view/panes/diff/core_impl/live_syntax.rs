@@ -68,7 +68,7 @@ impl DiffRenderer {
         let key = ResolvedOutputKey::new(
             snapshot,
             &self.conflict_resolver.marker_segments,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
         );
         if let Some((cached_for, rows)) = self.conflict_resolved_output_unresolved_rows.as_ref()
             && *cached_for == key
@@ -83,7 +83,7 @@ impl DiffRenderer {
         let rows = resolved_output_unresolved_rows(
             &self.conflict_resolver.marker_segments,
             &snapshot.rope(),
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
         );
         self.conflict_resolved_output_unresolved_rows = Some((key, Arc::clone(&rows)));
         rows
@@ -513,13 +513,13 @@ impl DiffRenderer {
         let unresolved_rows = resolved_output_unresolved_rows(
             &self.conflict_resolver.marker_segments,
             &rope,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
         );
         self.conflict_resolved_output_unresolved_rows = Some((
             ResolvedOutputKey::new(
                 output_snapshot,
                 &self.conflict_resolver.marker_segments,
-                &self.conflict_resolved_output_block_map,
+                &self.conflict_edits.blocks,
             ),
             Arc::clone(&unresolved_rows),
         ));

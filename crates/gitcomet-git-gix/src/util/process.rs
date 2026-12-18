@@ -2,6 +2,9 @@
 
 use super::*;
 
+mod lifecycle;
+use lifecycle::{ChildWaitOutcome, wait_for_completion};
+
 /// Poll cadence for a child wait: tight right after spawn so short commands
 /// return promptly, capped afterwards, never past the silence budget left.
 pub(super) fn git_command_wait_poll(
@@ -288,15 +291,6 @@ pub(super) fn git_failure_looks_like_missing_gpg(detail: &str) -> bool {
     lower.contains("cannot run") && lower.contains("gpg")
 }
 
-/// The result of waiting on a spawned child process with a timeout.
-pub(super) struct ChildWaitOutcome {
-    pub(super) status: std::process::ExitStatus,
-    /// The wait ended because the cancellation token was tripped (child killed).
-    pub(super) cancelled: bool,
-    /// The wait ended because the child stayed silent for `timeout` (child killed).
-    pub(super) timed_out: bool,
-}
-
 /// Last sign of life from a child's process tree: an output chunk, a trace2
 /// event, or a progress line. Deadlines measure silence rather than run time,
 /// so a long transfer that keeps reporting is never killed mid-way.
@@ -412,99 +406,6 @@ impl GitChild {
             }
         }
     }
-}
-
-/// Block until `child` exits, the `cancellation` token is tripped, or the
-/// child's tree has been silent for `timeout` (no output, trace2 event, or
-/// progress line on `liveness`), polling with [`git_command_wait_poll`]
-/// backoff. On cancellation or timeout the child is killed and reaped before
-/// returning. Callers drain stdout/stderr (typically via reader threads)
-/// *after* this returns and map `cancelled`/`timed_out` to their own error.
-///
-/// Single source of truth for the kill-then-wait / poll loop shared by every
-/// long-running git invocation, so the cancellation and timeout semantics can't
-/// drift between call sites.
-fn wait_for_child_with_timeout(
-    child: &mut GitChild,
-    timeout: Duration,
-    liveness: &LivenessClock,
-    cancellation: Option<&CancellationToken>,
-    operation_cancellation: Option<&CancellationToken>,
-) -> Result<ChildWaitOutcome> {
-    let start = Instant::now();
-    let mut timed_out = false;
-    let mut cancelled = false;
-    let status = loop {
-        match child.leader().try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if command_cancellation_requested(cancellation, operation_cancellation) {
-                    cancelled = true;
-                    match child.terminate_and_wait() {
-                        Ok(status) => break status,
-                        Err(e) => return Err(Error::from(e)),
-                    }
-                }
-                let idle = liveness.idle();
-                if idle >= timeout {
-                    timed_out = true;
-                    match child.terminate_and_wait() {
-                        Ok(status) => break status,
-                        Err(e) => return Err(Error::from(e)),
-                    }
-                }
-                if let Some(poll) =
-                    git_command_wait_poll(start.elapsed(), timeout.saturating_sub(idle))
-                {
-                    thread::sleep(poll);
-                }
-            }
-            Err(e) => return Err(Error::from(e)),
-        }
-    };
-    Ok(ChildWaitOutcome {
-        status,
-        cancelled,
-        timed_out,
-    })
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct OutputDrainOutcome {
-    pub(super) cancelled: bool,
-    pub(super) timed_out: bool,
-}
-
-/// Keep ownership of the spawned process group until every worker consuming
-/// inherited pipes has finished. A Git leader may exit while a hook descendant
-/// remains alive with stdout/stderr open; Stop and timeout must still terminate
-/// that group instead of blocking forever in `JoinHandle::join`.
-fn wait_for_output_workers(
-    child: &mut GitChild,
-    workers_finished: impl Fn() -> bool,
-    liveness: &LivenessClock,
-    timeout: Duration,
-    cancellation: Option<&CancellationToken>,
-    operation_cancellation: Option<&CancellationToken>,
-) -> Result<OutputDrainOutcome> {
-    while !workers_finished() {
-        if command_cancellation_requested(cancellation, operation_cancellation) {
-            child.terminate_and_wait().map_err(Error::from)?;
-            return Ok(OutputDrainOutcome {
-                cancelled: true,
-                timed_out: false,
-            });
-        }
-        if liveness.idle() >= timeout {
-            child.terminate_and_wait().map_err(Error::from)?;
-            return Ok(OutputDrainOutcome {
-                cancelled: false,
-                timed_out: true,
-            });
-        }
-        thread::sleep(GIT_COMMAND_WAIT_POLL_MAX);
-    }
-    Ok(OutputDrainOutcome::default())
 }
 
 /// Report whether a process group still holds a member that can run.
@@ -854,31 +755,19 @@ fn run_command_with_timeout_auth_activity(
     );
     drop(activity_sender);
 
-    timing.stage("workers-start");
     let ChildWaitOutcome {
         status,
-        mut cancelled,
-        mut timed_out,
-    } = wait_for_child_with_timeout(
+        cancelled,
+        timed_out,
+    } = wait_for_completion(
         &mut child,
+        &mut timing,
         timeout,
         &liveness,
         cancellation,
         operation.as_ref().map(GitOperationContext::cancellation),
-    )?;
-
-    timing.stage("child-wait");
-    let drain = wait_for_output_workers(
-        &mut child,
         || stdout_handle.is_finished() && stderr_handle.is_finished(),
-        &liveness,
-        timeout,
-        cancellation,
-        operation.as_ref().map(GitOperationContext::cancellation),
     )?;
-    timing.stage("output-drain");
-    cancelled |= drain.cancelled;
-    timed_out |= drain.timed_out;
 
     let stdout = stdout_handle.join().unwrap_or_default();
     let mut stderr = stderr_handle.join().unwrap_or_default();
@@ -1003,31 +892,19 @@ pub(crate) fn run_git_with_stdin_capture(
     );
     drop(activity_sender);
 
-    timing.stage("workers-start");
     let ChildWaitOutcome {
         status,
-        mut cancelled,
-        mut timed_out,
-    } = wait_for_child_with_timeout(
+        cancelled,
+        timed_out,
+    } = wait_for_completion(
         &mut child,
+        &mut timing,
         timeout,
         &liveness,
         cancellation,
         operation.as_ref().map(GitOperationContext::cancellation),
-    )?;
-
-    timing.stage("child-wait");
-    let drain = wait_for_output_workers(
-        &mut child,
         || writer.is_finished() && stdout_handle.is_finished() && stderr_handle.is_finished(),
-        &liveness,
-        timeout,
-        cancellation,
-        operation.as_ref().map(GitOperationContext::cancellation),
     )?;
-    timing.stage("output-drain");
-    cancelled |= drain.cancelled;
-    timed_out |= drain.timed_out;
 
     let _ = writer.join();
     let stdout = stdout_handle.join().unwrap_or_default();
@@ -1066,26 +943,6 @@ pub(crate) fn run_git_with_stdin_capture(
         ));
     }
     Ok(stdout)
-}
-
-pub(crate) fn run_git_parsed_stdout<T, F>(
-    cmd: Command,
-    label: &str,
-    allow_exit_code_one: bool,
-    parse_stdout: F,
-) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
-{
-    run_git_parsed_stdout_maybe_cancellable(
-        cmd,
-        label,
-        allow_exit_code_one,
-        None,
-        git_command_timeout(),
-        parse_stdout,
-    )
 }
 
 /// For commands the user started and can cancel, whose tools print nothing
@@ -1172,31 +1029,19 @@ where
     };
     let stdout_handle = thread::spawn(move || parse_stdout(stdout));
 
-    timing.stage("workers-start");
     let ChildWaitOutcome {
         status,
-        mut cancelled,
-        mut timed_out,
-    } = wait_for_child_with_timeout(
+        cancelled,
+        timed_out,
+    } = wait_for_completion(
         &mut child,
+        &mut timing,
         timeout,
         &liveness,
         cancellation,
         operation.as_ref().map(GitOperationContext::cancellation),
-    )?;
-
-    timing.stage("child-wait");
-    let drain = wait_for_output_workers(
-        &mut child,
         || stdout_handle.is_finished() && stderr_handle.is_finished(),
-        &liveness,
-        timeout,
-        cancellation,
-        operation.as_ref().map(GitOperationContext::cancellation),
     )?;
-    timing.stage("output-drain");
-    cancelled |= drain.cancelled;
-    timed_out |= drain.timed_out;
 
     let parsed_result = stdout_handle
         .join()

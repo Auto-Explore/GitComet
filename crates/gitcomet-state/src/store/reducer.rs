@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
-use crate::msg::{RepoCommandEffect, StashSubmission};
+use crate::msg::{RepoCommandEffect, StashAction};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 mod actions_emit_effects;
@@ -48,6 +48,7 @@ mod repository_preferences;
 mod reword;
 mod sequencer;
 mod settings;
+mod stash;
 mod submodule_trust;
 #[cfg(test)]
 pub(super) mod test_inputs;
@@ -172,33 +173,6 @@ fn begin_local_action(state: &mut AppState, repo_id: RepoId) {
         repo_state.local_actions_in_flight = repo_state.local_actions_in_flight.saturating_add(1);
         repo_state.bump_ops_rev();
     }
-}
-
-fn begin_stash(state: &mut AppState, repo_id: RepoId, submission: StashSubmission) -> Vec<Effect> {
-    if let StashSubmission::Selected {
-        lifetime,
-        completion,
-        ..
-    } = &submission
-        && !state.repos.iter().any(|repo| {
-            repo.id == repo_id
-                && repo.lifetime() == *lifetime
-                && repo.local_actions_in_flight == 0
-                && !repo.git_operation_in_flight()
-        })
-    {
-        let _ = completion.try_send(Err(gitcomet_core::error::Error::new(
-            gitcomet_core::error::ErrorKind::Backend(
-                "The repository changed or is busy. Review the changes and try again.".into(),
-            ),
-        )));
-        return Vec::new();
-    }
-    begin_local_action(state, repo_id);
-    vec![Effect::Stash {
-        repo_id,
-        submission,
-    }]
 }
 
 /// The repo of a command that writes sequencer state or moves HEAD. Counted
@@ -609,13 +583,8 @@ fn refuse_for_repository_requirement(
         }
         refused
     };
-    if refused
-        && let Msg::SaveWorktreeFile {
-            completion: Some(completion),
-            ..
-        } = msg
-    {
-        let _ = completion.try_send(false);
+    if refused {
+        msg.reject_worktree_save();
     }
     refused
 }
@@ -781,6 +750,57 @@ fn reconcile_active_nav_history(
     }
 }
 
+fn save_worktree_file(
+    state: &mut AppState,
+    repo_id: RepoId,
+    path: std::path::PathBuf,
+    contents: crate::msg::ContentBytes,
+    expected_contents: WorktreeSaveBaseline,
+    stage: bool,
+    completion: Option<smol::channel::Sender<crate::msg::WorktreeSaveOutcome>>,
+) -> Vec<Effect> {
+    let expected_contents = match expected_contents {
+        WorktreeSaveBaseline::Resolver { lifetime, contents } => {
+            if !state
+                .repos
+                .iter()
+                .any(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
+            {
+                if let Some(reply) = completion {
+                    let _ = reply.try_send(crate::msg::WorktreeSaveOutcome::WriteFailed);
+                }
+                return Vec::new();
+            }
+            contents
+        }
+        WorktreeSaveBaseline::DeriveFromLoadedConflict => {
+            state.repos.iter().find(|r| r.id == repo_id).and_then(|r| {
+                match &r.conflict_state.conflict_file {
+                    crate::model::Loadable::Ready(Some(file)) if file.path.as_path() == path => {
+                        file.current_bytes.clone().or_else(|| {
+                            file.current
+                                .as_ref()
+                                .map(|text| Arc::<[u8]>::from(text.as_bytes()))
+                        })
+                    }
+                    _ => None,
+                }
+            })
+        }
+        WorktreeSaveBaseline::Absent => None,
+        WorktreeSaveBaseline::Present(contents) => Some(contents),
+    };
+    begin_local_action(state, repo_id);
+    vec![Effect::RepoCommand(RepoCommandEffect::SaveWorktreeFile {
+        repo_id,
+        path,
+        contents,
+        expected_contents,
+        stage,
+        completion,
+    })]
+}
+
 fn reduce_inner(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
@@ -797,6 +817,7 @@ fn reduce_inner(
                 | Msg::RebaseContinue { .. }
         )
     {
+        msg.reject_worktree_save();
         return Vec::new();
     }
 
@@ -1170,11 +1191,7 @@ fn reduce_inner(
         Msg::LoadRecentCommitMessages { repo_id, limit } => {
             effects::load_recent_commit_messages(state, repo_id, limit)
         }
-        Msg::LoadFileHistory {
-            repo_id,
-            path,
-            limit,
-        } => file_history::load_file_history(state, repo_id, path, limit),
+        Msg::FileHistory { repo_id, action } => file_history::reduce(state, repo_id, action),
         Msg::LoadBlame {
             repo_id,
             path,
@@ -1544,36 +1561,12 @@ fn reduce_inner(
             repo_id,
             path,
             delete_branch,
-        } => {
-            worktree_removal::start(state, repo_id, &path);
-            vec![Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
-                repo_id,
-                path,
-                delete_branch,
-            })]
-        }
+        } => worktree_removal::request(inputs, state, repo_id, path, delete_branch, false),
         Msg::ForceRemoveWorktree {
             repo_id,
             path,
             delete_branch,
-        } => {
-            // Forcing answers the prompt that offered it.
-            if state
-                .force_remove_worktree_prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.repo_id == repo_id && prompt.path == path)
-            {
-                state.force_remove_worktree_prompt = None;
-            }
-            worktree_removal::start(state, repo_id, &path);
-            vec![Effect::RepoCommand(
-                RepoCommandEffect::ForceRemoveWorktree {
-                    repo_id,
-                    path,
-                    delete_branch,
-                },
-            )]
-        }
+        } => worktree_removal::request(inputs, state, repo_id, path, delete_branch, true),
         Msg::DismissForceRemoveWorktreePrompt { prompt } => {
             if state.force_remove_worktree_prompt.as_ref() == Some(&prompt) {
                 state.force_remove_worktree_prompt = None;
@@ -1672,37 +1665,15 @@ fn reduce_inner(
             expected_contents,
             stage,
             completion,
-        } => {
-            let expected_contents = match expected_contents {
-                WorktreeSaveBaseline::DeriveFromLoadedConflict => {
-                    state.repos.iter().find(|r| r.id == repo_id).and_then(|r| {
-                        match &r.conflict_state.conflict_file {
-                            crate::model::Loadable::Ready(Some(file))
-                                if file.path.as_path() == path =>
-                            {
-                                file.current_bytes.clone().or_else(|| {
-                                    file.current
-                                        .as_ref()
-                                        .map(|text| Arc::<[u8]>::from(text.as_bytes()))
-                                })
-                            }
-                            _ => None,
-                        }
-                    })
-                }
-                WorktreeSaveBaseline::Absent => None,
-                WorktreeSaveBaseline::Present(contents) => Some(contents),
-            };
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::SaveWorktreeFile {
-                repo_id,
-                path,
-                contents,
-                expected_contents,
-                stage,
-                completion,
-            })]
-        }
+        } => save_worktree_file(
+            state,
+            repo_id,
+            path,
+            contents,
+            expected_contents,
+            stage,
+            completion,
+        ),
         Msg::AppendGitignorePatterns { repo_id, patterns } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(
@@ -1819,17 +1790,15 @@ fn reduce_inner(
                 reference,
             })]
         }
-        Msg::PushWithTags { repo_id, request } => {
-            match annex_adjusted_refusal(inputs, state, repo_id, "Push with tags") {
-                Some(effects) => effects,
-                None => actions_emit_effects::push_with_tags(repos, state, repo_id, request),
-            }
+        Msg::PushWithTags { repo_id, push } => {
+            actions_emit_effects::push_with_tags(inputs, repos, state, repo_id, push)
         }
         Msg::PreviewTagPush {
             repo_id,
+            opening,
             request,
             cancellation,
-        } => loads::preview_tag_push(state, repo_id, request, cancellation),
+        } => loads::preview_tag_push(state, repo_id, opening, request, cancellation),
         Msg::Push { repo_id } => match annex_takeover(inputs, repos, state, repo_id, false) {
             Some(effects) => effects,
             None => actions_emit_effects::push(repos, state, repo_id),
@@ -2276,36 +2245,21 @@ fn reduce_inner(
         Msg::Stash {
             repo_id,
             submission,
-        } => begin_stash(state, repo_id, submission),
+        } => stash::submit(state, repo_id, submission),
         Msg::ApplyStash { repo_id, stash } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::ApplyStash { repo_id, stash }]
+            stash::act(inputs, state, repo_id, stash, StashAction::Apply)
         }
         Msg::PopStash { repo_id, stash } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::PopStash { repo_id, stash }]
+            stash::act(inputs, state, repo_id, stash, StashAction::Pop)
         }
         Msg::DropStash { repo_id, stash } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::DropStash { repo_id, stash }]
+            stash::act(inputs, state, repo_id, stash, StashAction::Drop)
         }
         Msg::StashBranch {
             repo_id,
             name,
             stash,
-        } => {
-            // The branch is checked out before the stash is applied, so HEAD
-            // moves even when the apply then fails.
-            if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo_state.set_detached_head_commit(None);
-            }
-            begin_head_changing_local_action(state, repo_id);
-            vec![Effect::StashBranch {
-                repo_id,
-                name,
-                stash,
-            }]
-        }
+        } => stash::act(inputs, state, repo_id, stash, StashAction::Branch(name)),
         Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),

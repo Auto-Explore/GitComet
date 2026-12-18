@@ -39,7 +39,6 @@ pub(in crate::view) fn take_link_followability_checks_for_tests() -> usize {
 pub(in crate::view) const FILE_EDITOR_MAX_TEXT_BYTES: usize = 32 * 1024 * 1024;
 
 const WORKTREE_PREVIEW_INDEX_SCAN_BUFFER_BYTES: usize = 64 * 1024;
-const WORKTREE_PREVIEW_INDEX_LINE_CAPACITY_MAX: usize = 64 * 1024;
 
 #[cfg(test)]
 thread_local! {
@@ -120,19 +119,6 @@ const NON_UTF8_TEXT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const BINARY_PREVIEW_MESSAGE: &str = "File looks binary; text preview is not supported.";
 
 #[inline]
-fn packed_preview_line_flags(ascii_only: bool, has_tabs: bool, trailing_cr: bool) -> u8 {
-    preview_line_flags_from_bools(ascii_only, has_tabs, trailing_cr)
-}
-
-#[inline]
-fn worktree_preview_index_line_capacity_hint(source_len_hint: usize) -> usize {
-    source_len_hint
-        .saturating_div(64)
-        .saturating_add(1)
-        .min(WORKTREE_PREVIEW_INDEX_LINE_CAPACITY_MAX)
-}
-
-#[inline]
 fn worktree_preview_materialized_source_arc(source_text: &SharedString) -> Arc<str> {
     source_text.clone().into()
 }
@@ -161,7 +147,7 @@ pub(in crate::view) fn read_worktree_file_for_editing(
     path: &std::path::Path,
     request: &TextDecodeRequest,
 ) -> Result<(SharedString, DiskStamp, u64, SideTextFormat), String> {
-    preflight_worktree_file_for_editing(path)?;
+    check_editor_file(std::fs::metadata(path))?;
     let indexed = index_worktree_preview_file(path, request)?;
     let stamp = indexed.stamp;
     if let (Some(text), Some(hash)) = (indexed.source_text, indexed.content_hash) {
@@ -169,7 +155,8 @@ pub(in crate::view) fn read_worktree_file_for_editing(
     }
     // Between the parse ceiling and the editor's own limit the indexer stops
     // materializing UTF-8, so read it plainly. Already validated above.
-    std::fs::read_to_string(path)
+    gitcomet_core::filesystem::open_regular_read_source(path)
+        .and_then(std::io::read_to_string)
         .map(|text| {
             let hash = disk_content_hash(text.as_bytes());
             (SharedString::from(text), stamp, hash, indexed.format)
@@ -180,7 +167,11 @@ pub(in crate::view) fn read_worktree_file_for_editing(
 pub(in crate::view) fn preflight_worktree_file_for_editing(
     path: &std::path::Path,
 ) -> Result<(), String> {
-    let metadata = std::fs::symlink_metadata(path).map_err(|e| match e.kind() {
+    check_editor_file(std::fs::symlink_metadata(path))
+}
+
+fn check_editor_file(metadata: std::io::Result<std::fs::Metadata>) -> Result<(), String> {
+    let metadata = metadata.map_err(|e| match e.kind() {
         // Reachable from a commit's file list: the editor always opens the
         // workspace copy, and a file deleted since that commit has none.
         // A raw "No such file or directory (os error 2)" as the editor body
@@ -208,34 +199,11 @@ pub(in crate::view) fn read_worktree_file_version_for_editing(
         .map_err(|error| error.to_string())
 }
 
-/// Line starts and flags of materialized text.
-fn index_text_lines(text: &str) -> (Vec<usize>, Vec<u8>) {
-    let bytes = text.as_bytes();
-    let capacity = worktree_preview_index_line_capacity_hint(bytes.len());
-    let mut line_starts = Vec::with_capacity(capacity);
-    let mut line_flags = Vec::with_capacity(capacity);
-    if bytes.is_empty() {
-        return (line_starts, line_flags);
-    }
-    line_starts.push(0);
-    let mut start = 0usize;
-    for newline in memchr::memchr_iter(b'\n', bytes) {
-        let line = &bytes[start..newline];
-        line_flags.push(packed_preview_line_flags(
-            line.is_ascii(),
-            memchr::memchr(b'\t', line).is_some(),
-            line.ends_with(b"\r"),
-        ));
-        start = newline + 1;
-        line_starts.push(start);
-    }
-    let last = &bytes[start..];
-    line_flags.push(packed_preview_line_flags(
-        last.is_ascii(),
-        memchr::memchr(b'\t', last).is_some(),
-        last.ends_with(b"\r"),
-    ));
-    (line_starts, line_flags)
+fn read_preview_bytes(mut file: std::fs::File) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Index a file for the preview. Plain UTF-8 is indexed in place (and read
@@ -250,9 +218,10 @@ fn index_worktree_preview_file(
             "Selected path is a directory. Select a file inside to preview, or stage the directory to add its contents.".to_string(),
         );
     }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let reader = std::io::BufReader::with_capacity(WORKTREE_PREVIEW_INDEX_SCAN_BUFFER_BYTES, file);
-    index_worktree_preview_reader(path, request, &metadata, reader)
+    let file =
+        gitcomet_core::filesystem::open_regular_read_source(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    index_worktree_preview_reader(path, request, &metadata, file)
 }
 
 fn index_worktree_preview_reader(
@@ -263,21 +232,11 @@ fn index_worktree_preview_reader(
 ) -> Result<IndexedWorktreePreview, String> {
     let stamp = disk_stamp(metadata);
     let source_len_hint = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
-    let line_capacity_hint = worktree_preview_index_line_capacity_hint(source_len_hint);
-    let mut line_starts = Vec::with_capacity(line_capacity_hint);
-    let mut line_flags = Vec::with_capacity(line_capacity_hint);
+    let mut lines = LineIndexBuilder::new(source_len_hint);
     let mut sniffer = ContentSniffer::new();
     let mut scan_buffer = vec![0u8; WORKTREE_PREVIEW_INDEX_SCAN_BUFFER_BYTES];
-    let mut source_len = 0usize;
-    let mut line_ascii_only = true;
-    let mut line_has_tabs = false;
-    let mut line_ends_with_cr = false;
     let mut source_bytes = (source_len_hint <= rows::PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES)
         .then(|| Vec::with_capacity(source_len_hint.min(WORKTREE_PREVIEW_INDEX_SCAN_BUFFER_BYTES)));
-
-    if source_len_hint > 0 {
-        line_starts.push(0);
-    }
 
     loop {
         let read_len = reader
@@ -285,9 +244,6 @@ fn index_worktree_preview_reader(
             .map_err(|e| e.to_string())?;
         if read_len == 0 {
             break;
-        }
-        if source_len == 0 && line_starts.is_empty() {
-            line_starts.push(0);
         }
         let chunk = &scan_buffer[..read_len];
         sniffer.feed(chunk);
@@ -304,30 +260,7 @@ fn index_worktree_preview_reader(
             }
         }
 
-        for &byte in chunk {
-            if byte == b'\n' {
-                line_flags.push(packed_preview_line_flags(
-                    line_ascii_only,
-                    line_has_tabs,
-                    line_ends_with_cr,
-                ));
-                source_len = source_len.saturating_add(1);
-                line_starts.push(source_len);
-                line_ascii_only = true;
-                line_has_tabs = false;
-                line_ends_with_cr = false;
-                continue;
-            }
-
-            if !byte.is_ascii() {
-                line_ascii_only = false;
-            }
-            if byte == b'\t' {
-                line_has_tabs = true;
-            }
-            line_ends_with_cr = byte == b'\r';
-            source_len = source_len.saturating_add(1);
-        }
+        lines.feed(chunk);
     }
 
     let sniff = sniffer.finish();
@@ -337,13 +270,7 @@ fn index_worktree_preview_reader(
     }
 
     if format.format.is_plain_utf8() && sniff.utf8_valid {
-        if source_len > 0 {
-            line_flags.push(packed_preview_line_flags(
-                line_ascii_only,
-                line_has_tabs,
-                line_ends_with_cr,
-            ));
-        }
+        let index = lines.finish(LineIndexMode::Preview);
         let source_text = source_bytes
             .map(String::from_utf8)
             .transpose()
@@ -353,9 +280,9 @@ fn index_worktree_preview_reader(
             .as_ref()
             .map(|text| disk_content_hash(text.as_bytes()));
         return Ok(IndexedWorktreePreview {
-            source_len,
-            line_starts: Arc::from(line_starts),
-            line_flags: Arc::from(line_flags),
+            source_len: index.source_len,
+            line_starts: index.starts,
+            line_flags: index.flags,
             source_text,
             stamp,
             content_hash,
@@ -363,11 +290,14 @@ fn index_worktree_preview_reader(
         });
     }
 
-    // Not plain UTF-8: decode the whole file, then index the decoded text.
+    // Release the raw index before decoding and indexing the converted text.
+    drop(lines);
     let raw = match source_bytes {
         Some(bytes) => bytes,
         None if sniff.len <= NON_UTF8_TEXT_MAX_BYTES => {
-            std::fs::read(path).map_err(|e| e.to_string())?
+            gitcomet_core::filesystem::open_regular_read_source(path)
+                .and_then(read_preview_bytes)
+                .map_err(|e| e.to_string())?
         }
         None => {
             return Err(format!(
@@ -379,11 +309,11 @@ fn index_worktree_preview_reader(
     let decoded = gitcomet_core::text_format::decode_in_format(&raw, format);
     format = decoded.format;
     let text = decoded.text.into_owned();
-    let (line_starts, line_flags) = index_text_lines(&text);
+    let index = LineIndexBuilder::from_text(&text, LineIndexMode::Preview);
     Ok(IndexedWorktreePreview {
-        source_len: text.len(),
-        line_starts: Arc::from(line_starts),
-        line_flags: Arc::from(line_flags),
+        source_len: index.source_len,
+        line_starts: index.starts,
+        line_flags: index.flags,
         source_text: Some(SharedString::from(text)),
         stamp,
         content_hash: Some(disk_content_hash(&raw)),
@@ -2331,7 +2261,8 @@ struct PreparedTaskWrite {
 
 impl MarkdownTaskWrite {
     fn prepare(&self) -> Result<PreparedTaskWrite, &'static str> {
-        let bytes = std::fs::read(&self.file.absolute)
+        let bytes = gitcomet_core::filesystem::open_regular_file(&self.file.absolute)
+            .and_then(read_preview_bytes)
             .map_err(|_| "Couldn't read the file to update the checkbox")?;
         let baseline = WorktreeSaveBaseline::Present(Arc::from(bytes.as_slice()));
         let (text, contents) = toggle_task_marker_in_format(bytes, self.task, self.file.format)
@@ -2445,7 +2376,9 @@ impl DiffRenderer {
                     break;
                 };
                 let failed = if let Some(completion) = completion {
-                    completion.recv().await != Ok(true)
+                    !super::conflict_edits::save_receipt(completion)
+                        .await
+                        .is_ok_and(gitcomet_state::msg::WorktreeSaveOutcome::written)
                 } else {
                     false
                 };
@@ -2473,7 +2406,7 @@ impl DiffRenderer {
         file: &MarkdownTaskFile,
         result: Result<PreparedTaskWrite, &'static str>,
         cx: &mut gpui::Context<Self>,
-    ) -> Option<smol::channel::Receiver<bool>> {
+    ) -> Option<smol::channel::Receiver<gitcomet_state::msg::WorktreeSaveOutcome>> {
         if self.current_task_file().as_ref() != Some(file) {
             return None;
         }

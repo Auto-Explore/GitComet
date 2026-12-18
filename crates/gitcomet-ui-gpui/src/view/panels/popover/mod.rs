@@ -65,6 +65,7 @@ pub(in crate::view) mod rows_cache;
 mod search_inputs;
 mod squash_prompt;
 mod stage_conflict_markers_confirm;
+mod stash_actions;
 mod stash_branch_prompt;
 mod stash_drop_confirm;
 mod stash_picker_prompt;
@@ -192,7 +193,6 @@ pub(in super::super) struct PopoverHost {
     extension_dialog: Option<extension_dialog::ExtensionDialog>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
-    theme_mode: ThemeMode,
     date_time_format: DateTimeFormat,
     timezone: Timezone,
     show_timezone: bool,
@@ -236,7 +236,7 @@ pub(in super::super) struct PopoverHost {
 
     tag_push_preview_key: Option<u64>,
     tag_push_cancellations: Vec<gitcomet_core::services::CancellationToken>,
-    push_upstream_tag_mode: Option<gitcomet_core::tag_push::TagPushMode>,
+    pending_tag_push: Option<tag_push::PendingTagPush>,
     popover: Option<PopoverKind>,
     popover_anchor: Option<PopoverAnchor>,
     hook_activity_selected: Option<GitOperationId>,

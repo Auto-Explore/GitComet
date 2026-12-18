@@ -74,26 +74,30 @@ index 1111111..2222222 100644
 
 #[test]
 fn parse_hunk_header_variants() {
-    let range = |start, count| crate::domain::UnifiedHunkRange { start, count };
     let starts_and_counts = |text: &str| {
-        parse_unified_hunk_header(text.as_bytes())
-            .map(|header| (header.parents.to_vec(), header.result))
+        let coords = |range: UnifiedHunkRange<'_>| (range.start, range.count);
+        parse_unified_hunk_header(text.as_bytes()).map(|header| {
+            (
+                header.parents.into_iter().map(coords).collect::<Vec<_>>(),
+                coords(header.result),
+            )
+        })
     };
     assert_eq!(
         starts_and_counts("@@ -1 +2 @@"),
-        Some((vec![range(1, 1)], range(2, 1)))
+        Some((vec![(1, 1)], (2, 1)))
     );
     assert_eq!(
         starts_and_counts("@@ -1,0 +2,10 @@"),
-        Some((vec![range(1, 0)], range(2, 10)))
+        Some((vec![(1, 0)], (2, 10)))
     );
     assert_eq!(
         starts_and_counts("@@ -42,7 +100,8 @@ fn x"),
-        Some((vec![range(42, 7)], range(100, 8)))
+        Some((vec![(42, 7)], (100, 8)))
     );
     assert_eq!(
         starts_and_counts("@@@ -1,2 -3,4 +5,6 @@@"),
-        Some((vec![range(1, 2), range(3, 4)], range(5, 6)))
+        Some((vec![(1, 2), (3, 4)], (5, 6)))
     );
     for malformed in [
         "@@ -1 @@",
@@ -101,9 +105,46 @@ fn parse_hunk_header_variants() {
         "@@ -1 +2",
         "@@@ -1 +2 @@@",
         "@ -1 +1 @",
+        "@@ -1 +2 @@@",
+        "@@ -1,2,3 +4 @@",
+        "@@ -1 +2 extra @@",
+        "@@ -1 ++2 @@",
+        "@@ -+1 +2 @@",
+        "@@ -1,+2 +3 @@",
+        "@@ -1 +4294967296 @@",
     ] {
         assert_eq!(starts_and_counts(malformed), None, "{malformed:?}");
     }
+}
+
+#[test]
+fn hunk_labels_borrow_their_spelling_and_allow_non_utf8_headings() {
+    let raw = b"@@ -01,0 +02 @@ title\xff\n";
+    let header = parse_unified_hunk_header(raw).unwrap();
+    let [old, new] = header.two_way().unwrap();
+    assert_eq!(old.label, "-01,0");
+    assert_eq!(old.label.as_ptr(), raw[3..].as_ptr());
+    assert_eq!(new.label, "+02");
+    assert_eq!(header.heading, b" title\xff\n");
+    assert_eq!(two_way_hunk_ranges(raw), Some([1..1, 1..2]));
+    assert_eq!(two_way_hunk_ranges(b"@@ -0 +1 @@"), None);
+    let combined = parse_unified_hunk_header(b"@@@@ -1 -2 -3 +4 @@@@").unwrap();
+    assert_eq!(combined.parents.len(), 3);
+    assert!(combined.two_way().is_none());
+}
+
+#[test]
+fn line_numbers_stop_at_u32_max_without_wrapping() {
+    let diff = Diff::from_unified(
+        DiffTarget::working_tree("file".into(), DiffArea::Unstaged),
+        "@@ -4294967295,2 +4294967295,2 @@\n first\n next\n",
+    );
+    let rows = annotate_unified(&diff);
+    assert_eq!(
+        (rows[1].old_line, rows[1].new_line),
+        (Some(u32::MAX), Some(u32::MAX))
+    );
+    assert_eq!((rows[2].old_line, rows[2].new_line), (None, None));
 }
 
 fn file_path_of(section: &str) -> Option<String> {

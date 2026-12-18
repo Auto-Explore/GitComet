@@ -122,6 +122,7 @@ pub use state::{
     HighlightProvider, HighlightProviderResult, TEXT_INPUT_FIELD_TEXT_INSET_PX, TextInput,
     TextInputChanged, TextInputChrome, TextInputOptions, TextInputTab,
 };
+pub use wrap::WrapProjection;
 
 #[cfg(feature = "benchmarks")]
 pub use highlight::{

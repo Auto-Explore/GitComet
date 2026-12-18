@@ -195,11 +195,9 @@ fn file_browsing_badge(repo: &RepoState) -> Option<(SharedString, SharedString)>
 }
 
 fn head_branch_tracking_upstream_name(
-    head_branch: &Loadable<String>,
-    branches: &Loadable<Arc<Vec<Branch>>>,
+    upstream: Option<&gitcomet_core::domain::Upstream>,
 ) -> Option<String> {
-    head_branch_upstream(head_branch, branches)
-        .map(|upstream| format!("{}/{}", upstream.remote, upstream.branch))
+    upstream.map(|upstream| format!("{}/{}", upstream.remote, upstream.branch))
 }
 
 /// Returns the local branch that owns the upstream badge and its optional
@@ -208,7 +206,7 @@ fn head_branch_tracking_upstream_name(
 /// state in which the badge offers to configure one, not a reason to hide it.
 fn upstream_badge_state<'a>(
     head_branch: &'a Loadable<String>,
-    branches: &Loadable<Arc<Vec<Branch>>>,
+    upstream: Option<&gitcomet_core::domain::Upstream>,
 ) -> Option<(&'a str, Option<String>)> {
     let Loadable::Ready(branch) = head_branch else {
         return None;
@@ -218,7 +216,7 @@ fn upstream_badge_state<'a>(
     }
     Some((
         branch.as_str(),
-        head_branch_tracking_upstream_name(head_branch, branches),
+        head_branch_tracking_upstream_name(upstream),
     ))
 }
 
@@ -607,6 +605,11 @@ impl ActionBarView {
         self.state.active_repo
     }
 
+    fn branch_actions(&self) -> Option<crate::view::BranchActions<'_>> {
+        self.active_repo()
+            .map(|repo| crate::view::BranchActions::new(repo, &self.state.large_file_settings))
+    }
+
     fn active_repo(&self) -> Option<&RepoState> {
         self.active_repo_index.get(&self.state)
     }
@@ -827,9 +830,9 @@ impl BarItemOwner for ActionBarView {
             .active_repo()
             .map(|r| (r.pull_in_flight > 0, r.push_in_flight > 0))
             .unwrap_or((false, false));
-        let tracking_branch_name = self
-            .active_repo()
-            .and_then(|repo| head_branch_tracking_upstream_name(&repo.head_branch, &repo.branches));
+        let actions = self.branch_actions();
+        let upstream = actions.as_ref().and_then(|actions| actions.upstream());
+        let tracking_branch_name = head_branch_tracking_upstream_name(upstream);
         let active_repo_key = self.active_repo_id().map(|id| id.0).unwrap_or(0);
         let is_bare = self.active_repo().is_some_and(RepoState::is_bare);
         let can_stash = self
@@ -976,7 +979,7 @@ impl BarItemOwner for ActionBarView {
         });
 
         let upstream_badge = self.active_repo().and_then(|repo| {
-            let (branch, upstream) = upstream_badge_state(&repo.head_branch, &repo.branches)?;
+            let (branch, upstream) = upstream_badge_state(&repo.head_branch, upstream)?;
             let has_upstream = upstream.is_some();
             let repo_id = repo.id;
             let local_branch = branch.to_string();
@@ -1063,9 +1066,9 @@ impl BarItemOwner for ActionBarView {
             .as_ref()
             .is_some_and(|id| id.as_ref() == pull_picker_invoker.as_ref());
         let pull_tracking_branch_name = tracking_branch_name.clone();
-        let pull_unavailable = self
-            .active_repo()
-            .and_then(|repo| pull_unavailable_reason(repo, &self.state.large_file_settings));
+        let pull_unavailable = actions
+            .as_ref()
+            .and_then(crate::view::BranchActions::pull_unavailable);
         let pull_available = self.active_repo().is_some() && pull_unavailable.is_none();
         let pull_menu_icon_color = if pull_picker_active {
             theme.colors.accent.foreground
@@ -1143,9 +1146,9 @@ impl BarItemOwner for ActionBarView {
             .as_ref()
             .is_some_and(|id| id.as_ref() == push_picker_invoker.as_ref());
         let push_tracking_branch_name = tracking_branch_name.clone();
-        let push_unavailable = self.active_repo().and_then(|repo| {
-            push_request(repo, &self.state.large_file_settings).unavailable_reason()
-        });
+        let push_unavailable = actions
+            .as_ref()
+            .and_then(|actions| actions.push().unavailable_reason());
         let push_available = self.active_repo().is_some() && push_unavailable.is_none();
         let push_menu_icon_color = if push_picker_active {
             theme.colors.accent.foreground
@@ -1178,7 +1181,7 @@ impl BarItemOwner for ActionBarView {
                             PushRequest::SetUpstream { remote } => this.open_popover_at(
                                 PopoverKind::PushSetUpstreamPrompt {
                                     repo_id,
-                                    remote,
+                                    remote: remote.to_owned(),
                                     configure_only_for: None,
                                 },
                                 e.position(),
@@ -1600,7 +1603,7 @@ mod tests {
         let branches = Loadable::Ready(Arc::new(vec![test_branch("feat/no-upstream", None)]));
 
         assert_eq!(
-            upstream_badge_state(&head_branch, &branches),
+            upstream_badge_state(&head_branch, head_branch_upstream(&head_branch, &branches)),
             Some(("feat/no-upstream", None))
         );
     }
@@ -1610,7 +1613,10 @@ mod tests {
         let head_branch = Loadable::Ready("feat/no-upstream".to_string());
 
         assert_eq!(
-            upstream_badge_state(&head_branch, &Loadable::Loading),
+            upstream_badge_state(
+                &head_branch,
+                head_branch_upstream(&head_branch, &Loadable::Loading)
+            ),
             Some(("feat/no-upstream", None))
         );
     }
@@ -1627,7 +1633,8 @@ mod tests {
         )]));
 
         assert_eq!(
-            head_branch_tracking_upstream_name(&head_branch, &branches).as_deref(),
+            head_branch_tracking_upstream_name(head_branch_upstream(&head_branch, &branches))
+                .as_deref(),
             Some("origin/feature/tooltip")
         );
     }

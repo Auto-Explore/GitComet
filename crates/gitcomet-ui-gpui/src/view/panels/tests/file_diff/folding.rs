@@ -259,8 +259,8 @@ fn assert_collapsed_hunk_header_hides_after_full_reveal(
         );
         // Line 35 is the only change: row 34 in both layouts.
         assert_eq!(
-            pane.diff_nav_entries(),
-            vec![collapsed_file_row_visible_ix(pane, 34)],
+            pane.diff_nav_entries().as_ref(),
+            [collapsed_file_row_visible_ix(pane, 34)],
             "diff navigation should stop on the changed row, not the hunk anchor, once the top expansion row disappears"
         );
         pane.collapsed_diff_hidden_down_rows(hunk_src_ix)
@@ -304,8 +304,8 @@ fn assert_collapsed_hunk_header_hides_after_full_reveal(
             "fully revealed collapsed hunks should anchor to the first file row instead of a synthetic header"
         );
         assert_eq!(
-            pane.diff_nav_entries(),
-            vec![collapsed_file_row_visible_ix(pane, 34)],
+            pane.diff_nav_entries().as_ref(),
+            [collapsed_file_row_visible_ix(pane, 34)],
             "diff navigation should keep stopping on the changed row once the hunk is fully revealed"
         );
     });

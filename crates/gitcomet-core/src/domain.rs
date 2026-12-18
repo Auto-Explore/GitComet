@@ -1844,7 +1844,7 @@ pub struct FileDiffTextSource {
 
 impl FileDiffTextSource {
     pub fn new(path: PathBuf) -> Self {
-        let identity = Self::filesystem_identity(&path);
+        let identity = Self::filesystem_identity(&path, std::fs::metadata(&path).ok().as_ref());
         Self::with_identity(path, identity)
     }
 
@@ -1903,10 +1903,27 @@ impl FileDiffTextSource {
         self
     }
 
-    fn filesystem_identity(path: &std::path::Path) -> Arc<str> {
+    /// A cheap stamp for display caches. Take metadata from the open handle
+    /// when indexing so a concurrent path replacement cannot label old bytes
+    /// with the replacement's identity. Saves verify a separate DiskVersion.
+    pub fn filesystem_identity(
+        path: &std::path::Path,
+        metadata: Option<&std::fs::Metadata>,
+    ) -> Arc<str> {
         let mut hasher = FxHasher::default();
         path.hash(&mut hasher);
-        if let Ok(metadata) = std::fs::metadata(path) {
+        if let Some(metadata) = metadata {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                metadata.dev().hash(&mut hasher);
+                metadata.ino().hash(&mut hasher);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                metadata.creation_time().hash(&mut hasher);
+            }
             metadata.len().hash(&mut hasher);
             metadata.is_file().hash(&mut hasher);
             if let Ok(modified) = metadata.modified()
@@ -2075,61 +2092,6 @@ pub enum DiffLineKind {
     Context,
 }
 
-/// One side's range in a hunk header, `-l,s` or `+l,s`; an omitted count is 1.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct UnifiedHunkRange {
-    pub(crate) start: u32,
-    pub(crate) count: u32,
-}
-
-/// A `@@ -l,s +l,s @@` hunk header, or a combined `@@@ -l,s -l,s +l,s @@@`
-/// one with a range per parent.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct UnifiedHunkHeader {
-    pub(crate) parents: SmallVec<[UnifiedHunkRange; 2]>,
-    pub(crate) result: UnifiedHunkRange,
-}
-
-pub(crate) fn parse_unified_hunk_header(raw: &[u8]) -> Option<UnifiedHunkHeader> {
-    let marker_len = raw.iter().take_while(|byte| **byte == b'@').count();
-    if marker_len < 2 {
-        return None;
-    }
-    let rest = raw[marker_len..].strip_prefix(b" ")?;
-    // Ranges never contain `@`, so the next marker is the closing one.
-    let end = memchr::memmem::find(rest, &raw[..marker_len])?;
-    let ranges = std::str::from_utf8(rest[..end].strip_suffix(b" ")?).ok()?;
-    let parse_range = |range: &str| {
-        let (start, count) = match range.split_once(',') {
-            Some((start, count)) => (start, count.parse().ok()?),
-            None => (range, 1),
-        };
-        Some(UnifiedHunkRange {
-            start: start.parse().ok()?,
-            count,
-        })
-    };
-    let mut parents = SmallVec::new();
-    let mut result = None;
-    for token in ranges.split(' ') {
-        if let Some(range) = token.strip_prefix('-')
-            && result.is_none()
-        {
-            parents.push(parse_range(range)?);
-        } else if let Some(range) = token.strip_prefix('+')
-            && result.is_none()
-        {
-            result = Some(parse_range(range)?);
-        } else {
-            return None;
-        }
-    }
-    (parents.len() == marker_len - 1).then_some(UnifiedHunkHeader {
-        parents,
-        result: result?,
-    })
-}
-
 /// Classifies `git diff` lines in order. A hunk header counts the hunk's
 /// lines, and until they are used up every line is content: a removed
 /// `-- comment` reads `--- comment` and an added `++ x` reads `+++ x`, which
@@ -2154,7 +2116,7 @@ impl UnifiedLineClassifier {
         }
         let kind = Self::classify_outside_hunk(raw);
         if kind == DiffLineKind::Hunk
-            && let Some(header) = parse_unified_hunk_header(raw)
+            && let Some(header) = crate::diff::parse_unified_hunk_header(raw)
         {
             self.parents_remaining = header.parents.iter().map(|range| range.count).collect();
             self.result_remaining = header.result.count;
@@ -2207,7 +2169,11 @@ impl UnifiedLineClassifier {
     fn classify_outside_hunk(raw: &[u8]) -> DiffLineKind {
         match raw.first().copied() {
             Some(b'@') if raw.starts_with(b"@@") => DiffLineKind::Hunk,
-            Some(b'd') if raw.starts_with(b"diff ") || raw.starts_with(b"deleted file mode ") => {
+            Some(b'd')
+                if raw.starts_with(b"diff ")
+                    || raw.starts_with(b"deleted file mode ")
+                    || raw.starts_with(b"dissimilarity index ") =>
+            {
                 DiffLineKind::Header
             }
             Some(b'i') if raw.starts_with(b"index ") => DiffLineKind::Header,
@@ -2215,7 +2181,13 @@ impl UnifiedLineClassifier {
             Some(b'-') => DiffLineKind::Remove,
             Some(b'+') if raw.starts_with(b"+++ ") => DiffLineKind::Header,
             Some(b'+') => DiffLineKind::Add,
-            Some(b'n') if raw.starts_with(b"new file mode ") => DiffLineKind::Header,
+            Some(b'n') if raw.starts_with(b"new file mode ") || raw.starts_with(b"new mode ") => {
+                DiffLineKind::Header
+            }
+            Some(b'o') if raw.starts_with(b"old mode ") => DiffLineKind::Header,
+            Some(b'c') if raw.starts_with(b"copy from ") || raw.starts_with(b"copy to ") => {
+                DiffLineKind::Header
+            }
             Some(b's') if raw.starts_with(b"similarity index ") => DiffLineKind::Header,
             Some(b'r') if raw.starts_with(b"rename from ") || raw.starts_with(b"rename to ") => {
                 DiffLineKind::Header

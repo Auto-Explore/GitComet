@@ -102,7 +102,7 @@ fn repeating_or_closing_a_provisional_drop_never_records_it_as_recent() {
     )));
     assert!(close_effects.iter().any(|effect| matches!(
         effect,
-        Effect::Persistence(PersistenceEffect::PersistSession { .. })
+        Effect::Persistence(PersistenceEffect::PersistSession { recent, .. }) if recent.is_empty()
     )));
 }
 
@@ -135,14 +135,11 @@ fn bulk_close_skips_provisional_drop_when_recording_recents() {
         },
     );
 
-    let recent_repo_ids: Vec<_> = effects
-        .iter()
-        .filter_map(|effect| match effect {
-            Effect::Persistence(PersistenceEffect::PersistRecentRepo { repo_id, .. }) => *repo_id,
-            _ => None,
-        })
-        .collect();
-    assert_eq!(recent_repo_ids, vec![RepoId(1)]);
+    let expected = super::reducer::normalize_repo_path("/tmp/committed-repo".into());
+    assert!(effects.iter().any(|effect| matches!(effect,
+        Effect::Persistence(PersistenceEffect::PersistSession { recent, .. })
+            if matches!(recent.as_slice(), [crate::session::RecentRepoChange::Promote(path)] if path == &expected)
+    )));
 }
 
 #[test]
@@ -177,10 +174,10 @@ fn successful_dropped_repo_commits_and_emits_deferred_persistence() {
     assert!(!state.repos[0].is_provisional_external_drop_open());
     assert!(effects.iter().any(|effect| matches!(
         effect,
-        Effect::Persistence(PersistenceEffect::PersistRecentRepo {
+        Effect::Persistence(PersistenceEffect::PersistSession {
             repo_id: Some(RepoId(1)),
-            ..
-        })
+            recent, ..
+        }) if matches!(recent.as_slice(), [crate::session::RecentRepoChange::Promote(path)] if path == &state.repos[0].spec.workdir)
     )));
     assert!(effects.iter().any(|effect| matches!(
         effect,
@@ -226,6 +223,19 @@ fn operational_error_discards_dropped_tab_and_preserves_existing_recents() {
         Msg::OpenRepoFromExternalDrop(dropped.clone()),
     );
     let dropped_id = state.active_repo.expect("dropped tab becomes active");
+    let cancellation = gitcomet_core::services::CancellationToken::new();
+    state.auth_validation_cancellation = Some(cancellation.clone());
+    state.auth_prompt = Some(crate::model::AuthPromptState {
+        generation: 1,
+        challenge: None,
+        kind: crate::model::AuthPromptKind::UsernamePassword,
+        status: crate::model::AuthPromptStatus::Validating,
+        output: None,
+        operation: crate::model::AuthRetryOperation::RepoCommand {
+            repo_id: dropped_id,
+            command: crate::msg::RepoCommandKind::FetchAll,
+        },
+    });
     reduce(
         &mut repos,
         &id_alloc,
@@ -240,6 +250,8 @@ fn operational_error_discards_dropped_tab_and_preserves_existing_recents() {
     );
 
     assert_eq!(state.repos.len(), 1);
+    assert!(state.auth_prompt.is_none());
+    assert!(cancellation.is_cancelled());
     assert_eq!(state.active_repo, Some(existing_id));
     assert_eq!(state.repos[0].id, existing_id);
     assert!(state.notifications.iter().any(|notification| {

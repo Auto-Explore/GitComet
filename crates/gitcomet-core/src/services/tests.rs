@@ -288,6 +288,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
         },
     ));
     assert_unsupported(repo.remove_worktree_with_output(path));
+    assert_unsupported(repo.unregister_missing_worktree(path));
     assert_unsupported(repo.force_remove_worktree_with_output(path));
     assert_unsupported(repo.list_submodules(&CancellationToken::new()));
     assert_unsupported(repo.check_submodule_add_trust(

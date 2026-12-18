@@ -176,7 +176,7 @@ fn conflict_load_blocked_older_effect_cannot_replace_reopened_result() {
 }
 
 #[test]
-fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
+fn file_history_blocked_older_effect_never_starts_after_reopening() {
     let repo_id = RepoId(72);
     let spec = RepoSpec {
         workdir: PathBuf::from("/unused/mock-repository"),
@@ -186,13 +186,12 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
     repo.open = Loadable::Ready(());
     state.repos.push(repo);
     let mut repos = RepositoryRuntimes::default();
+    let calls = Arc::new(Mutex::new(Vec::new()));
     repos.attach_repository_for_test(
         repo_id,
-        Arc::new(UnsupportedRepo {
+        Arc::new(RecordingLogRepo {
             spec,
-            delete_branch_calls: None,
-            cancel_delete_branch: None,
-            merge_ref_calls: None,
+            calls: Arc::clone(&calls),
         }),
     );
     let id_alloc = AtomicU64::new(1);
@@ -211,10 +210,13 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::LoadFileHistory {
+        Msg::FileHistory {
             repo_id,
-            path: path.clone(),
-            limit: 2,
+            action: crate::msg::FileHistoryAction::Open {
+                path: path.clone(),
+                limit: 2,
+                opening: Default::default(),
+            },
         },
     )
     .pop()
@@ -233,10 +235,13 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::LoadFileHistory {
+        Msg::FileHistory {
             repo_id,
-            path,
-            limit: 2,
+            action: crate::msg::FileHistoryAction::Open {
+                path,
+                limit: 2,
+                opening: Default::default(),
+            },
         },
     )
     .pop()
@@ -261,13 +266,12 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
     assert_eq!(state.repos[0].feedback.diagnostics.len(), 1);
     release_tx.send(()).unwrap();
     old_executor.join();
-    reduce(
-        &mut repos,
-        &id_alloc,
-        &mut state,
-        old_rx.try_recv().unwrap(),
+    assert!(
+        old_rx.try_recv().is_err(),
+        "a queued load for a superseded opening must not run"
     );
     assert_eq!(state.repos[0].feedback.diagnostics.len(), 1);
+    assert_eq!(&*calls.lock().unwrap(), &["tracked.txt"]);
 }
 
 #[test]
@@ -281,8 +285,11 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
         let mut repo = RepoState::new_opening(repo_id, spec.clone());
         repo.open = Loadable::Ready(());
         let path = PathBuf::from("tracked.txt");
-        repo.history_state.begin_file_history(path.clone());
-        let request = repo.history_state.begin_file_history(path.clone());
+        repo.history_state
+            .begin_file_history(path.clone(), Default::default());
+        let request = repo
+            .history_state
+            .begin_file_history(path.clone(), Default::default());
         state.repos.push(repo);
         if !available {
             state.git_runtime.availability =
@@ -310,13 +317,14 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
             &mut repos,
             state,
             tx,
-            Effect::LoadFileHistory {
+            Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+                cancellation: Default::default(),
                 request,
                 repo_id,
                 path: path.clone(),
                 limit: 2,
                 cursor: None,
-            },
+            }),
         );
         executor.join();
         let Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
@@ -336,6 +344,59 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
         assert!(result.is_err());
         assert!(rx.try_recv().is_err());
     }
+}
+
+#[test]
+fn unreadable_conflict_output_is_not_an_absent_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_id = RepoId(9);
+    let path = PathBuf::from("output");
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(
+        repo_id,
+        Arc::new(UnsupportedRepo {
+            spec: RepoSpec {
+                workdir: dir.path().to_owned(),
+            },
+            delete_branch_calls: None,
+            cancel_delete_branch: None,
+            merge_ref_calls: None,
+        }),
+    );
+    let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+    let mut load = || {
+        let executor = super::super::executor::TaskExecutor::new(1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        schedule_effect_for_test(
+            &executor,
+            &executor,
+            &backend,
+            &mut repos,
+            tx,
+            Effect::LoadConflictFile {
+                request: crate::model::ConflictLoadRequestId::default(),
+                repo_id,
+                path: path.clone(),
+                mode: crate::model::ConflictFileLoadMode::CurrentOnly,
+            },
+        );
+        executor.join();
+        let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded { result, .. }) =
+            rx.recv().unwrap()
+        else {
+            panic!("missing load completion")
+        };
+        *result
+    };
+    let absent = load().unwrap().unwrap();
+    assert!(absent.current.is_none());
+    assert_eq!(absent.disk_version, Ok(None));
+    std::fs::create_dir(dir.path().join(&path)).unwrap();
+    let unreadable = load().unwrap().unwrap();
+    assert!(unreadable.current.is_none());
+    assert!(unreadable.current_bytes.is_none());
+    assert!(unreadable.disk_version.is_err());
+    assert!(dir.path().join(&path).is_dir());
 }
 
 #[test]
@@ -538,6 +599,12 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
             assert!(conflict_session.is_none());
             let file = result.unwrap().unwrap();
             assert_eq!(file.path, PathBuf::from("conflict.txt"));
+            assert_eq!(
+                file.disk_version,
+                Ok(Some(
+                    gitcomet_core::filesystem::DiskVersion::read(&base.join(&rel)).unwrap()
+                ))
+            );
             assert_eq!(file.base_bytes, None);
             assert_eq!(file.ours_bytes, None);
             assert_eq!(file.theirs_bytes, None);
@@ -2300,13 +2367,14 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         (Effect::LoadStashes { repo_id, limit: 3 }, 1),
         (Effect::LoadReflog { repo_id, limit: 5 }, 1),
         (
-            Effect::LoadFileHistory {
+            Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+                cancellation: Default::default(),
                 request: crate::model::FileHistoryRequestId::default(),
                 repo_id,
                 path: PathBuf::from("tracked.txt"),
                 limit: 10,
                 cursor: None,
-            },
+            }),
             1,
         ),
         (
@@ -2518,6 +2586,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         ),
         (
             Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
+                removal: crate::msg::WorktreeRemoval::Normal,
                 repo_id,
                 path: PathBuf::from("wt"),
                 delete_branch: None,

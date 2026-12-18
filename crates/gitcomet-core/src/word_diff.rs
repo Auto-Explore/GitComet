@@ -119,8 +119,14 @@ fn token_range_eq(
     old_bytes[old_range.start..old_range.end] == new_bytes[new_range.start..new_range.end]
 }
 
-#[inline(always)]
-fn shared_ascii_affix_bounds(old_bytes: &[u8], new_bytes: &[u8]) -> (usize, usize, usize) {
+/// Return the differing byte ranges after removing the longest shared prefix
+/// and a non-overlapping suffix. For a result of `(start, old_end, new_end)`
+/// the ranges are `start..old_end` and `start..new_end`.
+///
+/// The bounds may split a UTF-8 character or token. Callers working in those
+/// units must round the bounds before slicing text.
+#[inline]
+pub fn shared_byte_affix_bounds(old_bytes: &[u8], new_bytes: &[u8]) -> (usize, usize, usize) {
     let mut prefix = 0usize;
     let shared_len = old_bytes.len().min(new_bytes.len());
     while prefix < shared_len && old_bytes[prefix] == new_bytes[prefix] {
@@ -195,7 +201,7 @@ fn ascii_word_diff_fast_ranges(
 
     let old_bytes = old.as_bytes();
     let new_bytes = new.as_bytes();
-    let (prefix, mut old_end, mut new_end) = shared_ascii_affix_bounds(old_bytes, new_bytes);
+    let (prefix, mut old_end, mut new_end) = shared_byte_affix_bounds(old_bytes, new_bytes);
     if prefix == old_bytes.len() && prefix == new_bytes.len() {
         return Some((WordDiffRanges::Empty, WordDiffRanges::Empty));
     }
@@ -732,6 +738,36 @@ fn fallback_affix_diff_ranges(old: &str, new: &str) -> CompactWordDiffRangePair 
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn shared_affixes_do_not_overlap_or_round_to_character_boundaries() {
+        for (old, new, bounds) in [
+            ("", "", (0, 0, 0)),
+            ("", "abc", (0, 0, 3)),
+            ("abc", "", (0, 3, 0)),
+            ("same", "same", (4, 4, 4)),
+            ("aaaa", "aa", (2, 4, 2)),
+            ("one", "oneone", (3, 3, 6)),
+            ("abc", "xabc", (0, 0, 1)),
+            ("abc", "axxc", (1, 2, 3)),
+            ("é", "ê", (1, 2, 2)),
+            ("À", "Ā", (0, 1, 1)),
+        ] {
+            assert_eq!(
+                shared_byte_affix_bounds(old.as_bytes(), new.as_bytes()),
+                bounds,
+                "{old:?} -> {new:?}"
+            );
+        }
+        let prefix = "p".repeat(128 * 1024);
+        let suffix = "s".repeat(96 * 1024);
+        let old = format!("{prefix}old{suffix}");
+        let new = format!("{prefix}replacement{suffix}");
+        assert_eq!(
+            shared_byte_affix_bounds(old.as_bytes(), new.as_bytes()),
+            (prefix.len(), prefix.len() + 3, prefix.len() + 11)
+        );
+    }
 
     #[test]
     fn word_diff_ranges_highlights_changed_tokens() {

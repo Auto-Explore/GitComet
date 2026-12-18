@@ -142,14 +142,20 @@ impl PopoverKind {
 }
 
 impl PopoverHost {
-    pub(super) fn explain_working_tree_required(&self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn popover_unavailable_reason(&self, kind: &PopoverKind) -> Option<&'static str> {
+        if let Some(reason) = self.stash_prompt_reason(kind) {
+            return Some(reason);
+        }
+        let repo_id = kind.working_tree_repository(self.active_repo_id())?;
+        self.repository_is_bare(repo_id)
+            .then_some(WORKING_TREE_REQUIRED_MESSAGE)
+    }
+
+    pub(super) fn explain_unavailable(&self, message: &'static str, cx: &mut gpui::Context<Self>) {
         let root = self.root_view.clone();
         cx.defer(move |cx| {
             let _ = root.request(
-                RootRequest::Toast(
-                    components::ToastKind::Warning,
-                    WORKING_TREE_REQUIRED_MESSAGE.to_owned(),
-                ),
+                RootRequest::Toast(components::ToastKind::Warning, message.to_owned()),
                 None,
                 cx,
             );
@@ -166,7 +172,7 @@ impl PopoverHost {
         };
         if self.repository_is_bare(repo_id) {
             self.close_popover(cx);
-            self.explain_working_tree_required(cx);
+            self.explain_unavailable(WORKING_TREE_REQUIRED_MESSAGE, cx);
         }
     }
 
@@ -229,9 +235,6 @@ impl PopoverHost {
             | ContextMenuAction::PullBranch { repo_id, .. }
             | ContextMenuAction::MergeRef { repo_id, .. }
             | ContextMenuAction::SquashRef { repo_id, .. }
-            | ContextMenuAction::ApplyStash { repo_id, .. }
-            | ContextMenuAction::PopStash { repo_id, .. }
-            | ContextMenuAction::DropStashConfirm { repo_id, .. }
             | ContextMenuAction::LoadInteractiveRebaseSetup { repo_id, .. }
             | ContextMenuAction::OpenInteractiveCherryPickSetup { repo_id, .. }
             | ContextMenuAction::ApplyIndexPatch { repo_id, .. }
@@ -252,9 +255,8 @@ impl PopoverHost {
             ContextMenuAction::RunLargeFileCommand { repo_id, command } => {
                 command.repository_requirement().needs_working_tree().then_some(*repo_id)
             }
-            ContextMenuAction::OpenPopover { kind } => {
-                kind.working_tree_repository(self.active_repo_id())
-            }
+            ContextMenuAction::Stash { repo_id, .. } => return self.stash_repository(*repo_id).err(),
+            ContextMenuAction::OpenPopover { kind } => return self.popover_unavailable_reason(kind),
             ContextMenuAction::RunExtensionCommand { id, repo_id } => self
                 .extension_repo_tab_menu
                 .iter()

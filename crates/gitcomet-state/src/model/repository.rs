@@ -139,6 +139,9 @@ pub struct RepoState {
     pub remote_tags: Loadable<Arc<Vec<RemoteTag>>>,
     pub remote_tags_rev: u64,
     pub remotes: Loadable<Arc<Vec<Remote>>>,
+    /// Effective push URL identities read with the remote list.
+    pub push_destinations:
+        Arc<std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>>,
     /// The SSH config read with the last remotes that loaded; web links of
     /// SSH remotes resolve their host aliases through it. A change to it
     /// counts as a change to the remotes.
@@ -197,6 +200,9 @@ pub struct RepoState {
     /// being viewed. Only worktrees with changes are kept.
     pub worktree_dirty: Loadable<Arc<Vec<WorktreeDirtySummary>>>,
     pub worktree_dirty_rev: u64,
+    /// Linked checkouts whose last status read failed. Any displayed rows
+    /// for these paths are the previous observation.
+    pub worktree_status_unknown: Arc<FxHashSet<PathBuf>>,
     /// Tip-commit author/date/summary per short refname, loaded on demand by
     /// pickers that display it. Invalidated whenever the branch or
     /// remote-branch lists change, so it never outlives the refs it describes.
@@ -446,6 +452,7 @@ impl RepoState {
             remote_tags: Loadable::NotLoaded,
             remote_tags_rev: 0,
             remotes: Loadable::NotLoaded,
+            push_destinations: Default::default(),
             ssh_config: Arc::default(),
             remotes_rev: 0,
             remote_branches: Loadable::NotLoaded,
@@ -483,6 +490,7 @@ impl RepoState {
             worktrees_read_seq: 0,
             worktree_dirty: Loadable::NotLoaded,
             worktree_dirty_rev: 0,
+            worktree_status_unknown: Default::default(),
             ref_metadata: Loadable::NotLoaded,
             ref_metadata_rev: 0,
             submodules: Loadable::NotLoaded,
@@ -532,7 +540,7 @@ impl RepoState {
         self.repository_mode == Some(RepositoryMode::Bare)
     }
 
-    pub(crate) fn worktree_unavailable_reason(&self) -> Option<&'static str> {
+    pub fn worktree_unavailable_reason(&self) -> Option<&'static str> {
         if matches!(
             self.bare_mode_conversion,
             BareModeConversionState::Converting | BareModeConversionState::Reopening
@@ -546,6 +554,11 @@ impl RepoState {
     pub(crate) fn retire_repository_lifetime(&mut self) {
         self.bump_load_epoch();
         self.history_state.commit_signatures_cancellation.cancel();
+        for preview in self.tag_push_previews.iter_mut().flatten() {
+            preview.cancellation.cancel();
+            // Keep the generation so old replies cannot match the next probe.
+            preview.result = Loadable::NotLoaded;
+        }
         for session in self.diff_sessions.values() {
             session.cancellation.cancel();
         }
@@ -678,9 +691,32 @@ impl RepoState {
         if self.remotes == remotes {
             return;
         }
+        if !matches!(remotes, Loadable::Ready(_)) {
+            self.push_destinations = Default::default();
+        }
         self.remotes = remotes;
         self.remotes_rev = self.remotes_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();
+    }
+
+    pub(crate) fn matches_tag_destination(
+        &self,
+        request: &gitcomet_core::tag_push::TagPushRequest,
+    ) -> bool {
+        self.remotes
+            .ready()
+            .is_some_and(|remotes| remotes.iter().any(|remote| remote.name == request.remote))
+            && self.push_destinations.get(&request.remote).copied() == request.expected_destinations
+    }
+
+    pub(crate) fn set_push_destinations(
+        &mut self,
+        destinations: std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>,
+    ) {
+        if *self.push_destinations != destinations {
+            self.push_destinations = Arc::new(destinations);
+            self.remotes_rev = self.remotes_rev.wrapping_add(1);
+        }
     }
 
     pub(crate) fn set_ssh_config(&mut self, ssh_config: Arc<SshConfig>) {
@@ -767,15 +803,40 @@ impl RepoState {
         self.bump_branch_sidebar_rev();
     }
 
+    pub(crate) fn worktree_is_missing(&self, path: &std::path::Path) -> bool {
+        self.worktrees
+            .ready()
+            .is_some_and(|trees| trees.iter().any(|tree| tree.path == path && tree.missing))
+    }
+
+    pub fn worktree_status_is_stale(&self, path: &std::path::Path) -> bool {
+        self.worktree_status_unknown.contains(path)
+            && !self.worktree_is_missing(path)
+            && self
+                .worktree_dirty
+                .ready()
+                .is_some_and(|rows| rows.iter().any(|row| row.path == path))
+    }
+
     pub(crate) fn set_worktree_dirty(
         &mut self,
         worktree_dirty: Loadable<Vec<WorktreeDirtySummary>>,
     ) {
-        let worktree_dirty = loadable_into_arc(worktree_dirty);
-        if self.worktree_dirty == worktree_dirty {
+        self.set_worktree_observations(loadable_into_arc(worktree_dirty), FxHashSet::default());
+    }
+
+    pub(crate) fn set_worktree_observations(
+        &mut self,
+        worktree_dirty: Loadable<Arc<Vec<WorktreeDirtySummary>>>,
+        unknown: FxHashSet<PathBuf>,
+    ) {
+        if self.worktree_dirty == worktree_dirty && *self.worktree_status_unknown == unknown {
             return;
         }
         self.worktree_dirty = worktree_dirty;
+        if *self.worktree_status_unknown != unknown {
+            self.worktree_status_unknown = Arc::new(unknown);
+        }
         self.worktree_dirty_rev = self.worktree_dirty_rev.wrapping_add(1);
     }
 

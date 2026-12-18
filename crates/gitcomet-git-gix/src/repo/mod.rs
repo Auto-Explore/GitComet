@@ -111,7 +111,7 @@ struct RepoFileStamp {
     /// content-exact. `None` for files where no fingerprint is read, and also when
     /// the trailer is the null hash (`index.skipHash`/`feature.manyFiles` write a
     /// null trailer regardless of content, so it cannot distinguish index states —
-    /// the stat discriminators below cover that case instead).
+    /// each such read gets its own uncacheable stamp).
     content_id: Option<gix::ObjectId>,
     /// Inode of `.git/index` (Unix only). Git rewrites the index atomically via a
     /// lock file + rename, so every rewrite yields a fresh inode. This detects index
@@ -126,8 +126,8 @@ struct RepoFileStamp {
     /// `.git/index` exists but is momentarily unreadable (a permission flip, or a Windows sharing
     /// / AV lock). A fresh value on every such call guarantees two of these stamps never compare
     /// equal, forcing a cache miss (a fresh read) instead of risking a stale cache hit from a weak
-    /// length+mtime stamp that could collide with an atomic rewrite. `None` for every normally
-    /// computed stamp.
+    /// length+mtime stamp that could collide with an atomic rewrite. Checksumless
+    /// indexes also receive a nonce even if all the stat fields were available.
     uncacheable_nonce: Option<u64>,
 }
 
@@ -1024,7 +1024,19 @@ impl GitRepository for GixRepo {
     ) -> Result<std::sync::Arc<LogPage>> {
         let _operation = self.operation_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
-        self.log_file_page_impl(path, limit, cursor)
+        self.log_file_page_impl(path, limit, cursor, &CancellationToken::new())
+    }
+
+    fn log_file_page_cancellable(
+        &self,
+        path: &Path,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<std::sync::Arc<LogPage>> {
+        let _operation = self.operation_lease()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
+        self.log_file_page_impl(path, limit, cursor, cancellation)
     }
 
     fn commit_details(&self, id: &CommitId) -> Result<CommitDetails> {
@@ -1334,6 +1346,18 @@ impl GitRepository for GixRepo {
         let remotes = self.list_remotes_impl()?;
         cancellation.check_cancelled()?;
         Ok(remotes)
+    }
+
+    fn list_remotes_with_push_destinations(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::tag_push::RemoteListing> {
+        let _operation = self.operation_lease()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
+        cancellation.check_cancelled()?;
+        let listing = self.remote_listing_with_push_destinations()?;
+        cancellation.check_cancelled()?;
+        Ok(listing)
     }
 
     fn list_remote_branches(&self, cancellation: &CancellationToken) -> Result<Vec<RemoteBranch>> {
@@ -2272,6 +2296,11 @@ impl GitRepository for GixRepo {
     fn remove_worktree_with_output(&self, path: &Path) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.remove_worktree_with_output_impl(path)
+    }
+
+    fn unregister_missing_worktree(&self, path: &Path) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.unregister_missing_worktree_impl(path)
     }
 
     fn force_remove_worktree_with_output(&self, path: &Path) -> Result<CommandOutput> {

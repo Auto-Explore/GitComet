@@ -1024,11 +1024,6 @@ pub(crate) fn focused_mergetool_target_path(
         return relative.to_path_buf();
     }
 
-    let normalized_conflicted = canonicalize_path(conflicted_file_path.to_path_buf());
-    if let Ok(relative) = normalized_conflicted.strip_prefix(repo_path) {
-        return relative.to_path_buf();
-    }
-
     conflicted_file_path.to_path_buf()
 }
 

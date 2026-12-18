@@ -71,6 +71,14 @@ impl std::fmt::Display for LineStatsGeneration {
     }
 }
 
+/// One complete enumeration. An in-scope checkout with no dirty summary
+/// is clean or gone only if it is also absent from `unknown`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorktreeDirtyScan {
+    pub dirty: Vec<gitcomet_core::domain::WorktreeDirtySummary>,
+    pub unknown: rustc_hash::FxHashSet<PathBuf>,
+}
+
 /// A full linked-checkout refresh or an update to specific checkouts.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum WorktreeDirtyScope {

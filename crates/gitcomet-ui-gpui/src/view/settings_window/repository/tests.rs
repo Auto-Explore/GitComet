@@ -4,6 +4,7 @@ use super::super::{
 };
 use super::*;
 use crate::view::test_support::{click_with, redraw};
+use gitcomet_state::session;
 use gpui::size;
 use std::ops::Deref;
 use std::sync::Arc;

@@ -177,11 +177,8 @@ pub(super) fn conflict_file_source_fingerprint(file: &gitcomet_state::model::Con
     let side_fingerprint = |text: &Option<std::sync::Arc<str>>,
                             bytes: &Option<std::sync::Arc<[u8]>>,
                             side_domain: &str| {
-        let value = if text.is_some() {
-            shared_text_fingerprint(text)
-        } else {
-            shared_bytes_fingerprint(bytes)
-        };
+        // A BOM or encoding change can leave the decoded text unchanged.
+        let value = shared_text_fingerprint(text).rotate_left(17) ^ shared_bytes_fingerprint(bytes);
         sampled_content_fingerprint(&value.to_le_bytes(), side_domain)
     };
 

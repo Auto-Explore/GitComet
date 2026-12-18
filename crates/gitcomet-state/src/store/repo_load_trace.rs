@@ -196,6 +196,7 @@ mod tests {
                 Effect::Persistence(PersistenceEffect::PersistSession {
                     repo_id: Some(RepoId(7)),
                     action: "save session",
+                    recent: Vec::new(),
                 }),
                 "PersistSession",
             ),
@@ -254,7 +255,10 @@ mod tests {
             internal_msg_name(&InternalMsg::WorktreeDirtyLoaded {
                 repo_id: RepoId(7),
                 scope: crate::model::WorktreeDirtyScope::All,
-                result: Ok(Vec::new()),
+                result: Ok(crate::model::WorktreeDirtyScan {
+                    dirty: Vec::new(),
+                    ..Default::default()
+                }),
             }),
             "WorktreeDirtyLoaded"
         );

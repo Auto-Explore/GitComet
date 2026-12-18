@@ -5,6 +5,35 @@ use crate::session;
 use crate::store::{executor::TaskExecutor, worker_channel::StoreWorkerSender};
 use std::sync::{Arc, RwLock};
 
+pub(in crate::store) fn forget_recent(
+    executor: &TaskExecutor,
+    msg_tx: StoreWorkerSender,
+    removal: Arc<session::PendingRecentRemoval>,
+) {
+    schedule_recent(
+        executor,
+        msg_tx,
+        move || removal.persist(),
+        PersistenceFailure {
+            repo_id: None,
+            action: "forgetting a recent repository",
+        },
+    );
+}
+
+fn schedule_recent(
+    executor: &TaskExecutor,
+    msg_tx: StoreWorkerSender,
+    write: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    failure: PersistenceFailure,
+) {
+    executor.spawn(move || {
+        if let Err(error) = write() {
+            util::send_or_log(&msg_tx, failure.message(error));
+        }
+    });
+}
+
 pub(super) fn schedule(
     session_persist_executor: &TaskExecutor,
     thread_state: &Arc<RwLock<Arc<AppState>>>,
@@ -20,33 +49,33 @@ pub(super) fn schedule(
                 }
             });
         }
-        PersistenceEffect::PersistSession { .. } => {
-            let Some(session_file_path) = session::default_session_file_path() else {
+        PersistenceEffect::PersistSession { recent, .. } => {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
-            let state_snapshot = {
-                let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
-                Arc::clone(&state)
+            // The queue must not retain an AppState (history, diffs, previews).
+            // Release the read lock before projecting the ordered tab keys.
+            let state = Arc::clone(&thread_state.read().unwrap_or_else(|e| e.into_inner()));
+            let update = session::RepoUpdate {
+                tabs: session::snapshot_repos_from_state(&state),
+                recent,
             };
             session_persist_executor.spawn(move || {
-                if let Err(error) =
-                    session::persist_from_state_to_path(&state_snapshot, &session_file_path)
-                {
+                if let Err(error) = update.persist(&session_file_path) {
                     util::send_or_log(&msg_tx, failure.message(error));
                 }
             });
         }
         PersistenceEffect::PersistRecentRepo { workdir, .. } => {
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
-            session_persist_executor.spawn(move || {
-                if let Err(error) =
-                    session::persist_recent_repo_to_path(&workdir, &session_file_path)
-                {
-                    util::send_or_log(&msg_tx, failure.message(error));
-                }
-            });
+            schedule_recent(
+                session_persist_executor,
+                msg_tx,
+                move || session::persist_recent_repo_to_path(&workdir, &path),
+                failure,
+            );
         }
         PersistenceEffect::PersistRepoHistoryMode {
             repo_id,
@@ -69,7 +98,7 @@ pub(super) fn schedule(
             }) {
                 return;
             }
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {
@@ -97,7 +126,7 @@ pub(super) fn schedule(
             if updates.is_empty() {
                 return;
             }
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {
@@ -111,7 +140,7 @@ pub(super) fn schedule(
         PersistenceEffect::PersistRepoHistoryAuthorFilter {
             workdir, author, ..
         } => {
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {
@@ -125,7 +154,7 @@ pub(super) fn schedule(
             });
         }
         PersistenceEffect::PersistRepoHistoryFocus { workdir, focus, .. } => {
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {
@@ -147,6 +176,9 @@ pub(super) fn schedule(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 struct PersistenceFailure {
     repo_id: Option<crate::model::RepoId>,
@@ -170,7 +202,9 @@ impl PersistenceEffect {
                 repo_id: Some(*repo_id),
                 action: "updating repository preferences",
             },
-            Self::PersistSession { repo_id, action }
+            Self::PersistSession {
+                repo_id, action, ..
+            }
             | Self::PersistRecentRepo {
                 repo_id, action, ..
             }

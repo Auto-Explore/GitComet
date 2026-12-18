@@ -1,7 +1,7 @@
 use crate::model::{BranchExistsPromptOperation, BranchExistsPromptState, StashTarget};
 use crate::msg::{
     InternalMsg, Msg, RepoActionKind, RepoPathList, StageGuard, StageRequest, StageSelection,
-    StashSubmission,
+    StashAction, StashSubmission,
 };
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
@@ -1175,13 +1175,6 @@ fn schedule_stash_all(
         },
         repo_action_finished(RepoActionKind::Stash),
     );
-}
-
-pub(super) enum StashAction {
-    Apply,
-    Pop,
-    Drop,
-    Branch(String),
 }
 
 fn resolve_stash_index(

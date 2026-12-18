@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::preferences::patch::{last_queued, take_queued};
 use crate::view::test_support::TestBackend;
 use gitcomet_core::process::{GitExecutableAvailability, GitExecutablePreference, GitRuntimeState};
 use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent};

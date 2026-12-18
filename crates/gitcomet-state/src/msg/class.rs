@@ -205,6 +205,13 @@ fn indexed_history(message: &IndexedHistoryMsg) -> MsgClass<'_> {
     }
 }
 
+fn file_history(action: &super::FileHistoryAction) -> MsgClass<'_> {
+    match action {
+        super::FileHistoryAction::Open { .. } => GIT,
+        super::FileHistoryAction::Close { .. } => PLAIN,
+    }
+}
+
 fn fetch(message: &FetchMsg) -> MsgClass<'_> {
     match message {
         FetchMsg::All { .. } | FetchMsg::Remote { .. } | FetchMsg::Refspecs { .. } => GIT,
@@ -354,7 +361,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::LoadReflog { .. } => GIT,
         Msg::LoadRecentCommitMessages { .. } => GIT,
         Msg::LoadHoverCommitMessage { .. } => GIT,
-        Msg::LoadFileHistory { .. } => GIT,
+        Msg::FileHistory { action, .. } => file_history(action),
         Msg::LoadBlame { .. } => GIT,
         Msg::LoadWorktrees { .. } => GIT,
         Msg::LoadWorktreeDirty { .. } => GIT,

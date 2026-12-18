@@ -84,20 +84,13 @@ impl PopoverHost {
                 return;
             }
         };
-        let store = self.store.clone();
+        let request = self.store.repository_read(repo_id, lifetime);
         let (snapshots, cleanup) = Snapshots::for_app(cx);
         cx.spawn(async move |host, cx| {
-            let run = move || {
-                let repo = store
-                    .repository(repo_id, lifetime)
-                    .ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
-                snapshots.run(repo.as_ref(), &target, kind, tool)
-            };
-            let result = if crate::ui_runtime::current().uses_background_compute() {
-                smol::unblock(run).await
-            } else {
-                run()
-            };
+            let Some(result) = request.run(gitcomet_core::services::CancellationToken::new(), move |repo, _| {
+                let repo = repo.ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
+                snapshots.run(repo, &target, kind, tool)
+            }).await else { return };
             drop(cleanup);
             let _ = host.update(cx, |host, cx| match result {
                 Ok(DifftoolOutcome::Launched) => {}
@@ -136,8 +129,8 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.bare_action_reason(&action).is_some() {
-            self.explain_working_tree_required(cx);
+        if let Some(reason) = self.bare_action_reason(&action) {
+            self.explain_unavailable(reason, cx);
             return;
         }
         let mut close_after_action = true;
@@ -607,7 +600,7 @@ impl PopoverHost {
                 // guard keeps it that way: a pin is what keeps a closed
                 // repository listed, so forgetting one would strand it.
                 if !self.cached_pinned_repos.contains(&path) {
-                    let _ = crate::session_writes::remove_recent_repo(&path);
+                    self.store.forget_recent_repo(&path);
                     self.cached_recent_repos.retain(|recent| recent != &path);
                 }
                 close_after_action = false;
@@ -1121,21 +1114,15 @@ impl PopoverHost {
             ContextMenuAction::SquashRef { repo_id, reference } => {
                 self.store.dispatch(Msg::SquashRef { repo_id, reference });
             }
-            ContextMenuAction::ApplyStash { repo_id, stash } => {
-                self.store.dispatch(Msg::ApplyStash { repo_id, stash });
-            }
-            ContextMenuAction::PopStash { repo_id, stash } => {
-                self.store.dispatch(Msg::PopStash { repo_id, stash });
-            }
-            ContextMenuAction::DropStashConfirm { repo_id, stash } => {
-                let anchor = self.popover_anchor_point();
-                self.open_popover_at(
-                    PopoverKind::StashDropConfirm { repo_id, stash },
-                    anchor,
-                    window,
-                    cx,
-                );
-                return;
+            ContextMenuAction::Stash {
+                repo_id,
+                stash,
+                purpose,
+            } => {
+                if let Some(confirm) = self.pick_stash(repo_id, &stash, purpose, cx) {
+                    self.open_popover_at(confirm, self.popover_anchor_point(), window, cx);
+                    return;
+                }
             }
             ContextMenuAction::PushWithTags { repo_id, mode } => {
                 let anchor = self.popover_anchor_point();
@@ -1158,7 +1145,7 @@ impl PopoverHost {
                         self.open_popover_at(
                             PopoverKind::PushSetUpstreamPrompt {
                                 repo_id,
-                                remote,
+                                remote: remote.to_owned(),
                                 configure_only_for: None,
                             },
                             anchor,

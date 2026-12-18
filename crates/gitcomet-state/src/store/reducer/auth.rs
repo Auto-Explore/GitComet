@@ -122,10 +122,12 @@ fn cancel_auth_validation(state: &mut AppState) {
 /// it: that failure is reported as an ordinary error instead, and its
 /// operation can be retried once the pending prompt is answered.
 fn may_install_auth_prompt(state: &AppState, prompt: &AuthPromptState) -> bool {
-    state
-        .auth_prompt
-        .as_ref()
-        .is_none_or(|pending| pending.operation == prompt.operation)
+    auth_operation_repo_id(&prompt.operation)
+        .is_none_or(|id| state.repos.iter().any(|repo| repo.id == id))
+        && state
+            .auth_prompt
+            .as_ref()
+            .is_none_or(|pending| pending.operation == prompt.operation)
 }
 
 fn auth_operation_repo_id(operation: &AuthRetryOperation) -> Option<RepoId> {
@@ -313,7 +315,7 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
         },
         RepoCommandKind::SquashRef { reference } => Msg::SquashRef { repo_id, reference },
         RepoCommandKind::Push => Msg::Push { repo_id },
-        RepoCommandKind::PushWithTags { request } => Msg::PushWithTags { repo_id, request },
+        RepoCommandKind::PushWithTags { push } => Msg::PushWithTags { repo_id, push },
         RepoCommandKind::PushAfterCommit {
             target,
             set_upstream,

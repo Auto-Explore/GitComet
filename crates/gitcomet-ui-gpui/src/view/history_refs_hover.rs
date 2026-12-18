@@ -23,14 +23,6 @@ struct HistoryRefsHoverState {
     items: Arc<[HistoryRefListItem]>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct HistoryRefsHoverLayout {
-    anchor: Point<Pixels>,
-    anchor_corner: Anchor,
-    panel_w: Pixels,
-    max_panel_h: Pixels,
-}
-
 fn same_history_refs_hover_state(lhs: &HistoryRefsHoverState, rhs: &HistoryRefsHoverState) -> bool {
     lhs.repo_id == rhs.repo_id
         && lhs.commit_id == rhs.commit_id
@@ -404,56 +396,6 @@ impl HistoryRefsHoverHost {
     }
 }
 
-fn history_refs_hover_layout(
-    source: Bounds<Pixels>,
-    source_pointer_x: Pixels,
-    window_size: Size<Pixels>,
-    preferred_panel_w: Pixels,
-    preferred_max_panel_h: Pixels,
-    pointer_inset: Pixels,
-    gap: Pixels,
-    margin: Pixels,
-) -> HistoryRefsHoverLayout {
-    let horizontal_margin = margin.min(window_size.width * 0.5);
-    let min_x = horizontal_margin;
-    let max_right = (window_size.width - horizontal_margin).max(min_x);
-    let available_w = (max_right - min_x).max(px(0.0));
-    let panel_w = preferred_panel_w.min(available_w);
-    let max_x = (max_right - panel_w).max(min_x);
-    let pointer_inset = pointer_inset.min(panel_w * 0.5).max(px(0.0));
-    let mut preferred_x = source.left();
-    if source_pointer_x < preferred_x + pointer_inset {
-        preferred_x = source_pointer_x - pointer_inset;
-    } else if source_pointer_x > preferred_x + panel_w - pointer_inset {
-        preferred_x = source_pointer_x - panel_w + pointer_inset;
-    }
-    let anchor_x = preferred_x.max(min_x).min(max_x);
-
-    let vertical_margin = margin.min(window_size.height * 0.5);
-    let min_y = vertical_margin;
-    let max_y = (window_size.height - vertical_margin).max(min_y);
-    let below_anchor_y = (source.bottom() + gap).max(min_y).min(max_y);
-    let above_anchor_y = (source.top() - gap).max(min_y).min(max_y);
-    let below_h = preferred_max_panel_h.min((max_y - below_anchor_y).max(px(0.0)));
-    let above_h = preferred_max_panel_h.min((above_anchor_y - min_y).max(px(0.0)));
-
-    if above_h > below_h {
-        HistoryRefsHoverLayout {
-            anchor: point(anchor_x, above_anchor_y),
-            anchor_corner: Anchor::BottomLeft,
-            panel_w,
-            max_panel_h: above_h,
-        }
-    } else {
-        HistoryRefsHoverLayout {
-            anchor: point(anchor_x, below_anchor_y),
-            anchor_corner: Anchor::TopLeft,
-            panel_w,
-            max_panel_h: below_h,
-        }
-    }
-}
-
 impl Render for HistoryRefsHoverHost {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let Some(state) = self.state.clone() else {
@@ -469,12 +411,11 @@ impl Render for HistoryRefsHoverHost {
         let margin = ui_scale.px(8.0);
         let window_size = window.viewport_size();
         let source = state.source_bounds;
-        let layout = history_refs_hover_layout(
+        let layout = hover_layout::place(
             source,
             state.source_pointer_x,
             window_size,
-            panel_w,
-            max_panel_h,
+            size(panel_w, max_panel_h),
             pointer_inset,
             gap,
             margin,
@@ -697,12 +638,14 @@ mod tests {
 
     #[test]
     fn history_refs_hover_layout_clamps_right_and_chooses_above_near_bottom() {
-        let layout = history_refs_hover_layout(
+        let layout = hover_layout::place(
             Bounds::new(point(px(280.0), px(150.0)), size(px(20.0), px(16.0))),
             px(290.0),
             size(px(300.0), px(180.0)),
-            px(HISTORY_REFS_HOVER_WIDTH_PX),
-            px(HISTORY_REFS_HOVER_MAX_HEIGHT_PX),
+            size(
+                px(HISTORY_REFS_HOVER_WIDTH_PX),
+                px(HISTORY_REFS_HOVER_MAX_HEIGHT_PX),
+            ),
             px(HISTORY_REFS_HOVER_POINTER_INSET_PX),
             px(0.0),
             px(8.0),
@@ -719,12 +662,14 @@ mod tests {
 
     #[test]
     fn history_refs_hover_layout_shrinks_width_in_narrow_viewport() {
-        let layout = history_refs_hover_layout(
+        let layout = hover_layout::place(
             Bounds::new(point(px(140.0), px(40.0)), size(px(16.0), px(16.0))),
             px(148.0),
             size(px(160.0), px(240.0)),
-            px(HISTORY_REFS_HOVER_WIDTH_PX),
-            px(HISTORY_REFS_HOVER_MAX_HEIGHT_PX),
+            size(
+                px(HISTORY_REFS_HOVER_WIDTH_PX),
+                px(HISTORY_REFS_HOVER_MAX_HEIGHT_PX),
+            ),
             px(HISTORY_REFS_HOVER_POINTER_INSET_PX),
             px(0.0),
             px(8.0),
@@ -737,12 +682,14 @@ mod tests {
 
     #[test]
     fn history_refs_hover_layout_uses_below_when_more_space_is_below() {
-        let layout = history_refs_hover_layout(
+        let layout = hover_layout::place(
             Bounds::new(point(px(24.0), px(20.0)), size(px(40.0), px(16.0))),
             px(44.0),
             size(px(320.0), px(220.0)),
-            px(HISTORY_REFS_HOVER_WIDTH_PX),
-            px(HISTORY_REFS_HOVER_MAX_HEIGHT_PX),
+            size(
+                px(HISTORY_REFS_HOVER_WIDTH_PX),
+                px(HISTORY_REFS_HOVER_MAX_HEIGHT_PX),
+            ),
             px(HISTORY_REFS_HOVER_POINTER_INSET_PX),
             px(0.0),
             px(8.0),
@@ -756,12 +703,14 @@ mod tests {
 
     #[test]
     fn history_refs_hover_layout_keeps_source_pointer_inside_panel_top_edge() {
-        let layout = history_refs_hover_layout(
+        let layout = hover_layout::place(
             Bounds::new(point(px(24.0), px(20.0)), size(px(360.0), px(16.0))),
             px(340.0),
             size(px(520.0), px(220.0)),
-            px(HISTORY_REFS_HOVER_WIDTH_PX),
-            px(HISTORY_REFS_HOVER_MAX_HEIGHT_PX),
+            size(
+                px(HISTORY_REFS_HOVER_WIDTH_PX),
+                px(HISTORY_REFS_HOVER_MAX_HEIGHT_PX),
+            ),
             px(HISTORY_REFS_HOVER_POINTER_INSET_PX),
             px(0.0),
             px(8.0),

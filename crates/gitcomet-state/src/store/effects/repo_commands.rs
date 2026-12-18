@@ -1,6 +1,6 @@
 use crate::model::{AppState, Loadable, SubmoduleTrustPromptOperation};
-use crate::msg::RepoCommandEffect;
 use crate::msg::{InternalMsg, Msg, RepoCommandKind};
+use crate::msg::{RepoCommandEffect, WorktreeRemoval, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::{DiffTarget, Upstream};
@@ -134,12 +134,12 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
             fast_forward,
         } => merge_ref_context(reference, *fast_forward),
         RepoCommandKind::SquashRef { reference } => reference.clone(),
-        RepoCommandKind::PushWithTags { request } => format!(
+        RepoCommandKind::PushWithTags { push } => format!(
             "{} → {}/{} · {}",
-            request.local_branch,
-            request.remote,
-            request.branch,
-            request.mode.flag()
+            push.request.local_branch,
+            push.request.remote,
+            push.request.branch,
+            push.request.mode.flag()
         ),
         RepoCommandKind::Push | RepoCommandKind::ForcePush => {
             "Current branch → configured upstream".to_string()
@@ -556,23 +556,25 @@ struct SaveWorktreeFileRequest {
     contents: crate::msg::ContentBytes,
     expected_contents: Option<std::sync::Arc<[u8]>>,
     stage: bool,
-    completion: Option<smol::channel::Sender<bool>>,
+    completion: Option<smol::channel::Sender<WorktreeSaveOutcome>>,
 }
 
-struct SaveCompletion(Option<smol::channel::Sender<bool>>);
+struct SaveCompletion(Option<smol::channel::Sender<WorktreeSaveOutcome>>);
 
 impl SaveCompletion {
-    fn finish(mut self, succeeded: bool) {
+    fn finish(mut self, outcome: WorktreeSaveOutcome) {
         if let Some(sender) = self.0.take() {
-            let _ = sender.try_send(succeeded);
+            let _ = sender.try_send(outcome);
         }
     }
 }
 
 impl Drop for SaveCompletion {
     fn drop(&mut self) {
-        if let Some(sender) = self.0.take() {
-            let _ = sender.try_send(false);
+        if !std::thread::panicking()
+            && let Some(sender) = self.0.take()
+        {
+            let _ = sender.try_send(WorktreeSaveOutcome::WriteFailed);
         }
     }
 }
@@ -604,6 +606,7 @@ fn schedule_save_worktree_file(
             stage,
         },
         move |repo| {
+            let mut outcome = WorktreeSaveOutcome::WriteFailed;
             let result = (|| {
                 let mut filesystem = engine.lock().unwrap_or_else(|e| e.into_inner());
                 let (relative_path, full) =
@@ -615,8 +618,11 @@ fn schedule_save_worktree_file(
                     expected_contents.as_deref(),
                 )?;
                 if stage {
-                    let path_ref: &Path = &relative_path;
-                    repo.stage(&[path_ref])?;
+                    outcome = WorktreeSaveOutcome::WrittenButStageFailed;
+                    repo.stage(&[&relative_path])?;
+                    outcome = WorktreeSaveOutcome::WrittenAndStaged;
+                } else {
+                    outcome = WorktreeSaveOutcome::Written;
                 }
                 Ok(CommandOutput {
                     command: format!(
@@ -629,7 +635,7 @@ fn schedule_save_worktree_file(
                     exit_code: Some(0),
                 })
             })();
-            completion.finish(result.is_ok());
+            completion.finish(outcome);
             result
         },
     );
@@ -646,20 +652,26 @@ fn guarded_worktree_save(
             .with_source(error)
             .with_context("save worktree file", Some(path))
     };
-    let version = match gitcomet_core::filesystem::DiskVersion::read(path) {
+    use gitcomet_core::filesystem::DiskVersion;
+    let version = match DiskVersion::read_file(path, u64::MAX) {
         Ok(version) => Some(version),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(io_error(error)),
     };
-    let current = match std::fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(io_error(error)),
+    let unchanged = match (&version, expected_contents) {
+        (None, None) => true,
+        (Some(actual), Some(expected)) => {
+            *actual == DiskVersion::from_loaded_bytes(path, expected).map_err(io_error)?
+        }
+        _ => false,
     };
-    if current.as_deref() != expected_contents {
+    if !unchanged {
         return Err(Error::new(ErrorKind::Backend(
             "The file changed on disk. Reload the conflict before saving; the current file was preserved.".into(),
         )));
+    }
+    if expected_contents == Some(contents) {
+        return Ok(());
     }
     filesystem
         .save(path, contents, version.as_ref(), false)
@@ -876,37 +888,36 @@ fn schedule_remove_worktree(
     repo_id: RepoId,
     path: PathBuf,
     delete_branch: Option<String>,
-    force: bool,
+    removal: WorktreeRemoval,
 ) {
-    let command = if force {
-        RepoCommandKind::ForceRemoveWorktree {
-            path: path.clone(),
-            delete_branch: delete_branch.clone(),
-        }
-    } else {
-        RepoCommandKind::RemoveWorktree {
-            path: path.clone(),
-            delete_branch: delete_branch.clone(),
-        }
-    };
+    let command = removal.command(path.clone(), delete_branch.clone());
     schedule_repo_command(executor, repos, msg_tx, repo_id, command, move |repo| {
         // A checkout can change while the confirmation is open. Check the
         // live registration again on each attempt, including a force retry.
-        if let Some(branch) = delete_branch {
+        if delete_branch.is_some() || removal == WorktreeRemoval::UnregisterMissing {
             let trees = repo.list_worktrees(&gitcomet_core::services::CancellationToken::new())?;
-            if !trees.iter().any(|tree| {
-                tree.path == path && !tree.detached && tree.branch.as_ref() == Some(&branch)
-            }) {
+            let tree = trees.iter().find(|tree| tree.path == path);
+            if let Some(branch) = delete_branch
+                && tree.is_none_or(|tree| tree.detached || tree.branch.as_ref() != Some(&branch))
+            {
                 return Err(Error::new(ErrorKind::Backend(format!(
                     "the worktree at '{}' no longer has branch '{branch}' checked out",
                     path.display()
                 ))));
             }
+            if removal == WorktreeRemoval::UnregisterMissing
+                && tree.is_none_or(|tree| !tree.missing)
+            {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "the worktree at '{}' is no longer listed as missing",
+                    path.display()
+                ))));
+            }
         }
-        if force {
-            repo.force_remove_worktree_with_output(&path)
-        } else {
-            repo.remove_worktree_with_output(&path)
+        match removal {
+            WorktreeRemoval::Normal => repo.remove_worktree_with_output(&path),
+            WorktreeRemoval::Force => repo.force_remove_worktree_with_output(&path),
+            WorktreeRemoval::UnregisterMissing => repo.unregister_missing_worktree(&path),
         }
     });
 }
@@ -1468,7 +1479,7 @@ fn schedule_push_with_tags(
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
-    request: gitcomet_core::tag_push::TagPushRequest,
+    push: crate::msg::TagPushCommand,
     auth: Option<StagedGitAuth>,
 ) {
     schedule_repo_command_with_context(
@@ -1476,17 +1487,15 @@ fn schedule_push_with_tags(
         repos,
         msg_tx,
         repo_id,
-        RepoCommandKind::PushWithTags {
-            request: request.clone(),
-        },
+        RepoCommandKind::PushWithTags { push: push.clone() },
         Some(format!(
             "{} → {}/{} · {}",
-            request.local_branch,
-            request.remote,
-            request.branch,
-            request.mode.flag()
+            push.request.local_branch,
+            push.request.remote,
+            push.request.branch,
+            push.request.mode.flag()
         )),
-        move |repo| run_with_git_auth(auth, || repo.push_with_tags(&request)),
+        move |repo| run_with_git_auth(auth, || repo.push_with_tags(&push.request)),
     );
 }
 
@@ -2541,16 +2550,16 @@ pub(super) fn schedule(
             repo_id,
             path,
             delete_branch,
-        } => {
-            schedule_remove_worktree(executor, repos, msg_tx, repo_id, path, delete_branch, false);
-        }
-        RepoCommandEffect::ForceRemoveWorktree {
+            removal,
+        } => schedule_remove_worktree(
+            executor,
+            repos,
+            msg_tx,
             repo_id,
             path,
             delete_branch,
-        } => {
-            schedule_remove_worktree(executor, repos, msg_tx, repo_id, path, delete_branch, true);
-        }
+            removal,
+        ),
         RepoCommandEffect::CheckSubmoduleAddTrust {
             repo_id,
             url,
@@ -2818,9 +2827,9 @@ pub(super) fn schedule(
         }
         RepoCommandEffect::PushWithTags {
             repo_id,
-            request,
+            push,
             auth,
-        } => schedule_push_with_tags(executor, repos, msg_tx, repo_id, request, auth),
+        } => schedule_push_with_tags(executor, repos, msg_tx, repo_id, push, auth),
         RepoCommandEffect::Push { repo_id, auth } => schedule_push(
             executor,
             repos,

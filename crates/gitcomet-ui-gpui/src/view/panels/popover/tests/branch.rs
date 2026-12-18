@@ -3032,6 +3032,14 @@ mod checkout_picker {
             "expected the plain delete list to render"
         );
     }
+
+    #[gpui::test]
+    fn filtered_branch_menu_enter_requires_a_highlighted_action(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);
+        super::super::check_filtered_row_menu_enter("picker_prompt_item_1", &view, cx);
+    }
+
     /// Right-clicking a branch row floats the very menu that branch's sidebar row
     /// opens — asserted against that model rather than a copied list, so the two
     /// cannot drift apart.

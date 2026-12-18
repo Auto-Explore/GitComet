@@ -1,4 +1,4 @@
-use super::{InternalMsg, RepoCommandKind};
+use super::{InternalMsg, RepoCommandKind, WorktreeSaveOutcome};
 use crate::model::{RepoId, SubmoduleTrustPromptOperation};
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
@@ -9,6 +9,28 @@ use gitcomet_core::services::{
     SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorktreeRemoval {
+    Normal,
+    Force,
+    UnregisterMissing,
+}
+
+impl WorktreeRemoval {
+    pub(crate) fn command(self, path: PathBuf, delete_branch: Option<String>) -> RepoCommandKind {
+        match self {
+            Self::Normal | Self::UnregisterMissing => RepoCommandKind::RemoveWorktree {
+                path,
+                delete_branch,
+            },
+            Self::Force => RepoCommandKind::ForceRemoveWorktree {
+                path,
+                delete_branch,
+            },
+        }
+    }
+}
 
 /// A Git Flow command, with the sign-in a retry after a prompt staged.
 #[derive(Clone, Debug)]
@@ -26,7 +48,7 @@ pub enum RepoCommandEffect {
         contents: super::message::ContentBytes,
         expected_contents: Option<std::sync::Arc<[u8]>>,
         stage: bool,
-        completion: Option<smol::channel::Sender<bool>>,
+        completion: Option<smol::channel::Sender<WorktreeSaveOutcome>>,
     },
     AppendGitignorePatterns {
         repo_id: RepoId,
@@ -86,11 +108,7 @@ pub enum RepoCommandEffect {
         repo_id: RepoId,
         path: PathBuf,
         delete_branch: Option<String>,
-    },
-    ForceRemoveWorktree {
-        repo_id: RepoId,
-        path: PathBuf,
-        delete_branch: Option<String>,
+        removal: WorktreeRemoval,
     },
     CheckSubmoduleAddTrust {
         repo_id: RepoId,
@@ -221,7 +239,7 @@ pub enum RepoCommandEffect {
     },
     PushWithTags {
         repo_id: RepoId,
-        request: gitcomet_core::tag_push::TagPushRequest,
+        push: super::TagPushCommand,
         auth: Option<StagedGitAuth>,
     },
     Push {
@@ -418,7 +436,6 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::ApplyPatch { .. }
             | RepoCommandEffect::AddWorktree { .. }
             | RepoCommandEffect::RemoveWorktree { .. }
-            | RepoCommandEffect::ForceRemoveWorktree { .. }
             | RepoCommandEffect::CheckSubmoduleAddTrust { .. }
             | RepoCommandEffect::CheckSubmoduleUpdateTrust { .. }
             | RepoCommandEffect::CheckSubmoduleLoadTrust { .. }
@@ -465,6 +482,19 @@ impl RepoCommandEffect {
     pub(crate) fn git_auth_slot(&mut self) -> Option<&mut Option<StagedGitAuth>> {
         match_git_auth!(self, auth => Some(auth))
     }
+}
+
+fn failed_save(
+    repo_id: RepoId,
+    path: PathBuf,
+    stage: bool,
+    completion: Option<smol::channel::Sender<WorktreeSaveOutcome>>,
+    error: gitcomet_core::error::Error,
+) -> InternalMsg {
+    if let Some(reply) = completion {
+        let _ = reply.try_send(WorktreeSaveOutcome::WriteFailed);
+    }
+    RepoCommandKind::SaveWorktreeFile { path, stage }.finished(repo_id, Err(error))
 }
 
 impl RepoCommandEffect {
@@ -537,10 +567,9 @@ impl RepoCommandEffect {
                 repo_id,
                 path,
                 stage,
+                completion,
                 ..
-            } => Some(
-                RepoCommandKind::SaveWorktreeFile { path, stage }.finished(repo_id, Err(error)),
-            ),
+            } => Some(failed_save(repo_id, path, stage, completion, error)),
             RepoCommandEffect::AppendGitignorePatterns { repo_id, patterns } => Some(
                 RepoCommandKind::AppendGitignorePatterns { patterns }.finished(repo_id, Err(error)),
             ),
@@ -623,23 +652,11 @@ impl RepoCommandEffect {
                 repo_id,
                 path,
                 delete_branch,
+                removal,
             } => Some(
-                RepoCommandKind::RemoveWorktree {
-                    path,
-                    delete_branch,
-                }
-                .finished(repo_id, Err(error)),
-            ),
-            RepoCommandEffect::ForceRemoveWorktree {
-                repo_id,
-                path,
-                delete_branch,
-            } => Some(
-                RepoCommandKind::ForceRemoveWorktree {
-                    path,
-                    delete_branch,
-                }
-                .finished(repo_id, Err(error)),
+                removal
+                    .command(path, delete_branch)
+                    .finished(repo_id, Err(error)),
             ),
             effect @ (RepoCommandEffect::CheckSubmoduleAddTrust { .. }
             | RepoCommandEffect::CheckSubmoduleUpdateTrust { .. }
@@ -776,9 +793,9 @@ impl RepoCommandEffect {
             RepoCommandEffect::SquashRef { repo_id, reference } => {
                 Some(RepoCommandKind::SquashRef { reference }.finished(repo_id, Err(error)))
             }
-            RepoCommandEffect::PushWithTags {
-                repo_id, request, ..
-            } => Some(RepoCommandKind::PushWithTags { request }.finished(repo_id, Err(error))),
+            RepoCommandEffect::PushWithTags { repo_id, push, .. } => {
+                Some(RepoCommandKind::PushWithTags { push }.finished(repo_id, Err(error)))
+            }
             RepoCommandEffect::Push { repo_id, .. } => {
                 Some(RepoCommandKind::Push.finished(repo_id, Err(error)))
             }

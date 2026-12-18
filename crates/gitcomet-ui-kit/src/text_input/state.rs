@@ -769,14 +769,62 @@ impl PlainLineLayouts {
     }
 }
 
+/// Wrapped measurements can uncover new rows on each shaping pass. Keep
+/// the lines each pass actually shapes, including edits and the caret outside
+/// the viewport. An unmeasured row has the same empty layout as before.
+#[derive(Debug)]
+pub(super) struct WrappedLines {
+    line_count: usize,
+    shaped: FxHashMap<usize, EditorLine>,
+    empty: EditorLine,
+}
+
+impl WrappedLines {
+    pub(super) fn new(line_count: usize) -> Self {
+        Self {
+            line_count,
+            shaped: FxHashMap::default(),
+            empty: EditorLine::default(),
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.line_count
+    }
+
+    pub(super) fn get(&self, ix: usize) -> Option<&EditorLine> {
+        (ix < self.line_count).then(|| self.shaped.get(&ix).unwrap_or(&self.empty))
+    }
+
+    pub(super) fn is_shaped(&self, ix: usize) -> bool {
+        self.shaped.contains_key(&ix)
+    }
+
+    pub(super) fn insert(&mut self, ix: usize, layout: EditorLine) {
+        debug_assert!(ix < self.line_count);
+        self.shaped.insert(ix, layout);
+    }
+
+    #[cfg(test)]
+    pub(super) fn capacity(&self) -> usize {
+        self.shaped.capacity()
+    }
+}
+
+impl std::ops::Index<usize> for WrappedLines {
+    type Output = EditorLine;
+    fn index(&self, ix: usize) -> &Self::Output {
+        self.get(ix).expect("line within wrapped layout")
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum TextInputLayout {
     Plain(PlainLineLayouts),
     TruncatedSingleLine(Arc<TruncatedLineLayout>),
     Wrapped {
-        lines: Vec<EditorLine>,
-        y_offsets: Vec<Pixels>,
-        row_counts: Vec<usize>,
+        lines: WrappedLines,
+        y_offsets: Arc<[Pixels]>,
     },
 }
 
@@ -857,6 +905,7 @@ impl LayoutState {
 }
 
 pub(super) struct WrapState {
+    pub(super) geometry: super::wrap::WrapGeometry,
     pub(super) cache: Option<WrapCache>,
     pub(super) last_rows: Option<usize>,
     pub(super) row_counts: Vec<usize>,
@@ -878,6 +927,7 @@ impl WrapState {
         Self {
             cache: None,
             last_rows: None,
+            geometry: Default::default(),
             row_counts: Vec::new(),
             row_counts_current: Vec::new(),
             row_counts_width: None,

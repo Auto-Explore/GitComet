@@ -626,7 +626,8 @@ fn concurrent_last_app_store_drops_shutdown_worker_once() {
         .expect("expected final AppStore drop to send worker shutdown")
     {
         super::worker_channel::StoreWorkerCommand::Shutdown => {}
-        super::worker_channel::StoreWorkerCommand::BarrierForTest(_)
+        super::worker_channel::StoreWorkerCommand::ForgetRecent(_)
+        | super::worker_channel::StoreWorkerCommand::Barrier(_)
         | super::worker_channel::StoreWorkerCommand::PauseForTest { .. }
         | super::worker_channel::StoreWorkerCommand::RepoMonitorBarrierForTest { .. } => {
             panic!("expected shutdown command, got worker barrier")
@@ -729,9 +730,6 @@ fn store_event_send_increments_failure_counter_when_receiver_closed() {
 
 #[test]
 fn closed_receiver_while_store_is_alive_increments_store_event_failure_counter() {
-    let _guard = send_failure_counter_test_lock();
-    let before = store_event_failure_count();
-
     let backend: Arc<dyn GitBackend> = Arc::new(FailingBackend);
     let (store, event_rx) = AppStore::new_test(backend);
     drop(event_rx);
@@ -741,24 +739,19 @@ fn closed_receiver_while_store_is_alive_increments_store_event_failure_counter()
         message: "probe".to_string(),
     });
 
-    let deadline = Instant::now() + Duration::from_secs(1);
-    loop {
-        let after = store_event_failure_count();
-        if after > before {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "expected active store receiver loss to be recorded"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    store.barrier_for_test().recv().unwrap();
+    assert!(
+        store
+            .msg_tx
+            .test_tasks
+            .event_failures
+            .load(Ordering::Relaxed)
+            > 0
+    );
 }
 
 #[test]
 fn dropping_receiver_then_last_store_suppresses_late_open_result_store_event_failures() {
-    let _guard = send_failure_counter_test_lock();
-    let before = store_event_failure_count();
     let (started_tx, started_rx) = mpsc::channel::<()>();
     let (release_tx, release_rx) = mpsc::channel::<()>();
     let backend: Arc<dyn GitBackend> = Arc::new(BlockingOpenBackend {
@@ -766,6 +759,8 @@ fn dropping_receiver_then_last_store_suppresses_late_open_result_store_event_fai
         release_rx: Mutex::new(release_rx),
     });
     let (store, event_rx) = AppStore::new_test(backend);
+    let tasks = Arc::clone(&store.msg_tx.test_tasks);
+    let done = tasks.completion();
 
     store.dispatch(Msg::OpenRepo(PathBuf::from("/tmp/gitcomet-blocking-open")));
     started_rx
@@ -780,9 +775,8 @@ fn dropping_receiver_then_last_store_suppresses_late_open_result_store_event_fai
     drop(event_rx);
     drop(store);
     let _ = release_tx.send(());
-    std::thread::sleep(Duration::from_millis(100));
-
-    assert_eq!(store_event_failure_count(), before);
+    done.recv().unwrap();
+    assert_eq!(tasks.event_failures.load(Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -939,10 +933,10 @@ fn switching_and_closing_tabs_do_not_wait_for_blocked_tag_loading() {
 
 #[test]
 fn selected_diff_results_after_store_drop_do_not_emit_store_event_failures() {
-    let _guard = send_failure_counter_test_lock();
-    let before = store_event_failure_count();
     let backend: Arc<dyn GitBackend> = Arc::new(FailingBackend);
     let (store, event_rx) = AppStore::new_test(backend);
+    let tasks = Arc::clone(&store.msg_tx.test_tasks);
+    let done = tasks.completion();
 
     let repo_id = RepoId(1);
     let spec = RepoSpec {
@@ -985,9 +979,8 @@ fn selected_diff_results_after_store_drop_do_not_emit_store_event_failures() {
         *released = true;
         condvar.notify_all();
     }
-    std::thread::sleep(Duration::from_millis(100));
-
-    assert_eq!(store_event_failure_count(), before);
+    done.recv().unwrap();
+    assert_eq!(tasks.event_failures.load(Ordering::Relaxed), 0);
 }
 
 #[test]

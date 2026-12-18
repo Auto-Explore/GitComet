@@ -143,7 +143,7 @@ fn search(
     let mut done = false;
     cache
         .search(
-            index,
+            &HistoryProjection::for_stashes(index.clone(), &[], &CancellationToken::new()).unwrap(),
             query,
             &Arc::default(),
             &CancellationToken::new(),
@@ -158,7 +158,7 @@ fn search(
             |chunk| {
                 assert!(!done);
                 done = chunk.done;
-                matches.extend(chunk.matches);
+                matches.extend_from_slice(&chunk.matches);
             },
         )
         .unwrap();
@@ -282,7 +282,8 @@ fn history_find_matches_stash_rows_on_what_they_show() {
         let mut found = Vec::new();
         cache
             .search(
-                &index,
+                &HistoryProjection::for_stashes(index.clone(), &stashes, &CancellationToken::new())
+                    .unwrap(),
                 &query(text),
                 &stashes,
                 &CancellationToken::new(),
@@ -293,7 +294,7 @@ fn history_find_matches_stash_rows_on_what_they_show() {
                         commits: commits[range].to_vec(),
                     })
                 },
-                |chunk| found.extend(chunk.matches),
+                |chunk| found.extend_from_slice(&chunk.matches),
             )
             .unwrap();
         assert_eq!(found, expected, "{text}");
@@ -383,7 +384,8 @@ fn history_find_interrupted_scans_keep_the_last_completed_result() {
         .unwrap();
         let cancellation = CancellationToken::new();
         let result = cache.search(
-            &replacement,
+            &HistoryProjection::for_stashes(replacement.clone(), &[], &CancellationToken::new())
+                .unwrap(),
             &match_case,
             &Arc::default(),
             &cancellation,
@@ -478,7 +480,7 @@ fn history_find_failed_reads_retry_without_losing_or_duplicating_cached_rows() {
     let index = index(&commits);
     let mut cache = HistoryFindCache::default();
     let result = cache.search(
-        &index,
+        &HistoryProjection::for_stashes(index.clone(), &[], &CancellationToken::new()).unwrap(),
         &query("fix"),
         &Arc::default(),
         &CancellationToken::new(),
@@ -509,7 +511,7 @@ fn history_find_cancelled_scans_do_not_cache_incomplete_results() {
     let mut cache = HistoryFindCache::default();
     let cancellation = CancellationToken::new();
     let result = cache.search(
-        &index,
+        &HistoryProjection::for_stashes(index.clone(), &[], &CancellationToken::new()).unwrap(),
         &query("fix"),
         &Arc::default(),
         &cancellation,
@@ -569,5 +571,100 @@ fn history_find_does_not_narrow_word_regex_or_new_sha_matches() {
             &commits,
             &HistoryFindQuery::new(second, options).unwrap(),
         );
+    }
+}
+
+#[test]
+fn dense_replay_shares_chunks_and_cancels_between_reports() {
+    use crate::history_find::HistoryMatchRows;
+    let count = 2 * CHUNK_ROWS + 13;
+    let mut commits = commits(count);
+    for commit in &mut commits {
+        commit.author = "needle".into();
+    }
+    let index = index(&commits);
+    let query = query("needle");
+    let mut cache = HistoryFindCache::default();
+    let mut first = Vec::new();
+    let mut done = false;
+    cache
+        .search(
+            &HistoryProjection::for_stashes(index.clone(), &[], &CancellationToken::new()).unwrap(),
+            &query,
+            &Arc::default(),
+            &CancellationToken::new(),
+            |range| {
+                Ok(HistoryRange {
+                    snapshot: index.snapshot.clone(),
+                    start: range.start,
+                    commits: commits[range].to_vec(),
+                })
+            },
+            |chunk| {
+                assert!(!done);
+                done = chunk.done;
+                assert!(chunk.matches.len() <= CHUNK_ROWS);
+                assert!(Arc::ptr_eq(&chunk.matches, &chunk.visible));
+                if !chunk.matches.is_empty() {
+                    first.push(chunk.matches);
+                }
+            },
+        )
+        .unwrap();
+    assert!(done);
+    assert!(first.len() >= 3);
+    let cached = &cache.previous.as_ref().unwrap().matches;
+    assert_eq!(cached.len(), first.len());
+    assert!(cached.iter().zip(&first).all(|(a, b)| Arc::ptr_eq(a, b)));
+
+    let token = CancellationToken::new();
+    let mut reports = 0;
+    let result = cache.search(
+        &HistoryProjection::for_stashes(index.clone(), &[], &CancellationToken::new()).unwrap(),
+        &query,
+        &Arc::default(),
+        &token,
+        |_| panic!("replay read the text"),
+        |chunk| {
+            reports += 1;
+            assert!(!chunk.done);
+            token.cancel();
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(reports, 1);
+
+    let mut rows = HistoryMatchRows::default();
+    let mut next = first.iter();
+    cache
+        .search(
+            &HistoryProjection::for_stashes(index.clone(), &[], &CancellationToken::new()).unwrap(),
+            &query,
+            &Arc::default(),
+            &CancellationToken::new(),
+            |_| panic!("replay read the text"),
+            |chunk| {
+                assert!(Arc::ptr_eq(next.next().unwrap(), &chunk.visible));
+                assert_eq!(chunk.done, next.len() == 0);
+                rows.append(chunk.visible);
+            },
+        )
+        .unwrap();
+    assert_eq!(cache.comparisons, count);
+    assert_eq!(cache.text_reads, 0);
+    assert!(rows.iter().eq(0..count));
+    assert_eq!(rows.get(count), None);
+    for rank in [
+        0,
+        1,
+        CHUNK_ROWS - 1,
+        CHUNK_ROWS,
+        CHUNK_ROWS + 1,
+        2 * CHUNK_ROWS,
+        count - 1,
+    ] {
+        assert_eq!(rows.get(rank), Some(rank));
+        assert_eq!(rows.partition_point(|row| row < rank), rank);
+        assert_eq!(rows.partition_point(|row| row <= rank), rank + 1);
     }
 }

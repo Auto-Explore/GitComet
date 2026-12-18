@@ -10,6 +10,7 @@ use gitcomet_core::remote_url::{RemoteUrlPolicy, validate_remote_url_with_policy
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, MergeOptions, RemoteUrlKind, Result,
 };
+use gitcomet_core::tag_push::{PushDestinations, RemoteListing};
 use gitcomet_core::text_utils::redact_url_userinfo;
 use gix::bstr::ByteSlice as _;
 use rustc_hash::FxHashSet;
@@ -103,6 +104,14 @@ struct FetchRemotes {
     names: Vec<String>,
     /// Fetch exactly `names` with --multiple instead of --all.
     explicit: bool,
+}
+
+pub(super) fn push_destinations(remote: &gix::Remote<'_>) -> PushDestinations {
+    PushDestinations::from_urls(
+        remote
+            .urls(gix::remote::Direction::Push)
+            .map(|url| url.to_bstring()),
+    )
 }
 
 /// Display label for `git remote add`; the URL is masked because the label
@@ -556,6 +565,14 @@ fn configured_remote_upstream_of(
     })
 }
 
+fn local_branch_name(head: String) -> Option<String> {
+    match head.trim() {
+        "" | "HEAD" => None,
+        name if name.len() == head.len() => Some(head),
+        name => Some(name.to_owned()),
+    }
+}
+
 impl GixRepo {
     /// One open for the whole batch: each open re-parses every config file.
     fn best_effort_delete_references<'a>(&self, ref_names: impl IntoIterator<Item = &'a str>) {
@@ -605,12 +622,7 @@ impl GixRepo {
     }
 
     pub(super) fn current_branch_name(&self) -> Result<Option<String>> {
-        let head = self.current_branch_impl()?;
-        let head = head.trim();
-        if head.is_empty() || head == "HEAD" {
-            return Ok(None);
-        }
-        Ok(Some(head.to_string()))
+        self.current_branch_impl().map(local_branch_name)
     }
 
     /// A remote's configured fetch refspecs, grouped by what `--prune` would be
@@ -971,6 +983,19 @@ impl GixRepo {
     }
 
     pub(super) fn list_remotes_impl(&self) -> Result<Vec<Remote>> {
+        self.remote_listing(None)
+    }
+
+    pub(super) fn remote_listing_with_push_destinations(&self) -> Result<RemoteListing> {
+        let mut listing = RemoteListing::default();
+        listing.remotes = self.remote_listing(Some(&mut listing.push_destinations))?;
+        Ok(listing)
+    }
+
+    fn remote_listing(
+        &self,
+        mut targets: Option<&mut std::collections::BTreeMap<String, PushDestinations>>,
+    ) -> Result<Vec<Remote>> {
         let repo = self.reopen_repo()?;
         let refs = crate::refs::view(&repo).ok();
         let mut remotes = Vec::new();
@@ -991,6 +1016,9 @@ impl GixRepo {
                 .filter(|url| !url.is_empty());
 
             let name = name.to_str_lossy().into_owned();
+            if let Some(targets) = &mut targets {
+                targets.insert(name.clone(), push_destinations(&remote));
+            }
             let default_branch = refs
                 .as_ref()
                 .and_then(|refs| remote_default_branch(refs, &name));
@@ -2105,6 +2133,53 @@ pub(super) fn hidden_remote_tracking_refs(
 mod tests {
     use super::{branches_to_prune, normalize_remote_url, parse_refname_set};
     use rustc_hash::FxHashSet;
+
+    #[test]
+    fn local_branch_name_keeps_the_allocation_when_already_trimmed() {
+        use super::local_branch_name;
+        for head in ["", "  ", "HEAD", " HEAD\n"] {
+            assert_eq!(local_branch_name(head.into()), None);
+        }
+        assert_eq!(
+            local_branch_name("  first\n".into()).as_deref(),
+            Some("first")
+        );
+        let name = String::from("feature/changes");
+        let buffer = name.as_ptr();
+        let normalized = local_branch_name(name).unwrap();
+        assert_eq!(normalized.as_ptr(), buffer);
+    }
+
+    #[test]
+    fn commit_outcomes_resolve_each_checkout_including_detached_head_and_errors() {
+        use crate::test_support::{git_success, init_test_repo, open_repo};
+        use gitcomet_core::services::GitHooks;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_test_repo(root);
+        git_success(root, &["symbolic-ref", "HEAD", "refs/heads/first"]);
+        std::fs::write(root.join("file"), b"one").unwrap();
+        git_success(root, &["add", "file"]);
+        let repo = open_repo(root);
+        let first = repo.commit_with_outcome_impl("initial").unwrap();
+        assert_eq!(first.local_branch.as_deref(), Some("first"));
+        assert!(first.pre_head.is_none());
+
+        git_success(root, &["checkout", "--detach", "HEAD"]);
+        let detached = repo.commit_amend_with_outcome_impl("detached").unwrap();
+        assert_eq!(detached.local_branch, None);
+        assert_eq!(detached.pre_head, first.post_head);
+        git_success(root, &["checkout", "-b", "next"]);
+        let next = repo
+            .commit_with_identity_impl("attached", None, true, GitHooks::Run)
+            .unwrap();
+        assert_eq!(next.local_branch.as_deref(), Some("next"));
+        assert_eq!(next.pre_head, detached.post_head);
+
+        std::fs::write(root.join(".git/HEAD"), b"invalid head\n").unwrap();
+        assert!(repo.current_branch_name().is_err());
+        assert!(repo.commit_amend_with_outcome_impl("invalid").is_err());
+    }
 
     #[test]
     fn parse_refname_set_trims_and_deduplicates_lines() {

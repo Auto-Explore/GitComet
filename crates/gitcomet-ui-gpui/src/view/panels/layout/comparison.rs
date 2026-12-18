@@ -669,13 +669,9 @@ impl DetailsPaneView {
                 Some((plan.row_len(), projection.counts))
             })
             .unwrap_or((0, Default::default()));
-        let range_controls = self.file_list_controls(
-            crate::view::rows::FileListId::RangeFiles,
-            repo_id,
-            "range_file",
-            range_counts.all == 0,
-            cx,
-        );
+        let file_list = crate::view::rows::FileListId::RangeFiles;
+        let range_controls =
+            self.file_list_controls(file_list, repo_id, "range_file", range_counts.all == 0, cx);
         let range_filters_width = self
             .range_filter_bounds_ref
             .borrow()
@@ -683,7 +679,7 @@ impl DetailsPaneView {
             .map(|b| b.size.width)
             .unwrap_or(Pixels::MAX);
         let range_filters = self.commit_file_filter_tabs(
-            crate::view::rows::FileListId::RangeFiles,
+            file_list,
             "range_file",
             range_filters_width,
             range_counts,
@@ -717,16 +713,8 @@ impl DetailsPaneView {
                 ("range_files_container", repo_id.0),
                 ("range_files_scrollbar", repo_id.0),
                 &self.range_files_scroll,
-                Some(
-                    self.review_file_focus(crate::view::rows::FileListId::RangeFiles)
-                        .clone(),
-                ),
-                self.changed_file_list(
-                    repo_id,
-                    crate::view::rows::FileListId::RangeFiles,
-                    range_row_count,
-                    cx,
-                ),
+                Some(self.review_file_focus(file_list).clone()),
+                self.changed_file_list(repo_id, file_list, range_row_count, cx),
             )
             .into_any_element(),
         };
@@ -819,16 +807,12 @@ impl DetailsPaneView {
                                     .child(range_filters)
                             })
                             .child(
-                                self.review_file_container(
-                                    crate::view::rows::FileListId::RangeFiles,
-                                    None,
-                                    cx,
-                                )
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .child(files_body),
+                                self.review_file_container(file_list, None, cx)
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .child(files_body),
                             ),
                     ),
             )

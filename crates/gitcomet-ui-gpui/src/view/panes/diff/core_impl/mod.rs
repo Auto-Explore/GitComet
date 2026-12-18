@@ -1,6 +1,7 @@
 use super::helpers::*;
 use super::*;
 use crate::kit::text_model::TextModelSnapshot;
+use crate::view::preferences::patch::MergeSetting;
 use gitcomet_core::domain::{BlameSource, Diff, DiffPreviewTextSide, FileDiffImage, FileDiffText};
 use gitcomet_core::mergetool_trace::{
     self, MergetoolTraceEvent, MergetoolTraceSideStats, MergetoolTraceStage,
@@ -159,6 +160,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.conflict_save_pending() {
+            return;
+        }
         if !self.store.policy.close_button
             || clear_diff_selection_action(self.view_mode)
                 != ClearDiffSelectionAction::ExitFocusedMergetool
@@ -225,7 +229,7 @@ impl DiffRenderer {
         repo_id: RepoId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.store.policy.close_button {
+        if !self.store.policy.close_button || self.conflict_save_pending() {
             return;
         }
         match clear_diff_selection_action(self.view_mode) {
@@ -254,143 +258,6 @@ impl DiffRenderer {
                 remote: "REMOTE".to_string(),
                 base: "BASE".to_string(),
             })
-    }
-
-    pub(in crate::view) fn focused_mergetool_save_and_exit(
-        &mut self,
-        repo_id: RepoId,
-        path: std::path::PathBuf,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        use gitcomet_core::conflict_output::ConflictMarkerLabels;
-
-        let Some(repo) = self.repositories().iter().find(|repo| repo.id == repo_id) else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-
-        let labels = self.focused_mergetool_labels_or_default();
-        let materialized_output = (!self.conflict_resolved_output_is_streamed()).then(|| {
-            self.conflict_resolver_input
-                .read_with(cx, |input, _| input.text().to_string())
-        });
-        let save_payload = build_focused_mergetool_save_payload(
-            &self.conflict_resolver.marker_segments,
-            &self.conflict_resolver.conflict_region_indices,
-            &self.conflict_resolved_output_block_map,
-            materialized_output.as_deref(),
-            ConflictMarkerLabels {
-                local: labels.local.as_str(),
-                remote: labels.remote.as_str(),
-                base: labels.base.as_str(),
-            },
-        );
-        if save_payload.total_conflicts != save_payload.resolved_conflicts
-            || conflict_resolver::text_contains_conflict_markers(&save_payload.output)
-        {
-            cx.notify();
-            return;
-        }
-        let workdir = repo.spec.workdir.clone();
-        let exit_code = focused_mergetool_save_exit_code(
-            save_payload.total_conflicts,
-            save_payload.resolved_conflicts,
-        );
-        let output = self.conflict_output_text_for_save(repo_id, &path, save_payload.output);
-        let Some(output) = self.conflict_output_bytes_for_save(output, cx) else {
-            cx.notify();
-            return;
-        };
-        self.finish_focused_mergetool_output(
-            &workdir,
-            &path,
-            FocusedMergetoolOutput::Write(output.as_bytes()),
-            exit_code,
-            cx,
-        );
-    }
-
-    pub(in crate::view) fn focused_mergetool_write_side_and_exit(
-        &mut self,
-        repo_id: RepoId,
-        path: &std::path::Path,
-        side: ThreeWayColumn,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(workdir) = self
-            .repositories()
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .map(|repo| repo.spec.workdir.clone())
-        else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-        // The side as Git checks it out, not the stage's blob: the current file
-        // may be absent, and its encoding can differ from the side's.
-        let bytes = match checked_out_conflict_side(&workdir, path, side) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                eprintln!(
-                    "Failed to read the {side:?} side of {}: {err}",
-                    path.display()
-                );
-                self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-                cx.quit();
-                return;
-            }
-        };
-        self.finish_focused_mergetool_output(
-            &workdir,
-            path,
-            FocusedMergetoolOutput::Write(&bytes),
-            FOCUSED_MERGETOOL_EXIT_SUCCESS,
-            cx,
-        );
-    }
-
-    pub(in crate::view) fn focused_mergetool_delete_and_exit(
-        &self,
-        repo_id: RepoId,
-        path: &std::path::Path,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(repo) = self.repositories().iter().find(|repo| repo.id == repo_id) else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-        self.finish_focused_mergetool_output(
-            &repo.spec.workdir,
-            path,
-            FocusedMergetoolOutput::Delete,
-            FOCUSED_MERGETOOL_EXIT_SUCCESS,
-            cx,
-        );
-    }
-
-    fn finish_focused_mergetool_output(
-        &self,
-        workdir: &std::path::Path,
-        path: &std::path::Path,
-        output: FocusedMergetoolOutput<'_>,
-        success_exit_code: i32,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        match apply_focused_mergetool_output(workdir, path, output) {
-            Ok(()) => self.set_focused_mergetool_exit_code(success_exit_code),
-            Err(err) => {
-                let operation = match output {
-                    FocusedMergetoolOutput::Write(_) => "write merged output to",
-                    FocusedMergetoolOutput::Delete => "delete merged output",
-                };
-                eprintln!("Failed to {operation} {}: {err}", path.display());
-                self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            }
-        }
-        cx.quit();
     }
 }
 
@@ -427,11 +294,15 @@ impl DiffRenderer {
         self.rebind_file_editor_highlight_provider(cx);
         if self.conflict_resolved_output_is_streamed() {
             self.conflict_resolved_preview_syntax_language = self
-                .conflict_resolved_preview_path
+                .conflict_edits
+                .preview
+                .path
                 .as_ref()
                 .and_then(rows::diff_syntax_language_for_path);
             self.conflict_resolved_output_measure_row = self
-                .conflict_resolved_output_projection
+                .conflict_edits
+                .preview
+                .projection
                 .as_ref()
                 .map(conflict_resolver::ResolvedOutputProjection::widest_line_ix)
                 .unwrap_or(0);
@@ -482,7 +353,7 @@ impl DiffRenderer {
         let row_height = self.theme.editor_row_height(ui_scale::current(cx).percent);
         self.file_editor_gutter_row_height = row_height;
         self.conflict_resolved_gutter_row_height = row_height;
-        self.file_editor_wrap_row_starts.clear();
+        self.file_editor_wrap = Default::default();
         self.diff_raw_input
             .update(cx, |input, cx| input.set_line_height(Some(row_height), cx));
         self.conflict_resolver_input
@@ -619,7 +490,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_resolved_output_is_streamed(&self) -> bool {
-        self.conflict_resolved_output_projection.is_some()
+        self.conflict_edits.preview.projection.is_some()
     }
 
     pub(in crate::view) fn rebuild_conflict_resolved_output_block_map(
@@ -627,8 +498,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.conflict_resolver.output_is_protected {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
+            self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
             return;
         }
         let map = conflict_resolver::ResolvedOutputBlockMap::from_segments(
@@ -639,30 +509,9 @@ impl DiffRenderer {
                 map.is_valid_for(&self.conflict_resolver.marker_segments, input.text())
             })
         {
-            self.conflict_resolved_output_block_map = map;
+            self.conflict_edits.blocks = map;
         } else {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
-        }
-    }
-
-    pub(super) fn apply_conflict_resolved_output_edit_deltas(
-        &mut self,
-        edit_deltas: Vec<(Range<usize>, Range<usize>)>,
-        output_text: &(impl conflict_resolver::ResolvedOutputSource + ?Sized),
-    ) {
-        if edit_deltas.is_empty() {
-            return;
-        }
-        if !self
-            .conflict_resolved_output_block_map
-            .apply_edit_deltas(edit_deltas)
-            || !self
-                .conflict_resolved_output_block_map
-                .is_valid_for(&self.conflict_resolver.marker_segments, output_text)
-        {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
+            self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
         }
     }
 
@@ -686,34 +535,41 @@ impl DiffRenderer {
         // buffer, so the very next frame paints from a tree that
         // already describes what was just typed.
         let syntax_edit = coalesce_resolved_output_edit_deltas(&edit_deltas);
-        self.apply_conflict_resolved_output_edit_deltas(edit_deltas, &output_snapshot.rope());
+        self.conflict_edits.apply_output_edits(
+            &self.conflict_resolver.marker_segments,
+            edit_deltas,
+            &output_snapshot.rope(),
+        );
         if !self.conflict_resolved_output_is_streamed() {
             self.refresh_conflict_resolved_output_syntax(&output_snapshot, syntax_edit, cx);
         }
         let source_revision = ResolvedOutputSourceRevision::from_snapshot(&output_snapshot);
         let output_modified = resolved_output_snapshot_is_modified(
-            self.conflict_resolved_output_saved_snapshot.as_ref(),
+            self.conflict_edits.saved_snapshot.as_ref(),
             &output_snapshot,
         );
-        if self.conflict_resolved_output_modified != output_modified {
-            self.conflict_resolved_output_modified = output_modified;
+        if self.conflict_edits.modified != output_modified {
+            self.conflict_edits.modified = output_modified;
             cx.notify();
         }
         let outline_delta = resolved_outline_delta_for_snapshot_transition(
-            &self.conflict_resolved_preview_text,
+            &self.conflict_edits.preview.text,
             &output_snapshot,
             outline_edit_delta,
         );
 
         let path = self.conflict_resolver.path.clone();
-        let needs_update = self.conflict_resolved_preview_path.as_ref() != path.as_ref()
-            || self.conflict_resolved_preview_source_revision != Some(source_revision);
-        if !needs_update {
+        if self
+            .conflict_edits
+            .preview
+            .matches(path.as_ref(), source_revision)
+        {
             return;
         }
 
-        self.conflict_resolved_preview_path = path.clone();
-        self.conflict_resolved_preview_source_revision = Some(source_revision);
+        self.conflict_edits
+            .preview
+            .observe(path.as_ref(), source_revision);
         self.schedule_conflict_resolved_outline_recompute(path, source_revision, outline_delta, cx);
         // The Save gates derive effective resolutions from the live
         // editor text, so the containing toolbar must re-render for
@@ -722,7 +578,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_resolved_output_is_modified(&self) -> bool {
-        self.conflict_resolved_output_modified
+        self.conflict_edits.modified || self.conflict_resolver.output_save_format.is_some()
     }
 
     pub(in crate::view) fn mark_conflict_resolved_output_saved(
@@ -733,12 +589,12 @@ impl DiffRenderer {
             self.conflict_resolver.output_saved_format = self.conflict_output_text_format();
             self.conflict_resolver.output_save_format = None;
         }
-        self.conflict_resolved_output_saved_snapshot =
+        self.conflict_edits.saved_snapshot =
             (!self.conflict_resolved_output_is_streamed()).then(|| {
                 self.conflict_resolver_input
                     .read_with(cx, |input, _| input.text_snapshot())
             });
-        self.conflict_resolved_output_modified = false;
+        self.conflict_edits.modified = false;
     }
 }
 
@@ -748,18 +604,15 @@ impl DiffRenderer {
         projection: conflict_resolver::ResolvedOutputProjection,
         path: Option<&std::path::PathBuf>,
     ) {
-        self.conflict_resolved_output_block_map =
-            conflict_resolver::ResolvedOutputBlockMap::from_segments(
-                &self.conflict_resolver.marker_segments,
-            );
-        self.conflict_resolved_output_projection = Some(projection.clone());
-        self.conflict_resolved_preview_path = path.cloned();
-        self.conflict_resolved_preview_source_revision = None;
-        self.conflict_resolved_preview_text = TextModelSnapshot::default();
         self.conflict_resolved_preview_syntax_language =
             path.and_then(rows::diff_syntax_language_for_path);
         self.conflict_resolved_preview_line_count = projection.len();
         self.conflict_resolved_output_measure_row = projection.widest_line_ix();
+        self.conflict_edits.show_projection(
+            path,
+            projection,
+            &self.conflict_resolver.marker_segments,
+        );
         self.conflict_resolved_outline_stash = None;
         self.conflict_resolver.resolved_output_visible_dirty = true;
     }
@@ -810,13 +663,12 @@ impl DiffRenderer {
         let resolved =
             conflict_resolver::generate_resolved_text(&self.conflict_resolver.marker_segments);
         let path = self.conflict_resolver.path.clone();
-        self.conflict_resolved_output_projection = None;
-        self.conflict_resolved_preview_path = path.clone();
+        self.conflict_edits.preview.projection = None;
         self.fill_conflict_resolved_output_buffer(resolved, cx);
-        self.conflict_resolved_preview_source_revision =
-            Some(self.conflict_resolver_input.read_with(cx, |input, _| {
-                ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
-            }));
+        let revision = self.conflict_resolver_input.read_with(cx, |input, _| {
+            ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
+        });
+        self.conflict_edits.preview.observe(path.as_ref(), revision);
         self.rebuild_conflict_resolved_output_block_map(cx);
         self.recompute_conflict_resolved_outline_and_provenance(path.as_ref(), cx);
     }
@@ -943,14 +795,7 @@ impl DiffRenderer {
     }
 
     pub(super) fn conflict_resolver_invalidate_resolved_outline(&mut self) {
-        self.conflict_resolver.resolver_pending_recompute_seq = self
-            .conflict_resolver
-            .resolver_pending_recompute_seq
-            .wrapping_add(1);
-        self.conflict_resolved_preview_path = None;
-        self.conflict_resolved_preview_source_revision = None;
-        self.conflict_resolved_output_projection = None;
-        self.conflict_resolved_preview_text = TextModelSnapshot::default();
+        self.conflict_edits.preview.reset();
         self.conflict_resolved_preview_syntax_language = None;
         self.conflict_resolved_preview_line_count = 0;
         self.conflict_resolved_output_measure_row = 0;
@@ -1348,8 +1193,12 @@ impl DiffRenderer {
 
         let search_anchor = self.diff_search_layout_anchor();
         self.diff_word_wrap = next;
-        self.diff_wrap_visible_cache_key = None;
-        self.diff_wrap_visible_rows = Arc::from([]);
+        self.invalidate_diff_wrap_visible_cache();
+        if !next {
+            // The unwrapped layout may still have the same source rows.
+            self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
+        }
+        self.remap_focused_change_after_wrap();
         self.reset_diff_horizontal_scroll_state();
         self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();
@@ -1520,9 +1369,7 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
-    /// Persisted merge tool preferences: (auto-advance, collapse-unchanged
-    /// default, output scroll sync, show line numbers). Read by the root view's
-    /// UI settings persist.
+    /// Current merge menu toggles in display order.
     pub(in crate::view) fn mergetool_preferences(&self) -> (bool, bool, bool, bool) {
         (
             self.mergetool_auto_advance,
@@ -1532,9 +1379,10 @@ impl DiffRenderer {
         )
     }
 
-    pub(in crate::view) fn schedule_ui_settings_persist(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn save_merge_setting(&self, setting: MergeSetting, cx: &mut gpui::Context<Self>) {
         if self.hosted_decor.is_none() {
-            self.commands.send(DiffCommand::PersistSettings, cx);
+            self.commands
+                .defer(DiffCommand::SaveMergeSetting(setting), cx);
         }
     }
 
@@ -1547,7 +1395,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_auto_advance = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::AutoAdvance(next), cx);
         cx.notify();
     }
 
@@ -1560,7 +1408,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_output_scroll_sync = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::OutputScrollSync(next), cx);
         cx.notify();
     }
 
@@ -1573,10 +1421,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_view_three_way = next;
-        // Unlike the cog-menu setters this can run while the root view is
-        // already being updated (view-mode toggles), so schedule the persist
-        // after the current update flush.
-        self.commands.defer(DiffCommand::PersistSettings, cx);
+        self.save_merge_setting(MergeSetting::ThreeWay(next), cx);
         cx.notify();
     }
 
@@ -1589,7 +1434,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_show_line_numbers = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::ShowLineNumbers(next), cx);
         cx.notify();
     }
 }
@@ -1976,7 +1821,7 @@ impl DiffRenderer {
                 &self.conflict_resolver.marker_segments,
                 &content,
                 context_line,
-                &self.conflict_resolved_output_block_map,
+                &self.conflict_edits.blocks,
             )
         };
         if let Some(marker) = conflict_marker {
@@ -2234,6 +2079,7 @@ impl DiffRenderer {
             self.input = next;
             self.release_stale_submodule_summary_cache();
             if repositories_changed {
+                self.prune_resolution_drafts();
                 self.prune_orphaned_file_editor_stash(cx);
             }
             // The status lanes and the action count are not in the fingerprint.
@@ -2293,6 +2139,7 @@ impl DiffRenderer {
             cx,
         );
 
+        self.prune_resolution_drafts();
         self.sync_conflict_resolver(cx);
         self.ensure_rendered_patch_diff_cache(cx);
         self.sync_diff_layout(cx);
@@ -2439,7 +2286,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_row_styling_enabled(&self) -> bool {
-        !self.conflict_resolver.is_binary_conflict
+        !self.conflict_resolver.uses_side_picker()
     }
 
     pub(in crate::view) fn conflict_row_syntax_language(&self) -> Option<rows::DiffSyntaxLanguage> {
@@ -2768,39 +2615,6 @@ impl DiffRenderer {
             self.diff_text_selection_owner.adopt(window, cx);
         }
         self.sync_diff_focus_to_text_selection();
-    }
-
-    pub(super) fn split_next_boundary_visible_ix(
-        &self,
-        from_visible_ix: usize,
-        is_boundary: impl Fn(&PatchSplitRow) -> bool,
-    ) -> Option<usize> {
-        let visible_len = self.diff_visible_len();
-        let from_visible_ix = from_visible_ix.min(visible_len.saturating_sub(1));
-        for visible_ix in (from_visible_ix + 1)..visible_len {
-            let row_ix = self.diff_mapped_ix_for_visible_ix(visible_ix)?;
-            let row = self.patch_diff_split_row(row_ix)?;
-            if is_boundary(&row) {
-                return Some(visible_ix.saturating_sub(1));
-            }
-        }
-        None
-    }
-
-    pub(super) fn diff_next_boundary_visible_ix(
-        &self,
-        from_visible_ix: usize,
-        is_boundary: impl Fn(usize) -> bool,
-    ) -> Option<usize> {
-        let visible_len = self.diff_visible_len();
-        let from_visible_ix = from_visible_ix.min(visible_len.saturating_sub(1));
-        for visible_ix in (from_visible_ix + 1)..visible_len {
-            let src_ix = self.diff_mapped_ix_for_visible_ix(visible_ix)?;
-            if is_boundary(src_ix) {
-                return Some(visible_ix.saturating_sub(1));
-            }
-        }
-        None
     }
 }
 

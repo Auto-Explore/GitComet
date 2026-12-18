@@ -230,11 +230,6 @@ pub(super) fn push_copy_path_entries(
     });
 }
 
-fn active_branch_tracking_upstream(host: &PopoverHost) -> Option<&Upstream> {
-    let repo = host.active_repo()?;
-    head_branch_upstream(&repo.head_branch, &repo.branches)
-}
-
 fn action_menu_title(base: &'static str, upstream: Option<&Upstream>) -> SharedString {
     match upstream {
         Some(upstream) => format!("{base} {}/{}", upstream.remote, upstream.branch).into(),

@@ -312,18 +312,6 @@ pub(super) fn panel(
         let is_focused = search
             .read_with(cx, |input, _| input.focus_handle())
             .is_focused(window);
-        search.update(cx, |input, cx| {
-            input.set_chrome(
-                if is_focused {
-                    components::TextInputChrome::None
-                } else {
-                    components::TextInputChrome::Field
-                },
-                cx,
-            );
-            input.set_leading_icon(is_focused.then_some("icons/git_branch.svg"), cx);
-        });
-
         if is_focused {
             let query = search.read(cx).text().trim().to_string();
             let built = branch_picker::ref_rows_cached(
@@ -358,6 +346,10 @@ pub(super) fn panel(
                 ),
             )
         } else {
+            search.update(cx, |input, cx| {
+                input.set_chrome(components::TextInputChrome::Field, cx);
+                input.set_leading_icon(None, cx);
+            });
             div().px_2().pb_1().w_full().min_w(px(0.0)).child(search)
         }
     } else {

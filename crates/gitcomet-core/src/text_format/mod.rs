@@ -8,6 +8,7 @@ mod codec;
 mod encoding;
 mod line_ending;
 mod sniff;
+mod utf8;
 
 pub use attributes::{
     AutoCrlf, EncodingAttr, EolPolicy, EolSource, TabWidth, TabWidthSource, TextAttr,
@@ -21,6 +22,7 @@ pub use line_ending::{
     LineEnding, LineEndingCounter, LineEndingStats, convert_line_endings, with_crlf_of,
 };
 pub use sniff::{ContentSniff, ContentSniffer};
+pub use utf8::Utf8Validator;
 
 use std::borrow::Cow;
 

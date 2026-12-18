@@ -3375,7 +3375,16 @@ fn the_commit_card_distinguishes_stashes_that_share_a_commit(cx: &mut gpui::Test
         cx.update(|_, app| crate::view::test_support::popover_kind(view.read(app), app)),
         Some(PopoverKind::StashMenu {
             repo_id,
-            stash: gitcomet_state::model::StashTarget::at(&entries, 1).unwrap()
+            stash: cx.update(|_, app| view
+                .read(app)
+                .state
+                .repos
+                .iter()
+                .find(|r| r.id == repo_id)
+                .unwrap()
+                .stash_targets()
+                .nth(1)
+                .unwrap())
         })
     );
 }
@@ -3409,12 +3418,20 @@ fn a_selected_stash_reads_stash_details_with_its_pill(cx: &mut gpui::TestAppCont
         cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app)),
         Some(PopoverKind::StashMenu {
             repo_id,
-            stash: crate::view::test_support::stash_target(
-                1,
-                CHIP_COMMIT_SHA,
-                "On main: saved",
-                None
-            ),
+            stash: cx.update(|_, app| view
+                .read(app)
+                .state
+                .repos
+                .iter()
+                .find(|r| r.id == repo_id)
+                .unwrap()
+                .resolve_stash(&crate::view::test_support::stash_target(
+                    1,
+                    CHIP_COMMIT_SHA,
+                    "On main: saved",
+                    None
+                ))
+                .unwrap()),
         })
     );
     cx.update(|_window, app| {

@@ -609,10 +609,10 @@ fn tag_push_menu_keeps_actions_enabled_when_preview_is_unavailable_and_preserves
             assert!(model.items.iter().any(|item| matches!(item, ContextMenuItem::Entry { label, disabled: false, action, .. }
                 if label.contains("Preview unavailable") && matches!(action.as_ref(), ContextMenuAction::PushWithTags { mode: TagPushMode::All, .. }))));
             host.context_menu_activate_action(ContextMenuAction::PushWithTags { repo_id: RepoId(1), mode: TagPushMode::All }, window, cx);
-            assert_eq!(host.push_upstream_tag_mode, Some(TagPushMode::All));
+            assert_eq!(host.pending_tag_push.as_ref().unwrap().original.mode, TagPushMode::All);
             assert!(matches!(host.popover, Some(PopoverKind::PushSetUpstreamPrompt { .. })));
             host.close_popover(cx);
-            assert!(host.push_upstream_tag_mode.is_none(), "tag mode must not stick to later pushes");
+            assert!(host.pending_tag_push.is_none(), "tag mode must not stick to later pushes");
         });
     }));
 }
@@ -726,4 +726,170 @@ fn pull_controls_on_adjusted_branches_follow_annex_support_and_settings(
             });
         }
     }
+}
+
+#[gpui::test]
+fn tag_confirmation_refuses_a_branch_switch_even_at_the_same_commit(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let repo = ref_repo();
+    let mut state = AppState {
+        active_repo: Some(repo.id),
+        repos: vec![repo],
+        ..AppState::test_default()
+    };
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    cx.update(|window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            host.state = store.snapshot();
+            host.context_menu_activate_action(
+                ContextMenuAction::PushWithTags {
+                    repo_id: RepoId(1),
+                    mode: TagPushMode::All,
+                },
+                window,
+                cx,
+            );
+            assert!(host.can_submit_push_set_upstream(cx));
+            assert_eq!(
+                host.tag_push_requests(cx).unwrap().1[0].local_branch,
+                "main"
+            );
+            state.repos[0].head_branch = Loadable::Ready("release".into());
+            store.replace_snapshot_for_test(Arc::new(state.clone()));
+            // The UI can still show the old branch for a frame.
+            host.submit_push_set_upstream(cx);
+            assert!(host.pending_tag_push.is_some());
+            host.state = store.snapshot();
+            assert!(host.tag_push_requests(cx).is_none());
+            assert!(!host.can_submit_push_set_upstream(cx));
+            host.submit_push_set_upstream(cx);
+            assert!(matches!(
+                host.popover,
+                Some(PopoverKind::PushSetUpstreamPrompt { .. })
+            ));
+
+            // The original branch and tip must both match a live opening.
+            state.repos[0].head_branch = Loadable::Ready("main".into());
+            store.replace_snapshot_for_test(Arc::new(state));
+            host.state = store.snapshot();
+            assert!(host.can_submit_push_set_upstream(cx));
+            host.submit_push_set_upstream(cx);
+            assert!(host.pending_tag_push.is_none());
+            assert!(host.popover.is_none());
+        });
+    });
+}
+
+#[gpui::test]
+fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut repo = ref_repo();
+    let mirror = Remote {
+        name: "private".into(),
+        url: Some("ssh://example.test/team".into()),
+        default_branch: None,
+    };
+    let origin = repo.remotes.ready().unwrap()[0].clone();
+    repo.remotes = Loadable::Ready(Arc::new(vec![origin.clone(), mirror]));
+    let mut state = AppState {
+        active_repo: Some(repo.id),
+        repos: vec![repo],
+        ..AppState::test_default()
+    };
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    cx.update(|window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            host.state = store.snapshot();
+            assert!(host.push_with_tags(RepoId(1), TagPushMode::All, None, window, cx));
+            host.select_push_upstream_remote("private".into(), cx);
+            assert_eq!(host.tag_push_requests(cx).unwrap().1[0].remote, "private");
+            assert!(host.can_submit_push_set_upstream(cx));
+            state.repos[0].remotes = Loadable::Ready(Arc::new(vec![origin.clone()]));
+            store.replace_snapshot_for_test(Arc::new(state.clone()));
+            host.submit_push_set_upstream(cx);
+            assert!(host.pending_tag_push.is_some());
+            host.state = store.snapshot();
+            assert_eq!(host.selected_push_upstream_remote(), None);
+            assert!(host.tag_push_requests(cx).is_none());
+            assert!(!host.can_submit_push_set_upstream(cx));
+            host.submit_push_set_upstream(cx);
+            assert!(host.pending_tag_push.is_some());
+            super::super::push_set_upstream_prompt::toggle_remote_menu(host, cx);
+            assert!(host.push_upstream_remote_menu_open);
+            host.select_push_upstream_remote("origin".into(), cx);
+            assert_eq!(host.tag_push_requests(cx).unwrap().1[0].remote, "origin");
+            assert!(host.can_submit_push_set_upstream(cx));
+            let pushed = gitcomet_core::tag_push::PushDestinations::from_urls(["/main", "/second"]);
+            state.repos[0].push_destinations = Arc::new([("origin".into(), pushed)].into());
+            store.replace_snapshot_for_test(Arc::new(state.clone()));
+            host.submit_push_set_upstream(cx);
+            assert!(
+                host.pending_tag_push.is_some(),
+                "push URLs changed even though the fetch URL stayed the same"
+            );
+            host.state = store.snapshot();
+            assert!(host.tag_push_requests(cx).is_none());
+            host.select_push_upstream_remote("origin".into(), cx);
+            assert!(host.can_submit_push_set_upstream(cx));
+            assert_eq!(
+                host.tag_push_requests(cx).unwrap().1[0].expected_destinations,
+                Some(pushed)
+            );
+            let changed = Remote {
+                url: Some("ssh://example.test/other".into()),
+                ..origin
+            };
+            state.repos[0].remotes = Loadable::Ready(Arc::new(vec![changed]));
+            store.replace_snapshot_for_test(Arc::new(state));
+            host.submit_push_set_upstream(cx);
+            assert!(host.pending_tag_push.is_some());
+            host.state = store.snapshot();
+            assert!(!host.can_submit_push_set_upstream(cx));
+        });
+    });
+}
+
+#[gpui::test]
+fn push_picker_previews_do_not_follow_a_replaced_opening(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = AppState {
+        active_repo: Some(RepoId(1)),
+        repos: vec![ref_repo()],
+        ..AppState::test_default()
+    };
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    cx.update(|window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            host.state = store.snapshot();
+            host.open_popover_centered(PopoverKind::PushPicker, window, cx);
+            host.sync_tag_push_previews(cx);
+            let old = host.tag_push_cancellations[0].clone();
+            let requests = host.tag_push_requests(cx);
+            state.repos[0] = ref_repo();
+            store.replace_snapshot_for_test(Arc::new(state.clone()));
+            host.state = store.snapshot();
+            assert_eq!(host.tag_push_requests(cx), requests);
+            host.sync_tag_push_previews(cx);
+            assert!(old.is_cancelled());
+            let replacement = host.tag_push_cancellations[0].clone();
+            assert!(!replacement.is_cancelled());
+            state.repos[0].open = Loadable::Loading;
+            store.replace_snapshot_for_test(Arc::new(state));
+            host.state = store.snapshot();
+            host.sync_tag_push_previews(cx);
+            assert!(replacement.is_cancelled());
+            assert!(host.tag_push_cancellations.is_empty());
+        });
+    });
 }

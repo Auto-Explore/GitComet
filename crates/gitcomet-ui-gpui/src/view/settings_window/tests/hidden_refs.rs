@@ -98,7 +98,7 @@ fn hidden_ref_settings_reach_the_store_and_rules_apply_only_on_enter(
                 [HiddenRefPrefix::parse("refs/review").unwrap()]
             );
             assert_eq!(settings.hidden_ref_prefix_input.read(cx).text(), "");
-            let saved = settings.preference_settings();
+            let saved = last_queued(cx);
             assert_eq!(
                 saved.history_hidden_ref_prefixes,
                 Some(vec!["refs/review".to_string()])

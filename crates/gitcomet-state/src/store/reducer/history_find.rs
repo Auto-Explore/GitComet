@@ -11,13 +11,15 @@ pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect>
             return Vec::new();
         }
     };
+    let Some(ix) = state.repos.iter().position(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
     // Keep decoded text for the active search only. Switching among large
     // repositories must not retain an unbounded cache per visited tab.
     if matches!(
         &event,
         HistoryFindMsg::Find {
-            query: Some(_),
-            index: Some(_),
+            request: Some(_),
             ..
         }
     ) {
@@ -27,18 +29,15 @@ pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect>
             }
         }
     }
-    let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
-        return Vec::new();
-    };
-    let stashes = match &repo.stashes {
-        Loadable::Ready(stashes) => Arc::clone(stashes),
-        _ => Default::default(),
-    };
-    let find = &mut repo.history_state.find;
+    let find = &mut state.repos[ix].history_state.find;
     match event {
-        HistoryFindMsg::Find { query, index, .. } => {
-            if let (Some(query), Some(index)) = (&query, &index)
-                && find.is_for(query, index, repo.stashes_rev)
+        HistoryFindMsg::Find { request, .. } => {
+            if let Some(request) = &request
+                && find.is_for(
+                    &request.query,
+                    &request.projection.index,
+                    request.stashes_rev,
+                )
                 && find.error.is_none()
             {
                 return Vec::new();
@@ -49,28 +48,27 @@ pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect>
             *find = HistoryFindState {
                 seq: find.seq.wrapping_add(1),
                 rev: find.rev.wrapping_add(1),
-                cache: Arc::clone(&find.cache),
+                cache: find.cache.take(),
                 ..Default::default()
             };
-            let (Some(query), Some(index)) = (query, index) else {
+            let Some(request) = request else {
                 return Vec::new();
             };
-            find.query = Some(query.clone());
-            find.stashes_rev = repo.stashes_rev;
-            find.index = Some(Arc::downgrade(&index));
+            let index = &request.projection.index;
+            find.query = Some(request.query.clone());
+            find.stashes_rev = request.stashes_rev;
+            find.index = Some(Arc::downgrade(index));
             // An invalid regex matches nothing.
-            if index.is_empty() || query.regex_error().is_some() {
+            if index.is_empty() || request.query.regex_error().is_some() {
                 find.done = true;
                 return Vec::new();
             }
             vec![Effect::HistoryFind(HistoryFindEffect {
                 repo_id,
                 seq: find.seq,
-                index,
-                query,
-                stashes,
+                request,
                 cancellation: find.cancellation.clone(),
-                cache: Arc::clone(&find.cache),
+                cache: find.cache.get_or_insert_default().clone(),
             })]
         }
         HistoryFindMsg::Found { seq, result, .. } => {
@@ -80,7 +78,10 @@ pub(super) fn reduce(state: &mut AppState, event: HistoryFindMsg) -> Vec<Effect>
             match result {
                 Ok(chunk) => {
                     if !chunk.matches.is_empty() {
-                        Arc::make_mut(&mut find.matches).push(chunk.matches.into());
+                        Arc::make_mut(&mut find.matches).push(chunk.matches);
+                        if !chunk.visible.is_empty() {
+                            Arc::make_mut(&mut find.visible).append(chunk.visible);
+                        }
                     }
                     find.done = chunk.done;
                 }

@@ -63,6 +63,40 @@ fn install_linux_script_does_not_use_invalid_debug_flag() {
 }
 
 #[test]
+fn gui_mergetool_rejects_only_explicit_headless_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut env = TestEnv::new();
+    env.set("LOCAL", tmp_file(&dir, "ours", "ours"))
+        .set("REMOTE", tmp_file(&dir, "theirs", "theirs"))
+        .set("MERGED", tmp_file(&dir, "merged", "conflict"));
+    let args: Vec<OsString> = ["gitcomet", "mergetool", "--gui"].map(Into::into).into();
+    for option in [
+        "--auto",
+        "--auto-merge",
+        "--marker-size=7",
+        "--conflict-style=merge",
+        "--diff-algorithm=myers",
+    ] {
+        let mut input = args.clone();
+        input.push(option.into());
+        let error = parse_mode_for_test(input, &env).unwrap_err();
+        assert!(error.contains("--gui"), "{error}");
+        assert!(error.contains(option.split('=').next().unwrap()), "{error}");
+    }
+    let mode = parse_mode_for_test_with_config(args, &env, &|key| match key {
+        "merge.conflictstyle" => Some("diff3".into()),
+        "diff.algorithm" => Some("histogram".into()),
+        _ => None,
+    })
+    .unwrap();
+    assert!(matches!(mode, AppMode::Mergetool(config) if config.gui));
+    assert_eq!(
+        std::fs::read(dir.path().join("merged")).unwrap(),
+        b"conflict"
+    );
+}
+
+#[test]
 fn parse_mode_mergetool_drops_empty_base_value_before_clap() {
     let dir = tempfile::tempdir().unwrap();
     let merged = tmp_file(&dir, "merged.txt", "conflict");

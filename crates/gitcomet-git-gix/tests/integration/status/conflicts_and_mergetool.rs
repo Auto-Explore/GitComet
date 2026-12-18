@@ -1,6 +1,55 @@
 use super::*;
 use crate::git_cli::git_stdout;
 
+#[cfg(unix)]
+#[test]
+fn conflict_session_keeps_stages_without_reading_a_replaced_worktree_link() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init"]);
+    let ours = hash_blob(repo, b"ours\n");
+    let theirs = hash_blob(repo, b"theirs\n");
+    set_unmerged_stages(repo, "a.txt", None, Some(&ours), Some(&theirs));
+    let external = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(external.path(), b"private\n").unwrap();
+    std::os::unix::fs::symlink(external.path(), repo.join("a.txt")).unwrap();
+    let opened = GixBackend.open(repo).unwrap();
+    let session = opened
+        .conflict_session(Path::new("a.txt"), None)
+        .unwrap()
+        .unwrap();
+    assert!(session.current.is_none());
+    assert_eq!(session.ours.as_bytes(), Some(b"ours\n".as_slice()));
+    assert_eq!(session.theirs.as_bytes(), Some(b"theirs\n".as_slice()));
+    assert_eq!(fs::read(external.path()).unwrap(), b"private\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn conflict_session_keeps_both_link_targets_available_for_checkout() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    setup_both_modified_symlink_conflict(repo, "link", "ours.txt", "theirs.txt");
+    fs::create_dir(repo.join("ours.txt")).unwrap();
+    let opened = GixBackend.open(repo).unwrap();
+    let path = Path::new("link");
+    let session = opened.conflict_session(path, None).unwrap().unwrap();
+    assert!(session.current.is_none());
+    assert_eq!(session.ours.as_bytes(), Some(b"ours.txt".as_slice()));
+    assert_eq!(session.theirs.as_bytes(), Some(b"theirs.txt".as_slice()));
+    assert!(opened.conflict_file_stages(path).unwrap().is_some());
+    opened
+        .checkout_conflict_side(path, ConflictSide::Theirs)
+        .unwrap();
+    assert_eq!(
+        fs::read_link(repo.join(path)).unwrap(),
+        Path::new("theirs.txt")
+    );
+    assert!(repo.join("ours.txt").is_dir());
+}
+
 #[test]
 fn status_and_conflict_stages_cover_all_conflict_kinds() {
     test_git_env::ensure_initialized();

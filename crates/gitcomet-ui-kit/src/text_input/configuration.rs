@@ -421,15 +421,22 @@ impl TextInput {
     /// width, or an empty slice when the counts are not yet in step with the
     /// text (before the first prepaint, or between an edit and the wrap pass).
     ///
-    /// This is the very array the element lays the buffer out from — it builds
-    /// its y-offsets by scanning it — so a gutter that projects through it lands
-    /// on the same rows as the text, whatever the wrap estimate got right or
-    /// wrong. Deriving the gutter independently is what would drift.
+    /// For visual coordinates use [`Self::wrap_projection`], which reuses
+    /// the element's measurement across frames.
     pub fn wrap_row_counts(&self) -> &[usize] {
         if !(self.multiline && self.soft_wrap) {
             return &[];
         }
         &self.wrap.row_counts
+    }
+
+    /// Snapshot of the input's measured wrap positions. During edits the
+    /// caller may already be displaying the new number of lines.
+    pub fn wrap_projection(&self, line_count: usize) -> WrapProjection {
+        if line_count == 0 || self.wrap_row_counts().len() != line_count {
+            return WrapProjection::unwrapped(line_count);
+        }
+        self.wrap.projection().clone()
     }
 
     pub fn set_soft_wrap(&mut self, soft_wrap: bool, cx: &mut Context<Self>) {

@@ -1032,7 +1032,7 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
     assert_shortcut_action!(
         stash_model,
         "A",
-        ContextMenuAction::ApplyStash {
+        ContextMenuAction::Stash { purpose: StashPickerPurpose::Apply,
             repo_id: rid,
             stash
         } if *rid == repo_id && stash.index == 3
@@ -1040,7 +1040,7 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
     assert_shortcut_action!(
         stash_model,
         "P",
-        ContextMenuAction::PopStash {
+        ContextMenuAction::Stash { purpose: StashPickerPurpose::Pop,
             repo_id: rid,
             stash
         } if *rid == repo_id && stash.index == 3

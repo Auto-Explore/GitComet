@@ -588,15 +588,8 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         reference: String,
     },
-    ApplyStash {
-        repo_id: RepoId,
-        stash: StashTarget,
-    },
-    PopStash {
-        repo_id: RepoId,
-        stash: StashTarget,
-    },
-    DropStashConfirm {
+    Stash {
+        purpose: StashPickerPurpose,
         repo_id: RepoId,
         stash: StashTarget,
     },

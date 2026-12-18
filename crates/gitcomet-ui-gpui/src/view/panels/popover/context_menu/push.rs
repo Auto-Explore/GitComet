@@ -3,12 +3,22 @@ use super::*;
 pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
     let repo_id = this.active_repo_id();
     let repo = this.active_repo();
-    let push_unavailable = repo
-        .and_then(|repo| push_request(repo, &this.state.large_file_settings).unavailable_reason());
+    let actions =
+        repo.map(|repo| crate::view::BranchActions::new(repo, &this.state.large_file_settings));
+    let push_unavailable = actions
+        .as_ref()
+        .and_then(|actions| actions.push().unavailable_reason());
     let push_disabled = repo.is_none() || push_unavailable.is_some();
-    let force_push_disabled = repo.is_none_or(|repo| !head_branch_has_live_upstream(repo));
+    let force_push_disabled = actions
+        .as_ref()
+        .is_none_or(|actions| !actions.has_live_upstream());
     let repo_id = repo_id.unwrap_or(RepoId(0));
-    let upstream = super::active_branch_tracking_upstream(this);
+    let upstream = actions.as_ref().and_then(|actions| actions.upstream());
+    let unavailable = actions
+        .as_ref()
+        .map_or(Some("No repository is open"), |actions| {
+            actions.tag_push_unavailable()
+        });
     let force_push_label = if this
         .state
         .repos
@@ -39,9 +49,9 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             .insert(model.items.len() - 1, reason.into());
     }
     for mode in gitcomet_core::tag_push::TagPushMode::ALL {
-        let request = repo.and_then(|repo| {
-            super::super::tag_push::request(repo, mode, &this.state.large_file_settings)
-        });
+        let request = actions
+            .as_ref()
+            .and_then(|actions| actions.tag_request(mode));
         let preview = repo
             .zip(request.as_ref())
             .and_then(|(repo, request)| super::super::tag_push::preview(repo, request));
@@ -55,7 +65,6 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             mode.label().to_string()
         };
         let ix = model.items.len();
-        let unavailable = this.push_with_tags_unavailable(mode);
         model.items.push(ContextMenuItem::Entry {
             label: label.into(),
             icon: Some("icons/tag.svg".into()),

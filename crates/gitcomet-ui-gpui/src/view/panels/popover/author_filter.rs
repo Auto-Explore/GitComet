@@ -227,10 +227,10 @@ pub(super) fn nav_targets(
     this: &mut PopoverHost,
     repo_id: RepoId,
     query: &str,
-) -> Vec<AuthorTarget> {
+) -> std::rc::Rc<super::rows_cache::CachedRows<AuthorTarget>> {
     #[cfg(test)]
     NAV_TARGET_BUILDS.with(|count| count.set(count.get() + 1));
-    cached(this, repo_id, query).filtered_payloads()
+    cached(this, repo_id, query)
 }
 
 pub(super) fn apply(

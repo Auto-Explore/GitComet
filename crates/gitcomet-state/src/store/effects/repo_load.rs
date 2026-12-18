@@ -323,11 +323,10 @@ pub(super) fn schedule_load_worktrees(
 /// state: this way the scan can never disagree with the paths it walks, and it
 /// has no ordering dependency on `LoadWorktrees` having landed first. Full scans
 /// publish changed listings before status work, keeping the sidebar current
-/// even when checkouts are inaccessible. Targeted scans avoid another state
-/// publication on every file edit; git-state changes already request full scans.
+/// even when checkouts are inaccessible. The publisher suppresses unchanged lists.
 ///
-/// A worktree that cannot be opened or stat'd is skipped rather than failing the
-/// whole scan — removed directories and unmounted volumes are routine.
+/// An unavailable checkout is reported as unknown so the last observation
+/// survives. Cancellation at any stage discards the entire partial scan.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn schedule_load_worktree_dirty(
     executor: &TaskExecutor,
@@ -359,7 +358,7 @@ pub(super) fn schedule_load_worktree_dirty(
             // and let the reducer replay a refresh queued during the scan.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 repo.list_worktrees(&cancellation)
-                    .inspect_err(|_| {
+                    .inspect_err(|error| {
                         // The listing is what names the live worktrees, so a failed
                         // one leaves nothing to prune against -- and its causes (a
                         // concurrent `git worktree prune`, a permissions blip, an
@@ -368,108 +367,62 @@ pub(super) fn schedule_load_worktree_dirty(
                         // the next scan reopens whatever it still needs. A cancelled
                         // listing is not evidence of anything, so it keeps its
                         // handles.
-                        if !cancellation.is_cancelled() {
+                        if !cancellation.is_cancelled()
+                            && !matches!(error.kind(), ErrorKind::Cancelled)
+                        {
                             retain_worktree_scan_handles(worktree_scan_handles(), lifetime, &[]);
                         }
                     })
                     .and_then(|worktrees| {
+                        cancellation.check_cancelled()?;
                         let worktrees = Arc::new(worktrees);
-                        if matches!(scope, WorktreeDirtyScope::All) {
-                            // Background failures must not change the explicit list's
-                            // state or produce a diagnostic on every focus/flush.
+                        if matches!(scope, WorktreeDirtyScope::All)
+                            || worktrees
+                                .iter()
+                                .any(|tree| tree.missing && scope.includes(&tree.path))
+                        {
                             publisher.publish(&msg_tx, repo_id, read, Ok(worktrees.clone()));
                         }
-                        let mut summaries = Vec::new();
+                        let mut scan = crate::model::WorktreeDirtyScan::default();
                         let mut scanned = Vec::with_capacity(worktrees.len());
                         for worktree in worktrees.iter() {
                             // A scan that stops here has seen only a prefix of the
                             // list, and the reducer commits an `Ok` as the complete
                             // set of dirty worktrees: it would blank the rows for
-                            // everything unscanned and -- through
-                            // `selected_worktree_is_gone` -- drop the selection and
+                            // everything unscanned, drop the selection and
                             // close the diff the user is reading. Cancellation is
                             // the absence of an answer, so it surfaces as one.
                             if cancellation.is_cancelled() {
                                 return Err(Error::new(ErrorKind::Cancelled));
                             }
-                            if worktree.bare || is_own_worktree(&worktree.path, &own_workdir) {
+                            if worktree.bare
+                                || worktree.missing
+                                || is_own_worktree(&worktree.path, &own_workdir)
+                            {
                                 continue;
                             }
                             scanned.push(worktree.path.clone());
                             if !scope.includes(&worktree.path) {
                                 continue;
                             }
-                            let Some(handle) = worktree_scan_handle(
-                                worktree_scan_handles(),
+                            scan_worktree_status(
+                                &mut scan,
+                                worktree,
+                                files_for.as_deref(),
                                 &*backend,
                                 &cache_lease,
-                                &worktree.path,
-                            ) else {
-                                continue;
-                            };
-                            let status = match handle.status(&cancellation) {
-                                Ok(status) => status,
-                                // Cancellation surfaces as an `Err` here like any
-                                // other failure, and it says nothing about the
-                                // handle. `CancelRepoLoads` fires on every tab
-                                // switch, reload and completed action, so treating
-                                // it as a broken handle would discard healthy ones
-                                // routinely and pay full discovery to reopen them.
-                                Err(_) if cancellation.is_cancelled() => {
-                                    return Err(Error::new(ErrorKind::Cancelled));
-                                }
-                                Err(_) => {
-                                    // A handle that cannot report status is not
-                                    // worth keeping: the worktree may have been
-                                    // removed or replaced underneath it.
-                                    forget_worktree_scan_handle(
-                                        worktree_scan_handles(),
-                                        &worktree.path,
-                                    );
-                                    continue;
-                                }
-                            };
-                            if status.staged.is_empty() && status.unstaged.is_empty() {
-                                continue;
-                            }
-                            // Only the selected worktree's files are carried back;
-                            // see `WorktreeDirtySummary`.
-                            let keep_files = files_for.as_deref() == Some(worktree.path.as_path());
-                            // Like the file lists, only the selected worktree pays.
-                            let line_stats = if keep_files {
-                                match handle
-                                    .uncommitted_line_stats_for_status(&status, &cancellation)
-                                {
-                                    Ok(stats) => stats,
-                                    // Like the status read above: a cancelled scan
-                                    // stops the walk rather than reporting a
-                                    // worktree whose counts silently went missing.
-                                    Err(_) if cancellation.is_cancelled() => {
-                                        return Err(Error::new(ErrorKind::Cancelled));
-                                    }
-                                    // Counts are decoration; a worktree that cannot
-                                    // produce them still belongs in the list.
-                                    Err(_) => Default::default(),
-                                }
-                            } else {
-                                Default::default()
-                            };
-                            let summary = worktree_dirty_summary(
-                                worktree.clone(),
-                                status,
-                                keep_files,
-                                line_stats,
-                            );
-                            if summary.is_dirty() {
-                                summaries.push(summary);
-                            }
+                                &cancellation,
+                            )?;
+                        }
+                        if cancellation.is_cancelled() {
+                            return Err(Error::new(ErrorKind::Cancelled));
                         }
                         // Reaching here means the whole list was walked, so `scanned`
                         // is complete and safe to prune against -- a cancellation
                         // part-way returned above rather than falling through with a
                         // partial set.
                         retain_worktree_scan_handles(worktree_scan_handles(), lifetime, &scanned);
-                        Ok(summaries)
+                        Ok(scan)
                     })
             }))
             .unwrap_or_else(|payload| {
@@ -520,6 +473,68 @@ static WORKTREE_SCAN_HANDLES: OnceLock<Mutex<WorktreeScanHandles>> = OnceLock::n
 /// index data alive, so the total is capped rather than left to grow with every
 /// worktree the session has ever looked at.
 const WORKTREE_SCAN_HANDLE_LIMIT: usize = 64;
+
+/// Backend cancellation can originate in a sub-operation even if the
+/// outer scan token is still live. Only ordinary failures are recoverable.
+fn scan_observation<T>(
+    result: Result<T, Error>,
+    cancellation: &CancellationToken,
+) -> Result<Option<T>, Error> {
+    cancellation.check_cancelled()?;
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if matches!(error.kind(), ErrorKind::Cancelled) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+fn scan_worktree_status(
+    scan: &mut crate::model::WorktreeDirtyScan,
+    worktree: &Worktree,
+    files_for: Option<&Path>,
+    backend: &dyn GitBackend,
+    cache_lease: &super::WorktreeCacheLease,
+    cancellation: &CancellationToken,
+) -> Result<(), Error> {
+    cancellation.check_cancelled()?;
+    let handle = worktree_scan_handle(
+        worktree_scan_handles(),
+        backend,
+        cache_lease,
+        &worktree.path,
+    );
+    let Some(handle) = scan_observation(handle, cancellation)? else {
+        scan.unknown.insert(worktree.path.clone());
+        return Ok(());
+    };
+    let Some(status) = scan_observation(handle.status(cancellation), cancellation)? else {
+        scan.unknown.insert(worktree.path.clone());
+        forget_worktree_scan_handle(worktree_scan_handles(), &worktree.path);
+        return Ok(());
+    };
+    if status.staged.is_empty() && status.unstaged.is_empty() {
+        return Ok(());
+    }
+    // Only the selected worktree's files are carried back;
+    // see `WorktreeDirtySummary`.
+    let keep_files = files_for == Some(worktree.path.as_path());
+    // Like the file lists, only the selected worktree pays.
+    let line_stats = if keep_files {
+        // Missing counts do not invalidate a successful status.
+        scan_observation(
+            handle.uncommitted_line_stats_for_status(&status, cancellation),
+            cancellation,
+        )?
+        .unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    let summary = worktree_dirty_summary(worktree.clone(), status, keep_files, line_stats);
+    if summary.is_dirty() {
+        scan.dirty.push(summary);
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 struct WorktreeScanHandles {
@@ -620,38 +635,38 @@ fn worktree_scan_handle(
     backend: &dyn GitBackend,
     lease: &super::WorktreeCacheLease,
     path: &Path,
-) -> Option<Arc<dyn GitRepository>> {
+) -> Result<Arc<dyn GitRepository>, Error> {
     let key = canonicalize_or_original(path.to_path_buf());
     let owner = lease.lifetime();
     {
         let mut handles = lock_worktree_scan_handles(handles);
         if !lease.is_open() {
-            return None;
+            return Err(Error::new(ErrorKind::Cancelled));
         }
         let now = handles.tick();
         if let Some(entry) = handles.entries.get_mut(&key) {
             entry.last_used = now;
             entry.owners.insert(owner);
-            return Some(Arc::clone(&entry.handle));
+            return Ok(Arc::clone(&entry.handle));
         }
     }
 
     // Opened outside the lock: this is the several-millisecond discovery-and-
     // config-parse the cache exists to avoid, and holding the map across it would
     // stall every other repo's scan behind it.
-    let handle = backend.open(path).ok()?;
+    let handle = backend.open(path)?;
     let mut handles = lock_worktree_scan_handles(handles);
     // Closing can revoke the lease while discovery runs. Check under the same
     // lock used for ownership release so a late open cannot restore that owner.
     if !lease.is_open() {
-        return None;
+        return Err(Error::new(ErrorKind::Cancelled));
     }
     // A diff load and the scanner can open the same checkout concurrently.
     let now = handles.tick();
     if let Some(entry) = handles.entries.get_mut(&key) {
         entry.last_used = now;
         entry.owners.insert(owner);
-        return Some(Arc::clone(&entry.handle));
+        return Ok(Arc::clone(&entry.handle));
     }
     while handles.entries.len() >= WORKTREE_SCAN_HANDLE_LIMIT && handles.evict_one_for(owner) {}
     let last_used = handles.tick();
@@ -663,7 +678,7 @@ fn worktree_scan_handle(
             last_used,
         },
     );
-    Some(handle)
+    Ok(handle)
 }
 
 /// A handle on `repo`'s linked worktree at `path`, from the scan's cache.
@@ -692,12 +707,8 @@ pub(super) fn linked_worktree_handle(
             path.display()
         ))));
     }
-    worktree_scan_handle(worktree_scan_handles(), backend, lease, &path).ok_or_else(|| {
-        Error::new(ErrorKind::Backend(format!(
-            "Could not open the worktree at {}",
-            path.display()
-        )))
-    })
+    worktree_scan_handle(worktree_scan_handles(), backend, lease, &path)
+        .map_err(|error| error.with_context("open linked worktree", Some(&path)))
 }
 
 /// Drops this repo's handles for worktrees the current scan did not walk — ones
@@ -731,6 +742,8 @@ fn forget_worktree_scan_handle(handles: &Mutex<WorktreeScanHandles>, path: &Path
 
 /// Drops every scan handle, e.g. after a fetch, so none keeps old packs mapped.
 pub(in crate::store) fn release_all_worktree_scan_handles() {
+    #[cfg(test)]
+    let _guard = super::worktree_eviction_test_lock();
     lock_worktree_scan_handles(worktree_scan_handles())
         .entries
         .clear();

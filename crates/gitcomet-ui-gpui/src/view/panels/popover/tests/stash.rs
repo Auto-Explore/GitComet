@@ -74,6 +74,75 @@ fn open_named_stash(
     wait_for_stash_control(cx, "stash_check_1");
 }
 
+// Release the worker even if a future regression waits for it on the UI
+// thread. The channel handshake, not a duration, is the success condition.
+fn while_worker_is_paused(store: &AppStore, input: impl FnOnce()) {
+    let paused = store.pause_worker_for_test();
+    let (release, returned) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let result = returned.recv_timeout(std::time::Duration::from_secs(5));
+        drop(paused);
+        result
+    });
+    input();
+    let _ = release.send(());
+    worker
+        .join()
+        .unwrap()
+        .expect("stash input blocked on the store worker");
+}
+
+#[gpui::test]
+fn stash_reads_return_before_worker_release_and_only_show_the_latest_file(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, store, events, _) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            while_worker_is_paused(&store, || {
+                host.open_popover_centered(PopoverKind::StashPrompt(StashSeed::All), window, cx);
+                host.stash_message_input
+                    .update(cx, |input, cx| input.set_text("draft", cx));
+            });
+        });
+    });
+    wait_for_stash_control(cx, "stash_check_1");
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            while_worker_is_paused(&store, || {
+                for (file, area) in [
+                    ("a.txt", DiffArea::Staged),
+                    ("new.txt", DiffArea::Unstaged),
+                    ("a.txt", DiffArea::Unstaged),
+                ] {
+                    host.open_stash_file(file.into(), area, window, cx);
+                }
+                host.stash_message_input.update(cx, |input, cx| {
+                    input.replace_utf8_range(5..5, " changed", cx)
+                });
+                assert_eq!(host.stash_message_input.read(cx).text(), "draft changed");
+            });
+        });
+    });
+    wait_until("latest stash preview", || {
+        cx.run_until_parked();
+        refresh_and_draw(cx);
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            host.stash_preview_renderer().is_some_and(|renderer| {
+                renderer.read(app).rendered_diff_target()
+                    == Some(&gitcomet_core::domain::DiffTarget::working_tree(
+                        "a.txt".into(),
+                        DiffArea::Unstaged,
+                    ))
+            })
+        })
+    });
+}
+
 #[gpui::test]
 fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -106,7 +175,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         });
         assert!(matches!(
             apply_action,
-            Some(ContextMenuAction::ApplyStash {
+            Some(ContextMenuAction::Stash { purpose: StashPickerPurpose::Apply,
                 repo_id: rid,
                 stash
             }) if rid == repo_id && stash == target
@@ -120,7 +189,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         });
         assert!(matches!(
             pop_action,
-            Some(ContextMenuAction::PopStash {
+            Some(ContextMenuAction::Stash { purpose: StashPickerPurpose::Pop,
                 repo_id: rid,
                 stash
             }) if rid == repo_id && stash == target
@@ -134,7 +203,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         });
         assert!(matches!(
             drop_action,
-            Some(ContextMenuAction::DropStashConfirm {
+            Some(ContextMenuAction::Stash { purpose: StashPickerPurpose::Drop,
                 repo_id: rid,
                 stash
             }) if rid == repo_id && stash == target
@@ -151,19 +220,24 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn stash_menu_drop_action_opens_drop_confirm_popover(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (store, events, _repo, _workdir) = create_tracking_store("stash-drop-prompt");
+    let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-    let repo_id = RepoId(9);
-    let index = 1usize;
-    let target = crate::view::test_support::stash_target(index, "a", "Drop me", None);
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    super::section_menus::replace_stashes(
+        &view,
+        cx,
+        vec![super::section_menus::stash(0, "a", "Drop me")],
+    );
+    let target = store.snapshot().repos[0].stash_targets().next().unwrap();
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 host.popover_anchor = Some(PopoverAnchor::Point(point(px(32.0), px(48.0))));
                 host.context_menu_activate_action(
-                    ContextMenuAction::DropStashConfirm {
+                    ContextMenuAction::Stash {
+                        purpose: StashPickerPurpose::Drop,
                         repo_id,
                         stash: target.clone(),
                     },

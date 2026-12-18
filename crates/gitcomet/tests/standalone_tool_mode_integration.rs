@@ -172,6 +172,48 @@ fn standalone_mergetool_clean_merge_exits_zero_and_writes_output() {
     assert_eq!(merged_text, "LINE1\nline2\nLINE3\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn standalone_mergetool_keeps_the_original_after_a_partial_output_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let merged = dir.path().join("merged");
+    let original = b"original".repeat(1024);
+    fs::write(&merged, &original).unwrap();
+    for input in ["local", "remote"] {
+        fs::write(dir.path().join(input), vec![b'x'; 16 * 1024]).unwrap();
+    }
+
+    // Limit only the child. Shells count blocks of 512 or 1024 bytes. Either
+    // limit forces a short write, then EFBIG instead of a fatal SIGXFSZ.
+    let _timer = FixtureTimer::new("subprocess", "gitcomet");
+    let output = no_window_command("sh")
+        .current_dir(dir.path())
+        .args([
+            "-c",
+            r#"trap "" XFSZ && ulimit -f 8 && exec "$@""#,
+            "merge-test",
+        ])
+        .arg(gitcomet_bin())
+        .args([
+            "mergetool",
+            "--local",
+            "local",
+            "--remote",
+            "remote",
+            "--merged",
+            "merged",
+        ])
+        .output()
+        .unwrap();
+    let text = output_text(&output);
+    assert_eq!(output.status.code(), Some(2), "{text}");
+    assert!(text.contains("Failed to write merged output"), "{text}");
+    let after = fs::read(&merged).unwrap();
+    assert_eq!(after.len(), original.len());
+    assert!(after == original);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
 #[test]
 fn standalone_mergetool_conflict_exits_one_and_writes_markers() {
     let dir = tempfile::tempdir().unwrap();

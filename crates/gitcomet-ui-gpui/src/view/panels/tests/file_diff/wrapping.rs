@@ -1941,8 +1941,8 @@ fn assert_collapsed_diff_word_wrap_change_shortcuts_use_visual_block_starts(
         let expected_first = pane.diff_visual_ix_for_source_visible_ix(raw_first);
         let expected_second = pane.diff_visual_ix_for_source_visible_ix(raw_second);
         assert_eq!(
-            pane.diff_nav_entries(),
-            vec![expected_first, expected_second],
+            pane.diff_nav_entries().as_ref(),
+            [expected_first, expected_second],
             "collapsed nav entries should be the mapped visual rows of each block's first changed row"
         );
         assert_ne!(

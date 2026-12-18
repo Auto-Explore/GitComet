@@ -28,6 +28,18 @@ impl Effect {
     }
 }
 
+/// The first page is bounded. Its continuation follows renames through
+/// the entire remaining history for search.
+#[derive(Clone, Debug)]
+pub struct FileHistoryPageRequest {
+    pub request: crate::model::FileHistoryRequestId,
+    pub cancellation: gitcomet_core::services::CancellationToken,
+    pub repo_id: RepoId,
+    pub path: PathBuf,
+    pub limit: usize,
+    pub cursor: Option<LogCursor>,
+}
+
 #[derive(Clone, Debug, strum::IntoStaticStr)]
 pub enum Effect {
     Persistence(super::PersistenceEffect),
@@ -80,16 +92,7 @@ pub enum Effect {
         limit: usize,
         request_rev: u64,
     },
-    /// One page of a file's history. `cursor: None` is the bounded first
-    /// page; a cursor page resumes after it and is served from the backend's
-    /// cached full follow walk, so one such request can ask for everything.
-    LoadFileHistory {
-        request: crate::model::FileHistoryRequestId,
-        repo_id: RepoId,
-        path: PathBuf,
-        limit: usize,
-        cursor: Option<LogCursor>,
-    },
+    LoadFileHistory(FileHistoryPageRequest),
     LoadBlame {
         repo_id: RepoId,
         path: PathBuf,
@@ -409,7 +412,7 @@ impl Effect {
             | Self::LoadStashes { .. }
             | Self::LoadReflog { .. }
             | Self::LoadRecentCommitMessages { .. }
-            | Self::LoadFileHistory { .. }
+            | Self::LoadFileHistory(..)
             | Self::LoadBlame { .. }
             | Self::LoadWorktrees { .. }
             | Self::LoadWorktreeDirty { .. }

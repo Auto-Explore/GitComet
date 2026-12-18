@@ -254,6 +254,7 @@ fn note_opened_repos_for_activation(
 
 mod app_model;
 mod bottom_panel_providers;
+mod branch_actions;
 mod branch_sidebar;
 mod caches;
 mod changed_file_list;
@@ -308,6 +309,7 @@ pub(crate) mod history_mode;
 mod history_refs_hover;
 mod home;
 pub(crate) mod hosted;
+mod hover_layout;
 mod lane_colors;
 mod large_file_card;
 #[cfg(any(test, target_os = "linux", target_os = "freebsd"))]
@@ -411,6 +413,7 @@ use word_diff::{
     capped_word_diff_ranges_ignoring_case,
 };
 
+use branch_actions::{BranchActions, PushRequest};
 use commit_message_hover::{CommitMessageHoverHost, CommitMessageHoverState};
 use diff_text_model::CachedDiffStyledText;
 #[cfg(test)]
@@ -658,12 +661,10 @@ fn stable_overlay_view<V: Render>(view: Entity<V>) -> impl IntoElement {
 /// panes and their focused input, and replaying such a paint range panicked in
 /// gpui's `reuse_paint` until it stopped popping the frame's input handler
 /// (zed #50665, in gpui-ce since June 2026).
-fn stable_cached_overlay_view<V: Render>(view: Entity<V>) -> impl IntoElement {
+fn stable_cached_overlay_view<V: Render>(view: Entity<V>) -> gpui::Div {
     div()
         .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        .inset_0()
         .child(stable_cached_fill_view(view))
 }
 

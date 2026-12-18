@@ -91,14 +91,15 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) {
         let outline_delta = resolved_outline_delta_for_snapshot_transition(
-            &self.conflict_resolved_preview_text,
+            &self.conflict_edits.preview.text,
             snapshot,
             recent_edit_delta,
         );
         let path = self.conflict_resolver.path.clone();
         let source_revision = ResolvedOutputSourceRevision::from_snapshot(snapshot);
-        self.conflict_resolved_preview_path = path.clone();
-        self.conflict_resolved_preview_source_revision = Some(source_revision);
+        self.conflict_edits
+            .preview
+            .observe(path.as_ref(), source_revision);
         self.schedule_conflict_resolved_outline_recompute(path, source_revision, outline_delta, cx);
     }
 
@@ -137,7 +138,11 @@ impl DiffRenderer {
         let recent_edit_delta = (edit_deltas.len() == 1)
             .then(|| edit_deltas.first().cloned())
             .flatten();
-        self.apply_conflict_resolved_output_edit_deltas(edit_deltas, &snapshot.rope());
+        self.conflict_edits.apply_output_edits(
+            &self.conflict_resolver.marker_segments,
+            edit_deltas,
+            &snapshot.rope(),
+        );
         if unchanged {
             // Choosing a chunk can flip resolved/unresolved state without changing output text.
             // Force marker/provenance refresh so conflict overlays disappear immediately.
@@ -171,11 +176,11 @@ impl DiffRenderer {
             .conflict_resolver_input
             .read_with(cx, |input, _| input.text_snapshot().rope());
         if !self
-            .conflict_resolved_output_block_map
+            .conflict_edits
+            .blocks
             .is_valid_for(&self.conflict_resolver.marker_segments, &current_output)
         {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
+            self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
             return false;
         }
 
@@ -192,9 +197,7 @@ impl DiffRenderer {
         for &block_index in block_indices {
             let (Some(block), Some(range)) = (
                 blocks.get(block_index),
-                self.conflict_resolved_output_block_map
-                    .ranges()
-                    .get(block_index),
+                self.conflict_edits.blocks.ranges().get(block_index),
             ) else {
                 return false;
             };
@@ -214,9 +217,14 @@ impl DiffRenderer {
         let recent_edit_delta = (edit_deltas.len() == 1)
             .then(|| edit_deltas.first().cloned())
             .flatten();
-        self.apply_conflict_resolved_output_edit_deltas(edit_deltas, &snapshot.rope());
+        self.conflict_edits.apply_output_edits(
+            &self.conflict_resolver.marker_segments,
+            edit_deltas,
+            &snapshot.rope(),
+        );
         let map_is_valid = self
-            .conflict_resolved_output_block_map
+            .conflict_edits
+            .blocks
             .is_valid_for(&self.conflict_resolver.marker_segments, &snapshot.rope());
         if map_is_valid {
             self.schedule_conflict_resolved_output_snapshot_refresh(
@@ -235,14 +243,11 @@ impl DiffRenderer {
     ) -> Option<usize> {
         self.conflict_resolver_input.read_with(cx, |input, _| {
             let output = input.text();
-            self.conflict_resolved_output_block_map
+            self.conflict_edits
+                .blocks
                 .is_valid_for(&self.conflict_resolver.marker_segments, output)
                 .then_some(())?;
-            let start = self
-                .conflict_resolved_output_block_map
-                .ranges()
-                .get(block_index)?
-                .start;
+            let start = self.conflict_edits.blocks.ranges().get(block_index)?.start;
             output.get(..start).map(|prefix| {
                 prefix
                     .as_bytes()
@@ -277,7 +282,9 @@ impl DiffRenderer {
             );
             if let Some(conflict_ix) = scroll_to_conflict
                 && let Some(target_line_ix) = self
-                    .conflict_resolved_output_projection
+                    .conflict_edits
+                    .preview
+                    .projection
                     .as_ref()
                     .and_then(|projection| projection.conflict_line_range(conflict_ix))
                     .map(|range| range.start)

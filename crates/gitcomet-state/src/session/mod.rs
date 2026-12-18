@@ -454,7 +454,7 @@ pub fn load() -> UiSession {
         return UiSession::default();
     };
 
-    load_from_path(&path)
+    load_with_settings(&path, std::iter::empty())
 }
 
 /// The session file's size and modification time.
@@ -482,6 +482,14 @@ fn load_from_path_if_changed(
 }
 
 impl UiSessionFile {
+    fn take_workspaces(&mut self) -> Vec<Workspace> {
+        let stored = self
+            .workspaces
+            .take()
+            .or_else(|| legacy_workspace_from_projection(self).map(|workspace| vec![workspace]));
+        parse_workspaces(stored.unwrap_or_default())
+    }
+
     fn mergetool_window_size(&self) -> Option<(u32, u32)> {
         // Until the mergetool saves its own size it keeps the shared legacy one.
         self.mergetool_window_width
@@ -491,16 +499,30 @@ impl UiSessionFile {
 }
 
 pub fn load_from_path(path: &Path) -> UiSession {
-    let Some(mut file) = load_file(path) else {
-        return UiSession::default();
-    };
+    load_file(path)
+        .map(ui_session_from_file)
+        .unwrap_or_default()
+}
 
+pub(crate) fn load_with_settings(
+    path: &Path,
+    pending: impl Iterator<Item = UiSettings>,
+) -> UiSession {
+    let removals = repos::pending_recent_removals(path);
+    let mut file = load_file(path);
+    for patch in pending {
+        settings::apply_ui_settings(file.get_or_insert_with(UiSessionFile::default), patch);
+    }
+    let mut session = file.map(ui_session_from_file).unwrap_or_default();
+    if !removals.is_empty() {
+        session.recent_repos.retain(|path| !removals.contains(path));
+    }
+    session
+}
+
+fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
     let mergetool_window_size = file.mergetool_window_size();
-    let stored_workspaces = file
-        .workspaces
-        .take()
-        .or_else(|| legacy_workspace_from_projection(&file).map(|workspace| vec![workspace]));
-    let workspaces = parse_workspaces(stored_workspaces.unwrap_or_default());
+    let workspaces = file.take_workspaces();
     let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
     let (open_repos, active_repo) = if let Some(workspace) = restored_workspace {
         (
@@ -834,10 +856,26 @@ fn session_value_version(value: &serde_json::Value) -> u32 {
         .unwrap_or(SESSION_FILE_VERSION_V1 as u64) as u32
 }
 
+#[cfg(test)]
+thread_local! {
+    static SESSION_ENCODED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SESSION_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn session_writes_on_this_thread() -> usize {
+    SESSION_WRITES.get()
+}
+
 fn persist_to_path(path: &Path, session: &impl Serialize) -> io::Result<()> {
     let contents = serde_json::to_vec(session).expect("serializing session file should succeed");
+    #[cfg(test)]
+    SESSION_ENCODED_BYTES.set(SESSION_ENCODED_BYTES.get() + contents.len());
     // Records every open repository path; keep it owner-only.
-    gitcomet_core::fs_utils::write_private_file(path, &contents)
+    gitcomet_core::fs_utils::write_private_file(path, &contents)?;
+    #[cfg(test)]
+    SESSION_WRITES.set(SESSION_WRITES.get() + 1);
+    Ok(())
 }
 
 pub use extensions::{
@@ -858,6 +896,7 @@ mod locations;
 mod maintenance;
 mod parse;
 mod paths;
+mod repo_update;
 mod repos;
 mod settings;
 mod survey;
@@ -875,6 +914,8 @@ pub use maintenance::{
     persist_repo_maintenance_snooze_to_path,
 };
 pub use paths::*;
+pub use repo_update::RecentRepoChange;
+pub(crate) use repo_update::RepoUpdate;
 pub use repos::*;
 pub use settings::*;
 pub use survey::*;

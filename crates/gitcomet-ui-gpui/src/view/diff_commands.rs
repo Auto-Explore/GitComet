@@ -112,7 +112,9 @@ fn dispatch_to_root(
     cx: &mut gpui::Context<GitCometView>,
 ) {
     match command {
-        DiffCommand::PersistSettings => root.schedule_ui_settings_persist(cx),
+        DiffCommand::SaveMergeSetting(setting) => {
+            preferences::patch::enqueue(setting.settings_patch(), cx)
+        }
         DiffCommand::Preference(preference) => root.sync_diff_preference_from_pane(preference, cx),
         DiffCommand::Error(report) => root.report_error(report, cx),
         DiffCommand::Toast(kind, message) => root.push_toast(kind, message.to_string(), cx),
