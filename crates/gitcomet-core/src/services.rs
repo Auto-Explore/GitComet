@@ -2594,6 +2594,10 @@ pub trait GitBackend: Send + Sync {
         Ok((self.repository_location(workdir)?, None))
     }
 
+    fn repository_superprojects(&self, _workdir: &Path) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
     fn open_for_settings(&self, _workdir: &Path) -> Result<Arc<dyn GitRepository>> {
         Err(Error::new(ErrorKind::Unsupported(
             "Repository settings are unavailable for this backend",
@@ -2682,6 +2686,10 @@ impl GitBackend for ConfiguredBackend {
         workdir: &Path,
     ) -> Result<(RepositoryLocation, Option<String>)> {
         self.inner.repository_tab_location(workdir)
+    }
+
+    fn repository_superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {
+        self.inner.repository_superprojects(workdir)
     }
 
     fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {

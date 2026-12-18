@@ -35,7 +35,46 @@ fn allow_file_submodule_transport(cmd: &mut Command) {
     cmd.arg("-c").arg("protocol.file.allow=always");
 }
 
+fn immediate_superproject(child: &Path) -> Result<Option<&Path>> {
+    for parent in child.ancestors().skip(1) {
+        if !parent.join(".git").try_exists()? {
+            continue;
+        }
+        let repo = crate::open::open_worktree_repo(parent)
+            .map_err(|error| crate::open::map_open_error(error, "open superproject", parent))?;
+        if repo.git_dir() == repo.common_dir() && repo.is_bare() {
+            return Ok(None);
+        }
+        let Some(index) = repo.try_index().map_err(crate::refs::failure)? else {
+            return Ok(None);
+        };
+        let relative = child.strip_prefix(parent).expect("strict ancestor");
+        return Ok(diff_summary::index_gitlink_at_path(&index, relative).map(|_| parent));
+    }
+    Ok(None)
+}
+
 impl GixRepo {
+    pub(crate) fn superprojects(workdir: &Path) -> Result<Vec<PathBuf>> {
+        let workdir =
+            gitcomet_core::path_utils::strip_windows_verbatim_prefix(workdir.canonicalize()?);
+        let mut projects = Vec::new();
+        if !workdir.join(".git").try_exists()? {
+            return Ok(projects);
+        }
+        let mut child = workdir.as_path();
+        loop {
+            let parent = match immediate_superproject(child) {
+                Ok(Some(parent)) => parent,
+                Err(error) if projects.is_empty() => return Err(error),
+                Ok(None) | Err(_) => break,
+            };
+            projects.push(parent.to_owned());
+            child = parent;
+        }
+        Ok(projects)
+    }
+
     pub(super) fn head_path_is_gitlink_impl(&self, path: &Path) -> Result<bool> {
         let path = if path.is_absolute() {
             path.strip_prefix(&self.spec.workdir).map_err(|_| {

@@ -5,7 +5,7 @@ use gitcomet_core::services::{
     CancellationToken, GitBackend, GitRepository, RepositoryLocation, Result, WorktreeIgnoreMatcher,
 };
 use gix::bstr::ByteSlice as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 pub struct GixBackend;
@@ -130,6 +130,10 @@ fn locate_repository(workdir: &Path) -> Result<(gix::Repository, RepositoryLocat
 }
 
 impl GitBackend for GixBackend {
+    fn repository_superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {
+        GixRepo::superprojects(workdir)
+    }
+
     fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
         locate_repository(workdir).map(|(_, location)| location)
     }
