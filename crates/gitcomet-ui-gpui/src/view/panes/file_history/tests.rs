@@ -21,6 +21,7 @@ fn id(ix: usize) -> CommitId {
 
 struct Host {
     pane: Entity<FileHistoryPaneView>,
+    _events: smol::channel::Receiver<gitcomet_state::msg::StoreEvent>,
     escapes_seen: usize,
 }
 
@@ -50,7 +51,7 @@ struct Fixture {
 
 fn setup(cx: &mut gpui::TestAppContext) -> (Fixture, &mut gpui::VisualTestContext) {
     cx.update(crate::app::bind_text_input_keys_for_test);
-    let (store, _events) = AppStore::new_test(Arc::new(NoopBackend));
+    let (store, events) = AppStore::new_test(Arc::new(NoopBackend));
     let store = Arc::new(store);
     let mut repo = RepoState::new_opening(
         RepoId(1),
@@ -89,11 +90,18 @@ fn setup(cx: &mut gpui::TestAppContext) -> (Fixture, &mut gpui::VisualTestContex
         built = Some((pane.clone(), model));
         Host {
             pane,
+            _events: events,
             escapes_seen: 0,
         }
     });
     let (pane, model) = built.unwrap();
     (Fixture { host, pane, model }, cx)
+}
+
+impl FileHistoryPaneView {
+    pub(in crate::view) fn opening_for_test(&self) -> CancellationToken {
+        self.opening.as_ref().expect("history open").1.clone()
+    }
 }
 
 impl Fixture {
@@ -108,12 +116,16 @@ impl Fixture {
 
     fn ready(&self, cx: &mut gpui::VisualTestContext, path: &str) {
         let path = std::path::PathBuf::from(path);
+        let opening = self.pane.read_with(cx, |pane, _| pane.opening_for_test());
         self.repo(cx, |repo| {
-            repo.history_state.file_history_path = Some(path);
-            repo.history_state.file_history = Loadable::Ready(Arc::new(LogPage {
-                commits: (0..COMMITS).map(commit).collect(),
-                next_cursor: None,
-            }));
+            repo.history_state.set_file_history_for_test(
+                path,
+                opening,
+                LogPage {
+                    commits: (0..COMMITS).map(commit).collect(),
+                    next_cursor: None,
+                },
+            );
         });
     }
 
@@ -399,13 +411,9 @@ fn another_file_in_the_main_diff_clears_the_mark(cx: &mut gpui::TestAppContext) 
 fn replacing_and_closing_a_history_cancel_their_own_openings(cx: &mut gpui::TestAppContext) {
     let (f, cx) = setup(cx);
     f.open(cx);
-    let first = f
-        .pane
-        .read_with(cx, |pane, _| pane.opening.as_ref().unwrap().1.clone());
+    let first = f.pane.read_with(cx, |pane, _| pane.opening_for_test());
     f.open(cx);
-    let next = f
-        .pane
-        .read_with(cx, |pane, _| pane.opening.as_ref().unwrap().1.clone());
+    let next = f.pane.read_with(cx, |pane, _| pane.opening_for_test());
     assert!(first.is_cancelled());
     assert!(!next.is_cancelled());
     f.pane.update(cx, |pane, cx| pane.close(cx));
@@ -461,12 +469,16 @@ fn ready_page(
     count: usize,
     next_cursor: Option<gitcomet_core::domain::LogCursor>,
 ) {
+    let opening = f.pane.read_with(cx, |pane, _| pane.opening_for_test());
     f.repo(cx, |repo| {
-        repo.history_state.file_history_path = Some(PATH.into());
-        repo.history_state.file_history = Loadable::Ready(Arc::new(LogPage {
-            commits: (0..count).map(commit).collect(),
-            next_cursor,
-        }));
+        repo.history_state.set_file_history_for_test(
+            PATH.into(),
+            opening,
+            LogPage {
+                commits: (0..count).map(commit).collect(),
+                next_cursor,
+            },
+        );
     });
 }
 
@@ -668,4 +680,30 @@ fn a_click_on_a_row_gives_the_arrow_keys_back_to_the_filter(cx: &mut gpui::TestA
     assert_eq!(f.selected(cx), Some(id(1)));
     cx.simulate_keystrokes("down");
     assert_eq!(f.selected(cx), Some(id(2)));
+}
+
+#[gpui::test]
+fn reopening_the_same_path_ignores_the_previous_page_and_its_late_close(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (f, cx) = setup(cx);
+    f.open(cx);
+    f.ready(cx, PATH);
+    f.open(cx);
+    let opening = f.pane.read_with(cx, |pane, _| pane.opening_for_test());
+    let sent = f.sent(cx);
+    // The subscriber can publish an earlier Ready(A), then the preceding
+    // Close(A), before the new Open(A) reaches the worker.
+    f.repo(cx, |_| {});
+    assert!(f.pane.read_with(cx, |pane, _| pane.history().is_loading()));
+    assert_eq!(f.selected(cx), None);
+    f.repo(cx, |repo| {
+        repo.history_state.file_history_path = None;
+        repo.history_state.file_history = Loadable::NotLoaded;
+    });
+    assert_eq!(f.sent(cx), sent);
+    assert!(!opening.is_cancelled());
+    f.ready(cx, PATH);
+    assert_eq!(f.selected(cx), Some(id(0)));
+    assert_eq!(f.sent(cx)[sent.len()..], [show_changes(0)]);
 }

@@ -66,3 +66,45 @@ fn follow_cache_counts_heap_text_and_rejects_oversize_without_eviction() {
     assert_eq!(entries.len(), before);
     assert_eq!(entries.last().unwrap().key, key(15));
 }
+
+#[test]
+fn an_oversized_continuation_returns_every_commit_without_displacing_a_warm_walk() {
+    use super::{commit_file, git_stdout, git_success, git_with_stdin, write_file};
+    use gitcomet_core::services::GitRepository as _;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_test_repo(root);
+    let path = "old.txt";
+    write_file(root, path, "before");
+    git_success(root, &["add", path]);
+    let bytes = crate::repo::log::cache::LOG_FILE_FOLLOW_CACHE_BYTES + 1;
+    git_with_stdin(root, &["commit", "-q", "-F", "-"], &vec![b'x'; bytes]);
+    git_success(root, &["mv", path, "new.txt"]);
+    git_success(root, &["commit", "-qm", "rename"]);
+    commit_file(root, "new.txt", "a", "after");
+    commit_file(root, "new.txt", "b", "latest");
+    let repo = open_repo(root);
+    let warm = commits(2, 20);
+    repo.store_log_file_follow_commits(key(99), warm.clone(), &Default::default())
+        .unwrap();
+
+    let path = std::path::Path::new("new.txt");
+    let head = repo.log_file_page(path, 2, None).unwrap();
+    let cursor = head.next_cursor.as_ref().expect("two more rows");
+    let tail = repo.log_file_page(path, 2, Some(cursor)).unwrap();
+    assert_eq!(tail.commits.len(), 2);
+    assert_eq!(tail.commits[1].summary.len(), bytes);
+    assert!(tail.next_cursor.is_none());
+    let expected = git_stdout(root, &["log", "--follow", "--format=%H", "--", "new.txt"]);
+    let ids = head
+        .commits
+        .iter()
+        .chain(&tail.commits)
+        .map(|c| &*c.id.0)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, expected.lines().collect::<Vec<_>>());
+
+    let entries = repo.history_cache.file_follow.lock().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(Arc::ptr_eq(&entries[0].commits, &warm));
+}

@@ -105,6 +105,30 @@ impl HistoryState {
         self.file_history_request
     }
 
+    /// Two successive openings of the same path can have different pages
+    /// in flight. A subscriber must not display an older opening's snapshot.
+    pub fn matches_file_history_opening(
+        &self,
+        path: &std::path::Path,
+        opening: &CancellationToken,
+    ) -> bool {
+        !opening.is_cancelled()
+            && self.file_history_cancellation.same_request(opening)
+            && self.file_history_path.as_deref() == Some(path)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn set_file_history_for_test(
+        &mut self,
+        path: PathBuf,
+        opening: CancellationToken,
+        page: LogPage,
+    ) {
+        self.begin_file_history(path, opening);
+        self.file_history = Loadable::Ready(Shared::new(page));
+    }
+
     pub(crate) fn accepts_file_history(
         &self,
         request: FileHistoryRequestId,

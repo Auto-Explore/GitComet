@@ -267,18 +267,16 @@ impl FileHistoryPaneView {
         self.state.repos.iter().find(|repo| repo.id == repo_id)
     }
 
-    /// The loaded page, but only when it belongs to the tab's file: the state
-    /// holds one history slot per repository.
+    fn current_history(&self) -> Option<&Loadable<Arc<gitcomet_core::domain::LogPage>>> {
+        let (repo_id, path) = self.target.as_ref()?;
+        let (owner, opening) = self.opening.as_ref()?;
+        let history = &self.repo(*repo_id)?.history_state;
+        (owner == repo_id && history.matches_file_history_opening(path, opening))
+            .then_some(&history.file_history)
+    }
+
     fn history(&self) -> &Loadable<Arc<gitcomet_core::domain::LogPage>> {
-        let Some((repo_id, path)) = &self.target else {
-            return &Loadable::Loading;
-        };
-        match self.repo(*repo_id) {
-            Some(repo) if repo.history_state.file_history_path.as_ref() == Some(path) => {
-                &repo.history_state.file_history
-            }
-            _ => &Loadable::Loading,
-        }
+        self.current_history().unwrap_or(&Loadable::Loading)
     }
 
     pub(in crate::view) fn open(
@@ -365,22 +363,24 @@ impl FileHistoryPaneView {
         let Some(repo) = self.repo(repo_id) else {
             return;
         };
-        let loaded = repo.history_state.file_history_path.as_ref() == Some(&path);
+        // Do not acknowledge this Open with an earlier Ready for the
+        // same path. The earlier Close can still be queued behind it.
+        if self.current_history().is_none() {
+            if (!self.load_sent && repo.history_state.file_history_path.is_none())
+                || self
+                    .opening
+                    .as_ref()
+                    .is_some_and(|(_, token)| token.is_cancelled())
+            {
+                self.start_loading(repo_id, path);
+            }
+            return;
+        }
         let current = (
             repo.diff_state.diff_target.clone(),
             repo.diff_state.content_preview,
         );
-        if loaded {
-            self.load_sent = false;
-        } else if !self.load_sent
-            || self
-                .opening
-                .as_ref()
-                .is_some_and(|(_, token)| token.is_cancelled())
-        {
-            // A reload cleared the slot. Keep the selection.
-            self.start_loading(repo_id, path.clone());
-        }
+        self.load_sent = false;
         self.start_selection(cx);
         if self.last_target.as_ref() == Some(&current) {
             return;
