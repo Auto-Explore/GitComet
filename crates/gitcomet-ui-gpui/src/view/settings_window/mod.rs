@@ -826,6 +826,11 @@ pub(crate) fn open_settings_window(cx: &mut App) {
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum SettingsDestination {
     Workspace(session::WorkspaceId),
+    TabGroup {
+        workspace: session::WorkspaceId,
+        key: Arc<std::path::Path>,
+        name: SharedString,
+    },
     Repository(PathBuf),
 }
 
@@ -833,6 +838,11 @@ impl SettingsDestination {
     pub(in crate::view) fn open(self, origin: gpui::AnyWindowHandle, cx: &mut App) {
         match self {
             Self::Workspace(id) => open_settings_window_to_workspace(cx, id),
+            Self::TabGroup {
+                workspace,
+                key,
+                name,
+            } => open_workspace_settings(cx, workspace, Some((key, name))),
             Self::Repository(path) => repository::open(path, origin, cx),
         }
     }
@@ -843,6 +853,17 @@ pub(crate) fn open_settings_window_to_workspace(
     cx: &mut App,
     workspace_id: gitcomet_state::session::WorkspaceId,
 ) {
+    open_workspace_settings(cx, workspace_id, None);
+}
+
+fn open_workspace_settings(
+    cx: &mut App,
+    workspace_id: session::WorkspaceId,
+    group: Option<(Arc<std::path::Path>, SharedString)>,
+) {
+    if crate::workspaces::with_workspace(cx, workspace_id, |_| ()).is_none() {
+        return;
+    }
     open_settings_window(cx);
     let Some(window) = cx
         .windows()
@@ -851,10 +872,18 @@ pub(crate) fn open_settings_window_to_workspace(
     else {
         return;
     };
-    let _ = window.update(cx, |view, _window, cx| {
+    let _ = window.update(cx, |view, window, cx| {
         view.current_view = SettingsView::Root;
+        if !SettingsCategory::Workspaces.matches_query(&view.search_query) {
+            view.search_input
+                .update(cx, |input, cx| input.set_text("", cx));
+        }
+        view.nav_scroll.set_offset(gpui::Point::default());
         view.select_category(SettingsCategory::Workspaces, cx);
         view.select_workspace(workspace_id, cx);
+        if let Some((key, name)) = group {
+            view.edit_group_name(workspace_id, key.to_path_buf(), name, window, cx);
+        }
         cx.notify();
     });
 }

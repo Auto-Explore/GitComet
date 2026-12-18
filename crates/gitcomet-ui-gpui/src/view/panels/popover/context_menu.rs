@@ -741,7 +741,7 @@ impl PopoverHost {
                 Some(previous_commit_messages::model(self, *repo_id))
             }
             PopoverKind::RepoTabMenu { repo_id } => Some(repo_tab::model(self, *repo_id)),
-            PopoverKind::RepoTabGroupMenu(group) => Some(repo_tab::group_model(group.clone())),
+            PopoverKind::RepoTabGroupMenu(group) => Some(repo_tab::group_model(self, group, cx)),
             PopoverKind::CommitMenu {
                 repo_id,
                 commit_id,

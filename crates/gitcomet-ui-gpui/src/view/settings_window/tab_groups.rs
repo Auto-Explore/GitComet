@@ -12,6 +12,7 @@ pub(super) struct Editor {
     workspace: WorkspaceId,
     key: PathBuf,
     input: Entity<components::TextInput>,
+    reveal: bool,
     _subscription: gpui::Subscription,
 }
 
@@ -97,14 +98,23 @@ fn groups<'a>(
 }
 
 impl SettingsWindowView {
-    fn edit_group_name(
+    pub(super) fn edit_group_name(
         &mut self,
         workspace: WorkspaceId,
         key: PathBuf,
-        automatic: SharedString,
+        title: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(editor) = &mut self.tab_group_editor
+            && editor.workspace == workspace
+            && editor.key == key
+        {
+            editor.reveal = true;
+            window.focus(&editor.input.read(cx).focus_handle(), cx);
+            cx.notify();
+            return;
+        }
         let Some(name) = crate::workspaces::with_workspace(cx, workspace, |ws| {
             ws.tab_group_names.get(&key).cloned().unwrap_or_default()
         }) else {
@@ -113,7 +123,11 @@ impl SettingsWindowView {
         let input = cx.new(|cx| {
             let mut input = components::TextInput::new(
                 components::TextInputOptions {
-                    placeholder: automatic,
+                    placeholder: if name.is_empty() {
+                        title
+                    } else {
+                        "Automatic name".into()
+                    },
                     ..Default::default()
                 },
                 window,
@@ -131,7 +145,8 @@ impl SettingsWindowView {
             });
             if enter {
                 return this.save_group_name(cx);
-            } else if escape {
+            }
+            if escape {
                 this.tab_group_editor = None;
             }
             cx.notify();
@@ -140,9 +155,31 @@ impl SettingsWindowView {
             workspace,
             key,
             input,
+            reveal: true,
             _subscription: subscription,
         });
         cx.notify();
+    }
+
+    fn reveal_group_editor(
+        &mut self,
+        info: &gpui::InteractivityPrepaint,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        let Some(editor) = &mut self.tab_group_editor else {
+            return;
+        };
+        if !std::mem::take(&mut editor.reveal) {
+            return;
+        }
+        let viewport = self.settings_window_scroll.bounds();
+        if info.bounds.top() < viewport.top() || info.bounds.bottom() > viewport.bottom() {
+            let mut offset = self.settings_window_scroll.offset();
+            offset.y += viewport.center().y - info.bounds.center().y;
+            self.settings_window_scroll.set_offset(offset);
+            window.request_animation_frame();
+        }
     }
 
     fn save_group_name(&mut self, cx: &mut Context<Self>) {
@@ -202,6 +239,7 @@ impl SettingsWindowView {
                 .filter(|editor| editor.key == key)
             {
                 row = row
+                    .on_prepaint(cx.listener(Self::reveal_group_editor))
                     .child(info.child(editor.input.clone()).child(detail))
                     .child(
                         components::Button::new("workspace_tab_group_cancel", "Cancel")

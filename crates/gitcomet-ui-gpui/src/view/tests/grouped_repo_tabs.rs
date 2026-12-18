@@ -510,6 +510,109 @@ fn repo_tab_group_keyboard_disclosure_and_context_menu(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn repo_tab_group_menu_edits_the_originating_workspace_even_in_a_short_settings_window(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::ops::Deref;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = interleaved();
+    state.git_runtime = available_git_runtime_state();
+    let paths = state
+        .repos
+        .iter()
+        .map(|repo| repo.spec.workdir.clone())
+        .collect::<Vec<_>>();
+    let mut other = session::Workspace::new(paths.clone());
+    other.last_activation_order = 10;
+    let other_id = other.id;
+    let id = cx.update(|window, app| {
+        crate::app::bind_text_input_keys_for_test(app);
+        crate::workspaces::initialize_for_test(app, vec![other]);
+        crate::workspaces::sync_window(app, window.window_handle().window_id(), None, paths, None)
+            .unwrap()
+    });
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    let settings = cx.update(|_, app| {
+        settings_window::open_settings_window_to_workspace(app, other_id);
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<settings_window::SettingsWindowView>())
+            .unwrap()
+    });
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    settings_cx.update(|window, _| window.activate());
+    settings_cx.simulate_resize(gpui::size(px(660.), px(460.)));
+    test_support::redraw(&mut settings_cx);
+    test_support::click_with(
+        &mut settings_cx,
+        "settings_window_nav_search",
+        gpui::Modifiers::default(),
+    );
+    settings_cx.simulate_keystrokes("d i f f");
+    settings_cx.run_until_parked();
+    test_support::redraw(&mut settings_cx);
+    assert!(
+        settings_cx
+            .debug_bounds("settings_window_nav_workspaces")
+            .is_none()
+    );
+    click_debug_selector(cx, "repo_tab_group_1");
+    test_support::redraw(cx);
+    cx.simulate_keystrokes("shift-f10");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("context_menu_rename_group").is_some());
+    assert!(cx.debug_bounds("context_menu_close_group").is_some());
+    cx.simulate_keystrokes("down enter");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("repo_group_close_tab_3").is_some());
+    cx.simulate_keystrokes("escape");
+    test_support::redraw(cx);
+    cx.simulate_keystrokes("shift-f10");
+    test_support::redraw(cx);
+    cx.simulate_keystrokes("enter");
+    settings_cx.run_until_parked();
+    let platform = settings_cx.cx.test_window(*settings.deref());
+    for _ in 0..4 {
+        test_support::redraw(&mut settings_cx);
+        platform.simulate_scheduled_frame();
+        settings_cx.run_until_parked();
+    }
+    assert!(
+        settings_cx
+            .debug_bounds("settings_window_nav_workspaces")
+            .is_some()
+    );
+    let row = settings_cx.debug_bounds("workspace_tab_group_0").unwrap();
+    let viewport = settings_cx.debug_bounds("settings_window_scroll").unwrap();
+    assert!(
+        row.top() >= viewport.top() && row.bottom() <= viewport.bottom(),
+        "editor {row:?} outside {viewport:?}"
+    );
+    settings_cx.simulate_keystrokes("c o r e enter");
+    settings_cx.run_until_parked();
+    test_support::redraw(cx);
+    cx.update(|_, app| {
+        let workspace = crate::workspaces::workspace(app, id).unwrap();
+        assert_eq!(
+            workspace.tab_group_names[Path::new("/work/project/.git")],
+            "core"
+        );
+        assert!(
+            crate::workspaces::workspace(app, other_id)
+                .unwrap()
+                .tab_group_names
+                .is_empty()
+        );
+    });
+    assert!(cx.debug_bounds("repo_tab_group_count_1").is_some());
+    assert!(cx.debug_bounds("repo_tab_3").is_none());
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+}
+
+#[gpui::test]
 fn repo_tab_close_group_rejects_an_outdated_list_even_before_the_next_draw(
     cx: &mut gpui::TestAppContext,
 ) {

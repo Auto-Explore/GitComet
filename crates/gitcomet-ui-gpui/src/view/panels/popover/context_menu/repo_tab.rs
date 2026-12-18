@@ -14,17 +14,38 @@ pub(super) fn settings_entry(path: &std::path::Path, disabled: bool) -> ContextM
     }
 }
 
-pub(super) fn group_model(group: Arc<RepoGroupClose>) -> ContextMenuModel {
-    ContextMenuModel::new(vec![ContextMenuItem::Entry {
+pub(super) fn group_model(
+    host: &PopoverHost,
+    group: &Arc<RepoGroupClose>,
+    cx: &App,
+) -> ContextMenuModel {
+    let mut items = Vec::new();
+    if let Some(id) = crate::workspaces::with_workspace_for_window(cx, host.window_id, |ws| ws.id) {
+        items.push(ContextMenuItem::Entry {
+            label: "Rename group…".into(),
+            icon: Some("icons/pencil.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::OpenSettings(
+                SettingsDestination::TabGroup {
+                    workspace: id,
+                    key: group.key.clone(),
+                    name: group.name.clone(),
+                },
+            )),
+        });
+    }
+    let close_ix = items.len();
+    items.push(ContextMenuItem::Entry {
         label: "Close group".into(),
         icon: Some("icons/repo_tab_close.svg".into()),
         shortcut: None,
         disabled: false,
         action: Box::new(ContextMenuAction::OpenPopover {
-            kind: PopoverKind::CloseRepoGroupConfirm(group),
+            kind: PopoverKind::CloseRepoGroupConfirm(group.clone()),
         }),
-    }])
-    .with_entry_tone(0, components::ContextMenuTone::Accent)
+    });
+    ContextMenuModel::new(items).with_entry_tone(close_ix, components::ContextMenuTone::Accent)
 }
 
 pub(super) fn model(host: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {

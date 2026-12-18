@@ -46,10 +46,10 @@ is unknown. Hover over a tab to see the checkout path. If you switch
 branches outside GitComet, an inactive tab can keep its previous label
 until you select it, just like its worktree row in the sidebar.
 
-To name a group in one workspace, go to **Global Settings → Workspaces**,
-select the workspace and choose **Rename…** under **Tab groups**. Enter a
-name and press Enter or click **Save**. Choose **Reset** to follow the
-[repository name](repository-settings.md) again.
+To name a group in one workspace, right-click the header or press Shift+F10
+and choose **Rename group…**. This opens the name field in **Global Settings
+→ Workspaces → Tab groups**. Enter a name and press Enter or click **Save**.
+Choose **Reset** to follow the [repository name](repository-settings.md) again.
 
 The name stays with the workspace when you close tabs or switch to flat
 tabs. You can still edit it in Workspaces. The header appears again when
