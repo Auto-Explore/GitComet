@@ -175,6 +175,9 @@ impl RootRequest {
 
 /// Sends requests to a root view through a weak handle.
 pub(in crate::view) trait RootRequests {
+    /// Let the current pane and root updates finish before using this window.
+    fn defer_window_request(&self, request: RootRequest, window: &Window, cx: &mut gpui::App);
+
     /// Runs `request` on the root now; false when the root is gone.
     /// Requests that act on the window need `window`.
     fn request(
@@ -186,6 +189,24 @@ pub(in crate::view) trait RootRequests {
 }
 
 impl RootRequests for WeakEntity<GitCometView> {
+    fn defer_window_request(&self, request: RootRequest, window: &Window, cx: &mut gpui::App) {
+        let root = self.clone();
+        let handle = window.window_handle();
+        // A pop-out hosts the menu in its own window, but dispatches through
+        // the main view. Only keep IDs across the deferred update.
+        let origin = window
+            .root::<super::pop_out::PopOutView>()
+            .flatten()
+            .map_or_else(|| root.entity_id(), |view| view.entity_id());
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |current, window, cx| {
+                if current.entity_id() == origin {
+                    root.request(request, Some(window), cx);
+                }
+            });
+        });
+    }
+
     fn request(
         &self,
         request: RootRequest,
@@ -471,19 +492,14 @@ pub(in crate::view) fn open_hosted_menu_deferred(
     cx: &mut gpui::App,
 ) {
     let id = super::extension_host::next_dialog_id();
-    let window_handle = window.window_handle();
-    cx.defer(move |cx| {
-        let _ = window_handle.update(cx, |_, window, cx| {
-            let _ = root_view.request(
-                RootRequest::OpenHostedMenu {
-                    id,
-                    items,
-                    invoker,
-                    anchor,
-                },
-                Some(window),
-                cx,
-            );
-        });
-    });
+    root_view.defer_window_request(
+        RootRequest::OpenHostedMenu {
+            id,
+            items,
+            invoker,
+            anchor,
+        },
+        window,
+        cx,
+    );
 }

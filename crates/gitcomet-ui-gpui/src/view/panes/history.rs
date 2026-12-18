@@ -1879,15 +1879,11 @@ impl HistoryView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let kind: PopoverRequest = kind.into();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ =
-                    root_view.request(RootRequest::OpenPopoverAt(kind, anchor), Some(window), cx);
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverAt(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 
     /// Opens an extension's `items` as a menu at `anchor`, the control
@@ -1917,18 +1913,11 @@ impl HistoryView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let kind: PopoverRequest = kind.into();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenPopoverForBounds(kind, anchor_bounds),
-                    Some(window),
-                    cx,
-                );
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverForBounds(kind.into(), anchor_bounds),
+            window,
+            cx,
+        );
     }
 
     /// Say why a tag's reveal found no row: the log shows branches, and no

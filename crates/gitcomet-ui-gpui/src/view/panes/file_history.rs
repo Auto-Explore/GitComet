@@ -647,17 +647,11 @@ impl FileHistoryPaneView {
             commit_id,
             path,
         };
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenPopoverAt(kind.into(), anchor),
-                    Some(window),
-                    cx,
-                );
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverAt(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 
     fn set_list_height(&mut self, body: Pixels, cx: &mut gpui::Context<Self>) {

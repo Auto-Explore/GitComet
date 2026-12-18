@@ -101,6 +101,7 @@ mod cherry_pick;
 mod clone;
 mod commit;
 mod context_shortcuts;
+mod deferred_requests;
 mod dialog;
 mod external_diff;
 mod file_actions;

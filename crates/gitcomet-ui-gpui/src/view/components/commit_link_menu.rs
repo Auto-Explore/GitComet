@@ -156,17 +156,11 @@ impl CommitLinkMenu {
 
         // The popover lives on the root view, and this handler was reached from
         // it — opening inline would re-enter the update that is already running.
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenPopoverForBounds(kind.into(), anchor),
-                    Some(window),
-                    cx,
-                );
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverForBounds(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 }
 
