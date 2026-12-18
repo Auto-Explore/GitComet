@@ -106,7 +106,9 @@ impl DiffRenderer {
             &conflict.conflict_file,
             Loadable::Ready(Some(file)) if file.path == reload.path
         );
-        let discard = loaded && reload.still_current(self, cx);
+        let resolved = conflict.conflict_file_path.is_none()
+            && matches!(conflict.conflict_file, Loadable::NotLoaded);
+        let discard = (loaded || resolved) && reload.still_current(self, cx);
         self.conflict_edits.reload = None;
         if !discard {
             self.conflict_edits.rejoining = loaded;

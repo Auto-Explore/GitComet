@@ -4551,6 +4551,74 @@ fn confirmed_discard_reloads_only_the_named_opening_and_does_not_restore_choices
 }
 
 #[test]
+fn confirmed_reload_after_staging_requires_the_same_opening_and_unstaged_target() {
+    use crate::model::ConflictFileLoadMode;
+    use gitcomet_core::domain::{DiffArea, DiffTarget};
+    use gitcomet_core::filesystem::OperationId;
+
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = setup_two_conflict_file(&mut state, &mut repos, &ids);
+    let refresh = || {
+        Msg::Internal(crate::msg::InternalMsg::WorktreeStatusLoaded {
+            repo_id,
+            result: Ok(Vec::new()),
+        })
+    };
+    reduce(&mut repos, &ids, &mut state, refresh());
+    assert!(state.repos[0].conflict_state.conflict_file_path.is_none());
+    let lifetime = state.repos[0].lifetime();
+    let id = OperationId::allocate();
+    for (name, area, opening) in [
+        ("file.txt", DiffArea::Staged, lifetime),
+        ("other.txt", DiffArea::Unstaged, lifetime),
+        ("file.txt", DiffArea::Unstaged, lifetime.wrapping_add(1)),
+    ] {
+        state.repos[0].diff_state.diff_target = Some(DiffTarget::working_tree(name.into(), area));
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::LoadConflictFile {
+                repo_id,
+                path: "file.txt".into(),
+                mode: ConflictFileLoadMode::ReloadFromDisk {
+                    lifetime: opening,
+                    id,
+                },
+            },
+        );
+        assert!(effects.is_empty());
+        assert!(state.repos[0].conflict_state.conflict_file_path.is_none());
+    }
+    state.repos[0].diff_state.diff_target = Some(DiffTarget::working_tree(
+        "file.txt".into(),
+        DiffArea::Unstaged,
+    ));
+    let effect = begin_conflict_load(
+        &mut repos,
+        &ids,
+        &mut state,
+        repo_id,
+        "file.txt",
+        ConflictFileLoadMode::ReloadFromDisk { lifetime, id },
+    );
+    reduce(&mut repos, &ids, &mut state, refresh());
+    complete_conflict_load(
+        &mut repos,
+        &ids,
+        &mut state,
+        &effect,
+        Ok(Some(ConflictFile::empty(PathBuf::from("file.txt")))),
+    );
+    let conflict = &state.repos[0].conflict_state;
+    assert_eq!(conflict.confirmed_reload(), Some(id));
+    assert!(conflict.conflict_file_path.is_none());
+    assert!(conflict.conflict_session.is_none());
+}
+
+#[test]
 fn confirmed_reload_does_not_replace_a_draft_with_an_unverifiable_file() {
     let mut repos = RepositoryRuntimes::default();
     let ids = AtomicU64::new(1);

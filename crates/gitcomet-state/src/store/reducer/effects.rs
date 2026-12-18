@@ -2674,7 +2674,8 @@ impl StatusLane {
 
 /// Clear conflict-file/session state when the tracked conflict path is no longer
 /// present as an unresolved conflict in status.
-fn clear_resolved_conflict_context(repo_state: &mut crate::model::RepoState) {
+pub(super) fn clear_resolved_conflict_context(repo_state: &mut crate::model::RepoState) {
+    use crate::model::ResolutionReload;
     let Some(conflict_path) = repo_state.conflict_state.conflict_file_path.as_ref() else {
         return;
     };
@@ -2685,6 +2686,13 @@ fn clear_resolved_conflict_context(repo_state: &mut crate::model::RepoState) {
     });
     if still_conflicted {
         return;
+    }
+    match &repo_state.conflict_state.resolution_reload {
+        Some(ResolutionReload::Pending(_)) => return,
+        Some(ResolutionReload::Loaded(id, _)) => {
+            repo_state.conflict_state.resolution_reload = Some(ResolutionReload::Resolved(*id));
+        }
+        _ => {}
     }
 
     repo_state.set_conflict_file_path(None);

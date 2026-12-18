@@ -5,7 +5,7 @@ use crate::msg::{ConflictAutosolveMode, Effect};
 use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictRegionResolution, ConflictResolverStrategy, ConflictSession,
 };
-use gitcomet_core::domain::FileStatusKind;
+use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -82,6 +82,14 @@ pub(super) fn conflict_file_loaded(
         repo_state.set_conflict_session(session);
         if keep_stashed_session {
             repo_state.conflict_state.session_pending_restore = stashed_session;
+        }
+        if discarding
+            && matches!(
+                repo_state.conflict_state.conflict_file,
+                Loadable::Ready(Some(_))
+            )
+        {
+            super::effects::clear_resolved_conflict_context(repo_state);
         }
         if fresh_open
             && !session_is_provisional
@@ -353,7 +361,11 @@ pub(super) fn load_conflict_file(
     let same_path = repo_state.conflict_state.conflict_file_path.as_ref() == Some(&path);
     let (mode, confirmed_reload) = match mode {
         ConflictFileLoadMode::ReloadFromDisk { lifetime, id } => {
-            if !same_path || lifetime != repo_state.lifetime() {
+            let retained_target = repo_state.conflict_state.conflict_file_path.is_none()
+                && matches!(&repo_state.diff_state.diff_target,
+                    Some(DiffTarget::WorkingTree { path: selected, area: DiffArea::Unstaged, worktree, .. })
+                        if selected == &path && worktree.as_ref().is_none_or(|root| root == &repo_state.spec.workdir));
+            if lifetime != repo_state.lifetime() || !(same_path || retained_target) {
                 return Vec::new();
             }
             (ConflictFileLoadMode::Full, Some(id))

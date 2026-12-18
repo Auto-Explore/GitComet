@@ -116,17 +116,52 @@ const LATIN: TextFormat = TextFormat {
 
 #[gpui::test]
 fn the_resolver_advances_only_the_submitted_revision(cx: &mut gpui::TestAppContext) {
-    save_while_typing(cx, false);
+    save_later_edits(cx, false);
 }
 
 #[gpui::test]
 fn the_resolver_keeps_new_edits_after_the_submitted_revision_is_staged(
     cx: &mut gpui::TestAppContext,
 ) {
-    save_while_typing(cx, true);
+    save_later_edits(cx, true);
 }
 
-fn save_while_typing(cx: &mut gpui::TestAppContext, stage: bool) {
+#[gpui::test]
+fn the_resolver_reloads_a_retained_draft_after_staging(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, renderer, cx) = save_while_typing(cx, true);
+    assert!(
+        store.snapshot().repos[0]
+            .conflict_state
+            .conflict_file_path
+            .is_none()
+    );
+    click(cx, "conflict_reload_disk");
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    wait_for(cx, &view, &store, "reload after staging", |repo| {
+        repo.conflict_state.confirmed_reload().is_some()
+    });
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(!pane.conflict_resolved_output_is_modified());
+        assert!(pane.conflicted_worktree_target().is_none());
+        assert_eq!(pane.unsaved_resolutions().count(), 0);
+    });
+    assert_eq!(fs::read(dir.path().join("a.txt")).unwrap(), b"ours\n");
+    finish(cx, &view, &store);
+}
+
+fn save_while_typing(
+    cx: &mut gpui::TestAppContext,
+    stage: bool,
+) -> (
+    tempfile::TempDir,
+    AppStore,
+    View,
+    Entity<DiffRenderer>,
+    &mut gpui::VisualTestContext,
+) {
     let (dir, store, view, renderer, cx) = open_text_resolver(cx);
     pick_ours(cx, &renderer, &view, &store);
     let path = dir.path().join("a.txt");
@@ -196,9 +231,17 @@ fn save_while_typing(cx: &mut gpui::TestAppContext, stage: bool) {
                 .any(|message| message.contains("a.txt"))
         );
     });
+    (dir, store, view, renderer, cx)
+}
+
+fn save_later_edits(cx: &mut gpui::TestAppContext, stage: bool) {
+    let (dir, store, view, renderer, cx) = save_while_typing(cx, stage);
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
-    assert_eq!(fs::read(path).unwrap(), b"ours\nlater\n");
+    assert_eq!(
+        fs::read(dir.path().join("a.txt")).unwrap(),
+        b"ours\nlater\n"
+    );
     cx.update(|_, app| {
         let pane = renderer.read(app);
         assert!(!pane.conflict_resolved_output_is_modified());

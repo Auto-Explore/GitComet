@@ -440,6 +440,7 @@ pub struct ConflictLoadRequestId(pub(crate) u64);
 pub(crate) enum ResolutionReload {
     Pending(OperationId),
     Loaded(OperationId, Option<DiskVersion>),
+    Resolved(OperationId),
     Failed(OperationId),
 }
 
@@ -469,6 +470,7 @@ impl ConflictState {
             {
                 Some(*id)
             }
+            (Some(ResolutionReload::Resolved(id)), Loadable::NotLoaded) => Some(*id),
             (Some(ResolutionReload::Failed(id)), Loadable::Error(_) | Loadable::Ready(None)) => {
                 Some(*id)
             }
