@@ -256,25 +256,39 @@ pub(super) fn entry_identity(path: &Path) -> io::Result<(u64, u64)> {
 /// Refuse a replacement link or special file instead of following or blocking
 /// on it. Mutations separately validate the source identity before removal.
 pub fn open_regular_file(path: &Path) -> io::Result<File> {
+    open_regular(path, false)
+}
+
+pub fn open_regular_read_source(path: &Path) -> io::Result<File> {
+    open_regular(path, true)
+}
+
+fn open_regular(path: &Path, follow_links: bool) -> io::Result<File> {
     #[cfg(unix)]
-    let file = File::from(rustix::fs::open(
-        path,
-        rustix::fs::OFlags::RDONLY
-            | rustix::fs::OFlags::NOFOLLOW
-            | rustix::fs::OFlags::NONBLOCK
-            | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )?);
+    let file = {
+        use rustix::fs::{Mode, OFlags};
+        let mut flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+        if !follow_links {
+            flags |= OFlags::NOFOLLOW;
+        }
+        File::from(rustix::fs::open(path, flags, Mode::empty())?)
+    };
     #[cfg(windows)]
     let file = {
         use std::os::windows::fs::OpenOptionsExt;
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
-            .open(path)?
+        let mut options = OpenOptions::new();
+        if !follow_links {
+            options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+        }
+        options.read(true).open(path)?
     };
     #[cfg(not(any(unix, windows)))]
-    let file = File::open(path)?;
+    let file = {
+        if !follow_links && fs::symlink_metadata(path)?.is_symlink() {
+            return Err(invalid("The source changed into a link"));
+        }
+        File::open(path)?
+    };
     if !file.metadata()?.is_file() {
         return Err(invalid("The source changed into a link or special file"));
     }
@@ -655,11 +669,19 @@ fn regular_source_opener_rejects_fifo_and_link_before_reading() {
     let path = dir.path().join("source");
     mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
     assert!(open_regular_file(&path).is_err());
+    assert!(open_regular_read_source(&path).is_err());
     let link = dir.path().join("link");
     let file = dir.path().join("file");
     fs::write(&file, b"test").unwrap();
     std::os::unix::fs::symlink(&file, &link).unwrap();
     assert!(open_regular_file(&link).is_err());
+    assert_eq!(
+        std::io::read_to_string(open_regular_read_source(&link).unwrap()).unwrap(),
+        "test"
+    );
+    let linked_fifo = dir.path().join("linked-fifo");
+    std::os::unix::fs::symlink(&path, &linked_fifo).unwrap();
+    assert!(open_regular_read_source(&linked_fifo).is_err());
     assert_eq!(
         std::io::read_to_string(open_regular_file(&file).unwrap()).unwrap(),
         "test"

@@ -263,7 +263,7 @@ impl IndexedFileDiffSource {
         }
 
         let mut reader =
-            gitcomet_core::filesystem::open_regular_file(path).map_err(|e| e.to_string())?;
+            gitcomet_core::filesystem::open_regular_read_source(path).map_err(|e| e.to_string())?;
         let metadata = reader.metadata().map_err(|e| e.to_string())?;
         let identity =
             gitcomet_core::domain::FileDiffTextSource::filesystem_identity(path, Some(&metadata));
@@ -1512,7 +1512,7 @@ fn file_diff_source_plan_text(source: &IndexedFileDiffSource) -> Result<SharedSt
         IndexedFileDiffContent::Shared(text) => Ok(SharedString::from(Arc::clone(text))),
         IndexedFileDiffContent::Empty => Ok(SharedString::default()),
         IndexedFileDiffContent::File { path, .. } => {
-            gitcomet_core::filesystem::open_regular_file(path)
+            gitcomet_core::filesystem::open_regular_read_source(path)
                 .and_then(std::io::read_to_string)
                 .map(SharedString::from)
                 .map_err(|error| {

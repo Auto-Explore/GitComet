@@ -1,6 +1,28 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+#[test]
+fn linked_diff_sources_support_planning_and_lazy_line_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("locked.txt");
+    let target = dir.path().join("object");
+    std::fs::write(&target, b"zero\none\ntwo\n").unwrap();
+    std::os::unix::fs::symlink("object", &source_path).unwrap();
+    let source = IndexedFileDiffSource::from_file(&source_path).unwrap();
+    assert_eq!(
+        file_diff_source_plan_text(&source).unwrap().as_ref(),
+        "zero\none\ntwo\n"
+    );
+    assert_eq!(source.line_text(0).unwrap().as_str(), "zero");
+    {
+        let _batch = gitcomet_core::file_diff::batch_file_slice_reads();
+        assert_eq!(source.line_text(1).unwrap().as_str(), "one");
+    }
+    let _batch = gitcomet_core::file_diff::batch_file_slice_handles();
+    assert_eq!(source.line_text(2).unwrap().as_str(), "two");
+}
+
 #[test]
 fn separated_patch_hunks_keep_every_row_in_a_compact_plan() {
     use gitcomet_core::domain::{Diff, DiffArea, DiffLineKind as DK, DiffTarget, FileDiffText};

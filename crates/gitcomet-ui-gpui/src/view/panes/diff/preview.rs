@@ -147,7 +147,7 @@ pub(in crate::view) fn read_worktree_file_for_editing(
     path: &std::path::Path,
     request: &TextDecodeRequest,
 ) -> Result<(SharedString, DiskStamp, u64, SideTextFormat), String> {
-    preflight_worktree_file_for_editing(path)?;
+    check_editor_file(std::fs::metadata(path))?;
     let indexed = index_worktree_preview_file(path, request)?;
     let stamp = indexed.stamp;
     if let (Some(text), Some(hash)) = (indexed.source_text, indexed.content_hash) {
@@ -155,7 +155,7 @@ pub(in crate::view) fn read_worktree_file_for_editing(
     }
     // Between the parse ceiling and the editor's own limit the indexer stops
     // materializing UTF-8, so read it plainly. Already validated above.
-    gitcomet_core::filesystem::open_regular_file(path)
+    gitcomet_core::filesystem::open_regular_read_source(path)
         .and_then(std::io::read_to_string)
         .map(|text| {
             let hash = disk_content_hash(text.as_bytes());
@@ -167,7 +167,11 @@ pub(in crate::view) fn read_worktree_file_for_editing(
 pub(in crate::view) fn preflight_worktree_file_for_editing(
     path: &std::path::Path,
 ) -> Result<(), String> {
-    let metadata = std::fs::symlink_metadata(path).map_err(|e| match e.kind() {
+    check_editor_file(std::fs::symlink_metadata(path))
+}
+
+fn check_editor_file(metadata: std::io::Result<std::fs::Metadata>) -> Result<(), String> {
+    let metadata = metadata.map_err(|e| match e.kind() {
         // Reachable from a commit's file list: the editor always opens the
         // workspace copy, and a file deleted since that commit has none.
         // A raw "No such file or directory (os error 2)" as the editor body
@@ -195,10 +199,10 @@ pub(in crate::view) fn read_worktree_file_version_for_editing(
         .map_err(|error| error.to_string())
 }
 
-fn read_preview_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+fn read_preview_bytes(mut file: std::fs::File) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    gitcomet_core::filesystem::open_regular_file(path)?.read_to_end(&mut bytes)?;
+    file.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -214,7 +218,8 @@ fn index_worktree_preview_file(
             "Selected path is a directory. Select a file inside to preview, or stage the directory to add its contents.".to_string(),
         );
     }
-    let file = gitcomet_core::filesystem::open_regular_file(path).map_err(|e| e.to_string())?;
+    let file =
+        gitcomet_core::filesystem::open_regular_read_source(path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     index_worktree_preview_reader(path, request, &metadata, file)
 }
@@ -290,7 +295,9 @@ fn index_worktree_preview_reader(
     let raw = match source_bytes {
         Some(bytes) => bytes,
         None if sniff.len <= NON_UTF8_TEXT_MAX_BYTES => {
-            read_preview_bytes(path).map_err(|e| e.to_string())?
+            gitcomet_core::filesystem::open_regular_read_source(path)
+                .and_then(read_preview_bytes)
+                .map_err(|e| e.to_string())?
         }
         None => {
             return Err(format!(
@@ -2234,7 +2241,8 @@ struct PreparedTaskWrite {
 
 impl MarkdownTaskWrite {
     fn prepare(&self) -> Result<PreparedTaskWrite, &'static str> {
-        let bytes = read_preview_bytes(&self.file.absolute)
+        let bytes = gitcomet_core::filesystem::open_regular_file(&self.file.absolute)
+            .and_then(read_preview_bytes)
             .map_err(|_| "Couldn't read the file to update the checkbox")?;
         let baseline = WorktreeSaveBaseline::Present(Arc::from(bytes.as_slice()));
         let (text, contents) = toggle_task_marker_in_format(bytes, self.task, self.file.format)

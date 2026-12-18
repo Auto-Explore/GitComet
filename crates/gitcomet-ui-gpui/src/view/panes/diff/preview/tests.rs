@@ -2,6 +2,31 @@ use crate::perf_alloc::measure_allocations;
 
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn linked_text_previews_read_regular_targets_without_granting_write_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("linked.txt");
+    let target = dir.path().join("object");
+    std::fs::write(&target, b"linked contents\n").unwrap();
+    std::os::unix::fs::symlink("object", &path).unwrap();
+    let request = TextDecodeRequest {
+        kind: gitcomet_core::text_format::SideKind::Worktree,
+        attributes: Arc::default(),
+        encoding: None,
+    };
+    let preview = index_worktree_preview_file(&path, &request).unwrap();
+    assert_eq!(preview.source_text.as_deref(), Some("linked contents\n"));
+    let (text, stamp, _, _) = read_worktree_file_for_editing(&path, &request).unwrap();
+    assert_eq!(text.as_ref(), "linked contents\n");
+    assert_eq!(stamp, preview.stamp);
+    assert!(read_worktree_file_version_for_editing(&path).is_err());
+    assert!(gitcomet_core::filesystem::open_regular_file(&path).is_err());
+    std::fs::remove_file(&target).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    assert!(index_worktree_preview_file(&path, &request).is_err());
+}
+
 #[test]
 fn crlf_preview_indexes_keep_tail_metadata_across_scan_chunks() {
     let file = tempfile::NamedTempFile::new().unwrap();

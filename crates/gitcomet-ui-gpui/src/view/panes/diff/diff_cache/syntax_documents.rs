@@ -38,7 +38,7 @@ impl FileDiffSyntaxSource {
         let Some(path) = self.path.as_deref() else {
             return Ok(());
         };
-        let metadata = std::fs::symlink_metadata(path).map_err(|e| Failure::Read(e.kind()))?;
+        let metadata = std::fs::metadata(path).map_err(|e| Failure::Read(e.kind()))?;
         if metadata.is_dir() {
             // A temporary replacement can disappear before a scheduled retry.
             return Err(Failure::Read(std::io::ErrorKind::InvalidInput));
@@ -79,7 +79,7 @@ impl FileDiffSyntaxSource {
             use std::io::Read;
             let path = self.path.as_deref().ok_or(Failure::Empty)?;
             let mut read = String::new();
-            gitcomet_core::filesystem::open_regular_file(path)
+            gitcomet_core::filesystem::open_regular_read_source(path)
                 .and_then(|file| file.take(MAX as u64 + 1).read_to_string(&mut read))
                 .map_err(|e| Failure::Read(e.kind()))?;
             self.check_identity()?;

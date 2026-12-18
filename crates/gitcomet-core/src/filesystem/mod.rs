@@ -11,7 +11,8 @@ pub use engine::{
     sweep_leaked_journal_storage,
 };
 pub use io::{
-    DiskVersion, absolute_identity, open_regular_file, read_worktree_file_if_present, validate_name,
+    DiskVersion, absolute_identity, open_regular_file, open_regular_read_source,
+    read_worktree_file_if_present, validate_name,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
