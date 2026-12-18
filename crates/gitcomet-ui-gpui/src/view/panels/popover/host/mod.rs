@@ -880,7 +880,6 @@ impl PopoverHost {
             extension_dialog: None,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
-            theme_mode: preferences.appearance.theme_mode,
             date_time_format: preferences.appearance.date_time_format,
             timezone: preferences.appearance.timezone,
             show_timezone: preferences.appearance.show_timezone,

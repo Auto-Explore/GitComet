@@ -1091,7 +1091,7 @@ fn hidden_refs_summary(
     }
 }
 
-fn applied_git_executable_path(runtime: &GitRuntimeState) -> Option<PathBuf> {
+pub(in crate::view) fn applied_git_executable_path(runtime: &GitRuntimeState) -> Option<PathBuf> {
     match &runtime.preference {
         GitExecutablePreference::SystemPath => None,
         GitExecutablePreference::Custom(path) => Some(path.clone()),

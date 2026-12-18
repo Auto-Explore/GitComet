@@ -11,6 +11,12 @@ fn when_live(write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     if live() { write() } else { Ok(()) }
 }
 
+pub(crate) fn enqueue_ui_settings(settings: UiSettings) {
+    if live() {
+        AppStore::enqueue_ui_settings(settings);
+    }
+}
+
 pub(crate) fn persist_ui_settings(settings: UiSettings) -> io::Result<()> {
     when_live(|| session::persist_ui_settings(settings))
 }

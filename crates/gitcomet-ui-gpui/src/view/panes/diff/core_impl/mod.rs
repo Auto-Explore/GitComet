@@ -1,6 +1,7 @@
 use super::helpers::*;
 use super::*;
 use crate::kit::text_model::TextModelSnapshot;
+use crate::view::preferences::patch::MergeSetting;
 use gitcomet_core::domain::{BlameSource, Diff, DiffPreviewTextSide, FileDiffImage, FileDiffText};
 use gitcomet_core::mergetool_trace::{
     self, MergetoolTraceEvent, MergetoolTraceSideStats, MergetoolTraceStage,
@@ -1310,9 +1311,7 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
-    /// Persisted merge tool preferences: (auto-advance, collapse-unchanged
-    /// default, output scroll sync, show line numbers). Read by the root view's
-    /// UI settings persist.
+    /// Current merge menu toggles in display order.
     pub(in crate::view) fn mergetool_preferences(&self) -> (bool, bool, bool, bool) {
         (
             self.mergetool_auto_advance,
@@ -1322,9 +1321,10 @@ impl DiffRenderer {
         )
     }
 
-    pub(in crate::view) fn schedule_ui_settings_persist(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn save_merge_setting(&self, setting: MergeSetting, cx: &mut gpui::Context<Self>) {
         if self.hosted_decor.is_none() {
-            self.commands.send(DiffCommand::PersistSettings, cx);
+            self.commands
+                .defer(DiffCommand::SaveMergeSetting(setting), cx);
         }
     }
 
@@ -1337,7 +1337,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_auto_advance = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::AutoAdvance(next), cx);
         cx.notify();
     }
 
@@ -1350,7 +1350,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_output_scroll_sync = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::OutputScrollSync(next), cx);
         cx.notify();
     }
 
@@ -1363,10 +1363,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_view_three_way = next;
-        // Unlike the cog-menu setters this can run while the root view is
-        // already being updated (view-mode toggles), so schedule the persist
-        // after the current update flush.
-        self.commands.defer(DiffCommand::PersistSettings, cx);
+        self.save_merge_setting(MergeSetting::ThreeWay(next), cx);
         cx.notify();
     }
 
@@ -1379,7 +1376,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_show_line_numbers = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::ShowLineNumbers(next), cx);
         cx.notify();
     }
 }

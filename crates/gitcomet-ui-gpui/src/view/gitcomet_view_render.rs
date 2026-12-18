@@ -919,7 +919,7 @@ impl GitCometView {
                 .is_some(),
         };
         if finished {
-            self.schedule_ui_settings_persist(cx);
+            self.schedule_layout_persist(cx);
             cx.notify();
         }
     }

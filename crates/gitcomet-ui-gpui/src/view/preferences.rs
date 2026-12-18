@@ -1,3 +1,5 @@
+pub(in crate::view) mod patch;
+
 use super::*;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_state::model::GitLogTagFetchMode;

@@ -5,10 +5,9 @@
 use super::{
     Bounds, BranchMenuTarget, ChangeTrackingView, ErrorReport, FilesystemUnsavedEditsChoice,
     GitCometView, Instant, Msg, Pixels, Point, PopoverKind, PopoverRequest, REFRESH_CLICK_THROTTLE,
-    RepoId, SharedString, TerminalShutdownAction, TerminalShutdownPrompt, ThemeMode,
-    UnsavedFileEditsAction, WeakEntity, Window, components,
+    RepoId, SharedString, TerminalShutdownAction, TerminalShutdownPrompt, UnsavedFileEditsAction,
+    WeakEntity, Window, components,
 };
-use crate::view::date_time::{DateTimeFormat, Timezone};
 use gitcomet_core::domain::{CommitId, LogScope};
 use gitcomet_core::filesystem::ConflictChoice;
 use gitcomet_core::git_operation::GitOperationId;
@@ -136,13 +135,6 @@ pub(in crate::view) enum RootRequest {
     /// Whether the next force-delete prompt for a branch opens centered.
     SetForceDeleteBranchCentered(bool),
     ScheduleWorkspacePersist,
-    /// The popover changed display preferences; record and persist them.
-    PersistDisplayPreferences {
-        theme_mode: ThemeMode,
-        date_time_format: DateTimeFormat,
-        timezone: Timezone,
-        show_timezone: bool,
-    },
     /// The popover closed; these say what the closing dismissed.
     PopoverClosed {
         dismissing_unsaved_prompt: bool,
@@ -291,18 +283,6 @@ impl GitCometView {
                 self.pending_force_delete_branch_centered = centered;
             }
             RootRequest::ScheduleWorkspacePersist => self.schedule_workspace_persist(cx),
-            RootRequest::PersistDisplayPreferences {
-                theme_mode,
-                date_time_format,
-                timezone,
-                show_timezone,
-            } => {
-                self.theme_mode = theme_mode;
-                self.date_time_format = date_time_format;
-                self.timezone = timezone;
-                self.show_timezone = show_timezone;
-                self.schedule_ui_settings_persist(cx);
-            }
             RootRequest::PopoverClosed {
                 dismissing_unsaved_prompt,
                 dismissing_hook_activity,

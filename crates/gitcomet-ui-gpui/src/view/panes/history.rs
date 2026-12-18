@@ -1574,15 +1574,6 @@ impl HistoryView {
         selected_branch_for_history_row(self.selected_branch.as_ref(), repo_id, selected)
     }
 
-    pub(in super::super) fn history_visible_column_preferences(&self) -> (bool, bool, bool, bool) {
-        (
-            self.history_show_graph,
-            self.history_show_author,
-            self.history_show_date,
-            self.history_show_sha,
-        )
-    }
-
     pub(in super::super) fn history_visible_columns(&self) -> (bool, bool, bool, bool) {
         let available = self.history_content_width;
         let layout = HistoryColumnDragLayout {
@@ -1748,13 +1739,6 @@ impl HistoryView {
         }
         self.show_timezone = enabled;
         cx.notify();
-    }
-
-    pub(in super::super) fn history_tag_preferences(&self) -> (bool, bool) {
-        (
-            self.history_show_tags,
-            self.history_auto_fetch_tags_on_repo_activation,
-        )
     }
 
     pub(in super::super) fn history_graph_width(&self) -> Pixels {

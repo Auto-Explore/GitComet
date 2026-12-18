@@ -114,7 +114,9 @@ fn dispatch_to_root(
     cx: &mut gpui::Context<GitCometView>,
 ) {
     match command {
-        DiffCommand::PersistSettings => root.schedule_ui_settings_persist(cx),
+        DiffCommand::SaveMergeSetting(setting) => {
+            preferences::patch::enqueue(setting.settings_patch(), cx)
+        }
         DiffCommand::Preference(preference) => match preference {
             DiffPreference::Content(value) => root.sync_diff_content_mode_from_pane(value, cx),
             DiffPreference::Stream(on) => root.set_diff_stream(on, cx),

@@ -1558,9 +1558,9 @@ impl DetailsPaneView {
         );
     }
 
-    pub(in super::super) fn schedule_ui_settings_persist(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(in super::super) fn schedule_layout_persist(&mut self, cx: &mut gpui::Context<Self>) {
         let _ = self.root_view.update(cx, |root, cx| {
-            root.schedule_ui_settings_persist(cx);
+            root.schedule_layout_persist(cx);
         });
     }
 

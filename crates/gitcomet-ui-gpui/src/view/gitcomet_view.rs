@@ -29,7 +29,7 @@ impl GitCometView {
             }
         });
         let side_panel_subscription = cx.observe(side_panels, |this, _, cx| {
-            this.schedule_ui_settings_persist(cx);
+            this.schedule_layout_persist(cx);
             cx.notify();
         });
         [
@@ -1294,7 +1294,7 @@ impl GitCometView {
             splash_backdrop_image: splash::load_splash_backdrop_image(initial_theme.is_dark),
             last_window_size: size(px(0.0), px(0.0)),
             ui_window_size_last_seen: size(px(0.0), px(0.0)),
-            ui_settings_persist_seq: 0,
+            ui_persistence: Default::default(),
             workspace_persist_seq: 0,
             #[cfg(test)]
             ui_settings_persist_requests_for_test: 0,
@@ -1810,7 +1810,7 @@ impl GitCometView {
         };
         self.animate_side_pane_render_width_to(SidePane::Sidebar, target, cx);
         // Persist so the sidebar reopens in the same state next launch.
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
         cx.notify();
     }
 
@@ -2631,7 +2631,7 @@ impl GitCometView {
     ) {
         self.main_pane
             .update(cx, |pane, cx| pane.set_diff_placement(placement, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
     }
 
     pub(in crate::view) fn select_adjacent_commit(

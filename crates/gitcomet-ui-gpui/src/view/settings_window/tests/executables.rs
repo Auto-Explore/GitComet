@@ -559,12 +559,14 @@ fn generic_preference_persistence_omits_external_editor_snapshot(cx: &mut gpui::
     });
 
     cx.update(|_window, app| {
-        let _ = settings_window.update(app, |settings, _window, _cx| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
             settings.external_editor_setting = Some(ExternalCodeEditorSetting::Custom {
                 executable: PathBuf::from("/tmp/editor-before-theme-change"),
                 arguments: Some("--reuse-window {path}".to_string()),
             });
-            let persisted = settings.preference_settings();
+            settings.set_diff_word_wrap(!settings.diff_word_wrap, cx);
+            let persisted = last_queued(cx);
+            assert!(persisted.windows_renderer.is_none());
             assert_eq!(persisted.external_code_editor, None);
         });
     });
