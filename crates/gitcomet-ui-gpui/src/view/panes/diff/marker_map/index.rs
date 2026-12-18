@@ -44,6 +44,61 @@ impl EditIndex {
         self.layout.is_some()
     }
 
+    pub(in crate::view::panes::diff) fn reuse_markdown(
+        &mut self,
+        pane: &DiffRenderer,
+        indexed: bool,
+        measured: bool,
+    ) -> bool {
+        let revision = pane.markdown_edit_layout();
+        if self.layout == Some(Layout::Markdown { revision, indexed }) {
+            return true;
+        }
+        if measured
+            && indexed
+            && self.same_markdown(pane)
+            && matches!(self.layout, Some(Layout::Markdown { indexed: true, .. }))
+            && pane
+                .markdown_diff_layout()
+                .apply_change_offsets(|ix, top, bottom| {
+                    let edit = &mut self.spans[ix];
+                    edit.top += top;
+                    edit.bottom += bottom;
+                })
+        {
+            self.layout = Some(Layout::Markdown { revision, indexed });
+            return true;
+        }
+        false
+    }
+
+    pub(in crate::view::panes::diff) fn same_markdown(&self, pane: &DiffRenderer) -> bool {
+        let Some(Layout::Markdown { revision: old, .. }) = self.layout else {
+            return false;
+        };
+        let revision = pane.markdown_edit_layout();
+        (old.0, old.1, old.2) == (revision.0, revision.1, revision.2)
+    }
+
+    pub(in crate::view::panes::diff) fn record_markdown(
+        &mut self,
+        top: Pixels,
+        bottom: Pixels,
+        row: usize,
+        flags: u8,
+    ) {
+        self.spans.push(EditSpan {
+            top,
+            bottom,
+            first: row,
+            end: row + 1,
+            sides: DiffChangeSides {
+                removed: flags & 2 != 0,
+                added: flags & 1 != 0,
+            },
+        });
+    }
+
     pub(in crate::view::panes::diff) fn measure_source(
         &mut self,
         pane: &DiffRenderer,

@@ -1273,9 +1273,9 @@ pub(in crate::view) use self::history::{
 #[cfg(test)]
 pub(in crate::view) use self::markdown_document::markdown_block_estimate_for_tests;
 pub(in crate::view) use self::markdown_document::{
-    MarkdownChangeExtents, MarkdownDocumentBlockCache, MarkdownDocumentBlockScrolls,
-    MarkdownDocumentContext, MarkdownDocumentLayoutCache, MarkdownRowBoxes,
-    render_markdown_diff_split, render_markdown_document, render_markdown_document_with_blocks,
+    MarkdownDocumentBlockCache, MarkdownDocumentBlockScrolls, MarkdownDocumentContext,
+    MarkdownDocumentLayoutCache, MarkdownRowBoxes, render_markdown_diff_split,
+    render_markdown_document, render_markdown_document_with_blocks,
 };
 #[cfg(test)]
 pub(in crate::view) use self::markdown_flow_text::test_support::{

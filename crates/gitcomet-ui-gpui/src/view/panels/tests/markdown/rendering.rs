@@ -2198,24 +2198,27 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
         DiffViewMode::Split,
     );
 
-    let markers = cx.update(|window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
-            let gitcomet_state::model::Loadable::Ready(preview) = &pane.diff_markdown.preview
-            else {
-                panic!("the preview is ready");
-            };
-            let preview = Arc::clone(preview);
-            let scroll = pane.diff_scroll.0.borrow().base_handle.clone();
-            pane.markdown_diff_scrollbar_markers(&preview, &scroll, window, cx)
-        })
-    });
-    assert!(!markers.is_empty(), "the change is marked");
-    assert!(
-        markers.iter().all(|marker| marker.start < 0.75),
-        "a row count would put it near the end; drawn, it is mid-way: {markers:?}"
-    );
     let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    let id = "diff_markdown_preview_scrollbar";
+    let check = |cx: &mut gpui::VisualTestContext| {
+        let bar = cx.debug_bounds(id).unwrap();
+        assert_eq!(bar.size.width, px(36.));
+        let ticks = crate::view::test_support::marker_tick_centers(cx, id);
+        assert_eq!(ticks.len(), 1);
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            let markers = pane.marker_spans().unwrap();
+            assert_eq!(markers.len(), 1);
+            let marker = markers[0];
+            let scroll = pane.diff_scroll.0.borrow().base_handle.clone();
+            let total = scroll.bounds().size.height + scroll.max_offset().y;
+            assert!(marker.top / total < 0.75, "{marker:?} {total:?}");
+            assert!(marker.bottom > marker.top);
+            assert!(marker.sides.added && marker.sides.removed);
+            assert_eq!(marker.first, pane.diff_nav_entries()[0]);
+        });
+    };
+    check(cx);
     cx.update(|_, app| {
         app.set_global(crate::session_ui::ShowMarkerMap(false));
         app.refresh_windows();
@@ -2223,21 +2226,151 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
     for width in [820., 1000., 910.] {
         cx.simulate_resize(gpui::size(px(width), px(400.)));
         draw_and_drain_test_window(cx);
+        assert_eq!(cx.debug_bounds(id).unwrap().size.width, px(16.));
     }
     cx.update(|_, app| {
         let pane = renderer.read(app);
-        assert!(pane.diff_markdown.change_extents.take().is_empty());
-        assert!(pane.diff_markdown.change_extents_key.is_none());
+        assert!(pane.marker_spans().is_none());
+        assert!(
+            !pane
+                .markdown_diff_layout()
+                .apply_change_offsets(|_, _, _| panic!())
+        );
         app.set_global(crate::session_ui::ShowMarkerMap(true));
         app.refresh_windows();
     });
     draw_and_drain_test_window(cx);
-    cx.update(|_, app| {
-        let pane = renderer.read(app);
-        assert!(!pane.diff_markdown.change_extents.take().is_empty());
-    });
+    draw_and_drain_test_window(cx);
+    check(cx);
 
     std::fs::remove_dir_all(&workdir).expect("cleanup");
+}
+
+#[gpui::test]
+fn the_map_tracks_a_change_after_a_wrapping_markdown_list_item(cx: &mut gpui::TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    cx.simulate_resize(gpui::size(px(960.), px(600.)));
+    let old = format!("- {}\n- Same\n- More\n", "a long list item ".repeat(120));
+    let new = format!("{old}- Additional\n");
+    let workdir = open_rendered_markdown_diff_in(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(96),
+        "markdown_map_wrapped_list",
+        &old,
+        &new,
+        DiffViewMode::Inline,
+    );
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    for (width, ratio) in [
+        (960., None),
+        (1180., None),
+        (1700., Some(0.5)),
+        (1700., Some(0.30)),
+    ] {
+        let mut region = DiffTextRegion::Inline;
+        cx.simulate_resize(gpui::size(px(width), px(600.)));
+        if let Some(ratio) = ratio {
+            region = DiffTextRegion::SplitRight;
+            cx.update(|_, app| {
+                pane.update(app, |pane, cx| {
+                    pane.diff_view = DiffViewMode::Split;
+                    pane.diff_split_ratio = ratio;
+                    cx.notify();
+                })
+            });
+        }
+        for _ in 0..5 {
+            draw_and_drain_test_window(cx);
+        }
+        cx.update(|_, app| {
+            let pane = pane.read(app);
+            let map = pane.marker_spans().unwrap();
+            assert_eq!(map.len(), 1);
+            let scroll = pane.diff_scroll.0.borrow().base_handle.clone();
+            let row = pane
+                .diff_text_hitbox_bounds_for_tests(map[0].first, region)
+                .unwrap();
+            let top = row.top() - scroll.bounds().top() - scroll.offset().y;
+            assert!(
+                (top - map[0].top).abs() <= px(3.),
+                "rendered at {top:?}, marked at {:?}",
+                map[0]
+            );
+        });
+    }
+    std::fs::remove_dir_all(&workdir).unwrap();
+}
+
+#[gpui::test]
+fn the_shared_markdown_map_reveals_the_rendered_row_on_tick_and_dot_clicks(
+    cx: &mut gpui::TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let old = (0..1800)
+        .map(|ix| format!("Entry {ix}.\n\n"))
+        .collect::<String>();
+    let mut new = old.clone();
+    for ix in [5, 65, 900, 1700] {
+        let line = format!("Entry {ix}.");
+        new = new.replace(&line, &format!("Added {ix}.\n\n{line}"));
+    }
+    for (mode, region) in [
+        (DiffViewMode::Inline, DiffTextRegion::Inline),
+        (DiffViewMode::Split, DiffTextRegion::SplitRight),
+    ] {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            super::super::super::GitCometView::new(store, events, None, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(960.), px(600.)));
+        let workdir = open_rendered_markdown_diff_in(
+            cx,
+            &view,
+            gitcomet_state::model::RepoId(96),
+            "markdown_map_click",
+            &old,
+            &new,
+            mode,
+        );
+        let pane = crate::view::test_support::diff_renderer(cx, &view);
+        set_diff_scroll_sync_for_test(cx, &view, DiffScrollSync::None);
+        let id = "diff_markdown_preview_scrollbar";
+        assert!(cx.debug_bounds("diff_split_left_scrollbar").is_none());
+        let bar = cx.debug_bounds(id).unwrap();
+        assert_eq!(bar.size.width, px(36.));
+        let ticks = crate::view::test_support::marker_tick_centers(cx, id);
+        assert_eq!(ticks.len(), 2, "{mode:?}");
+        let edge = point(bar.left() + px(15.), bar.bottom() - px(6.));
+        for (index, position) in [(1, ticks[1]), (2, edge)] {
+            cx.simulate_click(position, gpui::Modifiers::default());
+            for _ in 0..4 {
+                draw_and_drain_test_window(cx);
+            }
+            cx.update(|_, app| {
+                let pane = pane.read(app);
+                let edit = pane.marker_spans().unwrap()[index];
+                assert_eq!(
+                    pane.diff_selection_anchor,
+                    Some(edit.first),
+                    "{mode:?} {index}"
+                );
+                assert!(pane.diff_focused_change_block.is_none());
+                let row = pane
+                    .diff_text_hitbox_bounds_for_tests(edit.first, region)
+                    .unwrap();
+                assert!(
+                    row.center().y > bar.top() && row.center().y < bar.bottom(),
+                    "{mode:?} {bar:?} {row:?}"
+                );
+            });
+        }
+        std::fs::remove_dir_all(&workdir).unwrap();
+    }
 }
 
 #[gpui::test]

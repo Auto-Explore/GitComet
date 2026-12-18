@@ -1,8 +1,9 @@
 use super::super::helpers::state::{DiffFocusedChangeBlock, DiffHorizontalScrollColumn};
 use super::super::{DiffRenderer, DiffViewMode};
-use super::{EditIndex, EditSpan, MapView, MarkerMap, Section};
+use super::{EditIndex, EditSpan, Layout, MapView, MarkerMap, Section};
 use crate::kit::{MINIMAP_COLUMN_WIDTH_PX, Scrollbar};
 use crate::theme::AppTheme;
+use crate::view::{markdown_preview::MarkdownPreviewDiff, rows::MarkdownDocumentContext};
 use gpui::{
     App, Context, Pixels, ScrollHandle, ScrollStrategy, UniformListScrollHandle, Window, px,
 };
@@ -11,6 +12,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy, PartialEq)]
 enum Surface {
     Text(DiffViewMode, bool),
+    Markdown(DiffViewMode, u32),
 }
 
 pub(in crate::view::panes::diff) struct PaneMaps {
@@ -55,7 +57,7 @@ impl DiffRenderer {
     #[cfg(test)]
     pub(in crate::view) fn assert_source_map_allocations(&self) {
         let maps = self.marker_maps.as_ref().unwrap();
-        let Some(super::Layout::Source { pitch, .. }) = maps.index.layout else {
+        let Some(Layout::Source { pitch, .. }) = maps.index.layout else {
             panic!()
         };
         let mut probe = EditIndex::default();
@@ -69,6 +71,9 @@ impl DiffRenderer {
     pub(in crate::view::panes::diff) fn clear_marker_map(&mut self) {
         if let Some(maps) = self.marker_maps.take() {
             maps.reset();
+            if let Surface::Markdown(view, _) = maps.surface {
+                self.diff_markdown.layout(view).clear_change_offsets();
+            }
         }
     }
 
@@ -87,15 +92,19 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn prepare_text_map(&mut self, cx: &mut Context<Self>) {
-        if self.is_stream_section()
-            || self.diff_visible_cache_len == 0
+        let surface = Surface::Text(self.diff_view, self.diff_scroll_sync.includes_vertical());
+        self.prepare_pane_maps(surface, self.diff_visible_cache_len > 0, cx);
+    }
+
+    fn prepare_pane_maps(&mut self, surface: Surface, eligible: bool, cx: &Context<Self>) {
+        if !eligible
+            || self.is_stream_section()
             || self.one_sided_layout()
             || !crate::session_ui::show_marker_map(cx)
         {
             self.clear_marker_map();
             return;
         }
-        let surface = Surface::Text(self.diff_view, self.diff_scroll_sync.includes_vertical());
         if self
             .marker_maps
             .as_ref()
@@ -115,12 +124,60 @@ impl DiffRenderer {
             maps.reset();
             maps.revision = maps.revision.wrapping_add(1);
         }
-        maps.drawn = true;
-        self.marker_maps = Some(maps);
-        self.advance_marker_maps(window, cx);
+        self.advance_marker_maps(maps, window, cx);
     }
 
-    fn advance_marker_maps(&self, window: &Window, cx: &App) {
+    pub(in crate::view) fn markdown_map_scrollbar(
+        &mut self,
+        scroll: &ScrollHandle,
+        scale: u32,
+        cx: &Context<Self>,
+    ) -> (Scrollbar, Pixels) {
+        self.prepare_pane_maps(Surface::Markdown(self.diff_view, scale), true, cx);
+        let width = if self.marker_maps.is_some() && scroll.max_offset().y > px(0.) {
+            px(MINIMAP_COLUMN_WIDTH_PX)
+        } else {
+            px(0.)
+        };
+        let id = "diff_markdown_preview_scrollbar";
+        let bar = Scrollbar::new(id, scroll.clone()).always_visible();
+        (self.attach_marker_map(bar, id, 0, width), width)
+    }
+
+    pub(in crate::view) fn measure_markdown_map(
+        &mut self,
+        diff: &MarkdownPreviewDiff,
+        context: &MarkdownDocumentContext,
+        edge: Pixels,
+        window: &Window,
+        cx: &App,
+    ) {
+        let Some(mut maps) = self.marker_maps.take() else {
+            return;
+        };
+        if !maps.index.reuse_markdown(self, true, true) {
+            maps.reset();
+            maps.index.clear();
+            context.record_changes(
+                diff,
+                self.diff_view == DiffViewMode::Split,
+                edge,
+                &mut |top, bottom, row, flags| {
+                    maps.index.record_markdown(top, bottom, row, flags);
+                },
+            );
+            maps.index.layout = Some(Layout::Markdown {
+                revision: self.markdown_edit_layout(),
+                indexed: true,
+            });
+            maps.revision = maps.revision.wrapping_add(1);
+        }
+        self.advance_marker_maps(maps, window, cx);
+    }
+
+    fn advance_marker_maps(&mut self, mut maps: Box<PaneMaps>, window: &Window, cx: &App) {
+        maps.drawn = true;
+        self.marker_maps = Some(maps);
         if let Some(maps) = &self.marker_maps {
             for driver in maps.drivers.iter().flatten() {
                 driver.autoscroll(self, window, cx);
@@ -159,33 +216,44 @@ impl DiffRenderer {
     ) -> Scrollbar {
         let handle = self.text_map_scroll(column);
         let width = self.text_map_width(handle);
-        let mut bar = Scrollbar::new(id, handle.clone()).always_visible();
+        let bar = Scrollbar::new(id, handle.clone()).always_visible();
+        let slot = usize::from(column == DiffHorizontalScrollColumn::SplitRight);
+        self.attach_marker_map(bar, id, slot, width)
+    }
+
+    fn attach_marker_map(
+        &self,
+        mut bar: Scrollbar,
+        _id: &'static str,
+        slot: usize,
+        width: Pixels,
+    ) -> Scrollbar {
         if width > px(0.)
             && let Some(maps) = &self.marker_maps
+            && let Some(map) = &maps.drivers[slot]
         {
-            let slot = usize::from(column == DiffHorizontalScrollColumn::SplitRight);
-            if let Some(map) = &maps.drivers[slot] {
-                bar = bar
-                    .minimap(width, map.clone())
-                    .focus_on_press(self.diff_panel_focus_handle.clone());
-            }
+            bar = bar
+                .minimap(width, map.clone())
+                .focus_on_press(self.diff_panel_focus_handle.clone());
         }
         #[cfg(test)]
-        let bar = bar.debug_selector(id);
+        let bar = bar.debug_selector(_id);
         bar
     }
 
-    pub(in crate::view::panes::diff) fn focus_map_edit(&mut self, edit: EditSpan) {
+    pub(in crate::view::panes::diff) fn focus_map_edit(&mut self, edit: EditSpan) -> usize {
         let anchor = self.diff_visual_ix_for_source_visible_ix(edit.first);
         self.clear_diff_text_selection();
         self.diff_selection_range = None;
         self.diff_selection_anchor = Some(anchor);
-        self.diff_focused_change_block = Some(DiffFocusedChangeBlock {
-            anchor,
-            rows: edit.first..edit.end,
-            sides: edit.sides,
-            layout: self.diff_visible_layout_key(),
-        });
+        self.diff_focused_change_block =
+            (!self.is_markdown_preview_active()).then(|| DiffFocusedChangeBlock {
+                anchor,
+                rows: edit.first..edit.end,
+                sides: edit.sides,
+                layout: self.diff_visible_layout_key(),
+            });
+        anchor
     }
 }
 
@@ -218,15 +286,13 @@ impl MapView for DiffRenderer {
     fn map_pressed(&mut self) {
         self.diff_autoscroll_pending = false;
         self.diff_wrap_pending_scroll = None;
+        self.markdown_interaction.reveal.clear();
     }
 
     fn map_jump(&mut self, _: usize, edit: EditSpan, cx: &mut Context<Self>) {
         self.diff_stage_advance = None;
-        self.focus_map_edit(edit);
-        self.scroll_diff_to_item_strict(
-            self.diff_visual_ix_for_source_visible_ix(edit.first),
-            ScrollStrategy::Center,
-        );
+        let anchor = self.focus_map_edit(edit);
+        self.scroll_diff_to_item_strict(anchor, ScrollStrategy::Center);
         cx.notify();
     }
 }

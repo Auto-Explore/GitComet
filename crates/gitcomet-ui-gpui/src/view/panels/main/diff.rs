@@ -616,65 +616,11 @@ impl DiffRenderer {
         }
     }
 
-    fn markdown_change_extents(&self, cx: &gpui::App) -> Option<&rows::MarkdownChangeExtents> {
-        (!self.is_stream_section()
-            && !self.one_sided_layout()
-            && self.effective_diff_content_mode() != DiffContentMode::Collapsed
-            && crate::session_ui::show_marker_map(cx))
-        .then_some(&self.diff_markdown.change_extents)
-    }
-
-    /// Scrollbar markers where last frame drew the changes. The first frame of
-    /// a preview has nothing measured yet: it places them by row count and asks
-    /// for one more frame, which measures them.
-    pub(in crate::view) fn markdown_diff_scrollbar_markers(
-        &mut self,
-        preview: &crate::view::markdown_preview::MarkdownPreviewDiff,
-        scroll: &gpui::ScrollHandle,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> Vec<components::ScrollbarMarker> {
-        let Some(extents) = self.markdown_change_extents(cx) else {
-            self.diff_markdown.change_extents.take();
-            self.diff_markdown.change_extents_key = None;
-            self.diff_markdown.change_extents_requested = None;
-            return Vec::new();
-        };
-        // Measurements are only good for the preview and layout they were taken in.
-        let key = (self.diff_markdown.seq, self.diff_view);
-        let measured = extents.take();
-        let measured_key = self.diff_markdown.change_extents_key.replace(key);
-        let content_height =
-            f32::from(scroll.bounds().size.height + scroll.max_offset().y.max(px(0.0)));
-        if measured_key == Some(key) && !measured.is_empty() && content_height > 0.0 {
-            return crate::view::markdown_scrollbar::scrollbar_markers_for_extents(
-                &measured,
-                content_height,
-            );
-        }
-        if self.diff_markdown.change_extents_requested != Some(key) {
-            self.diff_markdown.change_extents_requested = Some(key);
-            let view = cx.entity();
-            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
-        }
-        match self.diff_view {
-            DiffViewMode::Inline => {
-                crate::view::markdown_scrollbar::scrollbar_markers_for_document(&preview.inline)
-            }
-            DiffViewMode::Split => {
-                crate::view::markdown_scrollbar::scrollbar_markers_for_diff_preview(preview)
-            }
-        }
-    }
-
     pub(in crate::view) fn markdown_diff_layout(&self) -> &rows::MarkdownDocumentLayoutCache {
-        &self.diff_markdown.layouts[match self.diff_view {
-            DiffViewMode::Split => 0,
-            DiffViewMode::Inline => 2,
-        }]
+        self.diff_markdown.layout(self.diff_view)
     }
 
-    pub(in crate::view) fn stream_markdown_layout(&self) -> (u64, u64, DiffViewMode, u64) {
+    pub(in crate::view) fn markdown_edit_layout(&self) -> (u64, u64, DiffViewMode, u64) {
         (
             self.rendered_file_diff_rev(),
             self.diff_markdown.seq,
@@ -778,14 +724,11 @@ impl DiffRenderer {
         self.maybe_autoscroll_diff_to_first_change();
 
         let section = self.is_stream_section();
-        let (scroll_handle, scrollbar_gutter) = self.markdown_scroll(&self.diff_scroll);
+        let (scroll_handle, mut scrollbar_gutter) = self.markdown_scroll(&self.diff_scroll);
         let scrollbar = (!section).then(|| {
-            let markers =
-                self.markdown_diff_scrollbar_markers(&preview, &scroll_handle, window, cx);
-            components::Scrollbar::new("diff_markdown_preview_scrollbar", scroll_handle.clone())
-                .markers(markers)
-                .always_visible()
-                .render(theme)
+            let (bar, width) = self.markdown_map_scrollbar(&scroll_handle, ui_scale_percent, cx);
+            scrollbar_gutter += width;
+            bar.render(theme)
         });
         let editor_font_family: SharedString =
             crate::font_preferences::current_editor_font_family(cx).into();
@@ -821,7 +764,6 @@ impl DiffRenderer {
                 scroll: Some(scroll_handle.clone()),
                 diagram_heights: diagram_heights.clone(),
                 hovered_link: this.markdown_interaction.hovered_link.clone(),
-                change_extents: this.markdown_change_extents(cx).cloned(),
                 layout: this.diff_markdown.layouts[side].clone(),
                 // Only the split's new side is parsed from the working-tree file.
                 disclosures: None,
@@ -829,19 +771,23 @@ impl DiffRenderer {
                 tasks_editable: region == DiffTextRegion::SplitRight
                     && this.markdown_preview_tasks_editable(),
             };
+        let primary = match self.diff_view {
+            DiffViewMode::Inline => context(self, DiffTextRegion::Inline, 2),
+            DiffViewMode::Split => context(self, DiffTextRegion::SplitLeft, 0),
+        };
         let body = match self.diff_view {
             DiffViewMode::Inline => rows::render_markdown_document_with_blocks(
                 tab_width,
                 &preview.inline,
                 &preview.inline_blocks,
-                &context(self, DiffTextRegion::Inline, 2),
+                &primary,
             ),
             DiffViewMode::Split => rows::render_markdown_diff_split(
                 tab_width,
                 &preview,
-                &context(self, DiffTextRegion::SplitLeft, 0),
+                &primary,
                 &context(self, DiffTextRegion::SplitRight, 1),
-                split_ratio,
+                (split_available, split_ratio),
             ),
         };
         let split_handle = |this: &Self, id, idle_line, cx: &mut gpui::Context<Self>| {
@@ -859,6 +805,9 @@ impl DiffRenderer {
             MARKDOWN_PREVIEW_DOCUMENT_EDGE_GAP_PX,
             ui_scale_percent,
         );
+        if !section {
+            self.measure_markdown_map(&preview, &primary, edge_gap, window, cx);
+        }
         div()
             .id("diff_markdown_preview_container")
             .debug_selector(|| "diff_markdown_preview_container".to_string())

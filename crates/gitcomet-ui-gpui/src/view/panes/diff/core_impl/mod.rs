@@ -480,8 +480,6 @@ impl DiffRenderer {
         if let Some(decor) = &mut self.hosted_decor {
             decor.views.invalidate_text_measurements();
         }
-        self.diff_markdown.change_extents_key = None;
-        self.diff_markdown.change_extents_requested = None;
         self.conflict_text_hitboxes.clear();
         self.invalidate_font_metrics(cx);
     }

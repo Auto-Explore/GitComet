@@ -355,14 +355,7 @@ fn markdown_can_switch_between_collapsed_source_and_a_flowing_preview(
     assert!(cx.debug_bounds("diff_stream_section_inline_0").is_some());
     cx.update(|_, app| {
         let sections = renderers_of(&view, app);
-        assert!(
-            sections[0]
-                .read(app)
-                .diff_markdown
-                .change_extents
-                .take()
-                .is_empty()
-        );
+        assert!(sections[0].read(app).marker_spans().is_none());
         assert_eq!(
             sections[0].read(app).effective_diff_content_mode(),
             DiffContentMode::Full

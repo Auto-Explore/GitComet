@@ -2512,7 +2512,6 @@ impl DiffRenderer {
                                                 .markdown_interaction
                                                 .hovered_link
                                                 .clone(),
-                                            change_extents: None,
                                             tasks_editable: self.markdown_preview_tasks_editable(),
                                             disclosures: Some(self.worktree_markdown.disclosures.clone()),
                                             flush_left: false,

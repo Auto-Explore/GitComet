@@ -1,7 +1,6 @@
 use super::*;
 
 const MULTILINE_TEXT_COPY_BYTES_PER_LINE_ESTIMATE: usize = 64;
-pub(super) const SCROLLBAR_MARKER_BUCKETS: usize = 240;
 
 pub(in crate::view) fn multiline_text_copy_capacity_hint(line_count: usize) -> usize {
     line_count.saturating_mul(MULTILINE_TEXT_COPY_BYTES_PER_LINE_ESTIMATE)
@@ -10,68 +9,6 @@ pub(in crate::view) fn multiline_text_copy_capacity_hint(line_count: usize) -> u
 /// Byte length of a line once its tabs are expanded to tab stops.
 pub(in crate::view) fn diff_text_display_len(tab_width: usize, text: &str) -> usize {
     crate::view::tab_width::expanded_len(tab_width, text)
-}
-
-fn scrollbar_markers_from_bucket_flags(buckets: &[u8]) -> Vec<components::ScrollbarMarker> {
-    let bucket_count = buckets.len();
-    if bucket_count == 0 {
-        return Vec::new();
-    }
-
-    let mut out = Vec::with_capacity(bucket_count);
-    let mut ix = 0usize;
-    while ix < bucket_count {
-        let flag = buckets[ix];
-        if flag == 0 {
-            ix += 1;
-            continue;
-        }
-
-        let start = ix;
-        ix += 1;
-        while ix < bucket_count && buckets[ix] == flag {
-            ix += 1;
-        }
-        let end = ix; // exclusive
-
-        let kind = match flag {
-            1 => components::ScrollbarMarkerKind::Add,
-            2 => components::ScrollbarMarkerKind::Remove,
-            _ => components::ScrollbarMarkerKind::Modify,
-        };
-
-        out.push(components::ScrollbarMarker {
-            start: start as f32 / bucket_count as f32,
-            end: end as f32 / bucket_count as f32,
-            kind,
-        });
-    }
-
-    out
-}
-
-pub(super) fn scrollbar_markers_from_flags(
-    len: usize,
-    mut flag_at_index: impl FnMut(usize) -> u8,
-) -> Vec<components::ScrollbarMarker> {
-    if len == 0 {
-        return Vec::new();
-    }
-
-    let bucket_count = SCROLLBAR_MARKER_BUCKETS.min(len);
-    let mut buckets = vec![0u8; bucket_count];
-    for ix in 0..len {
-        let flag = flag_at_index(ix);
-        if flag == 0 {
-            continue;
-        }
-        let b = (ix * bucket_count) / len;
-        if let Some(cell) = buckets.get_mut(b) {
-            *cell |= flag;
-        }
-    }
-
-    scrollbar_markers_from_bucket_flags(buckets.as_slice())
 }
 
 // A context record can also be a Git notice, such as a missing newline.

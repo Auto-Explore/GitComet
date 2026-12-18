@@ -303,18 +303,7 @@ fn one_sided_hosted_comparisons_fill_the_pane_and_keep_line_actions(
         });
         assert!(pane_cx.debug_bounds("diff_diagram_left").is_none());
         assert!(pane_cx.debug_bounds("diff_split").is_none());
-        if path == "added.md" {
-            pane_cx.update(|window, app| {
-                renderer.update(app, |diff, cx| {
-                    let preview = diff.diff_markdown.preview.ready().unwrap().clone();
-                    let scroll = diff.diff_scroll.0.borrow().base_handle.clone();
-                    assert!(
-                        diff.markdown_diff_scrollbar_markers(&preview, &scroll, window, cx)
-                            .is_empty()
-                    );
-                });
-            });
-        }
+        pane_cx.update(|_, app| assert!(renderer.read(app).marker_spans().is_none()));
     }
 }
 

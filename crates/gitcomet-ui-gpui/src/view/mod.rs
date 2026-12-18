@@ -315,7 +315,6 @@ mod linux_desktop_integration;
 use gitcomet_markdown as markdown_preview;
 mod markdown_disclosures;
 mod markdown_interaction;
-mod markdown_scrollbar;
 mod menu_presentation;
 mod mod_helpers;
 mod native_transfers;
