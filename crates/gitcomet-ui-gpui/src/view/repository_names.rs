@@ -34,6 +34,40 @@ pub(super) fn tab_identity<'a>(
     }
 }
 
+#[derive(Default)]
+pub(super) struct TabGroupLabel<'a> {
+    primary: Option<&'a Path>,
+    alias: Option<&'a str>,
+}
+
+impl<'a> TabGroupLabel<'a> {
+    pub(super) fn include(&mut self, workdir: &'a Path, alias: Option<&'a str>, linked: bool) {
+        self.alias = self.alias.or(alias);
+        if !linked {
+            self.primary = Some(workdir);
+        }
+    }
+
+    pub(super) fn path(&self, common_dir: &'a Path) -> &'a Path {
+        if let Some(primary) = self.primary {
+            return primary;
+        }
+        if common_dir.ends_with(".git")
+            && let Some(parent) = common_dir.parent()
+        {
+            return parent;
+        }
+        common_dir
+    }
+
+    pub(super) fn automatic_name(&self, common_dir: &'a Path) -> SharedString {
+        self.alias.map_or_else(
+            || path_display::repo_path_name(self.path(common_dir)),
+            SharedString::new,
+        )
+    }
+}
+
 pub(super) fn tab_parts(
     repo: &RepoState,
     names: &RepositoryNames,

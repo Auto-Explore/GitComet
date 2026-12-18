@@ -510,6 +510,7 @@ impl SettingsCategory {
             }
             Self::Workspaces => {
                 "workspaces workspace window group rename name title bar color colour theme \
+                 rename tab group name rename group worktree tab groups worktree tabs \
                  override delete open repositories repository settings custom display name repository name custom name"
             }
             Self::SecurityPrivacy => {
@@ -772,6 +773,7 @@ pub(crate) struct SettingsWindowView {
     selected_workspace: Option<gitcomet_state::session::WorkspaceId>,
     workspace_name_draft: String,
     workspace_name_input: Entity<components::TextInput>,
+    tab_group_editor: Option<tab_groups::Editor>,
     workspace_delete_confirm: Option<gitcomet_state::session::WorkspaceId>,
     title_bar: crate::kit::window_chrome::TitleBarState,
     _git_executable_input_subscription: gpui::Subscription,
@@ -1470,14 +1472,11 @@ impl SettingsWindowView {
             }),
         ];
 
-        let selected_workspace = crate::workspaces::active_workspace_id(cx).or_else(|| {
-            crate::workspaces::workspaces(cx)
-                .first()
-                .map(|workspace| workspace.id)
-        });
+        let selected_workspace = crate::workspaces::active_workspace_id(cx)
+            .or_else(|| crate::workspaces::with_workspaces(cx, |all| all.first().map(|ws| ws.id)));
         let workspace_name_draft = selected_workspace
-            .and_then(|id| crate::workspaces::workspace(cx, id))
-            .and_then(|workspace| workspace.custom_name)
+            .and_then(|id| crate::workspaces::with_workspace(cx, id, |ws| ws.custom_name.clone()))
+            .flatten()
             .unwrap_or_default();
         workspace_name_input.update(cx, |input, cx| {
             input.set_text(workspace_name_draft.clone(), cx);
@@ -1628,6 +1627,7 @@ impl SettingsWindowView {
             selected_workspace,
             workspace_name_draft,
             workspace_name_input,
+            tab_group_editor: None,
             workspace_delete_confirm: None,
             #[cfg(test)]
             overflow_probe: false,
@@ -1665,6 +1665,7 @@ impl SettingsWindowView {
         }
         self.extension_page = None;
         self.selected_category = category;
+        self.tab_group_editor = None;
         self.load_workspace_repositories(cx);
         if category == SettingsCategory::GitExecutable {
             super::runtime_probe::request(cx, true);
@@ -1766,6 +1767,7 @@ mod render;
 pub(crate) mod repository;
 mod rows;
 mod runtime;
+mod tab_groups;
 mod theme_grid;
 mod workspaces;
 

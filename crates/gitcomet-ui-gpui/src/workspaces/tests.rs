@@ -51,6 +51,34 @@ fn path(value: &str) -> PathBuf {
 }
 
 #[gpui::test]
+fn tab_group_names_belong_to_one_workspace_and_survive_closing_its_tabs(
+    cx: &mut gpui::TestAppContext,
+) {
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let key = path("/work/app/.git");
+    let paths = vec![path("/work/app"), path("/work/app-feature")];
+    let other = Workspace::new(paths.clone());
+    let other_id = other.id;
+    cx.update(|cx| {
+        initialize_for_test(cx, vec![other]);
+        let id = sync_window(cx, window.window_id(), None, paths, None).unwrap();
+        assert!(set_tab_group_name(cx, id, &key, "  Client work  "));
+        assert!(!set_tab_group_name(cx, id, &key, "Client work"));
+        assert!(workspace(cx, other_id).unwrap().tab_group_names.is_empty());
+        assert_eq!(
+            sync_window(cx, window.window_id(), Some(id), Vec::new(), None),
+            Some(id)
+        );
+        let kept = workspace(cx, id).unwrap();
+        assert_eq!(kept.tab_group_names[&key], "Client work");
+        assert_eq!(kept.custom_name, None);
+        assert!(set_tab_group_name(cx, id, &key, "   "));
+        assert!(workspace(cx, id).is_none());
+        assert!(workspace(cx, other_id).is_some());
+    });
+}
+
+#[gpui::test]
 fn customized_workspace_survives_losing_its_last_repository(cx: &mut gpui::TestAppContext) {
     let window = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| initialize_for_test(cx, Vec::new()));

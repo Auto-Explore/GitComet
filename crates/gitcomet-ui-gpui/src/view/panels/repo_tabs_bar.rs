@@ -47,6 +47,7 @@ pub(in super::super) struct RepoTabsBarView {
     tab_scroll: components::TabBarScroll,
     collapsed: FxHashSet<Arc<Path>>,
     slots: Vec<Slot>,
+    group_names: Vec<SharedString>,
     window_width: Pixels,
     /// Active repo the strip last scrolled into view, so a repo the user
     /// switched to is revealed without fighting manual scrolling.
@@ -801,6 +802,7 @@ impl RepoTabsBarView {
             tab_scroll: components::TabBarScroll::new(),
             collapsed: FxHashSet::default(),
             slots: Vec::new(),
+            group_names: Vec::new(),
             window_width: px(0.0),
             revealed_repo: None,
             pending_reveal: None,
@@ -1422,6 +1424,18 @@ impl RepoTabsBarView {
             }))
     }
 
+    fn group_snapshot(
+        &self,
+        key: &Arc<Path>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Arc<RepoGroupClose>> {
+        let names = repository_names::RepositoryNames::snapshot(cx);
+        let workspace =
+            crate::workspaces::borrow_workspace_for_window(cx, window.window_handle().window_id());
+        layout::group_close(key, &self.state, &names, workspace.as_deref())
+    }
+
     fn open_group_menu(
         &self,
         key: &Arc<Path>,
@@ -1430,8 +1444,7 @@ impl RepoTabsBarView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let names = repository_names::RepositoryNames::snapshot(cx);
-        if let Some(group) = layout::group_close(key, &self.state, &names) {
+        if let Some(group) = self.group_snapshot(key, window, cx) {
             let menu = PopoverKind::RepoTabGroupMenu(group).invoked_by(invoker.clone());
             let _ =
                 self.root_view
@@ -1552,8 +1565,7 @@ impl RepoTabsBarView {
             .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.is_middle_click() {
                     cx.stop_propagation();
-                    let names = repository_names::RepositoryNames::snapshot(cx);
-                    if let Some(group) = layout::group_close(&close_key, &this.state, &names) {
+                    if let Some(group) = this.group_snapshot(&close_key, window, cx) {
                         let _ = this.root_view.request(
                             RootRequest::open_centered(PopoverKind::CloseRepoGroupConfirm(group)),
                             Some(window),
@@ -1693,9 +1705,18 @@ impl RepoTabsBarView {
     fn refresh_slots(&mut self, entries: &[layout::Entry<'_>], window: &mut Window) {
         let active = self.active_repo_id();
         let slots = entries.iter().map(|entry| entry.slot);
+        let group_names = entries.iter().filter_map(|entry| match &entry.content {
+            Content::Header(header) => Some(&header.name),
+            Content::Checkout(..) => None,
+        });
+        let renamed = !self.group_names.iter().eq(group_names.clone());
+        if renamed {
+            self.group_names.clear();
+            self.group_names.extend(group_names.cloned());
+        }
         let width = window.viewport_size().width;
         let keep_visible = self.repo_tab_drag_visual.is_none()
-            && (self.slots.len() != entries.len() || width != self.window_width)
+            && (renamed || self.slots.len() != entries.len() || width != self.window_width)
             && active.is_some_and(|id| {
                 self.slots
                     .iter()
@@ -1762,12 +1783,17 @@ impl Render for RepoTabsBarView {
             self.repo_tab_drag_visual = None;
         }
         let theme = AppTheme::current(cx);
-        let workspace_color = crate::workspaces::with_workspace_for_window(
-            cx,
-            window.window_handle().window_id(),
-            |workspace| workspace.color,
-        )
-        .flatten();
+        let names = repository_names::RepositoryNames::snapshot(cx);
+        let state = self.state.clone();
+        let (workspace_color, entries) = {
+            let workspace = crate::workspaces::borrow_workspace_for_window(
+                cx,
+                window.window_handle().window_id(),
+            );
+            let entries =
+                layout::project(&state, &names, workspace.as_deref(), &mut self.collapsed);
+            (workspace.and_then(|ws| ws.color), entries)
+        };
         let strip_bg = crate::view::chrome::title_bar_background(
             theme,
             window.is_window_active(),
@@ -1777,9 +1803,6 @@ impl Render for RepoTabsBarView {
         let sidebar = theme.colors.sidebar;
         let background = composite_over(theme.colors.surface.chrome, sidebar.background);
         let band = composite_over(background, sidebar.tab_track);
-        let names = repository_names::RepositoryNames::snapshot(cx);
-        let state = self.state.clone();
-        let entries = layout::project(&state, &names, &mut self.collapsed);
         self.refresh_slots(&entries, window);
         let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
         for (ix, entry) in entries.into_iter().enumerate() {

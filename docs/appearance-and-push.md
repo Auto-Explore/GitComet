@@ -40,11 +40,20 @@ default. Each window groups its open worktrees by repository. A single
 checkout keeps its usual tab, even if it is a linked worktree. Separate
 clones stay separate.
 
-The group header shows the repository name. Each worktree tab shows its
+The group header uses the repository name by default. Each worktree tab shows its
 current branch, or the folder name when HEAD is detached or the branch
 is unknown. Hover over a tab to see the checkout path. If you switch
 branches outside GitComet, an inactive tab can keep its previous label
 until you select it, just like its worktree row in the sidebar.
+
+To name a group in one workspace, go to **Global Settings → Workspaces**,
+select the workspace and choose **Rename…** under **Tab groups**. Enter a
+name and press Enter or click **Save**. Choose **Reset** to follow the
+[repository name](repository-settings.md) again.
+
+The name stays with the workspace when you close tabs or switch to flat
+tabs. You can still edit it in Workspaces. The header appears again when
+you open two or more worktrees together with grouping enabled.
 
 Click the header to collapse the group. The header shows the total number
 of tabs, and the active worktree stays beside it. Switching to another

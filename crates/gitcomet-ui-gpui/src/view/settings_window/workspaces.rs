@@ -27,6 +27,7 @@ impl SettingsWindowView {
             return;
         }
         self.commit_workspace_name(cx);
+        self.tab_group_editor = None;
         self.selected_workspace = Some(id);
         self.load_workspace_repositories(cx);
         self.load_workspace_name_draft(cx);
@@ -58,6 +59,7 @@ impl SettingsWindowView {
             return;
         }
         self.selected_workspace = workspaces.first().map(|workspace| workspace.id);
+        self.tab_group_editor = None;
         self.workspace_delete_confirm = None;
         self.load_workspace_name_draft(cx);
     }
@@ -202,12 +204,11 @@ impl SettingsWindowView {
                             .text_size(theme.ui_text(12.0))
                             .text_color(theme.colors.foreground.secondary)
                             .child(format!(
-                                "Each window is a workspace. Open a new one with New Workspace \
-                                 or New Window ({new_window_shortcut}); it is saved once a \
-                                 repository is open in it. Give a workspace a name, a title-bar \
-                                 colour or its own theme and it is kept even after its last \
-                                 repository closes. Reopen saved ones with Open Workspace \
-                                 ({open_workspace_shortcut})."
+                                "Each window is a workspace. Use New Workspace or New Window \
+                                 ({new_window_shortcut}) to start one. Opening a repository saves \
+                                 the workspace. To keep it after the last repository closes, name the \
+                                 workspace or a tab group, choose a title bar color or set a theme. \
+                                 Reopen it with Open Workspace ({open_workspace_shortcut})."
                             )),
                     )
                     .child(new_workspace_button),
@@ -309,7 +310,8 @@ impl SettingsWindowView {
             );
         }
 
-        card.child(self.repository_list(selected, theme, cx))
+        card.children(self.tab_group_list(selected, theme, cx))
+            .child(self.repository_list(selected, theme, cx))
             .child(self.workspace_delete_zone(selected, theme, cx))
     }
 

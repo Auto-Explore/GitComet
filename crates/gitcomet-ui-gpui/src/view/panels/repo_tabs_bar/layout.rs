@@ -4,6 +4,7 @@ use crate::view::{RepoGroupClose, RepoGroupCloseTab, path_display};
 use gitcomet_core::domain::HeadTracking;
 use gitcomet_state::model::{AppState, RepoId, RepoIncomingState, RepoState, RepoTabGroup};
 use gitcomet_state::msg::RepoTabSource;
+use gitcomet_state::session::Workspace;
 use gpui::SharedString;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
@@ -48,25 +49,21 @@ pub(super) struct Entry<'a> {
     pub content: Content<'a>,
 }
 
-fn group_title(group: &RepoTabGroup<'_>, key: &Path, names: &RepositoryNames) -> SharedString {
-    let mut primary = None;
+fn group_title(
+    group: &RepoTabGroup<'_>,
+    key: &Path,
+    names: &RepositoryNames,
+    workspace: Option<&Workspace>,
+) -> SharedString {
+    if let Some(name) = workspace.and_then(|ws| ws.tab_group_names.get(key)) {
+        return SharedString::new(name.as_str());
+    }
+    let mut label = repository_names::TabGroupLabel::default();
     for repo in &group.members {
         let (name, linked) = repository_names::tab_identity(repo, names);
-        if let Some(name) = name {
-            return SharedString::new(name);
-        }
-        if !linked {
-            primary = Some(repo.spec.workdir.as_path());
-        }
+        label.include(&repo.spec.workdir, name, linked);
     }
-    let folder = primary.or_else(|| {
-        if key.ends_with(".git") {
-            key.parent()
-        } else {
-            None
-        }
-    });
-    path_display::repo_path_name(folder.unwrap_or(key))
+    label.automatic_name(key)
 }
 
 fn branch_or_folder(
@@ -121,12 +118,13 @@ pub(super) fn group_close(
     key: &Arc<Path>,
     state: &AppState,
     names: &RepositoryNames,
+    workspace: Option<&Workspace>,
 ) -> Option<Arc<RepoGroupClose>> {
     let group = state
         .repo_tab_groups()
         .into_iter()
         .find(|group| group.common_dir() == Some(key.as_ref()))?;
-    let name = group_title(&group, key, names);
+    let name = group_title(&group, key, names, workspace);
     let listed = worktrees_by_path(&group);
     let tabs = group
         .members
@@ -151,6 +149,7 @@ pub(super) fn group_close(
 pub(super) fn project<'a>(
     state: &'a AppState,
     names: &RepositoryNames,
+    workspace: Option<&Workspace>,
     collapsed: &mut FxHashSet<Arc<Path>>,
 ) -> Vec<Entry<'a>> {
     let groups = state.repo_tab_groups();
@@ -192,7 +191,7 @@ pub(super) fn project<'a>(
             },
             content: Content::Header(Header {
                 key: key.into(),
-                name: group_title(&group, key, names),
+                name: group_title(&group, key, names, workspace),
                 count,
                 collapsed: folded,
             }),
@@ -234,6 +233,7 @@ mod tests {
         project(
             state,
             &RepositoryNames::default(),
+            None,
             &mut FxHashSet::default(),
         )
         .into_iter()
@@ -300,6 +300,38 @@ mod tests {
         assert_eq!(
             titles(&state),
             ["project", "topic-tree", "detached", "pending", "unknown"]
+        );
+    }
+
+    #[test]
+    fn workspace_name_overrides_only_the_matching_group_and_its_confirmation() {
+        let mut state = AppState::test_default();
+        let mut workspace = Workspace::new(Vec::new());
+        let key = Path::new("/work/project/.git");
+        workspace
+            .tab_group_names
+            .insert(key.into(), "Client".into());
+        let mut repo = checkout(1, "project", Some("main"));
+        let mut preferences = gitcomet_state::model::SharedRepositoryPreferences::default();
+        preferences.custom_name = Some("Shared".into());
+        repo.shared_preferences = Some(RepositoryPreferencesSnapshot {
+            key: RepositoryKey::CommonDir(key.into()),
+            revision: 1,
+            preferences: Arc::new(preferences),
+        });
+        state.repos = vec![repo, checkout(2, "topic", Some("feature"))];
+        let names = RepositoryNames::default();
+        let mut collapsed = FxHashSet::default();
+        let entries = project(&state, &names, Some(&workspace), &mut collapsed);
+        assert!(matches!(&entries[0].content, Content::Header(header) if header.name == "Client"));
+        let close = group_close(&Arc::from(key), &state, &names, Some(&workspace)).unwrap();
+        assert_eq!(close.name, "Client");
+        assert_eq!(close.tabs[1].label, "feature");
+        assert_eq!(titles(&state), ["[Shared]", "main", "feature"]);
+        state.repos.pop();
+        let entries = project(&state, &names, Some(&workspace), &mut collapsed);
+        assert!(
+            matches!(&entries[0].content, Content::Checkout(_, (name, None)) if name == "Shared")
         );
     }
 

@@ -302,6 +302,21 @@ fn oversized_repo_tab_group_keeps_its_header_and_reveals_the_active_checkout(
         ));
     }
     state.active_repo = Some(RepoId(24));
+    let workspace_id = cx.update(|window, app| {
+        crate::workspaces::initialize_for_test(app, Vec::new());
+        crate::workspaces::sync_window(
+            app,
+            window.window_handle().window_id(),
+            None,
+            state
+                .repos
+                .iter()
+                .map(|repo| repo.spec.workdir.clone())
+                .collect(),
+            Some(state.repos[23].spec.workdir.clone()),
+        )
+        .unwrap()
+    });
     publish_tabs(&view, state.clone(), cx);
     let viewport = cx.update(|_, app| test_support::repo_tab_strip_viewport(view.read(app), app));
     let visible = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
@@ -319,6 +334,27 @@ fn oversized_repo_tab_group_keeps_its_header_and_reveals_the_active_checkout(
     test_support::redraw(cx);
     test_support::redraw(cx);
     visible(cx, "repo_tab_24");
+    let original = cx.debug_bounds("repo_tab_group_1").unwrap().size.width;
+    for name in ["Long title for a worktree group", ""] {
+        cx.update(|_, app| {
+            assert!(crate::workspaces::set_tab_group_name(
+                app,
+                workspace_id,
+                Path::new("/work/project/.git"),
+                name,
+            ));
+        });
+        for _ in 0..4 {
+            test_support::redraw(cx);
+        }
+        let width = cx.debug_bounds("repo_tab_group_1").unwrap().size.width;
+        if name.is_empty() {
+            assert_eq!(width, original);
+        } else {
+            assert!(width > original);
+        }
+        visible(cx, "repo_tab_24");
+    }
     let label = cx.debug_bounds("repo_tab_label_24").unwrap();
     assert!(
         label.size.width >= px(84.0),

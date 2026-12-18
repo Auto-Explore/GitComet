@@ -12,4 +12,6 @@ Home and the repository picker show the new name alongside the checkout path. Se
 
 The name belongs to the local clone. All workspaces and linked worktrees that use it share the name. For example, if you name the main checkout `Comet`, a linked checkout in `Comet-feature` appears as **Comet · Comet-feature**. Another clone of the same remote keeps its own name.
 
+To give a [worktree tab group](appearance-and-push.md#repository-tabs) a different name in one workspace, use **Global Settings → Workspaces → Tab groups**. The repository name still appears in Home, the picker and other workspaces.
+
 GitComet stores this preference on your computer. Renaming a repository leaves the folder, Git configuration, remotes, and workspace titles unchanged. You can still see the checkout path by hovering over its tab.
