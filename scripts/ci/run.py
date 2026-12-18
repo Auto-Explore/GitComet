@@ -575,6 +575,11 @@ def run_suite(context, binary_id, suite, *, test_filter=None, exact=False, env_o
         command += ["--exact"]
     for prefix in skip_prefixes:
         command += ["--skip", prefix]
+    timeout = 180 if test_filter else 600
+    # On Windows ARM64 the single GPUI library process can take over ten
+    # minutes to run 5,500+ tests even while reporting steady progress.
+    if sys.platform == "win32" and binary_id == UI and test_filter is None:
+        timeout = 900
     with ExitStack() as cleanup:
         env = suite_env(context, suite, cleanup=cleanup)
         env.update(env_overrides or {})
@@ -582,7 +587,7 @@ def run_suite(context, binary_id, suite, *, test_filter=None, exact=False, env_o
         if env_overrides:
             name += "-" + env_overrides["XDG_SESSION_TYPE"] + "-" + env_overrides["XDG_CURRENT_DESKTOP"]
         code = run(name, command, cwd=suite["cwd"], env=env, check=False,
-                   timeout=180 if test_filter else 600, live=live, cancel=cancel, dots=dots, resources=resources,
+                   timeout=timeout, live=live, cancel=cancel, dots=dots, resources=resources,
                    isolate_stderr=True)
     log_name = re.sub(r"[^a-zA-Z0-9_.-]", "-", name)
     log = (REPORTS / f"{log_name}.log").read_text(encoding="utf-8", errors="replace")
