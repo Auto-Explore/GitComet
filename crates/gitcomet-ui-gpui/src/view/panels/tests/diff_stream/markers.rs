@@ -656,6 +656,60 @@ pub(super) fn changed_files<'a>(
 }
 
 #[gpui::test]
+fn nearby_edits_are_indexed_before_their_files_need_syntax(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["a.rs".into(), "b.rs".into(), "c.rs".into()];
+    let old = (0..100)
+        .map(|i| format!("fn example_{i}() {{}}\n"))
+        .collect::<String>();
+    let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |path| {
+        old.replace(
+            "fn example_10() {}",
+            &format!("fn example_10() {{ /* {path} */ }}"),
+        )
+    });
+    let settled_syntax = |cx: &mut VisualTestContext, ix: usize| {
+        cx.update(|_, app| {
+            let renderers = renderers_of(&view, app);
+            let pane = renderers[ix].read(app);
+            if pane.file_diff_resident_syntax_inflight
+                || !pane.file_diff_click_syntax_inflight.is_empty()
+                || !pane.file_diff_side_syntax_deferred.is_empty()
+            {
+                return None;
+            }
+            Some(
+                [DiffTextRegion::SplitLeft, DiffTextRegion::SplitRight].map(|side| {
+                    pane.file_diff_split_prepared_syntax_document(side)
+                        .is_some()
+                }),
+            )
+        })
+    };
+    wait_for_stream(cx, &view, "three ticks and the first comparison", |cx| {
+        painted_markers(cx).len() == 3 && settled_syntax(cx, 0) == Some([true; 2])
+    });
+    assert_eq!(settled_syntax(cx, 1), Some([false; 2]));
+    assert_eq!(settled_syntax(cx, 2), Some([false; 2]));
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[1]);
+    wait_for_stream(cx, &view, "syntax on both sides after scrolling", |cx| {
+        settled_syntax(cx, 1) == Some([true; 2])
+    });
+    assert_eq!(settled_syntax(cx, 2), Some([false; 2]));
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_view_mode(DiffViewMode::Inline, cx)
+        });
+    });
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[2]);
+    wait_for_stream(cx, &view, "the inline renderer needs both sides", |cx| {
+        settled_syntax(cx, 2) == Some([true; 2])
+    });
+}
+
+#[gpui::test]
 fn full_stream_loads_only_nearby_files_until_search_or_navigation(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let paths = (0..40)

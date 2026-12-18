@@ -1430,6 +1430,17 @@ impl DiffRenderer {
         applied
     }
 
+    fn eager_file_diff_syntax_language(&self) -> Option<rows::DiffSyntaxLanguage> {
+        if self.is_stream_section()
+            && self.last_window_size == gpui::Size::default()
+            && self.diff_content_mode == DiffContentMode::Full
+            && !self.one_sided_layout()
+        {
+            return None;
+        }
+        self.file_diff_cache_language
+    }
+
     pub(super) fn refresh_file_diff_syntax_documents(
         &mut self,
         cx: &mut gpui::Context<Self>,
@@ -1438,7 +1449,7 @@ impl DiffRenderer {
         split_left_edit_hint: Option<rows::DiffSyntaxEdit>,
         split_right_edit_hint: Option<rows::DiffSyntaxEdit>,
     ) {
-        let Some(language) = self.file_diff_cache_language else {
+        let Some(language) = self.eager_file_diff_syntax_language() else {
             return;
         };
 
