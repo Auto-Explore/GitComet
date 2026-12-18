@@ -107,7 +107,7 @@ impl TextInput {
         &mut self,
         state: TextInputContextMenuState,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> gpui::Anchored {
         let ui_scale = crate::ui_scale::UiScale::current(cx);
         let mut menu_theme = self.style.menu_theme;
         menu_theme.metrics = self.appearance_metrics;
@@ -202,10 +202,10 @@ impl TextInput {
         )
         .debug_selector(|| "text_input_context_select_all".to_string());
 
-        crate::components::context_menu_surface(menu_theme, ui_scale)
+        let menu = crate::components::context_menu_surface(menu_theme, ui_scale)
             .id("text_input_context_menu")
             .role(gpui::Role::Menu)
-            .w(ui_scale.ui_text(188.0).max(ui_scale.px(188.0)))
+            .w(ui_scale.ui_text(188.0))
             .p_1()
             .flex()
             .flex_col()
@@ -233,6 +233,7 @@ impl TextInput {
             .child(crate::components::context_menu_separator(
                 menu_theme, ui_scale,
             ))
-            .child(select_all_row)
+            .child(select_all_row);
+        crate::components::anchored_context_menu(menu, ui_scale, None)
     }
 }

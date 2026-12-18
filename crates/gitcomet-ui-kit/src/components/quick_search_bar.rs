@@ -21,8 +21,8 @@ use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, Div, Pixels, SharedString, Window, anchored, canvas, deferred,
-    div, point, px,
+    AnyElement, Bounds, Context, Div, Pixels, SharedString, Window, canvas, deferred, div, point,
+    px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1248,31 +1248,27 @@ fn render_menu<V: 'static>(
     }
 
     let dismiss = Rc::clone(&state);
+    let menu = super::context_menu_surface(theme, ui_scale)
+        .id(SharedString::from(format!("{prefix}_menu")))
+        .role(gpui::Role::Menu)
+        .debug_selector({
+            let prefix = prefix.clone();
+            move || format!("{prefix}_menu")
+        })
+        .p(ui_scale.px(4.0))
+        .flex()
+        .flex_col()
+        .occlude()
+        .on_mouse_down_out(cx.listener(move |_this, _e, _window, cx| {
+            if dismiss.dismiss_menu() {
+                cx.notify();
+            }
+        }))
+        .children(items);
     deferred(
-        anchored()
+        super::anchored_context_menu(menu, ui_scale, None)
             .position(point(anchor.right(), anchor.bottom() + ui_scale.px(4.0)))
-            .anchor(gpui::Anchor::TopRight)
-            .snap_to_window_with_margin(ui_scale.px(8.0))
-            .child(
-                super::context_menu_surface(theme, ui_scale)
-                    .id(SharedString::from(format!("{prefix}_menu")))
-                    .role(gpui::Role::Menu)
-                    .debug_selector({
-                        let prefix = prefix.clone();
-                        move || format!("{prefix}_menu")
-                    })
-                    .min_w(ui_scale.px(200.0))
-                    .p(ui_scale.px(4.0))
-                    .flex()
-                    .flex_col()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(move |_this, _e, _window, cx| {
-                        if dismiss.dismiss_menu() {
-                            cx.notify();
-                        }
-                    }))
-                    .children(items),
-            ),
+            .anchor(gpui::Anchor::TopRight),
     )
     .priority(1)
     .into_any_element()
@@ -1281,6 +1277,41 @@ fn render_menu<V: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct OverflowMenu;
+
+    impl gpui::Render for OverflowMenu {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            render_menu(
+                MenuParts {
+                    prefix: "search".into(),
+                    state: QuickSearchState::new(),
+                    options: Some((SearchToggles::default(), Rc::new(|_, _, _, _| {}))),
+                    on_newline: None,
+                    navigation: None,
+                },
+                Bounds::new(point(px(300.), px(20.)), gpui::size(px(28.), px(28.))),
+                AppTheme::gitcomet_dark(),
+                UiScale::from_percent(150),
+                cx,
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn quick_search_menu_fits_the_window_when_zoomed_and_resized(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| OverflowMenu);
+        for width in [800., 360.] {
+            cx.simulate_resize(gpui::size(px(width), px(650.)));
+            crate::test_support::refresh_and_draw(cx);
+            let menu = cx.debug_bounds("search_menu").unwrap();
+            assert!(menu.size.width >= px(420_f32.min(width - 24.)), "{menu:?}");
+            assert!(
+                menu.left() >= px(12.) && menu.right() <= px(width - 12.),
+                "{menu:?}"
+            );
+        }
+    }
 
     #[test]
     fn quick_search_status_labels() {

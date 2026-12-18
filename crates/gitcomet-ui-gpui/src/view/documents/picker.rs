@@ -363,41 +363,42 @@ impl DocumentPicker {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
-        gpui::anchored()
-            .position(position)
-            .snap_to_window()
-            .child(
-                components::context_menu_surface(theme, ui_scale::current(cx).percent)
-                    .id("documents_row_menu")
-                    .role(gpui::Role::Menu)
-                    .occlude()
-                    .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.row_menu = None;
-                        cx.notify();
-                    }))
-                    .child(components::context_menu(
+        let scale = ui_scale::UiScale::current(cx);
+        let menu = components::context_menu_surface(theme, scale)
+            .id("documents_row_menu")
+            .role(gpui::Role::Menu)
+            .occlude()
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.row_menu = None;
+                cx.notify();
+            }))
+            .child(components::context_menu(
+                theme,
+                div().p_1().child(
+                    components::ContextMenuEntry::new(
+                        "documents_remove_recent",
+                        components::ContextMenuText::new("Remove from recent documents"),
+                    )
+                    .icon(components::ContextMenuIconSlot::Icon(
+                        "icons/repo_tab_close.svg".into(),
+                    ))
+                    .tone(components::ContextMenuTone::Danger)
+                    .on_select(
                         theme,
-                        div().p_1().child(
-                            components::ContextMenuEntry::new(
-                                "documents_remove_recent",
-                                components::ContextMenuText::new("Remove from recent documents"),
-                            )
-                            .tone(components::ContextMenuTone::Danger)
-                            .on_select(
-                                theme,
-                                ui_scale::current(cx).percent,
-                                cx,
-                                move |this, _: &gpui::ClickEvent, _, cx| {
-                                    update_recent(path.clone(), true, cx);
-                                    this.row_menu = None;
-                                    cx.notify();
-                                },
-                            )
-                            .role(gpui::Role::MenuItem),
-                        ),
-                    )),
-            )
+                        scale,
+                        cx,
+                        move |this, _: &gpui::ClickEvent, _, cx| {
+                            update_recent(path.clone(), true, cx);
+                            this.row_menu = None;
+                            cx.notify();
+                        },
+                    )
+                    .role(gpui::Role::MenuItem),
+                ),
+            ));
+        components::anchored_context_menu(menu, scale, None)
+            .position(position)
             .into_any_element()
     }
 }

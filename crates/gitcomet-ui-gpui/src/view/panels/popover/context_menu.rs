@@ -321,7 +321,7 @@ fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
     .into_iter()
     .map(|(label, mode)| ContextMenuItem::Entry {
         label: label.into(),
-        icon: None,
+        icon: (mode == ResetMode::Hard).then(|| "icons/warning.svg".into()),
         shortcut: None,
         disabled: false,
         action: Box::new(ContextMenuAction::OpenPopover {

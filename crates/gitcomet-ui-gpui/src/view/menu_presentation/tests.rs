@@ -159,6 +159,23 @@ fn context_menu_icon_path_trims_and_keeps_paths_without_checking_assets() {
 }
 
 #[test]
+fn destructive_extension_entries_without_icons_keep_a_warning_cue() {
+    for (label, icon) in [
+        ("Remove review", "icons/trash.svg"),
+        ("Delete draft", "icons/trash.svg"),
+        ("Force push review", "icons/warning.svg"),
+    ] {
+        assert_eq!(
+            entry_presentation(label, None, &hosted(label), false),
+            (
+                ContextMenuIconSlot::Icon(icon.into()),
+                ContextMenuTone::Danger
+            ),
+        );
+    }
+}
+
+#[test]
 fn extension_entries_keep_their_label_colours_until_the_api_can_say() {
     let path = "extensions/com.example.review/icons/review.svg";
     assert_eq!(

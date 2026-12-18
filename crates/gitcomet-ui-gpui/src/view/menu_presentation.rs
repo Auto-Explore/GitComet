@@ -23,13 +23,11 @@ pub(super) fn entry_presentation(
         .and_then(context_menu_icon_path)
         .map(SharedString::from);
     let tone = if is_extension_entry(action) {
-        if path.is_none() {
-            path = icon
-                .as_ref()
-                .and_then(|_| extension_label_icon(label))
-                .map(SharedString::from);
+        let tone = extension_label_tone(label, path.as_deref());
+        if path.is_none() && (icon.is_some() || tone == ContextMenuTone::Danger) {
+            path = extension_label_icon(label).map(SharedString::from);
         }
-        extension_label_tone(label, path.as_deref())
+        tone
     } else {
         action_tone(action).unwrap_or_else(|| icon_tone(path.as_deref()))
     };
@@ -148,6 +146,9 @@ fn extension_label_tone(label: &str, icon_path: Option<&str>) -> ContextMenuTone
 }
 
 fn extension_label_icon(label: &str) -> Option<&'static str> {
+    if label.starts_with("Force push") {
+        return Some("icons/warning.svg");
+    }
     if label.starts_with("Pull") {
         return Some("icons/arrow_down.svg");
     }

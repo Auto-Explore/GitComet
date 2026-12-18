@@ -407,10 +407,8 @@ impl Render for TextInput {
         if let Some(state) = self.interaction.context_menu {
             outer = outer.child(
                 deferred(
-                    anchored()
-                        .position(state.anchor)
-                        .offset(point(px(4.0), px(4.0)))
-                        .child(self.render_context_menu(state, cx)),
+                    self.render_context_menu(state, cx)
+                        .position(state.anchor + point(px(4.0), px(4.0))),
                 )
                 .priority(10_000),
             );

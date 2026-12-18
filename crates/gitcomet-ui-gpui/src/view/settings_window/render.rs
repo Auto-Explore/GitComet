@@ -110,8 +110,9 @@ impl Render for SettingsWindowView {
             )
         });
         root.when_some(dialog, |root, (title, view, anchor, menu, tab_scope)| {
+            let bounds = window.viewport_size();
             if let (true, Some(anchor)) = (menu, anchor) {
-                let height = window.viewport_size().height - ui_scale.px(16.0);
+                let height = bounds.height - ui_scale.px(16.0);
                 let menu = components::context_menu_surface(theme, ui_scale)
                     .id("settings_hosted_dialog")
                     .role(gpui::Role::Menu)
@@ -119,8 +120,6 @@ impl Render for SettingsWindowView {
                     .tab_scope(&tab_scope)
                     .on_key_down(cx.listener(Self::hosted_dialog_key))
                     .occlude()
-                    .min_w(ui_scale.px(180.0))
-                    .max_w(ui_scale.px(380.0))
                     .p_1()
                     .child(
                         div()
@@ -140,16 +139,15 @@ impl Render for SettingsWindowView {
                             cx.listener(|view, _, window, cx| view.close_hosted_dialog(window, cx)),
                         )
                         .child(
-                            gpui::anchored()
-                                .position(anchor)
-                                .snap_to_window_with_margin(ui_scale.px(8.0))
-                                .child(menu),
+                            components::anchored_context_menu(
+                                menu,
+                                ui_scale,
+                                Some(ui_scale.px(380.0)),
+                            )
+                            .position(anchor),
                         ),
                 );
             }
-            let bounds = window.viewport_size();
-            // The main window's hosted dialogs use the same kit surfaces: a
-            // scrim-backed modal, or a popover at its anchor.
             let surface = match anchor {
                 None => components::modal_surface(theme),
                 Some(_) => components::popover_surface(theme),

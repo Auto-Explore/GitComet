@@ -72,7 +72,7 @@ fn submenu_width(model: &ContextMenuModel, window: &Window, scale: ui_scale::UiS
         })
         .max()
         .unwrap_or_default()
-        .clamp(scale.ui_text(160.), scale.ui_text(420.))
+        .min(scale.ui_text(420.))
 }
 
 impl Submenus {
@@ -484,7 +484,9 @@ impl PopoverHost {
                 gap: px(1.),
             };
             let max_width = (limits.size.width - inset * 2.).max(px(0.));
-            let width = submenu_width(&panel.model, window, ui_scale).min(max_width);
+            let width = submenu_width(&panel.model, window, ui_scale)
+                .max(components::context_menu_min_width(ui_scale) - inset * 2.)
+                .min(max_width);
             let room = (limits.right() - row.right()).max(row.left() - limits.left());
             let overlaps = room < width + inset * 2. + request.gap;
             let label = panel.label;

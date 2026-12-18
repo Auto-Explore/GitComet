@@ -7,9 +7,11 @@ Spacious continues the same step further again. Density changes spacing only —
 font sizes are a separate setting. Staging actions and the commit composer keep
 their existing positions.
 
-Right-click menus follow the same density and UI scale. Most icons use the
-theme's secondary text colour. Warnings and destructive actions stand out,
-and a rounded highlight marks the active row. Keyboard hints align on the right.
+Right-click menus and submenus follow the same density and UI scale. At
+100% scale they are at least 280 px wide when there is room. They shrink
+to fit smaller windows. A rounded highlight marks the active row. Delete
+and remove actions use red icons with regular text. Keyboard hints and
+submenu arrows align on the right.
 
 Font sizes are saved separately and apply immediately across open windows:
 

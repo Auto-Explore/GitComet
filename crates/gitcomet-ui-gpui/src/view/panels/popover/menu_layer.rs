@@ -64,11 +64,15 @@ impl PopoverHost {
         let chrome = window.rem_size() * 0.25 * 2.0 + px(2.0);
         let width = popover_width_spec(kind).unwrap_or(DEFAULT_CONTEXT_MENU_WIDTH);
         let available = (limits.size.width - chrome).max(px(0.0));
+        let content_min_w = width
+            .min_px(ui_scale)
+            .max(components::context_menu_min_width(ui_scale) - chrome)
+            .min(available);
         ContextMenuLayout {
             request,
             limits,
-            content_min_w: width.min_px(ui_scale).min(available),
-            content_max_w: width.max_px(ui_scale).min(available),
+            content_min_w,
+            content_max_w: width.max_px(ui_scale).max(content_min_w).min(available),
             content_max_h: (outer_max_h - chrome).max(px(0.0)),
         }
     }

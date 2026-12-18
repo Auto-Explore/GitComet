@@ -51,6 +51,42 @@ fn key(cx: &mut gpui::VisualTestContext, key: &str) {
 }
 
 #[gpui::test]
+fn short_menus_and_submenus_share_the_scaled_minimum_and_fit_narrow_windows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_reflog(cx, point(px(48.), px(72.)));
+    for (percent, window_width, expected) in
+        [(100, 1100., 280.), (150, 1280., 420.), (150, 320., 272.)]
+    {
+        crate::view::panels::tests::set_ui_scale_percent_for_test(cx, &view, percent);
+        cx.simulate_resize(size(px(window_width), px(900.)));
+        redraw(cx);
+        key(cx, "right");
+        for (panel, entry) in [
+            ("app_popover", "context_menu_reset"),
+            ("context_submenu_1", "context_menu_reset_soft"),
+        ] {
+            let menu = cx.debug_bounds(panel).unwrap();
+            let row = cx.debug_bounds(entry).unwrap();
+            assert!(
+                menu.size.width >= px(expected - 1.),
+                "{percent}% {panel}: {menu:?}"
+            );
+            let margin = px(16. * percent as f32 / 100.);
+            assert!(
+                menu.left() >= margin && menu.right() <= px(window_width) - margin,
+                "{panel}: {menu:?}"
+            );
+            assert!(
+                row.size.width >= menu.size.width - px(22.),
+                "{panel}: {row:?} {menu:?}"
+            );
+        }
+        key(cx, "left");
+    }
+}
+
+#[gpui::test]
 fn reset_keyboard_navigation_returns_one_level_then_opens_the_exact_prompt(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -104,6 +140,10 @@ fn hovering_opens_reset_after_a_delay_and_clicking_hard_still_prompts(
     cx.run_until_parked();
     redraw(cx);
     let hard = cx.debug_bounds("context_menu_reset_hard").unwrap();
+    assert!(
+        cx.debug_bounds("context_menu_entry_icon_Reset hard")
+            .is_some()
+    );
     let viewport = cx.update(|window, _| window.viewport_size());
     assert!(hard.left() >= px(0.) && hard.bottom() <= viewport.height);
     assert!(hard.right() <= parent.left(), "{parent:?} {hard:?}");

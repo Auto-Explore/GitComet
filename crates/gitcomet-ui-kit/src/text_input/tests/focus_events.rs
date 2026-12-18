@@ -2,6 +2,30 @@ use super::*;
 use crate::text_selection::{SelectionUnit, UnitAnchor};
 
 #[gpui::test]
+fn context_menu_uses_the_shared_width_and_fits_the_window_edge(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    for width in [650., 240.] {
+        cx.simulate_resize(gpui::size(px(width), px(540.)));
+        cx.update(|_, app| {
+            input.update(app, |input, cx| {
+                input.interaction.context_menu = Some(TextInputContextMenuState {
+                    can_paste: true,
+                    anchor: point(px(width - 1.), px(30.)),
+                });
+                cx.notify();
+            });
+        });
+        crate::test_support::refresh_and_draw(cx);
+        let row = cx.debug_bounds("text_input_context_copy").unwrap();
+        assert!(
+            row.size.width >= px(280_f32.min(width - 16.) - 12.),
+            "{row:?}"
+        );
+        assert!(row.left() >= px(0.) && row.right() <= px(width), "{row:?}");
+    }
+}
+
+#[gpui::test]
 fn context_menu_leaves_room_for_redo_beside_its_shortcut_at_large_fonts(
     cx: &mut gpui::TestAppContext,
 ) {

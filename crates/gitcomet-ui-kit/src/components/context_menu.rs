@@ -98,6 +98,43 @@ pub enum ContextMenuTone {
     Danger,
 }
 
+pub fn context_menu_min_width(ui_scale: UiScale) -> gpui::Pixels {
+    ui_scale.px(280.0)
+}
+
+#[derive(gpui::IntoElement)]
+struct AnchoredMenuSurface {
+    menu: Stateful<Div>,
+    minimum: gpui::Pixels,
+    maximum: Option<gpui::Pixels>,
+    margin: gpui::Pixels,
+}
+
+impl gpui::RenderOnce for AnchoredMenuSurface {
+    fn render(self, window: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
+        let inset = window.client_inset().unwrap_or_default() + self.margin;
+        let available = (window.viewport_size().width - inset * 2.).max(px(0.));
+        let maximum = self.maximum.unwrap_or(available).min(available);
+        self.menu.min_w(self.minimum.min(maximum)).max_w(maximum)
+    }
+}
+
+pub fn anchored_context_menu(
+    menu: Stateful<Div>,
+    scale: UiScale,
+    maximum: Option<gpui::Pixels>,
+) -> gpui::Anchored {
+    let margin = scale.px(8.);
+    gpui::anchored()
+        .snap_to_window_with_margin(margin)
+        .child(AnchoredMenuSurface {
+            menu,
+            minimum: context_menu_min_width(scale),
+            maximum,
+            margin,
+        })
+}
+
 pub fn context_menu_surface(theme: AppTheme, ui_scale: impl Into<UiScale>) -> Div {
     let scale = ui_scale.into();
     let shadow =
@@ -448,7 +485,7 @@ fn context_menu_entry<V: 'static>(
         ContextMenuIconSlot::Icon(path) => Some(path.clone()),
         ContextMenuIconSlot::Reserved | ContextMenuIconSlot::None => None,
     };
-    let text_color = context_menu_entry_text_color(theme, disabled, tone);
+    let text_color = context_menu_entry_text_color(theme, disabled);
     let label_text = label.text.clone();
     let primary_label = label_text.clone();
     let primary_text = div()
@@ -458,7 +495,7 @@ fn context_menu_entry<V: 'static>(
         .text_color(text_color);
     // Both lines are plain text: `TruncatedText` measures at the window's
     // line height, which stacks two lines taller than their own.
-    let text = match detail {
+    let text = match detail.clone() {
         Some(detail) => {
             let detail_label = label_text.clone();
             div()
@@ -491,6 +528,7 @@ fn context_menu_entry<V: 'static>(
     };
     let mut row = crate::menu::menu_item(id, theme, ui_scale, selected, disabled)
         .aria_label(label_text.clone())
+        .when_some(detail, |row, text| row.aria_description(text))
         .aria_disabled(disabled)
         .gap(scaled_px(14.0))
         .text_color(text_color)
@@ -566,15 +604,9 @@ fn context_menu_entry<V: 'static>(
     row
 }
 
-fn context_menu_entry_text_color(
-    theme: AppTheme,
-    disabled: bool,
-    tone: ContextMenuTone,
-) -> gpui::Rgba {
+fn context_menu_entry_text_color(theme: AppTheme, disabled: bool) -> Rgba {
     if disabled {
         theme.colors.foreground.disabled
-    } else if tone == ContextMenuTone::Danger {
-        theme.colors.status.danger.foreground
     } else {
         theme.colors.foreground.primary
     }
