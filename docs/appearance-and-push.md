@@ -40,6 +40,11 @@ default. Each window groups its open worktrees by repository. A single
 checkout keeps its usual tab, even if it is a linked worktree. Separate
 clones stay separate.
 
+Submodule tabs use a cube with the submodule’s initials. The same badge
+appears in Home, the repository picker and Workspaces, even if the
+parent checkout is closed. GitComet checks Git’s index to tell a submodule
+from an unrelated repository inside another folder.
+
 The group header uses the repository name by default. Each worktree tab shows its
 current branch, or the folder name when HEAD is detached or the branch
 is unknown. Hover over a tab to see the checkout path. If you switch

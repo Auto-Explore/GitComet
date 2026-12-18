@@ -92,6 +92,7 @@ pub(super) fn notify_fingerprint(
                 repo.spec.workdir.hash(&mut hasher);
                 crate::view::repository_names::custom_name(repo).hash(&mut hasher);
                 repo.is_linked_worktree.hash(&mut hasher);
+                repo.is_submodule().hash(&mut hasher);
                 view_fingerprint::hash_loadable_kind(&repo.open, &mut hasher);
             }
         }

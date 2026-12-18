@@ -515,13 +515,13 @@ impl SettingsWindowView {
                             cx.defer(move |cx| repository::open(path, origin, cx));
                         },
                     )
-                    .child(components::repository_initials_box(
-                        theme,
-                        scale,
-                        components::repository_initials(names.custom_name(path).unwrap_or(&name))
-                            .into(),
-                        false,
-                    ))
+                    .child(
+                        components::RepositoryBadge::for_name(
+                            names.custom_name(path).unwrap_or(&name),
+                            names.is_submodule(path),
+                        )
+                        .render(theme, scale, false, None),
+                    )
                     .child(info)
                     .child(cog),
             );

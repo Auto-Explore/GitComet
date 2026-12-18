@@ -507,6 +507,11 @@ impl RepoTabsBarView {
             repo.spec.workdir.hash(&mut hasher);
             repo.tab_common_dir().hash(&mut hasher);
             repo.restored_tab_branch.hash(&mut hasher);
+            repo.superprojects.hash(&mut hasher);
+            repo.submodules_rev.hash(&mut hasher);
+            repo.staged_status_rev.hash(&mut hasher);
+            repo.open_rev.hash(&mut hasher);
+            repo.can_identify_checkout().hash(&mut hasher);
             repo.accepts_restored_tab_location().hash(&mut hasher);
             repo.is_backend_parked().hash(&mut hasher);
             repository_names::custom_name(repo).hash(&mut hasher);
@@ -621,6 +626,15 @@ impl RepoTabsBarView {
         }
 
         let detail = match Self::repo_tab_tracking(repo) {
+            None if repo.is_submodule() => {
+                use crate::view::worktree_checkouts::WorktreeHead;
+                let branch = repo.restored_tab_branch.as_deref().map(SharedString::new);
+                match WorktreeHead::of(branch.as_ref(), false, Some(repo)) {
+                    WorktreeHead::Branch(branch) => format!("{branch}\nIncoming commits unknown."),
+                    WorktreeHead::Detached => "Detached HEAD".to_owned(),
+                    WorktreeHead::Unknown => "Incoming commits unknown.".to_owned(),
+                }
+            }
             None => "Incoming commits unknown.".to_string(),
             Some(HeadTracking::Detached) => {
                 "Detached HEAD; incoming commits unavailable.".to_string()
@@ -731,7 +745,7 @@ impl RepoTabsBarView {
             .appearance
             .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
-        repository_names::lookup_restored_tabs(None, &state, &store, cx);
+        repository_names::lookup_tabs(None, &state, &store, cx);
         cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
             if this
                 .state
@@ -749,7 +763,7 @@ impl RepoTabsBarView {
             let showed_spinner = this.active_tab_shows_spinner();
 
             if next_fingerprint != this.notify_fingerprint {
-                repository_names::lookup_restored_tabs(Some(&this.state), &next, &this.store, cx);
+                repository_names::lookup_tabs(Some(&this.state), &next, &this.store, cx);
             }
             this.state = next;
             this.update_repo_tab_spinner_delay(cx);
@@ -1190,14 +1204,14 @@ impl RepoTabsBarView {
             })
             .when(show_initials, |d| {
                 d.child(
-                    components::repository_initials_box_with_color(
-                        theme,
-                        crate::view::chrome::chrome_scale(),
-                        components::repository_initials(&measured.name).into(),
-                        is_active,
-                        measured.initials_color,
-                    )
-                    .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0)),
+                    components::RepositoryBadge::for_name(&measured.name, repo.is_submodule())
+                        .render(
+                            theme,
+                            crate::view::chrome::chrome_scale(),
+                            is_active,
+                            measured.initials_color,
+                        )
+                        .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0)),
                 )
             })
     }
@@ -1352,7 +1366,7 @@ impl RepoTabsBarView {
             tab = tab.end_slot(Self::close_overlay(repo_id, label_bg, theme, cx));
         }
         let mut tooltip = Self::repo_tab_tooltip(repo);
-        if grouped && Self::repo_tab_tracking(repo).is_none() {
+        if grouped && !repo.is_submodule() && Self::repo_tab_tracking(repo).is_none() {
             tooltip = format!("{}\n{tooltip}", measured.name).into();
         }
         let tab_label = self.checkout_label(repo, measured, grouped, label_bg, cx);
@@ -2013,6 +2027,23 @@ mod tests {
         assert!(RepoTabsBarView::is_repo_busy(&pagination));
         repo.local_actions_in_flight = 1;
         assert!(RepoTabsBarView::is_repo_busy(&repo));
+    }
+
+    #[test]
+    fn submodule_tooltips_identify_the_checkout_without_tracking_data() {
+        use gitcomet_state::model::Loadable;
+        let mut repo = repo_state("/tmp/project/lib");
+        repo.superprojects = [PathBuf::from("/tmp/project")].into();
+        for (head, detail) in [
+            ("HEAD", "Detached HEAD"),
+            ("fix", "fix\nIncoming commits unknown."),
+        ] {
+            repo.head_branch = Loadable::Ready(head.into());
+            assert_eq!(
+                RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
+                format!("/tmp/project/lib\n{detail}")
+            );
+        }
     }
 
     #[test]

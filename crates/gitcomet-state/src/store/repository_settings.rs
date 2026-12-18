@@ -111,6 +111,10 @@ impl RepositorySettingsTarget {
 }
 
 impl RepositoryLookup {
+    pub fn superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {
+        self.settings.backend.repository_superprojects(workdir)
+    }
+
     pub fn resolve(&self, workdir: &Path) -> Result<RepositorySettingsTarget> {
         let location = self.settings.backend.repository_location(workdir)?;
         Ok(self.target(workdir, location))

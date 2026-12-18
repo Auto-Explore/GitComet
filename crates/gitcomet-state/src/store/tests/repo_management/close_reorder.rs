@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::{RepoTabMode, RepositoryKey, RepositoryPreferencesSnapshot};
-use crate::msg::{PersistenceEffect, RepoTabSource, RepoTabsMsg, RestoredTabLocation};
+use crate::msg::{PersistenceEffect, RepoTabLocation, RepoTabSource, RepoTabsMsg};
 use crate::session;
 use crate::store::repository_runtime::RepositoryRuntimes;
 
@@ -102,22 +102,65 @@ fn group_listing_follows_the_latest_live_read_even_if_its_contents_did_not_chang
 }
 
 #[test]
+fn submodule_identity_survives_parking_but_cannot_cross_tab_lifetimes_or_paths() {
+    let mut state = interleaved_worktrees();
+    let repo = &mut state.repos[2];
+    repo.set_spec(RepoSpec {
+        workdir: "project/lib".into(),
+    });
+    repo.set_open(Loadable::Ready(()));
+    let location = RepoTabLocation {
+        lifetime: repo.lifetime_id(),
+        workdir: repo.spec.workdir.clone(),
+        superprojects: Some(Arc::from([PathBuf::from("project")])),
+        common_dir: None,
+        branch: None,
+    };
+    let saved = session::snapshot_repos_from_state(&state);
+    let apply = |state: &mut AppState, location| {
+        assert!(
+            tab_action(state, Msg::RepoTabs(RepoTabsMsg::Locations(vec![location]))).is_empty()
+        );
+    };
+    let mut stale = location.clone();
+    stale.lifetime = crate::model::RepoLifetime::allocate();
+    apply(&mut state, stale);
+    assert!(!state.repos[2].is_submodule());
+    apply(&mut state, location.clone());
+    assert!(state.repos[2].is_submodule());
+    apply(
+        &mut state,
+        RepoTabLocation {
+            superprojects: None,
+            ..location.clone()
+        },
+    );
+    assert!(state.repos[2].is_submodule());
+    assert_eq!(session::snapshot_repos_from_state(&state), saved);
+    state.repos[2].set_backend_parked_for_test(true);
+    assert!(state.repos[2].is_submodule());
+    state.repos[2].set_spec(RepoSpec {
+        workdir: "another/lib".into(),
+    });
+    apply(&mut state, location);
+    assert!(!state.repos[2].is_submodule());
+}
+
+#[test]
 fn restored_tab_identity_does_not_open_a_backend_or_override_a_live_checkout() {
     let mut state = interleaved_worktrees();
     let repo = &mut state.repos[2];
     repo.common_dir = None;
-    let update = RestoredTabLocation {
+    let update = RepoTabLocation {
         lifetime: repo.lifetime_id(),
         workdir: repo.spec.workdir.clone(),
         common_dir: Some(Arc::from(Path::new("project/.git"))),
         branch: Some("review".into()),
+        superprojects: Some(Arc::default()),
     };
     let saved = session::snapshot_repos_from_state(&state);
     let apply = |state: &mut AppState, location| {
-        let effects = tab_action(
-            state,
-            Msg::RepoTabs(RepoTabsMsg::RestoredLocations(vec![location])),
-        );
+        let effects = tab_action(state, Msg::RepoTabs(RepoTabsMsg::Locations(vec![location])));
         assert!(effects.is_empty());
     };
     let mut moved = update.clone();

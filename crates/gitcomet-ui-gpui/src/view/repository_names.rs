@@ -2,11 +2,12 @@ use super::path_display;
 use gitcomet_state::model::{
     AppState, RepoId, RepoLifetime, RepoState, RepoTabMode, RepositoryKey,
 };
-use gitcomet_state::msg::{Msg, RepoTabsMsg, RestoredTabLocation};
+use gitcomet_state::msg::{Msg, RepoTabLocation, RepoTabsMsg};
 use gitcomet_state::store::AppStore;
 use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
 use gpui::{App, SharedString};
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::{SmallVec, smallvec};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
@@ -102,6 +103,7 @@ pub(crate) fn label(path: &Path, name: Option<&str>, linked: bool) -> SharedStri
 #[derive(Clone, Default)]
 pub(crate) struct RepositoryNames {
     entries: Rc<FxHashMap<PathBuf, Option<RepositorySettingsTarget>>>,
+    superprojects: Rc<FxHashMap<PathBuf, Arc<[PathBuf]>>>,
     pub(crate) label_revision: u64,
     saves: u64,
 }
@@ -129,6 +131,31 @@ impl RepositoryNames {
 
     pub(crate) fn unavailable(&self, path: &Path) -> bool {
         matches!(self.entries.get(path), Some(None))
+    }
+
+    pub(crate) fn is_submodule(&self, path: &Path) -> bool {
+        !self.superprojects(path).is_empty()
+    }
+
+    pub(super) fn superprojects(&self, path: &Path) -> &[PathBuf] {
+        self.superprojects.get(path).map_or(&[], Arc::as_ref)
+    }
+
+    fn set_superprojects(changes: FxHashMap<PathBuf, Arc<[PathBuf]>>, cx: &mut App) {
+        if changes.is_empty() {
+            return;
+        }
+        Self::update(cx, |names| {
+            let superprojects = Rc::make_mut(&mut names.superprojects);
+            for (path, parents) in changes {
+                if parents.is_empty() {
+                    superprojects.remove(&path);
+                } else {
+                    superprojects.insert(path, parents);
+                }
+            }
+            names.label_revision += 1;
+        });
     }
 
     fn set(&mut self, path: PathBuf, target: Option<RepositorySettingsTarget>) {
@@ -225,24 +252,56 @@ pub(super) fn sync_open(state: &AppState, previous: &FxHashMap<RepoId, &RepoStat
     RepositoryNames::apply(changes, cx);
 }
 
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum LookupKind {
+    Superprojects,
+    Settings,
+    Branch,
+}
+
 struct Lookup {
     path: PathBuf,
-    tab: Option<(Weak<AppStore>, RepoLifetime)>,
-    read_branch: bool,
+    tabs: SmallVec<[(Weak<AppStore>, RepoLifetime); 1]>,
+    kind: LookupKind,
 }
 
 struct LookupResult {
     request: Lookup,
     target: Option<RepositorySettingsTarget>,
     branch: Option<String>,
+    superprojects: Option<Arc<[PathBuf]>>,
 }
 
 #[derive(Default)]
 struct Pending {
-    paths: std::collections::VecDeque<Lookup>,
+    paths: std::collections::VecDeque<PathBuf>,
     running: bool,
-    requested: FxHashSet<PathBuf>,
+    requested: FxHashMap<PathBuf, Lookup>,
     deferred: Option<FxHashSet<PathBuf>>,
+}
+
+impl Pending {
+    fn push(&mut self, request: Lookup) {
+        if let Some(queued) = self.requested.get_mut(&request.path) {
+            queued.kind = queued.kind.max(request.kind);
+            for (store, lifetime) in request.tabs {
+                if !queued.tabs.iter().any(|(_, id)| *id == lifetime) {
+                    queued.tabs.push((store, lifetime));
+                }
+            }
+        } else {
+            self.paths.push_back(request.path.clone());
+            self.requested.insert(request.path.clone(), request);
+        }
+    }
+
+    fn next_batch(&mut self) -> Vec<Lookup> {
+        let count = self.paths.len().min(LOOKUP_BATCH_SIZE);
+        self.paths
+            .drain(..count)
+            .map(|path| self.requested.remove(&path).unwrap())
+            .collect()
+    }
 }
 
 impl gpui::Global for Pending {}
@@ -253,81 +312,126 @@ pub(crate) fn initialize(has_names: bool, cx: &mut App) {
     }
 }
 
-pub(crate) fn refresh_names<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
-    if let Some(deferred) = &mut cx.default_global::<Pending>().deferred {
-        deferred.extend(paths.cloned());
-        return;
+fn name_lookup(path: &Path, pending: &mut Pending) -> LookupKind {
+    match &mut pending.deferred {
+        Some(deferred) => {
+            deferred.insert(path.to_owned());
+            LookupKind::Superprojects
+        }
+        None => LookupKind::Settings,
     }
-    request(paths, cx);
 }
 
-pub(super) fn request_missing<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
-    let names = RepositoryNames::snapshot(cx);
-    refresh_names(paths.filter(|path| !names.entries.contains_key(*path)), cx);
+pub(crate) fn refresh_names<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
+    let pending = cx.default_global::<Pending>();
+    let requests = paths
+        .map(|path| Lookup {
+            path: path.clone(),
+            tabs: SmallVec::new(),
+            kind: name_lookup(path, pending),
+        })
+        .collect::<Vec<_>>();
+    enqueue(requests.into_iter(), cx);
 }
 
-pub(super) fn lookup_restored_tabs(
+fn restored_tabs(state: &AppState) -> FxHashMap<RepoLifetime, bool> {
+    if state.repo_tab_mode != RepoTabMode::Grouped
+        || state.repos.len() < 2
+        || !state
+            .repos
+            .iter()
+            .any(RepoState::accepts_restored_tab_location)
+    {
+        return FxHashMap::default();
+    }
+    state
+        .repo_tab_groups()
+        .into_iter()
+        .flat_map(|group| {
+            let grouped = group.members.len() > 1;
+            group
+                .members
+                .into_iter()
+                .filter(|repo| repo.accepts_restored_tab_location())
+                .map(move |repo| (repo.lifetime_id(), grouped))
+        })
+        .collect()
+}
+
+pub(super) fn lookup_tabs(
     previous: Option<&AppState>,
     state: &AppState,
     store: &Arc<AppStore>,
     cx: &mut App,
 ) {
-    let grouped =
-        |state: &AppState| state.repo_tab_mode == RepoTabMode::Grouped && state.repos.len() > 1;
-    let repos = state.repos.iter().filter(|repo| {
-        repo.shared_preferences.is_none() && !repo.is_provisional_external_drop_open()
-    });
-    let group = grouped(state);
-    request_missing(
-        repos
-            .clone()
-            .filter(|repo| !group || !repo.accepts_restored_tab_location())
-            .map(|repo| &repo.spec.workdir),
-        cx,
-    );
-    if !group {
-        return;
-    }
-    if !repos
-        .clone()
-        .any(|repo| repo.accepts_restored_tab_location())
-    {
-        return;
-    }
-    let previous: FxHashMap<_, _> = previous
-        .filter(|state| grouped(state))
+    let prior: FxHashMap<_, _> = previous
         .into_iter()
-        .flat_map(restored_tabs)
-        .map(|(repo, has_group)| (repo.lifetime_id(), (&repo.spec.workdir, has_group)))
+        .flat_map(|state| &state.repos)
+        .map(|repo| (repo.lifetime_id(), repo))
         .collect();
-    enqueue(
-        restored_tabs(state).filter_map(|(repo, read_branch)| {
-            let lifetime = repo.lifetime_id();
-            if let Some((path, had_group)) = previous.get(&lifetime)
-                && *path == &repo.spec.workdir
-                && (!read_branch || *had_group)
-            {
-                return None;
+    let changed = |repo: &RepoState| {
+        prior.get(&repo.lifetime_id()).is_none_or(|old| {
+            old.spec.workdir != repo.spec.workdir
+                || old.can_identify_checkout() != repo.can_identify_checkout()
+                || old.open_rev != repo.open_rev
+        })
+    };
+    let changed_parents: FxHashSet<_> = state
+        .repos
+        .iter()
+        .filter(|repo| {
+            changed(repo)
+                || prior.get(&repo.lifetime_id()).is_some_and(|old| {
+                    old.submodules_rev != repo.submodules_rev
+                        || old.staged_status_rev != repo.staged_status_rev
+                        || old.head_branch_rev != repo.head_branch_rev
+                        || old.detached_head_commit != repo.detached_head_commit
+                        || (old.branches_rev != repo.branches_rev
+                            && old.head_commit_id() != repo.head_commit_id())
+                })
+        })
+        .map(|repo| repo.spec.workdir.as_path())
+        .collect();
+    let restored = restored_tabs(state);
+    let previously_restored = previous
+        .filter(|_| !restored.is_empty())
+        .map(restored_tabs)
+        .unwrap_or_default();
+    let names = RepositoryNames::snapshot(cx);
+    let pending = cx.default_global::<Pending>();
+    let mut requests = Vec::new();
+    for repo in &state.repos {
+        if repo.is_provisional_external_drop_open() {
+            continue;
+        }
+        let lifetime = repo.lifetime_id();
+        let path = &repo.spec.workdir;
+        let restore = restored.get(&lifetime);
+        if !changed(repo)
+            && !path
+                .ancestors()
+                .skip(1)
+                .any(|p| changed_parents.contains(p))
+            && restore
+                .is_none_or(|read_branch| previously_restored.get(&lifetime) == Some(read_branch))
+        {
+            continue;
+        }
+        let kind = match restore {
+            Some(true) => LookupKind::Branch,
+            Some(false) => LookupKind::Settings,
+            None if repo.shared_preferences.is_none() && !names.entries.contains_key(path) => {
+                name_lookup(path, pending)
             }
-            Some(Lookup {
-                path: repo.spec.workdir.clone(),
-                tab: Some((Arc::downgrade(store), lifetime)),
-                read_branch,
-            })
-        }),
-        cx,
-    );
-}
-
-fn restored_tabs(state: &AppState) -> impl Iterator<Item = (&RepoState, bool)> {
-    state.repo_tab_groups().into_iter().flat_map(|group| {
-        let grouped = group.members.len() > 1;
-        group
-            .members
-            .into_iter()
-            .filter(|repo| repo.accepts_restored_tab_location())
-            .map(move |repo| (repo, grouped))
-    })
+            None => LookupKind::Superprojects,
+        };
+        requests.push(Lookup {
+            path: path.clone(),
+            tabs: smallvec![(Arc::downgrade(store), lifetime)],
+            kind,
+        });
+    }
+    enqueue(requests.into_iter(), cx);
 }
 
 pub(super) fn request_unseen<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
@@ -339,8 +443,8 @@ pub(crate) fn request<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App
     enqueue(
         paths.map(|path| Lookup {
             path: path.clone(),
-            tab: None,
-            read_branch: false,
+            tabs: SmallVec::new(),
+            kind: LookupKind::Settings,
         }),
         cx,
     );
@@ -352,9 +456,7 @@ fn enqueue(requests: impl Iterator<Item = Lookup>, cx: &mut App) {
     };
     let pending = cx.default_global::<Pending>();
     for request in requests {
-        if request.tab.is_some() || pending.requested.insert(request.path.clone()) {
-            pending.paths.push_back(request);
-        }
+        pending.push(request);
     }
     if pending.running || pending.paths.is_empty() {
         return;
@@ -365,8 +467,7 @@ fn enqueue(requests: impl Iterator<Item = Lookup>, cx: &mut App) {
         loop {
             let (before, paths) = cx.update(|cx| {
                 let pending = cx.default_global::<Pending>();
-                let count = pending.paths.len().min(LOOKUP_BATCH_SIZE);
-                let paths = pending.paths.drain(..count).collect::<Vec<_>>();
+                let paths = pending.next_batch();
                 (RepositoryNames::snapshot(cx), paths)
             });
             if paths.is_empty() {
@@ -376,15 +477,17 @@ fn enqueue(requests: impl Iterator<Item = Lookup>, cx: &mut App) {
                 let rows = paths
                     .into_iter()
                     .map(|request| {
-                        let (target, branch) = if request.read_branch {
-                            lookup.resolve_tab(&request.path).ok().unzip()
-                        } else {
-                            (lookup.resolve(&request.path).ok(), None)
+                        let (target, branch) = match request.kind {
+                            LookupKind::Branch => lookup.resolve_tab(&request.path).ok().unzip(),
+                            LookupKind::Settings => (lookup.resolve(&request.path).ok(), None),
+                            LookupKind::Superprojects => (None, None),
                         };
+                        let superprojects = lookup.superprojects(&request.path).ok().map(Arc::from);
                         LookupResult {
                             request,
                             target,
                             branch: branch.flatten(),
+                            superprojects,
                         }
                     })
                     .collect::<Vec<_>>();
@@ -403,21 +506,28 @@ fn enqueue(requests: impl Iterator<Item = Lookup>, cx: &mut App) {
 fn finish_batch(before: RepositoryNames, rows: Vec<LookupResult>, cx: &mut App) -> bool {
     let names = RepositoryNames::snapshot(cx);
     let pending = cx.default_global::<Pending>();
-    if before.saves != names.saves {
-        pending
-            .paths
-            .extend(rows.into_iter().map(|row| row.request));
-        return true;
-    }
     let mut updates = Vec::new();
-    let mut windows: Vec<(Arc<AppStore>, Vec<RestoredTabLocation>)> = Vec::new();
+    let mut ancestry = FxHashMap::default();
+    let mut windows: Vec<(Arc<AppStore>, Vec<RepoTabLocation>)> = Vec::new();
     for LookupResult {
-        request: Lookup { path, tab, .. },
+        request,
         target,
         branch,
+        superprojects,
     } in rows
     {
-        if let Some((store, lifetime)) = tab {
+        if before.saves != names.saves || pending.requested.contains_key(&request.path) {
+            pending.push(request);
+            continue;
+        }
+        let Lookup { path, tabs, kind } = request;
+        if let Some(parents) = &superprojects
+            && names.superprojects(&path) != parents.as_ref()
+        {
+            ancestry.insert(path.clone(), Arc::clone(parents));
+        }
+        let branch = branch.map(Arc::<str>::from);
+        for (store, lifetime) in tabs {
             let Some(store) = store.upgrade() else {
                 continue;
             };
@@ -425,11 +535,12 @@ fn finish_batch(before: RepositoryNames, rows: Vec<LookupResult>, cx: &mut App) 
                 Some(RepositoryKey::CommonDir(dir)) => Some(Arc::from(dir.as_path())),
                 Some(RepositoryKey::Worktree(_)) | None => None,
             };
-            let location = RestoredTabLocation {
+            let location = RepoTabLocation {
                 lifetime,
                 workdir: path.clone(),
+                superprojects: superprojects.clone(),
                 common_dir,
-                branch: branch.map(Into::into),
+                branch: branch.clone(),
             };
             if let Some((_, locations)) = windows
                 .iter_mut()
@@ -439,8 +550,9 @@ fn finish_batch(before: RepositoryNames, rows: Vec<LookupResult>, cx: &mut App) 
             } else {
                 windows.push((store, vec![location]));
             }
-        } else {
-            pending.requested.remove(&path);
+        }
+        if kind == LookupKind::Superprojects {
+            continue;
         }
         let current = names.entries.get(&path);
         if current == before.entries.get(&path) && current != Some(&target) {
@@ -451,8 +563,9 @@ fn finish_batch(before: RepositoryNames, rows: Vec<LookupResult>, cx: &mut App) 
     let more = pending.running;
     drop((before, names));
     RepositoryNames::apply(updates, cx);
+    RepositoryNames::set_superprojects(ancestry, cx);
     for (store, locations) in windows {
-        store.dispatch(Msg::RepoTabs(RepoTabsMsg::RestoredLocations(locations)));
+        store.dispatch(Msg::RepoTabs(RepoTabsMsg::Locations(locations)));
     }
     more
 }

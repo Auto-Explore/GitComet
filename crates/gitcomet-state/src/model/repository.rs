@@ -108,6 +108,7 @@ pub struct RepoState {
     pub common_dir: Option<Arc<std::path::Path>>,
     pub(crate) restored_tab_common_dir: Option<Arc<std::path::Path>>,
     pub restored_tab_branch: Option<Arc<str>>,
+    pub superprojects: Arc<[PathBuf]>,
     pub is_linked_worktree: bool,
     pub shared_preferences: Option<super::RepositoryPreferencesSnapshot>,
     pub maintenance: RepoMaintenanceState,
@@ -417,6 +418,7 @@ impl RepoState {
             common_dir: None,
             restored_tab_common_dir: None,
             restored_tab_branch: None,
+            superprojects: Arc::default(),
             is_linked_worktree: false,
             shared_preferences: None,
             maintenance: RepoMaintenanceState::default(),
@@ -612,6 +614,7 @@ impl RepoState {
         if self.spec.workdir != spec.workdir {
             self.restored_tab_common_dir = None;
             self.restored_tab_branch = None;
+            self.superprojects = Arc::default();
             self.watch_coverage = super::RepoWatchCoverage::for_path(&spec.workdir);
         }
         self.session_workdir_key = session::path_storage_key_shared(&spec.workdir);
@@ -1343,6 +1346,9 @@ impl RepoState {
     }
 
     pub(crate) fn set_open(&mut self, v: Loadable<()>) {
+        if matches!(v, Loadable::Error(_)) {
+            self.superprojects = Arc::default();
+        }
         if matches!(v, Loadable::Ready(()) | Loadable::Error(_)) {
             self.restored_tab_common_dir = None;
             self.restored_tab_branch = None;

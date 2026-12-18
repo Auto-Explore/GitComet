@@ -39,6 +39,16 @@ impl<'a> RepoTabGroup<'a> {
 }
 
 impl RepoState {
+    pub fn is_submodule(&self) -> bool {
+        !self.superprojects.is_empty() && self.can_identify_checkout()
+    }
+
+    pub fn can_identify_checkout(&self) -> bool {
+        !self.is_bare()
+            && !self.is_provisional_external_drop_open()
+            && !matches!(self.open, Loadable::Error(_))
+    }
+
     pub fn accepts_restored_tab_location(&self) -> bool {
         matches!(self.open, Loadable::NotLoaded)
             && self.shared_preferences.is_none()

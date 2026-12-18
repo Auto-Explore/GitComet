@@ -56,7 +56,7 @@ pub use repo_command_kind::{MergetoolRequest, RepoCommandKind};
 pub use repo_external_change::{ChangedPaths, MAX_CHANGED_PATHS, RepoExternalChange};
 pub use repo_path::RepoPath;
 pub use repo_path_list::RepoPathList;
-pub use repo_tabs::{RepoTabSource, RepoTabsMsg, RestoredTabLocation};
+pub use repo_tabs::{RepoTabLocation, RepoTabSource, RepoTabsMsg};
 pub use stage::{StageGuard, StageRequest, StageSelection, conflicted_stage_paths};
 pub use store_event::StoreEvent;
 

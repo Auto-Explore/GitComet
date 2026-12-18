@@ -86,7 +86,7 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
     cx.update(|app| {
         crate::app::install_app_shortcuts_for_test(app, Arc::new(gitcomet_git_gix::GixBackend));
         repository_names::initialize(false, app);
-        repository_names::request_missing(std::iter::once(&other.path().to_owned()), app);
+        repository_names::refresh_names(std::iter::once(&other.path().to_owned()), app);
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         open_settings_window_to_workspace(app, id);
     });

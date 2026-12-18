@@ -666,13 +666,11 @@ impl HomeView {
                 } else {
                     parent
                 };
-                let badge = components::repository_initials_box(
-                    theme,
-                    scale,
-                    components::repository_initials(names.custom_name(&path).unwrap_or(&name))
-                        .into(),
-                    selected,
+                let badge = components::RepositoryBadge::for_name(
+                    names.custom_name(&path).unwrap_or(&name),
+                    names.is_submodule(&path),
                 )
+                .render(theme, scale, selected, None)
                 .into_any_element();
                 let row_id: SharedString =
                     format!("home_recent_{}", session::path_storage_key(&path)).into();

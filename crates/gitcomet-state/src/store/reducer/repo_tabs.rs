@@ -10,7 +10,7 @@ pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> Re
     let mut effects = RepoTabEffects::new();
     match message {
         RepoTabsMsg::SetMode(mode) => state.repo_tab_mode = mode,
-        RepoTabsMsg::RestoredLocations(locations) => {
+        RepoTabsMsg::Locations(locations) => {
             let mut locations: FxHashMap<_, _> = locations
                 .into_iter()
                 .map(|location| (location.lifetime, location))
@@ -18,10 +18,16 @@ pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> Re
             for repo in &mut state.repos {
                 if let Some(location) = locations.remove(&repo.lifetime_id())
                     && location.workdir == repo.spec.workdir
-                    && repo.accepts_restored_tab_location()
                 {
-                    repo.restored_tab_common_dir = location.common_dir;
-                    repo.restored_tab_branch = location.branch;
+                    if repo.can_identify_checkout()
+                        && let Some(parents) = location.superprojects
+                    {
+                        repo.superprojects = parents;
+                    }
+                    if repo.accepts_restored_tab_location() {
+                        repo.restored_tab_common_dir = location.common_dir;
+                        repo.restored_tab_branch = location.branch;
+                    }
                 }
             }
         }

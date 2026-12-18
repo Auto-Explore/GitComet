@@ -32,11 +32,23 @@ fn interleaved() -> AppState {
 struct LocationBackend {
     requests: Mutex<Vec<PathBuf>>,
     branch_requests: Mutex<Vec<PathBuf>>,
+    gitlinks: Mutex<Vec<PathBuf>>,
+    ancestry_requests: Mutex<Vec<PathBuf>>,
 }
 
 impl GitBackend for LocationBackend {
     fn open(&self, _workdir: &Path) -> Result<Arc<dyn GitRepository>> {
         panic!("location lookup must leave the repository unloaded")
+    }
+
+    fn repository_superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {
+        self.ancestry_requests.lock().unwrap().push(workdir.into());
+        let links = self.gitlinks.lock().unwrap();
+        Ok(workdir
+            .ancestors()
+            .take_while(|path| links.iter().any(|link| link == path))
+            .filter_map(|path| path.parent().map(Path::to_owned))
+            .collect())
     }
 
     fn repository_location(
@@ -67,6 +79,175 @@ impl GitBackend for LocationBackend {
             Some("topic/restore".into()),
         ))
     }
+}
+
+#[gpui::test]
+fn a_flat_restored_submodule_gets_its_cube_without_opening_its_parent(
+    cx: &mut gpui::TestAppContext,
+) {
+    let child = "/work/feature/syntax_test";
+    let backend = Arc::new(LocationBackend::default());
+    backend.gitlinks.lock().unwrap().push(child.into());
+    cx.update(|app| {
+        crate::app::install_app_shortcuts_for_test(app, backend.clone());
+        repository_names::initialize(false, app);
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut repo = checkout(4, child, "HEAD", child);
+    repo.open = Loadable::NotLoaded;
+    repo.common_dir = None;
+    repo.head_branch = Loadable::NotLoaded;
+    store.replace_snapshot_for_test(Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(RepoId(4)),
+        repo_tab_mode: gitcomet_state::model::RepoTabMode::Flat,
+        ..AppState::test_default()
+    }));
+    sync_view_snapshot(cx, &view);
+    pump_until(cx, "submodule cube", |cx| {
+        sync_view_snapshot(cx, &view);
+        cx.debug_bounds("submodule_cube_ST").is_some()
+    });
+    assert_eq!(
+        cx.debug_bounds("submodule_cube_ST"),
+        cx.debug_bounds("repo_tab_initials_4")
+    );
+    assert_eq!(store.snapshot().repos[0].open, Loadable::NotLoaded);
+    assert!(backend.requests.lock().unwrap().is_empty());
+    assert!(backend.branch_requests.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn home_refreshes_recent_and_pinned_submodule_cubes_without_custom_names(
+    cx: &mut gpui::TestAppContext,
+) {
+    let child = PathBuf::from("/work/feature/syntax_test");
+    let pin = PathBuf::from("/work/project/ui-kit");
+    let backend = Arc::new(LocationBackend::default());
+    backend
+        .gitlinks
+        .lock()
+        .unwrap()
+        .extend([child.clone(), pin.clone()]);
+    cx.update(|app| {
+        crate::app::install_app_shortcuts_for_test(app, backend.clone());
+        repository_names::initialize(false, app);
+    });
+    let (view, cx) = home_view_with(cx, vec![], vec![child]);
+    let home = cx.update(|_, app| view.read(app).home.clone());
+    let refresh = |cx: &mut gpui::VisualTestContext| {
+        home.update(cx, |home, cx| {
+            home.set_active(false, cx);
+            home.pinned_repos = vec![pin.clone()];
+            home.set_active(true, cx);
+            cx.notify();
+        });
+    };
+    refresh(cx);
+    pump_until(cx, "both closed submodules", |cx| {
+        cx.debug_bounds("submodule_cube_ST").is_some()
+            && cx.debug_bounds("submodule_cube_UK").is_some()
+    });
+    backend.gitlinks.lock().unwrap().pop();
+    refresh(cx);
+    pump_until(cx, "the former submodule returns to a square", |cx| {
+        cx.debug_bounds("submodule_cube_UK").is_none()
+    });
+    assert!(cx.debug_bounds("submodule_cube_ST").is_some());
+    assert!(backend.requests.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn parent_refreshes_share_pending_submodule_reads_across_lists_and_windows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let child = "/work/feature/syntax_test";
+    let backend = Arc::new(LocationBackend::default());
+    backend.gitlinks.lock().unwrap().push(child.into());
+    let stores = [
+        AppStore::new_test(Arc::new(TestBackend)),
+        AppStore::new_test(Arc::new(TestBackend)),
+    ]
+    .map(|(store, events)| (Arc::new(store), events));
+    cx.update(|app| {
+        crate::app::install_app_shortcuts_for_test(app, backend.clone());
+        repository_names::initialize(false, app);
+        repository_names::refresh_names(std::iter::once(&PathBuf::from(child)), app);
+        for (store, _) in &stores {
+            let mut state = interleaved();
+            state.repos.push(checkout(4, child, "HEAD", child));
+            store.replace_snapshot_for_test(Arc::new(state.clone()));
+            repository_names::lookup_tabs(None, &state, store, app);
+            for _ in 0..5 {
+                let old = state.clone();
+                state.repos[2].staged_status_rev += 1;
+                repository_names::lookup_tabs(Some(&old), &state, store, app);
+            }
+        }
+    });
+    cx.run_until_parked();
+    for (store, _) in stores {
+        store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap();
+        assert!(store.snapshot().repos[3].is_submodule());
+    }
+    let requests = backend.ancestry_requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|path| path.as_path() == Path::new(child))
+            .count(),
+        1
+    );
+}
+
+#[gpui::test]
+fn submodule_badges_refresh_when_the_parent_gitlink_changes(cx: &mut gpui::TestAppContext) {
+    let child = "/work/feature/syntax_test";
+    let backend = Arc::new(LocationBackend::default());
+    cx.update(|app| {
+        crate::app::install_app_shortcuts_for_test(app, backend.clone());
+        repository_names::initialize(false, app);
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = interleaved();
+    state.repos.push(checkout(4, child, "HEAD", child));
+    store.replace_snapshot_for_test(Arc::new(state));
+    let mut check = |listed: bool, update: fn(&mut RepoState)| {
+        *backend.gitlinks.lock().unwrap() = if listed {
+            vec![child.into()]
+        } else {
+            Vec::new()
+        };
+        let mut state = (*store.snapshot()).clone();
+        update(&mut state.repos[2]);
+        store.replace_snapshot_for_test(Arc::new(state));
+        sync_view_snapshot(cx, &view);
+        pump_until(cx, "refreshed tab and repository list badges", |cx| {
+            let names = cx.update(|_, app| repository_names::RepositoryNames::snapshot(app));
+            names.is_submodule(Path::new(child)) == listed
+                && store.snapshot().repos[3].is_submodule() == listed
+        });
+        sync_view_snapshot(cx, &view);
+        assert_eq!(cx.debug_bounds("submodule_cube_ST").is_some(), listed);
+        assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+    };
+    check(true, |_| {});
+    check(false, |parent| parent.staged_status_rev += 1);
+    check(true, |parent| parent.submodules_rev += 1);
+    check(false, |parent| {
+        parent.head_branch = Loadable::Ready("other".into());
+        parent.head_branch_rev += 1;
+    });
+    check(true, |parent| {
+        parent.detached_head_commit = Some(CommitId("123abc".into()))
+    });
 }
 
 #[gpui::test]

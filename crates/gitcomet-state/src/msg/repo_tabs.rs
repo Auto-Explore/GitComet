@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
-pub struct RestoredTabLocation {
+pub struct RepoTabLocation {
     pub lifetime: RepoLifetime,
     pub workdir: PathBuf,
+    pub superprojects: Option<Arc<[PathBuf]>>,
     pub common_dir: Option<Arc<Path>>,
     pub branch: Option<Arc<str>>,
 }
@@ -36,7 +37,7 @@ impl RepoTabSource {
 #[derive(Debug)]
 pub enum RepoTabsMsg {
     SetMode(RepoTabMode),
-    RestoredLocations(Vec<RestoredTabLocation>),
+    Locations(Vec<RepoTabLocation>),
     Reorder {
         source: RepoTabSource,
         insert_before: Option<RepoId>,
@@ -46,7 +47,7 @@ pub enum RepoTabsMsg {
 impl RepoTabsMsg {
     pub(crate) fn repo_id(&self) -> Option<RepoId> {
         match self {
-            Self::SetMode(_) | Self::RestoredLocations(_) => None,
+            Self::SetMode(_) | Self::Locations(_) => None,
             Self::Reorder { source, .. } => Some(source.repo_id()),
         }
     }
