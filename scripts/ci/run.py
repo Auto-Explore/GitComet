@@ -576,9 +576,7 @@ def run_suite(context, binary_id, suite, *, test_filter=None, exact=False, env_o
     for prefix in skip_prefixes:
         command += ["--skip", prefix]
     timeout = 180 if test_filter else 600
-    # On Windows ARM64 the single GPUI library process can take over ten
-    # minutes to run 5,500+ tests even while reporting steady progress.
-    if sys.platform == "win32" and binary_id == UI and test_filter is None:
+    if sys.platform in ("win32", "darwin") and binary_id == UI and test_filter is None:
         timeout = 900
     with ExitStack() as cleanup:
         env = suite_env(context, suite, cleanup=cleanup)

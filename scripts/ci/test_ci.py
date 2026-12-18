@@ -946,14 +946,16 @@ class CacheTests(unittest.TestCase):
         budgets = sum(cache.COMPILED_BUDGETS_MIB.values()) + 3 * cache.SOURCES_BUDGET_MIB
         self.assertLessEqual(budgets * 1024**2 + 64 * 1024**2, cache.CACHE_ALLOWANCE_BYTES)
 
-    def test_lanes_with_a_compiled_bundle_have_time_to_build_it_cold(self):
-        # A miss costs these lanes a cold compile and, on the default branch, the pack as well. windows-arm64
-        # had the short limit: it passed every test in an hour and was cancelled while uploading its reports.
+    def test_macos_and_compiled_cache_lanes_have_time_for_a_cold_build_and_tests(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
         long_lanes = re.search(r"^    timeout-minutes: \$\{\{ inputs\.execution-samples > 1 && 180 \|\| \((.+)\) && 90 \|\| 60 \}\}$",
                                workflow, re.MULTILINE)
-        self.assertLessEqual({context.removesuffix("-workspace-ci-test") for context in cache.COMPILED_BUDGETS_MIB},
-                             set(re.findall(r"matrix\.name == '([\w-]+)'", long_lanes[1])))
+        self.assertIsNotNone(long_lanes)
+        prefixes = tuple(re.findall(r"startsWith\(matrix\.name, '([\w-]+)'\)", long_lanes[1]))
+        lanes = set(re.findall(r"^\s+- name: ([\w-]+)$", workflow, re.MULTILINE))
+        compiled = {context.removesuffix("-workspace-ci-test") for context in cache.COMPILED_BUDGETS_MIB}
+        self.assertEqual({lane for lane in lanes if lane.startswith(prefixes)},
+                         compiled | {lane for lane in lanes if lane.startswith("macos")})
 
     def test_budget_changes_keep_every_cache_key(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(cache, "ROOT", Path(directory)), \
@@ -1618,13 +1620,15 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "matches no tests"):
             runner.run_suite("app", "app::smoke", suite, test_filter="misspelled", exact=True)
 
-    def test_only_full_windows_gpui_library_gets_a_longer_timeout(self):
+    def test_only_full_windows_and_macos_gpui_library_gets_a_longer_timeout(self):
         suite = {"binary-path": "unused", "cwd": runner.ROOT, "testcases": {"required": {"ignored": False}}}
         cases = [
             ("win32", runner.UI, None, 900),
             ("win32", runner.UI, "required", 180),
             ("win32", "gitcomet-ui-kit", None, 600),
-            ("darwin", runner.UI, None, 600),
+            ("darwin", runner.UI, None, 900),
+            ("darwin", runner.UI, "required", 180),
+            ("darwin", "gitcomet-ui-kit", None, 600),
             ("linux", runner.UI, None, 600),
         ]
         with tempfile.TemporaryDirectory() as directory, patch.object(runner, "REPORTS", Path(directory)), \
