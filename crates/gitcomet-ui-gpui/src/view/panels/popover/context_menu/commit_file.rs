@@ -73,7 +73,7 @@ pub(super) fn model(
         items.push(ContextMenuItem::Separator);
         items.push(ContextMenuItem::Entry {
             label: "Open submodule summary".into(),
-            icon: Some("icons/box.svg".into()),
+            icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
             shortcut: None,
             disabled: false,
             action: Box::new(ContextMenuAction::SelectDiff {
@@ -83,7 +83,7 @@ pub(super) fn model(
         });
         items.push(ContextMenuItem::Entry {
             label: "Open submodule".into(),
-            icon: Some("icons/open_external.svg".into()),
+            icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
             shortcut: None,
             disabled: !submodule_state.can_open,
             action: Box::new(ContextMenuAction::OpenRepo {

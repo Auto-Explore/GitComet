@@ -190,6 +190,40 @@ mod tests {
     }
 
     #[test]
+    fn submodule_hexagon_has_a_clear_center_at_row_and_badge_sizes() {
+        let registry = Arc::new(AssetRegistry::from(GitCometAssets::default()));
+        let renderer = SvgRenderer::new(Arc::clone(&registry));
+        let bytes = registry
+            .load(gitcomet_ui_kit::icons::SUBMODULE_ICON_PATH)
+            .unwrap();
+        let svg = renderer.parse_svg(&bytes).unwrap();
+        for edge in [14, 18] {
+            let dimensions = size(DevicePixels(edge), DevicePixels(edge));
+            let image = renderer
+                .render_parsed(&svg, SvgSize::ExactSize(dimensions))
+                .unwrap();
+            let edge = edge as usize;
+            let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+            let row = |y: usize| &pixels[y * edge..(y + 1) * edge];
+            for y in [1, edge - 2] {
+                assert_ne!(row(y)[edge / 2][3], 0);
+                assert_eq!(row(y)[edge / 5][3], 0);
+                assert_eq!(row(y)[edge - 1 - edge / 5][3], 0);
+            }
+            let margin = edge / 4;
+            for y in edge / 3..edge - edge / 3 {
+                assert!(row(y)[..margin].iter().any(|pixel| pixel[3] != 0));
+                assert!(row(y)[edge - margin..].iter().any(|pixel| pixel[3] != 0));
+                assert!(
+                    row(y)[margin..edge - margin]
+                        .iter()
+                        .all(|pixel| pixel[3] == 0)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn icons_are_the_kit_icon_set_and_artwork_has_neutral_paths() {
         let listed: BTreeSet<String> = GitCometAssets::list_static("icons")
             .into_iter()

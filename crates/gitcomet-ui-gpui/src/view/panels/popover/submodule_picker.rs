@@ -57,7 +57,11 @@ pub(super) fn cached(
                     components::PickerPromptItem::single(
                         submodule.path.display().to_string(),
                         components::TextTruncationProfile::Path,
-                    ),
+                    )
+                    .repository_badge(components::RepositoryBadge::for_name(
+                        &crate::view::path_display::repo_path_name(&submodule.path),
+                        true,
+                    )),
                     submodule.path.clone(),
                 )
             })

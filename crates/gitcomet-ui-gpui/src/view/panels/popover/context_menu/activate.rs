@@ -123,6 +123,19 @@ impl PopoverHost {
         cx.defer(move |cx| renderer.update(cx, update));
     }
 
+    fn open_from_menu(
+        &mut self,
+        kind: PopoverKind,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if matches!(kind, PopoverKind::CloseRepoGroupConfirm(_)) {
+            self.open_popover_centered(kind, window, cx);
+        } else {
+            self.open_popover_at(kind, self.popover_anchor_point(), window, cx);
+        }
+    }
+
     pub(in crate::view) fn context_menu_activate_action(
         &mut self,
         action: ContextMenuAction,
@@ -1245,8 +1258,7 @@ impl PopoverHost {
                 );
             }
             ContextMenuAction::OpenPopover { kind } => {
-                let anchor = self.popover_anchor_point();
-                self.open_popover_at(kind, anchor, window, cx);
+                self.open_from_menu(kind, window, cx);
                 return;
             }
             ContextMenuAction::OpenWorktreeAddPrompt { repo_id, prefill } => {

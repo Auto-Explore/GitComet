@@ -2,9 +2,10 @@ use crate::repo::GixRepo;
 use gitcomet_core::error::Error;
 use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::services::{
-    CancellationToken, GitBackend, GitRepository, Result, WorktreeIgnoreMatcher,
+    CancellationToken, GitBackend, GitRepository, RepositoryLocation, Result, WorktreeIgnoreMatcher,
 };
-use std::path::Path;
+use gix::bstr::ByteSlice as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 pub struct GixBackend;
@@ -116,19 +117,41 @@ impl GixBackend {
     }
 }
 
+fn locate_repository(workdir: &Path) -> Result<(gix::Repository, RepositoryLocation)> {
+    let repo = crate::open::open_worktree_repo(workdir)
+        .map_err(|error| crate::open::map_open_error(error, "repository settings", workdir))?;
+    let location = RepositoryLocation {
+        common_dir: Some(strip_windows_verbatim_prefix(
+            repo.common_dir().canonicalize()?,
+        )),
+        linked: repo.git_dir() != repo.common_dir(),
+    };
+    Ok((repo, location))
+}
+
 impl GitBackend for GixBackend {
-    fn repository_location(
+    fn repository_superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {
+        GixRepo::superprojects(workdir)
+    }
+
+    fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
+        locate_repository(workdir).map(|(_, location)| location)
+    }
+
+    fn repository_tab_location(
         &self,
         workdir: &Path,
-    ) -> Result<gitcomet_core::services::RepositoryLocation> {
-        let repo = crate::open::open_worktree_repo(workdir)
-            .map_err(|error| crate::open::map_open_error(error, "repository settings", workdir))?;
-        Ok(gitcomet_core::services::RepositoryLocation {
-            common_dir: Some(strip_windows_verbatim_prefix(
-                repo.common_dir().canonicalize()?,
-            )),
-            linked: repo.git_dir() != repo.common_dir(),
-        })
+    ) -> Result<(RepositoryLocation, Option<String>)> {
+        let (repo, location) = locate_repository(workdir)?;
+        let branch = if !location.linked && repo.is_bare() {
+            None
+        } else {
+            crate::refs::head_name(&repo)
+                .ok()
+                .flatten()
+                .map(|name| name.shorten().to_str_lossy().into_owned())
+        };
+        Ok((location, branch))
     }
 
     fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {

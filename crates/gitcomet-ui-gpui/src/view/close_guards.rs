@@ -422,7 +422,66 @@ fn running_git_operation(repo: &RepoState) -> Option<&'static str> {
     }
 }
 
+impl RepoGroupClose {
+    fn matches(&self, state: &gitcomet_state::model::AppState) -> bool {
+        let Some(group) = state
+            .repo_tab_groups()
+            .into_iter()
+            .find(|group| group.common_dir() == Some(self.key.as_ref()))
+        else {
+            return false;
+        };
+        if group.tabs().count() != self.tabs.len() {
+            return false;
+        }
+        let tabs: rustc_hash::FxHashMap<_, _> = self.tabs.iter().map(|tab| (tab.id, tab)).collect();
+        group.tabs().all(|repo| {
+            tabs.get(&repo.id).is_some_and(|tab| {
+                tab.lifetime == repo.lifetime_id() && tab.workdir == repo.spec.workdir
+            })
+        })
+    }
+}
+
 impl GitCometView {
+    pub(in crate::view) fn group_close_still_valid(
+        &mut self,
+        action: &TerminalShutdownAction,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let TerminalShutdownAction::CloseRepos {
+            approved_group: Some(group),
+            ..
+        } = action
+        else {
+            return true;
+        };
+        if group.matches(&self.store.snapshot()) {
+            return true;
+        }
+        self.push_toast(
+            components::ToastKind::Warning,
+            "The group changed. Review the open tabs and try again.".into(),
+            cx,
+        );
+        false
+    }
+
+    pub(in crate::view) fn request_close_repo_group(
+        &mut self,
+        group: Arc<RepoGroupClose>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let action = TerminalShutdownAction::CloseRepos {
+            repo_ids: group.tabs.iter().map(|tab| tab.id).collect(),
+            activate_after: None,
+            approved_group: Some(group),
+        };
+        if self.group_close_still_valid(&action, cx) {
+            self.request_repo_close_action(action, cx);
+        }
+    }
+
     /// Closes repository tabs through every guard: running terminal
     /// commands, running Git operations, then extension guards. Every way to
     /// close a tab (its button, Cmd+W, the tab menu) comes through here.
@@ -439,8 +498,17 @@ impl GitCometView {
             _ => TerminalShutdownAction::CloseRepos {
                 repo_ids,
                 activate_after,
+                approved_group: None,
             },
         };
+        self.request_repo_close_action(action, cx);
+    }
+
+    fn request_repo_close_action(
+        &mut self,
+        action: TerminalShutdownAction,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if self.request_terminal_shutdown_action(action.clone(), cx)
             || self.request_late_close_guards(&action, cx)
         {
@@ -453,6 +521,7 @@ impl GitCometView {
             TerminalShutdownAction::CloseRepos {
                 repo_ids,
                 activate_after,
+                ..
             } => {
                 self.store.dispatch(Msg::CloseRepos {
                     repo_ids,
@@ -534,6 +603,7 @@ impl GitCometView {
         cx: &App,
     ) -> Vec<SharedString> {
         use gitcomet_extension_api::CloseScope;
+        let latest;
         let (scope, repos): (CloseScope, Vec<&RepoState>) = match action {
             TerminalShutdownAction::CloseRepo { repo_id } => (
                 CloseScope::Repository,
@@ -543,14 +613,15 @@ impl GitCometView {
                     .filter(|repo| repo.id == *repo_id)
                     .collect(),
             ),
-            TerminalShutdownAction::CloseRepos { repo_ids, .. } => (
-                CloseScope::Repository,
-                self.state
+            TerminalShutdownAction::CloseRepos { repo_ids, .. } => {
+                latest = self.store.snapshot();
+                let repos = latest
                     .repos
                     .iter()
                     .filter(|repo| repo_ids.contains(&repo.id))
-                    .collect(),
-            ),
+                    .collect();
+                (CloseScope::Repository, repos)
+            }
             TerminalShutdownAction::CloseWindow
             | TerminalShutdownAction::DeleteWorkspace { .. } => {
                 (CloseScope::Window, self.state.repos.iter().collect())

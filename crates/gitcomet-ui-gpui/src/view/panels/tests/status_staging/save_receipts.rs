@@ -873,7 +873,7 @@ fn the_resolver_rejoins_a_fresh_session_after_editing_another_conflicted_file(
 fn the_resolver_sees_a_clean_reload_between_fingerprint_windows(cx: &mut gpui::TestAppContext) {
     let (_dir, store, view, renderer, cx) = open_text_resolver(cx);
     let mut state = (*wait_for_full_conflict(cx, &view, &store)).clone();
-    for byte in [b'a', b'b'] {
+    for &byte in b"ab" {
         let mut raw = vec![b'a'; 4096];
         raw[300] = byte;
         let conflict = &mut state.repos[0].conflict_state;

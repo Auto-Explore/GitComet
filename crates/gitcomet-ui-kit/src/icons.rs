@@ -1,6 +1,7 @@
 use gpui::{Animation, AnimationExt, ElementId, IntoElement, Pixels, Styled, Transformation};
 
 pub const STASH_ICON_PATH: &str = "icons/stash.svg";
+pub const SUBMODULE_ICON_PATH: &str = "icons/submodule.svg";
 pub const GIT_MERGE_ICON_PATH: &str = "icons/git_merge.svg";
 /// Graph-node variant of [`STASH_ICON_PATH`]: same artwork with a heavier stroke
 /// so it stays legible inside a 16px node. The retained-mode icon keeps

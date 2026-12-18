@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::contrast_ratio;
 use std::rc::Rc;
 
 fn test_row_visual(theme: AppTheme) -> HistoryRowVisual {

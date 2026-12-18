@@ -33,6 +33,92 @@ extension pop-outs have the same fixed bar, and on macOS the traffic lights are
 centred on it. The window frame's resize border is not part of this and still
 follows the UI scale.
 
+## Repository tabs
+
+**Global Settings → Appearance → Interface → Group worktree tabs** is on by
+default. Each window groups its open worktrees by repository. A single
+checkout keeps its usual tab, even if it is a linked worktree. Separate
+clones stay separate.
+
+Submodule tabs use a hexagon with the submodule’s initials. The same badge
+appears in Home, the repository picker and Workspaces, even if the
+parent checkout is closed. Smaller icons in the sidebar, file lists,
+diffs and menus use the hexagon without letters. GitComet checks Git’s index
+to tell a submodule from an unrelated repository inside another folder.
+
+On Home, long submodule paths show the parent folders at the end so
+you can tell checkouts with the same name apart. Hover over the path to
+see the full checkout location.
+
+With grouping on, submodule tabs follow their parent worktree in the
+same window. If GitComet has already listed the checkout in **Submodules**,
+the tab opens in place. Otherwise it moves beside the parent as soon as
+Git confirms the link, even when you open the child first or restore a
+workspace. A nested submodule follows its nearest open parent. A single
+worktree with submodules still has no group header.
+
+When you select a worktree or one of its submodules, a single outline
+surrounds the worktree and all its visible submodules. The active
+checkout’s name appears in bold. You can still select or close each tab
+separately. In flat mode, only the active tab gets the outline.
+
+The active hexagon matches the checked-out commit in the submodule’s Git log.
+If that commit is outside the loaded log, the hexagon uses the submodule’s
+worktree color. The initials switch to a contrasting color when needed.
+Other hexagons in the selected group use a softer shade of their parent
+worktree’s color. On restore, GitComet uses the known open branches
+until a worktree loads the full list of checkouts.
+
+Hover over a submodule tab to see its checkout path and any known branch
+or detached HEAD details.
+
+The group header uses the repository name by default. Each worktree tab shows its
+current branch, or the folder name when HEAD is detached or the branch
+is unknown. Hover over a tab to see the checkout path. If you switch
+branches outside GitComet, an inactive tab can keep its previous label
+until you select it, just like its worktree row in the sidebar.
+
+To name a group in one workspace, right-click the header or press Shift+F10
+and choose **Rename group…**. This opens the name field in **Global Settings
+→ Workspaces → Tab groups**. Enter a name and press Enter or click **Save**.
+Choose **Reset** to follow the [repository name](repository-settings.md) again.
+
+The name stays with the workspace when you close tabs or switch to flat
+tabs. You can still edit it in Workspaces. The header appears again when
+you open two or more worktrees together with grouping enabled.
+
+Click the header to collapse the group. The header and **Workspaces → Tab
+groups** count all tabs in the group, including attached submodules.
+If a submodule is active, its worktree and any open parents stay visible
+beside it. Switching to another worktree in the group brings that tab
+into view. Click the header again
+to show all the tabs. With the header focused, Enter or Space also toggles
+the group. Each window remembers its collapsed groups until the group
+breaks up or the window closes.
+
+Drag a header to move the whole group. Drag a worktree tab to rearrange
+it among its siblings. Dragging a parent moves its submodules with it.
+You can rearrange submodules that share a parent. A standalone tab can
+move between groups.
+
+To close a group, open the header menu with a right-click or Shift+F10
+and choose **Close group**. Middle-clicking the header opens the same
+confirmation. Check the names and paths, including hidden submodules.
+Long submodule paths show the end of the path so you can compare their
+parent folders. Hover over a shortened path to see it in full.
+Scroll through a long list with the scrollbar, the mouse wheel or Page Up
+and Page Down. Cancel or press Escape to keep the tabs open.
+
+GitComet checks for running terminal commands, Git operations and
+extension warnings before closing the tabs. The worktrees and local
+changes stay on disk. Closing or moving a single tab leaves its
+submodules open in the original window. Reopening their parent in that
+window brings them back together.
+
+Turn the switch off to return to a flat strip in every window. Submodules
+keep their hexagons and you can drag any tab freely. Grouping leaves
+the saved tab order intact. If you drag tabs to rearrange them, the
+new order becomes the saved order.
 
 ## Font fallbacks
 
@@ -164,7 +250,9 @@ the active tab has an outline. The selected row and its open details
 share the Git log's selection background.
 
 The active repository tab’s initials match the current worktree icon.
-Inactive tabs show a faded version of their own worktree colour.
+The other tabs in its group show a faded version of each worktree’s
+lane colour, even before you visit those tabs. Inactive tabs outside
+the group stay grey. In flat mode, all inactive tabs stay grey.
 
 Commits on no remote branch have dashed lanes and hollow dots. Commits on a
 remote branch have solid dots.
@@ -286,10 +374,15 @@ its age. Hover the row to see its base commit.
 A submodule shows any state label immediately after its name, followed by
 its parent folder and branch. An amber **· head mismatch** means the checked-out
 commit differs from the recorded commit. A red warning marks a conflict or a
-missing entry in `.gitmodules`. An unloaded submodule keeps its box icon and
+missing entry in `.gitmodules`. An unloaded submodule keeps its hexagon and
 has a dimmed name. The short SHA at the right shows the checked-out commit
 when available, otherwise the recorded commit. Hover for the recorded commit
 and URL.
+
+The **Open submodule** and **Remove submodule** pickers put the folder’s
+initials inside the hexagon. Look for the plain hexagon in the Files tree, changed
+files, diff headings and the commands that open a submodule. Files inside
+a submodule keep their usual file icons.
 
 Hover a worktree, branch, stash, submodule or tag to see **⋮** at the right.
 The button opens the same menu as a right-click. It replaces the time or

@@ -113,6 +113,13 @@ fn linked_worktree_of_bare_repository_still_reports_staged_and_unstaged_changes(
     );
     assert_eq!(run_git_output(&bare, &["config", "core.bare"]), "true");
 
+    let (main, branch) = GixBackend.repository_tab_location(&bare).unwrap();
+    assert_eq!(branch, None);
+    let (linked, branch) = GixBackend.repository_tab_location(&worktree).unwrap();
+    assert_eq!(main.common_dir, linked.common_dir);
+    assert!(linked.linked);
+    assert_eq!(branch.as_deref(), Some("feature"));
+
     write(&worktree, "file.txt", "staged\n");
     run_git(&worktree, &["add", "file.txt"]);
     write(&worktree, "file.txt", "staged\nunstaged\n");

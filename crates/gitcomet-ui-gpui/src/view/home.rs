@@ -523,7 +523,7 @@ impl HomeView {
     fn row(
         id: SharedString,
         leading: AnyElement,
-        text: (String, String),
+        text: (String, impl IntoElement),
         selected: bool,
         trailing: Vec<AnyElement>,
         theme: AppTheme,
@@ -568,7 +568,6 @@ impl HomeView {
                             .text_size(theme.ui_text(12.0))
                             .line_height(theme.ui_text(16.0))
                             .text_color(theme.colors.foreground.secondary)
-                            .truncate()
                             .child(detail),
                     ),
             )
@@ -662,22 +661,34 @@ impl HomeView {
                             .unwrap_or_default(),
                     )
                 };
-                let detail = if this.pinned_repos.contains(&path) {
-                    format!("Pinned · {parent}")
-                } else {
-                    parent
-                };
-                let badge = components::repository_initials_box(
-                    theme,
-                    scale,
-                    components::repository_initials(names.custom_name(&path).unwrap_or(&name))
-                        .into(),
-                    selected,
+                let pinned = this.pinned_repos.contains(&path);
+                let submodule = names.is_submodule(&path);
+                let detail = div()
+                    .id("home_repository_path")
+                    .flex()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(pinned, |row| {
+                        row.child(div().flex_none().child("Pinned · "))
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .when(submodule, |path| path.text_ellipsis_start())
+                            .child(parent),
+                    )
+                    .when(submodule, |row| {
+                        row.gitcomet_tooltip(theme, path_display::home_relative_display(&path))
+                    });
+                let badge = components::RepositoryBadge::for_name(
+                    names.custom_name(&path).unwrap_or(&name),
+                    submodule,
                 )
+                .render(theme, scale, selected, None)
                 .into_any_element();
                 let row_id: SharedString =
                     format!("home_recent_{}", session::path_storage_key(&path)).into();
-                let pinned = this.pinned_repos.contains(&path);
                 let remove_path = path.clone();
                 let on_remove: Arc<components::OnRemoveFn<Self>> =
                     Arc::new(move |this: &mut Self, _ix, _window, cx| {

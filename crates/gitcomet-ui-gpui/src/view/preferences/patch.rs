@@ -118,9 +118,10 @@ impl PreferenceChange {
                     crate::view::settings_window::applied_git_executable_path(runtime),
                 )
             }
-            // Refresh events have no settings of their own. Font values and
-            // hidden sections are written by the controls that changed them.
+            // Refresh events have no settings of their own. The controls save
+            // fonts, tab grouping and hidden sections when they change.
             Self::Fonts
+            | Self::GroupWorktreeTabs
             | Self::SidebarHiddenSections
             | Self::Toast(..)
             | Self::ResetHistoryColumnWidths

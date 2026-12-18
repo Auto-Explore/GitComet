@@ -2274,6 +2274,14 @@ fn repo_tab_drag_hit_test_precomputes_expected_sweep() {
 }
 
 #[test]
+fn repo_tab_drag_moves_a_group_past_each_unrelated_tab() {
+    let metrics = RepoTabDragFixture::new(20).run_group_reorder();
+    assert_eq!(metrics.reorder_steps, 18);
+    assert_eq!(metrics.effects_emitted, 18);
+    assert_eq!(metrics.noop_reorders, 0);
+}
+
+#[test]
 fn repo_tab_drag_reorder_moves_tabs() {
     let fixture = RepoTabDragFixture::new(20);
     let (hash, metrics) = fixture.run_reorder();

@@ -1,6 +1,6 @@
 use super::STORES;
 use crate::model::{AppState, Loadable, RepoId, RepoState, SelectedWorkingTree};
-use crate::msg::Msg;
+use crate::msg::{Msg, RepoTabSource};
 use crate::store::AppStore;
 use crate::store::tests::{DummyRepo, FailingBackend};
 use gitcomet_core::domain::RepoSpec;
@@ -140,10 +140,7 @@ fn targets_follow_rebind_park_reopen_close_and_window_retirement() {
     apply(
         &mut state,
         &mut repos,
-        Msg::ReorderRepoTabs {
-            repo_id: first,
-            insert_before: None,
-        },
+        RepoTabSource::Standalone(first).reorder_before(None),
     );
     assert_eq!(list()[0].root, b);
     apply(&mut state, &mut repos, Msg::CloseRepo { repo_id: first });
