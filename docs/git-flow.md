@@ -31,6 +31,8 @@ Open **[Repository Settings](repository-settings.md) → Git Flow**. After the f
 
 You can edit base branches and branch types, including the prefix, parent, start point, merge method, tag, tag prefix and new-worktree default. A field that stops the save is marked until it is fixed. Saving creates a missing base branch from its remote copy, or `develop` from the production branch, and refuses when the production branch exists nowhere.
 
+Each base branch and each type is one row. The line under the types reads the row you are editing back as a sentence, such as "A release branch starts from develop and merges into main when finished, with a tag." A type whose **Finish by** is **Never** takes no tag: **Create tag** is unavailable, and its saved value is kept.
+
 Saving writes git-flow-next's keys. When the setup has the classic shape, it also writes git-flow AVH's branch and prefix keys, so Sourcetree, git-flow AVH and git-flow-next keep working on the clone. A repository only AVH set up stays untouched until its settings are saved here.
 
 Once Git Flow is set up, **Git Flow settings** in the Local Branches and Git Flow menus opens this section. Click **Save** to apply edits. The section lists problems such as missing base branches or inconsistent AVH keys. Use **Update git-flow AVH's keys** to make them match. A type whose name is not a valid branch name, or has a `/`, is left out and listed there, since its hooks are named after it.
