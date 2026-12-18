@@ -323,6 +323,24 @@ pub fn build_conflict_nav_targets(
     display_aligned_ranges: &[Option<Range<usize>>],
     segments: &[ConflictSegment],
 ) -> Vec<ConflictNavTarget> {
+    build_conflict_nav_targets_with_plan_indices(
+        session,
+        region_aligned_ranges,
+        display_region_indices,
+        &[],
+        display_aligned_ranges,
+        segments,
+    )
+}
+
+pub fn build_conflict_nav_targets_with_plan_indices(
+    session: Option<&gitcomet_core::conflict_session::ConflictSession>,
+    region_aligned_ranges: &[Option<Range<usize>>],
+    display_region_indices: &[usize],
+    display_plan_indices: &[usize],
+    display_aligned_ranges: &[Option<Range<usize>>],
+    segments: &[ConflictSegment],
+) -> Vec<ConflictNavTarget> {
     let display_resolved: Vec<bool> = segments
         .iter()
         .filter_map(|segment| match segment {
@@ -343,17 +361,12 @@ pub fn build_conflict_nav_targets(
                 if !block.is_delta && !block.original_conflict {
                     continue;
                 }
-                let region_index = session
-                    .region_plan_blocks
-                    .iter()
-                    .position(|candidate| *candidate == block_index);
-                // `display_conflict_index` addresses a *rendered marker block*
-                // — it becomes `active_conflict`, which the rest of the UI uses
-                // as `conflict_ix`. Only the region mapping can produce it: a
-                // plan block's position among the plan's blocks is a different
-                // index space, and blocks that render no marker (automatically
-                // selected deltas) are absent from the displayed space entirely.
-                let display_conflict_index = region_index.and_then(display_for_region);
+                let region_index = session.region_plan_blocks.binary_search(&block_index).ok();
+                let display_conflict_index = if display_plan_indices.is_empty() {
+                    region_index.and_then(display_for_region)
+                } else {
+                    display_plan_indices.binary_search(&block_index).ok()
+                };
                 // Prefer the displayed block's own verdict where the block is
                 // rendered, since an in-progress edit can resolve a marker
                 // ahead of the plan; otherwise the plan block is the authority,

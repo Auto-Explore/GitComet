@@ -2735,10 +2735,10 @@ impl DiffRenderer {
                             // The body reserves this gutter for its vertical scrollbar; the
                             // header has to reserve it too or the two halves split a wider
                             // box than the rows do and the labels drift off their columns.
-                            let compare_scrollbar_gutter = components::Scrollbar::visible_gutter(
-                                self.diff_scroll.clone(),
-                                components::ScrollbarAxis::Vertical,
-                            );
+                            let two_sided =
+                                file.ours.is_some() && file.theirs.is_some() && !is_binary_conflict;
+                            let (compare_scrollbar, compare_scrollbar_gutter) =
+                                self.conflict_compare_scrollbar(two_sided, window, cx);
                             let columns_header = components::split_columns_header(
                                 theme,
                                 ui_scale_percent,
@@ -2753,7 +2753,6 @@ impl DiffRenderer {
                                 components::empty_state(theme, "Diff", "No conflict diff to show.")
                                     .into_any_element()
                             } else {
-                                let scroll_handle = self.diff_scroll.0.borrow().base_handle.clone();
                                 self.note_diff_list_built(diff_len, window, cx);
                                 let list = uniform_list(
                                     "conflict_compare_diff",
@@ -2790,22 +2789,14 @@ impl DiffRenderer {
                                                     .pr(compare_scrollbar_gutter)
                                                     .child(list),
                                             )
-                                            .child(
-                                                components::Scrollbar::new(
-                                                    "conflict_compare_scrollbar",
-                                                    self.diff_scroll.clone(),
-                                                )
-                                                .always_visible()
-                                                .render(theme),
-                                            )
-                                            .child(
-                                                components::Scrollbar::horizontal(
-                                                    "conflict_compare_hscrollbar",
-                                                    scroll_handle,
-                                                )
-                                                .always_visible()
-                                                .render(theme),
-                                            ),
+                                            .child(compare_scrollbar.render(theme))
+                                            .child(Self::render_diff_horizontal_scrollbar(
+                                                theme,
+                                                "conflict_compare_hscrollbar",
+                                                self.diff_scroll.clone(),
+                                                compare_scrollbar_gutter,
+                                                "conflict_compare_hscrollbar",
+                                            )),
                                     )
                                     .into_any_element()
                             };

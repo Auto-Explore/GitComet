@@ -2214,7 +2214,8 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
             let total = scroll.bounds().size.height + scroll.max_offset().y;
             assert!(marker.top / total < 0.75, "{marker:?} {total:?}");
             assert!(marker.bottom > marker.top);
-            assert!(marker.sides.added && marker.sides.removed);
+            let (_, sides) = marker.source();
+            assert!(sides.added && sides.removed);
             assert_eq!(marker.first, pane.diff_nav_entries()[0]);
         });
     };

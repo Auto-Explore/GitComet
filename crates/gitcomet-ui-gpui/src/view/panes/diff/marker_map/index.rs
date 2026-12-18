@@ -2,13 +2,18 @@ use super::super::helpers::state::{
     DiffChangeSides, DiffVisibleLayoutKey, DiffWrapVisibleCacheKey,
 };
 use super::super::{DiffRenderer, DiffViewMode};
-use super::EditSpan;
+use super::{EditSpan, EditTarget};
 use gpui::Pixels;
 use std::ops::Range;
 
 #[derive(PartialEq)]
 pub(in crate::view::panes::diff) enum Layout {
     Empty,
+    Merge {
+        projection: u64,
+        source: Option<u64>,
+        pitch: Pixels,
+    },
     Source {
         generation: u64,
         patch: Option<u64>,
@@ -91,10 +96,12 @@ impl EditIndex {
             top,
             bottom,
             first: row,
-            end: row + 1,
-            sides: DiffChangeSides {
-                removed: flags & 2 != 0,
-                added: flags & 1 != 0,
+            target: EditTarget::Source {
+                end: row + 1,
+                sides: DiffChangeSides {
+                    removed: flags & 2 != 0,
+                    added: flags & 1 != 0,
+                },
             },
         });
     }
@@ -134,8 +141,10 @@ impl EditIndex {
                     top: pitch * top as f32,
                     bottom: pitch * bottom as f32,
                     first: rows.start,
-                    end: rows.end,
-                    sides,
+                    target: EditTarget::Source {
+                        end: rows.end,
+                        sides,
+                    },
                 });
             }
         };

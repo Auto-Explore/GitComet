@@ -1,5 +1,6 @@
 mod geometry;
 mod index;
+mod merge_index;
 mod paint;
 mod pane;
 pub(super) use index::{EditIndex, Layout};
@@ -10,8 +11,10 @@ mod tests;
 use super::helpers::state::{DiffChangeSide, DiffChangeSides};
 use crate::kit::{MinimapEvent, ScrollbarMinimap};
 use crate::theme::AppTheme;
+use crate::view::conflict_resolver::{MergeMarker, MergeMarkerKind, MergeMarkerTarget};
 use geometry::Projection;
 use gpui::{App, Bounds, Context, Pixels, Point, ScrollHandle, WeakEntity, Window, point, px};
+use merge_index::MergeIndex;
 use std::cell::Cell;
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -21,8 +24,72 @@ pub(in crate::view) struct EditSpan {
     pub top: Pixels,
     pub bottom: Pixels,
     pub first: usize,
-    pub end: usize,
-    pub sides: DiffChangeSides,
+    target: EditTarget,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum EditTarget {
+    Source { end: usize, sides: DiffChangeSides },
+    Navigation(usize, MergeMarkerKind),
+    Display(usize, MergeMarkerKind),
+    Change(MergeMarkerKind),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Tick {
+    Source(DiffChangeSides),
+    Merge(MergeMarkerKind),
+}
+
+impl Tick {
+    fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Source(a), Self::Source(b)) => Self::Source(a.union(b)),
+            (Self::Merge(a), Self::Merge(b)) => Self::Merge(a.combine(b)),
+            _ => unreachable!("one comparison type per map"),
+        }
+    }
+
+    fn priority(self) -> u8 {
+        match self {
+            Self::Merge(MergeMarkerKind::Unresolved) => 2,
+            Self::Merge(MergeMarkerKind::Resolved) => 1,
+            _ => 0,
+        }
+    }
+}
+
+impl EditSpan {
+    fn merge(marker: MergeMarker, pitch: Pixels) -> Self {
+        let kind = marker.kind;
+        let target = match marker.target {
+            MergeMarkerTarget::Navigation(i) => EditTarget::Navigation(i, kind),
+            MergeMarkerTarget::Display(i) => EditTarget::Display(i, kind),
+            MergeMarkerTarget::Change => EditTarget::Change(kind),
+        };
+        Self {
+            top: pitch * marker.visible.start as f32,
+            bottom: pitch * marker.visible.end as f32,
+            first: marker.visible.start,
+            target,
+        }
+    }
+
+    fn tick(self) -> Tick {
+        match self.target {
+            EditTarget::Source { sides, .. } => Tick::Source(sides),
+            EditTarget::Navigation(_, kind)
+            | EditTarget::Display(_, kind)
+            | EditTarget::Change(kind) => Tick::Merge(kind),
+        }
+    }
+
+    pub(in crate::view) fn source(self) -> (Range<usize>, DiffChangeSides) {
+        let EditTarget::Source { end, sides } = self.target else {
+            unreachable!("expected a source edit")
+        };
+        (self.first..end, sides)
+    }
 }
 
 pub(super) struct Section<'a> {
@@ -31,6 +98,7 @@ pub(super) struct Section<'a> {
     pub boundary: Option<Pixels>,
     pub block: Option<DiffChangeSide>,
     pub edits: &'a [EditSpan],
+    pub merge: Option<&'a MergeIndex>,
 }
 
 pub(super) trait MapView: Sized + 'static {
@@ -142,6 +210,7 @@ enum Hit {
     Edit {
         ix: usize,
         revision: u64,
+        index: usize,
         edit: EditSpan,
     },
 }
@@ -165,24 +234,33 @@ impl<'a, V: MapView> Guide<'a, V> {
         }
     }
 
-    fn edge_edit(&self, below: bool) -> Option<EditSpan> {
-        let Section { edits, body, .. } = self.view.map_section(self.current);
-        if below {
+    fn edge_edit(&self, below: bool) -> Option<(usize, EditSpan)> {
+        let section = self.view.map_section(self.current);
+        let edits = section.edits;
+        let body = section.body;
+        let unresolved = section.unresolved();
+        let index = if below {
             let end = self.projection.end() - body;
-            edits
-                .get(edits.partition_point(|edit| edit.top < end))
-                .copied()
+            let after = edits.partition_point(|edit| edit.top < end);
+            let next = unresolved.partition_point(|&i| i < after);
+            unresolved.get(next).copied().unwrap_or(after)
         } else {
             let start = self.projection.start - body;
             let before = edits.partition_point(|edit| edit.bottom <= start);
-            edits[..before].last().copied()
-        }
+            let previous = unresolved.partition_point(|&i| i < before);
+            unresolved[..previous]
+                .last()
+                .copied()
+                .or_else(|| before.checked_sub(1))?
+        };
+        Some((index, *edits.get(index)?))
     }
 
-    fn target(&self, ix: usize, edit: EditSpan) -> Hit {
+    fn target(&self, ix: usize, index: usize, edit: EditSpan) -> Hit {
         Hit::Edit {
             ix,
             revision: self.view.map_section(ix).revision,
+            index,
             edit,
         }
     }
@@ -191,9 +269,9 @@ impl<'a, V: MapView> Guide<'a, V> {
         let map = self.projection;
         if !map.track.contains(&at) {
             return if map.dot_hit(at)
-                && let Some(edit) = self.edge_edit(at.y > map.track.bottom())
+                && let Some((index, edit)) = self.edge_edit(at.y > map.track.bottom())
             {
-                self.target(self.current, edit)
+                self.target(self.current, index, edit)
             } else {
                 Hit::Inert
             };
@@ -204,24 +282,20 @@ impl<'a, V: MapView> Guide<'a, V> {
         let end = map.offset(tick + map.spacing);
         let mut hit = Hit::Location(map.center(at.y));
         let mut distance = map.span;
+        let mut priority = 0;
         for ix in self.view.map_sections(start, end) {
-            let Section { body, edits, .. } = self.view.map_section(ix);
-            let next = edits.partition_point(|edit| edit.top < offset - body);
-            for edit in edits[next.saturating_sub(1)..(next + 1).min(edits.len())]
-                .iter()
-                .copied()
-            {
-                let top = body + edit.top;
-                if top >= map.end()
-                    || body + edit.bottom <= map.start
-                    || map.tick(map.y(top)) != tick
-                {
+            let section = self.view.map_section(ix);
+            for (index, edit, mark) in section.visible(start, end) {
+                let top = section.body + edit.top;
+                if map.tick(map.y(top)) != tick {
                     continue;
                 }
+                let rank = mark.priority();
                 let delta = (offset - top.max(map.start)).abs();
-                if delta < distance {
-                    hit = self.target(ix, edit);
+                if rank > priority || (rank == priority && delta < distance) {
+                    hit = self.target(ix, index, edit);
                     distance = delta;
+                    priority = rank;
                 }
             }
         }
@@ -329,16 +403,18 @@ impl<V: MapView> MarkerMap<V> {
                 } else if press.projection.bounds.contains(&at) {
                     match press.click {
                         Hit::Location(top) => set_offset(&view.map_handle(self.lane), top),
-                        Hit::Edit { ix, revision, edit } => {
+                        Hit::Edit {
+                            ix,
+                            revision,
+                            index,
+                            edit,
+                        } => {
                             if ix >= view.map_len() {
                                 return;
                             }
                             let section = view.map_section(ix);
                             if section.revision == revision
-                                && section
-                                    .edits
-                                    .binary_search_by_key(&edit.first, |e| e.first)
-                                    .is_ok_and(|at| section.edits[at] == edit)
+                                && section.edits.get(index) == Some(&edit)
                             {
                                 self.projection.set(None);
                                 view.map_jump(ix, edit, cx);

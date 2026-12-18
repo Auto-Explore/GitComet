@@ -54,6 +54,7 @@ impl MapView for DiffStreamView {
             boundary: Some(self.tops[ix + 1]),
             block,
             edits: section.edits(),
+            merge: None,
         }
     }
 

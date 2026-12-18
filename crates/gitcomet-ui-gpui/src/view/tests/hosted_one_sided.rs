@@ -59,7 +59,8 @@ fn a_commit_patch_only_highlights_changed_lines_in_existing_files(
             let colors = diff.theme.colors;
             let markers = diff.marker_spans().unwrap();
             assert_eq!(markers.len(), 1, "{layout:?} {markers:?}");
-            assert!(markers[0].sides.added && !markers[0].sides.removed);
+            let (_, sides) = markers[0].source();
+            assert!(sides.added && !sides.removed);
             assert_eq!(
                 diff.diff_visual_ix_for_source_visible_ix(markers[0].first),
                 diff.diff_nav_entries()[0]

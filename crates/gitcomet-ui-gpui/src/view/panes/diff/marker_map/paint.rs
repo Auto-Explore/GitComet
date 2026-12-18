@@ -1,34 +1,90 @@
-use super::{DiffChangeSide, DiffChangeSides, Guide, MapView, Section};
+use super::{DiffChangeSide, Guide, MapView, Tick};
+use crate::theme::AppTheme;
+use crate::view::conflict_resolver::MergeMarkerKind;
 use gpui::{Bounds, PaintQuad, Pixels, Rgba, point, px, size};
 
 fn rect(x: Pixels, y: Pixels, width: f32, height: f32, color: Rgba) -> PaintQuad {
     PaintQuad::new(Bounds::new(point(x, y), size(px(width), px(height)))).background(color)
 }
 
+struct Palette {
+    added: Rgba,
+    removed: Rgba,
+    accent: Rgba,
+    remote: Rgba,
+    resolved: Rgba,
+    unresolved: Rgba,
+}
+
+impl Palette {
+    fn new(theme: AppTheme) -> Self {
+        let colors = theme.colors;
+        let tint = |mut color: Rgba, alpha| {
+            color.alpha = alpha;
+            color
+        };
+        Self {
+            added: tint(colors.diff.added.foreground, 0.85),
+            removed: tint(colors.diff.removed.foreground, 0.85),
+            accent: colors.accent.foreground,
+            remote: tint(colors.accent.foreground, 0.85),
+            resolved: tint(
+                colors.foreground.secondary,
+                if theme.is_dark { 0.55 } else { 0.45 },
+            ),
+            unresolved: colors.status.danger.foreground,
+        }
+    }
+
+    fn halves(&self, tick: Tick) -> (Rgba, Rgba) {
+        use MergeMarkerKind::*;
+        match tick {
+            Tick::Source(sides) => (
+                if sides.removed {
+                    self.removed
+                } else {
+                    self.added
+                },
+                if sides.added {
+                    self.added
+                } else {
+                    self.removed
+                },
+            ),
+            Tick::Merge(Local) => (self.added, self.added),
+            Tick::Merge(Remote) => (self.remote, self.remote),
+            Tick::Merge(Both) => (self.added, self.remote),
+            Tick::Merge(Resolved) => (self.resolved, self.resolved),
+            Tick::Merge(Unresolved) => (self.unresolved, self.unresolved),
+        }
+    }
+
+    fn dot(&self, tick: Tick) -> Rgba {
+        let (left, right) = self.halves(tick);
+        if left == right { left } else { self.accent }
+    }
+}
+
 impl<V: MapView> Guide<'_, V> {
-    pub(super) fn ticks(&self, mut emit: impl FnMut(Pixels, DiffChangeSides)) {
+    pub(super) fn ticks(&self, mut emit: impl FnMut(Pixels, Tick)) {
         let map = self.projection;
-        let mut pending: Option<(Pixels, DiffChangeSides)> = None;
+        let mut pending: Option<(Pixels, Tick)> = None;
         for ix in self.view.map_sections(map.start, map.end()) {
-            let Section { body, edits, .. } = self.view.map_section(ix);
-            let first = edits.partition_point(|edit| edit.bottom <= map.start - body);
-            for edit in &edits[first..] {
-                if edit.top >= map.end() - body {
-                    break;
-                }
-                let tick = map.tick(map.y(body + edit.top));
-                if let Some((previous, sides)) = pending {
+            let section = self.view.map_section(ix);
+            for (_, edit, color) in section.visible(map.start, map.end()) {
+                let tick = map.tick(map.y(section.body + edit.top));
+                if let Some((previous, mark)) = pending {
                     if tick == previous {
-                        pending = Some((previous, sides.union(edit.sides)));
+                        pending = Some((previous, mark.combine(color)));
                         continue;
                     }
-                    emit(previous, sides);
+                    emit(previous, mark);
                 }
-                pending = Some((tick, edit.sides));
+                pending = Some((tick, color));
             }
         }
-        if let Some((y, sides)) = pending {
-            emit(y, sides);
+        if let Some((y, mark)) = pending {
+            emit(y, mark);
         }
     }
 
@@ -80,15 +136,15 @@ impl<V: MapView> Guide<'_, V> {
                 .border_color(outline),
         );
 
-        let mut added = colors.diff.added.foreground;
-        let mut removed = colors.diff.removed.foreground;
-        added.alpha = 0.85;
-        removed.alpha = 0.85;
-        self.ticks(|y, sides| {
-            let left = if sides.removed { removed } else { added };
-            let right = if sides.added { added } else { removed };
-            draw(rect(x - px(6.), y - px(1.), 6., 2., left));
-            draw(rect(x, y - px(1.), 6., 2., right));
+        let palette = Palette::new(theme);
+        self.ticks(|y, mark| {
+            if mark == Tick::Merge(MergeMarkerKind::Unresolved) {
+                draw(rect(x - px(7.), y - px(1.5), 14., 3., palette.unresolved));
+            } else {
+                let (left, right) = palette.halves(mark);
+                draw(rect(x - px(6.), y - px(1.), 6., 2., left));
+                draw(rect(x, y - px(1.), 6., 2., right));
+            }
         });
 
         let total = self.total;
@@ -111,14 +167,38 @@ impl<V: MapView> Guide<'_, V> {
                     arrow,
                 ));
             }
-            if let Some(edit) = edit {
-                let color = match (edit.sides.added, edit.sides.removed) {
-                    (true, false) => added,
-                    (false, true) => removed,
-                    _ => colors.accent.foreground,
-                };
+            if let Some((_, edit)) = edit {
+                let color = palette.dot(edit.tick());
                 draw(rect(x + px(2.5), cy - px(2.5), 5., 5., color).corner_radii(px(2.5)));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use MergeMarkerKind::*;
+
+    #[test]
+    fn unresolved_conflicts_are_distinct_from_both_sides_and_settled_conflicts() {
+        for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+            let palette = Palette::new(theme);
+            let resolved = palette.dot(Tick::Merge(Resolved));
+            let open = palette.dot(Tick::Merge(Unresolved));
+            assert_ne!(
+                (resolved.red, resolved.green, resolved.blue),
+                (open.red, open.green, open.blue)
+            );
+            assert!(resolved.alpha < open.alpha);
+            assert_eq!(open, theme.colors.status.danger.foreground);
+            let local = palette.dot(Tick::Merge(Local));
+            let remote = palette.dot(Tick::Merge(Remote));
+            assert_ne!(local, remote);
+            assert_ne!(local, open);
+            assert_ne!(remote, open);
+            assert!(local.alpha > 0. && remote.alpha > 0. && resolved.alpha > 0.);
+            assert_eq!(palette.halves(Tick::Merge(Both)), (local, remote));
         }
     }
 }

@@ -38,13 +38,15 @@ pub(in crate::view) fn marker_tick_centers(
                 let x = quad.bounds.left().0 / scale;
                 x >= f32::from(bar.left())
                     && x < f32::from(bar.right()) - 16.
-                    && quad.bounds.size.width.0 == 6. * scale
-                    && quad.bounds.size.height.0 == 2. * scale
+                    && ((quad.bounds.size.width.0 == 6. * scale
+                        && quad.bounds.size.height.0 == 2. * scale)
+                        || (quad.bounds.size.width.0 == 14. * scale
+                            && quad.bounds.size.height.0 == 3. * scale))
             })
             .map(|quad| {
                 gpui::point(
                     bar.left() + gpui::px(10.),
-                    gpui::px(quad.bounds.top().0 / scale + 1.),
+                    gpui::px((quad.bounds.top().0 + quad.bounds.size.height.0 * 0.5) / scale),
                 )
             })
             .collect::<Vec<_>>();

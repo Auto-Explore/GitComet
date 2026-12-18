@@ -288,40 +288,40 @@ impl DiffRenderer {
     }
 
     pub(super) fn conflict_resolver_refresh_nav_targets(&mut self) {
-        let block_count =
-            conflict_resolver::conflict_count(&self.conflict_resolver.marker_segments);
-        let display_aligned_ranges: Vec<Option<std::ops::Range<usize>>> =
-            if self.conflict_resolver.three_way_conflict_ranges[ThreeWayColumn::Ours].len()
-                == block_count
-            {
-                self.conflict_resolver.three_way_conflict_ranges[ThreeWayColumn::Ours]
-                    .iter()
-                    .cloned()
-                    .map(Some)
-                    .collect()
-            } else {
-                self.conflict_resolver
-                    .conflict_region_indices
-                    .iter()
-                    .map(|region_index| {
-                        self.conflict_resolver
-                            .original_region_aligned_ranges
-                            .get(*region_index)
-                            .cloned()
-                            .flatten()
-                    })
-                    .collect()
-            };
         let session = self
             .active_repo()
             .and_then(|repo| repo.conflict_state.conflict_session.as_ref())
             .filter(|session| {
                 self.conflict_resolver.path.as_deref() == Some(session.path.as_path())
             });
-        let targets = conflict_resolver::build_conflict_nav_targets(
+        let display_aligned_ranges: Vec<Option<std::ops::Range<usize>>> = if session.is_some() {
+            Vec::new()
+        } else if self.conflict_resolver.three_way_conflict_ranges[ThreeWayColumn::Ours].len()
+            == conflict_resolver::conflict_count(&self.conflict_resolver.marker_segments)
+        {
+            self.conflict_resolver.three_way_conflict_ranges[ThreeWayColumn::Ours]
+                .iter()
+                .cloned()
+                .map(Some)
+                .collect()
+        } else {
+            self.conflict_resolver
+                .conflict_region_indices
+                .iter()
+                .map(|region_index| {
+                    self.conflict_resolver
+                        .original_region_aligned_ranges
+                        .get(*region_index)
+                        .cloned()
+                        .flatten()
+                })
+                .collect()
+        };
+        let targets = conflict_resolver::build_conflict_nav_targets_with_plan_indices(
             session,
             &self.conflict_resolver.original_region_aligned_ranges,
             &self.conflict_resolver.conflict_region_indices,
+            &self.conflict_resolver.display_plan_block_indices,
             &display_aligned_ranges,
             &self.conflict_resolver.marker_segments,
         );
@@ -360,22 +360,6 @@ impl DiffRenderer {
         }
     }
 
-    fn conflict_resolver_output_line_for_nav_target(
-        &self,
-        target: &conflict_resolver::ConflictNavTarget,
-        output_text: &str,
-    ) -> Option<usize> {
-        target
-            .display_conflict_index
-            .and_then(|conflict_index| {
-                self.conflict_resolver_output_line_for_conflict(conflict_index, output_text)
-            })
-            .or_else(|| {
-                self.conflict_resolver
-                    .output_line_for_nav_target_provenance(target)
-            })
-    }
-
     pub(in crate::view) fn conflict_jump_to_nav_target(
         &mut self,
         target_index: usize,
@@ -384,16 +368,25 @@ impl DiffRenderer {
         if !self.conflict_resolver.select_nav_target(target_index) {
             return;
         }
-        let target = self.conflict_resolver.nav_targets[target_index].clone();
+        let target = &self.conflict_resolver.nav_targets[target_index];
         // Reveal rather than centre, in each pane's own line space, the way
         // KDiff3's `getBestFirstLine` does: a target already on screen does not
         // move the view at all. Centring both panes independently is what made
         // navigation nudge them a few rows apart, since they are the two halves
         // of the split and do not have the same height.
-        if let Some(visible_index) = self.conflict_resolver_visible_ix_for_nav_target(&target) {
+        if let Some(visible_index) = self.conflict_resolver_visible_ix_for_nav_target(target) {
             self.conflict_resolver_reveal_all_columns(visible_index);
         }
+        self.reveal_conflict_output(target.display_conflict_index, Some(target), cx);
+        cx.notify();
+    }
 
+    pub(in crate::view::panes::diff) fn reveal_conflict_output(
+        &self,
+        display: Option<usize>,
+        target: Option<&conflict_resolver::ConflictNavTarget>,
+        cx: &gpui::App,
+    ) {
         // The snapshot shares the buffer's text and its line index, so this is
         // an `Arc` clone rather than the full copy-and-rescan of the output this
         // used to do on every jump.
@@ -405,16 +398,18 @@ impl DiffRenderer {
             .as_ref()
             .map(|snapshot| snapshot.line_count())
             .unwrap_or_else(|| self.conflict_resolved_preview_line_count.max(1));
-        if let Some(output_line) = self.conflict_resolver_output_line_for_nav_target(
-            &target,
-            output_snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.as_str())
-                .unwrap_or(""),
-        ) {
+        let output = output_snapshot
+            .as_ref()
+            .map_or("", |snapshot| snapshot.as_str());
+        let line = display
+            .and_then(|ix| self.conflict_resolver_output_line_for_conflict(ix, output))
+            .or_else(|| {
+                self.conflict_resolver
+                    .output_line_for_nav_target_provenance(target?)
+            });
+        if let Some(output_line) = line {
             self.conflict_resolver_reveal_resolved_output_line(output_line, output_line_count);
         }
-        cx.notify();
     }
 
     pub(in crate::view) fn conflict_jump_prev(&mut self, cx: &mut gpui::Context<Self>) {

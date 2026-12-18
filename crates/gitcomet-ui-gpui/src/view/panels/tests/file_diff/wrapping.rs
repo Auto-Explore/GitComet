@@ -436,7 +436,7 @@ index 1111111..2222222 100644
         let pitch = pane.diff_list_built.pitch().unwrap();
         assert_eq!(markers[0].top, pitch);
         assert_eq!(markers[0].bottom, pitch * pane.diff_visible_len() as f32);
-        assert!(markers[0].bottom > pitch * markers[0].end as f32);
+        assert!(markers[0].bottom > pitch * markers[0].source().0.end as f32);
     });
 
     cx.update(|_window, app| {

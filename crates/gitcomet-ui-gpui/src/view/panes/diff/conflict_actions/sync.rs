@@ -364,7 +364,6 @@ impl DiffRenderer {
             three_way_line_starts,
             three_way_len,
             three_way_aligned,
-            minimap_bands: Arc::from([]),
             merge_plan_aligned_conflict_ranges,
             three_way_visible_state_ready: false,
             three_way_conflict_ranges: ThreeWaySides::default(),

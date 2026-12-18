@@ -322,7 +322,7 @@ fn conflict_resolver_materialized_output_parks_caret_at_the_start(cx: &mut gpui:
 /// Seed a conflict session with every region left unresolved, so the resolved
 /// output still renders conflict markers and the column/output anchor list is
 /// non-trivial.
-fn seed_unresolved_conflict_state(
+pub(super) fn seed_unresolved_conflict_state(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
@@ -351,6 +351,8 @@ fn seed_unresolved_conflict_state(
                 theirs_text.to_string(),
                 current_text.to_string(),
             );
+            repo.conflict_state.conflict_file_load_mode =
+                gitcomet_state::model::ConflictFileLoadMode::Full;
             // Plan-backed, the way the app builds a full-text conflict:
             // `from_merged_text` derives geometry from whatever markers happen
             // to be in the worktree and leaves `merge_plan` empty, which would

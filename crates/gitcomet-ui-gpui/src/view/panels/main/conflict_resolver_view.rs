@@ -743,6 +743,39 @@ impl DiffRenderer {
             )
     }
 
+    fn render_merge_input_column(
+        &self,
+        column: ThreeWayColumn,
+        width: Pixels,
+        list: impl IntoElement,
+        vertical_id: &'static str,
+        horizontal_id: &'static str,
+    ) -> gpui::Div {
+        let synced = self.diff_scroll_sync.includes_vertical();
+        let gutter = if synced {
+            px(0.)
+        } else {
+            self.merge_scrollbar_gutter(column)
+        };
+        div()
+            .relative()
+            .w(width)
+            .when(column == ThreeWayColumn::Theirs, |d| d.flex_grow(1.))
+            .min_w(px(0.))
+            .h_full()
+            .child(div().h_full().min_h(px(0.)).pr(gutter).child(list))
+            .when(!synced, |d| {
+                d.child(self.merge_scrollbar(vertical_id, column).render(self.theme))
+            })
+            .child(Self::render_diff_horizontal_scrollbar(
+                self.theme,
+                horizontal_id,
+                self.merge_map_scroll(column).clone(),
+                gutter,
+                horizontal_id,
+            ))
+    }
+
     /// The main conflict resolver pane body: three-way / two-way source
     /// columns plus the merged output section.
     pub(super) fn render_conflict_resolver_pane(
@@ -921,15 +954,11 @@ impl DiffRenderer {
                                 show_preview_toggle
                                     && preview_mode == ConflictResolverPreviewMode::Preview;
 
-                            // kdiff3's minimap column sits left of the inputs
-                            // and takes its width out of their budget.
-                            let minimap_w = if crate::session_ui::show_marker_map(cx) && !is_rendered_preview_active
-                                && self.conflict_resolver.has_minimap()
-                            {
-                                scaled_px(components::MINIMAP_COLUMN_WIDTH_PX)
-                            } else {
-                                px(0.0)
-                            };
+                            self.prepare_merge_maps(
+                                if is_rendered_preview_active { 0 } else { diff_len },
+                                window,
+                                cx,
+                            );
                             let preview_toggle = show_preview_toggle.then(|| {
                                 let view_toggle_border = theme.colors.stroke.default;
                                 let view_toggle_selected_bg = theme.colors.interaction.pressed_background;
@@ -1001,18 +1030,14 @@ impl DiffRenderer {
                             let vertical_sync_enabled =
                                 self.diff_scroll_sync.includes_vertical();
                             let scrollbar_gutter = if vertical_sync_enabled {
-                                components::Scrollbar::visible_gutter(
-                                    self.conflict_resolver_diff_scroll.clone(),
-                                    components::ScrollbarAxis::Vertical,
-                                )
+                                self.merge_scrollbar_gutter(ThreeWayColumn::Base)
                             } else {
                                 px(0.0)
                             };
                             let handle_w = scaled_px(PANE_RESIZE_HANDLE_PX);
                             let min_col_w = scaled_px(DIFF_SPLIT_COL_MIN_PX);
                             let main_w = (self.main_pane_content_width()
-                                - scrollbar_gutter
-                                - minimap_w)
+                                - scrollbar_gutter)
                                 .max(px(0.0));
                             let available = (main_w - handle_w * 2.0).max(px(0.0));
                             let ratios = self.conflict_three_way_col_ratios;
@@ -1098,17 +1123,6 @@ impl DiffRenderer {
                                                     return;
                                                 }
 
-                                                let scrollbar_gutter = if this
-                                                    .diff_scroll_sync
-                                                    .includes_vertical()
-                                                {
-                                                    components::Scrollbar::visible_gutter(
-                                                        this.conflict_resolver_diff_scroll.clone(),
-                                                        components::ScrollbarAxis::Vertical,
-                                                    )
-                                                } else {
-                                                    px(0.0)
-                                                };
                                                 let main_w =
                                                     (this.main_pane_content_width()
                                                         - scrollbar_gutter)
@@ -1246,11 +1260,6 @@ impl DiffRenderer {
                                 .w_full()
                                 .flex()
                                 .items_center()
-                                // Keep the column headers over their columns:
-                                // the minimap column shifts the body right.
-                                .when(minimap_w > px(0.0), |d| {
-                                    d.child(div().w(minimap_w).h_full().flex_shrink_0())
-                                })
                                 .when(view_mode == ConflictResolverViewMode::ThreeWay, |d| {
                                     d.child(
                                         div()
@@ -1402,21 +1411,6 @@ impl DiffRenderer {
 
                                 match view_mode {
                                     ConflictResolverViewMode::ThreeWay => {
-                                        let base_scrollbar_gutter =
-                                            components::Scrollbar::visible_gutter(
-                                                self.conflict_resolver_diff_scroll.clone(),
-                                                components::ScrollbarAxis::Vertical,
-                                            );
-                                        let ours_scrollbar_gutter =
-                                            components::Scrollbar::visible_gutter(
-                                                self.conflict_preview_ours_scroll.clone(),
-                                                components::ScrollbarAxis::Vertical,
-                                            );
-                                        let theirs_scrollbar_gutter =
-                                            components::Scrollbar::visible_gutter(
-                                                self.conflict_preview_theirs_scroll.clone(),
-                                                components::ScrollbarAxis::Vertical,
-                                            );
                                         let base_list = uniform_list(
                                             "conflict_three_way_base_list",
                                             diff_list_len,
@@ -1501,12 +1495,6 @@ impl DiffRenderer {
                                             },
                                         ));
 
-                                        let shared_scrollbar_gutter =
-                                            if vertical_sync_enabled {
-                                                base_scrollbar_gutter
-                                            } else {
-                                                px(0.0)
-                                            };
                                         div()
                                             .id("conflict_resolver_diff_scroll")
                                             .relative()
@@ -1522,138 +1510,43 @@ impl DiffRenderer {
                                                     .h_full()
                                                     .min_h(px(0.0))
                                                     .flex()
-                                                    .pr(shared_scrollbar_gutter)
-                                                    .child(
-                                                        div()
-                                                            .relative()
-                                                            .w(col_a_w)
-                                                            .min_w(px(0.0))
-                                                            .h_full()
-                                                            .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .min_h(px(0.0))
-                                                                    .pr(
-                                                                        if vertical_sync_enabled {
-                                                                            px(0.0)
-                                                                        } else {
-                                                                            base_scrollbar_gutter
-                                                                        },
-                                                                    )
-                                                                    .child(base_list),
-                                                            )
-                                                            .when(!vertical_sync_enabled, |d| {
-                                                                d.child(
-                                                                    components::Scrollbar::new(
-                                                                        "conflict_base_scrollbar",
-                                                                        self.conflict_resolver_diff_scroll.clone(),
-                                                                    )
-                                                                    .always_visible()
-                                                                    .render(theme),
-                                                                )
-                                                            })
-                                                            .child(
-                                                                components::Scrollbar::horizontal(
-                                                                    "conflict_base_hscrollbar",
-                                                                    self.conflict_resolver_diff_scroll.clone(),
-                                                                )
-                                                                .always_visible()
-                                                                .render(theme),
-                                                            ),
-                                                    )
+                                                    .pr(scrollbar_gutter)
+                                                    .child(self.render_merge_input_column(
+                                                        ThreeWayColumn::Base,
+                                                        col_a_w,
+                                                        base_list,
+                                                        "conflict_base_scrollbar",
+                                                        "conflict_base_hscrollbar",
+                                                    ))
                                                     .child(conflict_hsplit_resize_handle(
                                                         "conflict_hsplit_body_first",
                                                         ConflictHSplitResizeHandle::First,
                                                     ))
-                                                    .child(
-                                                        div()
-                                                            .relative()
-                                                            .w(col_b_w)
-                                                            .min_w(px(0.0))
-                                                            .h_full()
-                                                            .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .min_h(px(0.0))
-                                                                    .pr(
-                                                                        if vertical_sync_enabled {
-                                                                            px(0.0)
-                                                                        } else {
-                                                                            ours_scrollbar_gutter
-                                                                        },
-                                                                    )
-                                                                    .child(ours_list),
-                                                            )
-                                                            .when(!vertical_sync_enabled, |d| {
-                                                                d.child(
-                                                                    components::Scrollbar::new(
-                                                                        "conflict_ours_scrollbar",
-                                                                        self.conflict_preview_ours_scroll.clone(),
-                                                                    )
-                                                                    .always_visible()
-                                                                    .render(theme),
-                                                                )
-                                                            })
-                                                            .child(
-                                                                components::Scrollbar::horizontal(
-                                                                    "conflict_ours_hscrollbar",
-                                                                    self.conflict_preview_ours_scroll.clone(),
-                                                                )
-                                                                .always_visible()
-                                                                .render(theme),
-                                                            ),
-                                                    )
+                                                    .child(self.render_merge_input_column(
+                                                        ThreeWayColumn::Ours,
+                                                        col_b_w,
+                                                        ours_list,
+                                                        "conflict_ours_scrollbar",
+                                                        "conflict_ours_hscrollbar",
+                                                    ))
                                                     .child(conflict_hsplit_resize_handle(
                                                         "conflict_hsplit_body_second",
                                                         ConflictHSplitResizeHandle::Second,
                                                     ))
-                                                    .child(
-                                                        div()
-                                                            .relative()
-                                                            .w(col_c_w)
-                                                            .flex_grow(1.)
-                                                            .min_w(px(0.0))
-                                                            .h_full()
-                                                            .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .min_h(px(0.0))
-                                                                    .pr(
-                                                                        if vertical_sync_enabled {
-                                                                            px(0.0)
-                                                                        } else {
-                                                                            theirs_scrollbar_gutter
-                                                                        },
-                                                                    )
-                                                                    .child(theirs_list),
-                                                            )
-                                                            .when(!vertical_sync_enabled, |d| {
-                                                                d.child(
-                                                                    components::Scrollbar::new(
-                                                                        "conflict_theirs_scrollbar",
-                                                                        self.conflict_preview_theirs_scroll.clone(),
-                                                                    )
-                                                                    .always_visible()
-                                                                    .render(theme),
-                                                                )
-                                                            })
-                                                            .child(
-                                                                components::Scrollbar::horizontal(
-                                                                    "conflict_theirs_hscrollbar",
-                                                                    self.conflict_preview_theirs_scroll.clone(),
-                                                                )
-                                                                .always_visible()
-                                                                .render(theme),
-                                                            ),
-                                                    ),
+                                                    .child(self.render_merge_input_column(
+                                                        ThreeWayColumn::Theirs,
+                                                        col_c_w,
+                                                        theirs_list,
+                                                        "conflict_theirs_scrollbar",
+                                                        "conflict_theirs_hscrollbar",
+                                                    )),
                                             )
                                             .when(vertical_sync_enabled, |d| {
                                                 d.child(
-                                                    components::Scrollbar::new(
+                                                    self.merge_scrollbar(
                                                         "conflict_resolver_diff_scrollbar",
-                                                        self.conflict_resolver_diff_scroll.clone(),
+                                                        ThreeWayColumn::Base,
                                                     )
-                                                    .always_visible()
                                                     .render(theme),
                                                 )
                                             })
@@ -1662,17 +1555,6 @@ impl DiffRenderer {
                                     ConflictResolverViewMode::TwoWayDiff => {
                                         let [left_w, right_w] =
                                             self.conflict_diff_split_col_widths;
-                                        let left_scrollbar_gutter =
-                                            components::Scrollbar::visible_gutter(
-                                                self.conflict_resolver_diff_scroll.clone(),
-                                                components::ScrollbarAxis::Vertical,
-                                            );
-                                        let right_scrollbar_gutter =
-                                            components::Scrollbar::visible_gutter(
-                                                self.conflict_preview_theirs_scroll.clone(),
-                                                components::ScrollbarAxis::Vertical,
-                                            );
-
                                         let left_list = uniform_list(
                                             "conflict_diff_left_list",
                                             diff_list_len,
@@ -1729,12 +1611,6 @@ impl DiffRenderer {
                                             },
                                         ));
 
-                                        let shared_scrollbar_gutter =
-                                            if vertical_sync_enabled {
-                                                left_scrollbar_gutter
-                                            } else {
-                                                px(0.0)
-                                            };
                                         div()
                                             .id("conflict_resolver_diff_scroll")
                                             .relative()
@@ -1750,150 +1626,37 @@ impl DiffRenderer {
                                                     .h_full()
                                                     .min_h(px(0.0))
                                                     .flex()
-                                                    .pr(shared_scrollbar_gutter)
-                                                    .child(
-                                                        div()
-                                                            .relative()
-                                                            .w(left_w)
-                                                            .min_w(px(0.0))
-                                                            .h_full()
-                                                            .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .min_h(px(0.0))
-                                                                    .pr(
-                                                                        if vertical_sync_enabled {
-                                                                            px(0.0)
-                                                                        } else {
-                                                                            left_scrollbar_gutter
-                                                                        },
-                                                                    )
-                                                                    .child(left_list),
-                                                            )
-                                                            .when(!vertical_sync_enabled, |d| {
-                                                                d.child(
-                                                                    components::Scrollbar::new(
-                                                                        "conflict_diff_left_scrollbar",
-                                                                        self.conflict_resolver_diff_scroll.clone(),
-                                                                    )
-                                                                    .always_visible()
-                                                                    .render(theme),
-                                                                )
-                                                            })
-                                                            .child(
-                                                                components::Scrollbar::horizontal(
-                                                                    "conflict_diff_left_hscrollbar",
-                                                                    self.conflict_resolver_diff_scroll.clone(),
-                                                                )
-                                                                .always_visible()
-                                                                .render(theme),
-                                                            ),
-                                                    )
+                                                    .pr(scrollbar_gutter)
+                                                    .child(self.render_merge_input_column(
+                                                        ThreeWayColumn::Base,
+                                                        left_w,
+                                                        left_list,
+                                                        "conflict_diff_left_scrollbar",
+                                                        "conflict_diff_left_hscrollbar",
+                                                    ))
                                                     .child(conflict_diff_split_resize_handle(
                                                         "conflict_diff_split_body_handle",
                                                     ))
-                                                    .child(
-                                                        div()
-                                                            .relative()
-                                                            .w(right_w)
-                                                            .flex_grow(1.)
-                                                            .min_w(px(0.0))
-                                                            .h_full()
-                                                            .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .min_h(px(0.0))
-                                                                    .pr(
-                                                                        if vertical_sync_enabled {
-                                                                            px(0.0)
-                                                                        } else {
-                                                                            right_scrollbar_gutter
-                                                                        },
-                                                                    )
-                                                                    .child(right_list),
-                                                            )
-                                                            .when(!vertical_sync_enabled, |d| {
-                                                                d.child(
-                                                                    components::Scrollbar::new(
-                                                                        "conflict_diff_right_scrollbar",
-                                                                        self.conflict_preview_theirs_scroll.clone(),
-                                                                    )
-                                                                    .always_visible()
-                                                                    .render(theme),
-                                                                )
-                                                            })
-                                                            .child(
-                                                                components::Scrollbar::horizontal(
-                                                                    "conflict_diff_right_hscrollbar",
-                                                                    self.conflict_preview_theirs_scroll.clone(),
-                                                                )
-                                                                .always_visible()
-                                                                .render(theme),
-                                                            ),
-                                                    ),
+                                                    .child(self.render_merge_input_column(
+                                                        ThreeWayColumn::Theirs,
+                                                        right_w,
+                                                        right_list,
+                                                        "conflict_diff_right_scrollbar",
+                                                        "conflict_diff_right_hscrollbar",
+                                                    )),
                                             )
                                             .when(vertical_sync_enabled, |d| {
                                                 d.child(
-                                                    components::Scrollbar::new(
+                                                    self.merge_scrollbar(
                                                         "conflict_resolver_diff_scrollbar",
-                                                        self.conflict_resolver_diff_scroll.clone(),
+                                                        ThreeWayColumn::Base,
                                                     )
-                                                    .always_visible()
                                                     .render(theme),
                                                 )
                                             })
                                             .into_any_element()
                                     }
                                 }
-                            };
-
-                            // The minimap (kdiff3's Overview widget): the
-                            // whole-file change map beside the inputs, framing
-                            // the viewport and jumping the panes on click.
-                            let top_body: AnyElement = if minimap_w > px(0.0) {
-                                let view = cx.entity();
-                                let jump_rows = diff_list_len;
-                                div()
-                                    .flex()
-                                    .flex_1()
-                                    .h_full()
-                                    .min_h(px(0.0))
-                                    .child(
-                                        components::MinimapColumn::new(
-                                            "conflict_minimap",
-                                            self.conflict_resolver.minimap_bands.clone(),
-                                            minimap_band_color,
-                                        )
-                                        .width(minimap_w)
-                                        .driver(self.conflict_resolver_diff_scroll.clone())
-                                        .on_jump(move |fraction, _window, cx| {
-                                            if jump_rows == 0 {
-                                                return;
-                                            }
-                                            let row = ((fraction * jump_rows as f32) as usize)
-                                                .min(jump_rows - 1);
-                                            view.update(cx, |this, cx| {
-                                                this.conflict_resolver_scroll_all_columns(
-                                                    row,
-                                                    gpui::ScrollStrategy::Center,
-                                                );
-                                                cx.notify();
-                                            });
-                                        })
-                                        .render(theme),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .h_full()
-                                            .min_h(px(0.0))
-                                            .child(top_body),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                top_body
                             };
 
                             let output_modified = self.conflict_resolved_output_is_modified();
@@ -2789,28 +2552,6 @@ impl DiffRenderer {
     }
 }
 
-/// Each side's change color, a muted settled conflict, and the danger color
-/// for conflicts still open.
-fn minimap_band_color(
-    theme: AppTheme,
-    kind: gitcomet_core::merge::MinimapRowKind,
-) -> Option<gpui::Rgba> {
-    use gitcomet_core::merge::MinimapRowKind;
-    let changed_alpha = if theme.is_dark { 0.85 } else { 0.70 };
-    // A settled conflict drops to a muted neutral, so the red that remains is
-    // exactly the work left and it reads as neither side's change color.
-    let resolved_alpha = if theme.is_dark { 0.45 } else { 0.35 };
-    let (mut color, alpha) = match kind {
-        MinimapRowKind::Unchanged => return None,
-        MinimapRowKind::LocalChanged => (theme.colors.diff.added.foreground, changed_alpha),
-        MinimapRowKind::RemoteChanged => (theme.colors.accent.foreground, changed_alpha),
-        MinimapRowKind::ResolvedConflict => (theme.colors.foreground.secondary, resolved_alpha),
-        MinimapRowKind::Conflict => (theme.colors.status.danger.foreground, changed_alpha),
-    };
-    color.alpha = alpha;
-    Some(color)
-}
-
 #[cfg(test)]
 mod conflict_save_tests {
     use super::ConflictSave;
@@ -2837,41 +2578,6 @@ mod conflict_save_tests {
             ConflictSave::SaveAndClose,
         ];
         assert_eq!(saves.map(ConflictSave::stages), [false, true, false]);
-    }
-}
-
-#[cfg(test)]
-mod minimap_color_tests {
-    use super::minimap_band_color;
-    use crate::theme::AppTheme;
-    use gitcomet_core::merge::MinimapRowKind;
-
-    #[test]
-    fn unchanged_bands_are_not_painted() {
-        let theme = AppTheme::gitcomet_dark();
-        assert!(minimap_band_color(theme, MinimapRowKind::Unchanged).is_none());
-        assert!(minimap_band_color(theme, MinimapRowKind::Conflict).is_some());
-        assert!(minimap_band_color(theme, MinimapRowKind::LocalChanged).is_some());
-        assert!(minimap_band_color(theme, MinimapRowKind::RemoteChanged).is_some());
-    }
-
-    #[test]
-    fn a_resolved_conflict_is_painted_but_not_in_the_conflict_color() {
-        for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-            let resolved = minimap_band_color(theme, MinimapRowKind::ResolvedConflict)
-                .expect("a resolved conflict still marks its rows");
-            let open = minimap_band_color(theme, MinimapRowKind::Conflict)
-                .expect("an open conflict paints");
-            assert_ne!(
-                (resolved.red, resolved.green, resolved.blue),
-                (open.red, open.green, open.blue),
-                "a resolved conflict must not keep the open-conflict hue",
-            );
-            assert!(
-                resolved.alpha < open.alpha,
-                "a resolved conflict should recede: {resolved:?} vs {open:?}",
-            );
-        }
     }
 }
 
