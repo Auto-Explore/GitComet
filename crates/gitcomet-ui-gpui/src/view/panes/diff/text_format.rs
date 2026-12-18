@@ -559,7 +559,10 @@ impl DiffRenderer {
             document.change_text_format(current, cx);
         }
         self.file_editor_input.update(cx, |input, cx| {
-            input.set_read_only(!current.is_writable(), cx)
+            input.set_edit_disabled_reason(
+                (!current.is_writable()).then_some(ENCODING_READ_ONLY),
+                cx,
+            )
         });
         if self.auto_save_file_edits {
             self.schedule_file_editor_autosave(cx);
@@ -667,26 +670,34 @@ impl DiffRenderer {
 
     /// Whether an error's action still has what it acts on: the editor open
     /// on its file.
-    pub(in crate::view) fn error_action_available(&self, action: &ErrorAction) -> bool {
+    pub(in crate::view) fn error_action_disabled_reason(
+        &self,
+        action: &ErrorAction,
+    ) -> Option<&'static str> {
         match action {
             ErrorAction::ReviewLocalChanges { repo_id }
             | ErrorAction::RetryGitFlowPush { repo_id } => self
                 .input
                 .repository_state()
-                .is_some_and(|state| state.repos.iter().any(|repo| repo.id == *repo_id)),
+                .is_none_or(|state| !state.repos.iter().any(|repo| repo.id == *repo_id))
+                .then_some("Reopen the repository to review its changes."),
             ErrorAction::SaveEditorAs { repo_id, path, .. }
             | ErrorAction::RevealInEditor { repo_id, path, .. } => {
-                self.diff_surface().body == DiffBody::FileEditor
-                    && !self.file_editor_loading()
-                    && self
+                if self.diff_surface().body != DiffBody::FileEditor
+                    || self
                         .file_editor_key()
                         .as_ref()
                         .and_then(|key| self.document_repo_path(key))
-                        .is_some_and(|(key_repo, key_path)| {
-                            key_repo == *repo_id && key_path == *path
+                        .is_none_or(|(key_repo, key_path)| {
+                            key_repo != *repo_id || key_path != *path
                         })
+                {
+                    return Some("Reopen this file in the editor.");
+                }
+                self.file_editor_loading()
+                    .then_some("Wait for the file to load in the editor.")
             }
-            ErrorAction::OpenUrl { .. } | ErrorAction::Hosted(_) => true,
+            ErrorAction::OpenUrl { .. } | ErrorAction::Hosted(_) => None,
         }
     }
 

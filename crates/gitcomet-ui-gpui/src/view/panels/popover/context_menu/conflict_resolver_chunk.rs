@@ -26,6 +26,8 @@ pub(super) fn model(
         format!("Resolve chunk {}", conflict_ix.saturating_add(1)).into(),
     )];
 
+    let output_blocker = output_is_protected
+        .then_some("The existing worktree file is protected from being overwritten.");
     if is_three_way {
         items.push(ContextMenuItem::Entry {
             label: "Pick A (Base)".into(),
@@ -34,7 +36,9 @@ pub(super) fn model(
                 "icons/box.svg",
             )),
             shortcut: Some("A / Ctrl+1".into()),
-            disabled: !has_base || output_is_protected,
+            disabled_reason: output_blocker
+                .or((!has_base).then_some("This conflict has no base version."))
+                .map(Into::into),
             action: Box::new(ContextMenuAction::ConflictResolverPick {
                 target: ResolverPickTarget::Chunk {
                     conflict_ix,
@@ -50,7 +54,7 @@ pub(super) fn model(
                 "icons/computer.svg",
             )),
             shortcut: Some("B / Ctrl+2".into()),
-            disabled: output_is_protected,
+            disabled_reason: output_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::ConflictResolverPick {
                 target: ResolverPickTarget::Chunk {
                     conflict_ix,
@@ -66,7 +70,7 @@ pub(super) fn model(
                 "icons/cloud.svg",
             )),
             shortcut: Some("C / Ctrl+3".into()),
-            disabled: output_is_protected,
+            disabled_reason: output_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::ConflictResolverPick {
                 target: ResolverPickTarget::Chunk {
                     conflict_ix,
@@ -83,7 +87,7 @@ pub(super) fn model(
                 "icons/computer.svg",
             )),
             shortcut: Some("A / Ctrl+1".into()),
-            disabled: output_is_protected,
+            disabled_reason: output_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::ConflictResolverPick {
                 target: ResolverPickTarget::Chunk {
                     conflict_ix,
@@ -99,7 +103,7 @@ pub(super) fn model(
                 "icons/cloud.svg",
             )),
             shortcut: Some("B / Ctrl+2".into()),
-            disabled: output_is_protected,
+            disabled_reason: output_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::ConflictResolverPick {
                 target: ResolverPickTarget::Chunk {
                     conflict_ix,
@@ -125,7 +129,7 @@ pub(super) fn model(
         } else {
             "C / Ctrl+3".into()
         }),
-        disabled: output_is_protected,
+        disabled_reason: output_blocker.map(Into::into),
         action: Box::new(ContextMenuAction::ConflictResolverPick {
             target: ResolverPickTarget::Chunk {
                 conflict_ix,
@@ -142,7 +146,7 @@ pub(super) fn model(
         label: "Unresolve".into(),
         icon: Some("icons/undo.svg".into()),
         shortcut: Some("U".into()),
-        disabled: output_is_protected,
+        disabled_reason: output_blocker.map(Into::into),
         action: Box::new(ContextMenuAction::ConflictResolverUnresolve { conflict_ix }),
     });
 
@@ -164,32 +168,23 @@ pub(super) fn model(
                 }
                 .into(),
             ),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ConflictResolverSplitSelection),
         });
     }
-    if let Some(target) = join_previous_region {
+    for (label, target) in [
+        ("Join with previous", join_previous_region),
+        ("Join with next", join_next_region),
+    ] {
+        let Some(target) = target else { continue };
         items.push(ContextMenuItem::Entry {
-            label: "Join with previous".into(),
+            label: label.into(),
             icon: Some("icons/link.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ConflictResolverJoinRegions { target }),
         });
     }
-    if let Some(target) = join_next_region {
-        items.push(ContextMenuItem::Entry {
-            label: "Join with next".into(),
-            icon: Some("icons/link.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::ConflictResolverJoinRegions { target }),
-        });
-    }
-
-    // kdiff3 manual diff help. The align entry appears only once lines are
-    // marked (Alt+click in the source columns); the clear entry only once
-    // something is pinned.
     if alignment_marked_columns > 0 || has_manual_alignments {
         items.push(ContextMenuItem::Separator);
     }
@@ -198,7 +193,7 @@ pub(super) fn model(
             label: "Align marked lines".into(),
             icon: Some("icons/link.svg".into()),
             shortcut: Some("Ctrl+Y".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ConflictResolverAlignManually),
         });
     }
@@ -207,7 +202,7 @@ pub(super) fn model(
             label: "Clear manual alignments".into(),
             icon: Some("icons/undo.svg".into()),
             shortcut: Some("Ctrl+Shift+Y".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ConflictResolverClearManualAlignments),
         });
     }

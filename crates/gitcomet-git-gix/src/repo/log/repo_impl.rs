@@ -1223,75 +1223,13 @@ impl GixRepo {
         ids: &[CommitId],
     ) -> Result<Vec<CommitId>> {
         let repo = self.repo();
-        let mut object_ids = Vec::with_capacity(ids.len());
-        let mut selected = FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
-        for (ix, id) in ids.iter().enumerate() {
-            let spec = id.as_ref();
-            let object_id = find_commit_by_id(&repo, id)?.id().detach();
-            if selected.insert(object_id, ix).is_some() {
-                return Err(Error::new(ErrorKind::Backend(format!(
-                    "duplicate commit in replay order: {spec}"
-                ))));
-            }
-            object_ids.push(object_id);
+        let shallow = shallow_snapshot(&repo)?;
+        let mut order = ReplayOrder::new(&shallow);
+        for id in ids {
+            order.cancellation.check_cancelled()?;
+            order.select(id.clone(), &find_commit_by_id(&repo, id)?)?;
         }
-
-        // Discover the nearest selected ancestors of every selected commit.
-        // Traversal stops at a selected node: that node's own edges carry the
-        // remaining transitive dependency, avoiding unnecessary history walks.
-        let mut children = vec![Vec::<usize>::new(); ids.len()];
-        let mut pending_parents = vec![0usize; ids.len()];
-        for (descendant_ix, &descendant) in object_ids.iter().enumerate() {
-            let commit = repo.find_commit(descendant).map_err(|e| {
-                Error::new(ErrorKind::Backend(format!(
-                    "gix find commit {}: {e}",
-                    ids[descendant_ix]
-                )))
-            })?;
-            let mut stack = commit
-                .parent_ids()
-                .map(|parent| parent.detach())
-                .collect::<Vec<_>>();
-            let mut visited = FxHashSet::default();
-            let mut direct_selected_ancestors = FxHashSet::default();
-            while let Some(candidate) = stack.pop() {
-                if !visited.insert(candidate) {
-                    continue;
-                }
-                if let Some(&ancestor_ix) = selected.get(&candidate) {
-                    if ancestor_ix != descendant_ix && direct_selected_ancestors.insert(ancestor_ix)
-                    {
-                        children[ancestor_ix].push(descendant_ix);
-                        pending_parents[descendant_ix] += 1;
-                    }
-                    continue;
-                }
-                let ancestor = repo.find_commit(candidate).map_err(|e| {
-                    Error::new(ErrorKind::Backend(format!(
-                        "gix traverse ancestors of {}: {e}",
-                        ids[descendant_ix]
-                    )))
-                })?;
-                stack.extend(ancestor.parent_ids().map(|parent| parent.detach()));
-            }
-        }
-
-        // Kahn's algorithm with input position as the ready-queue tie-break.
-        let mut emitted = vec![false; ids.len()];
-        let mut ordered = Vec::with_capacity(ids.len());
-        while let Some(next) = (0..ids.len()).find(|&ix| !emitted[ix] && pending_parents[ix] == 0) {
-            emitted[next] = true;
-            ordered.push(ids[next].clone());
-            for &child in &children[next] {
-                pending_parents[child] -= 1;
-            }
-        }
-        if ordered.len() != ids.len() {
-            return Err(Error::new(ErrorKind::Backend(
-                "commit graph contains a cycle while ordering replay commits".to_string(),
-            )));
-        }
-        Ok(ordered)
+        order.finish(&repo)
     }
 
     pub(in super::super) fn recent_commit_messages_impl(
@@ -1373,7 +1311,7 @@ fn name_status_path(field: &str) -> Result<PathBuf> {
 /// Resolves a `CommitId` to its commit. A full id in the repository's format is
 /// looked up directly; anything else (a 40-digit id is an abbreviation in a
 /// SHA-256 repository) goes through the kind-aware `refs::resolve`.
-fn find_commit_by_id<'repo>(
+pub(in crate::repo) fn find_commit_by_id<'repo>(
     repo: &'repo gix::Repository,
     id: &CommitId,
 ) -> Result<gix::Commit<'repo>> {

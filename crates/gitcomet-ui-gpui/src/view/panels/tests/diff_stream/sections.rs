@@ -373,6 +373,19 @@ fn file_headings_copy_the_filename_even_when_the_path_is_clipped_or_pinned(
             .as_deref(),
         Some("mod.rs")
     );
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            vec![
+                (
+                    components::ToastKind::Success,
+                    "Filename copied to clipboard".to_owned()
+                );
+                2
+            ]
+        );
+    });
 }
 
 fn heading_background(

@@ -1888,6 +1888,7 @@ fn large_binary_input_round_trips_through_both_captured_and_streamed_output() {
         "git cat-file",
         false,
         None,
+        None,
         timeout,
         |mut reader| {
             let mut chunk = [0; 8192];
@@ -1915,6 +1916,7 @@ fn streamed_parse_errors_follow_process_failure_and_timeout_but_survive_allowed_
             command,
             "git synthetic",
             allow_one,
+            None,
             None,
             timeout,
             |mut stdout| {

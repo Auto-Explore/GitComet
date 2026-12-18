@@ -547,6 +547,25 @@ fn assert_review(
 }
 
 #[gpui::test]
+fn navigation_buttons_explain_the_ends_of_the_timeline(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::hover_tooltip;
+
+    let (view, cx) = open_window(cx, 2);
+    assert_eq!(
+        hover_tooltip(cx, "global_nav_back").as_deref(),
+        Some("There is no earlier location in your navigation history.")
+    );
+    switch_tab(&view, cx, 2);
+    assert_eq!(
+        hover_tooltip(cx, "global_nav_forward").as_deref(),
+        Some("There is no later location in your navigation history.")
+    );
+    assert!(
+        hover_tooltip(cx, "global_nav_back").is_some_and(|text| text.starts_with("Navigate Back"))
+    );
+}
+
+#[gpui::test]
 fn back_and_forward_cross_repository_tabs(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_window(cx, 2);
     assert_eq!(can_step(&view, cx), [false, false]);

@@ -2344,6 +2344,16 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    fn export_patch_series_with_output(
+        &self,
+        _commit_ids: &[CommitId],
+        _dest: &Path,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "patch series export is not implemented for this backend",
+        )))
+    }
+
     fn apply_patch_with_output(&self, _patch: &Path) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "patch apply is not implemented for this backend",
@@ -2861,6 +2871,17 @@ pub trait GitBackend: Send + Sync {
         })
     }
 
+    fn repository_tab_location(
+        &self,
+        workdir: &Path,
+    ) -> Result<(RepositoryLocation, Option<String>)> {
+        Ok((self.repository_location(workdir)?, None))
+    }
+
+    fn repository_superprojects(&self, _workdir: &Path) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
     fn open_for_settings(&self, _workdir: &Path) -> Result<Arc<dyn GitRepository>> {
         Err(Error::new(ErrorKind::Unsupported(
             "Repository settings are unavailable for this backend",
@@ -2942,6 +2963,17 @@ impl ConfiguredBackend {
 impl GitBackend for ConfiguredBackend {
     fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
         self.inner.repository_location(workdir)
+    }
+
+    fn repository_tab_location(
+        &self,
+        workdir: &Path,
+    ) -> Result<(RepositoryLocation, Option<String>)> {
+        self.inner.repository_tab_location(workdir)
+    }
+
+    fn repository_superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {
+        self.inner.repository_superprojects(workdir)
     }
 
     fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {

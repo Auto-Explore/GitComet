@@ -31,7 +31,7 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             label: "Apply stash".into(),
             icon: Some("icons/refresh.svg".into()),
             shortcut: Some("A".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::Stash {
                 purpose: StashPickerPurpose::Apply,
                 repo_id,
@@ -42,7 +42,7 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             label: "Pop stash".into(),
             icon: Some("icons/arrow_up.svg".into()),
             shortcut: Some("P".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::Stash {
                 purpose: StashPickerPurpose::Pop,
                 repo_id,
@@ -50,10 +50,10 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             }),
         },
         ContextMenuItem::Entry {
-            label: "Create branch from stash…".into(),
+            label: "Create branch from stash".into(),
             icon: Some("icons/git_branch.svg".into()),
             shortcut: Some("B".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::StashBranchPrompt {
                     repo_id,
@@ -66,7 +66,7 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             label: "Compare with working tree".into(),
             icon: Some("icons/git_compare.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CompareWithWorkingTree {
                 repo_id,
                 commit_id: stash.key.id.clone(),
@@ -74,31 +74,31 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             }),
         },
         ContextMenuItem::Entry {
-            label: "Copy stash SHA".into(),
+            label: ShaKind::Stash.label().into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CopyCommitSha {
-                commit_id: stash.key.id.clone(),
-            }),
+            disabled_reason: None,
+            action: Box::new(ShaKind::Stash.action(stash.key.id.clone())),
         },
         ContextMenuItem::Entry {
             label: "Copy message".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: message.is_empty(),
-            action: Box::new(ContextMenuAction::CopyText {
-                text: message.to_owned(),
-            }),
+            disabled_reason: (message.is_empty())
+                .then_some("This stash has no message to copy.".into()),
+            action: Box::new(ContextMenuAction::copy_text(
+                "Stash message",
+                message.to_owned(),
+            )),
         },
     ];
     let extension_slot = items.len();
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
-        label: "Drop stash…".into(),
+        label: "Drop stash".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::Stash {
             purpose: StashPickerPurpose::Drop,
             repo_id,

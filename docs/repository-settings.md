@@ -2,7 +2,7 @@
 
 Choose **Repository Settings** in the application menu to edit the active repository. The command appears directly below **Global Settings**. With no active repository, the repository command is disabled.
 
-To edit a different checkout, open **Global Settings → Workspaces**, select a workspace, and click the repository row or its cog. The list shows each checkout’s name and path in tab order. You can also right-click a tab or a repository in the picker and choose **Repository Settings…**. This works for open, pinned, and recently closed repositories.
+To edit a different checkout, open **Global Settings → Workspaces**, select a workspace, and click the repository row or its cog. The list shows each checkout’s name and path in tab order. You can also right-click a tab or a repository in the picker and choose **Repository Settings**. This works for open, pinned, and recently closed repositories.
 
 Repository Settings opens in a separate window. Its title shows the full path of the checkout you’re editing. You can edit settings for checkouts in saved workspaces without opening them. If a checkout is unavailable, restore access to the folder and return to **Global Settings → Workspaces** to refresh the list.
 
@@ -15,6 +15,8 @@ Enter a **Repository name** and press Enter or click **Save**. Clear the field a
 Home and the repository picker show the new name alongside the checkout path. Search by either the display name or the original folder. The picker’s **Name (A–Z)** order uses display names. **Path (A–Z)** still sorts by checkout path.
 
 The name belongs to the local clone. All workspaces and linked worktrees that use it share the name. For example, if you name the main checkout `Comet`, a linked checkout in `Comet-feature` appears as **Comet · Comet-feature**. Another clone of the same remote keeps its own name.
+
+To give a [worktree tab group](appearance-and-push.md#repository-tabs) a different name in one workspace, use **Global Settings → Workspaces → Tab groups**. The repository name still appears in Home, the picker and other workspaces.
 
 GitComet stores this preference on your computer. Renaming a repository leaves the folder, Git configuration, remotes, and workspace titles unchanged. You can still see the checkout path by hovering over its tab.
 

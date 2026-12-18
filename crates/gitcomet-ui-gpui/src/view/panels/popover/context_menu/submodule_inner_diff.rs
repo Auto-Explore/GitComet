@@ -19,9 +19,9 @@ pub(super) fn model(
         ContextMenuItem::Separator,
         ContextMenuItem::Entry {
             label: "Open in submodule tab".into(),
-            icon: Some("icons/open_external.svg".into()),
+            icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenSubmoduleDiffInTab {
                 path: submodule_repo_path.to_path_buf(),
                 target: target.clone(),

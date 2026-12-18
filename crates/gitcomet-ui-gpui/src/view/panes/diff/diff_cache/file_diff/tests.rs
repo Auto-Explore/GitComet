@@ -46,7 +46,7 @@ fn separated_patch_hunks_keep_every_row_in_a_compact_plan() {
         )
         .unwrap();
     }
-    let file = FileDiffText::new("new".into(), Some(old.into()), Some(new.into()));
+    let file = FileDiffText::new("new".into(), Some(old), Some(new));
     let patch = Diff::from_unified_owned(
         DiffTarget::working_tree("new".into(), DiffArea::Unstaged),
         patch,
@@ -695,7 +695,7 @@ fn file_diff_providers_share_source_ranges_over_a_hundred_thousand_rows() {
         let kind = if line % 1000 == 0 { "changed" } else { "line" };
         writeln!(new, "{kind} {line}").unwrap();
     }
-    let file = FileDiffText::new("new".into(), Some(old.into()), Some(new.into()));
+    let file = FileDiffText::new("new".into(), Some(old), Some(new));
     let patch = Diff::from_unified_owned(
         DiffTarget::working_tree("new".into(), DiffArea::Unstaged),
         patch,

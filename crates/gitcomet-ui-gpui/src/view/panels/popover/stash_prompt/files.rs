@@ -356,6 +356,12 @@ impl Section {
             .items_center()
             .gap_2()
             .when(total > 0, |row| row.cursor_pointer())
+            .when(total == 0, |row| {
+                row.gitcomet_disabled_tooltip(
+                    theme,
+                    format!("There are no {name} files to select."),
+                )
+            })
             .child(checkbox_mark(mark, theme, cx))
             .child(status_section_title(theme, title))
             .child(
@@ -585,7 +591,7 @@ impl Draft {
         } else {
             CheckState::Mixed
         };
-        let hint = if self.checking && count > 0 && !self.selection.ready() {
+        let hint = if self.checking && count > 0 && self.selection.disabled_reason().is_some() {
             Some("Checking changes…")
         } else if !narrow
             && self.active.is_none()

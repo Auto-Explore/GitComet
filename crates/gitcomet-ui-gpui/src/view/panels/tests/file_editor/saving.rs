@@ -917,6 +917,10 @@ fn file_editor_saves_stay_paused_until_rename_retargets_the_unsaved_buffer(
             .update(app, |pane, cx| {
                 assert!(pane.file_editor_dirty());
                 pane.filesystem_pause(request.id, cx);
+                assert_eq!(
+                    pane.file_editor_save_disabled_reason(),
+                    Some("Wait for the current file operation to finish.")
+                );
                 pane.save_file_editor_buffer(cx);
                 assert!(pane.editor_documents.pending().is_empty());
             });
@@ -997,6 +1001,11 @@ async fn saving_from_the_action_bar_exits_the_editor(cx: &mut gpui::TestAppConte
     });
     cx.run_until_parked();
 
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "file_editor_save").as_deref(),
+        Some("There are no edits to save.")
+    );
     let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {

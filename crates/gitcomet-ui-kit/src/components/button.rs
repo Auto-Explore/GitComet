@@ -1,6 +1,7 @@
 use super::shortcut_keys::{compact_keycap_plate, compact_keycaps};
 use crate::icons::svg_spinner;
 use crate::theme::{AppTheme, composite_over, mix_rgba};
+use crate::tooltip::GitCometTooltipExt;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{
@@ -248,7 +249,8 @@ pub struct Button {
     id: SharedString,
     label: SharedString,
     style: ButtonStyle,
-    disabled: bool,
+    disabled_reason: Option<SharedString>,
+    tooltip: Option<(SharedString, Vec<SharedString>)>,
     selected: bool,
     open: bool,
     busy: bool,
@@ -278,7 +280,8 @@ impl Button {
             id: id.into(),
             label: label.into(),
             style: ButtonStyle::Subtle,
-            disabled: false,
+            disabled_reason: None,
+            tooltip: None,
             selected: false,
             open: false,
             busy: false,
@@ -414,8 +417,21 @@ impl Button {
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled_when(self, disabled: bool, reason: impl Into<SharedString>) -> Self {
+        self.disabled_reason(disabled.then_some(reason))
+    }
+
+    pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.disabled_reason = reason.map(Into::into);
+        self
+    }
+
+    pub fn tooltip(self, text: impl Into<SharedString>) -> Self {
+        self.tooltip_keyed(text, Vec::new())
+    }
+
+    pub fn tooltip_keyed(mut self, text: impl Into<SharedString>, keys: Vec<SharedString>) -> Self {
+        self.tooltip = Some((text.into(), keys));
         self
     }
 
@@ -444,7 +460,7 @@ impl Button {
         ui_scale: impl Into<UiScale>,
         f: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> Stateful<Div> {
-        let disabled = self.disabled;
+        let disabled = self.disabled_reason.is_some();
         self.render(theme, ui_scale)
             // Render already resolves explicit/default/no-focus behavior.
             .on_activate(disabled, ControlActivation::ManagedFocus, f)
@@ -490,7 +506,8 @@ impl Button {
             id,
             label,
             style,
-            disabled,
+            disabled_reason,
+            tooltip,
             selected,
             open,
             busy,
@@ -511,6 +528,7 @@ impl Button {
             truncate_label,
             scale,
         } = self;
+        let disabled = disabled_reason.is_some();
         let ui_scale = scale.unwrap_or_else(|| ui_scale.into().with_appearance(theme.metrics));
 
         let transparent = gpui::rgba(0x00000000);
@@ -569,50 +587,15 @@ impl Button {
         let control_pad_x = control_pad_x(ui_scale);
         let control_pad_y = control_pad_y(ui_scale);
         let icon_pad_x = icon_pad_x(ui_scale);
-        let content_gap = ui_scale.px(ui_scale
-            .appearance
-            .ramp(CONTENT_GAP_PX, CONTENT_GAP_COMFORTABLE_PX));
-        let separated_slot_pad = ui_scale.px(6.0);
-
-        let mut leading = div()
-            .flex()
-            .items_center()
-            .gap(content_gap)
-            .when(truncate_label, |d| d.min_w(px(0.0)).overflow_hidden());
-        if let Some(start_slot) = start_slot {
-            leading = leading.child(start_slot);
-        }
-        if !label.is_empty() {
-            leading = if truncate_label {
-                leading.child(div().min_w(px(0.0)).truncate().child(label))
-            } else {
-                leading.child(label)
-            };
-        }
-        let inner = match (separate_end_slot, end_slot) {
-            (true, Some(end_slot)) => div()
-                .flex()
-                .items_center()
-                .h_full()
-                .child(leading.pr(separated_slot_pad))
-                .child(
-                    div()
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("{}_end_slot_separator", id.as_ref())
-                        })
-                        .flex()
-                        .items_center()
-                        .h_full()
-                        .pl(separated_slot_pad)
-                        .border_l_1()
-                        .border_color(separator_color)
-                        .child(end_slot),
-                ),
-            (_, Some(end_slot)) => leading.child(end_slot),
-            (_, None) => leading,
-        };
-
+        let inner = button_content(
+            &id,
+            label,
+            ui_scale,
+            (start_slot, end_slot),
+            separate_end_slot,
+            truncate_label,
+            separator_color,
+        );
         let control_radius = px(theme.radii.control);
         let mut base = div()
             .id(id.clone())
@@ -652,7 +635,64 @@ impl Button {
         if !borderless {
             base = base.border_1().border_color(border);
         }
-        interaction.apply(base, state)
+        interaction
+            .apply(base, state)
+            .gitcomet_control_tooltip(theme, disabled_reason, tooltip)
+    }
+}
+
+fn button_content(
+    id: &SharedString,
+    label: SharedString,
+    ui_scale: UiScale,
+    slots: (Option<AnyElement>, Option<AnyElement>),
+    separate_end_slot: bool,
+    truncate_label: bool,
+    separator_color: Rgba,
+) -> Div {
+    let (start_slot, end_slot) = slots;
+    let content_gap = ui_scale.px(ui_scale
+        .appearance
+        .ramp(CONTENT_GAP_PX, CONTENT_GAP_COMFORTABLE_PX));
+    let separated_slot_pad = ui_scale.px(6.0);
+
+    let mut leading = div()
+        .flex()
+        .items_center()
+        .gap(content_gap)
+        .when(truncate_label, |d| d.min_w(px(0.0)).overflow_hidden());
+    if let Some(start_slot) = start_slot {
+        leading = leading.child(start_slot);
+    }
+    if !label.is_empty() {
+        leading = if truncate_label {
+            leading.child(div().min_w(px(0.0)).truncate().child(label))
+        } else {
+            leading.child(label)
+        };
+    }
+    match (separate_end_slot, end_slot) {
+        (true, Some(end_slot)) => div()
+            .flex()
+            .items_center()
+            .h_full()
+            .child(leading.pr(separated_slot_pad))
+            .child(
+                div()
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("{}_end_slot_separator", id.as_ref())
+                    })
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .pl(separated_slot_pad)
+                    .border_l_1()
+                    .border_color(separator_color)
+                    .child(end_slot),
+            ),
+        (_, Some(end_slot)) => leading.child(end_slot),
+        (_, None) => leading,
     }
 }
 
@@ -732,7 +772,9 @@ mod tests {
             for style in STYLES {
                 let button = || Button::new("subject", "Action").style(style);
                 let mut enabled = button().render(theme, scale());
-                let mut disabled = button().disabled(true).render(theme, scale());
+                let mut disabled = button()
+                    .disabled_when(true, "Enter a name first.")
+                    .render(theme, scale());
 
                 assert_eq!(disabled.style().opacity, None, "{style:?}");
                 for (enabled, disabled) in root_colors(&mut enabled)
@@ -748,7 +790,8 @@ mod tests {
     #[test]
     fn disabled_buttons_dim_their_selected_and_open_fills() {
         for theme in themes() {
-            let button = || Button::new("subject", "Action").disabled(true);
+            let button =
+                || Button::new("subject", "Action").disabled_when(true, "Enter a name first.");
             let mut selected = button().selected(true).render(theme, scale());
             let mut open = button().open(true).render(theme, scale());
 
@@ -823,7 +866,8 @@ mod tests {
                         div()
                     }))
                     .separated_end_slot(ButtonSlot::keys("Enter", self.color, scale()))
-                    .disabled(disabled)
+                    .disabled_when(disabled, "Enter a name first.")
+                    .tooltip_keyed("Go", vec!["Enter".into()])
                     .render(self.theme, scale())
             };
             div()
@@ -847,6 +891,98 @@ mod tests {
         });
         redraw(cx);
         (cx, custom_states)
+    }
+
+    #[gpui::test]
+    fn a_disabled_button_explains_why_on_hover(cx: &mut TestAppContext) {
+        let (cx, _) = draw_enabled_and_disabled(cx);
+        assert_eq!(
+            crate::test_support::hover_tooltip(cx, "off").as_deref(),
+            Some("Enter a name first.")
+        );
+    }
+
+    struct DialogButtons {
+        can_submit: bool,
+    }
+
+    impl Render for DialogButtons {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let button = |id: &'static str| {
+                Button::new(id, "Add")
+                    .disabled_when(!self.can_submit, "Enter a branch name.")
+                    .tooltip_keyed("Add worktree", vec!["Enter".into()])
+                    .render(themes()[0], scale())
+            };
+            div()
+                .flex()
+                .child(button("behind"))
+                .child(crate::tooltip::overlay(button("inside")))
+        }
+    }
+
+    #[gpui::test]
+    fn hover_help_follows_availability_without_moving_the_pointer(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| DialogButtons { can_submit: false });
+        redraw(cx);
+        assert_eq!(
+            crate::test_support::hover_tooltip(cx, "behind").as_deref(),
+            Some("Enter a branch name.")
+        );
+        for (can_submit, expected) in [
+            (true, "Add worktree (Enter)"),
+            (false, "Enter a branch name."),
+        ] {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    view.can_submit = can_submit;
+                    cx.notify();
+                });
+            });
+            crate::tooltip::clear_visible_tooltip_text_for_test();
+            redraw(cx);
+            assert_eq!(
+                crate::tooltip::tooltip_text_for_test().as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn dialog_buttons_explain_disabled_states_without_showing_background_tooltips(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::test_support::hover_tooltip;
+        let (view, cx) = cx.add_window_view(|_, _| DialogButtons { can_submit: false });
+        cx.update(|window, app| {
+            crate::tooltip::set_window_tooltips_suppressed(
+                window.window_handle().window_id(),
+                true,
+                app,
+            )
+        });
+        redraw(cx);
+        assert_eq!(hover_tooltip(cx, "behind"), None);
+        assert_eq!(
+            hover_tooltip(cx, "inside").as_deref(),
+            Some("Enter a branch name.")
+        );
+        cx.update(|window, app| {
+            crate::tooltip::set_window_tooltips_suppressed(
+                window.window_handle().window_id(),
+                false,
+                app,
+            );
+            view.update(app, |view, cx| {
+                view.can_submit = true;
+                cx.notify();
+            });
+        });
+        redraw(cx);
+        assert_eq!(
+            hover_tooltip(cx, "behind").as_deref(),
+            Some("Add worktree (Enter)")
+        );
     }
 
     #[gpui::test]

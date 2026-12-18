@@ -500,10 +500,11 @@ impl SettingsCategory {
                 "appearance theme themes color colour scheme dark light automatic custom \
                  interface default ui scale zoom density compact comfortable spacious window controls \
                  title bar minimize maximize tiling typography ui font editor font fallback fonts ligatures \
-                 font size markdown preview repository tabs close button"
+                 font size markdown preview repository tabs close button group worktree tabs"
             }
             Self::Workspaces => {
                 "workspaces workspace window group rename name title bar color colour theme \
+                 rename tab group name rename group worktree tab groups worktree tabs \
                  override delete open repositories repository settings custom display name repository name custom name"
             }
             Self::SecurityPrivacy => {
@@ -636,6 +637,7 @@ struct ExternalToolInput {
 }
 
 pub(crate) struct SettingsWindowView {
+    toast_host: Entity<ToastHost>,
     extension_window: Option<extension_host::SettingsExtensions>,
     window_gates: Option<super::window_gates::WindowGates>,
     extension_dialog: Option<extension_host::SettingsDialog>,
@@ -680,6 +682,7 @@ pub(crate) struct SettingsWindowView {
     timezone: Timezone,
     show_timezone: bool,
     show_repo_tab_close_button: bool,
+    group_worktree_tabs: bool,
     change_tracking_view: ChangeTrackingView,
     file_list_layout: FileListLayout,
     file_list_sort: crate::view::rows::CommitFileSort,
@@ -767,6 +770,7 @@ pub(crate) struct SettingsWindowView {
     selected_workspace: Option<gitcomet_state::session::WorkspaceId>,
     workspace_name_draft: String,
     workspace_name_input: Entity<components::TextInput>,
+    tab_group_editor: Option<tab_groups::Editor>,
     workspace_delete_confirm: Option<gitcomet_state::session::WorkspaceId>,
     title_bar: crate::kit::window_chrome::TitleBarState,
     _git_executable_input_subscription: gpui::Subscription,
@@ -819,6 +823,11 @@ pub(crate) fn open_settings_window(cx: &mut App) {
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum SettingsDestination {
     Workspace(session::WorkspaceId),
+    TabGroup {
+        workspace: session::WorkspaceId,
+        key: Arc<std::path::Path>,
+        name: SharedString,
+    },
     Repository(PathBuf),
     GitFlow(PathBuf),
 }
@@ -827,6 +836,11 @@ impl SettingsDestination {
     pub(in crate::view) fn open(self, origin: gpui::AnyWindowHandle, cx: &mut App) {
         match self {
             Self::Workspace(id) => open_settings_window_to_workspace(cx, id),
+            Self::TabGroup {
+                workspace,
+                key,
+                name,
+            } => open_workspace_settings(cx, workspace, Some((key, name))),
             Self::Repository(path) => repository::open(path, origin, cx),
             Self::GitFlow(path) => {
                 repository::open_section(path, repository::RepositorySection::GitFlow, origin, cx)
@@ -840,6 +854,17 @@ pub(crate) fn open_settings_window_to_workspace(
     cx: &mut App,
     workspace_id: gitcomet_state::session::WorkspaceId,
 ) {
+    open_workspace_settings(cx, workspace_id, None);
+}
+
+fn open_workspace_settings(
+    cx: &mut App,
+    workspace_id: session::WorkspaceId,
+    group: Option<(Arc<std::path::Path>, SharedString)>,
+) {
+    if crate::workspaces::with_workspace(cx, workspace_id, |_| ()).is_none() {
+        return;
+    }
     open_settings_window(cx);
     let Some(window) = cx
         .windows()
@@ -848,10 +873,18 @@ pub(crate) fn open_settings_window_to_workspace(
     else {
         return;
     };
-    let _ = window.update(cx, |view, _window, cx| {
+    let _ = window.update(cx, |view, window, cx| {
         view.current_view = SettingsView::Root;
+        if !SettingsCategory::Workspaces.matches_query(&view.search_query) {
+            view.search_input
+                .update(cx, |input, cx| input.set_text("", cx));
+        }
+        view.nav_scroll.set_offset(gpui::Point::default());
         view.select_category(SettingsCategory::Workspaces, cx);
         view.select_workspace(workspace_id, cx);
+        if let Some((key, name)) = group {
+            view.edit_group_name(workspace_id, key.to_path_buf(), name, window, cx);
+        }
         cx.notify();
     });
 }
@@ -1148,7 +1181,7 @@ impl SettingsWindowView {
         })
     }
 
-    pub(in crate::view) fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
+    fn observe_environment(window: &mut Window, cx: &mut gpui::Context<Self>) {
         crate::environment::track_window(window, cx);
         cx.observe_global::<crate::environment::Environment>(|this, cx| {
             this.runtime_info.environment =
@@ -1156,6 +1189,10 @@ impl SettingsWindowView {
             cx.notify();
         })
         .detach();
+    }
+
+    pub(in crate::view) fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
+        Self::observe_environment(window, cx);
         window.set_window_title(&settings_window_title());
 
         let ui_session = crate::session_writes::load_for_window(cx);
@@ -1173,7 +1210,6 @@ impl SettingsWindowView {
         let date_time_format = ui_preferences.appearance.date_time_format;
         let timezone = ui_preferences.appearance.timezone;
         let show_timezone = ui_preferences.appearance.show_timezone;
-        let show_repo_tab_close_button = ui_preferences.appearance.show_repo_tab_close_button;
         let change_tracking_view = ui_preferences.change_tracking.view;
         let file_list_layout = ui_preferences.file_lists.layout;
         let file_list_sort = ui_preferences.file_lists.sort;
@@ -1484,14 +1520,11 @@ impl SettingsWindowView {
             }),
         ];
 
-        let selected_workspace = crate::workspaces::active_workspace_id(cx).or_else(|| {
-            crate::workspaces::workspaces(cx)
-                .first()
-                .map(|workspace| workspace.id)
-        });
+        let selected_workspace = crate::workspaces::active_workspace_id(cx)
+            .or_else(|| crate::workspaces::with_workspaces(cx, |all| all.first().map(|ws| ws.id)));
         let workspace_name_draft = selected_workspace
-            .and_then(|id| crate::workspaces::workspace(cx, id))
-            .and_then(|workspace| workspace.custom_name)
+            .and_then(|id| crate::workspaces::with_workspace(cx, id, |ws| ws.custom_name.clone()))
+            .flatten()
             .unwrap_or_default();
         workspace_name_input.update(cx, |input, cx| {
             input.set_text(workspace_name_draft.clone(), cx);
@@ -1508,6 +1541,7 @@ impl SettingsWindowView {
             }
         });
         Self {
+            toast_host: cx.new(|cx| ToastHost::for_window(None, window, cx)),
             extension_window: extension_host::SettingsExtensions::new(window, theme, cx),
             window_gates: super::window_gates::WindowGates::new(cx),
             extension_dialog: None,
@@ -1545,7 +1579,8 @@ impl SettingsWindowView {
             date_time_format,
             timezone,
             show_timezone,
-            show_repo_tab_close_button,
+            show_repo_tab_close_button: ui_preferences.appearance.show_repo_tab_close_button,
+            group_worktree_tabs: ui_preferences.appearance.group_worktree_tabs,
             change_tracking_view,
             file_list_layout,
             file_list_sort,
@@ -1642,6 +1677,7 @@ impl SettingsWindowView {
             selected_workspace,
             workspace_name_draft,
             workspace_name_input,
+            tab_group_editor: None,
             workspace_delete_confirm: None,
             #[cfg(test)]
             overflow_probe: false,
@@ -1679,6 +1715,7 @@ impl SettingsWindowView {
         }
         self.extension_page = None;
         self.selected_category = category;
+        self.tab_group_editor = None;
         self.load_workspace_repositories(cx);
         if category == SettingsCategory::GitExecutable {
             super::runtime_probe::request(cx, true);
@@ -1780,6 +1817,7 @@ mod render;
 pub(crate) mod repository;
 mod rows;
 mod runtime;
+mod tab_groups;
 mod theme_grid;
 mod workspaces;
 

@@ -555,6 +555,25 @@ impl DiffRenderer {
         )
     }
 
+    pub(in crate::view) fn file_editor_save_disabled_reason(&self) -> Option<&'static str> {
+        if self.active_repo().is_some_and(RepoState::is_bare) {
+            return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+        }
+        let Some(active) = self.editor_documents.active() else {
+            return Some("Open a file in the editor first.");
+        };
+        if self.editor_documents.paused() {
+            return Some("Wait for the current file operation to finish.");
+        }
+        if self.file_editor_loading() {
+            return Some("Wait for the file to load.");
+        }
+        if active.read().saving().is_some() {
+            return Some("Wait for the current save to finish.");
+        }
+        (!self.file_editor_dirty()).then_some("There are no edits to save.")
+    }
+
     pub(in crate::view) fn file_editor_is_dirty(&self) -> bool {
         self.file_editor_dirty()
     }
@@ -758,9 +777,9 @@ impl DiffRenderer {
                             .file_editor_input
                             .read_with(cx, |input, _| input.text() == text.as_ref());
                         if unchanged {
-                            let read_only = this.file_editor_format_read_only();
+                            let reason = this.file_editor_read_only_reason();
                             let fingerprint = this.file_editor_input.update(cx, |input, cx| {
-                                input.set_read_only(read_only, cx);
+                                input.set_edit_disabled_reason(reason, cx);
                                 file_editor_text_fingerprint(&input.text_snapshot())
                             });
                             document.seat_text(fingerprint, None, cx);
@@ -862,9 +881,10 @@ impl DiffRenderer {
     /// Keep the buffer's format and editability together on reads, restores,
     /// and encoding changes.
     /// Text read in a format it cannot be written back in is view-only.
-    fn file_editor_format_read_only(&self) -> bool {
+    fn file_editor_read_only_reason(&self) -> Option<&'static str> {
         self.file_editor_text_format()
             .is_some_and(|format| !format.is_writable())
+            .then_some(ENCODING_READ_ONLY)
     }
 
     /// Seat freshly read text in the input and establish its disk baseline.
@@ -893,11 +913,11 @@ impl DiffRenderer {
         // file on Windows) grows mixed endings, showing up as a diff on lines
         // nobody touched. The resolved-output buffer does the same.
         let line_ending = crate::kit::TextInput::detect_line_ending(text.as_ref());
-        let read_only = self.file_editor_format_read_only();
+        let reason = self.file_editor_read_only_reason();
         // A place handed over by the preview decides the scroll, not the caret.
         let keeps_view = self.editor_holds_place();
         let snapshot = self.file_editor_input.update(cx, |input, cx| {
-            input.set_read_only(read_only, cx);
+            input.set_edit_disabled_reason(reason, cx);
             input.set_line_ending(line_ending);
             input.set_text(text, cx);
             match cursor {
@@ -1973,11 +1993,11 @@ impl DiffRenderer {
                 .child(components::empty_state(theme, "Edit", message))
                 .when(self.file_editor_dirty(), |d| d.child(div().flex().gap_2()
                     .child(components::Button::new("editor_keep_buffer", "Return to buffer").on_click(theme, cx, |this, _, _, cx| { if let Some(document) = this.editor_documents.active() { document.dismiss_error(cx); } cx.notify(); }))
-                    .child(components::Button::new("editor_reload_disk", "Reload disk contents…").on_click(theme, cx, |_, _, window, cx| {
+                    .child(components::Button::new("editor_reload_disk", "Reload disk contents").on_click(theme, cx, |_, _, window, cx| {
                         let answer = window.prompt(gpui::PromptLevel::Warning, "Discard this buffer and reload?", None, &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Reload")], cx);
                         cx.spawn_in(window, async move |view, cx| { if answer.await.ok() == Some(1) { let _ = view.update_in(cx, |this, _, cx| this.discard_file_editor_buffer(cx)); } }).detach();
                     }))
-                    .child(components::Button::new("editor_replace_disk", "Replace disk contents…").on_click(theme, cx, |_, _, window, cx| {
+                    .child(components::Button::new("editor_replace_disk", "Replace disk contents").on_click(theme, cx, |_, _, window, cx| {
                         let answer = window.prompt(gpui::PromptLevel::Warning, "Replace the current disk contents?", Some("This replaces the version saved by another editor."), &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Replace")], cx);
                         cx.spawn_in(window, async move |view, cx| { if answer.await.ok() == Some(1) { let _ = view.update_in(cx, |this, _, cx| {
                             this.stash_current_file_editor_buffer(cx);

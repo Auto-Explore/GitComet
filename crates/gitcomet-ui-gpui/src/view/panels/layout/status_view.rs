@@ -31,6 +31,25 @@ struct StatusViewInputs {
 }
 
 impl StatusViewInputs {
+    fn action_disabled_reason(&self) -> Option<&'static str> {
+        self.local_actions_in_flight
+            .then_some("Wait for the current Git operation to finish.")
+    }
+
+    fn stage_section_disabled_reason(
+        &self,
+        section: StatusSectionState,
+        empty: &'static str,
+    ) -> Option<&'static str> {
+        self.action_disabled_reason().or_else(|| {
+            (section.count == 0).then_some(if section.loading {
+                "Wait for file status to load."
+            } else {
+                empty
+            })
+        })
+    }
+
     fn state(&self, section: StatusSection) -> StatusSectionState {
         match section {
             StatusSection::CombinedUnstaged => self.unstaged,
@@ -402,7 +421,7 @@ impl DetailsPaneView {
                 crate::view::rows::FileListId::Status(names.section),
                 repo_id,
                 names.controls_id_prefix,
-                false,
+                None,
                 cx,
             )
         });
@@ -649,7 +668,8 @@ impl DetailsPaneView {
             status_action_all_label(v.unstaged.labels, "Stage all changes"),
         )
         .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip("Stage all changes")
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -658,7 +678,6 @@ impl DetailsPaneView {
             this.stage_all_with_conflict_confirmation(repo_id, Vec::new(), _w, cx);
         })
         .debug_selector(|| "stage_all_button".to_string())
-        .gitcomet_tooltip(theme, "Stage all changes".into())
     }
 
     /// Stages the section's selection; shared by the three unstaged sections.
@@ -677,7 +696,11 @@ impl DetailsPaneView {
             status_action_count_label(state.labels, "Stage", selected),
         )
         .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip(format!(
+            "Stage {selected} selected {}",
+            status_action_file_count(selected)
+        ))
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -699,18 +722,10 @@ impl DetailsPaneView {
                 cx,
             );
         });
-        let button = match debug_selector {
+        match debug_selector {
             Some(selector) => button.debug_selector(move || selector.to_string()),
             None => button,
-        };
-        button.gitcomet_tooltip(
-            theme,
-            format!(
-                "Stage {selected} selected {}",
-                status_action_file_count(selected)
-            )
-            .into(),
-        )
+        }
     }
 
     /// Asks to discard the section's selection; shared by the three unstaged
@@ -729,7 +744,11 @@ impl DetailsPaneView {
             status_action_count_label(state.labels, "Discard", selected),
         )
         .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip(format!(
+            "Discard changes in {selected} selected {}",
+            status_action_file_count(selected)
+        ))
         .on_click(theme, cx, move |this, e, window, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -750,14 +769,6 @@ impl DetailsPaneView {
             );
             cx.notify();
         })
-        .gitcomet_tooltip(
-            theme,
-            format!(
-                "Discard changes in {selected} selected {}",
-                status_action_file_count(selected)
-            )
-            .into(),
-        )
     }
 
     fn stage_all_untracked_button(
@@ -770,7 +781,10 @@ impl DetailsPaneView {
             status_action_all_label(v.untracked.labels, "Stage all"),
         )
         .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight || v.untracked.count == 0)
+        .disabled_reason(
+            v.stage_section_disabled_reason(v.untracked, "There are no untracked files to stage."),
+        )
+        .tooltip("Stage all untracked files")
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -791,7 +805,6 @@ impl DetailsPaneView {
             cx.notify();
         })
         .debug_selector(|| "stage_all_untracked_button".to_string())
-        .gitcomet_tooltip(theme, "Stage all untracked files".into())
     }
 
     fn stage_all_split_unstaged_button(
@@ -804,7 +817,11 @@ impl DetailsPaneView {
             status_action_all_label(v.split_unstaged.labels, "Stage all"),
         )
         .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight || v.split_unstaged.count == 0)
+        .disabled_reason(v.stage_section_disabled_reason(
+            v.split_unstaged,
+            "There are no unstaged changes to stage.",
+        ))
+        .tooltip("Stage all unstaged changes")
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -825,7 +842,6 @@ impl DetailsPaneView {
             );
         })
         .debug_selector(|| "stage_all_split_unstaged_button".to_string())
-        .gitcomet_tooltip(theme, "Stage all unstaged changes".into())
     }
 
     fn unstage_all_button(v: &StatusViewInputs, cx: &mut gpui::Context<Self>) -> Stateful<Div> {
@@ -835,7 +851,8 @@ impl DetailsPaneView {
             status_action_all_label(v.staged.labels, "Unstage all changes"),
         )
         .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip("Unstage all changes")
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -850,7 +867,6 @@ impl DetailsPaneView {
             cx.notify();
         })
         .debug_selector(|| "unstage_all_button".to_string())
-        .gitcomet_tooltip(theme, "Unstage all changes".into())
     }
 
     fn unstage_selected_button(
@@ -864,7 +880,11 @@ impl DetailsPaneView {
             status_action_count_label(v.staged.labels, "Unstage", selected_staged),
         )
         .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip(format!(
+            "Unstage {selected_staged} selected {}",
+            status_action_file_count(selected_staged)
+        ))
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -884,14 +904,6 @@ impl DetailsPaneView {
             cx.notify();
         })
         .debug_selector(|| "unstage_selected_button".to_string())
-        .gitcomet_tooltip(
-            theme,
-            format!(
-                "Unstage {selected_staged} selected {}",
-                status_action_file_count(selected_staged)
-            )
-            .into(),
-        )
     }
 
     // Layout: split heights, resize handles, and the sections column.

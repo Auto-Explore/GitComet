@@ -25,7 +25,6 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, commit_id: &CommitId) -
         None => None,
     }
     .unwrap_or(&[]);
-    let (remote_names, remote_tags) = remote_tag_context(repo);
 
     let mut tag_names = tags
         .iter()
@@ -38,18 +37,15 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, commit_id: &CommitId) -
         .first()
         .cloned()
         .unwrap_or_else(|| short.to_string());
-    let comparison_mark = comparison_mark_pair(repo);
 
     tag_names_model(
         repo_id,
         &super::focus::active_focus(this, repo_id),
         format!("Tags on {short}").into(),
         tag_names,
-        remote_names,
-        remote_tags,
+        repo,
         commit_id,
         compare_label,
-        comparison_mark,
     )
 }
 
@@ -62,28 +58,15 @@ pub(super) fn model_for_tag(
     let sha = commit_id.as_ref().to_string();
     let short = sha.get(0..8).unwrap_or(&sha);
     let repo = this.state.repos.iter().find(|r| r.id == repo_id);
-    let (remote_names, remote_tags) = remote_tag_context(repo);
-    let comparison_mark = comparison_mark_pair(repo);
     tag_names_model(
         repo_id,
         &super::focus::active_focus(this, repo_id),
         format!("Tag {name} on {short}").into(),
         vec![name.clone()],
-        remote_names,
-        remote_tags,
+        repo,
         commit_id,
         name.clone(),
-        comparison_mark,
     )
-}
-
-fn comparison_mark_pair(repo: Option<&RepoState>) -> Option<(CommitId, String)> {
-    repo.and_then(|r| {
-        r.navigation
-            .comparison_mark
-            .as_ref()
-            .map(|mark| (mark.commit_id.clone(), mark.label.clone()))
-    })
 }
 
 fn remote_tag_context(repo: Option<&RepoState>) -> (Vec<String>, FxHashSet<(&str, &str)>) {
@@ -114,17 +97,14 @@ fn remote_tag_context(repo: Option<&RepoState>) -> (Vec<String>, FxHashSet<(&str
     (remote_names, remote_tags)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn tag_names_model(
     repo_id: RepoId,
     focus: &gitcomet_core::domain::HistoryFocusSet,
     title: SharedString,
     tag_names: Vec<String>,
-    remote_names: Vec<String>,
-    remote_tags: FxHashSet<(&str, &str)>,
+    repo: Option<&RepoState>,
     commit_id: &CommitId,
     compare_label: String,
-    comparison_mark: Option<(CommitId, String)>,
 ) -> ContextMenuModel {
     let mut items = vec![ContextMenuItem::Header(title.into())];
     if tag_names.is_empty() {
@@ -133,36 +113,13 @@ fn tag_names_model(
     }
 
     items.push(ContextMenuItem::Separator);
-    // Comparison: mark this tag's commit, or compare it against a mark.
-    items.push(ContextMenuItem::Entry {
-        label: format!("Mark {compare_label} for comparison").into(),
-        icon: Some("icons/tag.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::MarkForComparison {
-            repo_id,
-            commit_id: commit_id.clone(),
-            label: compare_label.clone(),
-        }),
-    });
-    items.push(ContextMenuItem::Entry {
-        label: "Compare with working tree".into(),
-        icon: Some("icons/open_external.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::CompareWithWorkingTree {
-            repo_id,
-            commit_id: commit_id.clone(),
-            label: compare_label.clone(),
-        }),
-    });
-    items.extend(super::marked_comparison_entries(
+    let (remote_names, remote_tags) = remote_tag_context(repo);
+    items.push(super::comparison_submenu(
         repo_id,
+        repo,
         commit_id,
         &compare_label,
-        comparison_mark
-            .as_ref()
-            .map(|(mark_commit, mark_label)| (mark_commit, mark_label.as_str())),
+        "icons/tag.svg",
     ));
     items.push(ContextMenuItem::Separator);
     let several_tags = tag_names.len() > 1;
@@ -189,7 +146,7 @@ fn tag_names_model(
             label: format!("Delete tag {name}").into(),
             icon: Some("icons/trash.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::DeleteTag {
                 repo_id,
                 name: name.clone(),
@@ -201,7 +158,7 @@ fn tag_names_model(
                 label: format!("Push tag {name} to {remote}").into(),
                 icon: Some("icons/arrow_up.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::PushTag {
                     repo_id,
                     remote: remote.clone(),
@@ -213,7 +170,7 @@ fn tag_names_model(
                     label: format!("Delete tag {name} from {remote}").into(),
                     icon: Some("icons/trash.svg".into()),
                     shortcut: None,
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::DeleteRemoteTag {
                         repo_id,
                         remote: remote.clone(),

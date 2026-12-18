@@ -18,6 +18,33 @@ pub(in crate::view) struct SelectedBranch {
     pub(in crate::view) target: BranchMenuTarget,
 }
 
+pub(in crate::view) const OPEN_REPO_REASON: &str = "Open a repository first.";
+pub(in crate::view) const ENCODING_READ_ONLY: &str =
+    "This file is read-only because the editor cannot write its encoding.";
+
+pub(in crate::view) fn history_rewrite_disabled_reason(repo: &RepoState) -> Option<&'static str> {
+    if !repo.history_rewrite_busy() {
+        None
+    } else if repo.local_actions_in_flight > 0 {
+        Some("Wait for the current Git operation to finish.")
+    } else {
+        Some("Finish or abort the current Git operation first.")
+    }
+}
+
+pub(in crate::view) fn file_status_unavailable_reason(repo: &RepoState) -> &'static str {
+    if matches!(repo.status, Loadable::Error(_))
+        || (repo.staged_status_entries().is_none()
+            && matches!(repo.staged_status, Loadable::Error(_)))
+        || (repo.worktree_status_entries().is_none()
+            && matches!(repo.worktree_status, Loadable::Error(_)))
+    {
+        "File status could not be loaded. Refresh the repository."
+    } else {
+        "Wait for file status to load."
+    }
+}
+
 /// Why an action waits on repository data that has not loaded.
 pub(in crate::view) const REPOSITORY_LOADING_REASON: &str = "The repository is still loading";
 
@@ -119,23 +146,60 @@ pub(in crate::view) fn merge_in_progress(repo: &RepoState) -> bool {
     matches!(&repo.merge_commit_message, Loadable::Ready(Some(_)))
 }
 
-/// Whether HEAD has a commit to amend: no merge or rebase is in progress and
-/// HEAD is detached, or its branch exists (an unloaded list counts as yes).
-pub(in crate::view) fn amend_allowed(repo: &RepoState) -> bool {
-    if merge_in_progress(repo) || matches!(repo.rebase_in_progress, Loadable::Ready(true)) {
-        return false;
+pub(in crate::view) fn amend_disabled_reason(repo: &RepoState) -> Option<&'static str> {
+    if merge_in_progress(repo) {
+        return Some("Finish the merge before amending a commit.");
+    }
+    if matches!(repo.rebase_in_progress, Loadable::Ready(true)) {
+        return Some("Finish the rebase before amending a commit.");
     }
     if repo.detached_head_commit.is_some() {
-        return true;
+        return None;
     }
-    match &repo.head_branch {
-        Loadable::Ready(head) if head == "HEAD" => true,
-        Loadable::Ready(head) => match &repo.branches {
-            Loadable::Ready(branches) => branches.iter().any(|branch| branch.name == *head),
-            _ => true,
-        },
-        _ => true,
+    let head = repo.head_branch.ready()?;
+    (head != "HEAD"
+        && !repo
+            .branches
+            .ready()?
+            .iter()
+            .any(|branch| branch.name == *head))
+    .then_some("There is no previous commit on this branch to amend.")
+}
+
+pub(in crate::view) fn commit_allowed(is_merge_active: bool, staged_count: usize) -> bool {
+    staged_count > 0 || is_merge_active
+}
+
+pub(in crate::view) fn commit_disabled_reason(
+    repo: &RepoState,
+    pending: bool,
+    amend: bool,
+    message: &str,
+) -> Option<&'static str> {
+    if pending || repo.commit_in_flight > 0 {
+        return Some("Wait for the current commit to finish.");
     }
+    if amend {
+        if let Some(reason) = amend_disabled_reason(repo) {
+            return Some(reason);
+        }
+    } else {
+        let staged = repo.staged_status_entries();
+        if !commit_allowed(
+            merge_in_progress(repo),
+            staged.map_or(0, |entries| entries.len()),
+        ) {
+            return Some(if staged.is_some() {
+                "Stage changes before committing."
+            } else {
+                file_status_unavailable_reason(repo)
+            });
+        }
+    }
+    message
+        .trim()
+        .is_empty()
+        .then_some("Enter a commit message.")
 }
 
 /// The rebase, apply, cherry-pick, or revert the repository is part-way

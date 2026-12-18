@@ -17,7 +17,7 @@ fn model_for(current: DiffPlacement) -> ContextMenuModel {
                 label: placement.label().into(),
                 icon: (placement == current).then_some("icons/check.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::SetDiffPlacement { placement }),
             }),
     );

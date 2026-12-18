@@ -26,6 +26,7 @@ mod diff_hunk;
 mod diff_placement;
 mod explorer_operations;
 mod explorer_settings;
+mod export;
 mod file_browser_file;
 mod file_browser_folder;
 pub(super) mod file_history_commit;
@@ -73,7 +74,7 @@ fn external_diff_entry(
         label: "View diff in external tool".into(),
         icon: Some("icons/open_external.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::LaunchDifftool {
             repo_id,
             target,
@@ -85,6 +86,51 @@ fn external_diff_entry(
 /// The menu entry that compares a commit against the mark named `label`.
 pub(in crate::view) fn compare_with_mark_label(label: &str) -> SharedString {
     format!("Compare with {label}").into()
+}
+
+fn comparison_submenu(
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    commit_id: &CommitId,
+    label: &str,
+    icon: &'static str,
+) -> ContextMenuItem {
+    let mut items = vec![
+        ContextMenuItem::Entry {
+            label: format!("Mark {label} for comparison").into(),
+            icon: Some(icon.into()),
+            shortcut: None,
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::MarkForComparison {
+                repo_id,
+                commit_id: commit_id.clone(),
+                label: label.to_owned(),
+            }),
+        },
+        ContextMenuItem::Entry {
+            label: "Compare with working tree".into(),
+            icon: Some("icons/open_external.svg".into()),
+            shortcut: None,
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::CompareWithWorkingTree {
+                repo_id,
+                commit_id: commit_id.clone(),
+                label: label.to_owned(),
+            }),
+        },
+    ];
+    let mark = repo.and_then(|repo| repo.navigation.comparison_mark.as_ref());
+    items.extend(marked_comparison_entries(
+        repo_id,
+        commit_id,
+        label,
+        mark.map(|mark| (&mark.commit_id, mark.label.as_str())),
+    ));
+    ContextMenuItem::submenu(
+        "Compare",
+        "icons/git_compare.svg",
+        ContextMenuModel::new(items),
+    )
 }
 
 /// Comparing `commit_id` (named `label`) against the comparison mark: compare
@@ -105,7 +151,7 @@ fn marked_comparison_entries(
             label: compare_with_mark_label(mark_label),
             icon: Some("icons/open_external.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CompareWithMarked {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -116,7 +162,7 @@ fn marked_comparison_entries(
             label: "Compare with merge base".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CompareWithMergeBase {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -128,7 +174,7 @@ fn marked_comparison_entries(
         label: "Clear comparison mark".into(),
         icon: Some("icons/generic_close.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::ClearComparisonMark { repo_id }),
     });
     items
@@ -209,10 +255,11 @@ pub(super) fn push_copy_path_entries(
             label: "Copy absolute path".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CopyText {
-                text: path_text_for_copy(&absolute),
-            }),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::copy_text(
+                "Absolute path",
+                path_text_for_copy(&absolute),
+            )),
         });
     }
     // The root's relative path is empty text.
@@ -223,10 +270,11 @@ pub(super) fn push_copy_path_entries(
         label: "Copy relative path".into(),
         icon: Some("icons/copy.svg".into()),
         shortcut: relative_shortcut,
-        disabled: false,
-        action: Box::new(ContextMenuAction::CopyText {
-            text: path_text_for_copy(path),
-        }),
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::copy_text(
+            "Relative path",
+            path_text_for_copy(path),
+        )),
     });
 }
 
@@ -262,19 +310,69 @@ pub(super) fn context_menu_entry_debug_selector(label: &str) -> String {
     }
 }
 
-pub(super) fn selection_key(
-    model: &ContextMenuModel,
-    ix: usize,
-) -> Option<(std::mem::Discriminant<ContextMenuAction>, SharedString)> {
-    let ContextMenuItem::Entry { label, action, .. } = model.items.get(ix)? else {
+fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
+    let entries = [
+        ("Reset soft", "icons/refresh.svg", ResetMode::Soft),
+        ("Reset mixed", "icons/refresh.svg", ResetMode::Mixed),
+        ("Reset hard", "icons/warning.svg", ResetMode::Hard),
+    ]
+    .into_iter()
+    .map(|(label, icon, mode)| ContextMenuItem::Entry {
+        label: label.into(),
+        icon: Some(icon.into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::ResetPrompt {
+                repo_id,
+                target: target.to_owned(),
+                mode,
+            },
+        }),
+    })
+    .collect();
+    ContextMenuItem::Submenu {
+        label: "Reset",
+        icon: "icons/refresh.svg",
+        tone: components::ContextMenuTone::Danger,
+        menu: Rc::new(ContextMenuModel::new(entries)),
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) enum SelectionKey {
+    Entry(std::mem::Discriminant<ContextMenuAction>, SharedString),
+    HistoryRef(HistoryMenuRef),
+    Submenu(&'static str, Option<HistoryMenuRef>),
+}
+
+pub(super) fn selection_key(model: &ContextMenuModel, ix: usize) -> Option<SelectionKey> {
+    let item = model.items.get(ix)?;
+    if let ContextMenuItem::Submenu { label, .. } = item {
+        let group = model.groups.iter().find(|range| range.contains(&ix));
+        let target =
+            group.and_then(
+                |range| match context_menu_entry_action_at(model, range.start) {
+                    Some(ContextMenuAction::ToggleHistoryRefGroup { target }) => Some(target),
+                    _ => None,
+                },
+            );
+        return Some(SelectionKey::Submenu(label, target));
+    }
+    let ContextMenuItem::Entry { label, action, .. } = item else {
         return None;
     };
     let identity = match action.as_ref() {
-        ContextMenuAction::ToggleHistoryRefGroup { target } => format!("{target:?}").into(),
+        ContextMenuAction::ToggleHistoryRefGroup { target } => {
+            return Some(SelectionKey::HistoryRef(target.clone()));
+        }
         ContextMenuAction::PushWithTags { mode, .. } => mode.label().into(),
         _ => label.clone(),
     };
-    Some((std::mem::discriminant(action.as_ref()), identity))
+    Some(SelectionKey::Entry(
+        std::mem::discriminant(action.as_ref()),
+        identity,
+    ))
 }
 
 pub(super) fn context_menu_entry_action_at(
@@ -301,9 +399,10 @@ pub(in super::super) fn context_menu_activate_entry_ix(
     model: &ContextMenuModel,
     selected_ix: Option<usize>,
 ) -> Option<usize> {
-    selected_ix
-        .filter(|&ix| model.is_selectable(ix))
-        .or_else(|| model.first_selectable())
+    match selected_ix {
+        Some(ix) => model.is_selectable(ix).then_some(ix),
+        None => model.first_selectable(),
+    }
 }
 
 pub(in super::super) fn context_menu_shortcut_entry_ix(
@@ -316,12 +415,14 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
 
     model.items.iter().enumerate().find_map(|(ix, item)| {
         let ContextMenuItem::Entry {
-            shortcut, disabled, ..
+            shortcut,
+            disabled_reason,
+            ..
         } = item
         else {
             return None;
         };
-        if *disabled {
+        if disabled_reason.is_some() {
             return None;
         }
         let shortcut = shortcut.as_ref()?;
@@ -331,6 +432,19 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
             .next()
             .unwrap_or(shortcut.as_ref());
         shortcut_key.eq_ignore_ascii_case(key).then_some(ix)
+    })
+}
+
+pub(in super::super) fn context_menu_shortcut_target<'a>(
+    model: &'a ContextMenuModel,
+    key: &str,
+) -> Option<(&'a ContextMenuModel, usize)> {
+    if let Some(ix) = context_menu_shortcut_entry_ix(model, key) {
+        return Some((model, ix));
+    }
+    model.items.iter().find_map(|item| match item {
+        ContextMenuItem::Submenu { menu, .. } => context_menu_shortcut_target(menu, key),
+        _ => None,
     })
 }
 
@@ -730,6 +844,7 @@ impl PopoverHost {
                 Some(previous_commit_messages::model(self, *repo_id))
             }
             PopoverKind::RepoTabMenu { repo_id } => Some(repo_tab::model(self, *repo_id)),
+            PopoverKind::RepoTabGroupMenu(group) => Some(repo_tab::group_model(self, group, cx)),
             PopoverKind::CommitMenu {
                 repo_id,
                 commit_id,
@@ -876,7 +991,7 @@ impl PopoverHost {
                         label: format!("Collapse {label}").into(),
                         icon: Some("icons/chevron_down.svg".into()),
                         shortcut: None,
-                        disabled: false,
+                        disabled_reason: None,
                         action: Box::new(ContextMenuAction::SetSidebarCollapseKey {
                             collapse_key: key,
                             collapsed: true,
@@ -921,7 +1036,7 @@ impl PopoverHost {
                 copy_text,
                 copy_target,
             } => Some(diff_editor::model(
-                self.diff_renderer.read(cx).store.policy,
+                self.diff_renderer.read(cx),
                 context_actions,
                 *repo_id,
                 *area,
@@ -1024,15 +1139,23 @@ impl PopoverHost {
             } => Some(terminal::model(*repo_id, *session_seq, *context, cx)),
             _ => None,
         }?;
+        Some(self.decorate_context_menu(kind, model))
+    }
+
+    fn decorate_context_menu(
+        &self,
+        kind: &PopoverKind,
+        model: ContextMenuModel,
+    ) -> ContextMenuModel {
         let model = self
             .gate_bare_menu(model)
             .with_extension_entries(self.extension_menu_items.clone());
         // A section header's menu ends with hiding the section.
         let section = crate::view::panes::hidden_sections::section_of_menu(kind, &self.state.repos);
-        Some(match section {
+        match section {
             Some(section) => model.with_hide_section(section.key, &section.title),
             None => model,
-        })
+        }
     }
 
     /// What an "Add to .gitignore" action on `path` would cover, or `None` when
@@ -1104,15 +1227,23 @@ impl PopoverHost {
         &self,
         repo_id: RepoId,
         path: &std::path::Path,
-    ) -> Option<(
-        Vec<std::path::PathBuf>,
-        gitcomet_core::gitignore::GitignoreSuggestions,
-    )> {
-        let repo = self.state.repos.iter().find(|r| r.id == repo_id)?;
+    ) -> std::result::Result<
+        (
+            Vec<std::path::PathBuf>,
+            gitcomet_core::gitignore::GitignoreSuggestions,
+        ),
+        &'static str,
+    > {
+        let repo = self
+            .state
+            .repos
+            .iter()
+            .find(|r| r.id == repo_id)
+            .ok_or(OPEN_REPO_REASON)?;
         if repo.file_browser.source != gitcomet_core::domain::FileSource::WorkingDirectory
             || path.as_os_str().is_empty()
         {
-            return None;
+            return Err("Select a file or folder in the working tree.");
         }
         let paths: Vec<_> = if repo.file_browser.selection.paths.contains(path) {
             repo.file_browser.selection.paths.iter().cloned().collect()
@@ -1120,13 +1251,13 @@ impl PopoverHost {
             vec![path.to_path_buf()]
         };
         let Loadable::Ready(entries) = &repo.file_browser.entries else {
-            return None;
+            return Err("The file list is unavailable. Refresh the working tree first.");
         };
         let mut targets = Vec::new();
         for path in &paths {
             if matches!(&repo.submodules, Loadable::Ready(submodules) if submodules.iter().any(|submodule| submodule.path.as_path() == path))
             {
-                return None;
+                return Err("Submodules cannot be added to .gitignore here.");
             }
             let directory = entries.iter().any(|e| {
                 e.path.as_path() == path
@@ -1137,12 +1268,13 @@ impl PopoverHost {
                     .status_entry_for_path(DiffArea::Unstaged, path)
                     .is_some_and(|s| s.kind == gitcomet_core::domain::FileStatusKind::Untracked)
             {
-                return None;
+                return Err("Select only untracked files or folders.");
             }
             targets.push((path.clone(), directory));
         }
-        let suggestions = gitcomet_core::gitignore::suggestions_for_entries(&targets)?;
-        Some((paths, suggestions))
+        let suggestions = gitcomet_core::gitignore::suggestions_for_entries(&targets)
+            .ok_or("A selected path cannot be represented in .gitignore.")?;
+        Ok((paths, suggestions))
     }
 
     /// Seed the "Add to .gitignore" dialog when it opens.
@@ -1155,7 +1287,7 @@ impl PopoverHost {
         cx: &mut gpui::Context<Self>,
     ) {
         let target = if self.gitignore_explorer {
-            self.explorer_gitignore_target(repo_id, path)
+            self.explorer_gitignore_target(repo_id, path).ok()
         } else {
             self.add_to_gitignore_target(repo_id, area, path, cx)
         };
@@ -1355,177 +1487,45 @@ impl PopoverHost {
             .map(Into::into)
     }
 
-    /// Scrolls the least that fully shows the selected row, counting the area
-    /// under a visible scroll arrow as hidden. Reads the extents recorded in the
-    /// last prepaint; navigation does not change the rows, so they still hold.
-    fn scroll_context_menu_selection(&self, cx: &mut gpui::Context<Self>) {
-        let Some((top, height)) = self
-            .context_menu_selected_ix
-            .and_then(|ix| self.context_menu_row_extents.borrow().get(ix).copied())
-            .flatten()
-        else {
-            return;
-        };
-        let scroll = &self.context_menu_scroll;
-        let offset = scroll.offset();
-        let current = -offset.y;
-        let edge = super::popover_ui_scale(cx).px(components::MENU_SCROLL_ARROW_HEIGHT_PX);
-        let target = crate::kit::menu_placement::reveal_scroll(
-            top,
-            top + height,
-            scroll.bounds().size.height,
-            scroll.max_offset().y,
-            current,
-            edge,
-        );
-        if target != current {
-            scroll.set_offset(point(offset.x, -target));
-        }
-    }
-
     pub(super) fn context_menu_view(
         &mut self,
         kind: PopoverKind,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
-        let theme = AppTheme::current(cx);
-        let ui_scale = super::popover_ui_scale(cx);
-        let width = super::popover_width_spec(&kind).unwrap_or(super::DEFAULT_CONTEXT_MENU_WIDTH);
         let model = self
             .context_menu_model(&kind, cx)
             .unwrap_or_else(|| ContextMenuModel::new(vec![]));
-        self.context_menu_row_extents
-            .borrow_mut()
-            .resize(model.items.len(), None);
-        let row_extents = self.context_menu_row_extents.clone();
-        let menu_scroll = self.context_menu_scroll.clone();
-        let tooltip_host = self.tooltip_host.clone();
-        let slots = context_menu_slots(model.items.len(), &model.groups);
-
-        // No fallback highlight: the menu opens with nothing selected (like
-        // native menus), and hovering a disabled entry parks the selection on
-        // it, which renders as no highlight at all rather than jumping to the
-        // first selectable row.
-        let current_selected = self.context_menu_selected_ix;
-        let selected_for_render = current_selected.filter(|&ix| model.is_selectable(ix));
-
-        let reserve_icon_column = model.reserves_icon_column();
-        let generation = self.menu_generation;
         let menu_model = Rc::new(model);
-        let model_for_keys = Rc::clone(&menu_model);
+        self.submenus.sync(&menu_model);
+        self.menu_rows(menu_model, 0, cx).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _e: &MouseDownEvent, window, cx| {
+                // Entries activate on mouse-*up*, so without this the press
+                // would collapse the very selection a Copy entry reads.
+                crate::text_selection_owner::preserve(cx);
+                window.focus(&this.context_menu_focus_handle, cx);
+            }),
+        )
+    }
 
+    pub(super) fn menu_rows(
+        &self,
+        menu_model: Rc<ContextMenuModel>,
+        depth: usize,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let theme = AppTheme::current(cx);
+        let ui_scale = super::popover_ui_scale(cx);
+        let (menu_scroll, row_extents, selected) = self.menu_rows_state(depth, &menu_model);
+        let tooltip_host = self.tooltip_host.clone();
+        let slots = context_menu_slots(menu_model.items.len(), &menu_model.groups);
+        let reserve_icon_column = menu_model.has_icons();
+        let selected_for_render = selected.filter(|&ix| menu_model.is_selectable(ix));
         div()
             .flex()
             .flex_col()
             .items_stretch()
             .text_color(theme.colors.foreground.primary)
-            .min_w(width.min_px(ui_scale))
-            .max_w(width.max_px(ui_scale))
-            .track_focus(&self.context_menu_focus_handle)
-            // Tab moves the selection.
-            .key_context(gitcomet_ui_kit::focus_order::key_context(
-                "ContextMenu",
-                true,
-            ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _e: &MouseDownEvent, window, cx| {
-                    // Entries activate on mouse-*up*, so without this the press
-                    // would collapse the very selection a Copy entry reads.
-                    crate::text_selection_owner::preserve(cx);
-                    window.focus(&this.context_menu_focus_handle, cx);
-                }),
-            )
-            .on_key_down(
-                cx.listener(move |this, e: &gpui::KeyDownEvent, window, cx| {
-                    this.latch_context_menu_placement();
-                    let key = e.keystroke.key.as_str();
-                    let mods = e.keystroke.modifiers;
-                    if mods.control || mods.platform || mods.alt || mods.function {
-                        return;
-                    }
-
-                    match key {
-                        "escape" => {
-                            cx.stop_propagation();
-                            this.close_popover_and_restore_focus(window, cx);
-                        }
-                        "right" => {
-                            if let Some(ix) = this.context_menu_selected_ix
-                                && let Some(ContextMenuAction::ToggleHistoryRefGroup { target }) =
-                                    context_menu_entry_action_at(&model_for_keys, ix)
-                                && this.expanded_history_ref.as_ref() != Some(&target)
-                            {
-                                cx.stop_propagation();
-                                this.context_menu_activate_action(
-                                    ContextMenuAction::ToggleHistoryRefGroup { target },
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                        "left" => {
-                            if let Some(target) = this.expanded_history_ref.clone() {
-                                cx.stop_propagation();
-                                this.context_menu_activate_action(
-                                    ContextMenuAction::ToggleHistoryRefGroup { target },
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                        "up" | "down" | "tab" => {
-                            cx.stop_propagation();
-                            let backwards = key == "up" || (key == "tab" && mods.shift);
-                            let direction = if backwards { -1 } else { 1 };
-                            this.context_menu_selected_ix = model_for_keys
-                                .next_selectable(this.context_menu_selected_ix, direction);
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "home" => {
-                            cx.stop_propagation();
-                            this.context_menu_selected_ix = model_for_keys.first_selectable();
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "end" => {
-                            cx.stop_propagation();
-                            this.context_menu_selected_ix = model_for_keys.last_selectable();
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "enter" | "space" => {
-                            let Some(ix) = context_menu_activate_entry_ix(
-                                &model_for_keys,
-                                this.context_menu_selected_ix,
-                            ) else {
-                                return;
-                            };
-                            cx.stop_propagation();
-                            this.context_menu_activate_model_entry(
-                                generation,
-                                &model_for_keys,
-                                ix,
-                                window,
-                                cx,
-                            );
-                        }
-                        _ => {
-                            if let Some(ix) = context_menu_shortcut_entry_ix(&model_for_keys, key) {
-                                cx.stop_propagation();
-                                this.context_menu_activate_model_entry(
-                                    generation,
-                                    &model_for_keys,
-                                    ix,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                    }
-                }),
-            )
             .on_children_prepainted({
                 let slots = slots.clone();
                 record_row_extents(row_extents.clone(), menu_scroll.clone(), move |child| {
@@ -1574,143 +1574,19 @@ impl PopoverHost {
                         .id(("context_menu_label", ix))
                         .into_any_element(),
                         ContextMenuItem::Segmented { label, segments } => {
-                            // The kit's segmented control, as the diff toolbar's
-                            // Inline/Split uses.
-                            let mut control = components::SegmentedControl::new(
-                                SharedString::from(format!("context_menu_segmented_{ix}")),
-                            );
-                            let mut actions = Vec::with_capacity(segments.len());
-                            for segment in segments.iter().cloned() {
-                                let ContextMenuSegment {
-                                    id,
-                                    label,
-                                    tooltip,
-                                    selected,
-                                    action,
-                                } = segment;
-                                actions.push(action);
-                                let mut part =
-                                    components::Segment::new(id, label).selected(selected);
-                                if let Some(tooltip) = tooltip {
-                                    part = part.tooltip(tooltip, Vec::new());
-                                }
-                                control = control.segment(part);
-                            }
-                            let control = control.render(
+                            self.menu_segments(ix, label, segments, theme, ui_scale, cx)
+                        }
+                        ContextMenuItem::Submenu { .. } | ContextMenuItem::Entry { .. } => self
+                            .menu_action_row(
+                                &menu_model,
+                                depth,
+                                ix,
+                                selected_for_render == Some(ix),
+                                reserve_icon_column,
                                 theme,
                                 ui_scale,
                                 cx,
-                                move |this, index, window, cx| {
-                                    if let Some(action) = actions.get(index) {
-                                        this.context_menu_activate_action(
-                                            action.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    }
-                                },
-                            );
-                            components::context_menu_label(
-                                theme,
-                                ui_scale,
-                                label.clone(),
-                                Some(tooltip_host.clone()),
-                                cx,
-                            )
-                            .id(("context_menu_segmented_row", ix))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(control)
-                            .into_any_element()
-                        }
-                        ContextMenuItem::Entry {
-                            label,
-                            icon,
-                            shortcut,
-                            disabled,
-                            action,
-                        } => {
-                            let selected = selected_for_render == Some(ix);
-                            let debug_selector = menu_model
-                                .entry_debug_selectors
-                                .get(&ix)
-                                .map(|selector| selector.to_string())
-                                .unwrap_or_else(|| {
-                                    context_menu_entry_debug_selector(label.as_ref())
-                                });
-                            let tooltip_text = menu_model
-                                .entry_tooltips
-                                .get(&ix)
-                                .cloned()
-                                .or_else(|| context_menu_entry_tooltip(action.as_ref()));
-                            let tooltip_host_for_move = tooltip_host.clone();
-                            let tooltip_text_for_move = tooltip_text.clone();
-                            let tooltip_host_for_hover = tooltip_host.clone();
-                            let activate_on_release = Rc::clone(&menu_model);
-                            let (icon_slot, tone) =
-                                crate::view::menu_presentation::entry_presentation(
-                                    label.as_ref(),
-                                    icon.clone(),
-                                    action.as_ref(),
-                                    reserve_icon_column,
-                                );
-                            let tone = menu_model.entry_tones.get(&ix).copied().unwrap_or(tone);
-                            let row = components::ContextMenuEntry::new(
-                                ("context_menu_entry", ix),
-                                label.clone(),
-                            )
-                            .detail(menu_model.entry_details.get(&ix).cloned())
-                            .icon(icon_slot)
-                            .tone(tone)
-                            .shortcut(shortcut.clone())
-                            .shortcut_keycaps(menu_model.shortcut_keycaps)
-                            .selected(selected)
-                            .disabled(*disabled)
-                            .tooltip_host(tooltip_host.clone())
-                            .render(theme, ui_scale, cx)
-                            .debug_selector(move || debug_selector.clone());
-
-                            row.on_mouse_move(cx.listener(
-                                move |this, event: &MouseMoveEvent, _w, cx| {
-                                    this.context_menu_selected_ix = Some(ix);
-                                    if let Some(tooltip_text) = tooltip_text_for_move.as_ref() {
-                                        let _ = tooltip_host_for_move.update(cx, |host, cx| {
-                                            host.on_mouse_moved(event.position, cx);
-                                            host.set_tooltip_text_if_changed(
-                                                Some(tooltip_text.clone()),
-                                                cx,
-                                            );
-                                        });
-                                    }
-                                    cx.notify();
-                                },
-                            ))
-                            .on_hover(cx.listener(move |this, hovering: &bool, _w, cx| {
-                                if *hovering {
-                                    this.context_menu_selected_ix = Some(ix);
-                                    cx.notify();
-                                } else if let Some(tooltip_text) = tooltip_text.as_ref() {
-                                    let _ = tooltip_host_for_hover.update(cx, |host, cx| {
-                                        host.clear_tooltip_if_matches(tooltip_text, cx);
-                                    });
-                                }
-                            }))
-                            .on_menu_activate(
-                                *disabled,
-                                cx.listener(move |this, _e: &ClickEvent, window, cx| {
-                                    this.context_menu_activate_model_entry(
-                                        generation,
-                                        &activate_on_release,
-                                        ix,
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .into_any_element()
-                        }
+                            ),
                     }),
                 &slots,
                 theme,
@@ -1718,6 +1594,154 @@ impl PopoverHost {
                 &row_extents,
                 &menu_scroll,
             ))
+    }
+
+    fn menu_segments(
+        &self,
+        ix: usize,
+        label: &SharedString,
+        segments: &[ContextMenuSegment],
+        theme: AppTheme,
+        ui_scale: crate::ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let mut control = components::SegmentedControl::new(SharedString::from(format!(
+            "context_menu_segmented_{ix}"
+        )));
+        let mut actions = Vec::with_capacity(segments.len());
+        for segment in segments.iter().cloned() {
+            let ContextMenuSegment {
+                id,
+                label,
+                tooltip,
+                selected,
+                action,
+            } = segment;
+            actions.push(action);
+            let mut part = components::Segment::new(id, label).selected(selected);
+            if let Some(tooltip) = tooltip {
+                part = part.tooltip(tooltip, Vec::new());
+            }
+            control = control.segment(part);
+        }
+        let control = control.render(theme, ui_scale, cx, move |this, index, window, cx| {
+            if let Some(action) = actions.get(index) {
+                this.context_menu_activate_action(action.clone(), window, cx);
+            }
+        });
+        components::context_menu_label(
+            theme,
+            ui_scale,
+            label.clone(),
+            Some(self.tooltip_host.clone()),
+            cx,
+        )
+        .id(("context_menu_segmented_row", ix))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(control)
+        .into_any_element()
+    }
+
+    fn menu_action_row(
+        &self,
+        menu_model: &Rc<ContextMenuModel>,
+        depth: usize,
+        ix: usize,
+        selected: bool,
+        reserve_icon_column: bool,
+        theme: AppTheme,
+        ui_scale: crate::ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let item = &menu_model.items[ix];
+        let generation = self.menu_generation;
+        let picker_root = self.picker_row_menu.is_some() && depth == 0;
+        let disabled = !item.is_selectable();
+        let (label, entry, default_tooltip) = match item {
+            ContextMenuItem::Submenu {
+                label, icon, tone, ..
+            } => {
+                let entry = components::ContextMenuEntry::new(("context_menu_entry", ix), *label)
+                    .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
+                    .tone(*tone)
+                    .submenu(self.submenus.expanded(depth, ix));
+                (*label, entry, None)
+            }
+            ContextMenuItem::Entry {
+                label,
+                icon,
+                shortcut,
+                action,
+                ..
+            } => {
+                let (icon_slot, tone) = crate::view::menu_presentation::entry_presentation(
+                    label.as_ref(),
+                    icon.clone(),
+                    action.as_ref(),
+                    reserve_icon_column,
+                );
+                let entry =
+                    components::ContextMenuEntry::new(("context_menu_entry", ix), label.clone())
+                        .icon(icon_slot)
+                        .tone(tone)
+                        .shortcut(shortcut.clone())
+                        .shortcut_keycaps(menu_model.shortcut_keycaps);
+                (label.as_ref(), entry, context_menu_entry_tooltip(action))
+            }
+            _ => unreachable!(),
+        };
+        let selector = if picker_root {
+            format!("picker_row_action_{ix}")
+        } else {
+            menu_model
+                .entry_debug_selectors
+                .get(&ix)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| context_menu_entry_debug_selector(label))
+        };
+        let tooltip_text = menu_model
+            .tooltip(ix)
+            .cloned()
+            .or(default_tooltip)
+            .or_else(|| disabled.then_some("There are no actions for this selection.".into()));
+        let has_tooltip = tooltip_text.is_some();
+        let move_model = menu_model.clone();
+        let activate_model = menu_model.clone();
+        entry
+            .detail(menu_model.entry_details.get(&ix).cloned())
+            .selected(selected)
+            .disabled_reason(tooltip_text.clone().filter(|_| disabled))
+            .tooltip_host(self.tooltip_host.clone())
+            .render(theme, ui_scale, cx)
+            .role(gpui::Role::MenuItem)
+            .when(selected && depth == self.submenus.active_depth(), |row| {
+                row.aria_active_descendant()
+            })
+            .debug_selector(move || selector.clone())
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                this.hover_menu_row(depth, &move_model, ix, cx);
+                if has_tooltip {
+                    let _ = this.tooltip_host.update(cx, |host, cx| {
+                        host.on_mouse_moved(event.position, cx);
+                    });
+                }
+            }))
+            .on_hover_region(
+                move |_, _| Some(tooltip_text.clone()),
+                cx.listener(move |this, hovered, window, cx| {
+                    this.menu_row_hover_changed(depth, ix, hovered, window, cx);
+                }),
+            )
+            .on_menu_activate(
+                disabled,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.activate_menu_row(generation, depth, &activate_model, ix, window, cx);
+                }),
+            )
+            .into_any_element()
     }
 }
 
@@ -1812,6 +1836,46 @@ fn group_context_menu_rows(
     out
 }
 
+fn index_patch_disabled_reason(
+    pane: &crate::view::DiffRenderer,
+    has_patch: bool,
+) -> Option<SharedString> {
+    patch_disabled_reason(pane, pane.store.index_patch_disabled_reason(), has_patch)
+}
+
+fn patch_disabled_reason(
+    pane: &crate::view::DiffRenderer,
+    blocked: Option<&'static str>,
+    has_patch: bool,
+) -> Option<SharedString> {
+    if let Some(reason) = blocked {
+        return Some(reason.into());
+    }
+    if has_patch {
+        return None;
+    }
+    let reason = if pane.displays_converted_payload() {
+        "Line and hunk actions require the original, unconverted file content."
+    } else if let Some(reason) = pane.inline_diff_read_only_reason() {
+        reason
+    } else if pane.is_file_preview_active() {
+        "Whole-file previews do not support line or hunk actions."
+    } else if !matches!(
+        pane.rendered_diff_target(),
+        Some(DiffTarget::WorkingTree { .. })
+    ) {
+        "Line and hunk actions require staged or unstaged changes."
+    } else {
+        "Select changes that can be applied as a patch."
+    };
+    Some(reason.into())
+}
+
+fn edit_file_disabled_reason(path: &std::path::Path) -> Option<SharedString> {
+    crate::view::should_bypass_text_file_preview_for_path(path)
+        .then_some("Image files cannot be edited in the text editor.".into())
+}
+
 fn interactive_rebase_action_menu_model(
     ix: usize,
     can_squash: bool,
@@ -1828,7 +1892,9 @@ fn interactive_rebase_action_menu_model(
             // would re-promote the instant it were picked back — so `pick`
             // locks for the position rather than turning into a surprise
             // reword. Demote a target by dropping it or removing the squash.
-            disabled: pick_locked,
+            disabled_reason: (pick_locked).then_some(
+                "This commit is the target of a squash and must stay set to reword.".into(),
+            ),
             action: Box::new(ContextMenuAction::SetInteractiveRebaseAction {
                 ix,
                 action: InteractiveRebaseAction::Pick,
@@ -1838,7 +1904,7 @@ fn interactive_rebase_action_menu_model(
             label: "reword".into(),
             icon: None,
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetInteractiveRebaseAction {
                 ix,
                 action: InteractiveRebaseAction::Reword,
@@ -1848,7 +1914,8 @@ fn interactive_rebase_action_menu_model(
             label: "drop".into(),
             icon: None,
             shortcut: None,
-            disabled: !can_drop,
+            disabled_reason: (!can_drop)
+                .then_some("Keep at least one commit in the rebase.".into()),
             action: Box::new(ContextMenuAction::SetInteractiveRebaseAction {
                 ix,
                 action: InteractiveRebaseAction::Drop,
@@ -1860,7 +1927,7 @@ fn interactive_rebase_action_menu_model(
             label: "squash".into(),
             icon: None,
             shortcut: None,
-            disabled: !can_squash,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetInteractiveRebaseAction {
                 ix,
                 action: InteractiveRebaseAction::Squash,
@@ -1877,7 +1944,7 @@ fn interactive_rebase_autosquash_menu_model() -> ContextMenuModel {
         label: mode.label().into(),
         icon: None,
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::SetInteractiveRebaseAutosquashMode { mode }),
     };
     ContextMenuModel::new(vec![
@@ -1932,6 +1999,62 @@ mod tests {
     }
 
     #[test]
+    fn extension_menu_actions_preserve_supplied_reasons_and_handle_blank_tooltips() {
+        use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+
+        let action =
+            || HostedMenuItem::action(HostedAction::new("Extension action", |_| {})).disabled(true);
+        let menu = ContextMenuModel::new(Vec::new()).with_extension_entries(vec![
+            action().with_tooltip("Choose a destination first."),
+            action().with_tooltip("  "),
+            action(),
+        ]);
+        assert_eq!(
+            menu.tooltip(1).map(AsRef::as_ref),
+            Some("Choose a destination first.")
+        );
+        assert_eq!(
+            menu.tooltip(2).map(AsRef::as_ref),
+            Some("The extension disabled this action.")
+        );
+        assert_eq!(menu.tooltip(2), menu.tooltip(3));
+        assert!(menu.first_selectable().is_none());
+    }
+
+    #[test]
+    fn disabled_reasons_take_precedence_over_help_and_follow_submenus() {
+        let entry = |reason: Option<&'static str>| ContextMenuItem::Entry {
+            label: "Fetch".into(),
+            icon: None,
+            shortcut: None,
+            disabled_reason: reason.map(Into::into),
+            action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(1) }),
+        };
+        let reason = "No remote is configured.";
+        let menu = ContextMenuModel::new(vec![entry(None), entry(None), entry(Some(reason))])
+            .with_entry_tooltips(FxHashMap::from_iter([
+                (1, "Fetch all remotes".into()),
+                (2, "Old help".into()),
+            ]));
+        assert_eq!(menu.tooltip(0), None);
+        assert_eq!(
+            menu.tooltip(1).map(AsRef::as_ref),
+            Some("Fetch all remotes")
+        );
+        assert_eq!(menu.tooltip(2).map(AsRef::as_ref), Some(reason));
+        let blocked = ContextMenuModel::new(vec![
+            ContextMenuItem::Header("Remotes".into()),
+            entry(Some(reason)),
+        ]);
+        let parent = ContextMenuModel::new(vec![
+            ContextMenuItem::submenu("Enabled", "icon", menu),
+            ContextMenuItem::submenu("Disabled", "icon", blocked),
+        ]);
+        assert_eq!(parent.tooltip(0), None);
+        assert_eq!(parent.tooltip(1).map(AsRef::as_ref), Some(reason));
+    }
+
+    #[test]
     fn context_menu_shortcut_entry_ix_matches_first_enabled_single_character_entry() {
         let model = ContextMenuModel::new(vec![
             ContextMenuItem::Header("Test".into()),
@@ -1939,28 +2062,28 @@ mod tests {
                 label: "Disabled A".into(),
                 icon: None,
                 shortcut: Some("A".into()),
-                disabled: true,
+                disabled_reason: Some("No remote is configured.".into()),
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(1) }),
             },
             ContextMenuItem::Entry {
                 label: "Enter".into(),
                 icon: None,
                 shortcut: Some("Enter".into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(2) }),
             },
             ContextMenuItem::Entry {
                 label: "Ctrl Copy".into(),
                 icon: None,
                 shortcut: Some(secondary_shortcut("C").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(3) }),
             },
             ContextMenuItem::Entry {
                 label: "Enabled A".into(),
                 icon: None,
                 shortcut: Some("A".into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(4) }),
             },
         ]);
@@ -1973,36 +2096,36 @@ mod tests {
     }
 
     #[test]
-    fn context_menu_activate_entry_ix_prefers_selected_entry_and_falls_back_to_first_selectable() {
+    fn context_menu_activation_never_substitutes_another_item_for_a_disabled_or_stale_selection() {
         let model = ContextMenuModel::new(vec![
             ContextMenuItem::Header("Test".into()),
             ContextMenuItem::Entry {
                 label: "Disabled".into(),
                 icon: None,
                 shortcut: Some("D".into()),
-                disabled: true,
+                disabled_reason: Some("No remote is configured.".into()),
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(1) }),
             },
             ContextMenuItem::Entry {
                 label: "First".into(),
                 icon: None,
                 shortcut: Some("Enter".into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(2) }),
             },
             ContextMenuItem::Entry {
                 label: "Second".into(),
                 icon: None,
                 shortcut: Some("S".into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(3) }),
             },
         ]);
 
         assert_eq!(context_menu_activate_entry_ix(&model, None), Some(2));
         assert_eq!(context_menu_activate_entry_ix(&model, Some(3)), Some(3));
-        assert_eq!(context_menu_activate_entry_ix(&model, Some(1)), Some(2));
-        assert_eq!(context_menu_activate_entry_ix(&model, Some(99)), Some(2));
+        assert_eq!(context_menu_activate_entry_ix(&model, Some(1)), None);
+        assert_eq!(context_menu_activate_entry_ix(&model, Some(99)), None);
     }
 
     #[test]

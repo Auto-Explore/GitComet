@@ -164,6 +164,18 @@ fn start_cherry_pick_asks_whether_to_commit(cx: &mut gpui::TestAppContext) {
         let _ = window.draw(app);
     });
 
+    for (selector, reason) in [
+        ("up_1", "This commit is already first in the list."),
+        ("down_0", "This commit is already last in the list."),
+        ("irebase_reset", "There are no plan changes to reset."),
+    ] {
+        assert_eq!(
+            crate::kit::test_support::hover_tooltip(cx, selector).as_deref(),
+            Some(reason),
+            "{selector}"
+        );
+    }
+
     click(cx, "irebase_start");
     cx.update(|window, app| {
         let _ = window.draw(app);

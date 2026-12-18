@@ -1227,6 +1227,35 @@ fn commit_message_edited_during_commit_survives_success(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+fn commit_buttons_explain_disabled_states_and_restore_shortcuts(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::hover_tooltip;
+
+    let (view, cx) = new_commit_view(cx);
+    let id = RepoId(64);
+    commit_box_window(cx, &view, app_state_with_repo(staged_repo(64), id));
+    for button in ["commit_button", "commit_and_push_button"] {
+        assert_eq!(
+            hover_tooltip(cx, button).as_deref(),
+            Some("Enter a commit message.")
+        );
+    }
+    set_commit_box_text(cx, &view, "Ready to commit");
+    cx.run_until_parked();
+    let shortcut = crate::kit::components::secondary_shortcut("Enter");
+    assert_eq!(
+        hover_tooltip(cx, "commit_button"),
+        Some(format!("Commit staged changes ({shortcut})").into())
+    );
+    let mut repo = staged_repo(64);
+    repo.commit_in_flight = 1;
+    commit_box_window(cx, &view, app_state_with_repo(repo, id));
+    assert_eq!(
+        hover_tooltip(cx, "commit_and_push_button").as_deref(),
+        Some("Wait for the current commit to finish.")
+    );
+}
+
+#[gpui::test]
 fn failed_amend_keeps_commit_message_and_amend_toggle(cx: &mut gpui::TestAppContext) {
     let (view, cx) = new_commit_view(cx);
     let repo_id = gitcomet_state::model::RepoId(64);

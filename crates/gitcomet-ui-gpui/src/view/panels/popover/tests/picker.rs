@@ -1269,8 +1269,8 @@ fn repo_picker_row_menu_takes_over_navigation_and_escape(cx: &mut gpui::TestAppC
             vec![
                 ("Pin repository", false),
                 ("Activate", true),
-                ("Repository Settings…", false),
                 ("Open repository location", false),
+                ("Repository Settings", false),
                 ("Copy absolute path", false),
                 ("Close repository", false),
             ]
@@ -1284,8 +1284,8 @@ fn repo_picker_row_menu_takes_over_navigation_and_escape(cx: &mut gpui::TestAppC
             vec![
                 ("Pin repository", false),
                 ("Open repository", false),
-                ("Repository Settings…", false),
                 ("Open repository location", false),
+                ("Repository Settings", false),
                 ("Copy absolute path", false),
                 ("Remove from recently closed", false),
             ]
@@ -2314,8 +2314,10 @@ fn row_menu_labels(
         .into_iter()
         .filter_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } => Some((label.to_string(), disabled)),
+                label,
+                disabled_reason,
+                ..
+            } => Some((label.to_string(), disabled_reason.is_some())),
             _ => None,
         })
         .collect()
@@ -2430,7 +2432,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
             assert!(model.items.iter().any(|item| {
                 let ContextMenuItem::Entry {
                     action,
-                    disabled: false,
+                    disabled_reason: None,
                     ..
                 } = item
                 else {
@@ -2547,6 +2549,44 @@ fn sectioned_row_names(
 /// The popover occludes the root view's mouse tracking, so without its own
 /// mouse-move forwarding the tooltip host keeps anchoring truncated-text
 /// tooltips to wherever the pointer sat before the popover opened.
+#[gpui::test]
+fn disabled_menu_rows_explain_why_on_hover_and_clear_on_leave(cx: &mut gpui::TestAppContext) {
+    let (store, events, _repo, _workdir) = create_tracking_store("disabled-menu-hover");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let host = cx.update(|window, app| {
+        let _ = window.draw(app);
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.open_popover_at(
+                PopoverKind::RepoTabMenu { repo_id },
+                gpui::point(gpui::px(80.0), gpui::px(60.0)),
+                window,
+                cx,
+            );
+        });
+        let _ = window.draw(app);
+        view.read(app).tooltip_host_for_test()
+    });
+    let row = cx
+        .debug_bounds("context_menu_activate")
+        .expect("active repository");
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, app| host.read(app).tooltip_text_for_test())
+            .as_deref(),
+        Some("This repository is already active.")
+    );
+    let close = cx.debug_bounds("context_menu_close").unwrap();
+    cx.simulate_mouse_move(close.center(), None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, app| host.read(app).tooltip_text_for_test()),
+        None
+    );
+}
+
 #[gpui::test]
 fn popover_feeds_pointer_positions_to_the_tooltip_host(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("popover-tooltip-anchor");

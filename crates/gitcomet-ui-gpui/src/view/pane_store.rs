@@ -78,6 +78,9 @@ fn bound_worktree(state: &AppState, binding: DiffBinding) -> Option<std::path::P
         .map(std::path::Path::to_path_buf)
 }
 
+pub(in crate::view) const LINKED_WORKTREE_READ_ONLY: &str =
+    "This preview is read-only. Open the linked worktree in its own tab to make changes.";
+
 /// Prepared on the input thread. The store worker and a possible backend
 /// reopen are reached only from the same background job as the read.
 pub(in crate::view) struct RepositoryRead {
@@ -163,6 +166,27 @@ impl PaneStore {
     /// every save edits, and one that stages is staging too.
     pub(in crate::view) fn admits_save(&self, stage: bool) -> bool {
         !self.read_only && self.policy.allow_edit && (!stage || self.policy.allow_stage)
+    }
+
+    pub(in crate::view) fn index_patch_disabled_reason(&self) -> Option<&'static str> {
+        self.patch_restriction(
+            self.policy.allow_stage,
+            "The staging area is read-only in this view.",
+        )
+    }
+
+    pub(in crate::view) fn worktree_patch_disabled_reason(&self) -> Option<&'static str> {
+        self.patch_restriction(
+            self.policy.allow_edit,
+            "Working tree files are read-only in this view.",
+        )
+    }
+
+    fn patch_restriction(&self, allowed: bool, reason: &'static str) -> Option<&'static str> {
+        if self.linked {
+            return Some(LINKED_WORKTREE_READ_ONLY);
+        }
+        (!allowed).then_some(reason)
     }
 
     pub fn set_policy(&mut self, policy: DiffPanePolicy) {

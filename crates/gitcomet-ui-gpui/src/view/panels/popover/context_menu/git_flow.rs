@@ -12,12 +12,10 @@ use gitcomet_core::git_flow::config::TopicType;
 use gitcomet_core::git_flow::integrate::integrate_parent;
 use gitcomet_core::git_flow::next_action::{FlowAction, next_actions, type_label};
 use gitcomet_state::model::{RepoId, RepoState};
-use gpui::SharedString;
-use rustc_hash::FxHashMap;
 
 /// "Set up Git Flow", or "Git Flow settings" once it is set up, with the
 /// reason when it is off.
-pub(super) fn section_entry(repo: &RepoState) -> (ContextMenuItem, Option<SharedString>) {
+pub(super) fn section_entry(repo: &RepoState) -> ContextMenuItem {
     let configured = flow_config(repo).is_some();
     let (label, icon) = if configured {
         ("Git Flow settings", "icons/cog.svg")
@@ -31,16 +29,15 @@ pub(super) fn section_entry(repo: &RepoState) -> (ContextMenuItem, Option<Shared
     } else {
         None
     };
-    let entry = ContextMenuItem::Entry {
+    ContextMenuItem::Entry {
         label: label.into(),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled: reason.is_some(),
+        disabled_reason: reason.map(Into::into),
         action: Box::new(ContextMenuAction::OpenSettings(
             crate::view::settings_window::SettingsDestination::GitFlow(repo.spec.workdir.clone()),
         )),
-    };
-    (entry, reason.map(Into::into))
+    }
 }
 
 /// Heads what the badge suggests doing next.
@@ -53,21 +50,16 @@ pub(super) fn start_entry(
     repo: &RepoState,
     topic: &TopicType,
     name: String,
-) -> (ContextMenuItem, Option<SharedString>) {
-    let disabled = repo.is_bare();
-    let entry = ContextMenuItem::Entry {
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
         label: format!("Start {}", type_label(&topic.id).to_lowercase()).into(),
         icon: Some("icons/git_branch.svg".into()),
         shortcut: None,
-        disabled,
+        disabled_reason: repo.is_bare().then(|| WORKING_TREE_REQUIRED_MESSAGE.into()),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::git_flow(repo_id, GitFlowPopoverKind::start(topic, name)),
         }),
-    };
-    (
-        entry,
-        disabled.then(|| WORKING_TREE_REQUIRED_MESSAGE.into()),
-    )
+    }
 }
 
 /// "Finish <type> “<name>”" for a branch Git Flow finishes; `None` for
@@ -87,7 +79,7 @@ fn finish_entry(
         .into(),
         icon: Some("icons/git_merge.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::git_flow(
                 repo_id,
@@ -112,7 +104,7 @@ fn update_entry(
         label: format!("Update from {}", topic_target(repo, topic, branch)).into(),
         icon: Some("icons/arrow_down.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::git_flow(
                 repo_id,
@@ -137,7 +129,7 @@ fn integrate_entry(
         label: format!("Integrate into {}", parent.name).into(),
         icon: Some("icons/arrow_up.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::git_flow(
                 repo_id,
@@ -169,7 +161,7 @@ fn continue_entry(
     repo_id: RepoId,
     repo: &RepoState,
     pause: GitFlowPause<'_>,
-) -> Option<(ContextMenuItem, Option<SharedString>)> {
+) -> Option<ContextMenuItem> {
     let GitFlowPause::Paused {
         resume: Some(resume),
         command,
@@ -182,15 +174,13 @@ fn continue_entry(
         GitFlowResume::RetryPush => "Retry push".to_owned(),
         GitFlowResume::Continue => format!("Continue {}", command.noun()),
     };
-    let unavailable = continue_unavailable(repo);
-    let entry = ContextMenuItem::Entry {
+    Some(ContextMenuItem::Entry {
         label: label.into(),
         icon: Some("icons/check.svg".into()),
         shortcut: None,
-        disabled: unavailable.is_some(),
+        disabled_reason: continue_unavailable(repo).map(Into::into),
         action: Box::new(ContextMenuAction::GitFlow { repo_id, resume }),
-    };
-    Some((entry, unavailable.map(SharedString::from)))
+    })
 }
 
 /// "Abort finish" and the like, or the discard of a record that can't be read.
@@ -203,7 +193,7 @@ fn abort_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> ContextMenuItem {
         label: label.into(),
         icon: Some("icons/generic_close.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::git_flow(repo_id, GitFlowPopoverKind::AbortConfirm),
         }),
@@ -221,7 +211,7 @@ pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMe
     };
     let actions = next_actions(config, checked_out_branch(repo), git_flow_paused(repo));
     let pause = git_flow_pause(repo);
-    let entries = |actions: &[FlowAction]| -> Vec<(ContextMenuItem, Option<SharedString>)> {
+    let entries = |actions: &[FlowAction]| -> Vec<ContextMenuItem> {
         actions
             .iter()
             .filter_map(|action| match action {
@@ -230,40 +220,31 @@ pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMe
                     .iter()
                     .find(|topic| topic.id == *type_id)
                     .map(|topic| start_entry(repo_id, repo, topic, String::new())),
-                FlowAction::Finish { branch } => {
-                    finish_entry(repo_id, Some(repo), branch).map(|entry| (entry, None))
-                }
+                FlowAction::Finish { branch } => finish_entry(repo_id, Some(repo), branch),
                 FlowAction::Continue => {
                     pause.and_then(|pause| continue_entry(repo_id, repo, pause))
                 }
-                FlowAction::Abort => pause.map(|pause| (abort_entry(repo_id, pause), None)),
+                FlowAction::Abort => pause.map(|pause| abort_entry(repo_id, pause)),
                 FlowAction::UpdateFromParent { branch } => {
-                    update_entry(repo_id, Some(repo), branch).map(|entry| (entry, None))
+                    update_entry(repo_id, Some(repo), branch)
                 }
             })
             .collect()
     };
     let mut items = Vec::new();
-    let mut tooltips = FxHashMap::default();
-    let mut push = |(entry, reason): (ContextMenuItem, Option<SharedString>)| {
-        if let Some(reason) = reason {
-            tooltips.insert(items.len(), reason);
-        }
-        items.push(entry);
-    };
     let recommended = entries(&actions.recommended);
     if !recommended.is_empty() {
-        push((ContextMenuItem::Header(RECOMMENDED.into()), None));
-        recommended.into_iter().for_each(&mut push);
-        push((ContextMenuItem::Separator, None));
+        items.push(ContextMenuItem::Header(RECOMMENDED.into()));
+        items.extend(recommended);
+        items.push(ContextMenuItem::Separator);
     }
     let others = entries(&actions.others);
     if !others.is_empty() {
-        others.into_iter().for_each(&mut push);
-        push((ContextMenuItem::Separator, None));
+        items.extend(others);
+        items.push(ContextMenuItem::Separator);
     }
-    push(section_entry(repo));
-    ContextMenuModel::new(items).with_entry_tooltips(tooltips)
+    items.push(section_entry(repo));
+    ContextMenuModel::new(items)
 }
 
 /// "Start <type>" in the folder of a branch type's prefix, `feature/`.
@@ -271,7 +252,7 @@ pub(super) fn folder_start_entry(
     this: &PopoverHost,
     repo_id: RepoId,
     path: &str,
-) -> Option<(ContextMenuItem, Option<SharedString>)> {
+) -> Option<ContextMenuItem> {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id)?;
     let prefix = format!("{path}/");
     let topic = flow_config(repo)?

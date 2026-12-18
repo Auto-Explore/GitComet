@@ -210,6 +210,16 @@ pub(in crate::view) struct ExtensionMenuEntry {
     pub(in crate::view) repository_requirement: gitcomet_core::domain::RepositoryRequirement,
 }
 
+pub(in crate::view) fn menu_action_tooltip(
+    disabled: bool,
+    tooltip: Option<&SharedString>,
+) -> Option<SharedString> {
+    tooltip
+        .filter(|text| !text.trim().is_empty())
+        .cloned()
+        .or_else(|| disabled.then_some("The extension disabled this action.".into()))
+}
+
 /// The extension entries of `location`, in registration order; none while
 /// commands are not offered.
 pub(in crate::view) fn menu_entries(location: MenuLocation, cx: &App) -> Rc<[ExtensionMenuEntry]> {
@@ -1413,6 +1423,7 @@ impl WindowHostImpl for HostWindow {
                 use gitcomet_extension_api::{HostedAction, HostedMenuItem};
                 let absolute = workdir.join(&path).to_string_lossy().into_owned();
                 let relative = path.to_string_lossy().into_owned();
+                let window = self.window_id;
                 // Linked-worktree files are read-only. Never offer main-checkout
                 // staging or editing actions against a different worktree.
                 self.open_menu(
@@ -1421,20 +1432,24 @@ impl WindowHostImpl for HostWindow {
                         HostedMenuItem::action(HostedAction::new(
                             "Copy relative path",
                             move |cx| {
-                                crate::clipboard::write_text(
-                                    cx,
+                                crate::clipboard::copy_text(
+                                    window,
                                     relative.clone(),
                                     crate::clipboard::CopySource::ContextMenu,
+                                    "Relative path",
+                                    cx,
                                 )
                             },
                         )),
                         HostedMenuItem::action(HostedAction::new(
                             "Copy absolute path",
                             move |cx| {
-                                crate::clipboard::write_text(
-                                    cx,
+                                crate::clipboard::copy_text(
+                                    window,
                                     absolute.clone(),
                                     crate::clipboard::CopySource::ContextMenu,
+                                    "Absolute path",
+                                    cx,
                                 )
                             },
                         )),

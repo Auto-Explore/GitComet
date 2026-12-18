@@ -7,6 +7,12 @@ Spacious continues the same step further again. Density changes spacing only —
 font sizes are a separate setting. Staging actions and the commit composer keep
 their existing positions.
 
+Right-click menus and submenus follow the same density and UI scale. At
+100% scale they are at least 280 px wide when there is room. They shrink
+to fit smaller windows. A rounded highlight marks the active row. Delete
+and remove actions use red icons with regular text. Keyboard hints and
+submenu arrows align on the right.
+
 Font sizes are saved separately and apply immediately across open windows:
 
 | Setting | Default | Range | Applies to |
@@ -33,6 +39,92 @@ extension pop-outs have the same fixed bar, and on macOS the traffic lights are
 centred on it. The window frame's resize border is not part of this and still
 follows the UI scale.
 
+## Repository tabs
+
+**Global Settings → Appearance → Interface → Group worktree tabs** is on by
+default. Each window groups its open worktrees by repository. A single
+checkout keeps its usual tab, even if it is a linked worktree. Separate
+clones stay separate.
+
+Submodule tabs use a hexagon with the submodule’s initials. The same badge
+appears in Home, the repository picker and Workspaces, even if the
+parent checkout is closed. Smaller icons in the sidebar, file lists,
+diffs and menus use the hexagon without letters. GitComet checks Git’s index
+to tell a submodule from an unrelated repository inside another folder.
+
+On Home, long submodule paths show the parent folders at the end so
+you can tell checkouts with the same name apart. Hover over the path to
+see the full checkout location.
+
+With grouping on, submodule tabs follow their parent worktree in the
+same window. If GitComet has already listed the checkout in **Submodules**,
+the tab opens in place. Otherwise it moves beside the parent as soon as
+Git confirms the link, even when you open the child first or restore a
+workspace. A nested submodule follows its nearest open parent. A single
+worktree with submodules still has no group header.
+
+When you select a worktree or one of its submodules, a single outline
+surrounds the worktree and all its visible submodules. The active
+checkout’s name appears in bold. You can still select or close each tab
+separately. In flat mode, only the active tab gets the outline.
+
+The active hexagon matches the checked-out commit in the submodule’s Git log.
+If that commit is outside the loaded log, the hexagon uses the submodule’s
+worktree color. The initials switch to a contrasting color when needed.
+Other hexagons in the selected group use a softer shade of their parent
+worktree’s color. On restore, GitComet uses the known open branches
+until a worktree loads the full list of checkouts.
+
+Hover over a submodule tab to see its checkout path and any known branch
+or detached HEAD details.
+
+The group header uses the repository name by default. Each worktree tab shows its
+current branch, or the folder name when HEAD is detached or the branch
+is unknown. Hover over a tab to see the checkout path. If you switch
+branches outside GitComet, an inactive tab can keep its previous label
+until you select it, just like its worktree row in the sidebar.
+
+To name a group in one workspace, right-click the header or press Shift+F10
+and choose **Rename group**. This opens the name field in **Global Settings
+→ Workspaces → Tab groups**. Enter a name and press Enter or click **Save**.
+Choose **Reset** to follow the [repository name](repository-settings.md) again.
+
+The name stays with the workspace when you close tabs or switch to flat
+tabs. You can still edit it in Workspaces. The header appears again when
+you open two or more worktrees together with grouping enabled.
+
+Click the header to collapse the group. The header and **Workspaces → Tab
+groups** count all tabs in the group, including attached submodules.
+If a submodule is active, its worktree and any open parents stay visible
+beside it. Switching to another worktree in the group brings that tab
+into view. Click the header again
+to show all the tabs. With the header focused, Enter or Space also toggles
+the group. Each window remembers its collapsed groups until the group
+breaks up or the window closes.
+
+Drag a header to move the whole group. Drag a worktree tab to rearrange
+it among its siblings. Dragging a parent moves its submodules with it.
+You can rearrange submodules that share a parent. A standalone tab can
+move between groups.
+
+To close a group, open the header menu with a right-click or Shift+F10
+and choose **Close group**. Middle-clicking the header opens the same
+confirmation. Check the names and paths, including hidden submodules.
+Long submodule paths show the end of the path so you can compare their
+parent folders. Hover over a shortened path to see it in full.
+Scroll through a long list with the scrollbar, the mouse wheel or Page Up
+and Page Down. Cancel or press Escape to keep the tabs open.
+
+GitComet checks for running terminal commands, Git operations and
+extension warnings before closing the tabs. The worktrees and local
+changes stay on disk. Closing or moving a single tab leaves its
+submodules open in the original window. Reopening their parent in that
+window brings them back together.
+
+Turn the switch off to return to a flat strip in every window. Submodules
+keep their hexagons and you can drag any tab freely. Grouping leaves
+the saved tab order intact. If you drag tabs to rearrange them, the
+new order becomes the saved order.
 
 ## Font fallbacks
 
@@ -134,6 +226,23 @@ the branch focus or author filter or widen the history view. If the
 commit is already visible, the filters stay in place. Scrolling by hand
 or selecting another row cancels a jump while Git is still loading.
 
+### Adding a worktree
+
+Right-click a branch and choose **Open in new worktree**. **Create new branch**
+starts checked. Enter a new branch name in the first field and choose its
+starting point under **Start from**. **Add** requires a valid new branch name
+even if you have already chosen a folder.
+
+GitComet suggests a folder beside the current checkout. For a checkout at
+`/code/Comet` and a starting branch of `feature/login`, the suggestion is
+`/code/Comet-feature-login`. Typing `fix/session` changes the suggestion to
+`/code/Comet-fix-session`. The branch name keeps its slashes.
+
+To check out an existing branch, uncheck **Create new branch**. The folder
+then follows **Checkout branch**. If that branch is already checked out,
+**Open worktree** takes you there. Editing the folder, clearing it or choosing
+one with **Browse** stops automatic updates until you reopen the dialog.
+
 ### Rows in a narrow sidebar
 
 Items in the Branches tab stay on one line. As you narrow the sidebar,
@@ -164,7 +273,9 @@ the active tab has an outline. The selected row and its open details
 share the Git log's selection background.
 
 The active repository tab’s initials match the current worktree icon.
-Inactive tabs show a faded version of their own worktree colour.
+The other tabs in its group show a faded version of each worktree’s
+lane colour, even before you visit those tabs. Inactive tabs outside
+the group stay grey. In flat mode, all inactive tabs stay grey.
 
 Commits on no remote branch have dashed lanes and hollow dots. Commits on a
 remote branch have solid dots.
@@ -207,15 +318,77 @@ The card shows up to four refs at first. Select **+N** to see the rest.
 Long lists scroll inside the card. Select **Show less** to return to the
 first four refs. The arrow on a branch or stash badge opens its actions.
 
+## Repository tab context menu
+
+In both the tab menu and the repository picker, **Open repository location**
+appears just above **Repository Settings** and opens the checkout in your
+file manager.
+
+Right-click a repository tab and open **Move**. Choose **Move to new window**
+or select another workspace. GitComet lists the other workspaces in order of
+most recent use.
+
+## Clipboard notifications
+
+Copy actions show a notification in the window where you used the menu,
+button or keyboard shortcut. The message identifies what you copied,
+such as a branch name, relative path or terminal selection. When you copy
+a commit, stash or recorded submodule SHA, the notification shows the first
+eight characters and the clipboard holds the full ID.
+
+In the Files sidebar, Copy and Cut report how many items you put on the
+clipboard. Pressing Escape to cancel a cut leaves the items available to
+paste as copies.
+
 ## History context menu
 
-Right-click anywhere on a history row, including its branch and tag badges, to
-open the same menu. It includes commit actions and named groups for each local
-branch, remote branch and tag on that commit. Expand a group to act on that ref;
-only one group opens at a time. Sidebar ref menus remain specific to their ref.
+Right-click a history row or its badges to open the commit menu. Local branches,
+remote branches and tags appear in shaded groups above the commit actions.
+Expand a group to see its actions. Only one group opens at a time.
+Sidebar menus show actions for the selected branch or tag.
 
-Use Up/Down to navigate, Right to expand, Left to collapse, Enter/Space to
-activate and Escape to close and return focus.
+An arrow at the right edge opens a submenu. Hover briefly or click to open
+it. The submenu stays alongside its parent when there is room. In a narrow
+window, use the back row to return.
+
+Choose **Compare** on a commit, branch or tag to mark it or compare it
+with the working tree. Once you have a mark you can clear it here, compare
+another revision with it or compare from the merge base.
+
+On a commit, **Rebase** offers regular and interactive rebase when the
+commit is not HEAD. **Merge** offers the default and no-fast-forward
+modes. On another branch, **Merge** also includes **Squash into current**.
+The history action **Squash N commits** stays on the main menu because it
+rewrites the selected commits.
+
+In history or file history, open **Export** to save changes as a patch.
+**Patch** asks for a folder and writes the clicked commit to
+`commit-<short SHA>.patch`. To save a series, select two or more commits
+in history, right-click one of them and choose **Patch multiple commits**.
+Choose a name for the single `.patch` file. The series includes only those
+commits, with ancestors first and each author and message preserved.
+Skipped commits can contain changes the selected commits depend on, so
+check the result when applying the series. Merge commits and empty commits
+cannot be exported. A failed export leaves the destination unchanged.
+
+**Export → Copy changes to clipboard** copies the clicked commit's file
+paths, line ranges and added and removed lines. A merge is compared with
+its first parent. A renamed file, a mode change or a binary change can
+appear without any text lines. GitComet confirms the copy with a
+notification. Empty or truncated results leave your clipboard unchanged.
+If you start another commit copy in any GitComet window, it cancels the
+earlier request. If you copy something else while GitComet reads the
+commit, GitComet keeps the newer clipboard contents.
+
+In the history, file history and reflog menus, choose **Reset** and then
+**Reset soft**, **Reset mixed** or **Reset hard**. The red icons indicate
+that each mode moves HEAD. Hard reset can also discard working tree changes.
+Each opens the reset dialog for the commit you clicked. Check the target
+and mode before confirming.
+
+Use Up and Down to navigate, Right to open and Left to go back. Enter or
+Space activates the selected row. Escape closes one submenu at a time,
+then closes the main menu and returns focus.
 
 ## Folding sidebar sections
 
@@ -286,10 +459,15 @@ its age. Hover the row to see its base commit.
 A submodule shows any state label immediately after its name, followed by
 its parent folder and branch. An amber **· head mismatch** means the checked-out
 commit differs from the recorded commit. A red warning marks a conflict or a
-missing entry in `.gitmodules`. An unloaded submodule keeps its box icon and
+missing entry in `.gitmodules`. An unloaded submodule keeps its hexagon and
 has a dimmed name. The short SHA at the right shows the checked-out commit
 when available, otherwise the recorded commit. Hover for the recorded commit
 and URL.
+
+The **Open submodule** and **Remove submodule** pickers put the folder’s
+initials inside the hexagon. Look for the plain hexagon in the Files tree, changed
+files, diff headings and the commands that open a submodule. Files inside
+a submodule keep their usual file icons.
 
 Hover a worktree, branch, stash, submodule or tag to see **⋮** at the right.
 The button opens the same menu as a right-click. It replaces the time or
@@ -302,7 +480,7 @@ compare, copy or drop it. If a refresh changes which stash occupies that
 slot, GitComet closes the menu or drop confirmation. A picker with actionable
 rows also closes if the list changes. Select the stash again to continue.
 
-**Create branch from stash…** follows the selected stash even if a newer
+**Create branch from stash** follows the selected stash even if a newer
 stash changes its number while you name the branch. If GitComet can no
 longer identify the stash, it closes the prompt. GitComet runs
 `git stash branch` to check out a new branch at the stash’s base commit.
@@ -385,8 +563,11 @@ Several rows can stay open at once. Each open item shares a background with
 its details. Hovering an open item highlights just its top line.
 Right-click the top line or anywhere in the details to open the row’s menu
 at the pointer. The part you clicked stays highlighted while the menu is
-open. For a worktree with a local branch, the menu includes that branch’s
-actions.
+open. A worktree row shows the folder path and keeps **Remove worktree**
+at the bottom. When a branch is checked out, **Local branch** shows its
+name and opens a submenu with actions such as **Compare** and **Rename branch**.
+If the checkout changes, the menu closes. In the worktree picker you can
+right-click the same row again to see the new branch.
 
 When you hover over a row or reach it with the keyboard, a chevron
 replaces its icon. It points right for a closed row and down for an open row.
@@ -398,9 +579,9 @@ counts visible. Hover the arrows to read the full upstream and counts.
 
 | Row | Details |
 | --- | --- |
-| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↓ and ↑ counts, uncommitted changes by kind, last activity when known, and **Open in new tab** or **Remove worktree…** |
+| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↓ and ↑ counts, uncommitted changes by kind, last activity when known, and **Open in new tab** or **Remove worktree** |
 | Local branch | Its upstream with ↓ and ↑ counts, the worktree it is checked out in, and **Checkout** or **Open worktree** |
-| Remote branch | Its remote, the current branch it is the upstream of, and **Checkout…** |
+| Remote branch | Its remote, the current branch it is the upstream of, and **Checkout** |
 | Stash | Its `stash@{n}` and commit with a copy button, the full date, the branch it was made on, and **Apply** and **Pop** |
 | Submodule | Its state, its recorded commit with a copy button, the checked-out commit and its branch or **Detached**, and whichever of **Open**, **Load** and **Use recorded** apply |
 | Tag | Its commit with a copy button, and the full date |
@@ -434,10 +615,10 @@ Both actions become available when GitComet loads the destination remote.
 If the branch has an upstream, that remote must still be configured. You can
 push a new branch before its remote tracking ref exists.
 
-The background preview counts new tags for the selected destination and
-lists conflicting tags separately. Hover for tag names or choose **View tags
-to push…** to search the full list. Multiple push URLs are checked and tag
-names are counted once.
+Both show a background preview of new tags for the selected destination.
+The count excludes up-to-date tags. Hover to see up to 20 new tag names and
+up to 20 conflicting tag names. GitComet checks all push URLs and counts each
+tag name once.
 
 Previews use a cancellable Git dry run without hooks, signing or authentication
 dialogs. If a preview needs credentials or cannot reach the remote, it shows

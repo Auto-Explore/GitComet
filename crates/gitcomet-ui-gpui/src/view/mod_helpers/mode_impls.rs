@@ -129,6 +129,22 @@ impl StashSeed {
     }
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(in crate::view) struct RepoGroupClose {
+    pub(in crate::view) key: std::sync::Arc<std::path::Path>,
+    pub(in crate::view) name: SharedString,
+    pub(in crate::view) tabs: Vec<RepoGroupCloseTab>,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(in crate::view) struct RepoGroupCloseTab {
+    pub(in crate::view) is_submodule: bool,
+    pub(in crate::view) id: RepoId,
+    pub(in crate::view) lifetime: gitcomet_state::model::RepoLifetime,
+    pub(in crate::view) workdir: std::path::PathBuf,
+    pub(in crate::view) label: SharedString,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
@@ -287,6 +303,12 @@ pub(crate) enum PopoverKind {
     },
     ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt),
     ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
+    TrashFilesConfirm {
+        repo_id: RepoId,
+        lifetime: u64,
+        area: DiffArea,
+        paths: gitcomet_state::msg::RepoPathList,
+    },
     DiscardChangesConfirm {
         repo_id: RepoId,
         area: DiffArea,
@@ -353,6 +375,8 @@ pub(crate) enum PopoverKind {
     RepoTabMenu {
         repo_id: RepoId,
     },
+    RepoTabGroupMenu(Arc<RepoGroupClose>),
+    CloseRepoGroupConfirm(Arc<RepoGroupClose>),
     AppMenu,
     AddRepoMenu,
     TerminalShutdownConfirm(TerminalShutdownPrompt),
@@ -469,7 +493,6 @@ pub(crate) enum PopoverKind {
         area: DiffArea,
         path: std::path::PathBuf,
     },
-    /// Opened by a conflicted row's "Resolve…" button: only the resolve actions.
     StatusConflictMenu {
         repo_id: RepoId,
         area: DiffArea,
@@ -726,12 +749,9 @@ pub(crate) enum WorktreeSource {
     Remote(gitcomet_core::domain::Upstream),
 }
 
-/// What the Add-worktree dialog opens with when another surface starts it. The
-/// folder always starts as the current worktree's path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorktreeAddPrefill {
     pub(crate) source: WorktreeSource,
-    pub(crate) create_branch: bool,
     pub(crate) new_branch: String,
     /// Open the worktree in a tab once git has created it.
     pub(crate) open_after: bool,
@@ -1090,10 +1110,10 @@ pub(in crate::view) enum TerminalShutdownAction {
     CloseRepo {
         repo_id: RepoId,
     },
-    /// Several tabs at once (close others / to the right).
     CloseRepos {
         repo_ids: Vec<RepoId>,
         activate_after: Option<RepoId>,
+        approved_group: Option<std::sync::Arc<RepoGroupClose>>,
     },
     MoveRepo {
         repo_id: RepoId,

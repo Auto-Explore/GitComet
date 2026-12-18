@@ -1,5 +1,6 @@
 use super::dialog_size::DialogSize;
 use super::*;
+use crate::clipboard::CopySource;
 use crate::kit::interaction as controls;
 use gitcomet_ui_terminal::{terminal_default_background, terminal_default_foreground};
 
@@ -480,6 +481,7 @@ fn operation_detail(
     let output = operation.combined_output();
     let copy_output = output.clone();
     let active = operation.status.is_active();
+    let stopping = operation.status == GitHookOperationStatus::Cancelling;
 
     let hooks_content = div()
         .w_full()
@@ -701,12 +703,13 @@ fn operation_detail(
                 "Copy output",
             )
             .style(components::ButtonStyle::Outlined)
-            .disabled(copy_output.is_empty())
-            .on_click(theme, cx, move |_this, _e, _window, cx| {
-                crate::clipboard::write_text(
-                    cx,
+            .disabled_when(copy_output.is_empty(), "There is no output to copy.")
+            .on_click(theme, cx, move |this, _e, _window, cx| {
+                this.copy_text(
                     copy_output.clone(),
-                    crate::clipboard::CopySource::HookActivity,
+                    CopySource::HookActivity,
+                    "Git output",
+                    cx,
                 );
             }),
         )
@@ -717,12 +720,8 @@ fn operation_detail(
                     "Copy command",
                 )
                 .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, move |_this, _e, _window, cx| {
-                    crate::clipboard::write_text(
-                        cx,
-                        command.to_string(),
-                        crate::clipboard::CopySource::HookActivity,
-                    );
+                .on_click(theme, cx, move |this, _e, _window, cx| {
+                    this.copy_text(command.to_string(), CopySource::HookActivity, "Command", cx);
                 })
                 .debug_selector(move || format!("hook_activity_copy_command_{}", operation_id.0)),
             )
@@ -731,14 +730,10 @@ fn operation_detail(
             actions.child(
                 components::Button::new(
                     format!("hook_activity_stop_{}", operation_id.0),
-                    if operation.status == GitHookOperationStatus::Cancelling {
-                        "Stopping…"
-                    } else {
-                        "Stop"
-                    },
+                    if stopping { "Stopping…" } else { "Stop" },
                 )
                 .style(components::ButtonStyle::Danger)
-                .disabled(operation.status == GitHookOperationStatus::Cancelling)
+                .disabled_when(stopping, "This operation is already stopping.")
                 .on_click(theme, cx, move |this, _e, _window, _cx| {
                     this.store.dispatch(Msg::CancelGitOperation {
                         repo_id,

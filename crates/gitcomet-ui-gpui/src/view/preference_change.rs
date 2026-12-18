@@ -20,6 +20,7 @@ pub(in crate::view) enum PreferenceChange {
     Timezone(Timezone),
     ShowTimezone(bool),
     ShowRepoTabCloseButton(bool),
+    GroupWorktreeTabs,
     ChangeTrackingView(ChangeTrackingView),
     FileListLayout(FileListLayout),
     FileListSort(crate::view::rows::CommitFileSort),

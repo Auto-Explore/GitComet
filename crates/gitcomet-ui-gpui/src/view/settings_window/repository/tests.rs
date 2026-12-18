@@ -93,7 +93,7 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
     cx.update(|app| {
         crate::app::install_app_shortcuts_for_test(app, Arc::new(gitcomet_git_gix::GixBackend));
         repository_names::initialize(false, app);
-        repository_names::request_missing(std::iter::once(&other.path().to_owned()), app);
+        repository_names::refresh_names(std::iter::once(&other.path().to_owned()), app);
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         open_settings_window_to_workspace(app, id);
     });
@@ -124,6 +124,35 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
         missing_row.size.height > available_row.size.height,
         "the warning gets its own line"
     );
+    for id in [
+        "workspace_repository_row_0",
+        "workspace_repository_settings_0",
+    ] {
+        let reason = crate::kit::test_support::hover_tooltip(&mut settings, id).unwrap();
+        assert!(reason.contains("could not be opened") && reason.contains("missing"));
+    }
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(&mut settings, "workspace_repository_settings_1")
+            .as_deref(),
+        Some("Repository Settings")
+    );
+    let git = dir.path().join(".git");
+    let parked = dir.path().join("parked");
+    for (from, to, expected) in [
+        (&git, &parked, "could not be opened"),
+        (&parked, &git, "Repository Settings"),
+    ] {
+        std::fs::rename(from, to).unwrap();
+        settings.update(|_, app| repository_names::request(std::iter::once(&target.workdir), app));
+        settings.run_until_parked();
+        crate::kit::tooltip::clear_visible_tooltip_text_for_test();
+        redraw(&mut settings);
+        let text = crate::kit::tooltip::tooltip_text_for_test();
+        assert!(
+            text.as_ref().is_some_and(|text| text.contains(expected)),
+            "{expected}: {text:?}"
+        );
+    }
     for (selector, expected) in [
         ("workspace_repository_settings_0", 0),
         ("workspace_repository_row_0", 0),
@@ -502,6 +531,35 @@ fn narrow_repository_settings_reveal_the_full_name_and_path(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn repository_settings_confirm_copies_in_the_name_field(cx: &mut gpui::TestAppContext) {
+    let (_dir, settings, target) = fixture();
+    cx.update(|app| show(settings, target, app));
+    let handle = cx.update(|app| windows(app)[0]);
+    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    editor.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
+    handle
+        .update(&mut editor, |view, window, cx| {
+            view.input.update(cx, |input, cx| {
+                input.set_text("Project", cx);
+                input.select_all_text(window, cx);
+            });
+            window.focus(&view.input.read(cx).focus_handle(), cx);
+        })
+        .unwrap();
+    editor.run_until_parked();
+    editor.simulate_keystrokes("secondary-c");
+    editor.run_until_parked();
+    assert_eq!(
+        editor
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("Project")
+    );
+    assert!(editor.debug_bounds("toast_close_1").is_some());
+}
+
+#[gpui::test]
 fn save_from_repository_window_updates_preferences_and_clears_draft(cx: &mut gpui::TestAppContext) {
     let (dir, settings, target) = fixture();
     cx.update(|app| show(settings.clone(), target, app));
@@ -509,6 +567,10 @@ fn save_from_repository_window_updates_preferences_and_clears_draft(cx: &mut gpu
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     editor.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(&mut editor, "repository_name_save").as_deref(),
+        Some("The repository name has not changed.")
+    );
     for (name, expected) in [("  Test name  ", Some("Test name")), ("   ", None)] {
         handle
             .update(&mut editor, |view, window, cx| {

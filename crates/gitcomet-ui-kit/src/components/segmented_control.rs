@@ -36,7 +36,7 @@ pub struct Segment {
     label: SharedString,
     icon: Option<SharedString>,
     selected: bool,
-    disabled: bool,
+    disabled_reason: Option<SharedString>,
     tooltip: Option<(SharedString, Vec<SharedString>)>,
 }
 
@@ -48,7 +48,7 @@ impl Segment {
             label: label.into(),
             icon: None,
             selected: false,
-            disabled: false,
+            disabled_reason: None,
             tooltip: None,
         }
     }
@@ -64,8 +64,8 @@ impl Segment {
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.disabled_reason = reason.map(Into::into);
         self
     }
 
@@ -311,9 +311,10 @@ impl SegmentedControl {
                 label,
                 icon,
                 selected,
-                disabled,
+                disabled_reason,
                 tooltip,
             } = segment;
+            let disabled = disabled_reason.is_some();
             let text = if selected {
                 theme.colors.foreground.primary
             } else {
@@ -374,10 +375,7 @@ impl SegmentedControl {
                         .child(label),
                 );
             }
-            if let Some((label, shortcuts)) = tooltip {
-                button = button.gitcomet_tooltip_keyed(theme, label, shortcuts);
-            }
-            track = track.child(button);
+            track = track.child(button.gitcomet_control_tooltip(theme, disabled_reason, tooltip));
         }
         track
     }
@@ -473,7 +471,10 @@ mod tests {
                     .segment(
                         Segment::new("picker_split", "Split")
                             .selected(selected == 1)
-                            .disabled(self.split_disabled),
+                            .disabled_reason(
+                                self.split_disabled
+                                    .then_some("Split view needs a wider window."),
+                            ),
                     )
                     .render(
                         self.theme,
@@ -523,6 +524,10 @@ mod tests {
             split_disabled: true,
         });
         crate::test_support::redraw(cx);
+        assert_eq!(
+            crate::test_support::hover_tooltip(cx, "picker_split").as_deref(),
+            Some("Split view needs a wider window.")
+        );
         let split = cx.debug_bounds("picker_split").unwrap();
         cx.simulate_click(split.center(), gpui::Modifiers::default());
         crate::test_support::redraw(cx);

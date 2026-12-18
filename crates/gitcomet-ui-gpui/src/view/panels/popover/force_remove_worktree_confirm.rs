@@ -56,7 +56,7 @@ pub(super) fn panel(
         ),
         components::Button::new("force_remove_worktree_go", "Delete anyway")
             .style(components::ButtonStyle::Danger)
-            .disabled(stale)
+            .disabled_when(stale, worktree_remove_confirm::STALE_STATUS)
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.store.dispatch(Msg::ForceRemoveWorktree {
                     repo_id,

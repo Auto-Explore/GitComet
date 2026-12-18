@@ -124,7 +124,7 @@ fn toggle_marker_map(
             let model = host.context_menu_model(&menu, cx).unwrap();
             assert!(model.items.iter().any(|item| matches!(
                 item,
-                ContextMenuItem::Entry { label, icon, action, disabled: false, .. }
+                ContextMenuItem::Entry { label, icon, action, disabled_reason: None, .. }
                     if label.as_ref() == "Show marker map"
                         && icon.is_some() == was_enabled
                         && matches!(

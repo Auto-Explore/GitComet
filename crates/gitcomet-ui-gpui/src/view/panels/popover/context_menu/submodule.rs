@@ -10,8 +10,23 @@ pub(super) struct SubmoduleMenuState {
     pub(super) open_path: Option<std::path::PathBuf>,
     pub(super) status: Option<SubmoduleStatus>,
     pub(super) can_open: bool,
-    pub(super) can_change_pointer: bool,
     pub(super) show_load: bool,
+}
+
+impl SubmoduleMenuState {
+    pub(super) fn disabled_reason(&self) -> Option<SharedString> {
+        (!self.can_open).then_some(
+            match self.status {
+                _ if self.show_load => "Load the submodule first",
+                Some(SubmoduleStatus::MissingMapping) => {
+                    "This submodule is missing from .gitmodules."
+                }
+                Some(SubmoduleStatus::MergeConflict) => "Resolve the submodule conflict first.",
+                _ => "Resolve its status first",
+            }
+            .into(),
+        )
+    }
 }
 
 fn fallback_submodule_initialized(path: Option<&std::path::Path>) -> bool {
@@ -46,13 +61,11 @@ fn state_and_listing<'a>(
     let show_load = matches!(status, Some(SubmoduleStatus::NotInitialized))
         || (status.is_none() && !fallback_initialized);
     let can_open = open_path.is_some() && initialized;
-    let can_change_pointer = can_open;
 
     let state = SubmoduleMenuState {
         open_path,
         status,
         can_open,
-        can_change_pointer,
         show_load,
     };
     (state, listed)
@@ -109,7 +122,6 @@ pub(super) fn model(
     path: &std::path::Path,
 ) -> ContextMenuModel {
     let (state, listed) = state_and_listing(this, repo_id, path);
-    let mut tooltips = FxHashMap::default();
     let mut items = vec![ContextMenuItem::Header("Submodule".into())];
     items.push(ContextMenuItem::Label(
         components::ContextMenuText::path_single_line(path.display().to_string()),
@@ -124,22 +136,14 @@ pub(super) fn model(
 
     items.push(ContextMenuItem::Entry {
         label: "Open submodule".into(),
-        icon: Some("icons/open_external.svg".into()),
+        icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
         shortcut: Some("O".into()),
-        disabled: !state.can_open,
+        disabled_reason: state.disabled_reason(),
         action: Box::new(ContextMenuAction::OpenRepo {
             path: state.open_path.clone().unwrap_or_default(),
         }),
     });
     // Why nothing in the submodule's folder can be opened yet.
-    let closed_reason = SharedString::from(if state.show_load {
-        "Load the submodule first"
-    } else {
-        "Resolve its status first"
-    });
-    if !state.can_open {
-        tooltips.insert(items.len() - 1, closed_reason.clone());
-    }
 
     // Loading runs `git submodule update --init` for this path, which also
     // moves a mismatched checkout back to the recorded commit.
@@ -153,7 +157,7 @@ pub(super) fn model(
             label: label.into(),
             icon: Some("icons/arrow_down_to_line.svg".into()),
             shortcut: Some("L".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::LoadSubmodule {
                 repo_id,
                 path: path.to_path_buf(),
@@ -162,10 +166,10 @@ pub(super) fn model(
     }
 
     items.push(ContextMenuItem::Entry {
-        label: "Change pointer…".into(),
+        label: "Change pointer".into(),
         icon: Some("icons/swap.svg".into()),
         shortcut: None,
-        disabled: !state.can_change_pointer,
+        disabled_reason: state.disabled_reason(),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(
                 repo_id,
@@ -183,26 +187,20 @@ pub(super) fn model(
                 label: "Open in code editor".into(),
                 icon: Some("icons/code.svg".into()),
                 shortcut: Some(crate::kit::components::secondary_shortcut("Shift+E").into()),
-                disabled: !state.can_open,
+                disabled_reason: state.disabled_reason(),
                 action: Box::new(ContextMenuAction::OpenInCodeEditor {
                     repo_id: None,
                     path: open_path.clone(),
                 }),
             });
-            if !state.can_open {
-                tooltips.insert(items.len() - 1, closed_reason.clone());
-            }
         }
         items.push(ContextMenuItem::Entry {
             label: "Reveal in file manager".into(),
             icon: Some("icons/folder.svg".into()),
             shortcut: None,
-            disabled: !state.can_open,
+            disabled_reason: state.disabled_reason(),
             action: Box::new(ContextMenuAction::OpenRepositoryLocation { path: open_path }),
         });
-        if !state.can_open {
-            tooltips.insert(items.len() - 1, closed_reason);
-        }
     }
 
     items.push(ContextMenuItem::Separator);
@@ -210,43 +208,43 @@ pub(super) fn model(
         label: "Copy path".into(),
         icon: Some("icons/copy.svg".into()),
         shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::CopyText {
-            text: path.display().to_string(),
-        }),
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::copy_text(
+            "Submodule path",
+            path.display().to_string(),
+        )),
     });
     if let Some(url) = listed.and_then(|submodule| submodule.url.as_deref()) {
         items.push(ContextMenuItem::Entry {
             label: "Copy URL".into(),
             icon: Some("icons/link.svg".into()),
             shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CopyText {
-                text: url.to_owned(),
-            }),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::copy_text(
+                "Submodule URL",
+                url.to_owned(),
+            )),
         });
     }
     if let Some(submodule) =
         listed.filter(|submodule| submodule.recorded_head.as_ref().bytes().any(|b| b != b'0'))
     {
         items.push(ContextMenuItem::Entry {
-            label: "Copy recorded SHA".into(),
+            label: ShaKind::Recorded.label().into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CopyCommitSha {
-                commit_id: submodule.recorded_head.clone(),
-            }),
+            disabled_reason: None,
+            action: Box::new(ShaKind::Recorded.action(submodule.recorded_head.clone())),
         });
     }
 
     let extension_slot = items.len();
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
-        label: "Remove…".into(),
+        label: "Remove".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(
                 repo_id,
@@ -257,7 +255,5 @@ pub(super) fn model(
         }),
     });
 
-    ContextMenuModel::new(items)
-        .with_entry_tooltips(tooltips)
-        .with_extension_slot(extension_slot)
+    ContextMenuModel::new(items).with_extension_slot(extension_slot)
 }

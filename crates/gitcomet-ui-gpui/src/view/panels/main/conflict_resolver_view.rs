@@ -202,118 +202,100 @@ impl DiffRenderer {
         let active_pick_state = self.conflict_resolver_active_pick_state();
         controls
             .when(!conflict_rendered_preview_active, |d| {
-                let can_nav_prev = self.conflict_has_prev();
-                let can_nav_next = self.conflict_has_next();
-                let can_jump_first = self.conflict_has_prev_delta();
-                let can_jump_last = self.conflict_has_next_delta();
-                let can_prev_unresolved = self.conflict_has_prev_unresolved();
-                let can_next_unresolved = self.conflict_has_next_unresolved();
-
+                let nav_button = |id: &'static str, path: &'static str, color| {
+                    components::Button::new(id, "")
+                        .start_slot(svg_icon(path, color, icon_px))
+                        .style(components::ButtonStyle::Outlined)
+                        .borderless()
+                };
                 d.child(
-                    components::Button::new("conflict_first", "")
-                        .start_slot(svg_icon(
-                            "icons/arrow_up_to_line.svg",
-                            theme.colors.foreground.primary,
-                            icon_px,
-                        ))
-                        .style(components::ButtonStyle::Outlined)
-                        .borderless()
-                        .disabled(!can_jump_first)
-                        .on_click(theme, cx, |this, _e, _w, cx| {
-                            this.conflict_jump_first(cx);
-                        })
-                        .gitcomet_tooltip(theme, "First delta (Ctrl+Home)".into()),
+                    nav_button(
+                        "conflict_first",
+                        "icons/arrow_up_to_line.svg",
+                        theme.colors.foreground.primary,
+                    )
+                    .disabled_when(
+                        !self.conflict_has_prev_delta(),
+                        "There is no earlier change.",
+                    )
+                    .tooltip("First delta (Ctrl+Home)")
+                    .on_click(theme, cx, |this, _e, _w, cx| {
+                        this.conflict_jump_first(cx);
+                    }),
                 )
                 .child(
-                    components::Button::new("conflict_prev", "")
-                        .start_slot(svg_icon(
-                            "icons/arrow_up.svg",
-                            theme.colors.foreground.primary,
-                            icon_px,
-                        ))
-                        .style(components::ButtonStyle::Outlined)
-                        .borderless()
-                        .disabled(!can_nav_prev)
-                        .on_click(theme, cx, |this, _e, _w, cx| {
-                            this.conflict_jump_prev(cx);
-                            cx.notify();
-                        })
-                        .gitcomet_tooltip(
-                            theme,
-                            format!(
-                                "Previous conflict (F2 / Shift+F7 / {})",
-                                crate::kit::components::alt_shortcut("Up")
-                            )
-                            .into(),
-                        ),
+                    nav_button(
+                        "conflict_prev",
+                        "icons/arrow_up.svg",
+                        theme.colors.foreground.primary,
+                    )
+                    .disabled_when(!self.conflict_has_prev(), "There is no previous conflict.")
+                    .tooltip(format!(
+                        "Previous conflict (F2 / Shift+F7 / {})",
+                        crate::kit::components::alt_shortcut("Up")
+                    ))
+                    .on_click(theme, cx, |this, _e, _w, cx| {
+                        this.conflict_jump_prev(cx);
+                        cx.notify();
+                    }),
                 )
                 .child(
-                    components::Button::new("conflict_next", "")
-                        .start_slot(svg_icon(
-                            "icons/arrow_down.svg",
-                            theme.colors.foreground.primary,
-                            icon_px,
-                        ))
-                        .style(components::ButtonStyle::Outlined)
-                        .borderless()
-                        .disabled(!can_nav_next)
-                        .on_click(theme, cx, |this, _e, _w, cx| {
-                            this.conflict_jump_next(cx);
-                            cx.notify();
-                        })
-                        .gitcomet_tooltip(
-                            theme,
-                            format!(
-                                "Next conflict (F3 / F7 / {})",
-                                crate::kit::components::alt_shortcut("Down")
-                            )
-                            .into(),
-                        ),
+                    nav_button(
+                        "conflict_next",
+                        "icons/arrow_down.svg",
+                        theme.colors.foreground.primary,
+                    )
+                    .disabled_when(!self.conflict_has_next(), "There is no next conflict.")
+                    .tooltip(format!(
+                        "Next conflict (F3 / F7 / {})",
+                        crate::kit::components::alt_shortcut("Down")
+                    ))
+                    .on_click(theme, cx, |this, _e, _w, cx| {
+                        this.conflict_jump_next(cx);
+                        cx.notify();
+                    }),
                 )
                 .child(
-                    components::Button::new("conflict_last", "")
-                        .start_slot(svg_icon(
-                            "icons/arrow_down_to_line.svg",
-                            theme.colors.foreground.primary,
-                            icon_px,
-                        ))
-                        .style(components::ButtonStyle::Outlined)
-                        .borderless()
-                        .disabled(!can_jump_last)
-                        .on_click(theme, cx, |this, _e, _w, cx| {
-                            this.conflict_jump_last(cx);
-                        })
-                        .gitcomet_tooltip(theme, "Last delta (Ctrl+End)".into()),
+                    nav_button(
+                        "conflict_last",
+                        "icons/arrow_down_to_line.svg",
+                        theme.colors.foreground.primary,
+                    )
+                    .disabled_when(!self.conflict_has_next_delta(), "There is no later change.")
+                    .tooltip("Last delta (Ctrl+End)")
+                    .on_click(theme, cx, |this, _e, _w, cx| {
+                        this.conflict_jump_last(cx);
+                    }),
                 )
                 .child(
-                    components::Button::new("conflict_prev_unresolved", "")
-                        .start_slot(svg_icon(
-                            "icons/arrow_up.svg",
-                            theme.colors.status.warning.foreground,
-                            icon_px,
-                        ))
-                        .style(components::ButtonStyle::Outlined)
-                        .borderless()
-                        .disabled(!can_prev_unresolved)
-                        .on_click(theme, cx, |this, _e, _w, cx| {
-                            this.conflict_jump_prev_unresolved(cx);
-                        })
-                        .gitcomet_tooltip(theme, "Previous unresolved conflict (Shift+F2)".into()),
+                    nav_button(
+                        "conflict_prev_unresolved",
+                        "icons/arrow_up.svg",
+                        theme.colors.status.warning.foreground,
+                    )
+                    .disabled_when(
+                        !self.conflict_has_prev_unresolved(),
+                        "There is no previous unresolved conflict.",
+                    )
+                    .tooltip("Previous unresolved conflict (Shift+F2)")
+                    .on_click(theme, cx, |this, _e, _w, cx| {
+                        this.conflict_jump_prev_unresolved(cx);
+                    }),
                 )
                 .child(
-                    components::Button::new("conflict_next_unresolved", "")
-                        .start_slot(svg_icon(
-                            "icons/arrow_down.svg",
-                            theme.colors.status.warning.foreground,
-                            icon_px,
-                        ))
-                        .style(components::ButtonStyle::Outlined)
-                        .borderless()
-                        .disabled(!can_next_unresolved)
-                        .on_click(theme, cx, |this, _e, _w, cx| {
-                            this.conflict_jump_next_unresolved(cx);
-                        })
-                        .gitcomet_tooltip(theme, "Next unresolved conflict (Shift+F3)".into()),
+                    nav_button(
+                        "conflict_next_unresolved",
+                        "icons/arrow_down.svg",
+                        theme.colors.status.warning.foreground,
+                    )
+                    .disabled_when(
+                        !self.conflict_has_next_unresolved(),
+                        "There is no next unresolved conflict.",
+                    )
+                    .tooltip("Next unresolved conflict (Shift+F3)")
+                    .on_click(theme, cx, |this, _e, _w, cx| {
+                        this.conflict_jump_next_unresolved(cx);
+                    }),
                 )
             })
             .when(
@@ -327,23 +309,26 @@ impl DiffRenderer {
                         .expect("pick controls require an active semantic delta");
                     let is_three_way =
                         self.conflict_resolver.view_mode == ConflictResolverViewMode::ThreeWay;
-                    let output_actions_enabled = !self.conflict_resolver.output_is_protected;
+                    let output_blocker = self
+                        .conflict_resolver
+                        .output_is_protected
+                        .then_some("The working tree has edits that this choice would overwrite.");
                     let mut pick_btn =
                         |id: &'static str,
                          label: &'static str,
                          hint: &'static str,
                          choice: conflict_resolver::ConflictChoice,
-                         enabled: bool,
+                         disabled_reason: Option<&'static str>,
                          tooltip: &'static str| {
                             components::Button::new(id, label)
                                 .style(components::ButtonStyle::Outlined)
                                 .separated_end_slot(Self::diff_nav_hotkey_hint(theme, hint))
                                 .selected(selected.contains(&choice))
-                                .disabled(!enabled)
+                                .disabled_reason(disabled_reason)
+                                .tooltip(tooltip)
                                 .on_click(theme, cx, move |this, _e, _w, cx| {
                                     this.conflict_resolver_pick_active_conflict(choice, cx);
                                 })
-                                .gitcomet_tooltip(theme, tooltip.into())
                         };
                     let cluster = d.child(
                         div()
@@ -358,7 +343,8 @@ impl DiffRenderer {
                                 "Base",
                                 "A",
                                 conflict_resolver::ConflictChoice::Base,
-                                has_base && output_actions_enabled,
+                                output_blocker.or((!has_base)
+                                    .then_some("There is no base version for this conflict.")),
                                 "Pick the base (ancestor) version for the active conflict \
                                  (A or Ctrl+1; U un-resolves)",
                             ))
@@ -367,7 +353,7 @@ impl DiffRenderer {
                                 "Ours",
                                 "B",
                                 conflict_resolver::ConflictChoice::Ours,
-                                output_actions_enabled,
+                                output_blocker,
                                 "Pick the local (ours) version for the active conflict \
                                  (B or Ctrl+2; U un-resolves)",
                             ))
@@ -376,7 +362,7 @@ impl DiffRenderer {
                                 "Theirs",
                                 "C",
                                 conflict_resolver::ConflictChoice::Theirs,
-                                output_actions_enabled,
+                                output_blocker,
                                 "Pick the incoming (theirs) version for the active conflict \
                                  (C or Ctrl+3; U un-resolves)",
                             ))
@@ -385,7 +371,7 @@ impl DiffRenderer {
                                 "Both",
                                 "D",
                                 conflict_resolver::ConflictChoice::Both,
-                                output_actions_enabled,
+                                output_blocker,
                                 "Keep both versions (ours, then theirs) for the active conflict \
                                  (D; U un-resolves)",
                             ))
@@ -396,7 +382,7 @@ impl DiffRenderer {
                                 "Local",
                                 "A",
                                 conflict_resolver::ConflictChoice::Ours,
-                                output_actions_enabled,
+                                output_blocker,
                                 "Pick the local (ours) version for the active conflict \
                                  (A or Ctrl+1; U un-resolves)",
                             ))
@@ -405,7 +391,7 @@ impl DiffRenderer {
                                 "Remote",
                                 "B",
                                 conflict_resolver::ConflictChoice::Theirs,
-                                output_actions_enabled,
+                                output_blocker,
                                 "Pick the incoming (theirs) version for the active conflict \
                                  (B or Ctrl+2; U un-resolves)",
                             ))
@@ -414,7 +400,7 @@ impl DiffRenderer {
                                 "Both",
                                 "C",
                                 conflict_resolver::ConflictChoice::Both,
-                                output_actions_enabled,
+                                output_blocker,
                                 "Keep both versions (ours, then theirs) for the active conflict \
                                  (C or Ctrl+3; U un-resolves)",
                             ))
@@ -476,11 +462,11 @@ impl DiffRenderer {
         } else {
             match check.unresolved_blocks {
                 0 if check.has_conflict_markers => Some(SharedString::from(
-                    "Disabled: conflict markers remain in the output",
+                    "Remove the conflict markers from the output before saving.",
                 )),
                 0 => None,
-                1 => Some("Disabled: 1 conflict is still unresolved".into()),
-                n => Some(format!("Disabled: {n} conflicts are still unresolved").into()),
+                1 => Some("Resolve the remaining conflict before saving.".into()),
+                n => Some(format!("Resolve the {n} remaining conflicts before saving.").into()),
             }
         };
         let pane = cx.entity().downgrade();
@@ -495,8 +481,8 @@ impl DiffRenderer {
                             pane.save_conflict_resolver_output(save, cx);
                         });
                     })
-                    .enabled(blocked.is_none())
-                    .with_tooltip(blocked.clone().unwrap_or_else(|| save.tooltip().into()));
+                    .disabled_reason(blocked.clone())
+                    .with_tooltip(save.tooltip());
                 match save.primary_icon() {
                     Some(icon) => button.with_icon(icon).framed(),
                     None => button,
@@ -591,7 +577,7 @@ impl DiffRenderer {
     fn conflict_resolver_footer(
         &self,
         theme: AppTheme,
-        can_reset_from_markers: bool,
+        has_current: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         let counts = self.conflict_resolver_summary_counts().unwrap_or_else(|| {
@@ -713,7 +699,10 @@ impl DiffRenderer {
             .child(
                 components::Button::new("conflict_reset_markers", "Reset conflict markers")
                     .style(components::ButtonStyle::Transparent)
-                    .disabled(!can_reset_from_markers)
+                    .disabled_when(
+                        !has_current || self.conflict_resolver.reset_marker_snapshot().is_none(),
+                        "There are no conflict markers to restore.",
+                    )
                     .on_click(theme, cx, |this, _e, _w, cx| {
                         this.conflict_resolver_reset_output_from_markers(cx);
                     }),

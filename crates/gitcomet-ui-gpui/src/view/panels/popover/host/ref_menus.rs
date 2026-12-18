@@ -4,8 +4,6 @@
 use super::{AppState, PopoverKind, RepoId, RepoPopoverKind, WorktreePopoverKind};
 use crate::view::{rows::sidebar::branch_commit_id, worktree_checkouts::WorktreeHead};
 use gitcomet_state::model::RepoState;
-use gpui::SharedString;
-use std::path::Path;
 
 pub(super) fn target_changed(
     before: &AppState,
@@ -62,7 +60,7 @@ pub(super) fn target_changed(
         Some(PopoverKind::ForceRemoveWorktreeConfirm(prompt)) => (prompt.repo_id, &prompt.path),
         _ => return false,
     };
-    let head = |state: &AppState| checkout(state, repo_id, path);
+    let head = |state: &AppState| WorktreeHead::at(state, repo_id, path);
     head(before).is_some_and(|previous| head(after).as_ref() != Some(&previous))
 }
 
@@ -83,19 +81,4 @@ fn destination_changed(before: &AppState, after: &AppState, id: RepoId) -> bool 
         previous.head_branch.ready() != current.head_branch.ready()
             || previous.detached_head_commit != current.detached_head_commit
     })
-}
-
-fn checkout(state: &AppState, repo_id: RepoId, path: &Path) -> Option<WorktreeHead> {
-    let repo = repository(state, repo_id)?;
-    let tree = repo
-        .worktrees
-        .ready()?
-        .iter()
-        .find(|tree| tree.path == path)?;
-    let tab = state
-        .repos
-        .iter()
-        .find(|tab| !tab.is_bare() && tab.spec.workdir == path);
-    let branch = tree.branch.as_deref().map(SharedString::new);
-    Some(WorktreeHead::of(branch.as_ref(), tree.detached, tab))
 }

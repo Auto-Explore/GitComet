@@ -196,7 +196,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         ));
 
         let drop_action = model.items.iter().find_map(|item| match item {
-            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Drop stash…" => {
+            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Drop stash" => {
                 Some((**action).clone())
             }
             _ => None,
@@ -212,7 +212,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         let labels = model.entry_labels_with_extension_entry("Extension entry");
         assert_eq!(
             labels[labels.len() - 2..],
-            ["Extension entry", "Drop stash…"],
+            ["Extension entry", "Drop stash"],
             "an extension's entries sit above Drop"
         );
     });
@@ -680,6 +680,19 @@ fn stash_prompt_combines_selected_hunks_lines_and_untracked_files(cx: &mut gpui:
     assert_eq!(git(root, &["show", ":a.txt"]), b"base\n");
     assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"base\ntwo\n");
     assert!(!root.join("new.txt").exists());
+}
+
+#[gpui::test]
+fn empty_stash_section_explains_why_select_all_is_disabled(cx: &mut gpui::TestAppContext) {
+    let (dir, store, events, _) = stash_store();
+    git(dir.path(), &["restore", "--staged", "--", "a.txt"]);
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "stash_staged_all").as_deref(),
+        Some("There are no staged files to select.")
+    );
 }
 
 #[gpui::test]

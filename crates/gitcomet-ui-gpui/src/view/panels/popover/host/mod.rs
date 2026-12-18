@@ -160,6 +160,16 @@ impl PopoverHost {
             .is_some_and(|invoker| invoker.starts_with(HISTORY_REFS_HOVER_MENU_INVOKER_PREFIX))
     }
 
+    fn worktree_add_repo_id(&self) -> Option<RepoId> {
+        match self.popover {
+            Some(PopoverKind::Repo {
+                repo_id,
+                kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
+            }) => Some(repo_id),
+            _ => None,
+        }
+    }
+
     /// Subscription that submits a prompt when Enter is pressed in one of its
     /// inputs. Escape is consumed here; prompt dismissal is handled by the
     /// PopoverPrompt key context.
@@ -270,7 +280,15 @@ impl PopoverHost {
         });
         let stale_stash =
             stash_actions::stale_reason(&self.state, &next_state, self.popover.as_ref());
+        let stale_row = ref_menus::target_changed(
+            &self.state,
+            &next_state,
+            self.picker_row_ref_menu().as_ref(),
+        );
         self.state = next_state;
+        if stale_row {
+            picker_row_menu::close(self, cx);
+        }
         if let Some(reason) = stale_stash {
             self.close_popover(cx);
             self.push_toast(components::ToastKind::Warning, reason.to_owned(), cx);
@@ -483,11 +501,8 @@ impl PopoverHost {
         let push_upstream_branch_input = single_line_input("branch-name", window, cx);
 
         let worktree_path_input = single_line_input("/path/to/worktree", window, cx);
-
         let worktree_ref_input = single_line_input("branch-or-commit", window, cx);
-
-        let worktree_new_branch_input =
-            single_line_input("Defaults to the folder name", window, cx);
+        let worktree_new_branch_input = single_line_input("Enter a new branch name", window, cx);
 
         let submodule_url_input = single_line_input("https://example.com/org/repo.git", window, cx);
 
@@ -654,20 +669,21 @@ impl PopoverHost {
             },
             |this, _window, cx| this.submit_push_set_upstream(cx),
         ));
+        prompt_input_subscriptions.push(cx.subscribe(
+            &worktree_new_branch_input,
+            |this, _, _: &crate::kit::TextInputChanged, cx| {
+                if let Some(repo_id) = this.worktree_add_repo_id() {
+                    this.update_worktree_folder(repo_id, cx);
+                    cx.notify();
+                }
+            },
+        ));
         for input in [&worktree_path_input, &worktree_new_branch_input] {
             prompt_input_subscriptions.push(Self::prompt_enter_subscription(
                 input,
                 window,
                 cx,
-                |this| {
-                    matches!(
-                        this.popover,
-                        Some(PopoverKind::Repo {
-                            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
-                            ..
-                        })
-                    )
-                },
+                |this| this.worktree_add_repo_id().is_some(),
                 |this, _window, cx| this.submit_worktree_add(cx),
             ));
         }
@@ -793,6 +809,7 @@ impl PopoverHost {
             tab_scope,
             picker_search_inputs: Vec::new(),
             context_menu_selected_ix: None,
+            submenus: Default::default(),
             worktree_menu_location: None,
             worktree_menu_location_task: None,
             context_menu_scroll: ScrollHandle::new(),
@@ -921,6 +938,7 @@ impl PopoverHost {
             submodule_focus,
             push_upstream_branch_input,
             worktree_path_input,
+            worktree_suggested_path: None,
             worktree_ref_input,
             worktree_new_branch_input,
             worktree_add_create_branch: true,
@@ -1486,6 +1504,12 @@ impl PopoverHost {
         self.popover.is_some()
     }
 
+    pub(in crate::view) fn has_anchored_overlay(&self) -> bool {
+        self.is_open()
+            && (self.picker_row_menu.is_some()
+                || !matches!(self.popover_anchor, Some(PopoverAnchor::Centered)))
+    }
+
     /// A form the user fills in. Escape dismisses it through
     /// `dismiss_prompt_popover`, and a picker's search field inside it is one
     /// of its fields rather than the list's navigator.
@@ -1646,6 +1670,7 @@ impl PopoverHost {
     fn sync_popover_overlays(&mut self, kind: Option<&PopoverKind>, cx: &mut gpui::Context<Self>) {
         self.dismiss_git_flow_dialog();
         self.menu_generation = self.menu_generation.wrapping_add(1);
+        self.submenus.clear();
         self.clear_truncated_tooltip(cx);
         tooltip::set_window_tooltips_suppressed(self.window_id, kind.is_some(), cx);
         self.diff_settings_subscription = matches!(
@@ -1743,6 +1768,37 @@ impl PopoverHost {
         }
     }
 
+    fn remember_menu_focus(
+        &mut self,
+        kind: &PopoverKind,
+        is_context_menu: bool,
+        new_source: bool,
+        window: &Window,
+        cx: &App,
+    ) {
+        self.menu_invoker_focus = if is_context_menu
+            || matches!(
+                kind,
+                PopoverKind::StageConflictMarkersConfirm { .. }
+                    | PopoverKind::CherryPickCommitConfirm { .. }
+                    | PopoverKind::InteractiveCherryPickConfirm { .. }
+                    | PopoverKind::RevertCommitConfirm { .. }
+                    | PopoverKind::ApplyFileChangeConfirm { .. }
+                    | PopoverKind::CloseRepoGroupConfirm(_)
+            ) {
+            window
+                .focused(cx)
+                .filter(|focus| *focus != self.context_menu_focus_handle)
+                .or_else(|| {
+                    (!new_source)
+                        .then(|| self.menu_invoker_focus.clone())
+                        .flatten()
+                })
+        } else {
+            None
+        };
+    }
+
     pub(super) fn open_popover(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -1827,26 +1883,7 @@ impl PopoverHost {
         }
         let is_context_menu = popover_is_context_menu(&kind);
         self.prepare_worktree_menu_location(Some(&kind), cx);
-        self.menu_invoker_focus = if is_context_menu
-            || matches!(
-                &kind,
-                PopoverKind::StageConflictMarkersConfirm { .. }
-                    | PopoverKind::CherryPickCommitConfirm { .. }
-                    | PopoverKind::InteractiveCherryPickConfirm { .. }
-                    | PopoverKind::RevertCommitConfirm { .. }
-                    | PopoverKind::ApplyFileChangeConfirm { .. }
-            ) {
-            window
-                .focused(cx)
-                .filter(|focus| *focus != self.context_menu_focus_handle)
-                .or_else(|| {
-                    (!new_source)
-                        .then(|| self.menu_invoker_focus.clone())
-                        .flatten()
-                })
-        } else {
-            None
-        };
+        self.remember_menu_focus(&kind, is_context_menu, new_source, window, cx);
         // The diff panel takes focus on any left press inside it, so its focus
         // state at open time is a faithful record of where the click landed.
         self.popover_opened_from_diff_panel = self
@@ -1950,6 +1987,10 @@ impl PopoverHost {
         } else {
             match &kind {
                 PopoverKind::KeyboardShortcuts => keyboard_shortcuts::open(self, window, cx),
+                PopoverKind::CloseRepoGroupConfirm(_) => {
+                    self.picker_prompt_scroll.set_offset(Default::default());
+                    window.focus(self.tab_scope.container(), cx);
+                }
                 PopoverKind::ErrorDetails { toast_id } => {
                     self.error_details_selected = Some(*toast_id);
                     self.error_details_text = Default::default();
@@ -2183,30 +2224,25 @@ impl PopoverHost {
                     kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
                 } => {
                     let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id);
-                    let folder = repo
-                        .map(|repo| repo.spec.workdir.display().to_string())
-                        .unwrap_or_default();
                     let prefill = self.pending_worktree_add_prefill.take().unwrap_or_else(|| {
                         WorktreeAddPrefill {
                             source: repo
                                 .map(worktree_add_prompt::default_worktree_source)
                                 .unwrap_or_else(|| WorktreeSource::Revision(String::new())),
-                            create_branch: true,
                             new_branch: String::new(),
                             open_after: false,
                         }
-                    });
-                    self.worktree_path_input.update(cx, |input, cx| {
-                        input.set_text(folder, cx);
-                        cx.notify();
                     });
                     self.worktree_new_branch_input.update(cx, |input, cx| {
                         input.set_text(prefill.new_branch, cx);
                         cx.notify();
                     });
-                    self.worktree_add_create_branch = prefill.create_branch;
+                    self.worktree_add_create_branch = true;
                     self.worktree_add_open_after = prefill.open_after;
                     self.worktree_ref_source_target = prefill.source;
+                    self.worktree_suggested_path =
+                        Some(self.worktree_path_input.read(cx).text_snapshot());
+                    self.update_worktree_folder(*repo_id, cx);
                     self.suppress_worktree_submit_after_ref_enter = false;
                     let ref_input = self.ensure_branch_picker_search_input(window, cx);
                     // `ensure_*` blanks the input, so the prefilled ref has to be
@@ -2217,7 +2253,7 @@ impl PopoverHost {
                         cx.notify();
                     });
                     let focus = self
-                        .worktree_path_input
+                        .worktree_new_branch_input
                         .read_with(cx, |i, _| i.focus_handle());
                     window.focus(&focus, cx);
                 }
@@ -2496,6 +2532,16 @@ impl PopoverHost {
             }) => self.worktree_badge_picker_selected_index,
             _ => None,
         }
+    }
+
+    pub(super) fn copy_text(
+        &self,
+        text: String,
+        source: crate::clipboard::CopySource,
+        subject: &str,
+        cx: &mut gpui::App,
+    ) {
+        crate::clipboard::copy_text(self.window_id, text, source, subject, cx);
     }
 
     pub(super) fn push_toast(

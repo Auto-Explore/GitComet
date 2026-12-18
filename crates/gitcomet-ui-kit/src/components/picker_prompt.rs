@@ -74,7 +74,7 @@ pub struct PickerPromptItem {
     /// Empty for the single-line rows most pickers use.
     secondary: Vec<PickerPromptItemPart>,
     icon: Option<&'static str>,
-    repository_initials: Option<SharedString>,
+    repository_badge: Option<super::RepositoryBadge>,
     swatch: Option<PickerSwatch>,
     section: Option<SharedString>,
     removable: bool,
@@ -1011,7 +1011,7 @@ impl PickerPromptItem {
             parts: built_parts,
             secondary: Vec::new(),
             icon: None,
-            repository_initials: None,
+            repository_badge: None,
             swatch: None,
             section: None,
             removable: false,
@@ -1042,8 +1042,12 @@ impl PickerPromptItem {
 
     /// Uses the shared repository initials box in the row's leading slot.
     /// This takes precedence over both item and picker-level SVG icons.
-    pub fn repository_initials(mut self, repository_name: &str) -> Self {
-        self.repository_initials = Some(super::repository_initials(repository_name).into());
+    pub fn repository_initials(self, repository_name: &str) -> Self {
+        self.repository_badge(super::RepositoryBadge::for_name(repository_name, false))
+    }
+
+    pub fn repository_badge(mut self, badge: super::RepositoryBadge) -> Self {
+        self.repository_badge = Some(badge);
         self
     }
 
@@ -1426,7 +1430,7 @@ pub fn picker_row<V: 'static>(
         }
     };
     let label = picker_item_label(theme, item, match_range, tooltip_host, cx);
-    let row_initials = item.repository_initials.clone();
+    let row_initials = item.repository_badge.clone();
     let row_swatch = item.swatch.as_ref().map(|swatch| swatch.colors(theme));
     let has_initials = row_initials.is_some() || row_swatch.is_some();
     // Opaque, so hover and selection below flatten onto it instead
@@ -1470,9 +1474,10 @@ pub fn picker_row<V: 'static>(
         .when_some(row_swatch, |row, colors| {
             row.child(swatch_dot(ui_scale, colors.dot).debug_selector(part_selector("swatch")))
         })
-        .when_some(row_initials, |row, initials| {
+        .when_some(row_initials, |row, badge| {
             row.child(
-                super::repository_initials_box(theme, ui_scale, initials, selected || marked)
+                badge
+                    .render(theme, ui_scale, selected || marked, None)
                     .debug_selector(part_selector("repository_badge")),
             )
         })

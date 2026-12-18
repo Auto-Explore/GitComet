@@ -10,7 +10,7 @@ pub(super) fn panel(
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-    let actions_disabled = !merge_commit_repo_is_ready(repo);
+    let disabled_reason = super::merge_commit_confirm::history_action_disabled_reason(repo);
     let picked = entries
         .iter()
         .filter(|entry| entry.action != InteractiveRebaseAction::Drop)
@@ -69,7 +69,10 @@ pub(super) fn panel(
             .child(
                 components::Button::new("interactive_cherry_pick_no", "No")
                     .style(components::ButtonStyle::Outlined)
-                    .disabled(actions_disabled || needs_commits)
+                    .disabled_reason(
+                        disabled_reason
+                            .or(needs_commits.then_some("Reword and squash steps need commits.")),
+                    )
                     .on_click(theme, cx, {
                         let dispatch = dispatch.clone();
                         move |this, _e, window, cx| dispatch(this, false, window, cx)
@@ -78,7 +81,7 @@ pub(super) fn panel(
             .child(
                 components::Button::new("interactive_cherry_pick_yes", "Yes")
                     .style(components::ButtonStyle::Filled)
-                    .disabled(actions_disabled)
+                    .disabled_reason(disabled_reason)
                     .on_click(theme, cx, move |this, _e, window, cx| {
                         dispatch(this, true, window, cx)
                     }),

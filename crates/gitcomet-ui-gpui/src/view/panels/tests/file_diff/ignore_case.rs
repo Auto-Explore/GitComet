@@ -178,7 +178,7 @@ fn full_inline_wrap_and_copy_use_the_new_spelling(cx: &mut gpui::TestAppContext)
                 offset: "FROM users;".len(),
             });
             pane.diff_text_selection_owner.adopt(window, cx);
-            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
             assert!(!pane.diff_text_has_selection());
         });

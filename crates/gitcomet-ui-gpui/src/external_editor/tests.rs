@@ -337,6 +337,16 @@ fn terminal_vim_launch_command_uses_terminal_specific_argv() {
 }
 
 #[test]
+fn custom_editor_action_has_no_trailing_ellipsis() {
+    let options = external_editor_options_from_detected(None, Vec::new());
+    let custom = options
+        .iter()
+        .find(|item| matches!(item.kind, ExternalEditorOptionKind::Custom))
+        .unwrap();
+    assert_eq!(custom.label, "Custom");
+}
+
+#[test]
 fn saved_missing_selection_is_included_in_options() {
     let setting = ExternalCodeEditorSetting::Detected {
         id: "vscode".to_string(),

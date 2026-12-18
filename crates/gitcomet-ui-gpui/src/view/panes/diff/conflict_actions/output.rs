@@ -334,20 +334,30 @@ impl DiffRenderer {
         }
     }
 
-    /// Delete the current text selection in the resolved output (used by Cut context action).
-    pub(in crate::view) fn conflict_resolver_output_delete_selection(
+    pub(in crate::view) fn conflict_resolver_output_cut(
         &mut self,
+        text: String,
+        window: gpui::WindowId,
         cx: &mut gpui::Context<Self>,
     ) {
         self.ensure_conflict_resolved_output_materialized(cx);
         self.conflict_resolver_input.update(cx, |input, cx| {
             let selection = input.selected_range();
-            // The unresolved-conflict rows are uneditable however the edit is
-            // spelled, so a Cut across one takes nothing with it.
-            if selection.is_empty() || input.edit_alters_protected_range(&selection, "") {
-                return;
-            }
-            let _ = input.replace_selection_utf8("", cx);
+            let matches_selection = input.text_snapshot().slice(selection.clone()) == text;
+            crate::clipboard::cut_text(
+                window,
+                text,
+                crate::clipboard::CopySource::ContextMenu,
+                cx,
+                |cx| {
+                    if !matches_selection || input.edit_alters_protected_range(&selection, "") {
+                        return false;
+                    }
+                    let before = input.text_snapshot().len();
+                    let _ = input.replace_selection_utf8("", cx);
+                    input.text_snapshot().len() < before
+                },
+            );
         });
     }
 

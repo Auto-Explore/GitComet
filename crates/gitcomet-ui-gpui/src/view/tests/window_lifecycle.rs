@@ -1774,6 +1774,9 @@ fn inactive_repo_tab_tracks_pressed_state_for_its_label_fade(cx: &mut gpui::Test
 
 #[gpui::test]
 fn repo_tab_context_menu_renders_requested_actions(cx: &mut gpui::TestAppContext) {
+    let mut workspace = gitcomet_state::session::Workspace::new(Vec::new());
+    workspace.custom_name = Some("Projects".into());
+    cx.update(|app| crate::workspaces::initialize_for_test(app, vec![workspace]));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -1788,8 +1791,10 @@ fn repo_tab_context_menu_renders_requested_actions(cx: &mut gpui::TestAppContext
         .expect("expected Activate menu item");
     cx.debug_bounds("context_menu_open_repository_location")
         .expect("expected Open repository location menu item");
-    cx.debug_bounds("context_menu_move_to_new_window")
-        .expect("expected Move to new window menu item");
+    cx.debug_bounds("context_menu_move")
+        .expect("expected Move submenu");
+    assert!(cx.debug_bounds("context_menu_move_to_new_window").is_none());
+    assert!(cx.debug_bounds("context_menu_move_to_projects").is_none());
     cx.debug_bounds("context_menu_close")
         .expect("expected Close menu item");
     cx.debug_bounds("context_menu_close_repositories_to_the_right")
@@ -1804,6 +1809,13 @@ fn repo_tab_context_menu_renders_requested_actions(cx: &mut gpui::TestAppContext
             >= px(360.0),
         "expected repository tab context menu to use its wider layout"
     );
+    click_debug_selector(cx, "context_menu_move");
+    test_support::redraw(cx);
+    cx.debug_bounds("context_menu_move_to_new_window")
+        .expect("expected Move to new window inside Move");
+    cx.debug_bounds("context_menu_move_to_projects")
+        .expect("expected the workspace destination inside Move");
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
 }
 
 #[gpui::test]

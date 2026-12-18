@@ -1871,6 +1871,31 @@ fn shift_f2_and_f3_still_reach_the_last_unresolved_conflict(cx: &mut gpui::TestA
     fixture.cleanup();
 }
 
+#[gpui::test]
+fn reset_markers_explains_a_snapshot_with_no_conflict_blocks(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    seed_unresolved_conflict_state(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(997),
+        dir.path(),
+        std::path::Path::new("one-side.txt"),
+        "original\n",
+        "changed\n",
+        "original\n",
+        "changed\n",
+    );
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "conflict_reset_markers").as_deref(),
+        Some("There are no conflict markers to restore.")
+    );
+}
+
 /// *Reset conflict markers* has to outlive the round-trip it starts.
 ///
 /// The button clears protection and then dispatches, and the resync that comes

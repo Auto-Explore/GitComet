@@ -487,20 +487,25 @@ impl Render for SettingsMenu {
                                 Some(path) => components::ContextMenuIconSlot::Icon(path.clone()),
                                 None => components::ContextMenuIconSlot::None,
                             };
+                            let tooltip = crate::view::extension_host::menu_action_tooltip(
+                                *disabled,
+                                tooltip.as_ref(),
+                            );
                             components::ContextMenuEntry::new(
                                 format!("settings_hosted_action_{index}"),
                                 action.label().clone(),
                             )
                             .icon(icon)
                             .tone(components::ContextMenuTone::Neutral)
-                            .disabled(*disabled)
+                            .disabled_reason(tooltip.clone().filter(|_| *disabled))
                             .on_select(self.theme, ui_scale, cx, move |_, _, window, cx| {
                                 let _ = parent
                                     .update(cx, |view, cx| view.close_hosted_dialog(window, cx));
                                 action.invoke(cx);
                             })
+                            .role(gpui::Role::MenuItem)
                             .debug_selector(move || format!("settings_hosted_action_{index}"))
-                            .when_some(tooltip.clone(), |row, text| {
+                            .when_some(tooltip.filter(|_| !*disabled), |row, text| {
                                 row.gitcomet_tooltip(self.theme, text)
                             })
                             .into_any_element()

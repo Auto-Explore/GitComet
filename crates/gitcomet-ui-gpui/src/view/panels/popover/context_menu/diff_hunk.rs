@@ -61,7 +61,11 @@ pub(super) fn model(
         label: label.into(),
         icon: Some(icon.into()),
         shortcut: shortcut.map(Into::into),
-        disabled: disabled || !policy.allow_stage || patch.is_none(),
+        disabled_reason: if disabled {
+            Some("Only working tree changes can be staged or unstaged.".into())
+        } else {
+            super::index_patch_disabled_reason(pane, patch.is_some())
+        },
         action: Box::new(diff_hunk_primary_action(repo_id, src_ix, diff_target)),
     });
 
@@ -88,7 +92,15 @@ pub(super) fn model(
             label: "Discard hunk".into(),
             icon: Some("icons/refresh.svg".into()),
             shortcut: Some(secondary_shortcut("U").into()),
-            disabled: !is_unstaged || !policy.allow_edit || patch.is_none(),
+            disabled_reason: if !is_unstaged {
+                Some("Only unstaged changes can be discarded.".into())
+            } else {
+                super::patch_disabled_reason(
+                    pane,
+                    pane.store.worktree_patch_disabled_reason(),
+                    patch.is_some(),
+                )
+            },
             action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                 repo_id,
                 patch: patch.unwrap_or_default(),

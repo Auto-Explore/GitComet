@@ -10,7 +10,7 @@ use super::{
 };
 use crate::view::panes::diff::helpers::state::DiffEngineOverride;
 use crate::view::preferences::DiffPreferences;
-use crate::view::{GitCometTooltipExt as _, svg_icon};
+use crate::view::svg_icon;
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::services::CancellationToken;
 use gitcomet_core::stash::{StashOutcome, StashRequest, StashSnapshot};
@@ -22,6 +22,8 @@ use preview::Preview;
 use selection::Selection;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+const STASH_IN_PROGRESS: &str = "Wait for the stash to finish.";
 
 pub(super) struct StashPromptState {
     repo_id: RepoId,
@@ -167,22 +169,48 @@ impl PopoverHost {
         Some(draft)
     }
 
-    pub(super) fn can_submit_stash(&self, cx: &gpui::App) -> bool {
+    fn stash_disabled_reason(&self, cx: &gpui::App) -> Option<&'static str> {
         let Some(state) = self.stash_prompt.as_deref() else {
-            return false;
+            return Some("Reopen the stash dialog.");
         };
-        let Some(draft) = state.draft.ready() else {
-            return false;
+        if state.submitting {
+            return Some(STASH_IN_PROGRESS);
+        }
+        let repo = match self.stash_repository(state.repo_id) {
+            Ok(repo) => repo,
+            Err(reason) => return Some(reason),
         };
-        !state.submitting
-            && draft.selection.ready()
-            && !draft.selection_is_stale()
-            && self.stash_repository(state.repo_id).is_ok_and(|repo| {
-                repo.lifetime() == state.lifetime
-                    && repo.local_actions_in_flight == 0
-                    && !repo.git_operation_in_flight()
-            })
-            && !self.stash_message_input.read(cx).text().trim().is_empty()
+        if repo.lifetime() != state.lifetime {
+            return Some("Reopen the stash dialog in the original repository.");
+        }
+        if repo.local_actions_in_flight != 0 || repo.git_operation_in_flight() {
+            return Some("Wait for the current Git operation to finish.");
+        }
+        let draft = match &state.draft {
+            Loadable::Loading | Loadable::NotLoaded => return Some("Wait for changes to load."),
+            Loadable::Error(_) => {
+                return Some("Changes could not be loaded. Reopen the stash dialog to retry.");
+            }
+            Loadable::Ready(draft) => draft,
+        };
+        if let Some(reason) = draft.stale_selection_reason() {
+            return Some(reason);
+        }
+        if draft.snapshot.files.is_empty() {
+            return Some("There are no changes to stash.");
+        }
+        draft.selection.disabled_reason().or_else(|| {
+            self.stash_message_input
+                .read(cx)
+                .text()
+                .trim()
+                .is_empty()
+                .then_some("Enter a stash message.")
+        })
+    }
+
+    pub(super) fn can_submit_stash(&self, cx: &gpui::App) -> bool {
+        self.stash_disabled_reason(cx).is_none()
     }
 
     fn clear_stashed_diff(&self, repo_id: RepoId) {
@@ -252,8 +280,9 @@ impl PopoverHost {
         let cancellation = state.cancellation.clone();
         state.submitting = true;
         state.error = None;
-        self.stash_message_input
-            .update(cx, |input, cx| input.set_read_only(true, cx));
+        self.stash_message_input.update(cx, |input, cx| {
+            input.set_edit_disabled_reason(Some(STASH_IN_PROGRESS), cx)
+        });
         self.store.dispatch(Msg::Stash {
             repo_id,
             submission: StashSubmission::Selected {
@@ -342,7 +371,7 @@ pub(super) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_stash = this.can_submit_stash(cx);
+    let disabled_reason = this.stash_disabled_reason(cx);
     let (width, height) = SIZE.resolve(window, cx);
     let state = this.stash_prompt.as_deref();
     let submitting = state.is_some_and(|state| state.submitting);
@@ -380,12 +409,12 @@ pub(super) fn panel(
                             super::popover_ui_scale(cx).px(14.0),
                         ))
                         .style(components::ButtonStyle::Transparent)
-                        .disabled(submitting)
+                        .disabled_when(submitting, STASH_IN_PROGRESS)
+                        .tooltip("Close")
                         .on_click(theme, cx, |this, _, window, cx| {
                             this.dismiss_prompt_popover(window, cx);
                         })
-                        .debug_selector(|| "stash_close".to_string())
-                        .gitcomet_tooltip(theme, "Close".into()),
+                        .debug_selector(|| "stash_close".to_string()),
                 ),
         )
         .child(super::popover_rule(theme))
@@ -413,7 +442,7 @@ pub(super) fn panel(
             super::prompt_footer_row()
                 .child(
                     cancel_button("stash_cancel", "stash_cancel_hint", theme)
-                        .disabled(submitting)
+                        .disabled_when(submitting, STASH_IN_PROGRESS)
                         .focus_handle(this.stash_focus.cancel.clone())
                         .on_click(theme, cx, |this, _e, window, cx| {
                             this.dismiss_prompt_popover(window, cx);
@@ -427,7 +456,7 @@ pub(super) fn panel(
                     .focus_handle(this.stash_focus.submit.clone())
                     .separated_end_slot(super::hotkey_hint(theme, "stash_go_hint", "Enter"))
                     .style(components::ButtonStyle::Filled)
-                    .disabled(!can_stash)
+                    .disabled_reason(disabled_reason)
                     .on_click(theme, cx, |this, _e, window, cx| {
                         this.submit_stash(window, cx);
                     }),

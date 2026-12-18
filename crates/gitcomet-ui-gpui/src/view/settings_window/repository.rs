@@ -146,6 +146,7 @@ enum SaveState {
 }
 
 pub(crate) struct RepositoryWindow {
+    toast_host: Entity<super::ToastHost>,
     title_bar: TitleBarState,
     title: SharedString,
     theme_mode: ThemeMode,
@@ -162,6 +163,8 @@ pub(crate) struct RepositoryWindow {
     save_state: SaveState,
     confirming: bool,
 }
+
+const SAVING_NAME: &str = "Wait for the current save to finish.";
 
 impl RepositoryWindow {
     fn new(
@@ -234,6 +237,7 @@ impl RepositoryWindow {
         })
         .detach();
         Self {
+            toast_host: cx.new(|cx| super::ToastHost::for_window(None, window, cx)),
             title_bar: TitleBarState::default(),
             title,
             theme,
@@ -280,8 +284,9 @@ impl RepositoryWindow {
             return;
         }
         let name = self.input.read(cx).text().trim().to_owned();
-        self.input
-            .update(cx, |input, cx| input.set_read_only(true, cx));
+        self.input.update(cx, |input, cx| {
+            input.set_edit_disabled_reason(Some(SAVING_NAME), cx)
+        });
         self.save_state = SaveState::Saving;
         let saved = self.settings.save_name(self.target.clone(), name.clone());
         cx.spawn(async move |view, cx| {
@@ -376,14 +381,15 @@ impl RepositoryWindow {
                 .text_size(theme.ui_text(13.0))
                 .text_color(theme.colors.foreground.secondary)
         };
-        let (button, enabled) = match self.save_state {
-            SaveState::Idle => ("Save", self.name_dirty(cx)),
-            SaveState::Saving => ("Saving…", false),
-            SaveState::Failed { .. } => ("Retry", self.name_dirty(cx)),
+        let unchanged = (!self.name_dirty(cx)).then_some("The repository name has not changed.");
+        let (button, reason) = match self.save_state {
+            SaveState::Idle => ("Save", unchanged),
+            SaveState::Saving => ("Saving…", Some(SAVING_NAME)),
+            SaveState::Failed { .. } => ("Retry", unchanged),
         };
         let save = components::Button::new("repository_name_save", button)
             .style(components::ButtonStyle::Filled)
-            .disabled(!enabled)
+            .disabled_reason(reason)
             .on_click(theme, cx, |view, _, _, cx| view.save(cx));
         let header = div()
             .px_2()
@@ -495,5 +501,6 @@ impl Render for RepositoryWindow {
             theme,
         );
         layout::frame(self, self.title.clone(), page, theme, percent, window, cx)
+            .child(super::ToastHost::layer(percent).child(self.toast_host.clone()))
     }
 }

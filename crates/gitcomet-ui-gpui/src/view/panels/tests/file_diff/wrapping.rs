@@ -233,7 +233,7 @@ index 1111111..2222222 100644
                 offset: continuation_start + continuation_text.len(),
             });
             pane.diff_text_selection_owner.adopt(window, cx);
-            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
         });
     });
     assert_eq!(
@@ -271,7 +271,7 @@ index 1111111..2222222 100644
                 offset: full_wrapped_line.len(),
             });
             pane.diff_text_selection_owner.adopt(window, cx);
-            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
         });
     });
     assert_eq!(
@@ -562,7 +562,7 @@ fn split_diff_word_wrap_copy_omits_soft_wrap_newlines(cx: &mut gpui::TestAppCont
                 offset: full_wrapped_line.len(),
             });
             pane.diff_text_selection_owner.adopt(window, cx);
-            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
         });
     });
     assert_eq!(
@@ -586,7 +586,7 @@ fn split_diff_word_wrap_copy_omits_soft_wrap_newlines(cx: &mut gpui::TestAppCont
                 offset: next_source_line.len(),
             });
             pane.diff_text_selection_owner.adopt(window, cx);
-            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
         });
     });
     assert_eq!(
@@ -813,7 +813,7 @@ fn collapsed_diff_word_wrap_copy_uses_continuation_slice(cx: &mut gpui::TestAppC
                 offset: full_wrapped_line.len(),
             });
             pane.diff_text_selection_owner.adopt(window, cx);
-            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
         });
     });
     assert_eq!(

@@ -6,7 +6,7 @@ pub(super) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_submit = this.can_submit_remote_add(cx);
+    let disabled_reason = this.remote_add_disabled_reason(cx);
     let scaled_px = super::popover_scaled_px_fn(cx);
 
     div()
@@ -46,7 +46,7 @@ pub(super) fn panel(
                 .child(
                     components::Button::new("add_remote_go", "Add")
                         .focus_handle(this.remote_add_focus.submit.clone())
-                        .disabled(!can_submit)
+                        .disabled_reason(disabled_reason)
                         .separated_end_slot(super::hotkey_hint(
                             theme,
                             "add_remote_go_hint",

@@ -2,6 +2,7 @@ use super::element::TextElement;
 use super::state::*;
 use super::*;
 use crate::click::PointerClickExt as _;
+use crate::tooltip::GitCometTooltipExt as _;
 
 /// The caret blinks while the input is in use and then rests, shown, as GTK's
 /// `cursor-blink-timeout` does: every blink redraws the whole window.
@@ -18,6 +19,23 @@ impl TextInput {
 
     fn cursor_blink_timed_out(&self) -> bool {
         self.interaction.cursor_idle_blinks * CURSOR_BLINK_INTERVAL >= CURSOR_BLINK_TIMEOUT
+    }
+
+    fn input_root(
+        &self,
+        id: gpui::EntityId,
+        content_width_layout: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let outer = div()
+            .id(ElementId::from(("text_input_root", id)))
+            .when_some(self.read_only_reason, |outer, reason| {
+                outer.gitcomet_read_only_tooltip(self.style.menu_theme, reason)
+            });
+        if content_width_layout {
+            outer.min_w_full().items_start()
+        } else {
+            outer.w_full().min_w(px(0.0))
+        }
     }
 
     fn reset_focus(&mut self, cx: &mut Context<Self>) {
@@ -354,15 +372,8 @@ impl Render for TextInput {
             input = field_chrome(input, style, &self.chrome, is_focused, self.invalid);
         }
 
-        let mut outer = div().id(ElementId::from(("text_input_root", entity_id)));
-        if content_width_layout {
-            // `items_start` so the flex-col cross axis doesn't stretch the inner
-            // field back to the viewport width, letting it keep its content width.
-            outer = outer.min_w_full().items_start();
-        } else {
-            outer = outer.w_full().min_w(px(0.0));
-        }
-        let mut outer = outer
+        let mut outer = self
+            .input_root(entity_id, content_width_layout)
             .when_some(display_width, |d, width| d.w(width).max_w_full())
             .flex()
             .flex_col()
@@ -394,10 +405,8 @@ impl Render for TextInput {
         if let Some(state) = self.interaction.context_menu {
             outer = outer.child(
                 deferred(
-                    anchored()
-                        .position(state.anchor)
-                        .offset(point(px(4.0), px(4.0)))
-                        .child(self.render_context_menu(state, cx)),
+                    self.render_context_menu(state, cx)
+                        .position(state.anchor + point(px(4.0), px(4.0))),
                 )
                 .priority(10_000),
             );

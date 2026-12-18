@@ -524,8 +524,12 @@ fn comparison_diff_steps_through_range_files_with_arrows_and_f1_f4(cx: &mut gpui
         "file icon and path share a centre: {icon:?}, {text:?}"
     );
     assert_eq!(
-        cx.update(|_window, app| view.read(app).diff_renderer.read(app).rendered_file_kind()),
-        Some(FileStatusKind::Modified)
+        cx.update(|_window, app| view
+            .read(app)
+            .diff_renderer
+            .read(app)
+            .rendered_file_change()),
+        Some((FileStatusKind::Modified, false))
     );
 
     cx.simulate_keystrokes("f4");
@@ -1303,9 +1307,18 @@ fn image_toolbar_preserves_file_navigation_and_staging_at_normal_window_widths(
     wait_until_store_diff_target_path(cx, &view, &paths[2]);
 }
 
-/// Every control on the diff's header and bar names its keys in its tooltip.
+fn assert_diff_tooltips(cx: &mut gpui::VisualTestContext, controls: &[(&'static str, &str)]) {
+    for &(selector, expected) in controls {
+        assert_eq!(
+            crate::kit::test_support::hover_tooltip(cx, selector).as_deref(),
+            Some(expected),
+            "{selector}"
+        );
+    }
+}
+
 #[gpui::test]
-fn the_diff_controls_name_their_keys(cx: &mut gpui::TestAppContext) {
+fn diff_controls_show_shortcuts_or_explain_why_they_are_disabled(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::super::GitCometView::new(store, events, None, window, cx)
@@ -1367,35 +1380,76 @@ fn the_diff_controls_name_their_keys(cx: &mut gpui::TestAppContext) {
     );
 
     let alt = crate::kit::components::alt_shortcut;
-    for (selector, expected) in [
-        (
-            "diff_prev_file",
-            format!("Previous file (F1 / {})", alt("Up")),
-        ),
-        (
-            "diff_next_file",
-            format!("Next file (F4 / {})", alt("Down")),
-        ),
-        ("diff_bar_stage", "Stage this file (Space)".to_string()),
-        (
-            "diff_prev_hunk",
-            "Previous change (F2 / Shift+F7 / Up)".to_owned(),
-        ),
-        ("diff_split", format!("Split diff view ({})", alt("S"))),
-        (
-            "diff_edit",
-            format!("Edit the working-tree file ({})", alt("E")),
-        ),
-    ] {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("expected {selector} to render"));
-        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-        crate::view::test_support::wait_for_native_tooltip(cx);
-        assert_eq!(
-            crate::view::test_support::tooltip_text(cx, &view).as_deref(),
-            Some(expected.as_str()),
-            "{selector}"
-        );
-    }
+    assert_diff_tooltips(
+        cx,
+        &[
+            ("diff_prev_file", "There is no previous file in this list."),
+            (
+                "diff_next_file",
+                &format!("Next file (F4 / {})", alt("Down")),
+            ),
+            ("diff_bar_stage", "Stage this file (Space)"),
+            (
+                "diff_prev_hunk",
+                "There is no previous change in this file.",
+            ),
+            ("diff_split", &format!("Split diff view ({})", alt("S"))),
+            (
+                "diff_edit",
+                &format!("Edit the working-tree file ({})", alt("E")),
+            ),
+        ],
+    );
+}
+
+#[gpui::test]
+fn diff_navigation_hints_at_the_last_file_and_change(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["src/first.rs", "src/lib.rs"].map(std::path::PathBuf::from);
+    let mut repo = simple_worktree_repo(
+        RepoId(70570),
+        dir.path(),
+        &CommitId("abcdef001122338e".into()),
+        &paths,
+        &paths[1],
+    );
+    let target = repo.diff_state.diff_target.clone().unwrap();
+    repo.diff_state.diff = Loadable::Ready(two_hunk_diff(target).into());
+    apply_state(cx, &view, app_state_with_active_repo(repo));
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.rebuild_diff_cache(cx);
+            pane.ensure_diff_visible_indices();
+            cx.notify();
+        });
+    });
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "both changes on the second file",
+        |pane| pane.diff_nav_entries().len() == 2,
+        |pane| pane.diff_nav_entries(),
+    );
+    assert_diff_tooltips(cx, &[("diff_next_hunk", "Next change (F3 / F7 / Down)")]);
+
+    let last = cx.update(|_, app| renderer.read(app).diff_nav_entries()[1]);
+    set_diff_selection_anchor(cx, &view, Some(last));
+    let alt = crate::kit::components::alt_shortcut;
+    assert_diff_tooltips(
+        cx,
+        &[
+            (
+                "diff_prev_file",
+                &format!("Previous file (F1 / {})", alt("Up")),
+            ),
+            ("diff_next_file", "There is no next file in this list."),
+            ("diff_prev_hunk", "Previous change (F2 / Shift+F7 / Up)"),
+            ("diff_next_hunk", "There is no next change in this file."),
+        ],
+    );
 }

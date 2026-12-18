@@ -27,6 +27,7 @@ impl Msg {
         use RepositoryRequirement::{Repository, WorkingTree};
         match self {
             Self::Navigation(message) => message.repo_id().map(|id| (id, Repository)),
+            Self::RepoTabs(message) => message.repo_id().map(|id| (id, Repository)),
             Self::AcceptConflictDeletion { repo_id, .. }
             | Self::AddSubmodule { repo_id, .. }
             | Self::AddSubmoduleTrusted { repo_id, .. }
@@ -111,7 +112,6 @@ impl Msg {
             | Self::DismissRewordCommit { repo_id, .. }
             | Self::SetCommitSignatureTargets { repo_id, .. }
             | Self::SetActiveRepo { repo_id, .. }
-            | Self::ReorderRepoTabs { repo_id, .. }
             | Self::ReloadRepo { repo_id, .. }
             | Self::PreviewDisableBareMode { repo_id, .. }
             | Self::DisableBareMode { repo_id, .. }

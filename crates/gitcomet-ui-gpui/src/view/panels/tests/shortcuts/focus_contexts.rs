@@ -151,6 +151,16 @@ fn commit_diff_target_change_clears_text_selection_and_ctrl_c_copies_new_selecti
         !copied.is_empty() && copied != "old selection",
         "Ctrl-C must replace old clipboard content with the new file's selection, got {copied:?}"
     );
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            [(
+                components::ToastKind::Success,
+                "Selected text copied to clipboard".to_owned()
+            )]
+        );
+    });
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {

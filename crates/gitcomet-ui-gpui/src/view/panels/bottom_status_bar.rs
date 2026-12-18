@@ -413,7 +413,12 @@ impl BarItemOwner for BottomStatusBarView {
             .start_slot(activity_icon)
             .style(components::ButtonStyle::Subtle)
             .borderless()
-            .disabled(active_repo_id.is_none())
+            .disabled_when(active_repo_id.is_none(), OPEN_REPO_REASON)
+            .tooltip(if keep_minimized {
+                "Git activity — keep minimized enabled"
+            } else {
+                "Git activity"
+            })
             .on_click(theme, cx, move |this, _e, window, cx| {
                 let Some(repo_id) = active_repo_id else {
                     return;
@@ -427,14 +432,6 @@ impl BarItemOwner for BottomStatusBarView {
                     cx,
                 );
             })
-            .gitcomet_tooltip(
-                theme,
-                if keep_minimized {
-                    "Git activity — keep minimized enabled".into()
-                } else {
-                    "Git activity".into()
-                },
-            )
             .debug_selector(|| "bottom_hook_activity".to_string());
 
         // Branding strip: the edition badge moved down here from the title bar,
@@ -648,7 +645,7 @@ impl BarItemOwner for BottomStatusBarView {
                         cx,
                     );
                 })
-                .gitcomet_tooltip(theme, "Open a file…".into())
+                .gitcomet_tooltip(theme, "Open a file".into())
                 .debug_selector(|| "bottom_documents".into())
         };
         items.push(BuiltinBarItem::Documents, documents);

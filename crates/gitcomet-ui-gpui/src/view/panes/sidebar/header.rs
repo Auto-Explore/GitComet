@@ -150,7 +150,8 @@ impl SidebarPaneView {
             .square(tool_size)
             .style(components::ButtonStyle::Subtle)
             .open(explorer_settings_open)
-            .disabled(explorer_settings.is_none())
+            .disabled_when(explorer_settings.is_none(), OPEN_REPO_REASON)
+            .tooltip("Files settings")
             .selected_bg(with_alpha(
                 theme.colors.accent.foreground,
                 if theme.is_dark { 0.34 } else { 0.24 },
@@ -171,7 +172,6 @@ impl SidebarPaneView {
                     this.open_popover_at(kind.invoked_by(invoker), e.position(), window, cx);
                 }
             })
-            .gitcomet_tooltip(theme, "Files settings".into())
             .debug_selector(|| "sidebar_explorer_settings".to_string())
             .into_any_element()
     }
@@ -233,7 +233,8 @@ impl SidebarPaneView {
             .borderless()
             .square(tool_size)
             .style(components::ButtonStyle::Subtle)
-            .disabled(!enabled)
+            .disabled_when(!enabled, tooltip.clone())
+            .tooltip(tooltip)
             .start_slot(crate::view::icons::svg_icon(
                 "icons/locate.svg",
                 if enabled {
@@ -250,7 +251,6 @@ impl SidebarPaneView {
                     this.locate_open_file(cx);
                 }
             })
-            .gitcomet_tooltip(theme, tooltip)
             .debug_selector(move || id.to_string())
             .into_any_element()
     }

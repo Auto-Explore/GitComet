@@ -335,6 +335,9 @@ impl SidebarPaneView {
         let mut ownership = None;
         let operation = match action {
             ExplorerAction::Copy | ExplorerAction::Cut => {
+                if sources.is_empty() {
+                    return;
+                }
                 #[cfg(target_os = "windows")]
                 if action == ExplorerAction::Cut {
                     let _ = self
@@ -342,18 +345,18 @@ impl SidebarPaneView {
                         .update(cx, |root, cx| root.prepare_native_cut(sources, cx));
                     return;
                 }
-                if !sources.is_empty() {
-                    crate::clipboard::write_files(
-                        cx,
-                        sources,
-                        if action == ExplorerAction::Cut {
-                            gpui::FileTransferOperation::Move
-                        } else {
-                            gpui::FileTransferOperation::Copy
-                        },
-                    );
-                }
-                cx.notify();
+                let intent = if action == ExplorerAction::Cut {
+                    gpui::FileTransferOperation::Move
+                } else {
+                    gpui::FileTransferOperation::Copy
+                };
+                crate::clipboard::copy_files(
+                    window.window_handle().window_id(),
+                    sources,
+                    intent,
+                    None,
+                    cx,
+                );
                 return;
             }
             ExplorerAction::Paste => {

@@ -9,6 +9,20 @@ use gitcomet_state::msg::RepoPathList;
 
 use crate::kit::components::secondary_shortcut;
 
+fn file_permalink(repo: &RepoState, path: &std::path::Path) -> Option<String> {
+    let remotes = repo.remotes.ready()?;
+    let head = repo.head_branch.ready()?;
+    if head.is_empty()
+        || head == "HEAD"
+        || repo.remote_branches.ready().is_some_and(|branches| {
+            !permalink::branch_exists_on_permalink_remote(remotes, branches, head)
+        })
+    {
+        return None;
+    }
+    permalink::file_permalink(remotes, &repo.ssh_config, head, &path.display().to_string())
+}
+
 pub(super) fn model(
     this: &PopoverHost,
     repo_id: RepoId,
@@ -91,7 +105,7 @@ pub(super) fn model(
             label: "Resolve conflicts".into(),
             icon: Some("icons/pencil.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SelectConflictDiff {
                 repo_id,
                 path: path.to_path_buf(),
@@ -111,7 +125,7 @@ pub(super) fn model(
         label: "Open file".into(),
         icon: Some("icons/file.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFile {
             repo_id,
             path: path.to_path_buf(),
@@ -121,7 +135,11 @@ pub(super) fn model(
         label: "Edit file".into(),
         icon: Some("icons/pencil.svg".into()),
         shortcut: None,
-        disabled: is_deleted || crate::view::should_bypass_text_file_preview_for_path(path),
+        disabled_reason: if is_deleted {
+            Some("The file has been deleted.".into())
+        } else {
+            super::edit_file_disabled_reason(path)
+        },
         action: Box::new(ContextMenuAction::EditFile {
             repo_id,
             path: path.to_path_buf(),
@@ -138,7 +156,7 @@ pub(super) fn model(
             label: "Discard unsaved edits".into(),
             icon: Some("icons/undo.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::DiscardFileEdits {
                 repo_id,
                 path: path.to_path_buf(),
@@ -149,7 +167,7 @@ pub(super) fn model(
         label: "Open file location".into(),
         icon: Some("icons/folder.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileLocation {
             repo_id,
             path: path.to_path_buf(),
@@ -160,7 +178,7 @@ pub(super) fn model(
             label: "Open in code editor".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: Some(secondary_shortcut("E").into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenInCodeEditor {
                 repo_id: Some(repo_id),
                 path: path.to_path_buf(),
@@ -178,7 +196,7 @@ pub(super) fn model(
         label: "File history".into(),
         icon: Some("icons/refresh.svg".into()),
         shortcut: Some(secondary_shortcut("H").into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {
             repo_id,
             path: path.to_path_buf(),
@@ -197,7 +215,7 @@ pub(super) fn model(
                 },
                 icon: Some("icons/plus.svg".into()),
                 shortcut: Some(secondary_shortcut("S").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::StageSelectionOrPath {
                     repo_id,
                     area,
@@ -212,7 +230,7 @@ pub(super) fn model(
                 },
                 icon: Some("icons/minus.svg".into()),
                 shortcut: Some(secondary_shortcut("U").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::UnstageSelectionOrPath {
                     repo_id,
                     area,
@@ -224,7 +242,8 @@ pub(super) fn model(
             label: format!("Stash selected changes ({selected_count})").into(),
             icon: Some(crate::view::icons::STASH_ICON_PATH.into()),
             shortcut: None,
-            disabled: paths.is_empty(),
+            disabled_reason: (paths.is_empty())
+                .then_some("Select at least one change to stash.".into()),
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::StashPrompt(StashSeed::Selected {
                     repo_id,
@@ -256,13 +275,13 @@ pub(super) fn model(
     if can_add_to_gitignore {
         items.push(ContextMenuItem::Entry {
             label: if use_selection {
-                format!("Add {selected_count} files to .gitignore…").into()
+                format!("Add {selected_count} files to .gitignore").into()
             } else {
-                "Add to .gitignore…".into()
+                "Add to .gitignore".into()
             },
             icon: Some("icons/unlink.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::AddToGitignoreSelectionOrPath {
                 repo_id,
                 area,
@@ -292,52 +311,13 @@ pub(super) fn model(
     }
 
     items.push(ContextMenuItem::Separator);
-    // The working-tree file is referenced by the current branch: a permalink
-    // points at the last committed version, which is what reviewers can open.
-    let file_permalink = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(
-            |repo| match (&repo.remotes, &repo.head_branch, &repo.remote_branches) {
-                (Loadable::Ready(remotes), Loadable::Ready(head), remote_branches)
-                    if !head.is_empty() && head != "HEAD" =>
-                {
-                    // A `blob/<branch>` permalink only resolves while the branch
-                    // exists on the permalink's remote; a local-only branch would
-                    // point at a nonexistent source, so skip the action there.
-                    let branch_is_pushed = match remote_branches {
-                        Loadable::Ready(remote_branches) => {
-                            permalink::branch_exists_on_permalink_remote(
-                                remotes,
-                                remote_branches,
-                                head,
-                            )
-                        }
-                        // Remote branches not loaded yet: keep offering the
-                        // permalink rather than hiding it on incomplete data.
-                        _ => true,
-                    };
-                    branch_is_pushed.then(|| {
-                        permalink::file_permalink(
-                            remotes,
-                            &repo.ssh_config,
-                            head,
-                            &path.display().to_string(),
-                        )
-                    })?
-                }
-                _ => None,
-            },
-        );
-    if let Some(permalink) = file_permalink {
+    if let Some(permalink) = repo.and_then(|repo| file_permalink(repo, path)) {
         items.push(ContextMenuItem::Entry {
             label: "Copy file permalink".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CopyText { text: permalink }),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::copy_text("File link", permalink)),
         });
     }
     // The diff panel's Ctrl+Shift+C has always copied the repo-relative path,
@@ -350,11 +330,53 @@ pub(super) fn model(
         Some(secondary_shortcut("Shift+C").into()),
     );
 
-    ContextMenuModel::new(items)
+    let extension_slot = items.len();
+    if let Some(repo) = repo
+        && !is_conflicted
+        && !is_deleted
+        && file_type.is_some_and(|kind| kind.is_file() || kind.is_symlink())
+    {
+        items.push(ContextMenuItem::Separator);
+        items.push(delete_entry(this, repo, area, paths, use_selection));
+    }
+    ContextMenuModel::new(items).with_extension_slot(extension_slot)
 }
 
-/// The menu the "Resolve…" button on a conflicted row opens: only the ways
-/// to resolve it. A submodule keeps its full menu.
+fn delete_entry(
+    this: &PopoverHost,
+    repo: &RepoState,
+    area: DiffArea,
+    paths: RepoPathList,
+    use_selection: bool,
+) -> ContextMenuItem {
+    let selected_count = paths.len();
+    ContextMenuItem::Entry {
+        label: if use_selection {
+            format!("Delete {selected_count} files").into()
+        } else {
+            "Delete file".into()
+        },
+        icon: Some("icons/trash.svg".into()),
+        shortcut: None,
+        disabled_reason: trash_files_confirm::disabled_reason(
+            this,
+            &this.state,
+            repo,
+            area,
+            &paths,
+        )
+        .map(Into::into),
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::TrashFilesConfirm {
+                repo_id: repo.id,
+                lifetime: repo.lifetime(),
+                area,
+                paths,
+            },
+        }),
+    }
+}
+
 pub(super) fn conflict_model(
     this: &PopoverHost,
     repo_id: RepoId,
@@ -422,6 +444,7 @@ pub(super) fn conflict_model(
 }
 
 fn worktree_file_type(repo: &RepoState, path: &std::path::Path) -> Option<std::fs::FileType> {
+    let path = gitcomet_core::path_utils::validated_repo_relative_path(path).ok()?;
     repo.spec
         .workdir
         .join(path)
@@ -430,8 +453,6 @@ fn worktree_file_type(repo: &RepoState, path: &std::path::Path) -> Option<std::f
         .map(|metadata| metadata.file_type())
 }
 
-/// Ours and theirs, shared by the row menu and the "Resolve…" menu. Opening
-/// the resolver is the row's left click, so this does not offer it.
 fn push_conflict_resolve_entries(
     items: &mut Vec<ContextMenuItem>,
     repo_id: RepoId,
@@ -449,7 +470,7 @@ fn push_conflict_resolve_entries(
         },
         icon: Some("icons/arrow_left.svg".into()),
         shortcut: Some(secondary_shortcut("O").into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::CheckoutConflictSideSelectionOrPath {
             repo_id,
             area,
@@ -465,7 +486,7 @@ fn push_conflict_resolve_entries(
         },
         icon: Some("icons/arrow_right.svg".into()),
         shortcut: Some(secondary_shortcut("T").into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::CheckoutConflictSideSelectionOrPath {
             repo_id,
             area,
@@ -489,7 +510,13 @@ fn external_merge_entry(
         },
         icon: Some("icons/open_external.svg".into()),
         shortcut: None,
-        disabled: use_selection || file_type.is_some_and(|kind| kind.is_symlink()),
+        disabled_reason: if use_selection {
+            Some("Select one file to open the merge tool.".into())
+        } else {
+            file_type
+                .is_some_and(|kind| kind.is_symlink())
+                .then_some("The merge tool cannot edit symbolic links.".into())
+        },
         action: Box::new(ContextMenuAction::LaunchMergetool {
             repo_id,
             path: path.to_path_buf(),
@@ -503,7 +530,7 @@ fn discard_changes_entry(
     path: &std::path::Path,
     use_selection: bool,
     selected_count: usize,
-    disabled: bool,
+    conflicted_submodule: bool,
 ) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: if use_selection {
@@ -513,7 +540,8 @@ fn discard_changes_entry(
         },
         icon: Some("icons/refresh.svg".into()),
         shortcut: Some(secondary_shortcut("U").into()),
-        disabled,
+        disabled_reason: conflicted_submodule
+            .then_some("Resolve the submodule conflict before discarding changes.".into()),
         action: Box::new(ContextMenuAction::DiscardWorktreeChangesSelectionOrPath {
             repo_id,
             area,
@@ -542,9 +570,9 @@ fn submodule_status_model(
 
     items.push(ContextMenuItem::Entry {
         label: "Open submodule".into(),
-        icon: Some("icons/open_external.svg".into()),
+        icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
         shortcut: None,
-        disabled: !submodule_menu_state.can_open,
+        disabled_reason: submodule_menu_state.disabled_reason(),
         action: Box::new(ContextMenuAction::OpenRepo {
             path: submodule_menu_state.open_path.clone().unwrap_or_default(),
         }),
@@ -554,7 +582,7 @@ fn submodule_status_model(
             label: "Open in code editor".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: Some(secondary_shortcut("E").into()),
-            disabled: !submodule_menu_state.can_open,
+            disabled_reason: submodule_menu_state.disabled_reason(),
             action: Box::new(ContextMenuAction::OpenInCodeEditor {
                 repo_id: Some(repo_id),
                 path: path.to_path_buf(),
@@ -566,7 +594,7 @@ fn submodule_status_model(
             label: "Load submodule".into(),
             icon: Some("icons/plus.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::LoadSubmodule {
                 repo_id,
                 path: path.to_path_buf(),
@@ -574,10 +602,10 @@ fn submodule_status_model(
         });
     }
     items.push(ContextMenuItem::Entry {
-        label: "Change pointer…".into(),
+        label: "Change pointer".into(),
         icon: Some("icons/swap.svg".into()),
         shortcut: None,
-        disabled: !submodule_menu_state.can_change_pointer,
+        disabled_reason: submodule_menu_state.disabled_reason(),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(
                 repo_id,
@@ -588,10 +616,10 @@ fn submodule_status_model(
         }),
     });
     items.push(ContextMenuItem::Entry {
-        label: "Remove…".into(),
+        label: "Remove".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(
                 repo_id,
@@ -613,7 +641,7 @@ fn submodule_status_model(
                 },
                 icon: Some("icons/plus.svg".into()),
                 shortcut: Some(secondary_shortcut("S").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::StageSelectionOrPath {
                     repo_id,
                     area,
@@ -628,7 +656,7 @@ fn submodule_status_model(
                 },
                 icon: Some("icons/minus.svg".into()),
                 shortcut: Some(secondary_shortcut("U").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::UnstageSelectionOrPath {
                     repo_id,
                     area,

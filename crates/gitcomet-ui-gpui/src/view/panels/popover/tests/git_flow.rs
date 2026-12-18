@@ -169,7 +169,7 @@ fn section_entry(
         .find_map(|(ix, item)| match item {
             ContextMenuItem::Entry {
                 label,
-                disabled,
+                disabled_reason,
                 action,
                 ..
             } if matches!(
@@ -179,8 +179,8 @@ fn section_entry(
             {
                 Some((
                     label.to_string(),
-                    *disabled,
-                    model.entry_tooltips.get(&ix).map(ToString::to_string),
+                    disabled_reason.is_some(),
+                    model.tooltip(ix).map(ToString::to_string),
                 ))
             }
             _ => None,
@@ -646,10 +646,12 @@ fn a_bare_repository_badge_menu_says_why_start_is_off(cx: &mut gpui::TestAppCont
         .enumerate()
         .filter_map(|(ix, item)| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
+                label,
+                disabled_reason,
+                ..
             } if label.starts_with("Start ") => Some((
-                *disabled,
-                model.entry_tooltips.get(&ix).map(ToString::to_string),
+                disabled_reason.is_some(),
+                model.tooltip(ix).map(ToString::to_string),
             )),
             _ => None,
         })

@@ -17,6 +17,10 @@ fn annex_missing(state: &AppState) -> bool {
     state.large_file_tools.git_annex.is_not_found()
 }
 
+fn install_reason(missing: bool) -> Option<SharedString> {
+    missing.then_some("Install git-annex where Git can find it first.".into())
+}
+
 fn label(text: &str, missing: bool) -> SharedString {
     if missing {
         format!("{text} (install git-annex)").into()
@@ -36,7 +40,7 @@ fn entry(
         label: label(text, missing),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled: missing,
+        disabled_reason: install_reason(missing),
         action: Box::new(ContextMenuAction::RunLargeFileCommand { repo_id, command }),
     }
 }
@@ -52,7 +56,7 @@ fn prompt_entry(
         label: label(text, missing),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled: missing,
+        disabled_reason: install_reason(missing),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::annex(repo_id, AnnexPopoverKind::Prompt(prompt)),
         }),
@@ -70,7 +74,10 @@ fn network_entry(
         label: label(text, missing),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled: missing || repo.large_file_command_busy(&command),
+        disabled_reason: install_reason(missing).or_else(|| {
+            repo.large_file_command_busy(&command)
+                .then_some("Wait for the current git-annex operation to finish.".into())
+        }),
         action: Box::new(ContextMenuAction::RunLargeFileCommand {
             repo_id: repo.id,
             command,
@@ -86,7 +93,7 @@ fn trust_entry(
 ) -> ContextMenuItem {
     if trust == AnnexTrust::Trusted {
         prompt_entry(
-            "Mark as trusted…",
+            "Mark as trusted",
             "icons/check.svg",
             missing,
             repo_id,
@@ -218,7 +225,7 @@ pub(super) fn status_file_items(
             ));
             if row.in_local_store != Some(false) {
                 items.push(prompt_entry(
-                    "Drop even without other copies…",
+                    "Drop even without other copies",
                     "icons/warning.svg",
                     missing,
                     repo_id,
@@ -395,14 +402,14 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
     items.extend([
         ContextMenuItem::Separator,
         prompt_entry(
-            "Add special remote…",
+            "Add special remote",
             "icons/plus.svg",
             missing,
             repo_id,
             AnnexPrompt::AddSpecialRemote,
         ),
         prompt_entry(
-            "Enable special remote…",
+            "Enable special remote",
             "icons/link.svg",
             missing,
             repo_id,
@@ -411,7 +418,7 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
             },
         ),
         prompt_entry(
-            "Set number of copies…",
+            "Set number of copies",
             "icons/copy.svg",
             missing,
             repo_id,
@@ -420,7 +427,7 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
             },
         ),
         prompt_entry(
-            "Describe this repository…",
+            "Describe this repository",
             "icons/pencil.svg",
             missing,
             repo_id,
@@ -439,7 +446,7 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
             LargeFileCommand::AnnexFsck,
         ),
         prompt_entry(
-            "Find unused content…",
+            "Find unused content",
             "icons/broom.svg",
             missing,
             repo_id,
@@ -449,7 +456,7 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
     ]);
     // A running assistant's webapp reopens in the browser.
     items.push(prompt_entry(
-        "Open git-annex webapp…",
+        "Open git-annex webapp",
         "icons/open_external.svg",
         missing,
         repo_id,
@@ -561,7 +568,7 @@ pub(super) fn repository_model(
         items.extend([
             // A prompt, since some types need local settings again.
             prompt_entry(
-                &format!("Enable {name} in this clone…"),
+                &format!("Enable {name} in this clone"),
                 "icons/link.svg",
                 missing,
                 repo_id,
@@ -587,7 +594,7 @@ pub(super) fn repository_model(
         }
     }
     items.push(prompt_entry(
-        "Describe…",
+        "Describe",
         "icons/pencil.svg",
         missing,
         repo_id,
@@ -612,12 +619,14 @@ mod tests {
             AnnexTrust::Untrusted,
         ] {
             let ContextMenuItem::Entry {
-                action, disabled, ..
+                action,
+                disabled_reason,
+                ..
             } = trust_entry(repo_id, "backup".into(), trust, false)
             else {
                 panic!("expected menu entry");
             };
-            assert!(!disabled);
+            assert!(disabled_reason.is_none());
             match *action {
                 ContextMenuAction::OpenPopover { kind } => {
                     assert_eq!(trust, AnnexTrust::Trusted);

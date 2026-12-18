@@ -117,6 +117,10 @@ pub enum Operation {
     Trash {
         sources: Vec<PathBuf>,
     },
+    TrashWorktreeFiles {
+        worktree: PathBuf,
+        sources: Vec<PathBuf>,
+    },
     DeletePermanently {
         sources: Vec<PathBuf>,
         confirmed: bool,
@@ -136,6 +140,7 @@ impl Operation {
             Self::Transfer { sources, .. }
             | Self::Duplicate { sources }
             | Self::Trash { sources }
+            | Self::TrashWorktreeFiles { sources, .. }
             | Self::DeletePermanently { sources, .. } => sources,
             Self::CompleteOutbound { receipt, .. } => &receipt.paths,
             Self::Rename { source, .. } => std::slice::from_ref(source),
@@ -147,6 +152,7 @@ impl Operation {
         matches!(
             self,
             Self::Trash { .. }
+                | Self::TrashWorktreeFiles { .. }
                 | Self::ResolveConflict {
                     output: MergeOutput::Delete,
                     ..

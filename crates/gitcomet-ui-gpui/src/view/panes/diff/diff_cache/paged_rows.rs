@@ -145,7 +145,7 @@ mod tests {
         let text = (0..515)
             .map(|row| format!("row {row}\n"))
             .collect::<String>();
-        let file = FileDiffText::new("file".into(), Some(text.clone().into()), Some(text.into()));
+        let file = FileDiffText::new("file".into(), Some(text.clone()), Some(text));
         let built = build_file_diff_cache_rebuild(&file, Path::new(".")).unwrap();
         assert_slices(built.row_provider.as_ref(), &built.rows);
         assert_slices(built.inline_row_provider.as_ref(), &built.inline_rows);

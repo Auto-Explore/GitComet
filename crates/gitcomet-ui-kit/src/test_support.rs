@@ -601,3 +601,18 @@ pub mod source_guards {
         }
     }
 }
+
+pub fn hover_tooltip(
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) -> Option<gpui::SharedString> {
+    let bounds = cx.debug_bounds(selector).unwrap();
+    cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+    crate::tooltip::clear_visible_tooltip_text_for_test();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    redraw(cx);
+    crate::tooltip::tooltip_text_for_test()
+}

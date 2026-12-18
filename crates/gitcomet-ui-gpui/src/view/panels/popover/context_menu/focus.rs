@@ -52,7 +52,7 @@ pub(super) fn labeled_entry(
             .into(),
         ),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::HistoryFilter(
             HistoryFilterMsg::ToggleFocus { repo_id, target },
         )),

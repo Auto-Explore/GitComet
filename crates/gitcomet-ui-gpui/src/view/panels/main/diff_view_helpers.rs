@@ -79,39 +79,35 @@ impl DiffRenderer {
     /// How the shown file changed, for the header's icon: from the status
     /// entry, the inline diff's entry, or the commit's or comparison's file
     /// list. `None` when no list knows the file.
-    pub(in crate::view) fn rendered_file_kind(&self) -> Option<FileStatusKind> {
+    pub(in crate::view) fn rendered_file_change(&self) -> Option<(FileStatusKind, bool)> {
         let repo = self.active_repo()?;
-        match self.rendered_diff_target()? {
-            DiffTarget::WorkingTree { path, area, .. } => {
-                if self.is_inline_submodule_diff_active() {
-                    self.selected_inline_submodule_diff_entry()
-                        .map(|entry| entry.kind)
-                } else {
-                    self.status_entry_for_path(*area, path.as_path())
-                        .map(|entry| entry.kind)
-                }
-            }
-            DiffTarget::Commit {
-                commit_id, path, ..
-            } => match &repo.history_state.commit_details {
-                Loadable::Ready(details) if &details.id == commit_id => details
-                    .files
-                    .iter()
-                    .find(|file| &file.path == path)
-                    .map(|file| file.kind),
-                _ => None,
-            },
-            DiffTarget::CommitRange {
-                path: Some(path), ..
-            } => match &repo.history_state.range_files {
-                Loadable::Ready(files) => files
-                    .iter()
-                    .find(|file| &file.path == path)
-                    .map(|file| file.kind),
-                _ => None,
-            },
-            DiffTarget::CommitRange { path: None, .. } => None,
+        let target = self.rendered_diff_target()?;
+        if let Some(inline) = self.active_inline_submodule_diff()
+            && &inline.target == target
+        {
+            return inline
+                .entries
+                .get(inline.selected_ix)
+                .map(|entry| (entry.kind, false));
         }
+        let diff = self.bound_diff_state(repo);
+        let summary = diff.diff_target.as_ref() == Some(target)
+            && !matches!(diff.submodule_summary, Loadable::NotLoaded);
+        let change = match target {
+            DiffTarget::WorkingTree { path, area, .. } => {
+                self.status_entry_for_path(*area, path).map(|entry| {
+                    (
+                        entry.kind,
+                        summary || repo.status_shows_submodule_summary(entry),
+                    )
+                })
+            }
+            DiffTarget::Commit { .. } | DiffTarget::CommitRange { .. } => repo
+                .history_state
+                .committed_file_change(target)
+                .map(|file| (file.kind, file.is_submodule || summary)),
+        };
+        change.or_else(|| summary.then_some((FileStatusKind::Modified, true)))
     }
 
     pub(super) fn diff_panel_title(
@@ -138,10 +134,11 @@ impl DiffRenderer {
                 };
                 let (icon, text): (AnyElement, SharedString) = match path {
                     Some(path) => {
-                        let kind = self
-                            .rendered_file_kind()
-                            .unwrap_or(FileStatusKind::Modified);
-                        let (icon, color) = crate::view::rows::file_row_icon(path, kind, &theme);
+                        let (kind, is_submodule) = self
+                            .rendered_file_change()
+                            .unwrap_or((FileStatusKind::Modified, false));
+                        let (icon, color) =
+                            crate::view::rows::file_change_icon(path, kind, is_submodule, &theme);
                         let badge = crate::view::rows::file_row_kind_badge(kind, &theme);
                         (
                             crate::view::rows::file_row_icon_slot(
@@ -334,28 +331,28 @@ impl DiffRenderer {
             "icons/arrow_left.svg",
             theme,
             scale,
-            can_back,
+            (!can_back).then_some("There is no previous file version in your navigation history."),
         )
+        .tooltip("Back to previous file version")
         .on_click(theme, cx, move |this, _e, _w, cx| {
             this.store.dispatch(Msg::ViewerNavBack { repo_id });
             cx.notify();
         })
-        .debug_selector(|| "viewer_nav_back".to_string())
-        .gitcomet_tooltip(theme, "Back to previous file version".into());
+        .debug_selector(|| "viewer_nav_back".to_string());
 
         let forward_btn = components::nav_arrow_button(
             "viewer_nav_forward",
             "icons/arrow_right.svg",
             theme,
             scale,
-            can_forward,
+            (!can_forward).then_some("There is no next file version in your navigation history."),
         )
+        .tooltip("Forward to next file version")
         .on_click(theme, cx, move |this, _e, _w, cx| {
             this.store.dispatch(Msg::ViewerNavForward { repo_id });
             cx.notify();
         })
-        .debug_selector(|| "viewer_nav_forward".to_string())
-        .gitcomet_tooltip(theme, "Forward to next file version".into());
+        .debug_selector(|| "viewer_nav_forward".to_string());
 
         // Keep the revision badge and its history arrows together.
         Some(

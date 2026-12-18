@@ -164,7 +164,7 @@ pub(super) fn panel(
         ),
         components::Button::new("add_to_gitignore_go", "Add")
             .style(components::ButtonStyle::Filled)
-            .disabled(!can_submit)
+            .disabled_when(!can_submit, "Enter at least one ignore pattern.")
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.submit_add_to_gitignore(repo_id, area, path.clone(), cx);
             }),

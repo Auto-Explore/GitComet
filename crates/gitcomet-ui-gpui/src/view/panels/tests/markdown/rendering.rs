@@ -3654,10 +3654,10 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
     let rows_built = crate::view::rows::take_markdown_flow_texts_built_for_tests();
     let started = Instant::now();
     let (_, copy_allocs) = crate::perf_alloc::measure_allocations(|| {
-        cx.update(|_window, app| {
+        cx.update(|window, app| {
             let diff_renderer = view.read(app).diff_renderer.clone();
             diff_renderer.update(app, |pane, cx| {
-                pane.copy_selected_diff_text_to_clipboard(cx)
+                pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
             });
         })
     });

@@ -12,12 +12,29 @@ fn context_menu_entry_disabled(model: &ContextMenuModel, label: &str) -> bool {
         .find_map(|item| match item {
             ContextMenuItem::Entry {
                 label: entry_label,
-                disabled,
+                disabled_reason,
                 ..
-            } if entry_label.as_ref() == label => Some(*disabled),
+            } if entry_label.as_ref() == label => Some(disabled_reason.is_some()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("expected `{label}` context menu entry"))
+}
+
+fn assert_disabled_reason(model: &ContextMenuModel, label: &str, reason: &str) {
+    let ix = model
+        .items
+        .iter()
+        .position(|item| match item {
+            ContextMenuItem::Entry { label: name, .. } => name.as_ref() == label,
+            _ => false,
+        })
+        .unwrap_or_else(|| panic!("expected '{label}' context menu entry"));
+    assert!(!model.is_selectable(ix), "{label}");
+    assert_eq!(
+        model.tooltip(ix).map(AsRef::as_ref),
+        Some(reason),
+        "{label}"
+    );
 }
 
 fn context_menu_has_entry(model: &ContextMenuModel, label: &str) -> bool {
@@ -91,7 +108,7 @@ fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
             .expect("expected commit context menu model");
 
         let add_tag_action = model.items.iter().find_map(|item| match item {
-            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Add tag…" => {
+            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Add tag" => {
                 Some((**action).clone())
             }
             _ => None,
@@ -103,15 +120,15 @@ fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
             .position(|item| {
                 matches!(
                     item,
-                    ContextMenuItem::Entry { label, .. } if label.as_ref() == "Add tag…"
+                    ContextMenuItem::Entry { label, .. } if label.as_ref() == "Add tag"
                 )
             })
-            .expect("expected Add tag… context menu entry");
-        assert!(!context_menu_entry_disabled(&model, "Add tag…"));
-        assert!(!model.entry_tooltips.contains_key(&add_tag_ix));
+            .expect("expected Add tag context menu entry");
+        assert!(!context_menu_entry_disabled(&model, "Add tag"));
+        assert!(model.tooltip(add_tag_ix).is_none());
 
         let Some(ContextMenuAction::OpenPopover { kind }) = add_tag_action else {
-            panic!("expected Add tag… to open a popover");
+            panic!("expected Add tag to open a popover");
         };
 
         let PopoverKind::CreateTagPrompt {
@@ -119,7 +136,7 @@ fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
             target,
         } = kind
         else {
-            panic!("expected Add tag… to open CreateTagPrompt");
+            panic!("expected Add tag to open CreateTagPrompt");
         };
 
         assert_eq!(rid, repo_id);
@@ -167,15 +184,15 @@ fn commit_menu_disables_add_tag_when_history_tags_are_hidden(cx: &mut gpui::Test
             .position(|item| {
                 matches!(
                     item,
-                    ContextMenuItem::Entry { label, .. } if label.as_ref() == "Add tag…"
+                    ContextMenuItem::Entry { label, .. } if label.as_ref() == "Add tag"
                 )
             })
-            .expect("expected Add tag… context menu entry");
+            .expect("expected Add tag context menu entry");
 
-        assert!(context_menu_entry_disabled(&model, "Add tag…"));
+        assert!(context_menu_entry_disabled(&model, "Add tag"));
         assert_eq!(context_menu_shortcut_entry_ix(&model, "T"), None);
         assert_eq!(
-            model.entry_tooltips.get(&add_tag_ix).map(|t| t.as_ref()),
+            model.tooltip(add_tag_ix).map(|t| t.as_ref()),
             Some("Enable “Show tags in history view” in Global Settings > Git log to add tags.")
         );
     });
@@ -432,9 +449,22 @@ fn commit_menu_disables_merge_when_repository_is_busy(cx: &mut gpui::TestAppCont
             .expect("expected commit context menu model");
 
         assert!(context_menu_entry_disabled(
-            &model,
+            model.submenu("Merge"),
             "Merge deadbeef into main"
         ));
+        let index = model
+            .items
+            .iter()
+            .position(|item| matches!(item, ContextMenuItem::Submenu { label: "Merge", .. }))
+            .unwrap();
+        let reason = "Wait for the current Git operation to finish.";
+        assert_eq!(model.tooltip(index).map(AsRef::as_ref), Some(reason));
+        let menu = model.submenu("Merge");
+        for (index, item) in menu.items.iter().enumerate() {
+            if matches!(item, ContextMenuItem::Entry { .. }) {
+                assert_eq!(menu.tooltip(index).map(AsRef::as_ref), Some(reason));
+            }
+        }
     });
 }
 
@@ -471,10 +501,17 @@ fn detached_head_commit_menu_names_head_as_merge_destination(cx: &mut gpui::Test
             })
             .expect("expected commit context menu model");
 
-        assert!(context_menu_has_entry(&model, "Merge deadbeef into HEAD"));
-        assert!(!context_menu_has_entry(
-            &model,
-            "Merge deadbeef into deadbeef"
+        assert!(context_menu_has_entry(
+            model.submenu("Merge"),
+            "Merge deadbeef into HEAD"
+        ));
+        assert!(context_menu_has_entry(
+            model.submenu("Merge"),
+            "Merge deadbeef (no fast-forward) into HEAD"
+        ));
+        assert!(context_menu_has_entry(
+            model.submenu("Rebase"),
+            "Rebase HEAD onto deadbeef"
         ));
     });
 }
@@ -865,7 +902,10 @@ fn status_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppCo
         expected.push("smoke_tests.rs");
 
         match copy_action {
-            Some(ContextMenuAction::CopyText { text }) => {
+            Some(ContextMenuAction::CopyText {
+                subject: "Absolute path",
+                text,
+            }) => {
                 assert_eq!(text, expected.display().to_string());
                 #[cfg(target_os = "windows")]
                 assert!(
@@ -949,7 +989,10 @@ fn commit_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppCo
         expected.push("smoke_tests.rs");
 
         match copy_action {
-            Some(ContextMenuAction::CopyText { text }) => {
+            Some(ContextMenuAction::CopyText {
+                subject: "Absolute path",
+                text,
+            }) => {
                 assert_eq!(text, expected.display().to_string());
                 #[cfg(target_os = "windows")]
                 assert!(
@@ -1046,6 +1089,13 @@ fn commit_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
         Some("initial".into()),
         "a release without an entry press must not copy"
     );
+    assert!(cx.update(|_, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)
+            .is_empty()
+    }));
     cx.simulate_mouse_down(
         copy_center,
         gpui::MouseButton::Right,
@@ -1066,6 +1116,14 @@ fn commit_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some(expected.display().to_string())
+    );
+    let notices = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert_eq!(
+        notices,
+        [(
+            components::ToastKind::Success,
+            "Absolute path copied to clipboard".to_owned()
+        )]
     );
 }
 
@@ -1159,6 +1217,13 @@ fn status_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
         Some("initial".into()),
         "a release without an entry press must not copy"
     );
+    assert!(cx.update(|_, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)
+            .is_empty()
+    }));
     cx.simulate_mouse_down(
         copy_center,
         gpui::MouseButton::Right,
@@ -1179,6 +1244,14 @@ fn status_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some(expected.display().to_string())
+    );
+    let notices = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert_eq!(
+        notices,
+        [(
+            components::ToastKind::Success,
+            "Absolute path copied to clipboard".to_owned()
+        )]
     );
 }
 
@@ -1358,6 +1431,13 @@ fn file_preview_context_menu_matches_diff_editor_actions(cx: &mut gpui::TestAppC
                     .context_menu_model(&popover_kind, cx)
                     .expect("expected diff editor menu model");
 
+                for action in ["Unstage line", "Unstage hunk"] {
+                    assert_disabled_reason(
+                        &model,
+                        action,
+                        "Whole-file previews do not support line or hunk actions.",
+                    );
+                }
                 let labels: Vec<String> = model
                     .entry_labels()
                     .into_iter()
@@ -1547,7 +1627,7 @@ fn file_browser_file_menu_groups_working_tree_actions_in_order(cx: &mut gpui::Te
             "Paste",
             "Duplicate",
             "—",
-            "Rename…",
+            "Rename",
             "Add to .gitignore",
             "—",
             "Open file",
@@ -1557,7 +1637,7 @@ fn file_browser_file_menu_groups_working_tree_actions_in_order(cx: &mut gpui::Te
             "Copy relative path",
             "—",
             "Trash",
-            "Delete permanently…",
+            "Delete permanently",
             "—",
             "Undo",
             "Redo",
@@ -1586,7 +1666,7 @@ fn file_browser_folder_menu_groups_working_tree_actions_in_order(cx: &mut gpui::
             "Paste",
             "Duplicate",
             "—",
-            "Rename…",
+            "Rename",
             "Add to .gitignore",
             "—",
             "Open folder location",
@@ -1594,7 +1674,7 @@ fn file_browser_folder_menu_groups_working_tree_actions_in_order(cx: &mut gpui::
             "Copy relative path",
             "—",
             "Trash",
-            "Delete permanently…",
+            "Delete permanently",
             "—",
             "Undo",
             "Redo",
@@ -1691,11 +1771,11 @@ fn explorer_entries_carry_icons_and_platform_shortcuts(cx: &mut gpui::TestAppCon
             "icons/copy_plus.svg",
             Some(secondary_shortcut("D")),
         ),
-        ("Rename…", "icons/pencil.svg", Some("F2".to_string())),
+        ("Rename", "icons/pencil.svg", Some("F2".to_string())),
         ("Add to .gitignore", "icons/eye_off.svg", None),
         ("Trash", "icons/trash.svg", Some("Delete".to_string())),
         (
-            "Delete permanently…",
+            "Delete permanently",
             "icons/trash.svg",
             Some("Shift+Delete".to_string()),
         ),
@@ -1750,7 +1830,7 @@ fn explorer_rename_is_disabled_for_a_multi_selection(cx: &mut gpui::TestAppConte
         selection.insert(std::path::PathBuf::from("src"));
     });
 
-    assert!(context_menu_entry_disabled(&model, "Rename…"));
+    assert!(context_menu_entry_disabled(&model, "Rename"));
     assert!(!context_menu_entry_disabled(&model, "Cut"));
 }
 
@@ -1861,11 +1941,17 @@ fn file_browser_folder_menu_copy_entries_carry_different_paths(cx: &mut gpui::Te
     let model = file_browser_folder_menu_model(cx, |_repo| {});
 
     let absolute = match context_menu_action_for(&model, "Copy absolute path") {
-        ContextMenuAction::CopyText { text } => text,
+        ContextMenuAction::CopyText {
+            subject: "Absolute path",
+            text,
+        } => text,
         _ => panic!("expected a CopyText action"),
     };
     let relative = match context_menu_action_for(&model, "Copy relative path") {
-        ContextMenuAction::CopyText { text } => text,
+        ContextMenuAction::CopyText {
+            subject: "Relative path",
+            text,
+        } => text,
         _ => panic!("expected a CopyText action"),
     };
 
@@ -2066,13 +2152,21 @@ fn lfs_status_menu_labels(
                 })
             })
             .expect("status file menu");
+        assert!(
+            !model
+                .items
+                .contains(&ContextMenuItem::Label("Git LFS".into())),
+            "file actions should not have a separate Git LFS heading"
+        );
         model
             .items
             .iter()
             .filter_map(|item| match item {
                 ContextMenuItem::Entry {
-                    label, disabled, ..
-                } => Some((label.to_string(), *disabled)),
+                    label,
+                    disabled_reason,
+                    ..
+                } => Some((label.to_string(), disabled_reason.is_some())),
                 _ => None,
             })
             .collect()
@@ -2280,8 +2374,14 @@ fn review_adjusted_branch_menus_disable_merge_and_squash(cx: &mut gpui::TestAppC
                     let model = host
                         .context_menu_model(&PopoverKind::BranchMenu { repo_id, target }, cx)
                         .unwrap();
-                    assert!(context_menu_entry_disabled(&model, "Merge into current"));
-                    assert!(context_menu_entry_disabled(&model, "Squash into current"));
+                    assert!(context_menu_entry_disabled(
+                        model.submenu("Merge"),
+                        "Merge into current"
+                    ));
+                    assert!(context_menu_entry_disabled(
+                        model.submenu("Merge"),
+                        "Squash into current"
+                    ));
                 }
                 let model = host
                     .context_menu_model(
@@ -2294,7 +2394,7 @@ fn review_adjusted_branch_menus_disable_merge_and_squash(cx: &mut gpui::TestAppC
                     )
                     .unwrap();
                 assert!(context_menu_entry_disabled(
-                    &model,
+                    model.submenu("Merge"),
                     "Merge deadbeef into adjusted/main(unlocked)"
                 ));
             });
@@ -2386,6 +2486,57 @@ fn hunk_and_line_menus_honor_the_current_pane_permissions(cx: &mut gpui::TestApp
                 }
             });
         }
+        let mut policy = gitcomet_extension_api::DiffPanePolicy::default();
+        policy.allow_stage = false;
+        renderer.update(app, |pane, _| pane.store.set_policy(policy));
+        host.update(app, |host, cx| {
+            let mut menu = editor.clone();
+            let PopoverKind::DiffEditorMenu { hunk_patch, lines_patch, discard_lines_patch, .. } = &mut menu else {
+                unreachable!()
+            };
+            *hunk_patch = None;
+            *lines_patch = None;
+            *discard_lines_patch = None;
+            let model = host.context_menu_model(&menu, cx).unwrap();
+            assert_disabled_reason(&model, "Stage line", "The staging area is read-only in this view.");
+            assert_disabled_reason(
+                &model, "Discard line",
+                "This editor requires staging access to prepare line or hunk changes.",
+            );
+
+            let hunk_without_patch = PopoverKind::DiffHunkMenu {repo_id: id, src_ix: 0};
+            let model = host.context_menu_model(&hunk_without_patch, cx).unwrap();
+            assert_disabled_reason(
+                &model, "Discard hunk", "Select changes that can be applied as a patch."
+            );
+        });
+        renderer.update(app, |pane, _| {
+            pane.store.set_policy(gitcomet_extension_api::DiffPanePolicy::default());
+            pane.store.set_linked(true);
+        });
+        let mut staged = editor.clone();
+        let PopoverKind::DiffEditorMenu { area, .. } = &mut staged else {
+            unreachable!();
+        };
+        *area = DiffArea::Staged;
+        host.update(app, |host, cx| {
+            for (kind, labels) in [
+                (&hunk, &["Stage hunk", "Discard hunk"][..]),
+                (&editor, &["Stage line", "Discard line", "Stage hunk", "Discard hunk"][..]),
+                (&staged, &["Unstage line", "Unstage hunk"][..]),
+            ] {
+                let model = host.context_menu_model(kind, cx).unwrap();
+                for &label in labels {
+                    assert_disabled_reason(
+                        &model, label,
+                        "This preview is read-only. Open the linked worktree in its own tab to make changes.",
+                    );
+                }
+                if matches!(kind, PopoverKind::DiffEditorMenu { .. }) {
+                    assert!(!context_menu_entry_disabled(&model, "Copy"));
+                }
+            }
+        });
     });
 }
 
@@ -2427,7 +2578,11 @@ fn review_hunk_menu_uses_rendered_large_file_target(cx: &mut gpui::TestAppContex
                 let model = host
                     .context_menu_model(&PopoverKind::DiffHunkMenu { repo_id, src_ix: 3 }, cx)
                     .unwrap();
-                assert!(context_menu_entry_disabled(&model, "Stage hunk"));
+                assert_disabled_reason(
+                    &model,
+                    "Stage hunk",
+                    "Line and hunk actions require the original, unconverted file content.",
+                );
             });
         });
     });
@@ -2556,7 +2711,7 @@ fn status_file_menu_offers_git_annex_entries_by_presence(cx: &mut gpui::TestAppC
         repo.uncommitted_large_files = Arc::new(annex_row(Some(true)));
     });
     assert!(has(&present, "Drop local content") && !has(&present, "Get content"));
-    assert!(has(&present, "Drop even without other copies…"));
+    assert!(has(&present, "Drop even without other copies"));
 
     let missing_tool = lfs_status_menu_labels(cx, &view, RepoId(93), psd, |repo, state| {
         repo.large_file_support = Loadable::Ready(Arc::new(annex_support(true)));
@@ -2649,15 +2804,15 @@ fn annex_section_and_repository_menus_follow_repo_state(cx: &mut gpui::TestAppCo
     for wanted in [
         "Sync with remotes",
         "Adjusted branch: unlock all files",
-        "Add special remote…",
-        "Set number of copies…",
+        "Add special remote",
+        "Set number of copies",
     ] {
         assert!(
             section.iter().any(|l| l == wanted),
             "{wanted} in {section:?}"
         );
     }
-    for wanted in ["Find unused content…", "Open git-annex webapp…"] {
+    for wanted in ["Find unused content", "Open git-annex webapp"] {
         assert!(
             section.iter().any(|l| l == wanted),
             "{wanted} in {section:?}"
@@ -2720,7 +2875,7 @@ fn annex_section_and_repository_menus_follow_repo_state(cx: &mut gpui::TestAppCo
         },
     );
     assert!(
-        nas.iter().any(|l| l == "Enable nas in this clone…"),
+        nas.iter().any(|l| l == "Enable nas in this clone"),
         "{nas:?}"
     );
 }

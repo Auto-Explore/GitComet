@@ -205,7 +205,7 @@ impl PopoverHost {
         cx: &mut gpui::Context<Self>,
     ) {
         use super::super::picker_nav::{PickerNavKeys, PickerNavOutcome, handle_picker_nav};
-        let Some(actions) = picker_row_menu::nav_actions(self, cx) else {
+        let Some(nav_len) = picker_row_menu::nav_len(self, cx) else {
             return;
         };
         let Some(index) = self.open_picker_selected_index() else {
@@ -224,7 +224,7 @@ impl PopoverHost {
             _ => return,
         }
         cx.stop_propagation();
-        match handle_picker_nav(&keys, index, actions.len(), actions.len()) {
+        match handle_picker_nav(&keys, index, nav_len, nav_len) {
             PickerNavOutcome::Escape => picker_row_menu::close(self, cx),
             PickerNavOutcome::Navigated => cx.notify(),
             PickerNavOutcome::Enter => {

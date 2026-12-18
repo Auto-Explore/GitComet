@@ -1384,6 +1384,30 @@ pub fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// Keeps the semantic foreground when it is readable on the actual chip fill.
+/// A custom theme can provide valid solid/selection pairs that stop being valid
+/// after the accent is reduced to a wash, so fall back to its strongest body
+/// foreground instead of assuming either semantic token still fits.
+pub fn readable_chip_foreground(theme: AppTheme, rendered_bg: Rgba, preferred: Rgba) -> Rgba {
+    const MIN_TEXT_CONTRAST: f32 = 4.5;
+
+    if contrast_ratio(preferred, rendered_bg) >= MIN_TEXT_CONTRAST {
+        return preferred;
+    }
+
+    [
+        theme.colors.foreground.primary,
+        theme.colors.foreground.emphasis,
+        theme.colors.accent.foreground,
+        theme.colors.accent.on_solid,
+        gpui::rgba(0x000000ff),
+        gpui::rgba(0xffffffff),
+    ]
+    .into_iter()
+    .max_by(|a, b| contrast_ratio(*a, rendered_bg).total_cmp(&contrast_ratio(*b, rendered_bg)))
+    .unwrap_or(preferred)
+}
+
 pub fn mix_colors(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
     Rgba::new(

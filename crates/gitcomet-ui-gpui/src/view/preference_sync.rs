@@ -1,5 +1,36 @@
 use super::preference_change::PreferenceChange;
 use super::*;
+use gitcomet_state::model::RepoTabMode;
+use gitcomet_state::msg::RepoTabsMsg;
+
+struct TabGrouping(bool);
+
+impl gpui::Global for TabGrouping {}
+
+pub(super) fn current_tab_grouping(cx: &App) -> Option<bool> {
+    cx.try_global::<TabGrouping>().map(|setting| setting.0)
+}
+
+pub(super) fn publish_tab_grouping(enabled: bool, cx: &mut App) {
+    cx.set_global(TabGrouping(enabled));
+    preferences::patch::enqueue(
+        session::UiSettings {
+            group_worktree_tabs: Some(enabled),
+            ..Default::default()
+        },
+        cx,
+    );
+    apply_to_windows_after_this_update(PreferenceChange::GroupWorktreeTabs, cx);
+}
+
+pub(super) fn set_tab_grouping(enabled: bool) -> Msg {
+    let mode = if enabled {
+        RepoTabMode::Grouped
+    } else {
+        RepoTabMode::Flat
+    };
+    Msg::RepoTabs(RepoTabsMsg::SetMode(mode))
+}
 
 /// The store's selection mode for the stream toggle being `on`.
 pub(in crate::view) fn diff_selection_mode(on: bool) -> gitcomet_state::model::DiffSelectionMode {
@@ -1268,6 +1299,13 @@ impl GitCometView {
             }
             PreferenceChange::ShowRepoTabCloseButton(enabled) => {
                 self.set_show_repo_tab_close_button_preference(enabled, cx)
+            }
+            PreferenceChange::GroupWorktreeTabs => {
+                let enabled = cx.global::<TabGrouping>().0;
+                self.update_ui_preferences(cx, move |preferences| {
+                    preferences.appearance.group_worktree_tabs = enabled;
+                });
+                self.store.dispatch(set_tab_grouping(enabled));
             }
             PreferenceChange::ChangeTrackingView(next) => self.set_change_tracking_view(next, cx),
             PreferenceChange::FileListLayout(next) => self.set_file_list_layout(next, cx),

@@ -249,10 +249,10 @@ fn copied_preview_selection(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<String> {
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     cx.read_from_clipboard().and_then(|item| item.text())

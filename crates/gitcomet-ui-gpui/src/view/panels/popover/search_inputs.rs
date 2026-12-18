@@ -189,12 +189,12 @@ impl PopoverHost {
                     return;
                 }
                 PickerNavOutcome::Enter => {
-                    let payload = list.selected(*selected_index(this));
-                    // A row menu starts without a highlighted action. Never
-                    // let Enter reach a typed picker's create-row fallback.
-                    if payload.is_some() || this.picker_row_menu.is_none() {
-                        on_enter(this, payload, query, window, cx);
+                    let selected = *selected_index(this);
+                    if this.picker_row_menu.is_some() && selected.is_none_or(|ix| ix >= list.len())
+                    {
+                        return;
                     }
+                    on_enter(this, list.selected(selected), query, window, cx);
                 }
                 PickerNavOutcome::Idle => {}
             }
@@ -436,8 +436,8 @@ impl PopoverHost {
                     // edit to the filter dismisses it — the rows underneath are
                     // about to be re-filtered out from under its highlight.
                     picker_row_menu::close_on_query_change(this, query, cx);
-                    if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-                        return Some(branch_picker::NavRows::RowMenu(actions.len()));
+                    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+                        return Some(branch_picker::NavRows::RowMenu(nav_len));
                     }
                     // The checkout picker renders sectioned, multi-part rows, so
                     // its nav order must come from the picker's own layout over

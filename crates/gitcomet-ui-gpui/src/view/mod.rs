@@ -375,7 +375,8 @@ mod nav_timeline_host;
 mod update_check;
 mod workspace_picker;
 pub(crate) use update_check::{
-    manual_update_check_unavailable, update_checks_available, update_checks_disabled_by_environment,
+    manual_update_check_disabled_reason, update_checks_available,
+    update_checks_disabled_by_environment,
 };
 mod user_survey;
 use gitcomet_core::word_diff;

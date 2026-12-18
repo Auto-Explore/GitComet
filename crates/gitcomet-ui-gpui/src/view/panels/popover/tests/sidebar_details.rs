@@ -118,7 +118,7 @@ fn submodule_row(
 }
 
 #[gpui::test]
-fn worktree_menu_includes_the_attached_branch_actions(cx: &mut gpui::TestAppContext) {
+fn worktree_menu_groups_the_attached_branch_actions_under_its_name(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -138,12 +138,29 @@ fn worktree_menu_includes_the_attached_branch_actions(cx: &mut gpui::TestAppCont
                     let combined = host.context_menu_model(&kind, cx).unwrap();
                     let labels = combined.entry_labels();
                     assert!(labels.contains(&"Open in new tab"));
-                    assert!(labels.contains(&"Remove worktree"));
+                    assert_eq!(labels.last(), Some(&"Remove worktree"));
+                    assert!(!labels.contains(&"Checkout"));
+                    assert!(!labels.contains(&"Delete branch"));
                     let Some(name) = branch else {
-                        assert!(!labels.contains(&"Checkout"));
-                        assert!(!labels.contains(&"Copy branch name"));
+                        assert!(!labels.contains(&"Local branch"));
                         continue;
                     };
+                    let ix = combined
+                        .items
+                        .iter()
+                        .position(|item| {
+                            matches!(
+                                item,
+                                ContextMenuItem::Submenu {
+                                    label: "Local branch",
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap();
+                    assert_eq!(combined.entry_details[&ix].as_ref(), name);
+                    let actions = combined.submenu("Local branch");
+                    assert!(!actions.entry_labels().contains(&"Open worktree"));
                     let local = host
                         .context_menu_model(
                             &PopoverKind::BranchMenu {
@@ -153,11 +170,14 @@ fn worktree_menu_includes_the_attached_branch_actions(cx: &mut gpui::TestAppCont
                             cx,
                         )
                         .unwrap();
-                    for entry in &local.items {
-                        if let ContextMenuItem::Entry { label, .. } = entry {
-                            assert!(combined.items.contains(entry), "{name}: {label}");
-                        }
-                    }
+                    assert!(matches!(actions.items.first(), Some(ContextMenuItem::Header(title))
+                        if title == &components::ContextMenuText::new(name.to_owned())));
+                    let expected = local.items.iter()
+                        .skip_while(|item| matches!(item, ContextMenuItem::Header(_) | ContextMenuItem::Label(_)))
+                        .filter(|item| !matches!(
+                            item, ContextMenuItem::Entry { label, .. } if label == "Open worktree"
+                        ));
+                    assert!(actions.items[1..].iter().eq(expected), "{name}");
                 }
             });
         })
@@ -210,7 +230,7 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
                 is_active: false,
             },
             worktree_menu("/tmp/wt-gone", None),
-            vec![("Remove worktree…", "Remove worktree")],
+            vec![("Remove worktree", "Remove worktree")],
         ),
         (
             branch_row(BranchMenuTarget::local("lone"), false),
@@ -234,7 +254,7 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
                 repo_id,
                 target: BranchMenuTarget::remote("origin", "feat"),
             },
-            vec![("Checkout…", "Checkout")],
+            vec![("Checkout", "Checkout")],
         ),
         (
             BranchSidebarRow::StashItem {
@@ -282,7 +302,7 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
                                 ContextMenuItem::Entry {
                                     label: entry,
                                     action,
-                                    disabled: false,
+                                    disabled_reason: None,
                                     ..
                                 } if entry.as_ref() == label => Some((**action).clone()),
                                 _ => None,

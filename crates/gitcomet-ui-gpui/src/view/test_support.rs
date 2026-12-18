@@ -555,6 +555,83 @@ pub(in crate::view) fn assert_italic_comments(view: &GitCometView, app: &App, en
     assert_eq!(style.font_weight, Some(gpui::FontWeight::NORMAL));
 }
 
+fn click_menu_over_copy_notice(
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+    open: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window, &mut gpui::App),
+) {
+    cx.update(|window, app| {
+        crate::clipboard::copy_text(
+            window.window_handle().window_id(),
+            "previous".into(),
+            crate::clipboard::CopySource::FileName,
+            "File name",
+            app,
+        );
+    });
+    redraw(cx);
+    let close = cx.debug_bounds("toast_close_1").unwrap().center();
+    let anchor = gpui::point(close.x - px(142.0), close.y + px(26.0));
+    cx.update(|window, app| open(anchor, window, app));
+    cx.run_until_parked();
+    redraw(cx);
+    let action = cx.debug_bounds(selector).unwrap();
+    assert!(
+        action.contains(&close),
+        "{action:?} should overlap {close:?}"
+    );
+    cx.simulate_click(close, gpui::Modifiers::default());
+    cx.run_until_parked();
+}
+
+pub(in crate::view) fn assert_diff_menu_over_copy_notice(
+    cx: &mut gpui::VisualTestContext,
+    diff: &Entity<DiffRenderer>,
+    selector: &'static str,
+) {
+    click_menu_over_copy_notice(cx, selector, |anchor, window, app| {
+        diff.update(app, |pane, cx| {
+            pane.open_popover_at(
+                PopoverKind::DiffMenu(DiffMenu::ContentMode),
+                anchor,
+                window,
+                cx,
+            );
+        });
+    });
+    redraw(cx);
+    assert!(cx.debug_bounds("toast_close_1").is_some());
+    assert!(cx.debug_bounds(selector).is_none());
+}
+
+pub(in crate::view) fn assert_hosted_menu_over_copy_notice(
+    cx: &mut gpui::VisualTestContext,
+    host: gitcomet_extension_api::WindowHost,
+    selector: &'static str,
+) {
+    use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+    click_menu_over_copy_notice(cx, selector, |anchor, _, app| {
+        let id = host.id();
+        let action = HostedAction::new("Copy path", move |app| {
+            crate::clipboard::copy_text(
+                id,
+                "next".into(),
+                crate::clipboard::CopySource::Extension,
+                "Path",
+                app,
+            );
+        });
+        host.open_menu(anchor, vec![HostedMenuItem::action(action)], app)
+            .unwrap();
+    });
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("next")
+    );
+}
+
 /// No-op backend shared by view tests: `open` always fails as unsupported.
 pub(crate) struct TestBackend;
 

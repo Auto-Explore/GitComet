@@ -77,7 +77,7 @@ pub(super) fn problems(
                 div().flex().child(
                     components::Button::new("git_flow_make_match", "Update git-flow AVH's keys")
                         .style(components::ButtonStyle::Outlined)
-                        .disabled(dirty)
+                        .disabled_when(dirty, "Save or revert your Git Flow changes first.")
                         .on_click(theme, cx, |this, _e, window, cx| {
                             this.submit_git_flow_settings(window, cx);
                         }),

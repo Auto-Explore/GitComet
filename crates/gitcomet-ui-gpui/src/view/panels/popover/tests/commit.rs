@@ -99,7 +99,7 @@ fn clean_repo_disables_commit_prompt_submission(cx: &mut gpui::TestAppContext) {
                     .update(cx, |input, cx| input.set_text("Commit message", cx));
 
                 assert!(
-                    !host.can_submit_commit_prompt(cx),
+                    host.commit_prompt_disabled_reason(cx).is_some(),
                     "expected a clean repo to disable the Commit button"
                 );
                 host.submit_commit_prompt(window, cx);
@@ -211,7 +211,7 @@ fn submit_prompt_with_staged_repo(
                 host.open_popover_at(PopoverKind::CommitPrompt { repo_id }, anchor, window, cx);
                 host.commit_prompt_message_input
                     .update(cx, |input, cx| input.set_text("finish merge", cx));
-                assert!(host.can_submit_commit_prompt(cx));
+                assert!(host.commit_prompt_disabled_reason(cx).is_none());
                 host.submit_commit_prompt(window, cx);
             });
         });
@@ -311,12 +311,17 @@ fn merge_entry_names_and_gates_on_the_commits_own_repository(cx: &mut gpui::Test
             })
         })
         .expect("expected a commit context menu model")
+        .submenu("Merge")
         .items
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.starts_with("Merge ") => Some((label.to_string(), *disabled)),
+                label,
+                disabled_reason,
+                ..
+            } if label.starts_with("Merge ") => {
+                Some((label.to_string(), disabled_reason.is_some()))
+            }
             _ => None,
         })
         .expect("expected the merge entry")
@@ -468,9 +473,10 @@ fn copy_branch_name_entries_follow_the_commits_branches(cx: &mut gpui::TestAppCo
                     if label.starts_with("Copy branch name") =>
                 {
                     match action.as_ref() {
-                        ContextMenuAction::CopyText { text } => {
-                            Some((label.to_string(), text.clone()))
-                        }
+                        ContextMenuAction::CopyText {
+                            subject: "Branch name",
+                            text,
+                        } => Some((label.to_string(), text.clone())),
                         _ => panic!("{label} must copy text"),
                     }
                 }

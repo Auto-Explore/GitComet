@@ -310,6 +310,21 @@ fn a_latched_menu_follows_a_shrinking_window(cx: &mut gpui::TestAppContext) {
     assert_inside_window(menu_bounds(cx), window_h);
 }
 
+#[gpui::test]
+fn a_zoomed_commit_menu_fits_even_when_its_minimum_width_does_not(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window_with_commit_menu_repo(cx, 1);
+    crate::view::panels::tests::set_ui_scale_percent_for_test(cx, &view, 200);
+    cx.simulate_resize(size(px(440.), px(900.)));
+    open_commit_menu_at(&view, cx, point(px(100.), px(150.)));
+    let menu = menu_bounds(cx);
+    assert!(
+        menu.left() >= px(32.) && menu.right() <= px(408.),
+        "{menu:?}"
+    );
+    let row = cx.debug_bounds("context_menu_export").unwrap();
+    assert!(row.right() <= menu.right(), "{row:?} {menu:?}");
+}
+
 /// At 200% the margins double with everything else.
 #[gpui::test]
 fn menu_margins_follow_the_ui_scale(cx: &mut gpui::TestAppContext) {

@@ -28,12 +28,32 @@ fn choose(
                 assert_eq!(model.entry_labels(), ["Collapsed", "Full"]);
             }
             model.items.iter().position(|item| matches!(item,
-                ContextMenuItem::Entry { label, disabled: false, .. } if label.as_ref() == entry
+                ContextMenuItem::Entry { label, disabled_reason: None, .. } if label.as_ref() == entry
             )).unwrap_or_else(|| panic!("missing {entry} in {:?}", model.entry_labels()))
         })
     });
     click_debug_selector(cx, format!("picker_row_action_{index}").leak());
     refresh_and_draw(cx);
+}
+
+#[gpui::test]
+fn stash_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, events, _) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    click_debug_selector(cx, "stash_file_0");
+    wait_for_stash_control(cx, "stash_patch_7");
+    let preview =
+        cx.update(|window, app| view.read(app).diff_shortcut_target(window, app).unwrap());
+    crate::view::test_support::assert_diff_menu_over_copy_notice(
+        cx,
+        &preview,
+        "picker_row_action_4",
+    );
+    cx.update(|_, app| {
+        assert_eq!(preview.read(app).diff_content_mode, DiffContentMode::Full);
+    });
 }
 
 #[gpui::test]

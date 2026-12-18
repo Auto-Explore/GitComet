@@ -57,9 +57,10 @@ pub use containers::{
 pub use containers::{panel, pill};
 pub use context_menu::{
     ContextMenuEntry, ContextMenuIconSlot, ContextMenuText, ContextMenuTone,
-    MENU_SCROLL_ARROW_HEIGHT_PX, MenuScrollDirection, context_menu, context_menu_description,
-    context_menu_group, context_menu_header, context_menu_label, context_menu_scroll_arrow,
-    context_menu_separator,
+    MENU_SCROLL_ARROW_HEIGHT_PX, MenuScrollDirection, anchored_context_menu, context_menu,
+    context_menu_description, context_menu_group, context_menu_header, context_menu_label,
+    context_menu_min_width, context_menu_scroll_arrow, context_menu_separator,
+    context_menu_surface,
 };
 pub use diff_stat::{diff_stat, diff_stat_optional};
 pub use folding::{FoldPlace, Folded};
@@ -94,7 +95,7 @@ pub use quick_search_bar::{
 };
 pub use remove_row_button::{OnRemoveFn, remove_row_button};
 pub use repository_badge::{
-    REPOSITORY_BADGE_SIZE_PX, repository_behind_box, repository_behind_box_width,
+    REPOSITORY_BADGE_SIZE_PX, RepositoryBadge, repository_behind_box, repository_behind_box_width,
     repository_initials, repository_initials_box, repository_initials_box_with_color,
 };
 pub use resize_grip::{ResizeGripAxis, resize_grip, resize_grip_hover_tint};

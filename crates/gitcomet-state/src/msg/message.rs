@@ -492,10 +492,7 @@ pub enum Msg {
     SetActiveRepo {
         repo_id: RepoId,
     },
-    ReorderRepoTabs {
-        repo_id: RepoId,
-        insert_before: Option<RepoId>,
-    },
+    RepoTabs(super::RepoTabsMsg),
     ReloadRepo {
         repo_id: RepoId,
     },
@@ -968,7 +965,7 @@ pub enum Msg {
     },
     ExportPatch {
         repo_id: RepoId,
-        commit_id: CommitId,
+        commit_ids: Arc<[CommitId]>,
         dest: PathBuf,
     },
     ApplyPatch {

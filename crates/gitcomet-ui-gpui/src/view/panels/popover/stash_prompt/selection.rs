@@ -151,13 +151,17 @@ impl Selection {
         self.errors.remove(path);
     }
 
-    pub fn ready(&self) -> bool {
-        !self.files.is_empty()
-            && self.errors.is_empty()
-            && !self
-                .files
-                .values()
-                .any(|entry| matches!(entry, Choice::Side(_)))
+    pub fn disabled_reason(&self) -> Option<&'static str> {
+        if self.files.is_empty() {
+            return Some("Select changes to stash.");
+        }
+        if !self.errors.is_empty() {
+            return Some("Some selected changes could not be read. Refresh or deselect them.");
+        }
+        self.files
+            .values()
+            .any(|entry| matches!(entry, Choice::Side(_)))
+            .then_some("Wait for the selected changes to load.")
     }
 
     pub fn selected(&self) -> Option<BTreeMap<PathBuf, StashSelection>> {

@@ -599,7 +599,14 @@ pub(in crate::view::panels::popover) fn panel(
         components::Button::new("git_flow_start_submit", review.label("Start"))
             .separated_end_slot(hotkey_hint(theme, "git_flow_start_submit_hint", "Enter"))
             .style(components::ButtonStyle::Filled)
-            .disabled(!review.enabled())
+            .disabled_reason(
+                options
+                    .name
+                    .trim()
+                    .is_empty()
+                    .then_some(NAME_FIRST)
+                    .or(review.disabled_reason()),
+            )
             .on_click(theme, cx, |this, _e, window, cx| {
                 this.submit_git_flow_start(window, cx);
             }),

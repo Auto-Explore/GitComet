@@ -48,7 +48,7 @@ pub(super) fn panel(
                 .child(
                     components::Button::new("checkout_remote_branch_go", "Checkout")
                         .focus_handle(this.checkout_remote_branch_focus.submit.clone())
-                        .disabled(!can_submit)
+                        .disabled_when(!can_submit, "Enter a name for the local branch.")
                         .separated_end_slot(super::hotkey_hint(
                             theme,
                             "checkout_remote_branch_go_hint",

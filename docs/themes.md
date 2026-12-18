@@ -307,7 +307,8 @@ the title, action and status bars. In all bundled themes the sidebar
 heading and body match this frame color. Custom themes can override both
 with `sidebar.background`. The Files heading keeps its historical tint
 while browsing a commit. `sidebar.tab_track` fills the strip behind the
-tabs in both side panels.
+tabs in both side panels and the background of each worktree group in the
+title bar.
 
 The Git log and sidebar share `sidebar.selected_background`. GitComet
 blends translucent colors over `surface.canvas` once so the selection looks

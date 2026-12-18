@@ -33,6 +33,40 @@ impl PopoverHost {
         }
     }
 
+    fn worktree_panel(
+        &mut self,
+        repo_id: RepoId,
+        kind: WorktreePopoverKind,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        match kind {
+            WorktreePopoverKind::SectionMenu
+            | WorktreePopoverKind::Menu { .. }
+            | WorktreePopoverKind::CommitMenu { .. } => {
+                self.context_menu_view(PopoverKind::worktree(repo_id, kind), cx)
+            }
+            WorktreePopoverKind::AddPrompt => worktree_add_prompt::panel(self, repo_id, window, cx),
+            WorktreePopoverKind::OpenPicker => worktree_picker::panel(self, repo_id, false, cx),
+            WorktreePopoverKind::RemovePicker => worktree_picker::panel(self, repo_id, true, cx),
+            WorktreePopoverKind::BadgePicker => worktree_badge_picker::panel(self, repo_id, cx),
+            WorktreePopoverKind::RemoveConfirm { path, branch } => {
+                worktree_remove_confirm::panel(self, repo_id, path, branch, cx)
+            }
+        }
+    }
+
+    fn prompt_scope(&self, panel: AnyElement, cx: &gpui::Context<Self>) -> AnyElement {
+        let scope = self.tab_scope.wrap(panel);
+        if matches!(self.popover, Some(PopoverKind::CloseRepoGroupConfirm(_))) {
+            scope
+                .on_key_down(cx.listener(close_repo_group::scroll_list))
+                .into_any_element()
+        } else {
+            scope.into_any_element()
+        }
+    }
+
     pub(in crate::view) fn popover_view(
         &mut self,
         kind: PopoverKind,
@@ -178,38 +212,7 @@ impl PopoverHost {
                         cx,
                     ),
                 },
-                RepoPopoverKind::Worktree(worktree_kind) => match worktree_kind {
-                    WorktreePopoverKind::SectionMenu => self.context_menu_view(
-                        PopoverKind::worktree(repo_id, WorktreePopoverKind::SectionMenu),
-                        cx,
-                    ),
-                    WorktreePopoverKind::Menu { path, branch } => self.context_menu_view(
-                        PopoverKind::worktree(repo_id, WorktreePopoverKind::Menu { path, branch }),
-                        cx,
-                    ),
-                    WorktreePopoverKind::CommitMenu { commit_id } => self.context_menu_view(
-                        PopoverKind::worktree(
-                            repo_id,
-                            WorktreePopoverKind::CommitMenu { commit_id },
-                        ),
-                        cx,
-                    ),
-                    WorktreePopoverKind::AddPrompt => {
-                        worktree_add_prompt::panel(self, repo_id, window, cx)
-                    }
-                    WorktreePopoverKind::OpenPicker => {
-                        worktree_picker::panel(self, repo_id, false, cx)
-                    }
-                    WorktreePopoverKind::RemovePicker => {
-                        worktree_picker::panel(self, repo_id, true, cx)
-                    }
-                    WorktreePopoverKind::BadgePicker => {
-                        worktree_badge_picker::panel(self, repo_id, cx)
-                    }
-                    WorktreePopoverKind::RemoveConfirm { path, branch } => {
-                        worktree_remove_confirm::panel(self, repo_id, path, branch, cx)
-                    }
-                },
+                RepoPopoverKind::Worktree(kind) => self.worktree_panel(repo_id, kind, window, cx),
                 RepoPopoverKind::Annex(annex_kind) => match annex_kind {
                     AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. } => {
                         self.context_menu_view(PopoverKind::annex(repo_id, annex_kind), cx)
@@ -264,6 +267,12 @@ impl PopoverHost {
             PopoverKind::ForceRemoveWorktreeConfirm(prompt) => {
                 force_remove_worktree_confirm::panel(self, prompt, cx)
             }
+            PopoverKind::TrashFilesConfirm {
+                repo_id,
+                lifetime,
+                area,
+                paths,
+            } => trash_files_confirm::panel(self, repo_id, lifetime, area, paths, cx),
             PopoverKind::DiscardChangesConfirm {
                 repo_id,
                 area,
@@ -366,12 +375,9 @@ impl PopoverHost {
             PopoverKind::UiScalePicker => self.context_menu_view(PopoverKind::UiScalePicker, cx),
             PopoverKind::PullPicker => self.context_menu_view(PopoverKind::PullPicker, cx),
             PopoverKind::PushPicker => self.context_menu_view(PopoverKind::PushPicker, cx),
-            PopoverKind::PreviousCommitMessagesMenu { repo_id } => {
-                self.context_menu_view(PopoverKind::PreviousCommitMessagesMenu { repo_id }, cx)
-            }
-            PopoverKind::RepoTabMenu { repo_id } => {
-                self.context_menu_view(PopoverKind::RepoTabMenu { repo_id }, cx)
-            }
+            kind @ (PopoverKind::PreviousCommitMessagesMenu { .. }
+            | PopoverKind::RepoTabMenu { .. }
+            | PopoverKind::RepoTabGroupMenu(_)) => self.context_menu_view(kind, cx),
             PopoverKind::CommitMenu {
                 repo_id,
                 commit_id,
@@ -754,10 +760,10 @@ impl PopoverHost {
                 filesystem_unsaved_edits_confirm::panel(self, prompt, cx)
             }
             PopoverKind::CloseGuardConfirm(prompt) => close_guard_confirm::panel(self, prompt, cx),
+            PopoverKind::CloseRepoGroupConfirm(prompt) => close_repo_group::panel(self, prompt, cx),
         };
 
         let is_right = matches!(anchor_corner, Anchor::TopRight | Anchor::BottomRight);
-        let popover_border_color = theme.colors.stroke.default;
         let gap_y = if anchor_is_bounds {
             px(1.0)
         } else if is_right {
@@ -798,7 +804,11 @@ impl PopoverHost {
                             this.latch_context_menu_placement();
                         })),
                 )
-                .child(panel),
+                .child(
+                    panel
+                        .min_w(layout.content_min_w)
+                        .max_w(layout.content_max_w),
+                ),
                 up,
                 down,
             )
@@ -809,18 +819,21 @@ impl PopoverHost {
 
         // Tab stays inside every popover, as in a modal dialog; menus and
         // pickers answer it themselves before it gets here.
-        let panel = self.tab_scope.wrap(panel).into_any_element();
+        let panel = self.prompt_scope(panel, cx);
         let popover_is_prompt = self.popover_is_prompt();
 
         // Centered prompts are modal dialogs; anchored popovers (menus,
         // pickers) float just above the content and take the lighter lift.
         let popover_surface = if is_centered {
             components::modal_surface(theme)
+        } else if is_context_menu {
+            components::context_menu_surface(theme, ui_scale)
         } else {
-            components::popover_surface(theme).border_color(popover_border_color)
+            components::popover_surface(theme)
         };
         let mut popover_container = popover_surface
             .id("app_popover")
+            .when(is_context_menu, |menu| menu.role(gpui::Role::Menu))
             .debug_selector(|| "app_popover".to_string())
             .on_any_mouse_down(cx.listener(|this, _e: &MouseDownEvent, _w, cx| {
                 this.latch_context_menu_placement();

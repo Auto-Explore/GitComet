@@ -12,7 +12,7 @@ pub(super) fn type_pills(
     id: &'static str,
     config: &FlowConfig,
     selected: Option<&str>,
-    disabled: bool,
+    is_bare: bool,
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
     on_pick: impl Fn(&mut PopoverHost, String, &mut Window, &mut gpui::Context<PopoverHost>)
@@ -31,7 +31,10 @@ pub(super) fn type_pills(
                 selected == Some(topic.id.as_str()),
                 theme,
             )
-            .disabled(disabled)
+            .disabled_when(
+                is_bare,
+                gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE,
+            )
             .on_click(theme, cx, move |this, _e, window, cx| {
                 on_pick(this, type_id.clone(), window, cx);
             })

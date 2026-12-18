@@ -141,7 +141,11 @@ fn reveal_button(
     );
 
     button
-        .gitcomet_tooltip(theme, tooltip.into())
+        .gitcomet_control_tooltip(
+            theme,
+            (!enabled).then(|| "There are no hidden lines to show.".into()),
+            Some((tooltip.into(), Vec::new())),
+        )
         .into_any_element()
 }
 

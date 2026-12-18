@@ -18,7 +18,7 @@ impl Render for PopoverHost {
             this.close_popover_and_restore_focus(window, cx);
         });
 
-        let popover = self.popover_view(kind, window, cx).into_any_element();
+        let popover = tooltip::overlay(self.popover_view(kind, window, cx).into_any_element());
         let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
         let mut layer = div()
             .id("popover_layer")
@@ -46,6 +46,48 @@ impl Render for PopoverHost {
         if let Some(row_menu) = picker_row_menu::layer(self, window, cx) {
             layer = layer.child(row_menu);
         }
-        layer.into_any_element()
+        if self.submenus.root.is_some() {
+            let generation = self.menu_generation;
+            let key = cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                this.menu_key(
+                    generation,
+                    &event.keystroke.key,
+                    event.keystroke.modifiers,
+                    window,
+                    cx,
+                );
+            });
+            layer = if self.picker_row_menu.is_some() {
+                macro_rules! picker_keys {
+                    ($layer:expr, $($action:ty => $key:literal),+) => {
+                        $layer$(.capture_action(cx.listener(move |this, _: &$action, window, cx| {
+                            this.menu_key(generation, $key, gpui::Modifiers::default(), window, cx);
+                        })))+
+                    };
+                }
+                picker_keys!(
+                    layer.capture_key_down(key),
+                    crate::kit::Right => "right",
+                    crate::kit::Left => "left",
+                    crate::kit::Up => "up",
+                    crate::kit::Down => "down",
+                    crate::kit::Enter => "enter",
+                    crate::kit::Home => "home",
+                    crate::kit::End => "end",
+                    crate::kit::PageUp => "pageup",
+                    crate::kit::PageDown => "pagedown",
+                    crate::view::PopoverPromptDismiss => "escape"
+                )
+            } else {
+                layer
+                    .role(gpui::Role::Group)
+                    .track_focus(&self.context_menu_focus_handle)
+                    .key_context(focus_order::key_context("ContextMenu", true))
+                    .on_key_down(key)
+            };
+        }
+        layer
+            .children(self.submenu_layers(window, cx))
+            .into_any_element()
     }
 }

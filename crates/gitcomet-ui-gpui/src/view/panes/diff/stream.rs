@@ -1735,7 +1735,8 @@ impl DiffStreamView {
             crate::view::rows::selected_file_row_bg(theme, canvas),
             progress,
         );
-        let (icon, color) = crate::view::rows::file_row_icon(&entry.key, entry.kind, &theme);
+        let (icon, color) =
+            crate::view::rows::file_change_icon(&entry.key, entry.kind, entry.is_submodule, &theme);
         let icon = crate::view::rows::file_row_icon_slot(
             icon,
             color,
@@ -1745,7 +1746,10 @@ impl DiffStreamView {
             14.0,
             16.0,
             scale.percent(),
-        );
+        )
+        .when(icon == crate::view::icons::SUBMODULE_ICON_PATH, |slot| {
+            slot.debug_selector(move || format!("{id}_submodule_icon_{ix}"))
+        });
         // Edit opens the working-tree file alone; the stream returns when
         // the editor closes.
         let edit = self
@@ -1795,7 +1799,7 @@ impl DiffStreamView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_pointer_click(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| this.copy_filename(ix, cx)),
+                cx.listener(move |this, _, window, cx| this.copy_filename(ix, window, cx)),
             )
             .on_pointer_click(
                 MouseButton::Right,

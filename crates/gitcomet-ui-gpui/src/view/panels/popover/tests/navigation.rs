@@ -52,14 +52,14 @@ fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppConte
                 ContextMenuItem::Entry {
                     label,
                     shortcut,
-                    disabled: false,
+                    disabled_reason: None,
                     action,
                     ..
                 } => match action.as_ref() {
                     ContextMenuAction::NavigateTo { forward: to, row } if *to == forward => Some((
                         label.clone(),
                         model.entry_details.get(&ix).cloned(),
-                        model.entry_tooltips.get(&ix).cloned(),
+                        model.tooltip(ix).cloned(),
                         shortcut.clone(),
                         row.clone(),
                     )),

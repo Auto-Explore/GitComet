@@ -35,7 +35,10 @@ pub(super) fn panel(
         dialog_cancel_button("force_push_cancel", "force_push_cancel_hint", theme, cx),
         components::Button::new("force_push_go", "Force push with lease")
             .style(components::ButtonStyle::Danger)
-            .disabled(lease.is_none())
+            .disabled_when(
+                lease.is_none(),
+                "Fetch the upstream branch and reopen this dialog to check its tip.",
+            )
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 if let Some(lease) = lease.clone() {
                     this.store

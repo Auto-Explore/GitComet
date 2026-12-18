@@ -14,9 +14,12 @@ pub(super) fn panel(
     let is_merge = mainline_choices.len() > 1;
     let selected_mainline = is_merge.then_some(this.commit_mainline).flatten();
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-    let actions_disabled = mainline.pending
-        || !merge_commit_repo_is_ready(repo)
-        || commit_mainline::mainline_actions_disabled(mainline_choices.len(), selected_mainline);
+    let disabled_reason = commit_mainline::disabled_reason(
+        repo,
+        mainline.pending,
+        mainline_choices.len(),
+        selected_mainline,
+    );
     let short = commit_id.short().to_string();
     let summary = commit_mainline::commit_summary(this, repo_id, &commit_id);
 
@@ -72,7 +75,7 @@ pub(super) fn panel(
             .child(
                 components::Button::new("cherry_pick_commit_no", "No")
                     .style(components::ButtonStyle::Outlined)
-                    .disabled(actions_disabled)
+                    .disabled_reason(disabled_reason)
                     .on_click(theme, cx, {
                         let dispatch = dispatch.clone();
                         move |this, _e, window, cx| dispatch(this, false, window, cx)
@@ -81,7 +84,7 @@ pub(super) fn panel(
             .child(
                 components::Button::new("cherry_pick_commit_yes", "Yes")
                     .style(components::ButtonStyle::Filled)
-                    .disabled(actions_disabled)
+                    .disabled_reason(disabled_reason)
                     .on_click(theme, cx, move |this, _e, window, cx| {
                         dispatch(this, true, window, cx)
                     }),

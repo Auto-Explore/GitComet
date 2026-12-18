@@ -333,6 +333,10 @@ fn a_failed_file_listing_shows_the_error_not_an_empty_comparison(cx: &mut gpui::
     // And it must not claim a count it never got.
     assert!(cx.debug_bounds("range_files_label_pending").is_some());
     assert!(cx.debug_bounds("range_files_label_count").is_none());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_sort_button").as_deref(),
+        Some("The comparison files could not be loaded.")
+    );
 }
 
 /// While the listing loads there is no count to state, so the section header
@@ -351,6 +355,10 @@ fn a_loading_file_listing_does_not_claim_a_count(cx: &mut gpui::TestAppContext) 
     );
     assert!(cx.debug_bounds("range_files_label_count").is_none());
     assert!(cx.debug_bounds("range_files_empty").is_none());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_layout_button").as_deref(),
+        Some("Wait for the comparison files to load.")
+    );
 }
 
 /// A genuinely empty comparison still reads as empty, and does state its count.
@@ -361,6 +369,10 @@ fn an_empty_comparison_reads_as_empty(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("range_files_empty").is_some());
     assert!(cx.debug_bounds("range_files_error").is_none());
     assert!(cx.debug_bounds("range_files_label_count").is_some());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_filter_tab_4").as_deref(),
+        Some("This comparison has no changed files.")
+    );
 }
 
 /// A selected worktree row shows *that* worktree's changed files, not this
@@ -715,6 +727,20 @@ mod worktree_uncommitted {
                 _ => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         }
+    }
+
+    #[gpui::test]
+    fn edit_explains_how_to_open_a_linked_worktree(cx: &mut gpui::TestAppContext) {
+        let (_view, cx) =
+            draw_sorted_worktree_inline_diff(cx, RepoId(98), 2, crate::view::FileListLayout::Flat);
+        cx.simulate_resize(gpui::size(px(1600.0), px(900.0)));
+        crate::view::test_support::redraw(cx);
+        assert_eq!(
+            crate::kit::test_support::hover_tooltip(cx, "diff_edit").as_deref(),
+            Some(
+                "This preview is read-only. Open the linked worktree in its own tab to make changes."
+            )
+        );
     }
 
     /// Rows draw c, b, a under a reversed sort, so next-file from c.rs is b.rs.
