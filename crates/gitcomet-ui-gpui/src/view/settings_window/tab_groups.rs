@@ -23,13 +23,8 @@ struct Group<'a> {
 }
 
 impl Group<'_> {
-    fn detail(&self, theme: AppTheme) -> gpui::Stateful<Div> {
+    fn detail(&self, index: usize, counts_ready: bool, theme: AppTheme) -> gpui::Stateful<Div> {
         let path = path_display::home_relative_display(self.label.path(self.key));
-        let count = match self.count {
-            0 => "Saved group".to_string(),
-            1 => "1 tab".to_string(),
-            n => format!("{n} tabs"),
-        };
         div()
             .id("tab_group_path")
             .flex()
@@ -38,9 +33,24 @@ impl Group<'_> {
             .text_size(theme.ui_text(12.))
             .line_height(theme.ui_text(16.))
             .text_color(theme.colors.foreground.secondary)
-            .child(div().flex_none().child(format!("{count} ·")))
+            .when(counts_ready, |row| {
+                let count = match self.count {
+                    0 => "Saved group ·".to_owned(),
+                    1 => "1 tab ·".to_owned(),
+                    n => format!("{n} tabs ·"),
+                };
+                row.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(|| {
+                            format!("workspace_tab_group_{index}_count_{}", self.count)
+                        })
+                        .child(count),
+                )
+            })
             .child(
                 div()
+                    .debug_selector(move || format!("workspace_tab_group_{index}_path"))
                     .min_w(px(0.))
                     .truncate()
                     .text_ellipsis_start()
@@ -54,11 +64,17 @@ fn groups<'a>(
     workspace: &'a Workspace,
     names: &'a repository_names::RepositoryNames,
     editing: Option<&'a Path>,
-) -> Vec<Group<'a>> {
+) -> (Vec<Group<'a>>, bool) {
     let mut groups = Vec::new();
     let mut positions = FxHashMap::default();
+    let mut counts_ready = true;
     let checkouts = workspace.repositories.iter().filter_map(|path| {
-        let target = names.target(path)?;
+        let Some(target) = names.target(path) else {
+            if !names.unavailable(path) {
+                counts_ready = false;
+            }
+            return None;
+        };
         let RepositoryKey::CommonDir(key) = &target.key else {
             return None;
         };
@@ -94,7 +110,7 @@ fn groups<'a>(
             || editing == Some(group.key)
             || workspace.tab_group_names.contains_key(group.key)
     });
-    groups
+    (groups, counts_ready)
 }
 
 impl SettingsWindowView {
@@ -207,7 +223,7 @@ impl SettingsWindowView {
             .tab_group_editor
             .as_ref()
             .map(|editor| editor.key.as_path());
-        let groups = groups(workspace, &names, editing);
+        let (groups, counts_ready) = groups(workspace, &names, editing);
         if groups.is_empty() {
             return None;
         }
@@ -232,7 +248,7 @@ impl SettingsWindowView {
                 .gap_2()
                 .items_center();
             let info = div().min_w(px(0.)).flex_1().flex().flex_col().gap_0p5();
-            let detail = group.detail(theme);
+            let detail = group.detail(index, counts_ready, theme);
             if let Some(editor) = self
                 .tab_group_editor
                 .as_ref()

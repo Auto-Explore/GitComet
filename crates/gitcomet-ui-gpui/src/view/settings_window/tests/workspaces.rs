@@ -27,6 +27,52 @@ fn workspaces_category_is_listed_after_appearance_and_matches_its_search_terms()
 }
 
 #[gpui::test]
+fn workspace_tab_group_counts_wait_for_all_checkouts_to_resolve(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support::redraw;
+    use gitcomet_state::model::RepositoryKey;
+    use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
+
+    let paths = ["/work/app", "/work/topic", "/work/feature", "/work/missing"].map(PathBuf::from);
+    let workspace = session::Workspace::new(paths.to_vec());
+    let resolve = |index: usize, app: &mut gpui::App| {
+        repository_names::saved(
+            &RepositorySettingsTarget {
+                key: RepositoryKey::CommonDir(paths[0].join(".git")),
+                workdir: paths[index].clone(),
+                linked: index != 0,
+                custom_name: None,
+            },
+            app,
+        );
+    };
+    cx.update(|app| {
+        crate::workspaces::initialize_for_test(app, vec![workspace]);
+        resolve(0, app);
+        resolve(1, app);
+    });
+    let (view, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.)));
+    view.update(cx, |view, cx| {
+        view.select_category(SettingsCategory::Workspaces, cx)
+    });
+    redraw(cx);
+    assert!(cx.debug_bounds("workspace_tab_group_0_path").is_some());
+    assert!(cx.debug_bounds("workspace_tab_group_rename_0").is_some());
+    assert!(cx.debug_bounds("workspace_tab_group_0_count_2").is_none());
+    cx.update(|_, app| {
+        resolve(2, app);
+        crate::app::install_app_shortcuts_for_test(app, std::sync::Arc::new(TestBackend));
+        repository_names::request(std::iter::once(&paths[3]), app);
+    });
+    cx.run_until_parked();
+    redraw(cx);
+    cx.update(|_, app| {
+        assert!(repository_names::RepositoryNames::snapshot(app).unavailable(&paths[3]))
+    });
+    assert!(cx.debug_bounds("workspace_tab_group_0_count_3").is_some());
+}
+
+#[gpui::test]
 fn workspace_tab_groups_can_be_renamed_and_reset_without_changing_shared_names(
     cx: &mut gpui::TestAppContext,
 ) {
