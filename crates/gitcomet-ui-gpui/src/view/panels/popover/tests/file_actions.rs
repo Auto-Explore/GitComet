@@ -902,7 +902,10 @@ fn status_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppCo
         expected.push("smoke_tests.rs");
 
         match copy_action {
-            Some(ContextMenuAction::CopyText { text }) => {
+            Some(ContextMenuAction::CopyText {
+                subject: "Absolute path",
+                text,
+            }) => {
                 assert_eq!(text, expected.display().to_string());
                 #[cfg(target_os = "windows")]
                 assert!(
@@ -986,7 +989,10 @@ fn commit_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppCo
         expected.push("smoke_tests.rs");
 
         match copy_action {
-            Some(ContextMenuAction::CopyText { text }) => {
+            Some(ContextMenuAction::CopyText {
+                subject: "Absolute path",
+                text,
+            }) => {
                 assert_eq!(text, expected.display().to_string());
                 #[cfg(target_os = "windows")]
                 assert!(
@@ -1083,6 +1089,13 @@ fn commit_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
         Some("initial".into()),
         "a release without an entry press must not copy"
     );
+    assert!(cx.update(|_, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)
+            .is_empty()
+    }));
     cx.simulate_mouse_down(
         copy_center,
         gpui::MouseButton::Right,
@@ -1103,6 +1116,14 @@ fn commit_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some(expected.display().to_string())
+    );
+    let notices = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert_eq!(
+        notices,
+        [(
+            components::ToastKind::Success,
+            "Absolute path copied to clipboard".to_owned()
+        )]
     );
 }
 
@@ -1196,6 +1217,13 @@ fn status_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
         Some("initial".into()),
         "a release without an entry press must not copy"
     );
+    assert!(cx.update(|_, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)
+            .is_empty()
+    }));
     cx.simulate_mouse_down(
         copy_center,
         gpui::MouseButton::Right,
@@ -1216,6 +1244,14 @@ fn status_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some(expected.display().to_string())
+    );
+    let notices = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert_eq!(
+        notices,
+        [(
+            components::ToastKind::Success,
+            "Absolute path copied to clipboard".to_owned()
+        )]
     );
 }
 
@@ -1905,11 +1941,17 @@ fn file_browser_folder_menu_copy_entries_carry_different_paths(cx: &mut gpui::Te
     let model = file_browser_folder_menu_model(cx, |_repo| {});
 
     let absolute = match context_menu_action_for(&model, "Copy absolute path") {
-        ContextMenuAction::CopyText { text } => text,
+        ContextMenuAction::CopyText {
+            subject: "Absolute path",
+            text,
+        } => text,
         _ => panic!("expected a CopyText action"),
     };
     let relative = match context_menu_action_for(&model, "Copy relative path") {
-        ContextMenuAction::CopyText { text } => text,
+        ContextMenuAction::CopyText {
+            subject: "Relative path",
+            text,
+        } => text,
         _ => panic!("expected a CopyText action"),
     };
 

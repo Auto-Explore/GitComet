@@ -108,9 +108,7 @@ fn model_with(repo_id: RepoId, commit_id: &CommitId, edit: Option<EditEntry>) ->
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyCommitSha {
-                commit_id: commit_id.clone(),
-            }),
+            action: Box::new(ShaKind::Commit.action(commit_id.clone())),
         },
     ]);
     ContextMenuModel::new(items).with_entry_tooltips(tooltips)
@@ -161,7 +159,7 @@ mod tests {
         ));
         assert!(matches!(
             actions[2],
-            ContextMenuAction::CopyCommitSha { commit_id } if commit_id.as_ref() == "deadbeef"
+            ContextMenuAction::CopyCommitSha { kind: ShaKind::Commit, commit_id } if commit_id.as_ref() == "deadbeef"
         ));
     }
 

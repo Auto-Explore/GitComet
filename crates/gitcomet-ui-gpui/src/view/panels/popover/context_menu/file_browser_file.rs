@@ -155,7 +155,7 @@ pub(super) fn model(
                 icon: Some("icons/copy.svg".into()),
                 shortcut: None,
                 disabled_reason: None,
-                action: Box::new(ContextMenuAction::CopyText { text: permalink }),
+                action: Box::new(ContextMenuAction::copy_text("File link", permalink)),
             });
         }
     });

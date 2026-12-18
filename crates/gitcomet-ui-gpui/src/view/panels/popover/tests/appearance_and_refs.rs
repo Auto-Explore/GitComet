@@ -283,7 +283,10 @@ fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppCont
                                 if label.starts_with("Copy branch name") =>
                             {
                                 match action.as_ref() {
-                                    ContextMenuAction::CopyText { text } => Some(text.clone()),
+                                    ContextMenuAction::CopyText {
+                                        subject: "Branch name",
+                                        text,
+                                    } => Some(text.clone()),
                                     _ => None,
                                 }
                             }

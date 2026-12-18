@@ -421,14 +421,7 @@ impl GitCometView {
 
     /// Copies the full SHA and says so, since nothing on screen changes.
     pub(super) fn copy_commit_sha(&mut self, commit_id: CommitId, cx: &mut gpui::Context<Self>) {
-        let short = crate::view::caches::short_commit_sha(commit_id.as_ref());
-        crate::clipboard::copy_text(
-            self.window_handle.window_id(),
-            commit_id.as_ref().to_owned(),
-            crate::clipboard::CopySource::CommitSha,
-            &format!("Commit {short}"),
-            cx,
-        );
+        super::panels::ShaKind::Commit.copy(&commit_id, self.window_handle.window_id(), cx);
     }
 
     pub(crate) fn toggle_reveal_commit(

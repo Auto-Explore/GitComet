@@ -39,9 +39,7 @@ fn model_for_web_link(url: &str, load_remote_image_url: Option<&str>) -> Context
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyLinkAddress {
-                url: url.to_owned(),
-            }),
+            action: Box::new(ContextMenuAction::copy_text("Link", url.to_owned())),
         },
     ]);
     ContextMenuModel::new(items)
@@ -90,9 +88,6 @@ mod tests {
 
     #[test]
     fn copy_entry_copies_the_address_and_says_so() {
-        // A link's address is never on screen — the document shows its text —
-        // so the copy has to announce itself. That is what separates this from
-        // the plain `CopyText` every other menu uses.
         let model = model_for_web_link("https://example.com/page", None);
         let copy = model
             .items
@@ -109,7 +104,7 @@ mod tests {
 
         assert!(matches!(
             copy.as_ref(),
-            ContextMenuAction::CopyLinkAddress { url } if url == "https://example.com/page"
+            ContextMenuAction::CopyText { subject: "Link", text } if text == "https://example.com/page"
         ));
     }
 

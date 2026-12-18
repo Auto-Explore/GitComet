@@ -20,7 +20,7 @@ pub(super) fn model(
             icon: None,
             shortcut: Some(secondary_shortcut("C").into()),
             disabled_reason: (!has_selection).then_some("Select text in the result first.".into()),
-            action: Box::new(ContextMenuAction::CopyText { text: copy_text }),
+            action: Box::new(ContextMenuAction::copy_text("Selected text", copy_text)),
         },
         ContextMenuItem::Entry {
             label: "Cut".into(),

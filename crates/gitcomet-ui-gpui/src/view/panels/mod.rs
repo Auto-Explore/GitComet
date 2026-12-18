@@ -77,6 +77,52 @@ impl CommitMenuRefs {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum ShaKind {
+    Commit,
+    Stash,
+    Recorded,
+}
+
+impl ShaKind {
+    pub(in crate::view) fn label(self) -> &'static str {
+        match self {
+            Self::Commit => "Copy commit SHA",
+            Self::Stash => "Copy stash SHA",
+            Self::Recorded => "Copy recorded SHA",
+        }
+    }
+
+    pub(in crate::view) fn action(self, commit_id: CommitId) -> ContextMenuAction {
+        ContextMenuAction::CopyCommitSha {
+            kind: self,
+            commit_id,
+        }
+    }
+
+    pub(in crate::view) fn copy(self, id: &CommitId, window: gpui::WindowId, cx: &mut App) {
+        let short = crate::view::caches::short_commit_sha(id.as_ref());
+        let subject = match self {
+            Self::Commit => format!("Commit {short}"),
+            Self::Stash => format!("Stash SHA {short}"),
+            Self::Recorded => format!("Recorded SHA {short}"),
+        };
+        crate::clipboard::copy_text(
+            window,
+            id.as_ref().to_owned(),
+            crate::clipboard::CopySource::CommitSha,
+            &subject,
+            cx,
+        );
+    }
+}
+
+impl ContextMenuAction {
+    pub(in crate::view) fn copy_text(subject: &'static str, text: String) -> Self {
+        Self::CopyText { subject, text }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum ContextMenuAction {
     /// Go to a place Back (or Forward) leads to.
@@ -652,15 +698,8 @@ pub(in crate::view) enum ContextMenuAction {
     },
     ConflictResolverOutputPaste,
     CopyText {
+        subject: &'static str,
         text: String,
-    },
-    /// Copy a link's destination, and say so.
-    ///
-    /// Separate from [`ContextMenuAction::CopyText`] because a link's address
-    /// is never on screen — the document shows its text — so the reader has no
-    /// way to tell the copy happened without being told.
-    CopyLinkAddress {
-        url: String,
     },
     /// Open the details pane's editor for the message of the commit it shows.
     EditCommitMessage {
@@ -669,6 +708,7 @@ pub(in crate::view) enum ContextMenuAction {
     },
     /// Copy a commit's full SHA and confirm it with a toast.
     CopyCommitSha {
+        kind: ShaKind,
         commit_id: CommitId,
     },
     /// Approve one repository-controlled remote image in the current Markdown

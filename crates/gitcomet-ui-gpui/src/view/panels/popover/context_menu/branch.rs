@@ -188,9 +188,7 @@ fn push_view_entries(
         "Copy branch name",
         "icons/copy.svg",
         None,
-        ContextMenuAction::CopyText {
-            text: name.to_owned(),
-        },
+        ContextMenuAction::copy_text("Branch name", name.to_owned()),
     ));
     let key = target.key();
     let pinned = this.is_sidebar_item_pinned(repo_id, &key);

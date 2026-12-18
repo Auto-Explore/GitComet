@@ -143,9 +143,10 @@ pub(super) fn model(host: &PopoverHost, entry: &repo_picker::RepoPickerEntry) ->
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyText {
-                text: workdir.display().to_string(),
-            }),
+            action: Box::new(ContextMenuAction::copy_text(
+                "Absolute path",
+                workdir.display().to_string(),
+            )),
         });
     }
 

@@ -590,7 +590,10 @@ fn status_file_menu_offers_permalink_for_pushed_branch(cx: &mut gpui::TestAppCon
             _ => None,
         });
         match permalink {
-            Some(ContextMenuAction::CopyText { text }) => {
+            Some(ContextMenuAction::CopyText {
+                subject: "File link",
+                text,
+            }) => {
                 assert_eq!(
                     text,
                     "https://github.com/Auto-Explore/GitComet/blob/main/a.txt"

@@ -1323,19 +1323,13 @@ impl PopoverHost {
                     });
                 }
             }
-            ContextMenuAction::CopyText { text } => {
+            ContextMenuAction::CopyText { subject, text } => {
                 window.activate();
-                crate::clipboard::write_text(cx, text, crate::clipboard::CopySource::ContextMenu);
+                self.copy_text(text, crate::clipboard::CopySource::ContextMenu, subject, cx);
             }
-            ContextMenuAction::CopyLinkAddress { url } => {
+            ContextMenuAction::CopyCommitSha { kind, commit_id } => {
                 window.activate();
-                self.copy_text(url, crate::clipboard::CopySource::ContextMenu, "Link", cx);
-            }
-            ContextMenuAction::CopyCommitSha { commit_id } => {
-                window.activate();
-                let _ = self
-                    .root_view
-                    .request(RootRequest::CopyCommitSha(commit_id), None, cx);
+                kind.copy(&commit_id, self.window_id, cx);
             }
             ContextMenuAction::LoadRemoteMarkdownImage { url } => {
                 if let Some(view) = self.markdown_image_approval.clone() {

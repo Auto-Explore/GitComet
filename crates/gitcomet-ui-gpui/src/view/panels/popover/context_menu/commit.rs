@@ -350,13 +350,11 @@ fn model_with_header(
     // offers its own "Copy SHA" among its file entries.
     if include_header {
         items.push(ContextMenuItem::Entry {
-            label: "Copy commit SHA".into(),
+            label: ShaKind::Commit.label().into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: Some("C".into()),
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyCommitSha {
-                commit_id: commit_id.clone(),
-            }),
+            action: Box::new(ShaKind::Commit.action(commit_id.clone())),
         });
         let names = commit_branch_names_to_copy(this, repo_id, commit_id, refs);
         let single = names.len() == 1;
@@ -370,7 +368,7 @@ fn model_with_header(
                 icon: Some("icons/copy.svg".into()),
                 shortcut: None,
                 disabled_reason: None,
-                action: Box::new(ContextMenuAction::CopyText { text: name }),
+                action: Box::new(ContextMenuAction::copy_text("Branch name", name)),
             });
         }
     }
@@ -383,7 +381,7 @@ fn model_with_header(
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyText { text: permalink }),
+            action: Box::new(ContextMenuAction::copy_text("Commit link", permalink)),
         });
     }
     items.push(super::comparison_submenu(

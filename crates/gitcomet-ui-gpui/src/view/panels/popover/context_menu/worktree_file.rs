@@ -121,9 +121,7 @@ pub(super) fn model(
             "Copy absolute path",
             "icons/copy.svg",
             None,
-            ContextMenuAction::CopyText {
-                text: path_text_for_copy(&absolute),
-            },
+            ContextMenuAction::copy_text("Absolute path", path_text_for_copy(&absolute)),
         ));
     }
     items.push(ContextMenuItem::Entry {
@@ -131,9 +129,10 @@ pub(super) fn model(
         icon: Some("icons/copy.svg".into()),
         shortcut: Some("C".into()),
         disabled_reason: None,
-        action: Box::new(ContextMenuAction::CopyText {
-            text: path_text_for_copy(path),
-        }),
+        action: Box::new(ContextMenuAction::copy_text(
+            "Relative path",
+            path_text_for_copy(path),
+        )),
     });
     ContextMenuModel::new(items)
 }

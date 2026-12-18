@@ -426,6 +426,71 @@ fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppC
             kind: PopoverKind::StashBranchPrompt { repo_id: REPO, stash, .. }
         } if stash.key.id.as_ref() == "bbbb"
     ));
+    assert!(matches!(
+        entry(&model, "Copy message").2,
+        ContextMenuAction::CopyText { subject: "Stash message", text } if text == message
+    ));
+    assert!(matches!(
+        entry(&model, "Copy stash SHA").2,
+        ContextMenuAction::CopyCommitSha { kind: ShaKind::Stash, commit_id } if commit_id == &chosen.id
+    ));
+}
+
+#[gpui::test]
+fn copying_a_sha_names_the_object_and_writes_the_full_id(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    for (i, (kind, subject, sha)) in [
+        (
+            ShaKind::Commit,
+            "Commit",
+            "0123456789abcdef0123456789abcdef01234567",
+        ),
+        (
+            ShaKind::Stash,
+            "Stash SHA",
+            "89abcdef0123456789abcdef0123456789abcdef",
+        ),
+        (
+            ShaKind::Recorded,
+            "Recorded SHA",
+            "fedcba9876543210fedcba9876543210fedcba98",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cx.update(|window, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| {
+                host.context_menu_activate_action(
+                    ContextMenuAction::CopyCommitSha {
+                        kind,
+                        commit_id: CommitId(sha.into()),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(sha)
+        );
+        let notices = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+        assert_eq!(notices.len(), i + 1);
+        assert_eq!(
+            notices.last(),
+            Some(&(
+                components::ToastKind::Success,
+                format!("{subject} {} copied to clipboard", &sha[..8])
+            ))
+        );
+    }
 }
 
 fn replace_stashes(
@@ -731,11 +796,11 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     ));
     assert!(matches!(
         entry(&mismatch, "Copy URL").2,
-        ContextMenuAction::CopyText { text } if text == "https://example.com/lib.git"
+        ContextMenuAction::CopyText { subject: "Submodule URL", text } if text == "https://example.com/lib.git"
     ));
     assert!(matches!(
         entry(&mismatch, "Copy recorded SHA").2,
-        ContextMenuAction::CopyCommitSha { commit_id } if commit_id.as_ref() == "1111111aaaa"
+        ContextMenuAction::CopyCommitSha { kind: crate::view::panels::ShaKind::Recorded, commit_id } if commit_id.as_ref() == "1111111aaaa"
     ));
     let labels = mismatch
         .clone()

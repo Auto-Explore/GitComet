@@ -168,9 +168,10 @@ pub(super) fn model(
             icon: Some("icons/copy.svg".into()),
             shortcut: Some("C".into()),
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyText {
-                text: path.display().to_string(),
-            }),
+            action: Box::new(ContextMenuAction::copy_text(
+                "Relative path",
+                path.display().to_string(),
+            )),
         });
     } else {
         push_copy_path_entries(&mut items, this, repo_id, path, Some("C".into()));

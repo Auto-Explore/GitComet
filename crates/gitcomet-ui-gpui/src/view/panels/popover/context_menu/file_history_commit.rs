@@ -105,9 +105,7 @@ pub(in super::super) fn model(
         "Copy SHA",
         "icons/copy.svg",
         None,
-        ContextMenuAction::CopyCommitSha {
-            commit_id: commit_id.clone(),
-        },
+        ShaKind::Commit.action(commit_id.clone()),
     );
     items.push(ContextMenuItem::Separator);
     if !is_submodule {

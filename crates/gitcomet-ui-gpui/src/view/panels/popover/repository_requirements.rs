@@ -392,7 +392,6 @@ impl PopoverHost {
             | ContextMenuAction::SetMergetoolShowLineNumbers { .. }
             | ContextMenuAction::SetMergetoolThreeWayView { .. }
             | ContextMenuAction::CopyText { .. }
-            | ContextMenuAction::CopyLinkAddress { .. }
             | ContextMenuAction::CopyCommitSha { .. }
             | ContextMenuAction::LoadRemoteMarkdownImage { .. }
             | ContextMenuAction::OpenWebUrl { .. }

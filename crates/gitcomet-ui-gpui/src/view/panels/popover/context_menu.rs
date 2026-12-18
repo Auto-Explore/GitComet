@@ -255,9 +255,10 @@ pub(super) fn push_copy_path_entries(
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyText {
-                text: path_text_for_copy(&absolute),
-            }),
+            action: Box::new(ContextMenuAction::copy_text(
+                "Absolute path",
+                path_text_for_copy(&absolute),
+            )),
         });
     }
     // The root's relative path is empty text.
@@ -269,9 +270,10 @@ pub(super) fn push_copy_path_entries(
         icon: Some("icons/copy.svg".into()),
         shortcut: relative_shortcut,
         disabled_reason: None,
-        action: Box::new(ContextMenuAction::CopyText {
-            text: path_text_for_copy(path),
-        }),
+        action: Box::new(ContextMenuAction::copy_text(
+            "Relative path",
+            path_text_for_copy(path),
+        )),
     });
 }
 

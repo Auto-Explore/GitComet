@@ -191,9 +191,10 @@ pub(super) fn model(
         icon: Some("icons/copy.svg".into()),
         shortcut: None,
         disabled_reason: None,
-        action: Box::new(ContextMenuAction::CopyText {
-            text: path.display().to_string(),
-        }),
+        action: Box::new(ContextMenuAction::copy_text(
+            "Submodule path",
+            path.display().to_string(),
+        )),
     });
     if let Some(url) = listed.and_then(|submodule| submodule.url.as_deref()) {
         items.push(ContextMenuItem::Entry {
@@ -201,22 +202,21 @@ pub(super) fn model(
             icon: Some("icons/link.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyText {
-                text: url.to_owned(),
-            }),
+            action: Box::new(ContextMenuAction::copy_text(
+                "Submodule URL",
+                url.to_owned(),
+            )),
         });
     }
     if let Some(submodule) =
         listed.filter(|submodule| submodule.recorded_head.as_ref().bytes().any(|b| b != b'0'))
     {
         items.push(ContextMenuItem::Entry {
-            label: "Copy recorded SHA".into(),
+            label: ShaKind::Recorded.label().into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyCommitSha {
-                commit_id: submodule.recorded_head.clone(),
-            }),
+            action: Box::new(ShaKind::Recorded.action(submodule.recorded_head.clone())),
         });
     }
 

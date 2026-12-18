@@ -357,11 +357,17 @@ fn deleted_linked_worktree_files_keep_diff_and_path_actions_without_file_opening
                     ContextMenuAction::OpenWorktreeDiff { target, .. } => {
                         assert_eq!(target, DiffTarget::working_tree(path.clone(), area))
                     }
-                    ContextMenuAction::CopyText { text }
-                        if label.as_ref() == "Copy absolute path" =>
-                    {
-                        assert_eq!(text, linked.path().join(&path).to_string_lossy())
-                    }
+                    ContextMenuAction::CopyText { subject, text } => match label.as_ref() {
+                        "Copy absolute path" => {
+                            assert_eq!(subject, "Absolute path");
+                            assert_eq!(text, linked.path().join(&path).to_string_lossy());
+                        }
+                        "Copy relative path" => {
+                            assert_eq!(subject, "Relative path");
+                            assert_eq!(text, path.to_string_lossy());
+                        }
+                        _ => panic!("unexpected path action {label}"),
+                    },
                     _ => {}
                 }
             }

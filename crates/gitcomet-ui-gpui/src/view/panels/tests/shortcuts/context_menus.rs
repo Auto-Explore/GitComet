@@ -1148,7 +1148,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         commit_model,
         "C",
-        ContextMenuAction::CopyCommitSha { commit_id: copied } if copied == &commit_id
+        ContextMenuAction::CopyCommitSha { kind: crate::view::panels::ShaKind::Commit, commit_id: copied } if copied == &commit_id
     );
     assert_shortcut_action!(
         commit_model,
@@ -1254,7 +1254,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         commit_file_model,
         "C",
-        ContextMenuAction::CopyText { text } if copied_path_ends_with(text, &commit_file_path)
+        ContextMenuAction::CopyText { text, .. } if copied_path_ends_with(text, &commit_file_path)
     );
 
     let unstaged_status_model = cx.update(|_window, app| {
@@ -1304,7 +1304,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         unstaged_status_model,
         &sec("Shift+C"),
-        ContextMenuAction::CopyText { text } if copied_path_ends_with(text, &unstaged_path)
+        ContextMenuAction::CopyText { text, .. } if copied_path_ends_with(text, &unstaged_path)
     );
 
     let staged_status_model = cx.update(|_window, app| {
@@ -1351,7 +1351,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         staged_status_model,
         &sec("Shift+C"),
-        ContextMenuAction::CopyText { text } if copied_path_ends_with(text, &staged_path)
+        ContextMenuAction::CopyText { text, .. } if copied_path_ends_with(text, &staged_path)
     );
 
     let conflicted_status_model = cx.update(|_window, app| {
@@ -1418,7 +1418,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         conflicted_status_model,
         &sec("Shift+C"),
-        ContextMenuAction::CopyText { text } if copied_path_ends_with(text, &conflicted_path)
+        ContextMenuAction::CopyText { text, .. } if copied_path_ends_with(text, &conflicted_path)
     );
     // Discarding a conflict keeps ours, so the entry is live.
     assert!(!context_menu_entry_disabled_by_label(
@@ -1576,7 +1576,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         conflict_output_model,
         &sec("C"),
-        ContextMenuAction::CopyText { text } if text == "chosen text"
+        ContextMenuAction::CopyText { subject: "Selected text", text } if text == "chosen text"
     );
     assert_shortcut_action!(
         conflict_output_model,

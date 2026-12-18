@@ -72,13 +72,11 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             }),
         },
         ContextMenuItem::Entry {
-            label: "Copy stash SHA".into(),
+            label: ShaKind::Stash.label().into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
             disabled_reason: None,
-            action: Box::new(ContextMenuAction::CopyCommitSha {
-                commit_id: stash.key.id.clone(),
-            }),
+            action: Box::new(ShaKind::Stash.action(stash.key.id.clone())),
         },
         ContextMenuItem::Entry {
             label: "Copy message".into(),
@@ -86,9 +84,10 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             shortcut: None,
             disabled_reason: (message.is_empty())
                 .then_some("This stash has no message to copy.".into()),
-            action: Box::new(ContextMenuAction::CopyText {
-                text: message.to_owned(),
-            }),
+            action: Box::new(ContextMenuAction::copy_text(
+                "Stash message",
+                message.to_owned(),
+            )),
         },
     ];
     let extension_slot = items.len();

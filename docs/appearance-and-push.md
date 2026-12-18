@@ -242,6 +242,10 @@ most recent use.
 
 ## History context menu
 
+Copy actions confirm what went to the clipboard. When you copy a commit,
+stash or recorded submodule SHA, the notification shows the first eight
+characters and the clipboard holds the full ID.
+
 Right-click a history row or its badges to open the commit menu. Local branches,
 remote branches and tags appear in shaded groups above the commit actions.
 Expand a group to see its actions. Only one group opens at a time.

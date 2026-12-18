@@ -473,9 +473,10 @@ fn copy_branch_name_entries_follow_the_commits_branches(cx: &mut gpui::TestAppCo
                     if label.starts_with("Copy branch name") =>
                 {
                     match action.as_ref() {
-                        ContextMenuAction::CopyText { text } => {
-                            Some((label.to_string(), text.clone()))
-                        }
+                        ContextMenuAction::CopyText {
+                            subject: "Branch name",
+                            text,
+                        } => Some((label.to_string(), text.clone())),
                         _ => panic!("{label} must copy text"),
                     }
                 }
