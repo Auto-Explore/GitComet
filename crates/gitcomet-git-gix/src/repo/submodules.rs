@@ -601,7 +601,8 @@ fn nested_failure_prunes_subtree(kind: &ErrorKind) -> bool {
         | ErrorKind::BareConversionRefused(_)
         | ErrorKind::Io(_)
         | ErrorKind::Git(_)
-        | ErrorKind::GitFlow(_) => true,
+        | ErrorKind::GitFlow(_)
+        | ErrorKind::UnpushedSubmodulePointers(_) => true,
         ErrorKind::Cancelled
         | ErrorKind::RepositoryChanged
         | ErrorKind::BareConversionRecovery { .. } => false,

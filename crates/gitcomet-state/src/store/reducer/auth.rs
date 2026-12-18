@@ -3,7 +3,8 @@
 
 use super::{
     actions_emit_effects, begin_commit_action, begin_local_action, external_and_history,
-    maintenance, refresh_selected_head_gitlink, repo_management, util, worktree_removal,
+    maintenance, refresh_selected_head_gitlink, repo_management, submodule_push, util,
+    worktree_removal,
 };
 use crate::model::{AppState, AuthPromptState, AuthRetryOperation, CommitRequest, RepoId};
 use crate::model::{AuthPromptKind, AuthPromptStatus};
@@ -287,7 +288,7 @@ pub(crate) fn repo_command_replay_msg_for_test(
     retry_msg_for_repo_command(repo_id, command)
 }
 
-fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Option<Msg> {
+pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Option<Msg> {
     Some(match command {
         RepoCommandKind::FetchAll => Msg::Fetch(FetchMsg::All { repo_id }),
         RepoCommandKind::FetchRemote { remote } => Msg::Fetch(FetchMsg::Remote { repo_id, remote }),
@@ -332,6 +333,11 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
             repo_id,
             remote,
             branch,
+        },
+        RepoCommandKind::PushSubmodules { pointers, then } => Msg::PushSubmodules {
+            repo_id,
+            pointers,
+            then,
         },
         RepoCommandKind::SetUpstreamBranch { branch, upstream } => Msg::SetUpstreamBranch {
             repo_id,
@@ -733,6 +739,7 @@ pub(super) fn cancel_auth_prompt(state: &mut AppState) -> Vec<Effect> {
         return Vec::new();
     };
     super::reword::cancel_auth(state, &prompt.operation);
+    super::submodule_push::auth_cancelled(state, &prompt.operation);
     if let AuthRetryOperation::RepoCommand { repo_id, command } = &prompt.operation
         && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == *repo_id)
     {
@@ -941,6 +948,14 @@ pub(super) fn repo_command_finished(
         &result,
     )
     .filter(|_| state.repos.iter().any(|repo| repo.id == repo_id));
+    let unpushed_submodules_prompt = submodule_push::prompt(
+        state.unpushed_submodules_prompt_generation.wrapping_add(1),
+        repo_id,
+        &command,
+        &result,
+    );
+    let replay_after_submodules = submodule_push::replay_after(&command, result.is_ok());
+    submodule_push::push_finished(state, repo_id, &command, auth_prompt.as_ref());
     let branch_to_delete = worktree_removal::branch_to_delete(&command, &result);
     // Only the origin tab's workdir resolves the path git was given.
     let opened_worktree_path = result
@@ -971,7 +986,9 @@ pub(super) fn repo_command_finished(
         repo_id,
         command,
         result,
-        auth_prompt.is_some() || force_remove_prompt.is_some(),
+        auth_prompt.is_some()
+            || force_remove_prompt.is_some()
+            || unpushed_submodules_prompt.is_some(),
     ));
     if maintenance_ended {
         for (deferred_repo, change) in maintenance::finished(state, repo_id) {
@@ -999,6 +1016,14 @@ pub(super) fn repo_command_finished(
     if let Some(prompt) = force_remove_prompt {
         state.force_remove_worktree_prompt_generation = prompt.generation;
         state.force_remove_worktree_prompt = Some(prompt);
+    }
+    if let Some(prompt) = unpushed_submodules_prompt {
+        submodule_push::install(state, prompt);
+    }
+    if let Some(push) = replay_after_submodules {
+        effects.extend(submodule_push::replay(
+            inputs, repos, id_alloc, state, repo_id, push,
+        ));
     }
     if let Some(branch) = branch_to_delete
         && state.repos.iter().any(|repo| repo.id == repo_id)
