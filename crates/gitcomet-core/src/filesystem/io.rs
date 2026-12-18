@@ -224,7 +224,7 @@ impl DiskVersion {
             Ok(())
         } else {
             Err(invalid(format!(
-                "{} changed since this operation; its current contents were preserved",
+                "The original changed on disk. Its contents were preserved.\n\n{}",
                 path.display()
             )))
         }

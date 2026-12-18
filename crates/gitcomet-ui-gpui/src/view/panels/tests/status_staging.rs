@@ -1529,6 +1529,23 @@ fn focused_mergetool_refuses_to_delete_an_external_edit(cx: &mut gpui::TestAppCo
         cx.update(|_, app| renderer.read(app).focused_retry_available()),
         Some(false)
     );
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let errors = view.read(app).toast_host.read(app).error_notices();
+        let notice = errors
+            .iter()
+            .map(|(_, notice)| &notice.text)
+            .find(|text| text.summary.contains("changed on disk"))
+            .expect("the visible notice explains the stale target");
+        assert!(notice.summary.contains("preserved"));
+        assert!(!notice.summary.contains("a.txt"));
+        assert!(
+            notice
+                .details
+                .as_deref()
+                .is_some_and(|s| s.contains("a.txt"))
+        );
+    });
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| pane.clear_diff_selection_or_exit(REPO, cx));
     });

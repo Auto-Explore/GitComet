@@ -426,8 +426,9 @@ impl DiffRenderer {
         error: impl std::fmt::Display,
         cx: &mut Context<Self>,
     ) {
+        // Only the first paragraph fits in the notice. Keep the path in the details.
         let message = format!(
-            "Could not finish merging {}: {error}",
+            "{error}\n\nCould not finish merging {}.",
             request.path.display()
         );
         self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
