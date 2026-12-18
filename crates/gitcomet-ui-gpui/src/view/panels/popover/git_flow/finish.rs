@@ -4,7 +4,7 @@
 
 use super::super::{
     ConfirmDialog, DIALOG_640_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
-    input_label, popover_detail, popover_scaled_px_fn, segment_button, segmented_row,
+    input_label, popover_detail, popover_scaled_px_fn, popover_ui_scale,
 };
 use super::availability::{
     COMMAND_PAUSED, finishable_topic, flow_config, git_flow_paused, topic_target,
@@ -503,22 +503,19 @@ fn method_pills(
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
-    let padding = popover_scaled_px_fn(cx)(8.0);
-    let pills: Vec<_> = METHODS
+    let pills = METHODS
         .into_iter()
-        .map(|(method, id, label)| {
-            segment_button(id, label, method == selected, theme)
-                .on_click(theme, cx, move |this, _e, _w, cx| {
-                    this.edit_git_flow_finish(cx, |options| options.method = method);
-                })
-                .px(padding)
-        })
-        .collect();
-    div()
-        .px_2()
-        .pb_1()
-        .flex()
-        .child(segmented_row("git_flow_finish_method", theme, pills))
+        .fold(
+            components::SegmentedControl::new("git_flow_finish_method"),
+            |control, (method, id, label)| {
+                control.segment(components::Segment::new(id, label).selected(method == selected))
+            },
+        )
+        .render(theme, popover_ui_scale(cx), cx, |this, index, _w, cx| {
+            let (method, ..) = METHODS[index];
+            this.edit_git_flow_finish(cx, |options| options.method = method);
+        });
+    div().px_2().pb_1().flex().child(pills)
 }
 
 /// The tag's box, its name and message, and whether it is signed.
