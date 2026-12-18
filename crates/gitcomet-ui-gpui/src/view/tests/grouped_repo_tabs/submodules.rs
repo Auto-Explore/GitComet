@@ -123,6 +123,149 @@ fn newly_attached_submodule_has_its_own_space_in_the_first_frame(cx: &mut gpui::
     }
 }
 
+fn worktree_links(
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<(gpui::Pixels, gpui::Pixels, gpui::Rgba)> {
+    let bottom = cx.debug_bounds("repo_tab_2").unwrap().bottom();
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let mut lines = window
+            .painted_quads()
+            .into_iter()
+            .filter_map(|quad| {
+                let rect = quad.bounds.intersect(&quad.content_mask.bounds);
+                let left = px(rect.origin.x.0 / scale);
+                let width = px(rect.size.width.0 / scale);
+                let top = px(rect.origin.y.0 / scale);
+                let height = px(rect.size.height.0 / scale);
+                if top < bottom - px(8.) || top >= bottom || height != px(2.) || width < px(90.) {
+                    return None;
+                }
+                let color = gitcomet_ui_kit::test_support::solid_color(&quad.background)?;
+                Some((left, left + width, color))
+            })
+            .collect::<Vec<_>>();
+        lines.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        lines
+    })
+}
+
+#[gpui::test]
+fn submodule_connections_start_and_stop_at_the_owning_worktree(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1780.), px(840.)));
+    let mut state = with_submodules();
+    state.active_repo = Some(RepoId(7));
+    publish_tabs(&view, state.clone(), cx);
+    let spans = |cx: &mut gpui::VisualTestContext, expected: &[(&'static str, &'static str)]| {
+        let lines = worktree_links(cx);
+        assert_eq!(lines.len(), expected.len(), "{lines:?}");
+        for ((left, right, _), (parent, last)) in lines.into_iter().zip(expected) {
+            let first = cx.debug_bounds(parent).unwrap();
+            let last = cx.debug_bounds(last).unwrap();
+            assert!(first.left() < left && left < first.center().x);
+            assert!(last.center().x < right && right < last.right());
+        }
+    };
+    spans(
+        cx,
+        &[("repo_tab_1", "repo_tab_4"), ("repo_tab_3", "repo_tab_7")],
+    );
+    assert!(cx.debug_bounds("repo_tab_separator_after_1").is_none());
+    assert!(cx.debug_bounds("repo_tab_separator_after_4").is_some());
+    assert!(cx.debug_bounds("repo_tab_separator_after_5").is_none());
+
+    click_debug_selector(cx, "repo_tab_group_1");
+    test_support::redraw(cx);
+    spans(cx, &[("repo_tab_3", "repo_tab_7")]);
+    state.active_repo = Some(RepoId(3));
+    publish_tabs(&view, state.clone(), cx);
+    spans(cx, &[]);
+    state.repo_tab_mode = gitcomet_state::model::RepoTabMode::Flat;
+    publish_tabs(&view, state.clone(), cx);
+    spans(cx, &[]);
+
+    state.repo_tab_mode = gitcomet_state::model::RepoTabMode::Grouped;
+    state.repos.retain(|repo| matches!(repo.id.0, 1 | 2 | 4));
+    state.active_repo = Some(RepoId(2));
+    publish_tabs(&view, state.clone(), cx);
+    assert!(cx.debug_bounds("repo_tab_group_1").is_none());
+    spans(cx, &[("repo_tab_1", "repo_tab_4")]);
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    assert!(gitcomet_ui_kit::test_support::color_close(
+        worktree_links(cx)[0].2,
+        crate::theme::with_alpha(theme.colors.foreground.secondary, 0.5)
+    ));
+    state.repos.remove(0);
+    publish_tabs(&view, state, cx);
+    spans(cx, &[]);
+    assert!(cx.debug_bounds("submodule_badge_ST").is_some());
+}
+
+#[gpui::test]
+fn dragging_a_child_keeps_the_line_in_place_and_dragging_its_parent_moves_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1780.), px(840.)));
+    activate_with_reduced_motion(cx);
+    let mut state = with_submodules();
+    state.active_repo = Some(RepoId(5));
+    publish_tabs(&view, state, cx);
+    for (selector, delta, moves) in [
+        ("repo_tab_5", 36., false),
+        ("repo_tab_6", -36., false),
+        ("repo_tab_3", -36., true),
+    ] {
+        let before = worktree_links(cx);
+        let tab = cx.debug_bounds(selector).unwrap();
+        let end = tab.center() + gpui::point(px(delta), px(0.));
+        hold_tab_at(cx, selector, end);
+        test_support::redraw(cx);
+        let shift = cx.debug_bounds(selector).unwrap().left() - tab.left();
+        assert!(shift.abs() > px(20.));
+        let offset = if moves { shift } else { px(0.) };
+        let after = worktree_links(cx);
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[1].0, before[1].0 + offset);
+        assert_eq!(after[1].1, before[1].1 + offset);
+        cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::default());
+        test_support::redraw(cx);
+    }
+}
+
+#[gpui::test]
+fn submodule_line_stops_at_the_pinned_header_even_during_a_drag(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(740.), px(840.)));
+    activate_with_reduced_motion(cx);
+    let mut state = with_submodules();
+    state.active_repo = Some(RepoId(7));
+    publish_tabs(&view, state, cx);
+    test_support::redraw(cx);
+    test_support::redraw(cx);
+    let header = cx.debug_bounds("repo_tab_group_1").unwrap();
+    let parent = cx.debug_bounds("repo_tab_3").unwrap();
+    assert!(parent.left() < header.right(), "{parent:?} {header:?}");
+    let lines = worktree_links(cx);
+    assert_eq!(lines.len(), 1);
+    assert!((lines[0].0 - header.right()).abs() <= px(1.));
+    let tab = cx.debug_bounds("repo_tab_6").unwrap();
+    let end = tab.center() - gpui::point(px(32.), px(0.));
+    hold_tab_at(cx, "repo_tab_6", end);
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("repo_tab_6").unwrap().left() < tab.left());
+    assert_eq!(worktree_links(cx), lines);
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::default());
+}
+
 #[gpui::test]
 fn collapse_preserves_the_path_to_the_active_submodule_and_hides_siblings(
     cx: &mut gpui::TestAppContext,
@@ -280,6 +423,12 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
         });
         state.active_repo = Some(RepoId(5));
         publish_tabs(&view, state.clone(), cx);
+        let links = worktree_links(cx);
+        assert_eq!(links.len(), 2);
+        for ((_, _, color), branch) in links.into_iter().zip(["dev", "feat/header"]) {
+            let expected = lane_rgba(theme, colors.branch(branch), LaneTone::Washed);
+            assert!(color_close(color, expected));
+        }
         assert_inactive_mark(cx, "repo_tab_initials_1", Some(colors.branch("dev")));
         assert_inactive_mark(cx, "repo_tab_initials_4", Some(colors.branch("dev")));
         for id in [
