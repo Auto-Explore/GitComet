@@ -269,6 +269,100 @@ struct ScrollbarPrepaintState {
     scroll: Pixels,
 }
 
+impl ScrollbarPrepaintState {
+    fn new(
+        driver: &dyn ScrollbarDriver,
+        axis: ScrollbarAxis,
+        interaction_bounds: Bounds<Pixels>,
+        map_width: Pixels,
+        max_thumb_length: Option<Pixels>,
+        window: &mut gpui::Window,
+    ) -> Option<Self> {
+        let bounds = Bounds::new(
+            point(
+                interaction_bounds.left() + map_width,
+                interaction_bounds.top(),
+            ),
+            size(
+                interaction_bounds.size.width - map_width,
+                interaction_bounds.size.height,
+            ),
+        );
+        let margin = px(4.0);
+        let max_offset = driver.max_offset(axis);
+        if max_offset <= px(0.0) {
+            return None;
+        }
+        let viewport_size = match axis {
+            ScrollbarAxis::Vertical => bounds.size.height,
+            ScrollbarAxis::Horizontal => bounds.size.width,
+        };
+        let scroll = driver.raw_offset(axis).abs().min(max_offset);
+
+        let mut metrics = if let Some((position, visible)) = driver.logical_metrics(axis) {
+            let track = (viewport_size - margin * 2.0).max(px(0.0));
+            let length = (track * visible.clamp(0.0, 1.0) as f32)
+                .max(px(24.0))
+                .min(track);
+            ThumbMetrics {
+                length,
+                thickness: px(SCROLLBAR_THUMB_THICKNESS_PX),
+                offset: margin + (track - length) * position.clamp(0.0, 1.0) as f32,
+            }
+        } else {
+            thumb_metrics(viewport_size, max_offset, scroll)?
+        };
+
+        if let Some(limit) = max_thumb_length {
+            metrics = capped_thumb_metrics(metrics, viewport_size, margin, limit);
+        }
+
+        let (track_bounds, thumb_bounds) = match axis {
+            ScrollbarAxis::Vertical => {
+                let track_h = (viewport_size - margin * 2.0).max(px(0.0));
+                let track_bounds = Bounds::new(
+                    point(bounds.left(), bounds.top() + margin),
+                    size(bounds.size.width, track_h),
+                );
+
+                let thumb_x = bounds.right() - margin - metrics.thickness;
+                let thumb_bounds = Bounds::new(
+                    point(thumb_x, bounds.top() + metrics.offset),
+                    size(metrics.thickness, metrics.length),
+                );
+                (track_bounds, thumb_bounds)
+            }
+            ScrollbarAxis::Horizontal => {
+                let track_w = (viewport_size - margin * 2.0).max(px(0.0));
+                let track_bounds = Bounds::new(
+                    point(bounds.left() + margin, bounds.top()),
+                    size(track_w, bounds.size.height),
+                );
+
+                let thumb_y = bounds.bottom() - margin - metrics.thickness;
+                let thumb_bounds = Bounds::new(
+                    point(bounds.left() + metrics.offset, thumb_y),
+                    size(metrics.length, metrics.thickness),
+                );
+                (track_bounds, thumb_bounds)
+            }
+        };
+
+        let thumb_hit_bounds = expanded_thumb_hit_bounds(bounds, thumb_bounds, axis);
+        let cursor_hitbox =
+            window.insert_hitbox(interaction_bounds, HitboxBehavior::BlockMouseExceptScroll);
+
+        Some(Self {
+            interaction_bounds,
+            track_bounds,
+            thumb_bounds,
+            thumb_hit_bounds,
+            cursor_hitbox,
+            scroll,
+        })
+    }
+}
+
 impl Scrollbar {
     pub fn new(id: impl Into<ElementId>, driver: impl ScrollbarDriver) -> Self {
         Self {
@@ -358,96 +452,14 @@ impl Scrollbar {
         let prepaint_driver = driver.clone();
         let paint = canvas(
             move |bounds, window, _cx| {
-                let whole = bounds;
-                let bounds = Bounds::new(
-                    point(whole.left() + map_width, whole.top()),
-                    size(whole.size.width - map_width, whole.size.height),
-                );
-                let margin = px(4.0);
-                let (viewport_size, max_offset, raw_offset) = match axis {
-                    ScrollbarAxis::Vertical => (
-                        bounds.size.height,
-                        prepaint_driver.max_offset(axis),
-                        prepaint_driver.raw_offset(axis),
-                    ),
-                    ScrollbarAxis::Horizontal => (
-                        bounds.size.width,
-                        prepaint_driver.max_offset(axis),
-                        prepaint_driver.raw_offset(axis),
-                    ),
-                };
-                let scroll = if raw_offset < px(0.0) {
-                    (-raw_offset).max(px(0.0)).min(max_offset)
-                } else {
-                    raw_offset.max(px(0.0)).min(max_offset)
-                };
-                if max_offset <= px(0.0) {
-                    return None;
-                }
-
-                let mut metrics =
-                    if let Some((position, visible)) = prepaint_driver.logical_metrics(axis) {
-                        let track = (viewport_size - margin * 2.0).max(px(0.0));
-                        let length = (track * visible.clamp(0.0, 1.0) as f32)
-                            .max(px(24.0))
-                            .min(track);
-                        ThumbMetrics {
-                            length,
-                            thickness: px(SCROLLBAR_THUMB_THICKNESS_PX),
-                            offset: margin + (track - length) * position.clamp(0.0, 1.0) as f32,
-                        }
-                    } else {
-                        thumb_metrics(viewport_size, max_offset, scroll)?
-                    };
-
-                if let Some(limit) = max_thumb_length {
-                    metrics = capped_thumb_metrics(metrics, viewport_size, margin, limit);
-                }
-
-                let (track_bounds, thumb_bounds) = match axis {
-                    ScrollbarAxis::Vertical => {
-                        let track_h = (viewport_size - margin * 2.0).max(px(0.0));
-                        let track_bounds = Bounds::new(
-                            point(bounds.left(), bounds.top() + margin),
-                            size(bounds.size.width, track_h),
-                        );
-
-                        let thumb_x = bounds.right() - margin - metrics.thickness;
-                        let thumb_bounds = Bounds::new(
-                            point(thumb_x, bounds.top() + metrics.offset),
-                            size(metrics.thickness, metrics.length),
-                        );
-                        (track_bounds, thumb_bounds)
-                    }
-                    ScrollbarAxis::Horizontal => {
-                        let track_w = (viewport_size - margin * 2.0).max(px(0.0));
-                        let track_bounds = Bounds::new(
-                            point(bounds.left() + margin, bounds.top()),
-                            size(track_w, bounds.size.height),
-                        );
-
-                        let thumb_y = bounds.bottom() - margin - metrics.thickness;
-                        let thumb_bounds = Bounds::new(
-                            point(bounds.left() + metrics.offset, thumb_y),
-                            size(metrics.length, metrics.thickness),
-                        );
-                        (track_bounds, thumb_bounds)
-                    }
-                };
-
-                let interaction_bounds = whole;
-                let thumb_hit_bounds = expanded_thumb_hit_bounds(bounds, thumb_bounds, axis);
-                let cursor_hitbox = window
-                    .insert_hitbox(interaction_bounds, HitboxBehavior::BlockMouseExceptScroll);
-
-                Some(ScrollbarPrepaintState {
-                    interaction_bounds,
-                    track_bounds,
-                    thumb_bounds,
-                    thumb_hit_bounds,
-                    cursor_hitbox,
-                    scroll,
-                })
+                ScrollbarPrepaintState::new(
+                    &*prepaint_driver,
+                    axis,
+                    bounds,
+                    map_width,
+                    max_thumb_length,
+                    window,
+                )
             },
             move |bounds, prepaint, window, cx| {
                 let interaction = window.use_keyed_state(

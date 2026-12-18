@@ -196,7 +196,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/rows/history/worktree_preview.rs::rend
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_canvas.rs::history_commit_row_canvas 1158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_canvas.rs::layout_history_ref_chips 280 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_graph_paint.rs::paint_history_graph 260 -
-fn-lines crates/gitcomet-ui-gpui/src/view/rows/markdown_document.rs::render_markdown_diff_split 180 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows.rs::render_sidebar_row 234 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/branch.rs::sidebar_branch_row 345 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/headers.rs::sidebar_group_header_row 245 -
@@ -224,7 +223,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 231 -
 fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 213 -
 fn-lines crates/gitcomet-ui-kit/src/components/button.rs::render 169 -
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 270 -
-fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 404 -
+fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 366 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::paint 224 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::prepaint 517 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/render.rs::render 383 -
@@ -249,7 +248,7 @@ notify-fingerprint-fns gitcomet-ui-gpui 8 -
 real-time-waits gitcomet-state 223 -
 root-view-updates gitcomet-ui-gpui 23 -
 set-theme-fns gitcomet-ui-gpui 4 -
-store-snapshot-syncs gitcomet-ui-gpui 144 -
+store-snapshot-syncs gitcomet-ui-gpui 141 -
 struct-fields gitcomet-ui-gpui::DiffRenderer 344 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
 struct-fields gitcomet-ui-gpui::GitCometView 171 -
 upward-refs gitcomet-ui-gpui::panes->panels 4 -
