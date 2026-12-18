@@ -4,6 +4,8 @@
 //! its toolbar control clusters, and the rendered (SVG/Markdown) conflict
 //! previews.
 
+mod header;
+
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::view::panes::diff::services::DiffCommand;
@@ -1216,144 +1218,17 @@ impl DiffRenderer {
                                     )
                             };
 
-                            let top_title_row = div()
-                                .h(components::control_height(ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics)))
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                // Keep the column headers over their columns:
-                                // the minimap column shifts the body right.
-                                .when(minimap_w > px(0.0), |d| {
-                                    d.child(div().w(minimap_w).h_full().flex_shrink_0())
-                                })
-                                .when(view_mode == ConflictResolverViewMode::ThreeWay, |d| {
-                                    d.child(
-                                        div()
-                                            .w(col_a_w)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Base (A, index :1)"),
-                                    )
-                                    .child(conflict_hsplit_resize_handle(
-                                        "conflict_hsplit_handle_first",
-                                        ConflictHSplitResizeHandle::First,
-                                    ))
-                                    .child(
-                                        div()
-                                            .w(col_b_w)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Local (B, index :2)"),
-                                    )
-                                    .child(conflict_hsplit_resize_handle(
-                                        "conflict_hsplit_handle_second",
-                                        ConflictHSplitResizeHandle::Second,
-                                    ))
-                                    .child(
-                                        div()
-                                            .w(col_c_w)
-                                            .flex_grow(1.)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Remote (C, index :3)"),
-                                    )
-                                })
-                                .when(view_mode == ConflictResolverViewMode::TwoWayDiff, |d| {
-                                    let [left_w, right_w] = self.conflict_diff_split_col_widths;
-                                    d.child(
-                                        div()
-                                            .w(left_w)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Local (index :2)"),
-                                    )
-                                    .child(conflict_diff_split_resize_handle(
-                                        "conflict_diff_split_header_handle",
-                                    ))
-                                    .child(
-                                        div()
-                                            .w(right_w)
-                                            .flex_grow(1.)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Remote (index :3)"),
-                                    )
-                                });
+                            let header = header::SourceHeader::new(theme, ui_scale_percent, minimap_w, show_line_numbers);
+                            let top_title_row = match view_mode {
+                                ConflictResolverViewMode::ThreeWay => header.three_way(
+                                    self.conflict_three_way_col_widths,
+                                    conflict_hsplit_resize_handle,
+                                ),
+                                ConflictResolverViewMode::TwoWayDiff => header.two_way(
+                                    self.conflict_diff_split_col_widths,
+                                    conflict_diff_split_resize_handle("conflict_diff_split_header_handle"),
+                                ),
+                            };
 
                             let top_body: AnyElement = if diff_len == 0 {
                                 components::empty_state(theme, "Inputs", "Stage data not available.")
