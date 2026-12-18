@@ -99,6 +99,7 @@ struct StreamSection {
 struct LiveSection {
     view: DiffViewId,
     renderer: Entity<DiffRenderer>,
+    markdown_layout: Option<(u64, DiffViewMode, u64)>,
     _observer: gpui::Subscription,
 }
 
@@ -109,6 +110,42 @@ impl StreamSection {
 
     fn view(&self) -> Option<DiffViewId> {
         self.live.as_ref().map(|live| live.view)
+    }
+
+    fn measure_markdown(&mut self, wants_markers: bool, cx: &mut App) -> bool {
+        self.bottom_gutter = px(0.);
+        let Some(live) = &mut self.live else {
+            return false;
+        };
+        let pane = live.renderer.read(cx);
+        let (file, mode, revision) = pane.stream_markdown_layout();
+        let previous = *live.markdown_layout.get_or_insert((file, mode, 0));
+        let measured = matches!(self.measured, Some(MeasuredBody::Document(_)))
+            && previous.0 == file
+            && (!wants_markers || self.markers.is_some());
+        if measured && (!wants_markers || previous == (file, mode, revision)) {
+            return false;
+        }
+        let Some((height, markers)) = live
+            .renderer
+            .update(cx, |pane, cx| pane.stream_markdown_measurement(cx))
+        else {
+            let pane = live.renderer.read(cx);
+            let unavailable = !matches!(
+                pane.rendered_file_diff_loadable(),
+                Some(Loadable::Ready(Some(_)))
+            ) || matches!(pane.diff_markdown.preview, Loadable::Error(_));
+            if unavailable && wants_markers {
+                self.measured = Some(MeasuredBody::Rows(NON_ROW_BODY_ROWS));
+                return self.record_markers(&[]);
+            }
+            return false;
+        };
+        if !measured {
+            self.measured = Some(MeasuredBody::Document(height));
+        }
+        live.markdown_layout = Some(live.renderer.read(cx).stream_markdown_layout());
+        wants_markers && self.record_markers(&markers)
     }
 
     fn unload(&mut self, cx: &App) -> Option<DiffViewId> {
@@ -1262,6 +1299,7 @@ impl DiffStreamView {
             section.live = Some(LiveSection {
                 view,
                 renderer,
+                markdown_layout: None,
                 _observer,
             });
             let position = self.live.partition_point(|&other| other < ix);
@@ -1317,13 +1355,9 @@ impl DiffStreamView {
                 continue;
             }
             if pane.is_markdown_preview_active() {
-                if !matches!(section.measured, Some(MeasuredBody::Document(_)))
-                    && let Some(height) =
-                        renderer.update(cx, |pane, cx| pane.stream_markdown_height(cx))
-                {
-                    section.measured = Some(MeasuredBody::Document(height));
+                if section.measure_markdown(wants_markers, cx) {
+                    self.scrollbar_markers = None;
                 }
-                section.bottom_gutter = px(0.0);
                 continue;
             }
             let (rows, gutter) = renderer.update(cx, |pane, cx| {

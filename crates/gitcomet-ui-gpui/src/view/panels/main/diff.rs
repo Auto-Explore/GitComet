@@ -661,10 +661,25 @@ impl DiffRenderer {
         }
     }
 
-    pub(in crate::view) fn stream_markdown_height(
+    fn markdown_diff_layout(&self) -> &rows::MarkdownDocumentLayoutCache {
+        &self.diff_markdown.layouts[match self.diff_view {
+            DiffViewMode::Split => 0,
+            DiffViewMode::Inline => 2,
+        }]
+    }
+
+    pub(in crate::view) fn stream_markdown_layout(&self) -> (u64, DiffViewMode, u64) {
+        (
+            self.rendered_file_diff_rev(),
+            self.diff_view,
+            self.markdown_diff_layout().revision(),
+        )
+    }
+
+    pub(in crate::view) fn stream_markdown_measurement(
         &mut self,
         cx: &mut gpui::Context<Self>,
-    ) -> Option<Pixels> {
+    ) -> Option<(Pixels, Vec<components::ScrollbarMarker>)> {
         let width = self.measured_content_width?;
         let single = self.is_file_preview_active();
         if single {
@@ -674,30 +689,40 @@ impl DiffRenderer {
         }
         self.markdown_preview_row_count()?;
         let scale = crate::ui_scale::UiScale::current(cx);
-        let context = rows::MarkdownDocumentContext {
+        let edge = scale.px(MARKDOWN_PREVIEW_DOCUMENT_EDGE_GAP_PX);
+        let mut context = rows::MarkdownDocumentContext {
             diagram_heights: crate::view::diagram_preview::block::DiagramHeights::new(cx),
             blocks: self.worktree_markdown.blocks.clone(),
             ..rows::MarkdownDocumentContext::detached(self.theme, scale.percent())
         };
-        let body = if single {
+        if single {
             let Loadable::Ready(doc) = &self.worktree_markdown.document else {
                 return None;
             };
             let projected = self.worktree_markdown.disclosures.project(doc);
-            context.estimated_document_height(&projected, width)
-        } else {
-            let Loadable::Ready(diff) = &self.diff_markdown.preview else {
-                return None;
-            };
-            let split = self.diff_view == DiffViewMode::Split;
-            let labels = if split {
-                scale.px(components::CONTROL_HEIGHT_PX)
-            } else {
-                px(0.0)
-            };
-            labels + context.estimated_diff_height(diff, width, split)
+            let height = context.estimated_document_height(&projected, width) + edge * 2.;
+            return Some((height, Vec::new()));
+        }
+        let Loadable::Ready(diff) = &self.diff_markdown.preview else {
+            return None;
         };
-        Some(body + scale.px(2.0 * MARKDOWN_PREVIEW_DOCUMENT_EDGE_GAP_PX))
+        let split = self.diff_view == DiffViewMode::Split;
+        let labels = if split {
+            scale.px(components::CONTROL_HEIGHT_PX)
+        } else {
+            px(0.0)
+        };
+        context.layout = self.markdown_diff_layout().clone();
+        context.change_extents = self.shows_diff_scrollbar_markers().then(Default::default);
+        let body = context.measure_diff(diff, width, split, labels + edge);
+        let height = labels + body + edge * 2.;
+        let markers = context.change_extents.map_or_else(Vec::new, |changes| {
+            crate::view::markdown_scrollbar::scrollbar_markers_for_extents(
+                &changes.take(),
+                f32::from(height),
+            )
+        });
+        Some((height, markers))
     }
 
     pub(super) fn markdown_scroll(

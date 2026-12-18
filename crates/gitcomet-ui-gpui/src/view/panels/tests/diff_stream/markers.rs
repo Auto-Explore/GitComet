@@ -216,6 +216,97 @@ fn replacing_wrapped_rows_repositions_an_edit_without_changing_the_height(cx: &m
 }
 
 #[gpui::test]
+fn rendered_markdown_markers_follow_the_drawn_block_in_a_later_section(cx: &mut TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let path = "notes.md";
+    apply_state(
+        cx,
+        &view,
+        stream_state(&["first.png".into(), path.into()], "first.png"),
+    );
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_content_mode(DiffContentMode::Full, cx);
+            root.set_diff_view_mode(DiffViewMode::Split, cx);
+            root.set_diff_word_wrap(false, cx);
+        })
+    });
+    let intro = "# Header\n\n| item | count |\n|---|---|\n| a | 1 |\n\n";
+    let replace = |cx: &mut VisualTestContext, tail: &str| {
+        previews::load_section(cx, &view, path, |diff| {
+            diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+                path.into(),
+                Some(format!("{intro}{tail}\n")),
+                Some(format!("{intro}An insertion.\n\n{tail}\n")),
+            ))));
+        });
+    };
+    replace(cx, "Short ending.");
+    wait_until(cx, "rendered Markdown markers below the viewport", |cx| {
+        let (_, tops) = stream_scroll(cx, &view);
+        painted_markers(cx)
+            .first()
+            .is_some_and(|start| *start > tops[1] / tops[2])
+    });
+    let (_, short) = stream_scroll(cx, &view);
+    let before = painted_markers(cx)[0];
+    replace(
+        cx,
+        &"a paragraph long enough to wrap across many lines ".repeat(120),
+    );
+    wait_until(
+        cx,
+        "taller offscreen document with an earlier marker",
+        |cx| {
+            let (_, tops) = stream_scroll(cx, &view);
+            tops[2] > short[2] + px(400.)
+                && painted_markers(cx)
+                    .first()
+                    .is_some_and(|start| *start < before - 0.1)
+        },
+    );
+    assert_eq!(stream_scroll(cx, &view).0, px(0.));
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[1]);
+    let check = |cx: &mut VisualTestContext| {
+        wait_until(cx, "the rendered edit and scrollbar mark align", |cx| {
+            let Some(edit) = cx.debug_bounds("markdown_preview_block_change_bar") else {
+                return false;
+            };
+            let stream = cx.debug_bounds("diff_stream").unwrap();
+            let (top, tops) = stream_scroll(cx, &view);
+            let actual = (edit.top() - stream.top() + top) / tops[2];
+            let markers = painted_markers(cx);
+            markers.len() == 1 && (markers[0] - actual).abs() < 0.015
+        });
+    };
+    check(cx);
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_view_mode(DiffViewMode::Inline, cx)
+        })
+    });
+    check(cx);
+    cx.simulate_resize(gpui::size(px(1320.), px(650.)));
+    check(cx);
+    cx.simulate_resize(gpui::size(px(1850.), px(650.)));
+    check(cx);
+    let rendered = painted_markers(cx)[0];
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[1] + px(42.));
+    sections::choose_heading_action(cx, "diff_stream_pinned_source_1");
+    wait_until(cx, "source markers replace the rendered block", |cx| {
+        cx.debug_bounds("diff_markdown_preview_document").is_none()
+            && painted_markers(cx)
+                .first()
+                .is_some_and(|start| (*start - rendered).abs() > 0.1)
+    });
+}
+
+#[gpui::test]
 fn missing_contents_do_not_mark_a_patch_hidden_by_a_notice(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 12);
     let path = "dir/0000.txt";

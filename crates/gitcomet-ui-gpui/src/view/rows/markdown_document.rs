@@ -138,6 +138,7 @@ pub(in crate::view) struct MarkdownDocumentLayoutCache(Rc<std::cell::RefCell<Mar
 
 #[derive(Default)]
 struct MarkdownItemHeights {
+    revision: u64,
     /// The items the heights describe: the document's address and how many.
     key: (usize, usize),
     fonts: crate::bundled_fonts::FontGeneration,
@@ -155,6 +156,7 @@ struct MarkdownItemHeights {
 
 /// One frame's plan for a windowed column.
 struct MarkdownWindow {
+    key: (usize, usize),
     heights: Vec<Pixels>,
     /// Where the column began in the scroll content, as last drawn.
     top: Pixels,
@@ -167,6 +169,10 @@ struct MarkdownWindow {
 }
 
 impl MarkdownDocumentLayoutCache {
+    pub(in crate::view) fn revision(&self) -> u64 {
+        self.0.borrow().revision
+    }
+
     pub(in crate::view) fn clear_anchor(&self) {
         self.0.borrow_mut().anchor = None;
     }
@@ -190,6 +196,7 @@ impl MarkdownDocumentLayoutCache {
         let mut inner = self.0.borrow_mut();
         if inner.key != key || inner.measured.len() != count {
             *inner = MarkdownItemHeights {
+                revision: inner.revision.wrapping_add(1),
                 key,
                 measured: vec![None; count],
                 window_height: inner.window_height,
@@ -199,6 +206,7 @@ impl MarkdownDocumentLayoutCache {
         let fonts = crate::bundled_fonts::FontGeneration::current();
         if inner.fonts != fonts {
             inner.fonts = fonts;
+            inner.revision = inner.revision.wrapping_add(1);
             inner.measured.fill(None);
         }
         let width = inner.width;
@@ -210,6 +218,7 @@ impl MarkdownDocumentLayoutCache {
             .collect();
         let Some(scroll) = scroll else {
             return MarkdownWindow {
+                key,
                 heights,
                 top: inner.top,
                 flow: 0..count,
@@ -287,6 +296,7 @@ impl MarkdownDocumentLayoutCache {
             .filter(|ix| inner.measured[*ix].is_none())
             .collect();
         MarkdownWindow {
+            key,
             heights,
             top: inner.top,
             flow: start..end,
@@ -300,10 +310,10 @@ impl MarkdownDocumentLayoutCache {
 /// while laying them out are recorded, and drawn from the next frame.
 fn windowed_column(
     context: &MarkdownDocumentContext,
-    key: (usize, usize),
     window: &MarkdownWindow,
     mut render_item: impl FnMut(usize) -> AnyElement,
 ) -> gpui::Div {
+    let key = window.key;
     let heights = &window.heights;
     let flow = window.flow.clone();
     let leading: Pixels = heights[..flow.start].iter().copied().sum();
@@ -349,8 +359,9 @@ fn windowed_column(
                 changed = true;
             }
         }
-        drop(layout);
         if changed {
+            layout.revision = layout.revision.wrapping_add(1);
+            drop(layout);
             // `refresh` is a no-op mid-draw; the corrected spacers show next
             // frame.
             match view.clone() {
@@ -555,18 +566,123 @@ impl MarkdownDocumentContext {
         self.estimated_blocks_height(document, &blocks, Some(width))
     }
 
-    pub(in crate::view) fn estimated_diff_height(
+    pub(in crate::view) fn measure_diff(
         &self,
         diff: &MarkdownPreviewDiff,
         width: Pixels,
         split: bool,
+        origin: Pixels,
     ) -> Pixels {
-        if !split {
-            return self.estimated_blocks_height(&diff.inline, &diff.inline_blocks, Some(width));
+        let window = if split {
+            self.plan_bands(diff, Some(width), Some(origin))
+        } else {
+            self.plan_blocks(&diff.inline, &diff.inline_blocks, Some(width), Some(origin))
+        };
+        window.heights.into_iter().sum()
+    }
+
+    fn plan_bands(
+        &self,
+        diff: &MarkdownPreviewDiff,
+        estimate_width: Option<Pixels>,
+        origin: Option<Pixels>,
+    ) -> MarkdownWindow {
+        // Bands are what a split frame builds or skips: a band never cuts a block
+        // on either side, and its taller side sets its height.
+        let key = (std::ptr::from_ref(diff) as usize, diff.bands.len());
+
+        let target = self
+            .reveal
+            .pending()
+            .and_then(|row| diff.bands.iter().position(|band| band.rows.contains(&row)));
+        let window = self.layout.plan(
+            key,
+            diff.bands.len(),
+            self.scroll.as_ref(),
+            target,
+            |ix, width| self.estimated_band_height(diff, ix, width.or(estimate_width)),
+        );
+        if let Some(extents) = self.change_extents.as_ref() {
+            let mut top = origin.unwrap_or(window.top);
+            for (band, height) in diff.bands.iter().zip(&window.heights) {
+                let flag = [
+                    (&diff.old, &diff.old_blocks[band.old_blocks.clone()]),
+                    (&diff.new, &diff.new_blocks[band.new_blocks.clone()]),
+                ]
+                .into_iter()
+                .flat_map(|(document, blocks)| {
+                    blocks.iter().flat_map(move |block| {
+                        document.rows.get(block.row_range()).into_iter().flatten()
+                    })
+                })
+                .fold(0u8, |flag, row| {
+                    flag | crate::view::markdown_preview::scrollbar_flag_for_change_hint(
+                        row.change_hint,
+                    )
+                });
+                if flag != 0 {
+                    extents.record(f32::from(top), f32::from(top + *height), flag);
+                }
+                top += *height;
+            }
         }
-        (0..diff.bands.len())
-            .map(|ix| self.estimated_band_height(diff, ix, Some(width)))
-            .sum()
+        window
+    }
+
+    fn plan_blocks(
+        &self,
+        document: &MarkdownPreviewDocument,
+        blocks: &[MarkdownBlock],
+        estimate_width: Option<Pixels>,
+        origin: Option<Pixels>,
+    ) -> MarkdownWindow {
+        let key = (std::ptr::from_ref(document) as usize, blocks.len());
+        let gap = |ix: usize| {
+            if ix > 0 {
+                gap_above(&blocks[ix], self)
+            } else {
+                px(0.0)
+            }
+        };
+        // A reveal waits on the block holding its row — or, for alignment padding,
+        // the block after it.
+        let target = self.reveal.pending().map(|row| {
+            blocks
+                .iter()
+                .position(|block| row < block.row_range().end)
+                .unwrap_or(blocks.len().saturating_sub(1))
+        });
+        let window = self.layout.plan(
+            key,
+            blocks.len(),
+            self.scroll.as_ref(),
+            target,
+            |ix, width| {
+                gap(ix)
+                    + estimated_block_height(document, &blocks[ix], self, width.or(estimate_width))
+            },
+        );
+
+        // Scrollbar markers need every changed block, drawn or not, so they are
+        // placed from the heights rather than from layout.
+        if let Some(extents) = self.change_extents.as_ref() {
+            let mut top = origin.unwrap_or(window.top);
+            for (ix, (block, height)) in blocks.iter().zip(&window.heights).enumerate() {
+                let flag =
+                    RowRun::new(document, block.row_range())
+                        .iter()
+                        .fold(0u8, |flag, (_, row)| {
+                            flag | crate::view::markdown_preview::scrollbar_flag_for_change_hint(
+                                row.change_hint,
+                            )
+                        });
+                if flag != 0 {
+                    extents.record(f32::from(top + gap(ix)), f32::from(top + *height), flag);
+                }
+                top += *height;
+            }
+        }
+        window
     }
 
     fn estimated_blocks_height(
@@ -992,45 +1108,7 @@ pub(in crate::view) fn render_markdown_diff_split(
 ) -> AnyElement {
     let divider = left.theme.colors.stroke.default;
 
-    // Bands are what a split frame builds or skips: a band never cuts a block
-    // on either side, and its taller side sets its height.
-    let key = (std::ptr::from_ref(diff) as usize, diff.bands.len());
-
-    let target = left
-        .reveal
-        .pending()
-        .and_then(|row| diff.bands.iter().position(|band| band.rows.contains(&row)));
-    let window = left.layout.plan(
-        key,
-        diff.bands.len(),
-        left.scroll.as_ref(),
-        target,
-        |ix, width| left.estimated_band_height(diff, ix, width),
-    );
-    if let Some(extents) = left.change_extents.as_ref() {
-        let mut top = window.top;
-        for (band, height) in diff.bands.iter().zip(&window.heights) {
-            let flag = [
-                (&diff.old, &diff.old_blocks[band.old_blocks.clone()]),
-                (&diff.new, &diff.new_blocks[band.new_blocks.clone()]),
-            ]
-            .into_iter()
-            .flat_map(|(document, blocks)| {
-                blocks.iter().flat_map(move |block| {
-                    document.rows.get(block.row_range()).into_iter().flatten()
-                })
-            })
-            .fold(0u8, |flag, row| {
-                flag | crate::view::markdown_preview::scrollbar_flag_for_change_hint(
-                    row.change_hint,
-                )
-            });
-            if flag != 0 {
-                extents.record(f32::from(top), f32::from(top + *height), flag);
-            }
-            top += *height;
-        }
-    }
+    let window = left.plan_bands(diff, None, None);
     perf::record_row_batch(
         ViewPerfRenderLane::MarkdownPreview,
         diff.old.rows.len().max(diff.new.rows.len()),
@@ -1119,7 +1197,7 @@ pub(in crate::view) fn render_markdown_diff_split(
         .into_any_element()
     };
     let column = document_pointer_listeners(
-        windowed_column(left, key, &window, render_band)
+        windowed_column(left, &window, render_band)
             .text_size(scaled(MARKDOWN_PREVIEW_BASE_FONT_PX, left))
             .text_color(left.theme.colors.foreground.primary),
         left,
@@ -1213,49 +1291,7 @@ fn render_windowed_block_column(
     blocks: &[MarkdownBlock],
     context: &MarkdownDocumentContext,
 ) -> gpui::Div {
-    let key = (std::ptr::from_ref(document) as usize, blocks.len());
-    let gap = |ix: usize| {
-        if ix > 0 {
-            gap_above(&blocks[ix], context)
-        } else {
-            px(0.0)
-        }
-    };
-    // A reveal waits on the block holding its row — or, for alignment padding,
-    // the block after it.
-    let target = context.reveal.pending().map(|row| {
-        blocks
-            .iter()
-            .position(|block| row < block.row_range().end)
-            .unwrap_or(blocks.len().saturating_sub(1))
-    });
-    let window = context.layout.plan(
-        key,
-        blocks.len(),
-        context.scroll.as_ref(),
-        target,
-        |ix, width| gap(ix) + estimated_block_height(document, &blocks[ix], context, width),
-    );
-
-    // Scrollbar markers need every changed block, drawn or not, so they are
-    // placed from the heights rather than from layout.
-    if let Some(extents) = context.change_extents.as_ref() {
-        let mut top = window.top;
-        for (ix, (block, height)) in blocks.iter().zip(&window.heights).enumerate() {
-            let flag =
-                RowRun::new(document, block.row_range())
-                    .iter()
-                    .fold(0u8, |flag, (_, row)| {
-                        flag | crate::view::markdown_preview::scrollbar_flag_for_change_hint(
-                            row.change_hint,
-                        )
-                    });
-            if flag != 0 {
-                extents.record(f32::from(top + gap(ix)), f32::from(top + *height), flag);
-            }
-            top += *height;
-        }
-    }
+    let window = context.plan_blocks(document, blocks, None, None);
     perf::record_row_batch(
         ViewPerfRenderLane::MarkdownPreview,
         document.rows.len(),
@@ -1265,7 +1301,7 @@ fn render_windowed_block_column(
             .sum(),
     );
 
-    windowed_column(context, key, &window, |ix| {
+    windowed_column(context, &window, |ix| {
         let rows_from = ix
             .checked_sub(1)
             .map_or(0, |previous| blocks[previous].row_range().end);
