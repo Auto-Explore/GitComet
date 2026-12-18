@@ -314,6 +314,8 @@ fn submodule_stream_state() -> AppState {
         status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     state
 }

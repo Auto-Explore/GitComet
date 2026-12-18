@@ -135,8 +135,14 @@ impl GitRepository for UnpushedSubmoduleRepo {
     ) -> Result<CommandOutput> {
         self.inner.pull(mode, scope)
     }
-    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
-        self.inner.discard_worktree_changes(paths)
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.inner
+            .discard_worktree_changes_with_submodules(paths, policy, remote_url_policy)
     }
     fn head_commit_id(&self) -> Result<Option<CommitId>> {
         Ok(Some(head()))

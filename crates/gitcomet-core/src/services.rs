@@ -2598,7 +2598,56 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
-    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()>;
+    /// Discards `paths`, moving the checkout of each first-level submodule
+    /// among them to the pointer the discard restores, as `policy` says. The
+    /// guarded policy refuses with `SubmoduleCheckoutBlocked` before anything
+    /// changes when a checkout could lose work.
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: crate::submodule_checkout::SubmoduleCheckoutPolicy,
+        remote_url_policy: crate::remote_url::RemoteUrlPolicy,
+    ) -> Result<crate::submodule_checkout::SubmoduleCheckoutReport>;
+
+    /// The guarded discard, for callers that show no prompt.
+    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
+        self.discard_worktree_changes_with_submodules(
+            paths,
+            crate::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+            crate::remote_url::RemoteUrlPolicy::default(),
+        )
+        .map(drop)
+    }
+
+    /// Checks a first-level submodule out at the commit this repository
+    /// records for it, guarded as a discard is.
+    fn update_submodule_to_recorded(
+        &self,
+        _path: &Path,
+        _policy: crate::submodule_checkout::SubmoduleCheckoutPolicy,
+    ) -> Result<crate::submodule_checkout::SubmoduleCheckoutReport> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "submodule checkout updates are not implemented for this backend",
+        )))
+    }
+
+    /// The first-level submodules in sync now, to follow their pointer after
+    /// an operation that may move it. `None` when there are none, or when Git
+    /// moves them itself (`submodule.recurse`).
+    fn submodule_pointer_snapshot(
+        &self,
+    ) -> Result<Option<crate::submodule_checkout::SubmodulePointerSnapshot>> {
+        Ok(None)
+    }
+
+    /// Checks out the submodules of `snapshot` whose recorded commit moved
+    /// while their checkout stayed, unless that would put changes at risk.
+    fn follow_submodule_pointers(
+        &self,
+        _snapshot: &crate::submodule_checkout::SubmodulePointerSnapshot,
+    ) -> Result<crate::submodule_checkout::SubmoduleFollowReport> {
+        Ok(crate::submodule_checkout::SubmoduleFollowReport::default())
+    }
 }
 
 fn validate_safe_push_after_commit_target<R: GitRepository + ?Sized>(

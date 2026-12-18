@@ -167,8 +167,14 @@ impl GitRepository for RecordedGitlinkRepository {
         self.inner.push_with_output()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        self.inner.discard_worktree_changes(_paths)
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.inner
+            .discard_worktree_changes_with_submodules(_paths, policy, remote_url_policy)
     }
 }
 

@@ -83,6 +83,8 @@ fn fit_fixture() -> Arc<AppState> {
         status: SubmoduleStatus::HeadMismatch,
         branch: Some("main".into()),
         url: None,
+        nested: false,
+        sync: None,
     }]));
     state
 }

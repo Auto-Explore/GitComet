@@ -755,6 +755,8 @@ fn unopened_submodule_menus_disable_open_in_code_editor(cx: &mut gpui::TestAppCo
                     status: gitcomet_core::domain::SubmoduleStatus::NotInitialized,
                     branch: None,
                     url: None,
+                    nested: false,
+                    sync: None,
                 }]
                 .into(),
             );

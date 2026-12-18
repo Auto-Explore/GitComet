@@ -350,6 +350,8 @@ fn a_checkout_without_the_submodule_keeps_its_details_open_in_the_other_tab() {
         status: SubmoduleStatus::NotInitialized,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     let mut open = OpenDetails::default();
     let key = "tree:submodule:vendor/lib";

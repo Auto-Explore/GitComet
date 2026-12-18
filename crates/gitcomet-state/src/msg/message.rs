@@ -90,6 +90,7 @@ pub enum RepoActionKind {
     UnstagePaths,
     DiscardWorktreeChangesPath,
     DiscardWorktreeChangesPaths,
+    UpdateSubmoduleToRecorded,
     Stash,
     ApplyStash,
     PopStash,
@@ -147,6 +148,7 @@ impl RepoActionKind {
             | Self::UnstagePaths
             | Self::DiscardWorktreeChangesPath
             | Self::DiscardWorktreeChangesPaths
+            | Self::UpdateSubmoduleToRecorded
             | Self::Stash
             | Self::ApplyStash
             | Self::PopStash
@@ -174,6 +176,7 @@ impl RepoActionKind {
             | Self::CreateBranchAndCheckout
             | Self::DiscardWorktreeChangesPath
             | Self::DiscardWorktreeChangesPaths
+            | Self::UpdateSubmoduleToRecorded
             | Self::Stash
             | Self::ApplyStash
             | Self::PopStash
@@ -204,6 +207,7 @@ impl RepoActionKind {
             Self::DiscardWorktreeChangesPath | Self::DiscardWorktreeChangesPaths => {
                 "Discard changes"
             }
+            Self::UpdateSubmoduleToRecorded => "Update submodule",
             Self::Stash => "Stash",
             Self::ApplyStash => "Apply stash",
             Self::PopStash => "Pop stash",
@@ -484,6 +488,7 @@ pub enum Msg {
     },
     SetRemoteSettings(RemoteSettings),
     SetMaintenanceSettings(MaintenanceSettings),
+    SetSubmoduleSettings(crate::model::SubmoduleSettings),
     SetFileBrowserSettings(FileBrowserSettings),
     SetLargeFileSettings(crate::model::LargeFileSettings),
     /// The resolved hidden-refs setting; every all-branches walk leaves these out.
@@ -999,6 +1004,20 @@ pub enum Msg {
     },
     DismissUnpushedSubmodulesPrompt {
         prompt: UnpushedSubmodulesPrompt,
+    },
+    /// Runs the stopped checkout again with the policy the user picked.
+    AnswerSubmoduleCheckoutPrompt {
+        prompt: crate::model::SubmoduleCheckoutPrompt,
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+    },
+    DismissSubmoduleCheckoutPrompt {
+        prompt: crate::model::SubmoduleCheckoutPrompt,
+    },
+    /// Checks a first-level submodule out at the commit its parent records,
+    /// guarded against losing work in it.
+    UpdateSubmoduleToRecorded {
+        repo_id: RepoId,
+        path: PathBuf,
     },
     /// Pushes each submodule commit, then runs `then` again.
     PushSubmodules {
@@ -1871,6 +1890,18 @@ pub enum InternalMsg {
         repo_id: RepoId,
         action: RepoActionKind,
         result: Result<(), Error>,
+    },
+    /// What a discard or update did to submodule checkouts, sent before the
+    /// action finishes.
+    SubmoduleCheckoutReported {
+        repo_id: RepoId,
+        report: gitcomet_core::submodule_checkout::SubmoduleCheckoutReport,
+    },
+    /// Submodules that followed (or could not follow) their moved pointer
+    /// after a checkout, pull, hard reset or stash apply.
+    SubmodulePointersFollowed {
+        repo_id: RepoId,
+        report: gitcomet_core::submodule_checkout::SubmoduleFollowReport,
     },
     /// Carries the affected paths so the reducer can retire their status diffs
     /// only after a successful stage, unstage, or discard.

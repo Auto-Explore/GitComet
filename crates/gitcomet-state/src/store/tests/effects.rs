@@ -302,7 +302,12 @@ impl GitRepository for UnsupportedRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
     fn rename_source_at_commit(&self, _path: &Path, _commit: &CommitId) -> Result<Option<PathBuf>> {
@@ -540,7 +545,12 @@ impl GitRepository for MetadataSchedulingRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -746,7 +756,12 @@ impl GitRepository for SelectedDiffSchedulingRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -981,7 +996,12 @@ impl GitRepository for RecordingLogRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -1282,7 +1302,12 @@ impl GitRepository for RecordingCheckoutRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -1406,4 +1431,5 @@ mod prepared_patch;
 mod repository_operations;
 mod retries_errors;
 mod reword;
+mod submodule_checkout;
 mod submodule_push;

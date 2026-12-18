@@ -50,6 +50,7 @@ mod reword;
 mod sequencer;
 mod settings;
 mod stash;
+mod submodule_checkout;
 mod submodule_push;
 mod submodule_trust;
 #[cfg(test)]
@@ -995,6 +996,7 @@ fn reduce_inner(
         Msg::SetLargeFileSettings(settings) => settings::set_large_file_settings(state, settings),
         Msg::SetHistoryHiddenRefs(filter) => settings::set_history_hidden_refs(state, filter),
         Msg::SetMaintenanceSettings(settings) => maintenance::set_settings(state, settings),
+        Msg::SetSubmoduleSettings(settings) => submodule_checkout::set_settings(state, settings),
         Msg::SetFileBrowserSettings(settings) => {
             effects::set_file_browser_settings(state, settings)
         }
@@ -1567,6 +1569,16 @@ fn reduce_inner(
         Msg::AnswerUnpushedSubmodulesPrompt { prompt, answer } => {
             submodule_push::answer(inputs, repos, id_alloc, state, prompt, answer)
         }
+        Msg::AnswerSubmoduleCheckoutPrompt { prompt, policy } => {
+            submodule_checkout::answer(state, prompt, policy)
+        }
+        Msg::DismissSubmoduleCheckoutPrompt { prompt } => {
+            submodule_checkout::dismiss(state, &prompt);
+            Vec::new()
+        }
+        Msg::UpdateSubmoduleToRecorded { repo_id, path } => {
+            submodule_checkout::update_to_recorded(state, repo_id, path)
+        }
         Msg::DismissUnpushedSubmodulesPrompt { prompt } => {
             submodule_push::dismiss(state, &prompt);
             Vec::new()
@@ -1659,7 +1671,11 @@ fn reduce_inner(
         }
         Msg::DiscardWorktreeChangesPaths { repo_id, paths } => {
             begin_local_action(state, repo_id);
-            vec![Effect::DiscardWorktreeChangesPaths { repo_id, paths }]
+            vec![Effect::DiscardWorktreeChangesPaths {
+                repo_id,
+                paths,
+                submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+            }]
         }
         Msg::SaveWorktreeFile {
             repo_id,

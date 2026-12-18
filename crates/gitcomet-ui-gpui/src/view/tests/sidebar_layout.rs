@@ -414,6 +414,8 @@ fn branch_sidebar_defaults_secondary_sections_to_collapsed() {
         status: SubmoduleStatus::UpToDate,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
         index: 0,
@@ -629,6 +631,8 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         status: SubmoduleStatus::UpToDate,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
         index: 0,

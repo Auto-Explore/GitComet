@@ -75,6 +75,8 @@ fn state() -> Arc<AppState> {
         status,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     };
     repo.submodules = Loadable::Ready(Arc::new(vec![
         submodule("vendor/unloaded", SubmoduleStatus::NotInitialized, None),

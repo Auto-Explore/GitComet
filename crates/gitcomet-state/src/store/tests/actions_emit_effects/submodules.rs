@@ -135,6 +135,8 @@ fn selected_submodule_command_reloads_selected_summary() {
             status: SubmoduleStatus::NotInitialized,
             branch: None,
             url: None,
+            nested: false,
+            sync: None,
         }]));
         let target = DiffTarget::working_tree(command_path.to_path_buf(), DiffArea::Unstaged);
         repo.diff_state.diff_target = Some(target.clone());

@@ -1617,7 +1617,12 @@ impl GitRepository for IndexedFindRepo {
 
 
         fn push_with_output(&self) -> gitcomet_core::services::CommandOutput;
-        fn discard_worktree_changes(&self, paths: &[&Path]) -> ();
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            paths: &[&Path],
+            policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy
+        ) -> gitcomet_core::submodule_checkout::SubmoduleCheckoutReport;
     }
 }
 

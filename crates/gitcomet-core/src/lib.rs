@@ -46,6 +46,7 @@ pub mod squash;
 pub mod ssh_config;
 pub mod startup_exit;
 pub mod stash;
+pub mod submodule_checkout;
 pub mod submodule_push;
 pub mod text_format;
 pub mod text_search;
