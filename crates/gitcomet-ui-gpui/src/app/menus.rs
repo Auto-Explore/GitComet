@@ -186,7 +186,7 @@ pub(super) fn macos_app_menus_with_options(
         MenuItem::action(crate::menu_labels::APPLY_PATCH, ApplyPatch).disabled(repository.bare),
         MenuItem::action(crate::menu_labels::CHECK_FOR_UPDATES, CheckForUpdates).disabled(
             manual_update_check_menu_disabled(
-                crate::view::manual_update_check_unavailable(extension_update_check),
+                crate::view::manual_update_check_disabled_reason(extension_update_check).is_some(),
                 normal_window_available,
             ),
         ),

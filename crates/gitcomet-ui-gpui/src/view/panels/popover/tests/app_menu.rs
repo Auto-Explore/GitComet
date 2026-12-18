@@ -512,18 +512,20 @@ fn app_menu_disables_update_check_when_environment_override_is_present(
     let (view, cx) = open_app_menu(cx);
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        let model = super::super::app_menu::model_with_update_checks_disabled(host, true);
-        let disabled = model.items.iter().find_map(|item| match item {
-            ContextMenuItem::Entry {
-                label,
-                disabled_reason,
-                ..
-            } if label.as_ref() == crate::menu_labels::CHECK_FOR_UPDATES => {
-                Some(disabled_reason.is_some())
-            }
-            _ => None,
-        });
-        assert_eq!(disabled, Some(true));
+        let reason = Some("GITCOMET_NO_UPDATE_CHECK disables update checks.");
+        let model = super::super::app_menu::model_with_update_checks_disabled(host, reason);
+        let ix = model
+            .items
+            .iter()
+            .position(|item| match item {
+                ContextMenuItem::Entry { label, .. } => {
+                    label.as_ref() == crate::menu_labels::CHECK_FOR_UPDATES
+                }
+                _ => false,
+            })
+            .unwrap();
+        assert!(!model.is_selectable(ix));
+        assert_eq!(model.tooltip(ix).map(AsRef::as_ref), reason);
     });
 }
 

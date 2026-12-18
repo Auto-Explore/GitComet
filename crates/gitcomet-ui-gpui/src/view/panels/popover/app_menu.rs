@@ -83,13 +83,13 @@ fn push_zoom_entries(
 pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
     model_with_update_checks_disabled(
         this,
-        crate::view::manual_update_check_unavailable(this.extension_update_check),
+        crate::view::manual_update_check_disabled_reason(this.extension_update_check),
     )
 }
 
 pub(super) fn model_with_update_checks_disabled(
     this: &PopoverHost,
-    update_checks_disabled: bool,
+    update_check_reason: Option<&'static str>,
 ) -> ContextMenuModel {
     let active_repo = this.active_repo();
     let active_repo_id = active_repo.map(|repo| repo.id);
@@ -191,7 +191,7 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_check_for_updates",
         crate::menu_labels::CHECK_FOR_UPDATES,
         Shortcut::None,
-        update_checks_disabled.then_some("Update checks are disabled in this installation."),
+        update_check_reason,
         AppMenuAction::CheckForUpdates,
     );
     items.push(ContextMenuItem::Separator);
