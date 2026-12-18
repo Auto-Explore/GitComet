@@ -65,6 +65,21 @@ struct WindowKey {
     tags_visible: bool,
 }
 
+impl WindowKey {
+    fn covers(&self, requested: &Self) -> bool {
+        // At the ends of the history a two-block display and a single
+        // block can depend on the very same padded set of text ranges.
+        // Reuse the wider result only while all those inputs still match.
+        self.presentation == requested.presentation
+            && self.start <= requested.start
+            && self.end >= requested.end
+            && self.blocks == requested.blocks
+            && self.selection == requested.selection
+            && self.tags_visible == requested.tags_visible
+            && self.tags_rev == requested.tags_rev
+    }
+}
+
 struct PendingPresentation {
     presentation: Arc<Presentation>,
     old_presentation: Option<usize>,
@@ -183,6 +198,28 @@ impl IndexedViewState {
         }) {
             token.cancel();
         }
+    }
+
+    fn reuse_window(&mut self, key: &WindowKey, handoff: bool) -> bool {
+        if !handoff
+            && self
+                .window
+                .as_ref()
+                .is_some_and(|window| window.key.covers(key))
+        {
+            // A quick return from a jump can reach the displayed window
+            // before the abandoned request publishes its result.
+            if let Some((_, token)) = self
+                .window_building
+                .take_if(|(pending, _)| pending.presentation == key.presentation)
+            {
+                token.cancel();
+            }
+            return true;
+        }
+        self.window_building
+            .as_ref()
+            .is_some_and(|(pending, _)| pending.covers(key))
     }
 
     fn repo_id(&self) -> Option<RepoId> {
@@ -948,18 +985,7 @@ impl HistoryView {
                 0
             },
         };
-        if (!handoff
-            && self
-                .indexed
-                .window
-                .as_ref()
-                .is_some_and(|window| window.key == key))
-            || self
-                .indexed
-                .window_building
-                .as_ref()
-                .is_some_and(|(request, _)| request == &key)
-        {
+        if self.indexed.reuse_window(&key, handoff) {
             return;
         }
         // Seed only this target window by immutable object ID. Missing objects
@@ -1859,8 +1885,9 @@ mod cancellation_tests {
 
     fn indexed_history(
         cx: &mut gpui::TestAppContext,
+        count: usize,
     ) -> (gpui::Entity<HistoryView>, &mut gpui::VisualTestContext) {
-        let (index, commits) = refresh::indexed_fixture(500);
+        let (index, commits) = refresh::indexed_fixture(count);
         let (view, cx, mut state, store) = refresh::mount(
             cx,
             Arc::new(LogPage {
@@ -1884,9 +1911,86 @@ mod cancellation_tests {
         (history, cx)
     }
 
+    fn scroll_request(
+        history: &gpui::Entity<HistoryView>,
+        cx: &mut gpui::VisualTestContext,
+        first: usize,
+    ) -> Option<CancellationToken> {
+        cx.update(|_, app| {
+            history.update(app, |history, cx| {
+                let top = history.indexed.plan.list_ix_for_visible(first);
+                {
+                    let mut scroll = history.scroll_interaction.borrow_mut();
+                    let logical = scroll.logical.as_mut().unwrap();
+                    logical.viewport = logical.height * 39.0;
+                    logical.set_position(top as f64 * logical.height);
+                }
+                history.prepare_indexed_window(cx);
+                history
+                    .indexed
+                    .window_building
+                    .as_ref()
+                    .map(|(_, token)| token.clone())
+            })
+        })
+    }
+
+    #[gpui::test]
+    fn scrolling_back_and_forth_at_an_edge_reuses_the_same_history_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        const B: usize = HISTORY_BLOCK_SIZE;
+        let (history, cx) = indexed_history(cx, 5 * B);
+        let current = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| history.read(app).indexed.window.clone().unwrap())
+        };
+        // At either end a two-block display and the adjacent single block
+        // draw on exactly the same three blocks of author context.
+        for (boundary, narrow, beyond) in [(B, B + 8, 0), (4 * B, 3 * B + 8, 4 * B)] {
+            scroll_request(&history, cx, boundary - 8).expect("straddling both blocks");
+            cx.run_until_parked();
+            let pair = current(cx);
+            assert_eq!(pair.start, boundary - B);
+            assert_eq!(pair.loaded.len(), 2 * B);
+            for first in [narrow, boundary - 8, narrow] {
+                assert!(
+                    scroll_request(&history, cx, first).is_none(),
+                    "covered rows should not queue a fresh graph or text build"
+                );
+                cx.run_until_parked();
+                assert!(Rc::ptr_eq(&pair, &current(cx)));
+            }
+            scroll_request(&history, cx, beyond).expect("smaller context releases extra block");
+            cx.run_until_parked();
+            assert_eq!(current(cx).loaded.len(), B);
+        }
+    }
+
+    #[gpui::test]
+    fn a_covered_scroll_keeps_the_pending_pair_and_cancels_an_obsolete_jump(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        const B: usize = HISTORY_BLOCK_SIZE;
+        let (history, cx) = indexed_history(cx, 5 * B);
+        let pair = scroll_request(&history, cx, B - 8).unwrap();
+        let pending = scroll_request(&history, cx, B + 8).unwrap();
+        assert!(pending.same_request(&pair));
+        assert!(!pair.is_cancelled());
+        cx.run_until_parked();
+        let jump = scroll_request(&history, cx, 3 * B + 8).unwrap();
+        assert!(scroll_request(&history, cx, B + 8).is_none());
+        assert!(jump.is_cancelled());
+        cx.run_until_parked();
+        cx.update(|_, app| {
+            let shown = history.read(app).indexed.window.as_ref().unwrap();
+            assert_eq!(shown.start, 0);
+            assert_eq!(shown.loaded.len(), 2 * B);
+        });
+    }
+
     #[gpui::test]
     fn displayed_selection_changes_while_a_new_window_loads(cx: &mut gpui::TestAppContext) {
-        let (history, cx) = indexed_history(cx);
+        let (history, cx) = indexed_history(cx, 500);
         let (next, _) = refresh::indexed_fixture(510);
         cx.update(|_, app| {
             history.update(app, |history, cx| {
@@ -1922,7 +2026,7 @@ mod cancellation_tests {
 
     #[gpui::test]
     fn returning_to_a_visible_row_cancels_the_offscreen_request(cx: &mut gpui::TestAppContext) {
-        let (history, cx) = indexed_history(cx);
+        let (history, cx) = indexed_history(cx, 500);
         cx.update(|_, app| {
             history.update(app, |history, cx| {
                 let select =
@@ -1954,7 +2058,7 @@ mod cancellation_tests {
 
     #[gpui::test]
     fn cancelled_window_completion_preserves_a_same_key_replacement(cx: &mut gpui::TestAppContext) {
-        let (history, cx) = indexed_history(cx);
+        let (history, cx) = indexed_history(cx, 500);
         let shown = cx.update(|_, app| {
             history.update(app, |history, cx| {
                 let shown = history

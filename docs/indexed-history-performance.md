@@ -27,6 +27,12 @@ When commit text arrives later, the presentation reuses the same graph rows.
 Looking up a selected lane outside the displayed window can replay a single
 row without evicting the displayed geometry.
 
+Near the first and last blocks, a narrower viewport can already fit inside
+the current or pending window. The [view](../crates/gitcomet-ui-gpui/src/view/panes/history/indexed.rs)
+reuses that window while it depends on the same text blocks, presentation,
+selection and tags. A smaller set of source blocks releases the extra rows.
+Returning to displayed rows cancels a jump that could replace them.
+
 [Find](../crates/gitcomet-ui-gpui/src/view/panes/history/find.rs) highlights
 visible text as the user types. A paged history waits for typing to settle
 or for Enter before scanning all loaded rows. An indexed search uses the
