@@ -11,6 +11,7 @@ use super::{
 use crate::kit::{MinimapEvent, ScrollbarMinimap};
 use geometry::Projection;
 use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 pub(super) struct StreamMinimap {
     owner: WeakEntity<DiffStreamView>,
@@ -21,11 +22,66 @@ pub(super) struct StreamMinimap {
 #[derive(Clone, Copy)]
 struct Press {
     projection: Projection,
-    at: Point<Pixels>,
-    top: Pixels,
+    y: Pixels,
+    grab: Option<Pixels>,
     click: Hit,
-    grabbed: bool,
-    dragging: bool,
+    drag: Option<FrameDrag>,
+}
+
+impl Press {
+    fn move_frame(&self, stream: &DiffStreamView, grab: Pixels, delta: Pixels) -> Pixels {
+        let inset = self.projection.drag_inset(grab, delta);
+        if self.drag.is_none_or(|drag| drag.inset != inset) {
+            stream.set_map_offset(self.projection.start + inset);
+        }
+        inset
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FrameDrag {
+    inset: Pixels,
+    velocity: Pixels,
+    remainder: Pixels,
+    updated: Instant,
+}
+
+impl FrameDrag {
+    fn at(map: Projection, inset: Pixels, previous: Option<Self>, now: Instant) -> Self {
+        let velocity = map.edge_velocity(inset);
+        if let Some(previous) = previous
+            && previous.velocity != px(0.)
+            && previous.velocity.signum() == velocity.signum()
+        {
+            return Self {
+                inset,
+                velocity,
+                ..previous
+            };
+        }
+        Self {
+            inset,
+            velocity,
+            remainder: px(0.),
+            updated: now,
+        }
+    }
+
+    fn advance(&mut self, top: Pixels, now: Instant, max: Pixels) -> (Pixels, bool) {
+        let elapsed = now
+            .saturating_duration_since(self.updated)
+            .min(Duration::from_millis(50));
+        self.updated = now;
+        let delta = self.velocity * elapsed.as_secs_f32() + self.remainder;
+        let next = (top + delta).clamp(px(0.), max);
+        let moving = if self.velocity < px(0.) {
+            next > px(0.)
+        } else {
+            self.velocity > px(0.) && next < max
+        };
+        self.remainder = if moving { delta - (next - top) } else { px(0.) };
+        (next, moving)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -186,8 +242,51 @@ impl StreamMinimap {
         self.press.set(None);
     }
 
-    pub(super) fn dragging(&self) -> bool {
-        self.press.get().is_some_and(|press| press.dragging)
+    pub(super) fn autoscroll(&self, stream: &DiffStreamView, window: &Window, cx: &App) {
+        let Some(mut press) = self.press.get() else {
+            return;
+        };
+        let Some(drag) = &mut press.drag else { return };
+        if !window.is_window_active() {
+            self.reset();
+            return;
+        }
+        if drag.velocity == px(0.) {
+            return;
+        }
+        let handle = stream.scroll.handle();
+        let top = -handle.offset().y;
+        let max = handle.max_offset().y.max(px(0.));
+        let (next, moving) = drag.advance(top, cx.background_executor().now(), max);
+        if moving {
+            window.request_animation_frame();
+        }
+        if next != top {
+            stream.set_map_offset(next);
+        }
+        self.press.set(Some(press));
+    }
+
+    fn drag_to(&self, stream: &DiffStreamView, y: Pixels, cx: &App) {
+        let Some(mut press) = self.press.get() else {
+            return;
+        };
+        let delta = y - press.y;
+        if press.drag.is_none() && delta.abs() < px(3.) {
+            return;
+        }
+        let Some(grab) = press.grab else {
+            self.press.set(None);
+            return;
+        };
+        let inset = press.move_frame(stream, grab, delta);
+        press.drag = Some(FrameDrag::at(
+            press.projection,
+            inset,
+            press.drag,
+            cx.background_executor().now(),
+        ));
+        self.press.set(Some(press));
     }
 
     fn gesture(
@@ -212,35 +311,21 @@ impl StreamMinimap {
                 }
                 self.press.set(Some(Press {
                     projection,
-                    at,
-                    top,
+                    y: at.y,
+                    grab: grabbed.then_some(top - projection.start),
                     click,
-                    grabbed,
-                    dragging: false,
+                    drag: None,
                 }));
             }
-            MinimapEvent::Drag(at) => {
-                let Some(mut press) = self.press.get() else {
-                    return;
-                };
-                let delta = at.y - press.at.y;
-                if !press.dragging && delta.abs() < px(3.) {
-                    return;
-                }
-                press.dragging = true;
-                self.press.set(Some(press));
-                if press.grabbed {
-                    stream.set_map_offset(press.projection.drag(press.top, delta));
-                }
-            }
+            MinimapEvent::Drag(at) => self.drag_to(stream, at.y, cx),
             MinimapEvent::Release(at) => {
                 let Some(press) = self.press.take() else {
                     return;
                 };
-                if press.dragging {
-                    if press.grabbed {
-                        stream.set_map_offset(press.projection.drag(press.top, at.y - press.at.y));
-                    }
+                if let Some(grab) = press.grab
+                    && press.drag.is_some()
+                {
+                    press.move_frame(stream, grab, at.y - press.y);
                 } else if press.projection.bounds.contains(&at) {
                     match press.click {
                         Hit::Location(top) => stream.set_map_offset(top),
@@ -278,11 +363,17 @@ impl ScrollbarMinimap for StreamMinimap {
         let handle = stream.scroll.handle();
         let top = -handle.offset().y;
         let viewport = handle.bounds().size.height;
-        let projection = if let Some(press) = self.press.get()
+        let projection = if let Some(mut press) = self.press.get()
             && press.projection.bounds == bounds
             && press.projection.viewport == viewport
         {
-            Some(press.projection)
+            if let Some(drag) = press.drag
+                && top != press.projection.start + drag.inset
+            {
+                press.projection.start = top - drag.inset;
+                self.press.set(Some(press));
+            }
+            Some(press.projection.bounded(handle.max_offset().y))
         } else {
             self.press.set(None);
             Projection::new(

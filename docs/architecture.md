@@ -248,7 +248,9 @@ The stream pins each overflowing column's [horizontal scrollbar](../crates/gitco
 
 The vertical scrollbar covers the whole list. In Full mode a separate [20-pixel minimap](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/minimap.rs) beside it shows the viewport and nearby edits. Its scale fits the loaded neighborhood while keeping the viewport outline at least 24 pixels tall when space permits. Thin dividers mark file ends. Faint chevrons indicate more content beyond the map. A colored dot beside a chevron jumps to the nearest edit in that direction in the current file.
 
-Clicking a tick goes to an edit, clicking empty space centers that location, and dragging the outline keeps the scale and origin from the start of the drag. Edits in the same four-pixel band share a tick and keep their individual navigation targets. Collapsed comparisons, one-sided files, pictures, diagrams and cards contribute height without ticks.
+Clicking a tick goes to an edit and clicking empty space centers that location. Edits in the same four-pixel band share a tick and keep their individual navigation targets. Collapsed comparisons, one-sided files, pictures, diagrams and cards contribute height without ticks.
+
+Dragging the viewport outline keeps the minimap scale fixed. Holding the outline near the top or bottom scrolls through the diff, including across file boundaries. Scrolling speeds up as the outline approaches the edge and stops when the reader moves it back toward the middle or releases it. The stream loads nearby files as the viewport moves.
 
 The [edit index](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/edits.rs) belongs to a loaded renderer. The guide opens no sessions. It binary searches the section positions and sorted edit spans to find the local range. A neighboring Full comparison can supply edit positions before its first draw. Its rows request [syntax highlighting](../crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/syntax_documents.rs) when they come into view. Unloading the renderer drops the index.
 

@@ -1372,9 +1372,6 @@ impl DiffStreamView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.minimap.dragging() {
-            return;
-        }
         if self.search.is_none() && self.scroll.skipping_viewports(cx) {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
             return;
@@ -2079,6 +2076,7 @@ impl Render for DiffStreamView {
             self.theme.editor_row_height(scale.percent()),
             window.scale_factor(),
         );
+        self.minimap.autoscroll(self, window, cx);
         self.note_outside_scroll(cx);
         self.sync_section_width(window, cx);
         let preferences = self.preferences(cx);

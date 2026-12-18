@@ -2,6 +2,8 @@ use super::*;
 use gitcomet_core::domain::{Diff, FileDiffText};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
+mod drag;
+
 pub(super) fn painted_markers(cx: &mut VisualTestContext) -> Vec<f32> {
     let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
     cx.update(|window, app| {
@@ -80,7 +82,8 @@ pub(super) fn load_edits(
 
 fn sparse(cx: &mut TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (view, cx) = viewport::files(cx, 817);
-    cx.update(|_, app| {
+    cx.update(|window, app| {
+        window.activate();
         view.update(app, |root, cx| {
             root.set_diff_view_mode(DiffViewMode::Split, cx)
         })

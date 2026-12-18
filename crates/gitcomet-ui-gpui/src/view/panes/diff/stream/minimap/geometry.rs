@@ -4,6 +4,8 @@ use std::ops::Range;
 const EDGE: f32 = 12.;
 const MIN_FRAME: f32 = 24.;
 const TICK_SPACING: f32 = 4.;
+const EDGE_SCROLL_ZONE: f32 = 24.;
+const MAX_VIEWPORTS_PER_SECOND: f32 = 6.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Projection {
@@ -92,9 +94,26 @@ impl Projection {
         self.offset(y) - self.viewport * 0.5
     }
 
-    pub fn drag(self, initial: Pixels, delta: Pixels) -> Pixels {
+    pub fn drag_inset(self, initial: Pixels, delta: Pixels) -> Pixels {
         (initial + self.span * (delta / self.track.size.height))
-            .clamp(self.start, (self.end() - self.viewport).max(self.start))
+            .clamp(px(0.), (self.span - self.viewport).max(px(0.)))
+    }
+
+    pub fn edge_velocity(self, inset: Pixels) -> Pixels {
+        let travel = self.span - self.viewport;
+        if travel <= px(0.) {
+            return px(0.);
+        }
+        let zone = (self.span * (px(EDGE_SCROLL_ZONE) / self.track.size.height)).min(travel * 0.25);
+        let up = (1. - inset / zone).max(0.);
+        let down = (1. - (travel - inset) / zone).max(0.);
+        self.viewport * (MAX_VIEWPORTS_PER_SECOND * (down - up))
+    }
+
+    pub fn bounded(mut self, max_offset: Pixels) -> Self {
+        let travel = (self.span - self.viewport).max(px(0.));
+        self.start = self.start.clamp(px(0.), (max_offset - travel).max(px(0.)));
+        self
     }
 
     pub fn edge(self, below: bool) -> Pixels {
@@ -130,9 +149,10 @@ mod tests {
             Projection::new(bounds(824.), available, top + px(200.), px(800.), Some(map)).unwrap();
         assert_eq!(map, shifted);
         assert!((map.y(top + px(32. * 20.)) - map.y(top) - px(19.2)).abs() < px(0.1));
-        assert_eq!(map.drag(top, px(24.)), top + px(800.));
-        assert_eq!(map.drag(top, px(-2000.)), map.start);
-        assert_eq!(map.drag(top, px(2000.)), map.end() - px(800.));
+        let inset = top - map.start;
+        assert_eq!(map.drag_inset(inset, px(24.)), inset + px(800.));
+        assert_eq!(map.drag_inset(inset, px(-2000.)), px(0.));
+        assert_eq!(map.drag_inset(inset, px(2000.)), map.span - px(800.));
     }
 
     #[test]
@@ -147,6 +167,7 @@ mod tests {
         assert!(Projection::new(bounds(24.), local.clone(), px(400.), px(20.), None).is_none());
         let tiny = Projection::new(bounds(32.), local, px(400.), px(32.), None).unwrap();
         assert_eq!(tiny.frame(px(400.)).size.height, px(8.));
-        assert_eq!(tiny.drag(px(400.), px(4.)), px(400.));
+        assert_eq!(tiny.drag_inset(px(0.), px(4.)), px(0.));
+        assert_eq!(tiny.edge_velocity(px(0.)), px(0.));
     }
 }
