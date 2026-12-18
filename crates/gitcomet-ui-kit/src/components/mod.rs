@@ -23,6 +23,7 @@ mod remove_row_button;
 mod repository_badge;
 mod resize_grip;
 mod segmented_control;
+mod settings_choice;
 mod settings_rows;
 mod settings_table;
 mod shortcut_keys;
@@ -98,6 +99,7 @@ pub use repository_badge::{
 };
 pub use resize_grip::{ResizeGripAxis, resize_grip, resize_grip_hover_tint};
 pub use segmented_control::{Segment, SegmentedControl};
+pub use settings_choice::SettingsChoice;
 pub use settings_rows::{
     SETTINGS_NAV_COLUMN_WIDTH_PX, SettingsOptionDetail, SettingsOptionLayout, settings_card,
     settings_card_with_action, settings_checkbox_row, settings_detail_container,

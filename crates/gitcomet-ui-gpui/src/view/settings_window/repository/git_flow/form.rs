@@ -32,7 +32,7 @@ pub(in super::super) struct SettingsForm {
     pub(super) trust_paths: bool,
     pub(super) trust_focus: FocusHandle,
     /// The type row whose "Finish by" list is open.
-    pub(super) merge_menu: Option<(usize, gpui::Bounds<gpui::Pixels>)>,
+    pub(super) merge_menu: Option<usize>,
 }
 
 pub(super) struct BaseRow {

@@ -6,86 +6,48 @@ use crate::ui_scale::UiScale;
 use crate::view::components::{
     self, ControlInteractionExt as _, SettingsTable, SettingsTableColumn, SettingsTableLayout,
 };
-use crate::view::icons::svg_icon;
 use gitcomet_core::git_flow::config::MergeStrategy;
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, FocusHandle, SharedString, anchored, deferred, div, px};
+use gpui::{AnyElement, ClickEvent, FocusHandle, SharedString, div, px};
 use std::sync::Arc;
 
-/// "Finish by": a button naming the method, with a list of the four below
-/// it while open.
+/// "Finish by": the method's name, with the list of the four below it
+/// while open.
 fn merge_picker(
     key: usize,
     method: MergeStrategy,
-    trigger: Option<gpui::Bounds<gpui::Pixels>>,
+    open: bool,
     scale: UiScale,
     theme: AppTheme,
     cx: &mut gpui::Context<RepositoryWindow>,
 ) -> gpui::Div {
-    let button = components::Button::new(
-        format!("git_flow_type_merge_{key}"),
-        merge_method_label(method),
-    )
-    .style(components::ButtonStyle::Outlined)
-    .open(trigger.is_some())
-    .end_slot(svg_icon(
-        "icons/chevron_down.svg",
-        theme.colors.foreground.secondary,
-        scale.px(12.0),
-    ))
-    .on_click_with_bounds(theme, cx, move |this, _e, bounds, _w, cx| {
-        if let Some(form) = this.git_flow.form_mut() {
-            form.merge_menu = trigger.is_none().then_some((key, bounds));
-        }
-        cx.notify();
-    });
-    let picker = div().child(button);
-    let Some(bounds) = trigger else {
-        return picker;
-    };
-    let choices = MERGE_METHODS.map(|choice| {
-        components::Button::new(
-            format!("git_flow_type_merge_{key}_{}", choice.as_str()),
-            merge_method_label(choice),
+    let choices = MERGE_METHODS
+        .map(|choice| (choice.as_str().into(), merge_method_label(choice).into()))
+        .to_vec();
+    let selected = MERGE_METHODS
+        .iter()
+        .position(|choice| *choice == method)
+        .expect("every merge method is listed");
+    components::SettingsChoice::new(format!("git_flow_type_merge_{key}"), choices, selected)
+        .open(open)
+        .row_group(topic_group(key))
+        .render(
+            theme,
+            scale,
+            cx,
+            move |view, open, _, cx| {
+                if let Some(form) = view.git_flow.form_mut() {
+                    form.merge_menu = open.then_some(key);
+                }
+                cx.notify();
+            },
+            move |view, index, _, cx| {
+                if let Some(form) = view.git_flow.form_mut() {
+                    form.choose_merge_method(key, MERGE_METHODS[index]);
+                }
+                cx.notify();
+            },
         )
-        .style(components::ButtonStyle::Transparent)
-        .selected(choice == method)
-        .on_click(theme, cx, move |this, _e, _w, cx| {
-            if let Some(form) = this.git_flow.form_mut() {
-                form.choose_merge_method(key, choice);
-            }
-            cx.notify();
-        })
-    });
-    picker.child(deferred(
-        anchored().snap_to_window_with_margin(scale.px(8.)).child(
-            div()
-                .id(("git_flow_finish_methods", key))
-                .occlude()
-                .on_mouse_down_out(
-                    cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
-                        if !bounds.contains(&event.position)
-                            && let Some(form) = view.git_flow.form_mut()
-                        {
-                            form.merge_menu = None;
-                            cx.notify();
-                        }
-                    }),
-                )
-                .debug_selector(move || format!("git_flow_type_merge_{key}_list"))
-                .mt_1()
-                .p_1()
-                .flex()
-                .flex_col()
-                .min_w(scale.px(110.0))
-                .bg(theme.colors.surface.raised)
-                .border_1()
-                .border_color(theme.colors.stroke.control)
-                .rounded(scale.px(theme.radii.control))
-                .shadow_md()
-                .children(choices),
-        ),
-    ))
 }
 
 const BRANCH_FIELD_MIN_PX: f32 = 90.0;
@@ -322,9 +284,7 @@ pub(super) fn topics(
         let method = merge_picker(
             key,
             topic.upstream,
-            form.merge_menu
-                .filter(|(row, _)| *row == key)
-                .map(|(_, bounds)| bounds),
+            form.merge_menu == Some(key),
             scale,
             theme,
             cx,
