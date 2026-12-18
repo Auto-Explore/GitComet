@@ -1,9 +1,9 @@
 use crate::model::{AppState, Loadable, SubmoduleTrustPromptOperation};
-use crate::msg::{InternalMsg, Msg, RepoCommandKind};
+use crate::msg::{InternalMsg, Msg, RepoCommandKind, SubmodulePushCheck};
 use crate::msg::{RepoCommandEffect, WorktreeRemoval, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
-use gitcomet_core::domain::{DiffTarget, Upstream};
+use gitcomet_core::domain::{DiffTarget, SubmodulePointer, Upstream};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
@@ -11,6 +11,9 @@ use gitcomet_core::services::{
     InteractiveRebaseEntry, MergeFastForward, MergeOptions, PullFetchScope, PullMode,
     RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget,
     SubmoduleTrustTarget, TagKind, TagSigning, WorktreeCheckout,
+};
+use gitcomet_core::submodule_push::{
+    SubmodulePushGuard, refuse_unpushed_submodule_pointers_at_head,
 };
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -161,6 +164,11 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
         RepoCommandKind::PushSetUpstream { remote, branch } => {
             format!("Current branch → {remote}/{branch}")
         }
+        RepoCommandKind::PushSubmodules { pointers, .. } => pointers
+            .iter()
+            .map(|pointer| pointer.path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
         RepoCommandKind::SetUpstreamBranch { branch, upstream } => {
             format!("{branch} → {}/{}", upstream.remote, upstream.branch)
         }
@@ -304,6 +312,33 @@ fn schedule_repo_command_with_context<F>(
         repo_id,
         command,
         context_override,
+        None,
+        move |repo, _command| run(repo),
+    );
+}
+
+/// A push the unpushed-submodule check may stop; `push_override` is the
+/// repository's push that "Push anyway" lets past it, if any.
+fn schedule_push_command<F>(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    command: RepoCommandKind,
+    context_override: Option<String>,
+    push_override: Option<RepoCommandKind>,
+    run: F,
+) where
+    F: FnOnce(Arc<dyn GitRepository>) -> Result<CommandOutput, Error> + Send + 'static,
+{
+    schedule_gated_repo_command(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        command,
+        context_override,
+        push_override,
         move |repo, _command| run(repo),
     );
 }
@@ -322,7 +357,7 @@ pub(super) fn schedule_recording_repo_command<F>(
         + Send
         + 'static,
 {
-    schedule_gated_repo_command(executor, repos, msg_tx, repo_id, command, None, run);
+    schedule_gated_repo_command(executor, repos, msg_tx, repo_id, command, None, None, run);
 }
 
 fn schedule_gated_repo_command<F>(
@@ -332,6 +367,7 @@ fn schedule_gated_repo_command<F>(
     repo_id: RepoId,
     command: RepoCommandKind,
     context_override: Option<String>,
+    push_override: Option<RepoCommandKind>,
     run: F,
 ) where
     F: FnOnce(Arc<dyn GitRepository>, &mut RepoCommandKind) -> Result<CommandOutput, Error>
@@ -361,6 +397,10 @@ fn schedule_gated_repo_command<F>(
             }
             let _operation = repo.acquire_operation_lease()?;
             super::super::repository_requirement::check(repo.as_ref(), requirement)?;
+            if command.submodule_push_check() == SubmodulePushCheck::Head {
+                let guard = submodule_push_guard(push_override.as_ref(), command);
+                refuse_unpushed_submodule_pointers_at_head(repo.as_ref(), guard)?;
+            }
             run(repo, command)
         },
     );
@@ -1479,8 +1519,9 @@ fn schedule_push_with_tags(
     repo_id: RepoId,
     push: crate::msg::TagPushCommand,
     auth: Option<StagedGitAuth>,
+    push_override: Option<RepoCommandKind>,
 ) {
-    schedule_repo_command_with_context(
+    schedule_push_command(
         executor,
         repos,
         msg_tx,
@@ -1493,6 +1534,7 @@ fn schedule_push_with_tags(
             push.request.branch,
             push.request.mode.flag()
         )),
+        push_override,
         move |repo| run_with_git_auth(auth, || repo.push_with_tags(&push.request)),
     );
 }
@@ -1504,15 +1546,17 @@ fn schedule_push(
     repo_id: RepoId,
     tracking: Option<(String, String)>,
     auth: Option<StagedGitAuth>,
+    push_override: Option<RepoCommandKind>,
 ) {
     let context = tracking.map(|(local, upstream)| format!("{local} → {upstream}"));
-    schedule_repo_command_with_context(
+    schedule_push_command(
         executor,
         repos,
         msg_tx,
         repo_id,
         RepoCommandKind::Push,
         context,
+        push_override,
         move |repo| run_with_git_auth(auth, || repo.push_with_output()),
     );
 }
@@ -1526,9 +1570,10 @@ fn schedule_push_after_commit(
     set_upstream: bool,
     hooks: GitHooks,
     auth: Option<StagedGitAuth>,
+    push_override: Option<RepoCommandKind>,
 ) {
     let command_target = target.clone();
-    schedule_repo_command(
+    schedule_push_command(
         executor,
         repos,
         msg_tx,
@@ -1538,6 +1583,8 @@ fn schedule_push_after_commit(
             set_upstream,
             hooks,
         },
+        None,
+        push_override,
         move |repo| {
             run_with_git_auth(auth, || {
                 repo.push_after_commit_with_hooks(&target, set_upstream, hooks)
@@ -1610,15 +1657,17 @@ fn schedule_force_push(
     repo_id: RepoId,
     tracking: Option<(String, String)>,
     auth: Option<StagedGitAuth>,
+    push_override: Option<RepoCommandKind>,
 ) {
     let context = tracking.map(|(local, upstream)| format!("{local} → {upstream}"));
-    schedule_repo_command_with_context(
+    schedule_push_command(
         executor,
         repos,
         msg_tx,
         repo_id,
         RepoCommandKind::ForcePush,
         context,
+        push_override,
         move |repo| run_with_git_auth(auth, || repo.push_force_with_output()),
     );
 }
@@ -1630,9 +1679,10 @@ fn schedule_force_push_with_lease(
     repo_id: RepoId,
     lease: ForcePushLease,
     auth: Option<StagedGitAuth>,
+    push_override: Option<RepoCommandKind>,
 ) {
     let command_lease = lease.clone();
-    schedule_repo_command(
+    schedule_push_command(
         executor,
         repos,
         msg_tx,
@@ -1640,6 +1690,8 @@ fn schedule_force_push_with_lease(
         RepoCommandKind::ForcePushWithLease {
             lease: command_lease,
         },
+        None,
+        push_override,
         move |repo| run_with_git_auth(auth, || repo.push_force_with_lease_with_output(&lease)),
     );
 }
@@ -1653,11 +1705,12 @@ fn schedule_push_set_upstream(
     branch: String,
     local_branch: Option<String>,
     auth: Option<StagedGitAuth>,
+    push_override: Option<RepoCommandKind>,
 ) {
     let command_remote = remote.clone();
     let command_branch = branch.clone();
     let context = local_branch.map(|local| format!("{local} → {remote}/{branch}"));
-    schedule_repo_command_with_context(
+    schedule_push_command(
         executor,
         repos,
         msg_tx,
@@ -1667,12 +1720,72 @@ fn schedule_push_set_upstream(
             branch: command_branch,
         },
         context,
+        push_override,
         move |repo| {
             run_with_git_auth(auth, || {
                 repo.push_set_upstream_with_output(&remote, &branch)
             })
         },
     );
+}
+
+fn schedule_push_submodules(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    pointers: Vec<SubmodulePointer>,
+    then: Box<RepoCommandKind>,
+    auth: Option<StagedGitAuth>,
+) {
+    let command_pointers = pointers.clone();
+    schedule_repo_command(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        RepoCommandKind::PushSubmodules {
+            pointers: command_pointers,
+            then,
+        },
+        move |repo| {
+            run_with_git_auth(auth, || {
+                let outputs = pointers
+                    .iter()
+                    .map(|pointer| repo.push_submodule_commit_with_output(pointer))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(CommandOutput::combine("git push", &outputs))
+            })
+        },
+    );
+}
+
+/// The push "Push anyway" lets past the unpushed-submodule check in
+/// `repo_id`, if any.
+fn submodule_push_override(
+    thread_state: &Arc<RwLock<Arc<AppState>>>,
+    repo_id: RepoId,
+) -> Option<RepoCommandKind> {
+    let state = thread_state
+        .read()
+        .unwrap_or_else(|error| error.into_inner());
+    state
+        .submodule_push_override
+        .as_ref()
+        .filter(|skip| skip.repo_id == repo_id)
+        .map(|skip| skip.push.clone())
+}
+
+/// Only the exact push "Push anyway" started skips the check.
+fn submodule_push_guard(
+    push_override: Option<&RepoCommandKind>,
+    command: &RepoCommandKind,
+) -> SubmodulePushGuard {
+    if push_override == Some(command) {
+        SubmodulePushGuard::Skip
+    } else {
+        SubmodulePushGuard::Check
+    }
 }
 
 fn schedule_set_upstream_branch(
@@ -2827,7 +2940,15 @@ pub(super) fn schedule(
             repo_id,
             push,
             auth,
-        } => schedule_push_with_tags(executor, repos, msg_tx, repo_id, push, auth),
+        } => schedule_push_with_tags(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            push,
+            auth,
+            submodule_push_override(thread_state, repo_id),
+        ),
         RepoCommandEffect::Push { repo_id, auth } => schedule_push(
             executor,
             repos,
@@ -2835,6 +2956,7 @@ pub(super) fn schedule(
             repo_id,
             tracking_branch_context(thread_state, repo_id),
             auth,
+            submodule_push_override(thread_state, repo_id),
         ),
         RepoCommandEffect::PushAfterCommit {
             repo_id,
@@ -2851,6 +2973,7 @@ pub(super) fn schedule(
             set_upstream,
             hooks,
             auth,
+            submodule_push_override(thread_state, repo_id),
         ),
         RepoCommandEffect::ForcePush { repo_id, auth } => schedule_force_push(
             executor,
@@ -2859,12 +2982,21 @@ pub(super) fn schedule(
             repo_id,
             tracking_branch_context(thread_state, repo_id),
             auth,
+            submodule_push_override(thread_state, repo_id),
         ),
         RepoCommandEffect::ForcePushWithLease {
             repo_id,
             lease,
             auth,
-        } => schedule_force_push_with_lease(executor, repos, msg_tx, repo_id, lease, auth),
+        } => schedule_force_push_with_lease(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            lease,
+            auth,
+            submodule_push_override(thread_state, repo_id),
+        ),
         RepoCommandEffect::PushSetUpstream {
             repo_id,
             remote,
@@ -2879,7 +3011,14 @@ pub(super) fn schedule(
             branch,
             current_branch_context(thread_state, repo_id),
             auth,
+            submodule_push_override(thread_state, repo_id),
         ),
+        RepoCommandEffect::PushSubmodules {
+            repo_id,
+            pointers,
+            then,
+            auth,
+        } => schedule_push_submodules(executor, repos, msg_tx, repo_id, pointers, then, auth),
         RepoCommandEffect::SetUpstreamBranch {
             repo_id,
             branch,
@@ -2974,7 +3113,11 @@ pub(super) fn schedule(
             executor, repos, msg_tx, repo_id, name, target, message, annotated,
         ),
         RepoCommandEffect::GitFlow(run) => {
-            super::git_flow::schedule_command(executor, repos, msg_tx, run)
+            let guard = submodule_push_guard(
+                submodule_push_override(thread_state, run.repo_id).as_ref(),
+                &RepoCommandKind::GitFlow(run.command.clone()),
+            );
+            super::git_flow::schedule_command(executor, repos, msg_tx, run, guard)
         }
         RepoCommandEffect::DeleteTag { repo_id, name } => {
             schedule_delete_tag(executor, repos, msg_tx, repo_id, name);

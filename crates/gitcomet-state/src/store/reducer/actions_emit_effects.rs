@@ -401,6 +401,10 @@ pub(super) fn push_with_tags(
     })]
 }
 
+pub(super) fn begin_push(repos: &RepositoryRuntimes, state: &mut AppState, repo_id: RepoId) {
+    bump_in_flight(repos, state, repo_id, InFlightKind::Push);
+}
+
 pub(super) fn push(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
@@ -870,6 +874,7 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::ForcePush
         | RepoCommandKind::ForcePushWithLease { .. }
         | RepoCommandKind::PushSetUpstream { .. }
+        | RepoCommandKind::PushSubmodules { .. }
         | RepoCommandKind::SetUpstreamBranch { .. }
         | RepoCommandKind::UnsetUpstreamBranch { .. }
         | RepoCommandKind::DeleteRemoteBranch { .. }
@@ -1205,6 +1210,7 @@ pub(super) fn repo_command_finished(
         | RepoCommandKind::ForcePush
         | RepoCommandKind::ForcePushWithLease { .. }
         | RepoCommandKind::PushSetUpstream { .. }
+        | RepoCommandKind::PushSubmodules { .. }
         | RepoCommandKind::DeleteRemoteBranch { .. }
         | RepoCommandKind::DeleteRemoteBranches { .. }
         | RepoCommandKind::PushTag { .. }
