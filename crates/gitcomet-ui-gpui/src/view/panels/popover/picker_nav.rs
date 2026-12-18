@@ -36,6 +36,65 @@ impl<T: Clone + 'static> PickerNavRows for Rc<CachedRows<T>> {
     }
 }
 
+/// What a picker's keys walk, resolved one row at a time: its filtered rows,
+/// a fixed list shown over them, or the entries of a row's menu.
+pub(super) struct NavRows<Target> {
+    leading: Option<Target>,
+    len: usize,
+    get: Box<dyn Fn(usize) -> Option<Target>>,
+}
+
+impl<Target: Clone + 'static> NavRows<Target> {
+    pub(super) fn rows<T: Clone + 'static>(
+        rows: Rc<CachedRows<T>>,
+        target: fn(T) -> Target,
+    ) -> Self {
+        Self {
+            leading: None,
+            len: rows.filtered_len(),
+            get: Box::new(move |index| rows.filtered_payload(index).cloned().map(target)),
+        }
+    }
+
+    pub(super) fn fixed<T: Copy + 'static>(items: &'static [T], target: fn(T) -> Target) -> Self {
+        Self {
+            leading: None,
+            len: items.len(),
+            get: Box::new(move |index| items.get(index).copied().map(target)),
+        }
+    }
+
+    /// The `count` entries of the menu floating over a row.
+    pub(super) fn row_menu(count: usize, target: fn(usize) -> Target) -> Self {
+        Self {
+            leading: None,
+            len: count,
+            get: Box::new(move |index| (index < count).then(|| target(index))),
+        }
+    }
+
+    /// A fixed action that leads the list.
+    pub(super) fn with_leading(mut self, leading: Option<Target>) -> Self {
+        self.leading = leading;
+        self
+    }
+}
+
+impl<Target: Clone + 'static> PickerNavRows for NavRows<Target> {
+    type Item = Target;
+
+    fn len(&self) -> usize {
+        usize::from(self.leading.is_some()) + self.len
+    }
+
+    fn get(&self, index: usize) -> Option<Target> {
+        match index.checked_sub(usize::from(self.leading.is_some())) {
+            Some(row) => (self.get)(row),
+            None => self.leading.clone(),
+        }
+    }
+}
+
 #[derive(Default, PartialEq)]
 pub(in crate::view) struct PickerNavKeys {
     pub escape: bool,

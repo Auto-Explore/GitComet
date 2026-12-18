@@ -1,4 +1,6 @@
-use super::picker_nav::{PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav};
+use super::picker_nav::{
+    NavRows, PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav,
+};
 use super::*;
 
 impl PopoverHost {
@@ -433,7 +435,10 @@ impl PopoverHost {
                     // about to be re-filtered out from under its highlight.
                     picker_row_menu::close_on_query_change(this, query, cx);
                     if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
-                        return Some(branch_picker::NavRows::RowMenu(nav_len));
+                        return Some(NavRows::row_menu(
+                            nav_len,
+                            branch_picker::BranchPickerNavTarget::RowAction,
+                        ));
                     }
                     // The checkout picker renders sectioned, multi-part rows, so
                     // its nav order must come from the picker's own layout over
@@ -445,8 +450,9 @@ impl PopoverHost {
                         return Some(branch_picker::nav_targets(this, query));
                     }
 
-                    Some(branch_picker::NavRows::Refs(
+                    Some(NavRows::rows(
                         branch_picker::ref_rows_cached(this, ref_rows_spec(this), query),
+                        branch_picker::BranchPickerNavTarget::Ref,
                     ))
                 },
                 |this, cx| {

@@ -1,5 +1,6 @@
 //! Picker opened by the action bar's upstream badge for the checked-out branch.
 
+use super::picker_nav::NavRows;
 use super::*;
 use gitcomet_core::domain::Upstream;
 use std::rc::Rc;
@@ -151,35 +152,12 @@ pub(super) fn cached(
 }
 
 /// The fixed action leads the filtered list but lives outside the scroll area.
-pub(super) struct NavRows {
-    leading: Option<UpstreamNavTarget>,
-    branches: Rc<super::rows_cache::CachedRows<UpstreamTarget>>,
-}
-
-impl super::picker_nav::PickerNavRows for NavRows {
-    type Item = UpstreamNavTarget;
-
-    fn len(&self) -> usize {
-        usize::from(self.leading.is_some()) + self.branches.filtered_len()
-    }
-
-    fn get(&self, index: usize) -> Option<Self::Item> {
-        let Some(row) = index.checked_sub(usize::from(self.leading.is_some())) else {
-            return self.leading.clone();
-        };
-        self.branches
-            .filtered_payload(row)
-            .cloned()
-            .map(UpstreamNavTarget::Branch)
-    }
-}
-
 pub(super) fn nav_targets(
     this: &PopoverHost,
     repo_id: RepoId,
     branch: &str,
     query: &str,
-) -> NavRows {
+) -> NavRows<UpstreamNavTarget> {
     let leading = repo_for(this, repo_id)
         .and_then(|repo| repo.local_branch(branch))
         .map(|local| {
@@ -189,10 +167,11 @@ pub(super) fn nav_targets(
                 UpstreamNavTarget::CreateNew
             }
         });
-    NavRows {
-        leading,
-        branches: cached(this, repo_id, branch, query),
-    }
+    NavRows::rows(
+        cached(this, repo_id, branch, query),
+        UpstreamNavTarget::Branch,
+    )
+    .with_leading(leading)
 }
 
 /// A disappearing branch selection must never clamp onto a fixed action.

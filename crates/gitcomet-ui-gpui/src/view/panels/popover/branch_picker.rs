@@ -1,3 +1,4 @@
+use super::picker_nav::NavRows;
 use super::*;
 use std::rc::Rc;
 
@@ -467,41 +468,8 @@ pub(super) fn cached(
     })
 }
 
-/// The branch search field navigates either of two cached layouts
-/// or the menu over a row. Only Enter needs to own the target.
-pub(super) enum NavRows {
-    Checkout(Rc<super::rows_cache::CachedRows<BranchPickerNavTarget>>),
-    Refs(Rc<super::rows_cache::CachedRows<String>>),
-    RowMenu(usize),
-}
-
-impl super::picker_nav::PickerNavRows for NavRows {
-    type Item = BranchPickerNavTarget;
-
-    fn len(&self) -> usize {
-        match self {
-            Self::Checkout(rows) => rows.filtered_len(),
-            Self::Refs(rows) => rows.filtered_len(),
-            Self::RowMenu(count) => *count,
-        }
-    }
-
-    fn get(&self, index: usize) -> Option<Self::Item> {
-        match self {
-            Self::Checkout(rows) => rows.filtered_payload(index).cloned(),
-            Self::Refs(rows) => rows
-                .filtered_payload(index)
-                .cloned()
-                .map(BranchPickerNavTarget::Ref),
-            Self::RowMenu(count) => {
-                (index < *count).then_some(BranchPickerNavTarget::RowAction(index))
-            }
-        }
-    }
-}
-
-pub(super) fn nav_targets(this: &PopoverHost, query: &str) -> NavRows {
-    NavRows::Checkout(cached(this, query))
+pub(super) fn nav_targets(this: &PopoverHost, query: &str) -> NavRows<BranchPickerNavTarget> {
+    NavRows::rows(cached(this, query), std::convert::identity)
 }
 
 /// Where a branch created from the picker starts: the current branch the

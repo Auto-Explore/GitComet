@@ -1,4 +1,5 @@
 use super::super::super::path_display;
+use super::picker_nav::NavRows;
 use super::*;
 use crate::kit::interaction as controls;
 use crate::view::repository_names::{self, RepositoryNames};
@@ -608,48 +609,17 @@ pub(super) enum RepoPickerNavTarget {
     RowAction(usize),
 }
 
-pub(super) enum NavRows {
-    Entries(std::rc::Rc<super::rows_cache::CachedRows<RepoPickerEntry>>),
-    Sort,
-    RowMenu(usize),
-}
-
-impl super::picker_nav::PickerNavRows for NavRows {
-    type Item = RepoPickerNavTarget;
-
-    fn len(&self) -> usize {
-        match self {
-            Self::Entries(rows) => rows.len(),
-            Self::Sort => RepoPickerSort::ALL.len(),
-            Self::RowMenu(count) => *count,
-        }
-    }
-
-    fn get(&self, index: usize) -> Option<Self::Item> {
-        match self {
-            Self::Entries(rows) => rows.get(index).map(RepoPickerNavTarget::Entry),
-            Self::Sort => RepoPickerSort::ALL
-                .get(index)
-                .copied()
-                .map(RepoPickerNavTarget::Sort),
-            Self::RowMenu(count) => {
-                (index < *count).then_some(RepoPickerNavTarget::RowAction(index))
-            }
-        }
-    }
-}
-
 pub(super) fn nav_targets(
     this: &PopoverHost,
     query: &str,
     cx: &gpui::Context<PopoverHost>,
-) -> NavRows {
+) -> NavRows<RepoPickerNavTarget> {
     if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
-        NavRows::RowMenu(nav_len)
+        NavRows::row_menu(nav_len, RepoPickerNavTarget::RowAction)
     } else if this.repo_picker_sort_menu_open {
-        NavRows::Sort
+        NavRows::fixed(&RepoPickerSort::ALL, RepoPickerNavTarget::Sort)
     } else {
-        NavRows::Entries(cached(this, query))
+        NavRows::rows(cached(this, query), RepoPickerNavTarget::Entry)
     }
 }
 
