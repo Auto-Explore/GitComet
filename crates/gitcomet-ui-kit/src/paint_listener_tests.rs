@@ -4,7 +4,7 @@
 use crate::interaction::{InteractionState, InteractionStyle};
 use crate::interaction_paint::InteractionPaint;
 use crate::theme::AppTheme;
-use crate::{MinimapColumn, Scrollbar};
+use crate::{MinimapColumn, MinimapEvent, Scrollbar, ScrollbarMinimap};
 use gpui::prelude::*;
 use gpui::{
     AnyView, Context, Entity, Modifiers, MouseButton, Pixels, Point, ScrollHandle, StyleRefinement,
@@ -17,10 +17,30 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 enum Subject {
     Scrollbar,
+    ScrollbarWithMap,
     Minimap,
     PaintedRow,
     /// Its press tracker alone, in no stateful element, as on a canvas row.
     PaintedTracker,
+}
+
+#[derive(Default)]
+struct TestMap(Cell<usize>);
+
+impl ScrollbarMinimap for TestMap {
+    fn paint(&self, bounds: gpui::Bounds<Pixels>, _: &mut Window, _: &gpui::App) {
+        assert_eq!(bounds.size.width, px(20.0));
+    }
+
+    fn input(&self, event: MinimapEvent, _: &mut gpui::App) {
+        let next = match event {
+            MinimapEvent::Press(_) => 1,
+            MinimapEvent::Drag(_) => 2,
+            MinimapEvent::Release(_) => 3,
+            MinimapEvent::Cancel => 4,
+        };
+        self.0.set(self.0.get() * 10 + next);
+    }
 }
 
 /// The cached view that paints the control under test.
@@ -29,6 +49,7 @@ struct Owner {
     theme: AppTheme,
     scroll: ScrollHandle,
     jumps: Rc<Cell<usize>>,
+    map: Rc<TestMap>,
     renders: usize,
 }
 
@@ -37,24 +58,25 @@ impl Render for Owner {
         self.renders += 1;
         let theme = self.theme;
         let subject = match self.subject {
-            Subject::Scrollbar => div()
-                .relative()
-                .size_full()
-                .child(
-                    div()
-                        .id("content")
-                        .size_full()
-                        .overflow_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(div().w(px(100.0)).h(px(1200.0)).flex_none()),
-                )
-                .child(
-                    Scrollbar::new("bar", self.scroll.clone())
-                        .always_visible()
-                        .debug_selector("subject")
-                        .render(theme),
-                )
-                .into_any_element(),
+            Subject::Scrollbar | Subject::ScrollbarWithMap => {
+                let mut bar = Scrollbar::new("bar", self.scroll.clone());
+                if matches!(self.subject, Subject::ScrollbarWithMap) {
+                    bar = bar.minimap(px(20.0), self.map.clone());
+                }
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("content")
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(div().w(px(100.0)).h(px(1200.0)).flex_none()),
+                    )
+                    .child(bar.always_visible().debug_selector("subject").render(theme))
+                    .into_any_element()
+            }
             Subject::Minimap => {
                 let jumps = self.jumps.clone();
                 div()
@@ -146,6 +168,7 @@ impl Fixture<'_> {
                 theme: AppTheme::gitcomet_light(),
                 scroll: ScrollHandle::new(),
                 jumps: Rc::default(),
+                map: Rc::default(),
                 renders: 0,
             }),
             sibling: cx.new(|_| Sibling::default()),
@@ -218,6 +241,72 @@ fn scrollbar_gestures_redraw_only_the_view_that_painted_the_bar(cx: &mut TestApp
     // A press on the track pages the content.
     let track = point(thumb.x, bar.bottom() - px(6.0));
     fixture.assert_redraws_owner_only("a track press", down(track));
+}
+
+#[gpui::test]
+fn scrollbar_and_adjacent_map_capture_their_own_gestures(cx: &mut TestAppContext) {
+    let mut fixture = Fixture::new(cx, Subject::ScrollbarWithMap);
+    let bar = fixture.subject;
+    assert_eq!(bar.size.width, px(36.0));
+    let at = point(bar.left() + px(18.0), bar.top() + px(6.0));
+    let outside = point(bar.right() + px(5.0), bar.top() + px(60.0));
+    let root = fixture.root.clone();
+    let state = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| {
+            let owner = root.read(app).owner.read(app);
+            (owner.scroll.offset().y, owner.map.0.get())
+        })
+    };
+    fixture.assert_redraws_owner_only("a map press", down(at));
+    fixture.assert_redraws_owner_only("a drag outside the map", drag(outside));
+    fixture.assert_redraws_owner_only("a release outside the map", up(outside));
+    assert_eq!(state(fixture.cx), (px(0.0), 123));
+    let thumb = point(bar.right() - px(15.0), at.y);
+    let dragged = point(at.x, outside.y);
+    fixture.assert_redraws_owner_only("a thumb press", down(thumb));
+    fixture.assert_redraws_owner_only("a drag over the map", drag(dragged));
+    fixture.assert_redraws_owner_only("a release over the map", up(dragged));
+    let (offset, events) = state(fixture.cx);
+    assert!(offset < px(0.0));
+    assert_eq!(events, 123);
+    fixture.assert_redraws_owner_only("a second press", down(at));
+    fixture.assert_redraws_owner_only("a lost release", |cx| {
+        cx.simulate_mouse_move(outside, None, Modifiers::default())
+    });
+    assert_eq!(state(fixture.cx), (offset, 12314));
+}
+
+#[gpui::test]
+fn a_minimap_press_ends_if_the_map_changes_or_a_new_press_starts(cx: &mut TestAppContext) {
+    let mut fixture = Fixture::new(cx, Subject::ScrollbarWithMap);
+    let bar = fixture.subject;
+    let at = point(bar.left() + px(5.), bar.top() + px(20.));
+    let outside = point(bar.left() - px(25.), at.y);
+    let root = fixture.root.clone();
+    let owner = fixture.cx.update(|_, app| root.read(app).owner.clone());
+    let pressed = fixture.cx.update(|_, app| owner.read(app).map.clone());
+    fixture.assert_redraws_owner_only("a press", down(at));
+    down(outside)(fixture.cx);
+    fixture.cx.run_until_parked();
+    assert_eq!(pressed.0.get(), 14);
+    up(outside)(fixture.cx);
+    for remove in [false, true] {
+        fixture.assert_redraws_owner_only("map press", down(at));
+        let previous = fixture.cx.update(|_, app| {
+            owner.update(app, |owner, cx| {
+                if remove {
+                    owner.subject = Subject::Scrollbar;
+                }
+                cx.notify();
+                std::mem::take(&mut owner.map)
+            })
+        });
+        fixture.cx.run_until_parked();
+        up(at)(fixture.cx);
+        fixture.cx.run_until_parked();
+        assert_eq!(previous.0.get() % 100, 14);
+        assert_eq!(fixture.cx.update(|_, app| owner.read(app).map.0.get()), 0);
+    }
 }
 
 #[gpui::test]

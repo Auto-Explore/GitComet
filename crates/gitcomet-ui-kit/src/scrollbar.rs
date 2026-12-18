@@ -5,6 +5,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, ScrollHandle,
     UniformListScrollHandle, canvas, div, point, px, size,
 };
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,6 +23,19 @@ pub enum ScrollbarMarkerKind {
 pub enum ScrollbarAxis {
     Vertical,
     Horizontal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MinimapEvent {
+    Press(gpui::Point<Pixels>),
+    Drag(gpui::Point<Pixels>),
+    Release(gpui::Point<Pixels>),
+    Cancel,
+}
+
+pub trait ScrollbarMinimap {
+    fn paint(&self, bounds: Bounds<Pixels>, window: &mut gpui::Window, cx: &gpui::App);
+    fn input(&self, event: MinimapEvent, cx: &mut gpui::App);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -179,6 +193,7 @@ pub struct Scrollbar {
     driver: Arc<dyn ScrollbarDriver>,
     axis: ScrollbarAxis,
     markers: Vec<ScrollbarMarker>,
+    minimap: Option<(Pixels, Rc<dyn ScrollbarMinimap>)>,
     always_visible: bool,
     max_thumb_length: Option<Pixels>,
     /// Focused by a press on the bar, which consumes the press before the
@@ -188,8 +203,40 @@ pub struct Scrollbar {
     debug_selector: Option<&'static str>,
 }
 
+#[derive(Clone)]
+enum ScrollbarDrag {
+    Thumb(Pixels),
+    Minimap(Rc<dyn ScrollbarMinimap>),
+}
+
+fn finish_drag(
+    interaction: &gpui::Entity<ScrollbarInteractionState>,
+    driver: &dyn ScrollbarDriver,
+    axis: ScrollbarAxis,
+    release: Option<gpui::Point<Pixels>>,
+    cx: &mut gpui::App,
+) -> bool {
+    if interaction.read(cx).drag.is_none() {
+        return false;
+    }
+    match interaction.update(cx, |state, _| state.drag.take()) {
+        Some(ScrollbarDrag::Minimap(map)) => {
+            map.input(
+                release.map_or(MinimapEvent::Cancel, MinimapEvent::Release),
+                cx,
+            );
+        }
+        Some(ScrollbarDrag::Thumb(_)) => {
+            driver.drag_ended(axis);
+            driver.interaction_changed(cx);
+        }
+        None => return false,
+    }
+    true
+}
+
 struct ScrollbarInteractionState {
-    drag_offset: Option<Pixels>,
+    drag: Option<ScrollbarDrag>,
     showing: bool,
     hide_task: Option<gpui::Task<()>>,
     last_scroll: Pixels,
@@ -202,7 +249,7 @@ struct ScrollbarInteractionState {
 impl Default for ScrollbarInteractionState {
     fn default() -> Self {
         Self {
-            drag_offset: None,
+            drag: None,
             showing: false,
             hide_task: None,
             last_scroll: px(0.0),
@@ -229,6 +276,7 @@ impl Scrollbar {
             driver: Arc::new(driver),
             axis: ScrollbarAxis::Vertical,
             markers: Vec::new(),
+            minimap: None,
             always_visible: true,
             max_thumb_length: None,
             focus_on_press: None,
@@ -243,6 +291,7 @@ impl Scrollbar {
             driver: Arc::new(driver),
             axis: ScrollbarAxis::Horizontal,
             markers: Vec::new(),
+            minimap: None,
             always_visible: true,
             max_thumb_length: None,
             focus_on_press: None,
@@ -253,6 +302,12 @@ impl Scrollbar {
 
     pub fn markers(mut self, markers: Vec<ScrollbarMarker>) -> Self {
         self.markers = markers;
+        self
+    }
+
+    pub fn minimap(mut self, width: Pixels, map: Rc<dyn ScrollbarMinimap>) -> Self {
+        assert_eq!(self.axis, ScrollbarAxis::Vertical);
+        self.minimap = Some((width, map));
         self
     }
 
@@ -290,6 +345,10 @@ impl Scrollbar {
     pub fn render(self, theme: AppTheme) -> impl IntoElement {
         let driver = self.driver.clone();
         let axis = self.axis;
+        let (map_width, map) = match self.minimap {
+            Some((width, map)) => (width, Some(map)),
+            None => (px(0.0), None),
+        };
         let markers = self.markers;
         let id = self.id.clone();
         let always_visible = self.always_visible;
@@ -299,6 +358,11 @@ impl Scrollbar {
         let prepaint_driver = driver.clone();
         let paint = canvas(
             move |bounds, window, _cx| {
+                let whole = bounds;
+                let bounds = Bounds::new(
+                    point(whole.left() + map_width, whole.top()),
+                    size(whole.size.width - map_width, whole.size.height),
+                );
                 let margin = px(4.0);
                 let (viewport_size, max_offset, raw_offset) = match axis {
                     ScrollbarAxis::Vertical => (
@@ -371,7 +435,7 @@ impl Scrollbar {
                     }
                 };
 
-                let interaction_bounds = bounds;
+                let interaction_bounds = whole;
                 let thumb_hit_bounds = expanded_thumb_hit_bounds(bounds, thumb_bounds, axis);
                 let cursor_hitbox = window
                     .insert_hitbox(interaction_bounds, HitboxBehavior::BlockMouseExceptScroll);
@@ -400,22 +464,33 @@ impl Scrollbar {
                     });
                 }
 
+                let map_replaced = matches!(
+                    &interaction.read(cx).drag,
+                    Some(ScrollbarDrag::Minimap(pressed)) if map.as_ref().is_none_or(|current| !Rc::ptr_eq(pressed, current))
+                );
+                if !thumb_visible || map_replaced {
+                    finish_drag(&interaction, &*driver, axis, None, cx);
+                }
                 let Some(prepaint) = prepaint else {
                     return;
                 };
-                let capture_phase = if interaction.read(cx).drag_offset.is_some() {
+                let capture_phase = if interaction.read(cx).drag.is_some() {
                     DispatchPhase::Capture
                 } else {
                     DispatchPhase::Bubble
                 };
 
+                let map_bounds = Bounds::new(bounds.origin, size(map_width, bounds.size.height));
+                if let Some(map) = &map {
+                    map.paint(map_bounds, window, cx);
+                }
                 let margin = px(4.0);
                 if axis == ScrollbarAxis::Vertical {
                     let track_h = prepaint.track_bounds.size.height.max(px(0.0));
 
                     let thumb_x = prepaint.thumb_bounds.origin.x;
                     let marker_w = px(4.0);
-                    let marker_x = (thumb_x - margin - marker_w).max(bounds.left());
+                    let marker_x = (thumb_x - margin - marker_w).max(prepaint.track_bounds.left());
 
                     for marker in &markers {
                         let start = marker.start.clamp(0.0, 1.0);
@@ -451,8 +526,9 @@ impl Scrollbar {
                     }
                 }
 
-                let hovered = prepaint.cursor_hitbox.is_hovered(window);
-                let is_dragging = interaction.read(cx).drag_offset.is_some();
+                let hovered = prepaint.cursor_hitbox.is_hovered(window)
+                    && (map.is_none() || window.mouse_position().x >= map_bounds.right());
+                let is_dragging = matches!(interaction.read(cx).drag, Some(ScrollbarDrag::Thumb(_)));
 
                 let scroll = prepaint.scroll;
                 let show = if always_visible {
@@ -490,7 +566,7 @@ impl Scrollbar {
                                             cx: &mut gpui::AsyncApp| {
                                     delay.await;
                                     let _ = state.update(cx, |s, cx| {
-                                        if s.drag_offset.is_none() {
+                                        if s.drag.is_none() {
                                             s.showing = false;
                                             cx.notify();
                                         }
@@ -520,7 +596,7 @@ impl Scrollbar {
                     );
                 }
 
-                if interaction.read(cx).drag_offset.is_some() {
+                if interaction.read(cx).drag.is_some() {
                     window.set_window_cursor_style(CursorStyle::Arrow);
                 } else {
                     window.set_cursor_style(CursorStyle::Arrow, &prepaint.cursor_hitbox);
@@ -538,9 +614,13 @@ impl Scrollbar {
                 window.on_mouse_event({
                     let interaction = interaction.clone();
                     let driver = driver.clone();
+                    let map = map.clone();
                     move |event: &MouseDownEvent, phase, window, cx| {
                         if phase != capture_phase || event.button != MouseButton::Left {
                             return;
+                        }
+                        if finish_drag(&interaction, &*driver, axis, None, cx) {
+                            cx.notify(view);
                         }
                         if !interaction_bounds.contains(&event.position) {
                             return;
@@ -557,6 +637,16 @@ impl Scrollbar {
                             window.focus(focus, cx);
                         }
 
+                        if let Some(map) = &map
+                            && event.position.x < map_bounds.right()
+                        {
+                            interaction
+                                .update(cx, |state, _| state.drag = Some(ScrollbarDrag::Minimap(map.clone())));
+                            map.input(MinimapEvent::Press(event.position), cx);
+                            cx.notify(view);
+                            cx.stop_propagation();
+                            return;
+                        }
                         if thumb_hit_bounds.contains(&event.position) {
                             driver.drag_started(axis);
                             let grab = match axis {
@@ -566,7 +656,7 @@ impl Scrollbar {
                                 }
                             };
                             interaction.update(cx, |state, _cx| {
-                                state.drag_offset = Some(grab);
+                                state.drag = Some(ScrollbarDrag::Thumb(grab));
                                 if !always_visible {
                                     state.showing = true;
                                     state.hide_task.take();
@@ -574,7 +664,7 @@ impl Scrollbar {
                             });
                         } else {
                             interaction.update(cx, |state, _cx| {
-                                state.drag_offset = None;
+                                state.drag = None;
                                 if !always_visible {
                                     state.showing = true;
                                     state.hide_task.take();
@@ -603,12 +693,24 @@ impl Scrollbar {
                     let interaction = interaction.clone();
                     let driver = driver.clone();
                     move |event: &MouseMoveEvent, phase, _window, cx| {
-                        if phase != capture_phase || !event.dragging() {
+                        if phase != capture_phase {
                             return;
                         }
-
-                        let Some(grab) = interaction.read(cx).drag_offset else {
+                        if !event.dragging() {
+                            if finish_drag(&interaction, &*driver, axis, None, cx) {
+                                cx.notify(view);
+                            }
                             return;
+                        }
+                        let grab = match interaction.read(cx).drag.clone() {
+                            Some(ScrollbarDrag::Minimap(map)) => {
+                                map.input(MinimapEvent::Drag(event.position), cx);
+                                cx.notify(view);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            Some(ScrollbarDrag::Thumb(grab)) => grab,
+                            None => return,
                         };
 
                         let max_offset = driver.max_offset(axis);
@@ -647,12 +749,9 @@ impl Scrollbar {
                         if phase != capture_phase || event.button != MouseButton::Left {
                             return;
                         }
-                        if interaction.read(cx).drag_offset.is_none() {
+                        if !finish_drag(&interaction, &*driver, axis, Some(event.position), cx) {
                             return;
                         }
-                        driver.drag_ended(axis);
-                        interaction.update(cx, |state, _cx| state.drag_offset = None);
-                        driver.interaction_changed(cx);
                         cx.notify(view);
                         cx.stop_propagation();
                     }
@@ -671,7 +770,7 @@ impl Scrollbar {
                 .top_0()
                 .right_0()
                 .bottom_0()
-                .w(px(SCROLLBAR_GUTTER_PX))
+                .w(px(SCROLLBAR_GUTTER_PX) + map_width)
                 .child(paint),
             ScrollbarAxis::Horizontal => div()
                 .id(self.id)
