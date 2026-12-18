@@ -3,6 +3,7 @@
 use super::ownership::commit_stream_state;
 use super::*;
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
+use gitcomet_core::domain::FileDiffText;
 
 /// Opens the pane's search over the stream with `query`.
 pub(super) fn search_stream(
@@ -329,6 +330,55 @@ fn an_invalid_regex_reads_no_file_and_says_so(cx: &mut gpui::TestAppContext) {
     // The positive control: the same search with a valid expression reads.
     search_stream(cx, &view, "[a-z]", options);
     wait_for_search(cx, &view, paths.len());
+}
+
+/// The stream's label grows to name files once matches arrive. The bar
+/// reserved that slot only then, so its width jumped as the user typed.
+#[gpui::test]
+fn the_stream_search_bar_keeps_its_width_while_results_arrive(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths = ["a.rs".to_string(), "b.rs".into()];
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    for path in &paths {
+        super::previews::load_section(cx, &view, path, |diff| {
+            diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+                path.clone().into(),
+                Some("old\n".into()),
+                Some("needle\n".into()),
+            ))));
+        });
+    }
+    let edges = |cx: &mut gpui::VisualTestContext| {
+        draw_and_drain_test_window(cx);
+        let icon = cx
+            .debug_bounds("diff_search_icon")
+            .expect("the bar is open");
+        let close = cx
+            .debug_bounds("diff_search_close")
+            .expect("the bar is open");
+        (icon.left(), close.right())
+    };
+
+    search_stream(cx, &view, "", DiffSearchOptions::default());
+    let empty = edges(cx);
+    search_stream(cx, &view, "needle", DiffSearchOptions::default());
+    wait_until(cx, "matches in both files", |cx| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream.search_can_step() && stream.search_progress() == Some((2, true))
+        })
+    });
+    assert!(matches!(
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream.search_status(app)
+        }),
+        crate::view::components::QuickSearchStatus::Stream { .. }
+    ));
+    assert_eq!(edges(cx), empty);
 }
 
 /// Every session reply reaches the stream as a new state. The list is

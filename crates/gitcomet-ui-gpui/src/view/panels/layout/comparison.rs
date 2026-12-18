@@ -821,6 +821,7 @@ impl DetailsPaneView {
                             .child(
                                 self.review_file_container(
                                     crate::view::rows::FileListId::RangeFiles,
+                                    None,
                                     cx,
                                 )
                                 .flex()
