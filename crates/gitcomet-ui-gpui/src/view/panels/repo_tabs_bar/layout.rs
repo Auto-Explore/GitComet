@@ -474,12 +474,13 @@ mod tests {
             .tab_group_names
             .insert(key.into(), "Client".into());
         let mut repo = checkout(1, "project", Some("main"));
-        let mut preferences = gitcomet_state::model::SharedRepositoryPreferences::default();
-        preferences.custom_name = Some("Shared".into());
         repo.shared_preferences = Some(RepositoryPreferencesSnapshot {
             key: RepositoryKey::CommonDir(key.into()),
             revision: 1,
-            preferences: Arc::new(preferences),
+            preferences: Arc::new(gitcomet_state::model::SharedRepositoryPreferences {
+                custom_name: Some("Shared".into()),
+                ..Default::default()
+            }),
         });
         state.repos = vec![repo, checkout(2, "topic", Some("feature"))];
         let names = RepositoryNames::default();
@@ -518,12 +519,13 @@ mod tests {
         assert_eq!(titles(&state), ["feature-tree"]);
         state.repos.push(checkout(2, "other-tree", Some("other")));
         assert_eq!(titles(&state), ["[project]", "feature", "other"]);
-        let mut preferences = gitcomet_state::model::SharedRepositoryPreferences::default();
-        preferences.custom_name = Some("Comet".into());
         state.repos[1].shared_preferences = Some(RepositoryPreferencesSnapshot {
             key: RepositoryKey::CommonDir("/work/project/.git".into()),
             revision: 1,
-            preferences: Arc::new(preferences),
+            preferences: Arc::new(gitcomet_state::model::SharedRepositoryPreferences {
+                custom_name: Some("Comet".into()),
+                ..Default::default()
+            }),
         });
         assert_eq!(titles(&state), ["[Comet]", "feature", "other"]);
         state.repos.remove(0);
