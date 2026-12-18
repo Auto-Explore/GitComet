@@ -11,6 +11,8 @@ use std::{
 };
 
 mod group_members;
+pub(in crate::view) mod section_order;
+use super::preferences::SidebarPreferences;
 pub(in crate::view) use group_members::{
     for_each_group_member, group_focus_state, group_focus_targets,
 };
@@ -87,9 +89,11 @@ pub(super) enum SidebarSection {
 }
 
 impl SidebarSection {
+    pub(super) const COUNT: usize = 7;
+
     /// The branch list's order. Worktrees come first: they are where the
     /// work happens.
-    pub(super) const DEFAULT_ORDER: [Self; 7] = [
+    pub(super) const DEFAULT_ORDER: [Self; Self::COUNT] = [
         Self::Worktrees,
         Self::Local,
         Self::Remote,
@@ -111,6 +115,13 @@ impl SidebarSection {
             Self::Stashes => STASH_SECTION_KEY,
             Self::Tags => TAGS_SECTION_KEY,
         }
+    }
+
+    /// The section whose header has `key`, if it is a built-in one.
+    pub(super) fn for_storage_key(key: &str) -> Option<Self> {
+        Self::DEFAULT_ORDER
+            .into_iter()
+            .find(|section| section.storage_key() == key)
     }
 
     /// The section as the extension API names it.
@@ -1780,7 +1791,7 @@ pub(super) fn branch_sidebar_rows(
     rows.extend(sidebar_rows(
         repo,
         collapsed_items,
-        &BTreeSet::new(),
+        &SidebarPreferences::default(),
         branch_filter,
         SectionFolds::RailKeys,
         &mut SortedTagRows::default(),
@@ -1788,20 +1799,20 @@ pub(super) fn branch_sidebar_rows(
     rows
 }
 
-/// Base tree of the expanded sidebar: a folded section keeps only its header,
-/// and a section whose key is in `hidden_sections` has no rows at all.
+/// Base tree of the expanded sidebar, its sections in the user's order: a
+/// folded section keeps only its header, and a hidden one has no rows at all.
 /// The shared presentation adds pins and search results.
 pub(super) fn expanded_sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
-    hidden_sections: &BTreeSet<String>,
+    sidebar: &SidebarPreferences,
     branch_filter: &str,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
     sidebar_rows(
         repo,
         collapsed_items,
-        hidden_sections,
+        sidebar,
         branch_filter,
         SectionFolds::Saved,
         tag_rows,
@@ -1813,13 +1824,13 @@ pub(super) fn expanded_sidebar_rows(
 pub(super) fn flyout_sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
-    hidden_sections: &BTreeSet<String>,
+    sidebar: &SidebarPreferences,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
     sidebar_rows(
         repo,
         collapsed_items,
-        hidden_sections,
+        sidebar,
         "",
         SectionFolds::Open,
         tag_rows,
@@ -1897,7 +1908,7 @@ impl SectionRowsInput<'_> {
 fn sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
-    hidden_sections: &BTreeSet<String>,
+    sidebar: &SidebarPreferences,
     branch_filter: &str,
     folds: SectionFolds,
     tag_rows: &mut SortedTagRows,
@@ -1905,7 +1916,7 @@ fn sidebar_rows(
     let input = SectionRowsInput {
         repo,
         collapsed_items,
-        hidden_sections,
+        hidden_sections: &sidebar.hidden_sections,
         filter: branch_filter.trim().to_ascii_lowercase(),
         folds,
         head: match &repo.head_branch {
@@ -1927,7 +1938,7 @@ fn sidebar_rows(
         + visible_count(&repo.stashes, input.collapsed(SidebarSection::Stashes));
     let approx_rows = 16 + visible_rows + visible_rows / 8;
     let mut rows = Vec::with_capacity(approx_rows);
-    for section in SidebarSection::DEFAULT_ORDER {
+    for section in sidebar.section_order.sections() {
         match section {
             SidebarSection::Worktrees => push_worktree_section_rows(&input, &mut rows),
             SidebarSection::Local => push_local_section_rows(&input, &mut rows),

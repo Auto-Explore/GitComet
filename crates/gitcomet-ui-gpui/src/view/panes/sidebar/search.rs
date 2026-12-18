@@ -1114,7 +1114,7 @@ mod tests {
                     branch_sidebar::stash_section_storage_key().to_owned(),
                     branch_sidebar::submodules_section_storage_key().to_owned(),
                 ]);
-                pane.set_hidden_sections(Arc::new(hidden.clone()), cx);
+                pane.set_sidebar_preferences(SidebarPreferences::hiding(hidden.clone()), cx);
                 pane.set_extension_branch_search("nothing-here".into(), Default::default(), cx);
                 assert_eq!(
                     pane.sidebar_search_status(false, cx),
@@ -1126,7 +1126,7 @@ mod tests {
                     (QuickSearchStatus::Position { complete: true, .. }, 2)
                 ));
                 hidden.remove(branch_sidebar::tags_section_storage_key());
-                pane.set_hidden_sections(Arc::new(hidden), cx);
+                pane.set_sidebar_preferences(SidebarPreferences::hiding(hidden), cx);
                 assert!(matches!(
                     pane.sidebar_search_status(false, cx),
                     (

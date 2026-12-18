@@ -1,18 +1,14 @@
-//! Hiding whole sections of the branch list. The hidden set is one global
-//! preference: a section's header menu adds to it, and Settings > Sidebar
-//! shows it and takes sections back out.
+//! Hiding whole sections of the branch list. The hidden set is part of the
+//! sidebar's section preferences: a section's header menu adds to it, and
+//! Settings > Sidebar shows it and takes sections back out.
 
+use super::section_preferences::publish_sidebar_preferences;
 use super::{CollapsedSidebarSection, SidebarPaneView};
-use crate::preference_writer::PreferenceWriter;
 use crate::view::branch_sidebar::SidebarSection;
-use crate::view::preference_change::PreferenceChange;
 use crate::view::{GitCometView, PopoverKind};
 use gitcomet_state::model::{RepoId, RepoState};
-use gitcomet_state::session;
-use gpui::{App, AppContext as _, SharedString};
-use std::collections::BTreeSet;
+use gpui::{App, SharedString};
 use std::sync::Arc;
-use std::sync::OnceLock;
 
 /// A section a user may hide: its header's key and its title.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -22,7 +18,8 @@ pub(in crate::view) struct HideableSection {
 }
 
 impl SidebarSection {
-    fn hideable(self) -> HideableSection {
+    /// The section as Settings lists it: its header's key and its title.
+    pub(in crate::view) fn hideable(self) -> HideableSection {
         HideableSection {
             key: self.storage_key().into(),
             title: self.rail_item().title,
@@ -34,19 +31,9 @@ impl CollapsedSidebarSection {
     /// The section whose header has `key`: a built-in one, or else one an
     /// extension contributes.
     pub(in crate::view) fn for_key(key: &str) -> Self {
-        SidebarSection::DEFAULT_ORDER
-            .into_iter()
-            .find(|section| section.storage_key() == key)
+        SidebarSection::for_storage_key(key)
             .map_or_else(|| Self::Contributed(key.to_owned().into()), Self::Builtin)
     }
-}
-
-/// The built-in sections of the branch list, in its order.
-pub(in crate::view) fn builtin_hideable_sections() -> Vec<HideableSection> {
-    SidebarSection::DEFAULT_ORDER
-        .into_iter()
-        .map(SidebarSection::hideable)
-        .collect()
 }
 
 /// The section whose header menu `menu` is, in one of `repos`. Read back
@@ -79,41 +66,6 @@ pub(in crate::view) fn hide_section_label(title: &str) -> SharedString {
     format!("Hide {title}").into()
 }
 
-/// Newer sets win when two writes are queued.
-fn hidden_sections_writer() -> &'static PreferenceWriter {
-    static WRITER: OnceLock<PreferenceWriter> = OnceLock::new();
-    WRITER.get_or_init(Default::default)
-}
-
-/// Window updates and disk writes are asynchronous. New windows and edits
-/// made before either completes must see the latest selection.
-struct HiddenSections(Arc<BTreeSet<String>>);
-impl gpui::Global for HiddenSections {}
-
-pub(in crate::view) fn current_hidden_sections(cx: &App) -> Option<Arc<BTreeSet<String>>> {
-    cx.try_global::<HiddenSections>()
-        .map(|hidden| Arc::clone(&hidden.0))
-}
-
-pub(in crate::view) fn publish_hidden_sections(hidden: Arc<BTreeSet<String>>, cx: &mut App) {
-    cx.set_global(HiddenSections(Arc::clone(&hidden)));
-    let writer = hidden_sections_writer().clone();
-    let sequence = writer.next();
-    cx.background_spawn(async move {
-        let _ = writer.persist(sequence, || {
-            crate::session_writes::persist_ui_settings(session::UiSettings {
-                sidebar_hidden_sections: Some((*hidden).clone()),
-                ..session::UiSettings::default()
-            })
-        });
-    })
-    .detach();
-    crate::view::preference_sync::apply_to_windows_after_this_update(
-        PreferenceChange::SidebarHiddenSections,
-        cx,
-    );
-}
-
 /// The contributed sections the open main windows know, for Settings to
 /// name: a section's title lives with its extension, not with its key.
 pub(in crate::view) fn known_contributed_sections(cx: &App) -> Vec<HideableSection> {
@@ -136,34 +88,15 @@ pub(in crate::view) fn known_contributed_sections(cx: &App) -> Vec<HideableSecti
 
 impl SidebarPaneView {
     #[cfg(test)]
-    pub(in crate::view) fn hidden_sections(&self) -> &Arc<BTreeSet<String>> {
-        &self.hidden_sections
-    }
-
-    /// Applies the global hidden set to this window's list and rail.
-    pub(in crate::view) fn set_hidden_sections(
-        &mut self,
-        hidden: Arc<BTreeSet<String>>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.hidden_sections == hidden {
-            return;
-        }
-        self.hidden_sections = hidden;
-        self.sidebar_presentation_cache.invalidate_tree();
-        self.sticky_context = None;
-        self.sidebar_scroll_animation = None;
-        self.pending_sidebar_navigation = None;
-        self.dispatch_sidebar_data_request_if_needed(cx);
-        cx.notify();
+    pub(in crate::view) fn hidden_sections(&self) -> &Arc<std::collections::BTreeSet<String>> {
+        &self.sidebar_preferences.hidden_sections
     }
 
     /// Hides the section with `key` in every repository and window.
     pub(in crate::view) fn hide_section(&mut self, key: &str, cx: &mut gpui::Context<Self>) {
-        let mut hidden =
-            current_hidden_sections(cx).unwrap_or_else(|| Arc::clone(&self.hidden_sections));
-        if Arc::make_mut(&mut hidden).insert(key.to_owned()) {
-            publish_hidden_sections(hidden, cx);
+        let mut preferences = self.latest_sidebar_preferences(cx);
+        if Arc::make_mut(&mut preferences.hidden_sections).insert(key.to_owned()) {
+            publish_sidebar_preferences(preferences, cx);
         }
     }
 

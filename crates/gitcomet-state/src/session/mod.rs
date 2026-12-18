@@ -31,6 +31,9 @@ pub struct UiSession {
     /// Keys of the sidebar sections hidden in every repository. A section is
     /// shown unless its key is here, so one added later starts visible.
     pub sidebar_hidden_sections: BTreeSet<String>,
+    /// Keys of the sidebar's built-in sections in the user's order; empty
+    /// follows the default order.
+    pub sidebar_section_order: Vec<String>,
     pub repo_sidebar_collapsed_items: BTreeMap<PathBuf, BTreeSet<String>>,
     pub repo_sidebar_pinned_branches: BTreeMap<PathBuf, BTreeSet<String>>,
     pub window_width: Option<u32>,
@@ -204,6 +207,8 @@ pub(crate) struct UiSessionFile {
     repo_picker_collapsed_sections: Option<BTreeSet<String>>,
     #[serde(default, deserialize_with = "lenient")]
     sidebar_hidden_sections: Option<BTreeSet<String>>,
+    #[serde(default, deserialize_with = "lenient")]
+    sidebar_section_order: Option<Vec<String>>,
     #[serde(default, deserialize_with = "lenient")]
     repo_sidebar_collapsed_items: Option<BTreeMap<String, BTreeSet<String>>>,
     #[serde(default, deserialize_with = "lenient")]
@@ -565,6 +570,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
         sidebar_hidden_sections: file.sidebar_hidden_sections.unwrap_or_default(),
+        sidebar_section_order: file.sidebar_section_order.unwrap_or_default(),
         repo_sidebar_collapsed_items,
         repo_sidebar_pinned_branches,
         window_width: restored_frame

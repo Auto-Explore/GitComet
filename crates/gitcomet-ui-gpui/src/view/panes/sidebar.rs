@@ -3,6 +3,7 @@ mod details;
 mod header;
 pub(in crate::view) mod hidden_sections;
 mod keyboard;
+pub(in crate::view) mod section_preferences;
 
 pub(in crate::view) struct SidebarHeaderChanged;
 
@@ -10,6 +11,7 @@ impl gpui::EventEmitter<SidebarHeaderChanged> for SidebarPaneView {}
 use super::super::branch_sidebar::{BranchSection, BranchSidebarRow, SidebarSection};
 use super::super::caches::BranchSidebarFingerprint;
 use super::super::file_icons;
+use super::super::preferences::SidebarPreferences;
 use super::super::sidebar_presentation::{SidebarPresentation, SidebarPresentationCache};
 use super::super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
@@ -490,8 +492,8 @@ pub(in super::super) struct SidebarPaneView {
     // Folds use the shared layout path. The pin menu still looks up pins by checkout.
     sidebar_collapsed_items_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
     sidebar_pinned_branches_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
-    /// Section keys hidden in every repository; a global preference.
-    hidden_sections: Arc<BTreeSet<String>>,
+    /// Hidden sections and the built-in sections' order; a global preference.
+    sidebar_preferences: SidebarPreferences,
     root_view: WeakEntity<GitCometView>,
     pub(in crate::view) tooltip_host: WeakEntity<TooltipHost>,
     notify_fingerprint: SidebarNotifyFingerprint,
@@ -719,7 +721,7 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         let state = Arc::clone(&ui_model.read(cx).state);
-        let hidden_sections = Arc::clone(&ui_model.read(cx).preferences.sidebar.hidden_sections);
+        let sidebar_preferences = ui_model.read(cx).preferences.sidebar.clone();
         let appearance = &ui_model.read(cx).preferences.appearance;
         let (timezone, date_time_format, show_timezone) = (
             appearance.timezone,
@@ -874,7 +876,7 @@ impl SidebarPaneView {
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
             sidebar_collapsed_items_by_repo,
             sidebar_pinned_branches_by_repo,
-            hidden_sections,
+            sidebar_preferences,
             extension_tabs: None,
             file_history: None,
             file_history_selected: false,
@@ -1630,7 +1632,8 @@ impl SidebarPaneView {
                     .as_ref()
                     .and_then(CollapsedSidebarSection::storage_key),
                 |section, key| {
-                    !self.hidden_sections.contains(key) && !self.section_overridden(section)
+                    !self.sidebar_preferences.hidden_sections.contains(key)
+                        && !self.section_overridden(section)
                 },
             )
         } else {
@@ -1664,7 +1667,7 @@ impl SidebarPaneView {
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
             &self.sidebar_pinned_branches_by_repo,
-            &self.hidden_sections,
+            &self.sidebar_preferences,
             &self.branch_filter_query,
             self.branch_search_options,
             self.collapsed_popover_section
@@ -1967,7 +1970,7 @@ impl SidebarPaneView {
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
             &self.sidebar_pinned_branches_by_repo,
-            &self.hidden_sections,
+            &self.sidebar_preferences,
             &self.branch_filter_query,
             self.branch_search_options,
             section.storage_key(),

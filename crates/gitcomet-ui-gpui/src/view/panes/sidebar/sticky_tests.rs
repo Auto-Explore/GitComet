@@ -952,7 +952,7 @@ fn sticky_sidebar_paths_include_both_targets_and_ignore_closed_or_filtered_paths
     let rows = branch_sidebar::expanded_sidebar_rows(
         repo,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -990,7 +990,7 @@ fn sticky_sidebar_paths_include_both_targets_and_ignore_closed_or_filtered_paths
     let rows = branch_sidebar::expanded_sidebar_rows(
         repo,
         &collapsed,
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1861,7 +1861,7 @@ fn sticky_sidebar_ignores_legacy_top_level_collapse_and_requests_visible_data() 
     let rows = branch_sidebar::expanded_sidebar_rows(
         repo,
         &collapsed,
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1892,7 +1892,7 @@ fn dropping_an_older_stash_preserves_the_newer_copy_with_its_own_reflog_time() {
         branch_sidebar::expanded_sidebar_rows(
             repo,
             &BTreeSet::new(),
-            &BTreeSet::new(),
+            &Default::default(),
             "",
             &mut Default::default(),
         )

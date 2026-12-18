@@ -636,7 +636,7 @@ fn pinned_branches_keep_their_tree_copies_without_extra_headers() {
     let tree = expanded_sidebar_rows(
         &repo,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1129,7 +1129,7 @@ fn tag_rows_for(tags: Loadable<Arc<Vec<gitcomet_core::domain::Tag>>>) -> Vec<Bra
     expanded_sidebar_rows(
         &repo,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     )
@@ -1440,7 +1440,7 @@ fn a_section_header_counts_its_items_not_its_rows() {
     let rows = expanded_sidebar_rows(
         &repo,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1467,7 +1467,7 @@ fn a_section_header_counts_its_items_not_its_rows() {
     let rows = expanded_sidebar_rows(
         &unloaded,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1487,7 +1487,7 @@ fn a_folded_section_leaves_only_its_header() {
     let open = expanded_sidebar_rows(
         &repo,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1496,7 +1496,7 @@ fn a_folded_section_leaves_only_its_header() {
         let rows = expanded_sidebar_rows(
             &repo,
             &folded,
-            &BTreeSet::new(),
+            &Default::default(),
             "",
             &mut Default::default(),
         );
@@ -1536,10 +1536,22 @@ fn a_folded_section_leaves_only_its_header() {
 fn a_hidden_section_has_no_rows_at_all() {
     let repo = foldable_repo();
     let none = BTreeSet::new();
-    let open = expanded_sidebar_rows(&repo, &none, &none, "", &mut Default::default());
+    let open = expanded_sidebar_rows(
+        &repo,
+        &none,
+        &Default::default(),
+        "",
+        &mut Default::default(),
+    );
     for (key, items) in FOLDABLE_SECTIONS {
         let hidden = BTreeSet::from([key.to_string()]);
-        let rows = expanded_sidebar_rows(&repo, &none, &hidden, "", &mut Default::default());
+        let rows = expanded_sidebar_rows(
+            &repo,
+            &none,
+            &SidebarPreferences::hiding(hidden.clone()),
+            "",
+            &mut Default::default(),
+        );
         assert!(
             !rows
                 .iter()
@@ -1561,11 +1573,22 @@ fn a_hidden_section_has_no_rows_at_all() {
         assert_eq!(rows, expected, "{key}: the other sections are as they were");
         // The rail's flyout tree and a search leave it out too.
         assert_eq!(
-            flyout_sidebar_rows(&repo, &none, &hidden, &mut Default::default()),
+            flyout_sidebar_rows(
+                &repo,
+                &none,
+                &SidebarPreferences::hiding(hidden.clone()),
+                &mut Default::default()
+            ),
             rows,
             "{key}"
         );
-        let searched = expanded_sidebar_rows(&repo, &none, &hidden, "a", &mut Default::default());
+        let searched = expanded_sidebar_rows(
+            &repo,
+            &none,
+            &SidebarPreferences::hiding(hidden.clone()),
+            "a",
+            &mut Default::default(),
+        );
         assert!(
             !searched
                 .iter()
@@ -1578,7 +1601,13 @@ fn a_hidden_section_has_no_rows_at_all() {
         .iter()
         .map(|(key, _)| key.to_string())
         .collect();
-    let rows = expanded_sidebar_rows(&repo, &none, &all, "", &mut Default::default());
+    let rows = expanded_sidebar_rows(
+        &repo,
+        &none,
+        &SidebarPreferences::hiding(all.clone()),
+        "",
+        &mut Default::default(),
+    );
     assert!(
         rows.iter()
             .all(|row| matches!(row, BranchSidebarRow::SectionSpacer)),
@@ -1591,7 +1620,13 @@ fn hiding_local_branches_keeps_the_checked_out_branchs_upstream_mark() {
     let repo = populated_repo();
     let none = BTreeSet::new();
     let hidden = BTreeSet::from([LOCAL_SECTION_KEY.to_string()]);
-    let rows = expanded_sidebar_rows(&repo, &none, &hidden, "", &mut Default::default());
+    let rows = expanded_sidebar_rows(
+        &repo,
+        &none,
+        &SidebarPreferences::hiding(hidden.clone()),
+        "",
+        &mut Default::default(),
+    );
     assert!(
         rows.iter().any(|row| matches!(
             row,
@@ -1611,7 +1646,7 @@ fn the_flyout_tree_ignores_section_folds() {
     let open = expanded_sidebar_rows(
         &repo,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1625,7 +1660,7 @@ fn the_flyout_tree_ignores_section_folds() {
         "group:local:feat".to_string(),
     ])));
     assert_eq!(
-        flyout_sidebar_rows(&repo, &folded, &BTreeSet::new(), &mut Default::default()),
+        flyout_sidebar_rows(&repo, &folded, &Default::default(), &mut Default::default()),
         open
     );
 }
@@ -1654,7 +1689,13 @@ fn unfolding_a_section_clears_its_fold_and_opens_the_rails_key() {
 #[test]
 fn sections_come_in_the_default_order_with_one_gap_after_each() {
     let none = BTreeSet::new();
-    let rows = expanded_sidebar_rows(&foldable_repo(), &none, &none, "", &mut Default::default());
+    let rows = expanded_sidebar_rows(
+        &foldable_repo(),
+        &none,
+        &Default::default(),
+        "",
+        &mut Default::default(),
+    );
     let outline: Vec<Option<&str>> = rows
         .iter()
         .filter_map(|row| match row {
@@ -1679,5 +1720,61 @@ fn sections_come_in_the_default_order_with_one_gap_after_each() {
             Some(TAGS_SECTION_KEY),
             None,
         ]
+    );
+}
+
+#[test]
+fn sections_follow_the_users_order_each_with_its_gap() {
+    let reversed: Vec<String> = SidebarSection::DEFAULT_ORDER
+        .iter()
+        .rev()
+        .map(|section| section.storage_key().to_owned())
+        .collect();
+    let sidebar = SidebarPreferences {
+        section_order: section_order::SectionOrder::from_keys(&reversed),
+        ..Default::default()
+    };
+    let none = BTreeSet::new();
+    let repo = annex_repo();
+    let outline = |rows: &[BranchSidebarRow]| -> Vec<Option<String>> {
+        rows.iter()
+            .filter_map(|row| match row {
+                BranchSidebarRow::SectionSpacer => Some(None),
+                row => crate::view::sidebar_sticky::header_key(row)
+                    .filter(|key| is_top_level_collapse_key(key))
+                    .map(|key| Some(key.to_string())),
+            })
+            .collect()
+    };
+    let expected: Vec<Option<String>> = reversed
+        .iter()
+        .flat_map(|key| [Some(key.clone()), None])
+        .collect();
+    let rows = expanded_sidebar_rows(&repo, &none, &sidebar, "", &mut Default::default());
+    assert_eq!(outline(&rows), expected);
+    // The rail's flyout tree keeps the same order.
+    let rows = flyout_sidebar_rows(&repo, &none, &sidebar, &mut Default::default());
+    assert_eq!(outline(&rows), expected);
+    // A hidden section leaves its place, and the others keep theirs.
+    let sidebar = SidebarPreferences {
+        hidden_sections: Arc::new(BTreeSet::from([STASH_SECTION_KEY.to_owned()])),
+        ..sidebar
+    };
+    let rows = expanded_sidebar_rows(&repo, &none, &sidebar, "", &mut Default::default());
+    let without_stashes: Vec<Option<String>> = reversed
+        .iter()
+        .filter(|key| *key != STASH_SECTION_KEY)
+        .flat_map(|key| [Some(key.clone()), None])
+        .collect();
+    let shown = outline(&rows);
+    assert_eq!(
+        shown
+            .iter()
+            .filter(|entry| entry.is_some())
+            .collect::<Vec<_>>(),
+        without_stashes
+            .iter()
+            .filter(|entry| entry.is_some())
+            .collect::<Vec<_>>()
     );
 }

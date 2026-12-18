@@ -162,8 +162,8 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
 fn hide_stashes(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
     cx.update(|_, app| {
         view.read(app).sidebar_pane.clone().update(app, |pane, cx| {
-            pane.set_hidden_sections(
-                Arc::new(BTreeSet::from([
+            pane.set_sidebar_preferences(
+                crate::view::preferences::SidebarPreferences::hiding(BTreeSet::from([
                     crate::view::branch_sidebar::stash_section_storage_key().to_string(),
                 ])),
                 cx,

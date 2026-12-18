@@ -1,8 +1,9 @@
 //! Hiding sidebar sections: the header's menu button, what a hidden section
 //! leaves behind, and the change reaching every window.
 
-use super::hidden_sections::publish_hidden_sections;
+use super::section_preferences::publish_sidebar_preferences;
 use super::*;
+use crate::view::preferences::SidebarPreferences;
 use crate::view::test_support::{self, TestBackend};
 
 /// A repository with three stashes, shown in an expanded sidebar.
@@ -275,7 +276,7 @@ fn a_hidden_section_is_hidden_in_every_window(cx: &mut gpui::TestAppContext) {
     );
 
     // Showing it again, as Settings does, reaches both windows too.
-    cx.update(|_, app| publish_hidden_sections(Arc::default(), app));
+    cx.update(|_, app| publish_sidebar_preferences(SidebarPreferences::default(), app));
     cx.run_until_parked();
     assert_eq!(section(cx, &pane, stash_key).1, 3);
     assert_eq!(other_window(cx), (true, BTreeSet::new()));
@@ -284,12 +285,13 @@ fn a_hidden_section_is_hidden_in_every_window(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn with_every_section_hidden_the_sidebar_shows_the_way_back(cx: &mut gpui::TestAppContext) {
     let (_store, _view, pane, cx) = open_sidebar(cx);
-    let every: BTreeSet<String> = hidden_sections::builtin_hideable_sections()
+    let every: BTreeSet<String> = SidebarSection::DEFAULT_ORDER
         .into_iter()
+        .map(SidebarSection::hideable)
         .map(|section| section.key.to_string())
         .collect();
     assert_eq!(every.len(), 7, "git-annex included");
-    cx.update(|_, app| publish_hidden_sections(Arc::new(every), app));
+    cx.update(|_, app| publish_sidebar_preferences(SidebarPreferences::hiding(every), app));
     cx.run_until_parked();
     test_support::redraw(cx);
     let rows = cx.update(|_, app| {

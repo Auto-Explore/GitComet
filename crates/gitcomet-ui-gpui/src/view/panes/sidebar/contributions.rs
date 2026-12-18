@@ -156,13 +156,16 @@ impl SidebarPaneView {
     }
 
     /// The collapsed rail's icons, top to bottom: the sections of the branch
-    /// list in its order, contributed ones among the built-in ones, then
+    /// list in the user's order, contributed ones among the built-in ones, then
     /// Files. A section an extension hid has no icon, and one it replaced
     /// shows the replacement's.
     pub(in crate::view) fn collapsed_sidebar_items(&self) -> Vec<CollapsedSidebarItem> {
         use crate::view::sidebar_presentation::RailSection;
         let repo = self.active_repo();
-        let builtins: Vec<SidebarSection> = SidebarSection::DEFAULT_ORDER
+        let builtins: Vec<SidebarSection> = self
+            .sidebar_preferences
+            .section_order
+            .sections()
             .into_iter()
             .filter(|section| section.is_available(repo))
             .filter(|section| !self.section_is_hidden(&CollapsedSidebarSection::Builtin(*section)))
@@ -180,7 +183,11 @@ impl SidebarPaneView {
                             .map(|section| section.rail_item()),
                         RailSection::Contributed(section) => {
                             let data = contributions.sections.get(section)?;
-                            if self.hidden_sections.contains(data.id.as_ref()) {
+                            if self
+                                .sidebar_preferences
+                                .hidden_sections
+                                .contains(data.id.as_ref())
+                            {
                                 return None;
                             }
                             Some(CollapsedSidebarItem {
@@ -206,7 +213,7 @@ impl SidebarPaneView {
     pub(super) fn section_is_hidden(&self, section: &CollapsedSidebarSection) -> bool {
         section
             .storage_key()
-            .is_some_and(|key| self.hidden_sections.contains(key))
+            .is_some_and(|key| self.sidebar_preferences.hidden_sections.contains(key))
     }
 
     /// The title over a section's rows in the rail's popover.
