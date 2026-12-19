@@ -23,8 +23,8 @@ pub(in crate::view) struct SubmoduleState {
 }
 
 /// The state worth naming, `None` for a checkout at the recorded commit with
-/// nothing changed inside. Drift is named before changes: the tooltip spells
-/// out both.
+/// nothing changed inside. A checkout that moved and has changes names both,
+/// drift first: "1 behind, changes".
 pub(in crate::view) fn submodule_state(
     status: SubmoduleStatus,
     sync: Option<SubmoduleSync>,
@@ -44,7 +44,12 @@ pub(in crate::view) fn submodule_state(
         SubmoduleStatus::MissingMapping => fixed("missing mapping", "Missing mapping", Danger),
         SubmoduleStatus::Unknown(_) => fixed("unknown", "Unknown", Warning),
         SubmoduleStatus::UpToDate | SubmoduleStatus::HeadMismatch => {
-            if let Some(word) = sync.and_then(|sync| sync.drift).and_then(drift_word) {
+            if let Some(drift) = sync.and_then(|sync| sync.drift).and_then(drift_word) {
+                let word: SharedString = if has_inner_changes {
+                    format!("{drift}, changes").into()
+                } else {
+                    drift
+                };
                 return Some(SubmoduleState {
                     menu_line: word.clone(),
                     word,
@@ -123,8 +128,16 @@ mod tests {
         assert_eq!(word(moved, sync(2, 0, false)).as_deref(), Some("2 ahead"));
         assert_eq!(word(moved, sync(0, 1, false)).as_deref(), Some("1 behind"));
         assert_eq!(
-            word(moved, sync(2, 1, true)).as_deref(),
+            word(moved, sync(2, 1, false)).as_deref(),
             Some("2 ahead, 1 behind")
+        );
+        assert_eq!(
+            word(moved, sync(0, 1, true)).as_deref(),
+            Some("1 behind, changes")
+        );
+        assert_eq!(
+            word(moved, sync(2, 1, true)).as_deref(),
+            Some("2 ahead, 1 behind, changes")
         );
         assert_eq!(word(same, sync(0, 0, true)).as_deref(), Some("changes"));
         assert_eq!(word(same, sync(0, 0, false)), None);
@@ -174,5 +187,9 @@ mod tests {
             "2 ahead"
         );
         assert_eq!(line(SubmoduleStatus::HeadMismatch, None), "Head mismatch");
+        assert_eq!(
+            line(SubmoduleStatus::HeadMismatch, sync(1, 0, true)),
+            "1 ahead, changes"
+        );
     }
 }
