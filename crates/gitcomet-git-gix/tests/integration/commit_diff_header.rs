@@ -14,9 +14,7 @@ fn a_newline_in_an_added_file_name_cannot_add_rows_to_the_commit_diff() {
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     run_git(repo, &["init", "-q", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     let name = "notes\n@@ -0,0 +1 @@\n+this line is not in the file";
     fs::write(repo.join(name), "real content\n").expect("write file");
     run_git(repo, &["add", "--", name]);

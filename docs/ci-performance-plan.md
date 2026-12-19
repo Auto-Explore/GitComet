@@ -42,7 +42,7 @@ Keep the [reporting tool's](../scripts/ci/report.py) 30-minute Intel target as t
 - [x] Split the cache into shared OS sources and compatible compiled dependencies. Use Zstandard, preserve Git hardlinks and timestamps, validate manifests and archive paths, and support either layer missing. Align Fedora's restore path and compression with Ubuntu.
 - [x] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,856 MiB per Windows architecture, 640 MiB per OS source layer and 64 MiB for audit. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility. Hosted sizes remain part of the rollout checks below.
 - [ ] Trace Cargo fingerprints on an exact Intel hit. Investigate `vendor/block` invalidating `gpui-ce`. Only cache this external dependency if confirmed, with source content and freshness verified. Exclude credentials, workspace artifacts and results.
-- [ ] Trial `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test`. Preserve release, benchmark and runtime-sensitive settings. The initial local pair used 24% less compiler CPU but only 2% less elapsed build time.
+- [x] Trial `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test`. Preserve release, benchmark and runtime-sensitive settings. The initial local pair used 24% less compiler CPU but only 2% less elapsed build time.
 
 The Linux cache round trip used empty directories at the original absolute paths.
 The source and compiled layers were 573 and 826 MiB respectively, rounded up. Together they unpacked in 15.6 seconds.
@@ -53,14 +53,23 @@ The proposed maximum with both Intel images and the audit reserve is 7,744 MiB. 
 Use the manual `build-experiment` options `fingerprints`, `reduced-optimization` and `cache-packing` on a single lane.
 Record the image, SHA, cache hit types and phase timings. Keep `vendor/block` out of the bundle until an exact Intel hit confirms the reason for rebuilding.
 
+One Linux pair with the same restored external dependencies took 159.5 and 50.5 seconds to compile and inventory the two contexts.
+The reduced-optimization trial took 137.5 and 47.4 seconds. Combined child-process CPU time fell from 1,408 to 921 seconds.
+The test names and ignore flags matched. Keep the trial manual until repeated build and execution measurements on hosted lanes support promotion.
+
 ### Remove repeated test work
 
-- [ ] Reuse one Git history snapshot per checkpoint, batch unobserved fixture writes and group compatible revision queries. Set identity and signing defaults directly in fresh fixture configs. Preserve independent worktrees, mutation checkpoints, hooks, failure cases and seeded histories.
+- [x] Reuse one Git history snapshot per checkpoint, batch unobserved fixture writes and group compatible revision queries. Set identity and signing defaults directly in fresh fixture configs. Preserve independent worktrees, mutation checkpoints, hooks, failure cases and seeded histories.
 - [ ] Extract repeated GPUI test window construction into a concrete helper. Keep independent application state and the single GPUI harness.
 - [ ] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
 - [ ] Batch the four syntax grammar audits by exact name with inventory accounting. Retain every existing test and ignore flag.
 - [ ] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
 - [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
+
+On Linux, tracing successful Git launches in the two seeded history tests gave 2,305 before and 1,214 after.
+All 360 Git log snapshots matched and all 91 branch updates remained. The interrupted release test dropped from 1,278 to 1,166 launches.
+Across the 238 status tests, launches fell from 4,341 to 3,745. The full backend integration run passed all 1,154 active tests with five previously ignored.
+Three alternating, single-threaded runs of those 241 tests without tracing had a median of 20.4 seconds before and 16.9 seconds after.
 
 ### Reduce production code generation
 

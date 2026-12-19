@@ -10,9 +10,7 @@ fn export_patch_and_apply_patch_round_trip() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     run_git(repo, &["config", "core.autocrlf", "false"]);
     run_git(repo, &["config", "core.eol", "lf"]);
 
@@ -73,9 +71,7 @@ fn apply_unified_patch_to_worktree_applies_and_reverses() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     run_git(repo, &["config", "core.autocrlf", "false"]);
     run_git(repo, &["config", "core.eol", "lf"]);
 
@@ -135,9 +131,7 @@ fn a_paused_patch_apply_is_continued_after_resolving() {
     let repo = dir.path().join("repo");
     fs::create_dir_all(&repo).expect("create repo dir");
     run_git(&repo, &["init", "-b", "main"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     fs::write(repo.join("f.txt"), "a\n").expect("write");
     run_git(&repo, &["add", "."]);
     run_git(&repo, &["commit", "-m", "base"]);
@@ -177,9 +171,7 @@ fn export_patch_replaces_a_symlink_at_the_destination_instead_of_writing_through
     let repo = dir.path().join("repo");
     fs::create_dir_all(&repo).expect("create repo dir");
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     fs::write(repo.join("note.txt"), "one\n").expect("write file");
     run_git(&repo, &["add", "note.txt"]);
     run_git(&repo, &["commit", "-m", "echo pwned"]);
@@ -218,9 +210,7 @@ fn export_patch_overwrites_an_existing_patch_file() {
     let repo = dir.path().join("repo");
     fs::create_dir_all(&repo).expect("create repo dir");
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     fs::write(repo.join("note.txt"), "one\n").expect("write file");
     run_git(&repo, &["add", "note.txt"]);
     run_git(&repo, &["commit", "-m", "base"]);

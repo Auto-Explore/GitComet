@@ -7,9 +7,7 @@ fn status_separates_staged_and_unstaged() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -44,9 +42,7 @@ fn repeated_status_on_same_repo_instance_reuses_staged_state_and_invalidates_on_
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     write(repo, "b.txt", "base\n");
@@ -106,9 +102,7 @@ fn status_does_not_rewrite_index_when_only_worktree_stat_is_stale() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -143,9 +137,7 @@ fn repeated_status_does_not_rewrite_index_when_cached_staged_state_is_reused() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -186,9 +178,7 @@ fn repeated_status_on_same_repo_instance_invalidates_when_head_moves_without_ind
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -263,9 +253,7 @@ fn status_ignores_nested_target_directories_with_target_slash_pattern() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, ".gitignore", "target/\n");
     run_git(repo, &["add", ".gitignore"]);
@@ -310,9 +298,7 @@ fn diff_unified_works_for_staged_and_unstaged() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -353,8 +339,10 @@ fn diff_unified_is_uncoloured_under_color_diff_always() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
+    append_config(
+        repo,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
     run_git(
@@ -389,9 +377,7 @@ fn diff_working_tree_unstaged_ignores_crlf_only_line_ending_changes() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     run_git(repo, &["config", "core.autocrlf", "false"]);
     run_git(repo, &["config", "core.eol", "lf"]);
 
@@ -434,9 +420,7 @@ fn diff_file_text_reports_old_and_new_for_working_tree_and_commits() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -507,9 +491,7 @@ fn diff_file_text_unstaged_uses_git_normalized_worktree_content() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     run_git(repo, &["config", "core.autocrlf", "true"]);
 
     write(repo, "a.txt", "one\ntwo\n");
@@ -541,9 +523,7 @@ fn diff_file_text_root_commit_has_no_parent_side() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -584,9 +564,7 @@ fn diff_file_text_staged_add_and_delete_report_missing_sides() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -633,9 +611,7 @@ fn diff_preview_text_file_commit_added_file_returns_new_side_blob_path() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "docs/added.txt", "one\ntwo");
     run_git(repo, &["add", "docs/added.txt"]);
@@ -670,9 +646,7 @@ fn diff_preview_text_file_commit_deleted_file_returns_old_side_blob_path() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "docs/delete-me.txt", "one\ntwo");
     run_git(repo, &["add", "docs/delete-me.txt"]);
@@ -712,9 +686,7 @@ fn diff_preview_text_file_staged_deleted_file_returns_head_blob_path() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -783,9 +755,7 @@ fn diff_file_image_reports_old_and_new_for_working_tree_and_commits() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let old_png = png_1x1_rgba(0, 0, 0, 255);
     let new_png = png_1x1_rgba(255, 0, 0, 255);
@@ -894,9 +864,7 @@ fn gitlink_supplement_handles_literal_paths_dirty_children_and_staged_removal() 
     std::fs::create_dir(&nested).unwrap();
     for path in [repo, nested.as_path()] {
         run_git(path, &["init", "-q"]);
-        run_git(path, &["config", "user.email", "you@example.com"]);
-        run_git(path, &["config", "user.name", "You"]);
-        run_git(path, &["config", "commit.gpgsign", "false"]);
+        crate::git_cli::configure_test_commits(path);
     }
     write(&nested, "file.txt", "base\n");
     run_git(&nested, &["add", "."]);
@@ -964,15 +932,11 @@ fn gitlink_added_and_unstaged_modified_reports_expected_status_and_diff() {
     let nested = repo.join("chess3");
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     std::fs::create_dir_all(&nested).expect("create nested repo path");
     run_git(&nested, &["init"]);
-    run_git(&nested, &["config", "user.email", "you@example.com"]);
-    run_git(&nested, &["config", "user.name", "You"]);
-    run_git(&nested, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&nested);
 
     write(&nested, "file.txt", "one\n");
     run_git(&nested, &["add", "file.txt"]);
@@ -1044,15 +1008,11 @@ fn committed_gitlink_unstaged_modified_reports_modified_status_and_diff() {
     let nested = repo.join("chess3");
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     std::fs::create_dir_all(&nested).expect("create nested repo path");
     run_git(&nested, &["init"]);
-    run_git(&nested, &["config", "user.email", "you@example.com"]);
-    run_git(&nested, &["config", "user.name", "You"]);
-    run_git(&nested, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&nested);
 
     write(&nested, "file.txt", "one\n");
     run_git(&nested, &["add", "file.txt"]);
@@ -1109,9 +1069,7 @@ fn status_cache_invalidates_when_gitlink_appears_on_same_repo_instance() {
     let nested = repo.join("chess3");
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let backend = GixBackend;
     let opened = backend.open(repo).unwrap();
@@ -1125,9 +1083,7 @@ fn status_cache_invalidates_when_gitlink_appears_on_same_repo_instance() {
 
     std::fs::create_dir_all(&nested).expect("create nested repo path");
     run_git(&nested, &["init"]);
-    run_git(&nested, &["config", "user.email", "you@example.com"]);
-    run_git(&nested, &["config", "user.name", "You"]);
-    run_git(&nested, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&nested);
 
     write(&nested, "file.txt", "one\n");
     run_git(&nested, &["add", "file.txt"]);
@@ -1178,9 +1134,7 @@ fn diff_unified_outside_repository_path_returns_structured_git_error() {
     fs::write(&outside, "outside\n").unwrap();
 
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     write(&repo, "a.txt", "one\n");
     run_git(&repo, &["add", "a.txt"]);
     run_git(
@@ -1210,9 +1164,7 @@ fn diff_parsed_outside_repository_path_returns_structured_git_error() {
     fs::write(&outside, "outside\n").unwrap();
 
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     write(&repo, "a.txt", "one\n");
     run_git(&repo, &["add", "a.txt"]);
     run_git(
@@ -1243,9 +1195,7 @@ fn diff_parsed_merge_commit_uses_first_parent() {
     let repo = dir.path();
 
     run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "shared.txt", "base\n");
     run_git(repo, &["add", "shared.txt"]);
@@ -1303,9 +1253,7 @@ fn diff_parsed_commit_rename_preserves_rename_headers_and_hunks() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     run_git(repo, &["config", "diff.renames", "true"]);
 
     write(repo, "docs/source.txt", "one\ntwo\n");
@@ -1371,9 +1319,7 @@ fn diff_parsed_commit_added_file_matches_git_show_output() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "docs/added.txt", "one\ntwo");
     run_git(repo, &["add", "docs/added.txt"]);
@@ -1432,9 +1378,7 @@ fn diff_parsed_commit_added_binary_file_falls_back_to_git_diff() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "docs/logo.bin", vec![0_u8, 159, 146, 150, 0, 255]);
     run_git(repo, &["add", "docs/logo.bin"]);
@@ -1471,9 +1415,7 @@ fn diff_parsed_commit_added_file_truncates_at_the_unified_line_limit() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let oversized_lines = vec![b'\n'; Diff::MAX_UNIFIED_LINES + 1];
     write(repo, "docs/too-many-lines.txt", oversized_lines);
@@ -1520,9 +1462,7 @@ fn diff_parsed_commit_deleted_file_matches_git_show_output() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "docs/delete-me.txt", "one\ntwo");
     run_git(repo, &["add", "docs/delete-me.txt"]);
@@ -1586,9 +1526,7 @@ fn diff_working_tree_with_absolute_file_path_reads_current_file() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -1635,9 +1573,7 @@ fn diff_working_tree_with_absolute_file_path_through_symlinked_repo_reads_curren
     symlink(&repo, &repo_alias).unwrap();
 
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
 
     write(&repo, "a.txt", "one\n");
     run_git(&repo, &["add", "a.txt"]);
@@ -1714,9 +1650,7 @@ fn diff_commit_with_unknown_revision_and_outside_conflict_path_are_handled() {
     fs::write(&outside, "outside\n").unwrap();
 
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     write(&repo, "a.txt", "one\n");
     run_git(&repo, &["add", "a.txt"]);
     run_git(
@@ -1767,9 +1701,7 @@ fn diff_file_text_uses_ours_and_theirs_for_conflicted_paths() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -1834,9 +1766,7 @@ fn diff_file_text_uses_ours_and_theirs_for_conflicted_paths() {
 #[cfg(unix)]
 fn init_symlink_repo(repo: &Path) {
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     write(repo, "a.txt", "alpha\n");
     write(repo, "b.txt", "beta\n");
     symlink("a.txt", repo.join("link")).unwrap();

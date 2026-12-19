@@ -621,9 +621,7 @@ fn list_submodules_reports_merge_conflicted_gitlinks() {
     fs::create_dir_all(&parent_repo).expect("create parent repository directory");
 
     run_git(&sub_repo, &["init"]);
-    run_git(&sub_repo, &["config", "user.email", "you@example.com"]);
-    run_git(&sub_repo, &["config", "user.name", "You"]);
-    run_git(&sub_repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&sub_repo);
     fs::write(sub_repo.join("file.txt"), "base\n").expect("write base submodule file");
     run_git(&sub_repo, &["add", "file.txt"]);
     run_git(
