@@ -1347,6 +1347,52 @@ fn successful_amend_brings_back_the_pre_amend_draft(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn amend_message_edited_during_the_amend_stays_with_amend_on(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(71);
+    let repo = amendable_repo(71);
+    commit_box_window(cx, &view, app_state_with_repo(repo.clone(), repo_id));
+    set_commit_box_text(cx, &view, "next feature");
+    toggle_amend(cx, &view);
+    submit_commit_box(cx, &view);
+    set_commit_box_text(cx, &view, "head subject, reworded");
+
+    let done = with_command_result(&repo, "Amend", true);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(done, repo_id), cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(commit_box_text_of(cx, &view), "head subject, reworded");
+    assert!(cx.update(|_window, app| view.read(app).details_pane.read(app).commit_amend_enabled));
+
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "next feature");
+}
+
+#[gpui::test]
+fn amend_cannot_turn_on_while_a_commit_runs(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::hover_tooltip;
+
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(72);
+    commit_box_window(cx, &view, app_state_with_repo(amendable_repo(72), repo_id));
+    set_commit_box_text(cx, &view, "foo");
+    submit_commit_box(cx, &view);
+    cx.run_until_parked();
+
+    toggle_amend(cx, &view);
+
+    assert_eq!(commit_box_text_of(cx, &view), "foo");
+    assert!(!cx.update(|_window, app| view.read(app).details_pane.read(app).commit_amend_enabled));
+    assert_eq!(
+        hover_tooltip(cx, "commit_amend_toggle").as_deref(),
+        Some("Wait for the current commit to finish.")
+    );
+}
+
+#[gpui::test]
 fn switching_repo_while_amending_keeps_the_pre_amend_draft(cx: &mut gpui::TestAppContext) {
     let (view, cx) = new_commit_view(cx);
     let (repo_a_id, repo_b_id) = (

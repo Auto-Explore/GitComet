@@ -222,14 +222,15 @@ impl DetailsPaneView {
                     .child(button.flex_1()),
             )
         };
-        let checkbox = |id: &'static str, label: &'static str, on: bool| {
+        let checkbox = |id: &'static str, label: &'static str, on: bool, disabled: bool| {
+            let accent = theme.disabled_color_if(disabled, theme.colors.accent.foreground);
             div()
                 .id(id)
                 .debug_selector(move || id.to_string())
                 .flex()
                 .items_center()
                 .gap_2()
-                .cursor_pointer()
+                .when(!disabled, |d| d.cursor_pointer())
                 .child(
                     div()
                         .size(scaled_px(14.0))
@@ -240,11 +241,11 @@ impl DetailsPaneView {
                         .rounded(px(theme.radii.control.min(4.0)))
                         .border_1()
                         .border_color(if on {
-                            theme.colors.accent.foreground
+                            accent
                         } else {
-                            theme.colors.stroke.default
+                            theme.disabled_color_if(disabled, theme.colors.stroke.default)
                         })
-                        .when(on, |d| d.bg(theme.colors.accent.foreground))
+                        .when(on, |d| d.bg(accent))
                         .when(on, |d| {
                             d.child(svg_icon(
                                 "icons/check.svg",
@@ -256,36 +257,50 @@ impl DetailsPaneView {
                 .child(
                     div()
                         .text_size(theme.ui_text(13.0))
-                        .text_color(theme.colors.foreground.primary)
+                        .text_color(
+                            theme.disabled_color_if(disabled, theme.colors.foreground.primary),
+                        )
                         .child(label),
                 )
         };
-        let amend_toggle = checkbox("commit_amend_toggle", "Amend previous commit", amend)
-            .on_activate(
-                false,
-                components::ControlActivation::Action,
-                cx.listener(|this, e: &ClickEvent, _w, cx| {
-                    if e.standard_click() {
-                        this.toggle_commit_amend(cx);
-                    }
-                }),
-            );
-        let skip_hooks_toggle =
-            checkbox("commit_skip_hooks_toggle", "Skip hooks", options.skip_hooks)
-                .on_activate(
-                    false,
-                    components::ControlActivation::Action,
-                    cx.listener(|this, e: &ClickEvent, _w, cx| {
-                        if e.standard_click() {
-                            this.toggle_commit_skip_hooks(cx);
-                        }
-                    }),
-                )
-                .gitcomet_tooltip(
-                    theme,
-                    "Skip the pre-commit, commit-msg and pre-push hooks until this window closes"
-                        .into(),
-                );
+        let amend_disabled_reason = self.amend_toggle_disabled_reason();
+        let amend_toggle = checkbox(
+            "commit_amend_toggle",
+            "Amend previous commit",
+            amend,
+            amend_disabled_reason.is_some(),
+        )
+        .when_some(amend_disabled_reason, |d, reason| {
+            d.gitcomet_tooltip(theme, reason.into())
+        })
+        .on_activate(
+            amend_disabled_reason.is_some(),
+            components::ControlActivation::Action,
+            cx.listener(|this, e: &ClickEvent, _w, cx| {
+                if e.standard_click() {
+                    this.toggle_commit_amend(cx);
+                }
+            }),
+        );
+        let skip_hooks_toggle = checkbox(
+            "commit_skip_hooks_toggle",
+            "Skip hooks",
+            options.skip_hooks,
+            false,
+        )
+        .on_activate(
+            false,
+            components::ControlActivation::Action,
+            cx.listener(|this, e: &ClickEvent, _w, cx| {
+                if e.standard_click() {
+                    this.toggle_commit_skip_hooks(cx);
+                }
+            }),
+        )
+        .gitcomet_tooltip(
+            theme,
+            "Skip the pre-commit, commit-msg and pre-push hooks until this window closes".into(),
+        );
         let previous_messages_menu = components::Button::new("previous_commit_messages", "")
             .start_slot(
                 svg_icon(

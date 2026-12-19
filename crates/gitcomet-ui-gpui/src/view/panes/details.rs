@@ -910,7 +910,17 @@ impl DetailsPaneView {
         cx.notify();
     }
 
+    /// While a commit runs, HEAD's message would be read from before it.
+    pub(in super::super) fn amend_toggle_disabled_reason(&self) -> Option<&'static str> {
+        let repo = self.active_repo()?;
+        (self.pending_commits.contains_key(&repo.id) || repo.commit_in_flight > 0)
+            .then_some(COMMIT_IN_FLIGHT_REASON)
+    }
+
     pub(in super::super) fn toggle_commit_amend(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.amend_toggle_disabled_reason().is_some() {
+            return;
+        }
         self.commit_amend_enabled = !self.commit_amend_enabled;
         if self.commit_amend_enabled {
             self.prefill_commit_message_for_amend(cx);
@@ -1095,16 +1105,15 @@ impl DetailsPaneView {
                 if self.state.active_repo == Some(*repo_id) {
                     let unchanged = self.commit_message_editor.read(cx).text(cx).trim()
                         == pending.message.as_ref();
-                    let amended = pending.amend && self.commit_amend_enabled;
-                    let pre_amend_draft = if amended {
-                        self.commit_amend_enabled = false;
-                        changed = true;
-                        self.pre_amend_draft.take()
-                    } else {
-                        None
-                    };
+                    // A message edited while the amend ran is kept for
+                    // another amend, with the draft still set aside.
                     if unchanged {
-                        let next = pre_amend_draft.unwrap_or_default();
+                        let next = if pending.amend && self.commit_amend_enabled {
+                            self.commit_amend_enabled = false;
+                            self.pre_amend_draft.take().unwrap_or_default()
+                        } else {
+                            SharedString::default()
+                        };
                         self.set_commit_message_programmatically(next.to_string(), cx);
                         changed = true;
                     }
