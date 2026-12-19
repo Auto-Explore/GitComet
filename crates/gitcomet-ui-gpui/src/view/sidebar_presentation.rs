@@ -4,6 +4,7 @@ use super::caches::{
     branch_sidebar_cache_lookup_by_cached_source, branch_sidebar_cache_lookup_by_source,
     branch_sidebar_cache_store,
 };
+use super::preferences::SidebarPreferences;
 use super::sidebar_details::{DetailLine, DetailsInput, WorktreeFacts, item_details};
 use super::sidebar_search::SidebarSearch;
 use super::worktree_checkouts::WorktreeCheckouts;
@@ -109,8 +110,8 @@ pub(in crate::view) struct SidebarPresentationCache {
     /// Whether `branch_rows` was built for the rail's flyout, which ignores
     /// section folds.
     flyout_tree: bool,
-    /// The hidden sections `branch_rows` was built without.
-    hidden_sections: Arc<BTreeSet<String>>,
+    /// The hidden sections and section order `branch_rows` was built with.
+    sidebar: SidebarPreferences,
     /// `projection`'s rows with the open details put in.
     detailed: Option<DetailedRows>,
 }
@@ -425,7 +426,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
     state: &AppState,
     collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
     pinned_branches_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
-    hidden_sections: &Arc<BTreeSet<String>>,
+    sidebar: &SidebarPreferences,
     branch_filter: &str,
     options: TextSearchOptions,
     scope: Option<&str>,
@@ -436,7 +437,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         state,
         collapsed_items_by_repo,
         pinned_branches_by_repo,
-        hidden_sections,
+        sidebar,
         branch_filter,
         options,
         scope,
@@ -452,18 +453,20 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
     state: &AppState,
     collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
     pinned_branches_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
-    hidden_sections: &Arc<BTreeSet<String>>,
+    sidebar: &SidebarPreferences,
     branch_filter: &str,
     options: TextSearchOptions,
     scope: Option<&str>,
     contributed: Option<ContributedSections<'_>>,
     details: Option<DetailsInput<'_>>,
 ) -> Option<SidebarPresentation> {
-    // Every cached list below was built without the sections hidden then.
-    if cache.hidden_sections != *hidden_sections {
+    // Every cached list below was built with the hidden sections and the
+    // section order of then.
+    if cache.sidebar != *sidebar {
         cache.branch_rows = None;
-        cache.hidden_sections = Arc::clone(hidden_sections);
+        cache.sidebar = sidebar.clone();
     }
+    let hidden_sections = &sidebar.hidden_sections;
     if !cache.search.as_ref().is_some_and(|search| {
         search.query == branch_filter.trim() && search.matcher.options() == options
     }) {
@@ -502,7 +505,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
         &mut cache.tag_rows,
         repo,
         collapsed_items,
-        hidden_sections,
+        sidebar,
         flyout,
     );
     let contributed = contributed.filter(|contributed| !contributed.is_empty());
@@ -1237,7 +1240,7 @@ fn branch_sidebar_rows_cached(
     tag_rows: &mut branch_sidebar::SortedTagRows,
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
-    hidden_sections: &BTreeSet<String>,
+    sidebar: &SidebarPreferences,
     flyout: bool,
 ) -> Rc<[BranchSidebarRow]> {
     let fingerprint = BranchSidebarFingerprint::from_repo(repo);
@@ -1268,9 +1271,9 @@ fn branch_sidebar_rows_cached(
     }
 
     let rows: Rc<[BranchSidebarRow]> = if flyout {
-        branch_sidebar::flyout_sidebar_rows(repo, collapsed_items, hidden_sections, tag_rows)
+        branch_sidebar::flyout_sidebar_rows(repo, collapsed_items, sidebar, tag_rows)
     } else {
-        branch_sidebar::expanded_sidebar_rows(repo, collapsed_items, hidden_sections, "", tag_rows)
+        branch_sidebar::expanded_sidebar_rows(repo, collapsed_items, sidebar, "", tag_rows)
     }
     .into();
 

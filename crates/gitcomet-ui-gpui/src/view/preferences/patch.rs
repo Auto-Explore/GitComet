@@ -123,10 +123,10 @@ impl PreferenceChange {
                 )
             }
             // Refresh events have no settings of their own. The controls save
-            // fonts, tab grouping and hidden sections when they change.
+            // fonts, tab grouping and sidebar sections when they change.
             Self::Fonts
             | Self::GroupWorktreeTabs
-            | Self::SidebarHiddenSections
+            | Self::SidebarSections
             | Self::Toast(..)
             | Self::ResetHistoryColumnWidths
             | Self::LargeFileTools(_) => {}

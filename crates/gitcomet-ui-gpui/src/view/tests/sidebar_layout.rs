@@ -642,7 +642,7 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         &[
             branch_sidebar::local_section_storage_key(),
             branch_sidebar::remote_section_storage_key(),
-            branch_sidebar::worktrees_section_storage_key(),
+            branch_sidebar::SidebarSection::Worktrees.storage_key(),
             branch_sidebar::submodules_section_storage_key(),
             branch_sidebar::stash_section_storage_key(),
         ],
@@ -1335,7 +1335,10 @@ fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAp
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -1426,7 +1429,10 @@ fn collapsed_worktrees_popover_offers_its_section_menu(cx: &mut gpui::TestAppCon
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Worktrees, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -1465,7 +1471,7 @@ fn collapsed_worktrees_popover_offers_its_section_menu(cx: &mut gpui::TestAppCon
         );
         assert_eq!(
             view.read(app).sidebar_collapsed_popover,
-            Some(CollapsedSidebarSection::Worktrees),
+            Some(CollapsedSidebarSection::Builtin(SidebarSection::Worktrees)),
             "the popover must stay open behind its own context menu"
         );
     });
@@ -1490,7 +1496,10 @@ fn collapsed_tags_popover_renders_tag_rows(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Tags, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Tags),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -1530,7 +1539,10 @@ fn collapsed_tags_popover_requests_the_tag_list(cx: &mut gpui::TestAppContext) {
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Tags, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Tags),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -2010,7 +2022,10 @@ fn rail_popover_lays_a_leading_card_out_at_its_own_height(cx: &mut gpui::TestApp
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Worktrees, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -2053,7 +2068,10 @@ fn the_empty_stashes_card_has_no_action_line(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -3979,7 +3997,10 @@ fn stash_and_tag_headers_open_their_section_menus(cx: &mut gpui::TestAppContext)
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Tags, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Tags),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);

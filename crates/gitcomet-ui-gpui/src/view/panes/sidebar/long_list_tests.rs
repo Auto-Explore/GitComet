@@ -16,23 +16,25 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
     repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
     repo.head_branch = Loadable::Ready("main".into());
     repo.status = Loadable::Ready(Arc::new(RepoStatus::default()));
-    repo.worktrees = Loadable::Ready(Arc::new(if section == CollapsedSidebarSection::Worktrees {
-        (0..count)
-            .map(|ix| Worktree {
-                bare: false,
-                path: PathBuf::from(format!("/tmp/worktree-{ix:06}")),
-                head: None,
-                branch: None,
-                detached: true,
-                last_activity: None,
-                missing: false,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    }));
+    repo.worktrees = Loadable::Ready(Arc::new(
+        if section == CollapsedSidebarSection::Builtin(SidebarSection::Worktrees) {
+            (0..count)
+                .map(|ix| Worktree {
+                    bare: false,
+                    path: PathBuf::from(format!("/tmp/worktree-{ix:06}")),
+                    head: None,
+                    branch: None,
+                    detached: true,
+                    last_activity: None,
+                    missing: false,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+    ));
     repo.submodules = Loadable::Ready(Arc::new(
-        if section == CollapsedSidebarSection::Submodules {
+        if section == CollapsedSidebarSection::Builtin(SidebarSection::Submodules) {
             (0..count)
                 .map(|ix| Submodule {
                     path: PathBuf::from(format!("vendor/submodule-{ix:06}")),
@@ -47,18 +49,20 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
             Vec::new()
         },
     ));
-    repo.stashes = Loadable::Ready(Arc::new(if section == CollapsedSidebarSection::Stashes {
-        (0..count)
-            .map(|index| StashEntry {
-                index,
-                id: CommitId(format!("{index:040x}").into()),
-                message: format!("stash {index}").into(),
-                created_at: None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    }));
+    repo.stashes = Loadable::Ready(Arc::new(
+        if section == CollapsedSidebarSection::Builtin(SidebarSection::Stashes) {
+            (0..count)
+                .map(|index| StashEntry {
+                    index,
+                    id: CommitId(format!("{index:040x}").into()),
+                    message: format!("stash {index}").into(),
+                    created_at: None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+    ));
     Arc::new(AppState {
         active_repo: Some(repo.id),
         repos: vec![repo],
@@ -70,9 +74,15 @@ fn row_selector(section: &CollapsedSidebarSection, index: usize) -> &'static str
     // GPUI's test bounds API requires static selectors; only the first and last
     // selectors of the nine fixtures are retained here.
     let selector = match section {
-        CollapsedSidebarSection::Submodules => format!("submodule_label_{index}"),
-        CollapsedSidebarSection::Worktrees => format!("worktree_row_81_{index}"),
-        CollapsedSidebarSection::Stashes => format!("stash_sidebar_row_{index}"),
+        CollapsedSidebarSection::Builtin(SidebarSection::Submodules) => {
+            format!("submodule_label_{index}")
+        }
+        CollapsedSidebarSection::Builtin(SidebarSection::Worktrees) => {
+            format!("worktree_row_81_{index}")
+        }
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes) => {
+            format!("stash_sidebar_row_{index}")
+        }
         _ => unreachable!(),
     };
     selector.leak()
@@ -86,9 +96,9 @@ fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::Test
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
     for count in [1_000, 10_000, 50_000] {
         for section in [
-            CollapsedSidebarSection::Submodules,
-            CollapsedSidebarSection::Worktrees,
-            CollapsedSidebarSection::Stashes,
+            CollapsedSidebarSection::Builtin(SidebarSection::Submodules),
+            CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+            CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
         ] {
             let state = fixture(count, section.clone());
             let last = count - 1;
@@ -230,7 +240,10 @@ fn scoped_popover_rows_share_density_and_keep_search_fixed(cx: &mut gpui::TestAp
             view.store.replace_snapshot_for_test(state.clone());
             test_support::push_test_state(view, state, cx);
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         })
     });
     for density in [
@@ -324,7 +337,10 @@ fn an_open_popover_reuses_its_rows_without_copying_the_persisted_sets(
                     (0..400).map(|ix| format!("shared/topic-{ix:06}")).collect(),
                 );
             });
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         })
     });
     test_support::redraw(cx);
@@ -337,7 +353,9 @@ fn an_open_popover_reuses_its_rows_without_copying_the_persisted_sets(
             // parallel test can only ever inflate a sample: take the smallest.
             for _ in 0..3 {
                 let (presentation, metrics) = crate::perf_alloc::measure_allocations(|| {
-                    pane.build_collapsed_popover_presentation(CollapsedSidebarSection::Local)
+                    pane.build_collapsed_popover_presentation(CollapsedSidebarSection::Builtin(
+                        SidebarSection::Local,
+                    ))
                 });
                 fewest = fewest.min(metrics.alloc_ops);
                 rows = presentation.map(|presentation| presentation.rows);

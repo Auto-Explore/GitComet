@@ -1926,6 +1926,11 @@ impl GitCometView {
         cx.notify();
     }
 
+    /// Whether the rail's popover shows the built-in `section`.
+    pub(in crate::view) fn collapsed_popover_is(&self, section: SidebarSection) -> bool {
+        self.sidebar_collapsed_popover == Some(CollapsedSidebarSection::Builtin(section))
+    }
+
     /// Begin dismissing the popover: hand the section to `..._closing` so it stays
     /// mounted for the fade-out, then clear it after the fade with a seq-guarded
     /// timer so a fresh open during the fade isn't clobbered.

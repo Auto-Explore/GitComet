@@ -170,8 +170,8 @@ fn review_rail_popovers_preserve_expanded_tree_scroll(cx: &mut gpui::TestAppCont
     });
     assert!(before.y < px(-1_000.0));
     for section in [
-        CollapsedSidebarSection::Local,
-        CollapsedSidebarSection::Remote,
+        CollapsedSidebarSection::Builtin(SidebarSection::Local),
+        CollapsedSidebarSection::Builtin(SidebarSection::Remote),
     ] {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
@@ -199,7 +199,10 @@ fn review_rail_popovers_preserve_expanded_tree_scroll(cx: &mut gpui::TestAppCont
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         })
     });
     test_support::redraw(cx);
@@ -243,7 +246,10 @@ fn review_rail_group_rows_use_the_popover_surface(cx: &mut gpui::TestAppContext)
             test_support::push_test_state(view, state, cx);
             view.set_theme(theme, cx);
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         })
     });
     test_support::redraw(cx);
@@ -273,14 +279,20 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let mut state = fixture(1_000);
-    Arc::make_mut(&mut state).repos[0].worktrees =
-        long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]
-            .worktrees
-            .clone();
-    Arc::make_mut(&mut state).repos[0].stashes =
-        long_list_tests::fixture(100, CollapsedSidebarSection::Stashes).repos[0]
-            .stashes
-            .clone();
+    Arc::make_mut(&mut state).repos[0].worktrees = long_list_tests::fixture(
+        40,
+        CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+    )
+    .repos[0]
+        .worktrees
+        .clone();
+    Arc::make_mut(&mut state).repos[0].stashes = long_list_tests::fixture(
+        100,
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+    )
+    .repos[0]
+        .stashes
+        .clone();
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -305,7 +317,8 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
             );
             (
                 pane.sticky_context.as_ref().unwrap().eligible_rows.clone(),
-                presentation.structure.headers[branch_sidebar::worktrees_section_storage_key()],
+                presentation.structure.headers
+                    [branch_sidebar::SidebarSection::Worktrees.storage_key()],
                 presentation.structure.headers[branch_sidebar::stash_section_storage_key()],
                 group,
                 presentation.rows.clone(),
@@ -461,14 +474,20 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let mut state = fixture(1_000);
-    Arc::make_mut(&mut state).repos[0].worktrees =
-        long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]
-            .worktrees
-            .clone();
-    Arc::make_mut(&mut state).repos[0].stashes =
-        long_list_tests::fixture(100, CollapsedSidebarSection::Stashes).repos[0]
-            .stashes
-            .clone();
+    Arc::make_mut(&mut state).repos[0].worktrees = long_list_tests::fixture(
+        40,
+        CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+    )
+    .repos[0]
+        .worktrees
+        .clone();
+    Arc::make_mut(&mut state).repos[0].stashes = long_list_tests::fixture(
+        100,
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+    )
+    .repos[0]
+        .stashes
+        .clone();
     // The last section needs content below its header to scroll to the top.
     Arc::make_mut(&mut state).repos[0].tags = Loadable::Ready(Arc::new(
         (0..100)
@@ -933,7 +952,7 @@ fn sticky_sidebar_paths_include_both_targets_and_ignore_closed_or_filtered_paths
     let rows = branch_sidebar::expanded_sidebar_rows(
         repo,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -971,7 +990,7 @@ fn sticky_sidebar_paths_include_both_targets_and_ignore_closed_or_filtered_paths
     let rows = branch_sidebar::expanded_sidebar_rows(
         repo,
         &collapsed,
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1645,14 +1664,19 @@ fn inserting_a_tag_under_the_sticky_headers_keeps_the_visible_tags_in_place(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-    let mut state = long_list_tests::fixture(1, CollapsedSidebarSection::Stashes);
+    let mut state =
+        long_list_tests::fixture(1, CollapsedSidebarSection::Builtin(SidebarSection::Stashes));
     let tag = |number| Tag {
         name: format!("v{number}"),
         target: CommitId("a".into()),
         created: None,
     };
     let repo = &mut Arc::make_mut(&mut state).repos[0];
-    repo.submodules = long_list_tests::fixture(1, CollapsedSidebarSection::Submodules).repos[0]
+    repo.submodules = long_list_tests::fixture(
+        1,
+        CollapsedSidebarSection::Builtin(SidebarSection::Submodules),
+    )
+    .repos[0]
         .submodules
         .clone();
     repo.tags = Loadable::Ready(Arc::new((0..=50).map(|i| tag(2 * i)).collect()));
@@ -1840,7 +1864,7 @@ fn sticky_sidebar_ignores_legacy_top_level_collapse_and_requests_visible_data() 
     let rows = branch_sidebar::expanded_sidebar_rows(
         repo,
         &collapsed,
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -1858,7 +1882,8 @@ fn sticky_sidebar_ignores_legacy_top_level_collapse_and_requests_visible_data() 
 #[test]
 fn dropping_an_older_stash_preserves_the_newer_copy_with_its_own_reflog_time() {
     use gitcomet_core::domain::StashEntry;
-    let mut state = long_list_tests::fixture(2, CollapsedSidebarSection::Stashes);
+    let mut state =
+        long_list_tests::fixture(2, CollapsedSidebarSection::Builtin(SidebarSection::Stashes));
     let repo = &mut Arc::make_mut(&mut state).repos[0];
     let entry = |index, seconds| StashEntry {
         index,
@@ -1870,7 +1895,7 @@ fn dropping_an_older_stash_preserves_the_newer_copy_with_its_own_reflog_time() {
         branch_sidebar::expanded_sidebar_rows(
             repo,
             &BTreeSet::new(),
-            &BTreeSet::new(),
+            &Default::default(),
             "",
             &mut Default::default(),
         )
@@ -1900,7 +1925,8 @@ fn dropping_an_older_stash_preserves_the_newer_copy_with_its_own_reflog_time() {
 
 #[test]
 fn sticky_sidebar_stash_identity_survives_reindexing_and_invalidates_cached_rows() {
-    let mut state = long_list_tests::fixture(2, CollapsedSidebarSection::Stashes);
+    let mut state =
+        long_list_tests::fixture(2, CollapsedSidebarSection::Builtin(SidebarSection::Stashes));
     let mut cache = SidebarPresentationCache::default();
     let empty = BTreeMap::new();
     let before =
@@ -2550,14 +2576,20 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     // The checked-out branch sits in no group, so only section headers stack.
     let mut state = long_list_tests::branch_fixture(1_000);
-    Arc::make_mut(&mut state).repos[0].worktrees =
-        long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]
-            .worktrees
-            .clone();
-    Arc::make_mut(&mut state).repos[0].stashes =
-        long_list_tests::fixture(100, CollapsedSidebarSection::Stashes).repos[0]
-            .stashes
-            .clone();
+    Arc::make_mut(&mut state).repos[0].worktrees = long_list_tests::fixture(
+        40,
+        CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+    )
+    .repos[0]
+        .worktrees
+        .clone();
+    Arc::make_mut(&mut state).repos[0].stashes = long_list_tests::fixture(
+        100,
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+    )
+    .repos[0]
+        .stashes
+        .clone();
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -2597,7 +2629,7 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
     );
     assert_eq!(
         keys[contributed - 1].as_ref(),
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
         "placed after the worktrees"
     );
     assert!(cx.debug_bounds("sidebar_contribution_header_0").is_some());
@@ -2870,10 +2902,13 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let mut state = long_list_tests::branch_fixture(1_000);
-    Arc::make_mut(&mut state).repos[0].worktrees =
-        long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]
-            .worktrees
-            .clone();
+    Arc::make_mut(&mut state).repos[0].worktrees = long_list_tests::fixture(
+        40,
+        CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+    )
+    .repos[0]
+        .worktrees
+        .clone();
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
         view.update(app, |view, cx| {

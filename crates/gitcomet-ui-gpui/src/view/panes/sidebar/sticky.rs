@@ -1233,10 +1233,13 @@ mod animation_tests {
         let (view, cx) =
             cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
         let mut state = super::super::long_list_tests::branch_fixture(10_000);
-        Arc::make_mut(&mut state).repos[0].stashes =
-            super::super::long_list_tests::fixture(100, CollapsedSidebarSection::Stashes).repos[0]
-                .stashes
-                .clone();
+        Arc::make_mut(&mut state).repos[0].stashes = super::super::long_list_tests::fixture(
+            100,
+            CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+        )
+        .repos[0]
+            .stashes
+            .clone();
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 view.store.replace_snapshot_for_test(state.clone());
@@ -1310,7 +1313,9 @@ mod animation_tests {
                 // Deterministic runtime preserves existing exact-offset tests.
                 // Worktrees is the first section, so it scrolls to the top.
                 pane.navigate_sidebar_header(
-                    branch_sidebar::worktrees_section_storage_key().into(),
+                    branch_sidebar::SidebarSection::Worktrees
+                        .storage_key()
+                        .into(),
                     cx,
                 );
                 pane.prepare_sidebar_scroll(bounds, window, cx);

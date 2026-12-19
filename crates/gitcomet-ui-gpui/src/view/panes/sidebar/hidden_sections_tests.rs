@@ -1,8 +1,9 @@
 //! Hiding sidebar sections: the header's menu button, what a hidden section
 //! leaves behind, and the change reaching every window.
 
-use super::hidden_sections::publish_hidden_sections;
+use super::section_preferences::publish_sidebar_preferences;
 use super::*;
+use crate::view::preferences::SidebarPreferences;
 use crate::view::test_support::{self, TestBackend};
 
 /// A repository with three stashes, shown in an expanded sidebar.
@@ -17,7 +18,7 @@ fn open_sidebar(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(long_list_tests::fixture(
         3,
-        CollapsedSidebarSection::Stashes,
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
     ));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
@@ -206,7 +207,10 @@ fn hiding_the_section_a_rail_flyout_shows_closes_the_flyout(cx: &mut gpui::TestA
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+                cx,
+            );
         })
     });
     test_support::redraw(cx);
@@ -234,7 +238,7 @@ fn a_hidden_section_is_hidden_in_every_window(cx: &mut gpui::TestAppContext) {
     let (other_store, other_events) = AppStore::new_test(Arc::new(TestBackend));
     other_store.replace_snapshot_for_test(long_list_tests::fixture(
         2,
-        CollapsedSidebarSection::Stashes,
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
     ));
     let other = cx.add_window(|window, cx| {
         GitCometView::new(other_store.clone(), other_events, None, window, cx)
@@ -272,7 +276,7 @@ fn a_hidden_section_is_hidden_in_every_window(cx: &mut gpui::TestAppContext) {
     );
 
     // Showing it again, as Settings does, reaches both windows too.
-    cx.update(|_, app| publish_hidden_sections(Arc::default(), app));
+    cx.update(|_, app| publish_sidebar_preferences(SidebarPreferences::default(), app));
     cx.run_until_parked();
     assert_eq!(section(cx, &pane, stash_key).1, 3);
     assert_eq!(other_window(cx), (true, BTreeSet::new()));
@@ -281,12 +285,13 @@ fn a_hidden_section_is_hidden_in_every_window(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn with_every_section_hidden_the_sidebar_shows_the_way_back(cx: &mut gpui::TestAppContext) {
     let (_store, _view, pane, cx) = open_sidebar(cx);
-    let every: BTreeSet<String> = hidden_sections::builtin_hideable_sections()
+    let every: BTreeSet<String> = SidebarSection::DEFAULT_ORDER
         .into_iter()
+        .map(SidebarSection::hideable)
         .map(|section| section.key.to_string())
         .collect();
     assert_eq!(every.len(), 7, "git-annex included");
-    cx.update(|_, app| publish_hidden_sections(Arc::new(every), app));
+    cx.update(|_, app| publish_sidebar_preferences(SidebarPreferences::hiding(every), app));
     cx.run_until_parked();
     test_support::redraw(cx);
     let rows = cx.update(|_, app| {
