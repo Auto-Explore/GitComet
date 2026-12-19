@@ -151,8 +151,6 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_details_message_link_menu: Entity<components::CommitLinkMenu>,
     pub(in super::super) commit_message_drafts: FxHashMap<RepoId, SharedString>,
     pub(in super::super) commit_amend_enabled: bool,
-    /// Typing breaks commit message lines at 72 columns.
-    pub(in super::super) commit_message_auto_wrap: bool,
     /// `--no-verify` for the commit and the push after it.
     pub(in super::super) commit_skip_hooks_enabled: bool,
     pub(in super::super) pending_commits: FxHashMap<RepoId, PendingCommit>,
@@ -648,7 +646,6 @@ impl DetailsPaneView {
             commit_details_message_link_menu,
             commit_message_drafts: FxHashMap::default(),
             commit_amend_enabled: false,
-            commit_message_auto_wrap,
             commit_skip_hooks_enabled: false,
             pending_commits: FxHashMap::default(),
             pending_amend_prefill: None,
@@ -911,47 +908,12 @@ impl DetailsPaneView {
         auto_wrap: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.commit_message_auto_wrap = auto_wrap;
         for editor in [
             &self.commit_message_editor,
             &self.commit_reword_message_editor,
         ] {
             editor.update(cx, |editor, cx| editor.set_auto_wrap(auto_wrap, cx));
         }
-        cx.notify();
-    }
-
-    /// Toggles the wrap at 72 columns in this window and saves it as the default.
-    pub(in super::super) fn commit_message_wrap_toggle(
-        &self,
-        id: &'static str,
-        theme: AppTheme,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl IntoElement {
-        let auto_wrap = self.commit_message_auto_wrap;
-        components::Button::new(id, "Wrap")
-            .style(components::ButtonStyle::Subtle)
-            .borderless()
-            .selected(auto_wrap)
-            .on_click(theme, cx, move |this, _, _, cx| {
-                let root_view = this.root_view.clone();
-                cx.defer(move |cx| {
-                    let _ = root_view.request(
-                        RootRequest::SetCommitMessageAutoWrap(!auto_wrap),
-                        None,
-                        cx,
-                    );
-                });
-            })
-            .debug_selector(move || id.to_string())
-            .gitcomet_tooltip(
-                theme,
-                if auto_wrap {
-                    "Stop breaking lines at 72 columns as you type".into()
-                } else {
-                    "Break lines at 72 columns as you type".into()
-                },
-            )
     }
 
     pub(in super::super) fn toggle_commit_skip_hooks(&mut self, cx: &mut gpui::Context<Self>) {

@@ -53,7 +53,6 @@ pub(in crate::view) enum RootRequest {
     Dispatch(Box<Msg>),
     ToggleSidebar,
     ToggleDetails,
-    SetCommitMessageAutoWrap(bool),
     ToggleDocumentPicker(Bounds<Pixels>),
     ToggleShortcutHelp,
     NavigateBack,
@@ -375,9 +374,6 @@ impl GitCometView {
         match request {
             RootRequest::ToggleSidebar => self.set_sidebar_collapsed(!self.sidebar_collapsed, cx),
             RootRequest::ToggleDetails => self.set_details_collapsed(!self.details_collapsed, cx),
-            RootRequest::SetCommitMessageAutoWrap(next) => {
-                self.set_commit_message_auto_wrap(next, cx)
-            }
             RootRequest::NavigateBack => self.dispatch_global_nav(false, cx),
             RootRequest::NavigateForward => self.dispatch_global_nav(true, cx),
             RootRequest::SelectAdjacentCommit(direction) => {

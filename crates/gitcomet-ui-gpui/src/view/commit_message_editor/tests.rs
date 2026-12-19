@@ -330,3 +330,82 @@ fn a_caret_move_notifies_the_readout(cx: &mut gpui::TestAppContext) {
     cx.simulate_keystrokes("end");
     assert!(notified.get() > 0, "the readout heard the caret move");
 }
+
+#[gpui::test]
+fn pasting_a_line_with_its_newline_into_the_summary_leaves_the_body_alone(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (editor, cx) = editor(cx);
+    cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("\n\nkept", cx)));
+    focus_summary(&editor, cx);
+    cx.update(|_, app| {
+        gitcomet_ui_kit::clipboard::write_text(
+            app,
+            "Fix parser\n".into(),
+            gitcomet_ui_kit::clipboard::CopySource::Extension,
+        )
+    });
+    cx.simulate_keystrokes("secondary-v");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "Fix parser\n\nkept");
+}
+
+#[gpui::test]
+fn undo_in_the_body_takes_back_lines_pasted_into_the_summary(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("\n\nkept", cx)));
+    focus_summary(&editor, cx);
+    cx.update(|_, app| {
+        gitcomet_ui_kit::clipboard::write_text(
+            app,
+            "Fix parser\n\nHandle CRLF".into(),
+            gitcomet_ui_kit::clipboard::CopySource::Extension,
+        )
+    });
+    cx.simulate_keystrokes("secondary-v");
+    cx.run_until_parked();
+    assert!(body_focused(&editor, cx));
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    let body = cx.update(|_, app| editor.read(app).body_input().read(app).text().to_string());
+    assert_eq!(body, "kept");
+}
+
+#[test]
+fn a_carriage_return_is_not_a_column() {
+    let line = format!("{}\r\nnext", "x".repeat(72));
+    assert_eq!(past_limit(&line, 72), Vec::<std::ops::Range<usize>>::new());
+    let caret = caret_position(MessageField::Body, &line, 72);
+    assert_eq!(caret.crossed, None);
+}
+
+#[gpui::test]
+fn the_summary_shows_its_start_once_focus_leaves_it(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    focus_summary(&editor, cx);
+    cx.simulate_input("A summary longer than the field is wide");
+    cx.simulate_keystrokes("enter");
+    // Focus changes reach their observers with the next frame.
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    cx.run_until_parked();
+    assert!(body_focused(&editor, cx));
+    let caret = cx.update(|_, app| editor.read(app).summary_input().read(app).cursor_offset());
+    assert_eq!(caret, 0, "a single line scrolls to its caret");
+}
+
+#[gpui::test]
+fn the_summary_shows_its_start_when_the_description_is_clicked(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    focus_summary(&editor, cx);
+    cx.simulate_input("A summary longer than the field is wide");
+    let body = cx
+        .debug_bounds("commit_message_body")
+        .expect("the description is drawn");
+    cx.simulate_click(body.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(body_focused(&editor, cx));
+    let caret = cx.update(|_, app| editor.read(app).summary_input().read(app).cursor_offset());
+    assert_eq!(caret, 0);
+}

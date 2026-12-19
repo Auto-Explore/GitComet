@@ -1002,7 +1002,7 @@ impl GitCometView {
         });
     }
 
-    /// From the settings window or the commit message's Wrap toggle.
+    /// Mirrors the settings window's toggle, its only writer, into the pane.
     pub(in crate::view) fn set_commit_message_auto_wrap(
         &mut self,
         next: bool,
@@ -1011,7 +1011,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.staging.commit_message_auto_wrap = next;
         });
-        self.save_preference(PreferenceChange::CommitMessageAutoWrap(next), cx);
         self.details_pane
             .update(cx, |pane, cx| pane.set_commit_message_auto_wrap(next, cx));
     }

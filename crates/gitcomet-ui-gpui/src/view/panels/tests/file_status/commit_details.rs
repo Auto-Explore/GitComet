@@ -2199,6 +2199,43 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     assert_eq!(reword_draft_text(cx, &view), None);
 }
 
+/// The editor shows a message without a blank second line with one added;
+/// that alone is not an edit to submit.
+#[gpui::test]
+fn reword_of_a_message_the_editor_reshapes_waits_for_an_edit(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = gitcomet_state::model::RepoId(64);
+    show_rewordable_commit(
+        cx,
+        &view,
+        rewordable_repo(repo_id, REWORD_HEAD_SHA, "Fix\nbody\n", true),
+    );
+    open_commit_reword_from_menu(cx);
+    let submittable = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = view.read(app).details_pane.read(app);
+            pane.commit_reword.as_ref().map(|draft| draft.submittable)
+        })
+    };
+    assert_eq!(
+        reword_draft_text(cx, &view).as_deref(),
+        Some("Fix\n\nbody\n")
+    );
+    assert_eq!(submittable(cx), Some(false), "nothing was edited yet");
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane.update(cx, |pane, cx| {
+                pane.commit_reword_message_editor
+                    .update(cx, |editor, cx| editor.set_text("Fix\n\nbetter body", cx));
+            });
+        });
+        let _ = window.draw(app);
+    });
+    assert_eq!(submittable(cx), Some(true));
+}
+
 #[gpui::test]
 fn updating_a_commit_message_dispatches_the_reword(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));

@@ -49,6 +49,11 @@ pub(in crate::view) struct CaretPosition {
     crossed: Option<LimitCrossed>,
 }
 
+/// A CRLF line's '\r' is no column.
+fn without_carriage_return(line: &str) -> &str {
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
 fn columns(text: &str) -> usize {
     text.chars()
         .fold(0, |column, ch| column + char_columns(TAB_SIZE, ch, column))
@@ -59,10 +64,11 @@ fn past_limit(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut line_start = 0;
     for line in text.split('\n') {
+        let content = without_carriage_return(line);
         let mut column = 0;
-        for (offset, ch) in line.char_indices() {
+        for (offset, ch) in content.char_indices() {
             if column >= limit {
-                ranges.push(line_start + offset..line_start + line.len());
+                ranges.push(line_start + offset..line_start + content.len());
                 break;
             }
             column += char_columns(TAB_SIZE, ch, column);
@@ -104,7 +110,7 @@ fn caret_position(field: MessageField, text: &str, caret: usize) -> CaretPositio
         MessageField::Body => CaretPosition {
             line: BODY_FIRST_LINE + before.matches('\n').count(),
             column,
-            crossed: body_line_crossed(&text[line_start..line_end]),
+            crossed: body_line_crossed(without_carriage_return(&text[line_start..line_end])),
         },
     }
 }
@@ -158,6 +164,8 @@ impl CommitMessageEditor {
                 cx,
             );
             input.set_scrollable(body_scroll, body_max_height, cx);
+            // Git stores commit messages with LF line endings.
+            input.set_line_ending("\n");
             input.set_editor_font(cx);
             input.set_tab_size(TAB_SIZE, cx);
             input.set_guide_column(Some(LINE_LIMIT), cx);
@@ -292,14 +300,17 @@ impl CommitMessageEditor {
         });
         if let Some(overflow) = overflow {
             let pasted = overflow.strip_prefix('\n').unwrap_or(&overflow);
-            self.body.update(cx, |input, cx| {
-                let body = match input.text() {
-                    "" => pasted.to_string(),
-                    existing => format!("{pasted}\n{existing}"),
-                };
-                input.set_text(body, cx);
-                input.set_caret(pasted.len(), cx);
-            });
+            if !pasted.is_empty() {
+                // An edit rather than a reset, so the body's undo takes it back.
+                self.body.update(cx, |input, cx| {
+                    let inserted = match input.text() {
+                        "" => pasted.to_string(),
+                        _ => format!("{pasted}\n"),
+                    };
+                    input.replace_utf8_range(0..0, &inserted, cx);
+                    input.set_caret(pasted.len(), cx);
+                });
+            }
             self.focus_body(window, cx);
         } else if to_body {
             self.body.update(cx, |input, cx| input.set_caret(0, cx));
@@ -317,6 +328,7 @@ impl CommitMessageEditor {
     ) {
         if body.read(cx).focus_handle().is_focused(window) {
             self.active = MessageField::Body;
+            self.show_summary_start(cx);
         }
         let to_summary = body.update(cx, |input, _| {
             let backspace = input.take_backspace_at_start_pressed();
@@ -340,6 +352,15 @@ impl CommitMessageEditor {
         let focus = self.body.read(cx).focus_handle();
         window.focus(&focus, cx);
         self.active = MessageField::Body;
+        self.show_summary_start(cx);
+    }
+
+    /// A single line scrolls to its caret: show the summary's start while
+    /// the description is being written.
+    fn show_summary_start(&self, cx: &mut gpui::Context<Self>) {
+        if self.summary.read(cx).cursor_offset() != 0 {
+            self.summary.update(cx, |input, cx| input.set_caret(0, cx));
+        }
     }
 }
 
@@ -347,15 +368,17 @@ impl Render for CommitMessageEditor {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let theme = AppTheme::current(cx);
         let fields = div().flex().flex_col().w_full().min_w(px(0.0));
+        let body = div()
+            .debug_selector(|| "commit_message_body".to_string())
+            .w_full()
+            .min_w(px(0.0))
+            .child(self.body.clone());
         match self.layout {
             CommitMessageLayout::Card => fields
                 .child(self.summary.clone())
                 .child(div().my_1p5().h(px(1.0)).bg(theme.colors.stroke.subtle))
-                .child(self.body.clone()),
-            CommitMessageLayout::Fields => fields
-                .gap_2()
-                .child(self.summary.clone())
-                .child(self.body.clone()),
+                .child(body),
+            CommitMessageLayout::Fields => fields.gap_2().child(self.summary.clone()).child(body),
         }
     }
 }

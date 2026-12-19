@@ -104,3 +104,23 @@ fn up_on_the_first_row_is_reported(cx: &mut gpui::TestAppContext) {
         });
     });
 }
+
+#[gpui::test]
+fn a_single_line_paste_of_one_line_with_its_newline_reports_no_overflow(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (input, cx) = single_line_input(cx);
+    cx.update(|window, app| {
+        crate::clipboard::write_text(
+            app,
+            "Fix parser\n".into(),
+            crate::clipboard::CopySource::Extension,
+        );
+        input.update(app, |input, cx| {
+            input.set_reports_paste_overflow(true);
+            input.paste(&Paste, window, cx);
+            assert_eq!(input.text(), "Fix parser");
+            assert_eq!(input.take_paste_overflow(), None);
+        });
+    });
+}

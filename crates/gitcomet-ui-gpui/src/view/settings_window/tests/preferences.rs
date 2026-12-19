@@ -1318,7 +1318,7 @@ fn open_next_file_toggle_reaches_the_diff_pane(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn commit_message_wrap_toggle_reaches_the_commit_editors(cx: &mut gpui::TestAppContext) {
+fn commit_message_auto_wrap_setting_reaches_the_commit_editors(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {

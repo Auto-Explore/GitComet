@@ -32,8 +32,8 @@ impl TextInput {
             None => (text.as_str(), None),
         };
         self.replace_text_in_range_from(EditOrigin::Paste, None, first_line, window, cx);
-        if rest.is_some() {
-            self.interaction.paste_overflow = rest;
+        if let Some(rest) = rest.filter(|rest| !rest.is_empty()) {
+            self.interaction.paste_overflow = Some(rest);
             cx.notify();
         }
     }

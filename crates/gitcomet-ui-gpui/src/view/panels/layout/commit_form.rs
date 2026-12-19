@@ -332,23 +332,14 @@ impl DetailsPaneView {
                     .border_color(theme.colors.stroke.subtle)
                     .child(
                         div()
+                            .min_w(px(0.0))
+                            .truncate()
                             .text_size(theme.ui_text(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.colors.foreground.primary)
                             .child("Commit Message"),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(self.commit_message_readout.clone())
-                            .child(self.commit_message_wrap_toggle(
-                                "commit_message_wrap_toggle",
-                                theme,
-                                cx,
-                            )),
-                    ),
+                    .child(self.commit_message_readout.clone()),
             )
             .child(div().px_3().py_2().child(commit_message));
         div()

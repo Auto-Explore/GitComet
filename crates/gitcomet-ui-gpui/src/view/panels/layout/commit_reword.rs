@@ -276,7 +276,11 @@ impl DetailsPaneView {
         self.commit_reword = Some(CommitRewordDraft {
             repo_id,
             commit_id: commit_id.clone(),
-            original: message.clone(),
+            // As the summary/body editor shows it, so an untouched draft
+            // compares equal to it.
+            original: gitcomet_core::commit_message::join(&gitcomet_core::commit_message::split(
+                &message,
+            )),
             submittable: false,
             confirming: None,
             submitting: None,
@@ -547,6 +551,8 @@ impl DetailsPaneView {
                 )
             })
             .children(warning)
+            // Its own row, so the buttons stay put as the readout grows.
+            .child(self.commit_reword_message_readout.clone())
             .child(
                 div()
                     .flex()
@@ -554,19 +560,6 @@ impl DetailsPaneView {
                     .items_center()
                     .justify_end()
                     .gap_2()
-                    .child(
-                        div()
-                            .mr_auto()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(self.commit_reword_message_readout.clone())
-                            .child(self.commit_message_wrap_toggle(
-                                "commit_reword_wrap_toggle",
-                                theme,
-                                cx,
-                            )),
-                    )
                     .child(cancel)
                     .child(update),
             )
