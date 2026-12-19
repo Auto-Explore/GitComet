@@ -1,0 +1,61 @@
+# GitComet CI Performance Plan
+
+Reduce total runner-minutes and time to a green build while keeping full coverage on one `macos-15-intel` runner.
+
+## Resume here
+
+Work on branch `faster-ci` in the `GitComet-faster-ci` worktree, based on `ce6f4d6c6`.
+Use `git worktree list`, `git status -sb` and `git log --oneline ce6f4d6c6..HEAD` to locate the checkout and inspect progress.
+Leave the original checkout and its separate dependency changes alone.
+Resume at the first open item with its prerequisites available. Each completed item needs a verified change or a recorded decision based on measurements.
+
+Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
+Keep baseline reports under `target/profiling/ci-baseline` and candidate reports in separate directories set by `GITCOMET_CI_REPORT_DIR`.
+These are local build outputs. Regenerate missing baselines from the base revision in a clean checkout with the same toolchain.
+Compile, execute and run doctests for `workspace` before doing the same for `app-gui`. The two builds can replace the same application executable.
+
+## Baseline and objectives
+
+Across 21 successful Intel jobs sampled December 15–18, 2026, the median job took 75m 39s.
+The two compile and inventory steps together took a median 50m 22s. Test execution took 18m 56s.
+Eight jobs [restored compiled dependencies](https://github.com/Auto-Explore/GitComet/actions/runs/50345773347/job/155309835911) and took a median 61m.
+Thirteen [restored sources alone](https://github.com/Auto-Explore/GitComet/actions/runs/50321264716/job/155225241561) and took a median 78m 40s.
+The revisions and runner images differed, so the gap is observational.
+
+Across nine successful first attempts, the [full workflow](https://github.com/Auto-Explore/GitComet/actions/runs/50287985018) took a median 76m 43s and used 456m 52s of runner time.
+Intel finished last five times and Windows four times.
+The first milestone is an Intel median of 60 minutes or less, at least 10% fewer total runner-minutes and a shorter workflow.
+Keep the [reporting tool's](../scripts/ci/report.py) 30-minute Intel target as the longer-term goal.
+
+## Implementation checklist
+
+### Measure and reuse builds
+
+- [ ] Allow manual single-lane runs of [Cross-Platform Tests](../.github/workflows/cross-platform-tests.yml). Preserve the full required matrix. Keep experiments read-only on shared caches.
+- [ ] Include auxiliary executables in inventory fingerprints and reject changed binaries before reuse. Separate download, extraction, compilation, inventory, execution, packing and upload timings.
+- [ ] Split the cache into shared OS sources and compatible compiled dependencies. Use Zstandard, preserve Git hardlinks and timestamps, validate manifests and archive paths, and support either layer missing. Align Fedora's restore path and compression with Ubuntu.
+- [ ] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,856 MiB per Windows architecture, 640 MiB per OS source layer and 64 MiB for audit. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility.
+- [ ] Trace Cargo fingerprints on an exact Intel hit. Investigate `vendor/block` invalidating `gpui-ce`. Only cache this external dependency if confirmed, with source content and freshness verified. Exclude credentials, workspace artifacts and results.
+- [ ] Trial `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test`. Preserve release, benchmark and runtime-sensitive settings. The initial local pair used 24% less compiler CPU but only 2% less elapsed build time.
+
+### Remove repeated test work
+
+- [ ] Reuse one Git history snapshot per checkpoint, batch unobserved fixture writes and group compatible revision queries. Set identity and signing defaults directly in fresh fixture configs. Preserve independent worktrees, mutation checkpoints, hooks, failure cases and seeded histories.
+- [ ] Extract repeated GPUI test window construction into a concrete helper. Keep independent application state and the single GPUI harness.
+- [ ] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
+- [ ] Batch the four syntax grammar audits by exact name with inventory accounting. Retain every existing test and ignore flag.
+- [ ] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
+- [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
+
+### Reduce production code generation
+
+- [ ] Trial one concrete UI click registration path. Check pointer and keyboard behavior, event order, allocation cost and frame time.
+- [ ] Trial typed `F32x4` resizing. Verify all filters, alpha handling, edges and tiles against the original implementation.
+- [ ] Measure extraction of GPUI-independent raster processing into an internal `gitcomet-image` crate. Keep public APIs, re-exports and test coverage. Retain a production split only with at least 10% savings in the affected phase and lower overall build and test cost.
+
+### Verify and promote
+
+- [ ] Run helper tests, workflow lint, formatting, Clippy, dependency boundaries, grammar symbols, licenses and the full Linux test contexts. Compare inventories using `report.py coverage` and inspect runtime exclusions. Run ten watcher-stress repetitions.
+- [ ] Compare cold, source-only, prefix and exact restores on hosted runners. Record failures and incomplete runs separately. Validate both the cache allowance and repository-wide storage.
+- [ ] Follow the [runtime measurement policy](windows-test-runtime.md) for each scheduling change. Require six successful local samples in two sessions and five hosted samples across at least two jobs per affected lane. Require a 10% median execution improvement, at most 5% p95 regression, no peak-RSS regression and zero failures.
+- [ ] Compare full workflow wall time and total runner-minutes. Keep the existing platform, feature, benchmark, smoke, prerequisite and doctest coverage. Obtain human review before publishing or pushing changes under the [AI policy](../AI_POLICY.md).
