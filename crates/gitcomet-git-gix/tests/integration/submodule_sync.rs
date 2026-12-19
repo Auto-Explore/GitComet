@@ -181,6 +181,42 @@ fn a_submodule_pinned_to_a_tag_is_not_reported_unpushed() {
 }
 
 #[test]
+fn a_pointer_only_a_merge_records_is_reported_unpushed() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    let child = fixture.child();
+    let shared = |file: &str| {
+        let commit = commit_in(&child, file, "shared\n");
+        run_git(
+            &child,
+            &["push", "-q", "origin", &format!("HEAD:refs/heads/{file}")],
+        );
+        commit
+    };
+    run_git(&fixture.parent, &["checkout", "-q", "-b", "side"]);
+    shared("side.txt");
+    commit_all(&fixture.parent, "side moves child");
+    run_git(&fixture.parent, &["checkout", "-q", "-"]);
+    run_git(&child, &["checkout", "-q", "HEAD~1"]);
+    shared("main.txt");
+    commit_all(&fixture.parent, "main moves child");
+    run_git(&child, &["fetch", "-q", "origin"]);
+    // Resolve the merge to a commit no remote has, as picking a new one
+    // while resolving the gitlink conflict does.
+    let _ = git_command()
+        .arg("-C")
+        .arg(&fixture.parent)
+        .args(["merge", "-q", "--no-commit", "side"])
+        .output()
+        .expect("run git merge");
+    let local = commit_in(&child, "resolved.txt", "local\n");
+    run_git(&fixture.parent, &["add", "mods/child"]);
+    run_git(&fixture.parent, &["commit", "-q", "--no-edit"]);
+
+    assert_eq!(fixture.unpushed(), vec![pointer("mods/child", &local)]);
+}
+
+#[test]
 fn pushing_a_detached_submodule_pushes_the_branch_that_holds_the_commit() {
     let _guard = setup_submodule_test();
     let fixture = fixture();

@@ -40,20 +40,31 @@ impl GixRepo {
         for tip in tips {
             validate_hex_commit_id(tip)?;
         }
+        // Only loaded checkouts can be asked what their remote has, and the
+        // pathspec keeps Git from diffing every outgoing commit's whole tree.
+        let loaded =
+            super::submodules::loaded_submodule_paths(&self.reopen_repo()?, &self.spec.workdir)?;
+        if loaded.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut cmd = self.git_workdir_cmd();
         // `log.showSignature` would print verification text into the
         // NUL-separated fields and hide the pointer a signed commit records.
+        // A merge's own pointer, such as one picked to resolve a conflict,
+        // shows only in its diff against the first parent.
         cmd.arg("log")
             .arg("--no-show-signature")
             .arg("--format=")
             .arg("--raw")
+            .arg("--diff-merges=first-parent")
             .arg("--no-abbrev")
             .arg("-z")
             .arg("--no-renames")
             .args(tips.iter().map(AsRef::as_ref))
             .arg("--not")
-            .arg("--remotes")
-            .arg("--");
+            .arg("--remotes");
+        push_literal_paths(&mut cmd, &loaded);
+        // The push's own cancellation reaches this through its operation.
         let output = run_git_background_output(
             cmd,
             "git log --raw --not --remotes",
@@ -74,7 +85,7 @@ impl GixRepo {
         let mut unpushed = Vec::new();
         for pointer in newest {
             let workdir = self.spec.workdir.join(&pointer.path);
-            if !workdir.join(".git").exists() || !commit_exists(&workdir, &pointer.commit) {
+            if !commit_exists(&workdir, &pointer.commit) {
                 continue;
             }
             if !commit_on_remote(&workdir, &pointer.commit)? {
