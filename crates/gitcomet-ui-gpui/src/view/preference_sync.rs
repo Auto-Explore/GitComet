@@ -1269,6 +1269,17 @@ impl GitCometView {
             }));
     }
 
+    pub(in crate::view) fn set_submodule_settings_preference(
+        &mut self,
+        settings: gitcomet_state::model::SubmoduleSettings,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.submodules = settings;
+        });
+        self.store.dispatch(Msg::SetSubmoduleSettings(settings));
+    }
+
     pub(in crate::view) fn set_files_follow_selected_commit_preference(
         &mut self,
         enabled: bool,
@@ -1408,6 +1419,9 @@ impl GitCometView {
             PreferenceChange::AutoFetch(settings) => self.set_auto_fetch_preference(settings, cx),
             PreferenceChange::MaintenanceRecommendations(enabled) => {
                 self.set_maintenance_recommendation_preference(enabled, cx)
+            }
+            PreferenceChange::SubmoduleSettings(settings) => {
+                self.set_submodule_settings_preference(settings, cx)
             }
             PreferenceChange::SidebarSections => {
                 if let Some(sidebar) = panes::section_preferences::current_sidebar_preferences(cx) {

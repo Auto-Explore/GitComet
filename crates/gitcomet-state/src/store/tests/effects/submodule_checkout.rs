@@ -259,9 +259,15 @@ impl Fixture {
     /// Reduces `msg`, runs the effect that reaches Git, and reduces what
     /// comes back.
     fn run_msg(&mut self, msg: Msg) {
+        self.run_msg_collecting_followups(msg);
+    }
+
+    /// As `run_msg`, returning the effects the replies ask for.
+    fn run_msg_collecting_followups(&mut self, msg: Msg) -> Vec<Effect> {
         let effects = reduce(&mut self.repos, &AtomicU64::new(9800), &mut self.state, msg);
         let executor = super::super::executor::TaskExecutor::new(1);
         let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+        let mut followups = Vec::new();
         for effect in effects.into_iter().filter(|effect| {
             matches!(
                 effect,
@@ -271,14 +277,15 @@ impl Fixture {
                     | Effect::RepoCommand(_)
             )
         }) {
-            apply_effect_with_state_for_test(
+            followups.extend(apply_effect_with_state_for_test(
                 &executor,
                 &backend,
                 &mut self.repos,
                 &mut self.state,
                 effect,
-            );
+            ));
         }
+        followups
     }
 
     fn calls(&self) -> Vec<String> {
@@ -354,10 +361,7 @@ fn keeping_the_work_runs_the_discard_again_and_says_what_moved() {
     assert!(fixture.state.submodule_checkout_prompt.is_none());
     assert_eq!(
         fixture.notices(),
-        vec![
-            "Stashed the changes in child first".to_string(),
-            "Checked out child at a1b2c3d".to_string(),
-        ]
+        vec!["Stashed the changes in child first. Checked out child at a1b2c3d".to_string()]
     );
     assert_eq!(fixture.repo().local_actions_in_flight, 0);
 }
@@ -514,5 +518,39 @@ fn a_snapshot_that_cannot_be_read_is_reported_and_the_checkout_still_runs() {
     assert_eq!(
         diagnostics[0].message,
         "Could not read the submodules, so none follow: index locked"
+    );
+}
+
+#[test]
+fn a_moved_checkout_reloads_the_listed_submodules() {
+    let mut fixture = fixture();
+    fixture.state.repos[0].set_sidebar_data_request(crate::model::SidebarDataRequest {
+        submodules: true,
+        ..crate::model::SidebarDataRequest::default()
+    });
+    fixture.state.repos[0].set_submodules(Loadable::Ready(Vec::new()));
+    fixture.run_msg(discard_child_and_readme());
+    let prompt = fixture.prompt();
+
+    let followups = fixture.run_msg_collecting_followups(Msg::AnswerSubmoduleCheckoutPrompt {
+        prompt,
+        policy: SubmoduleCheckoutPolicy::KeepWorkAndCheckOut,
+    });
+    // The action's finish cancels the loads issued before it, so the list
+    // must be asked for again after the last cancellation.
+    let last_cancel = followups
+        .iter()
+        .rposition(|effect| {
+            matches!(
+                effect,
+                Effect::Control(crate::msg::ControlEffect::CancelRepoLoads { .. })
+            )
+        })
+        .unwrap_or(0);
+    assert!(
+        followups[last_cancel..]
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadSubmodules { repo_id: REPO })),
+        "{followups:?}"
     );
 }

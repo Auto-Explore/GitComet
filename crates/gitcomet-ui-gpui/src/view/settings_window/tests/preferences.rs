@@ -1594,6 +1594,43 @@ fn maintenance_toggle_reaches_the_store_and_withdraws_cards(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn submodule_follow_toggle_reaches_the_store(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
+
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    wait_for_store(
+        cx,
+        &store,
+        "the default setting to reach the store",
+        |state| state.submodule_settings.follow_pointers,
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_follow_submodule_pointers(false, cx);
+        });
+    });
+    wait_for_store(
+        cx,
+        &store,
+        "the submodule setting to reach the store",
+        |state| !state.submodule_settings.follow_pointers,
+    );
+}
+
+#[gpui::test]
 fn files_follow_toggle_reaches_the_global_store_setting(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_main_view, cx) =

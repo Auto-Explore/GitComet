@@ -1542,6 +1542,11 @@ impl PopoverHost {
                 prompt: prompt.clone(),
             });
         }
+        if let Some(PopoverKind::SubmoduleCheckoutConfirm(prompt)) = self.popover.as_ref() {
+            self.store.dispatch(Msg::DismissSubmoduleCheckoutPrompt {
+                prompt: prompt.clone(),
+            });
+        }
         if let Some(PopoverKind::ForceDeleteBranchConfirm(prompt)) = self.popover.as_ref() {
             self.store.dispatch(Msg::DismissForceDeleteBranchPrompt {
                 prompt: prompt.clone(),

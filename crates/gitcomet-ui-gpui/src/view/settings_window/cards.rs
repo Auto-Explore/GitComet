@@ -885,6 +885,33 @@ impl SettingsWindowView {
                     }),
                 ),
             )
+            .child(
+                self.toggle_row(
+                    "settings_window_follow_submodule_pointers",
+                    "Move submodules to their new commits",
+                    self.follow_submodule_pointers,
+                    theme,
+                )
+                .border_color(no_separator)
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                        this.set_follow_submodule_pointers(!this.follow_submodule_pointers, cx);
+                    }),
+                ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "settings_window_follow_submodule_pointers_help".to_string())
+                    .px_2()
+                    .pb_2()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(
+                        "When a checkout, pull, hard reset or stash apply changes the commit a repository records for a submodule, check that submodule out at the new commit if it matched the old one. A submodule with uncommitted changes stays where it is. Skipped when Git's submodule.recurse is set, since Git moves submodules itself.",
+                    ),
+            )
     }
 
     fn diff_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {

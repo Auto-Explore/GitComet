@@ -1175,6 +1175,8 @@ pub struct GitCometView {
         Option<gitcomet_state::model::ForceRemoveWorktreePrompt>,
     pub(super) pending_unpushed_submodules_prompt:
         Option<gitcomet_state::model::UnpushedSubmodulesPrompt>,
+    pub(super) pending_submodule_checkout_prompt:
+        Option<gitcomet_state::model::SubmoduleCheckoutPrompt>,
     pub(super) pending_submodule_trust_prompt:
         Option<gitcomet_state::model::SubmoduleTrustPromptState>,
     pub(super) pending_submodule_trust_check:

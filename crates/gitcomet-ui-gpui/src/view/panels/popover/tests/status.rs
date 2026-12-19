@@ -873,6 +873,16 @@ fn staged_submodule_keeps_its_menu_before_the_sidebar_loads(cx: &mut gpui::TestA
             entries.contains(&("View diff in external tool".into(), true)),
             !initialized
         );
+        if initialized {
+            // A staged pointer discards back to HEAD's; Ctrl/Cmd+U stays Unstage.
+            let discard_shortcut = model.items.iter().find_map(|item| match item {
+                ContextMenuItem::Entry {
+                    label, shortcut, ..
+                } if label.as_ref() == "Discard changes" => Some(shortcut.clone()),
+                _ => None,
+            });
+            assert_eq!(discard_shortcut, Some(None), "{entries:?}");
+        }
     }
 }
 

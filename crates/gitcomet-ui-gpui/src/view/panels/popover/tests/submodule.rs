@@ -402,3 +402,67 @@ fn a_push_stopped_for_unpushed_submodules_opens_its_prompt(cx: &mut gpui::TestAp
     crate::view::test_support::redraw(cx);
     assert!(cx.debug_bounds("unpushed_submodules_push_anyway").is_none());
 }
+
+#[gpui::test]
+fn a_discard_stopped_by_the_submodule_guard_opens_its_prompt(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitId, RepoSpec};
+    use gitcomet_core::submodule_checkout::SubmoduleCheckoutRisk;
+    use gitcomet_state::model::{SubmoduleCheckoutOperation, SubmoduleCheckoutPrompt};
+
+    let repo_id = RepoId(1);
+    let mut repo = RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: "/parent".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    let prompt = SubmoduleCheckoutPrompt {
+        generation: 1,
+        repo_id,
+        operation: SubmoduleCheckoutOperation::Discard {
+            paths: vec!["fixtures/syntax_test".into()],
+        },
+        risks: vec![SubmoduleCheckoutRisk {
+            path: "fixtures/syntax_test".into(),
+            checked_out: CommitId("c41f9e2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+            target: CommitId("a1b2c3dbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()),
+            has_inner_changes: true,
+            unreferenced: false,
+        }],
+    };
+    let state = Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(repo_id),
+        submodule_checkout_prompt: Some(prompt.clone()),
+        ..AppState::test_default()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|window, app| {
+        window.activate();
+        view.update(app, |this, cx| {
+            crate::view::test_support::push_test_state(this, state, cx);
+        });
+    });
+    crate::view::test_support::redraw(cx);
+    let open = cx.update(|_window, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .popover_kind_for_tests()
+    });
+    assert_eq!(open, Some(PopoverKind::SubmoduleCheckoutConfirm(prompt)));
+    assert!(
+        cx.debug_bounds("submodule_checkout_keep_checkout")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("submodule_checkout_cancel").is_some());
+
+    let keep_work = cx
+        .debug_bounds("submodule_checkout_keep_work")
+        .expect("Stash and check out button");
+    crate::view::panels::tests::simulate_counted_click(cx, keep_work.center(), 1);
+    crate::view::test_support::redraw(cx);
+    assert!(cx.debug_bounds("submodule_checkout_keep_work").is_none());
+}

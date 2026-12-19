@@ -183,6 +183,14 @@ impl Render for GitCometView {
         {
             self.open_popover_centered(PopoverKind::UnpushedSubmodulesConfirm(prompt), window, cx);
         }
+        if self
+            .pending_submodule_checkout_prompt
+            .as_ref()
+            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.repo_id))
+            && let Some(prompt) = self.pending_submodule_checkout_prompt.take()
+        {
+            self.open_popover_centered(PopoverKind::SubmoduleCheckoutConfirm(prompt), window, cx);
+        }
 
         // A trust check just started: open the trust popover immediately in its
         // pending/spinner state so there is no dead gap while the background

@@ -665,6 +665,48 @@ branch, force pushes, pushes with tags and the push at the end of a Git Flow
 command. Only first-level submodules whose checkouts are initialized are
 checked. If the check itself fails, the push goes ahead.
 
+## Submodule checkouts
+
+GitComet keeps a first-level submodule's checkout on the commit its parent
+records when a discard or another command moves that commit. Deeper
+submodules are left to Git.
+
+### Discarding a submodule change
+
+Discard a submodule's row and GitComet restores its pointer as
+`git checkout -- <file>` restores a file. A moved checkout goes back to the
+staged pointer, keeping what is staged. A staged pointer change alone goes
+back to HEAD's pointer, so the staged list also offers **Discard changes**
+for a submodule. Either way, the submodule is checked out at the restored
+commit.
+
+A submodule that is not loaded is loaded only if its source needs no
+approval; otherwise a notice asks you to load it. Conflicted submodules
+cannot be discarded.
+
+If the checkout could lose work, the discard stops before anything changes
+and a prompt names the submodules. Work at risk is uncommitted changes to
+tracked files, or a checked-out commit no branch or tag contains. A
+submodule whose status or refs cannot be read counts as at risk.
+
+- **Stash and check out** stashes the submodule's changes first.
+- **Branch and check out** first saves a commit no branch holds on a new
+  `gitcomet/kept-<commit>` branch.
+- **Leave checkout as is** discards the other changes and leaves the
+  submodule where it is.
+
+If the checkout fails after a stash, the stashed changes go back into the
+submodule.
+
+### Following moved pointers
+
+After a checkout, pull, hard reset, or stash apply or pop, GitComet checks
+out each submodule whose recorded commit moved, if it matched the old
+commit. A submodule with uncommitted changes stays where it is, and a notice
+says so. To turn this off, clear **Move submodules to their new commits**
+under **Global Settings → Change tracking**. GitComet skips it when Git's
+`submodule.recurse` is set, since Git then moves submodules itself.
+
 ## Skip Git hooks
 
 Open the commit button's options menu and turn on **Skip Git hooks** (`H`) to
