@@ -176,6 +176,7 @@ fn pending_operation_prompts_pin_only_their_repository_until_dismissed() {
             },
         },
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id: id,
             request: crate::model::CommitRequest {
                 message: "message".into(),

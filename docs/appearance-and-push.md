@@ -736,8 +736,9 @@ and **Commit & Push** first ask what to do with them:
 - **Leave and commit** commits and leaves the changes as they are.
 
 The stash runs as part of the commit, so if it fails nothing is committed.
-If the commit fails for any reason other than a sign-in, the shelved changes
-go back into the submodules, unstaged.
+If the commit fails, the shelved changes go back into the submodules,
+unstaged. Retrying after a sign-in shelves them again. If they cannot go
+back, an error names the submodules whose stash still holds them.
 Untracked files stay where they are. An amend does not ask. The answer applies to the tab that asked; if another
 tab is active by then, nothing is committed.
 

@@ -1189,6 +1189,8 @@ pub(super) fn schedule_commit(
 ) {
     let context = commit_context(&request.message, request.hooks);
     let (message, amend, hooks) = (request.message.clone(), request.amend, request.hooks);
+    let finished_shelve = shelve.as_ref().map(|(_, shelve)| shelve.clone());
+    let stranded_tx = msg_tx.clone();
     schedule_repo_action_with_result(
         executor,
         repos,
@@ -1197,10 +1199,22 @@ pub(super) fn schedule_commit(
         if amend { "Amend commit" } else { "Commit" },
         context,
         move |repo| {
+            let report_stranded = |message: String| {
+                send_or_log(
+                    &stranded_tx,
+                    Msg::ReportError {
+                        repo_id: Some(repo_id),
+                        message,
+                    },
+                );
+            };
             let shelved = match &shelve {
-                Some((backend, shelve)) => {
-                    shelve_submodule_changes(backend.as_ref(), repo.as_ref(), shelve)?
-                }
+                Some((backend, shelve)) => shelve_submodule_changes(
+                    backend.as_ref(),
+                    repo.as_ref(),
+                    shelve,
+                    &report_stranded,
+                )?,
                 None => Vec::new(),
             };
             let result = run_with_git_auth(auth, || {
@@ -1210,18 +1224,17 @@ pub(super) fn schedule_commit(
                     repo.commit_with_hooks(&message, identity.as_ref(), hooks)
                 }
             });
-            // A sign-in retry commits again without shelving, so the changes
-            // wait in the stash for it; any other failure gives them back.
-            match result {
-                Err(error) if crate::store::reducer::detect_auth_prompt_kind(&error).is_none() => {
-                    Err(give_back_shelved(&shelved, error))
-                }
-                result => result,
+            // Any failure gives the changes back; a sign-in retry shelves
+            // them again.
+            if result.is_err() {
+                give_back_shelved(&shelved, &report_stranded);
             }
+            result
         },
         move |repo_id, result| InternalMsg::CommitFinished {
             repo_id,
             request,
+            shelve: finished_shelve,
             result,
         },
     );
@@ -1276,6 +1289,7 @@ fn shelve_submodule_changes(
     backend: &dyn GitBackend,
     parent: &dyn GitRepository,
     shelve: &crate::model::SubmoduleShelve,
+    report_stranded: &dyn Fn(String),
 ) -> Result<Vec<Shelved>, Error> {
     let mut shelved = Vec::new();
     for path in &shelve.paths {
@@ -1298,11 +1312,11 @@ fn shelve_submodule_changes(
         match stashed {
             Ok(entry) => shelved.extend(entry),
             Err(error) => {
-                let error = Error::new(ErrorKind::Backend(format!(
+                give_back_shelved(&shelved, report_stranded);
+                return Err(Error::new(ErrorKind::Backend(format!(
                     "Stashing the changes in {} failed, so nothing was committed: {error}",
                     path.display()
-                )));
-                return Err(give_back_shelved(&shelved, error));
+                ))));
             }
         }
     }
@@ -1319,9 +1333,9 @@ fn newest_stash(
         .map(|entry| entry.id))
 }
 
-/// After the commit failed: applies and drops each shelved stash, or, when
-/// that fails, says on `error` where the changes are.
-fn give_back_shelved(shelved: &[Shelved], error: Error) -> Error {
+/// After the commit failed: applies and drops each shelved stash, and reports
+/// through `report_stranded` the submodules whose changes stay stashed.
+fn give_back_shelved(shelved: &[Shelved], report_stranded: &dyn Fn(String)) {
     let stranded: Vec<String> = shelved
         .iter()
         .filter_map(|entry| {
@@ -1339,13 +1353,13 @@ fn give_back_shelved(shelved: &[Shelved], error: Error) -> Error {
             given_back.err().map(|_| entry.path.display().to_string())
         })
         .collect();
-    if stranded.is_empty() {
-        return error;
+    if !stranded.is_empty() {
+        report_stranded(format!(
+            "Nothing was committed, and the changes shelved in {} could not be put back. \
+             They stay in the stash there.",
+            stranded.join(", ")
+        ));
     }
-    Error::new(ErrorKind::Backend(format!(
-        "{error}. The changes shelved in {} stay in its stash: putting them back failed.",
-        stranded.join(", ")
-    )))
 }
 
 pub(super) fn schedule_stash(

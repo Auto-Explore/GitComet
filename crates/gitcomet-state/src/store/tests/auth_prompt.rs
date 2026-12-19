@@ -437,6 +437,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "ship it".to_string(),
                 amend: false,
@@ -457,6 +458,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "ship it".to_string(),
@@ -486,6 +488,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "fixup".to_string(),
                 amend: true,
@@ -506,6 +509,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "fixup".to_string(),
@@ -543,6 +547,7 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             repo_id,
             request: failed.clone(),
             result: Err(auth_error(
@@ -555,6 +560,7 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: failed
         }
@@ -794,6 +800,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
         kind: AuthPromptKind::Passphrase,
         output: Some("auth required".to_string()),
         operation: AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "first".to_string(),
@@ -839,6 +846,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
         kind: AuthPromptKind::Passphrase,
         output: Some("auth required".to_string()),
         operation: AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "second".to_string(),
@@ -1927,10 +1935,10 @@ fn push_anyway_keeps_its_override_through_the_sign_in_retry() {
     clear_staged_git_auth();
 }
 
-/// The stash runs in the commit's own step, so the sign-in retry of a
-/// shelving commit commits without stashing again.
+/// A failed commit gives the shelved changes back, so the sign-in retry of a
+/// shelving commit shelves them again.
 #[test]
-fn a_shelving_commit_stashes_once_and_its_retry_does_not() {
+fn a_shelving_commits_sign_in_retry_shelves_again() {
     let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
@@ -1970,6 +1978,7 @@ fn a_shelving_commit_stashes_once_and_its_retry_does_not() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: Some(shelve.clone()),
             repo_id,
             request: request.clone(),
             result: Err(auth_error(
@@ -1994,6 +2003,7 @@ fn a_shelving_commit_stashes_once_and_its_retry_does_not() {
     );
     assert!(matches!(
         retry.as_slice(),
-        [Effect::Commit { request: sent, shelve: None, .. }] if *sent == request
+        [Effect::Commit { request: sent, shelve: Some(sent_shelve), .. }]
+            if *sent == request && *sent_shelve == shelve
     ));
 }

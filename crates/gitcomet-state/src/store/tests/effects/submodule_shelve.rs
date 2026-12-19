@@ -6,6 +6,7 @@ use super::repository_operations::apply_effect_with_state_for_test;
 use super::*;
 use crate::model::{CommitRequest, SubmoduleShelve};
 use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::services::{CommitOperationOutcome, PullFetchScope};
 
 const REPO: RepoId = RepoId(9540);
 
@@ -64,29 +65,39 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn commit_shelving(parent: &Path, paths: Vec<PathBuf>) {
-    run_effect(
-        parent,
-        Effect::Commit {
-            repo_id: REPO,
-            request: CommitRequest {
-                message: "ship".into(),
-                amend: false,
-                push_after_commit: false,
-                hooks: gitcomet_core::services::GitHooks::Run,
-            },
-            identity: None,
-            auth: None,
-            shelve: Some(SubmoduleShelve {
-                paths,
-                message: "Shelved while committing parent: ship".into(),
-            }),
+    run_effect(parent, shelving_commit(paths));
+}
+
+fn shelving_commit(paths: Vec<PathBuf>) -> Effect {
+    Effect::Commit {
+        repo_id: REPO,
+        request: CommitRequest {
+            message: "ship".into(),
+            amend: false,
+            push_after_commit: false,
+            hooks: gitcomet_core::services::GitHooks::Run,
         },
-    );
+        identity: None,
+        auth: None,
+        shelve: Some(SubmoduleShelve {
+            paths,
+            message: "Shelved while committing parent: ship".into(),
+        }),
+    }
 }
 
 fn run_effect(parent: &Path, effect: Effect) {
+    run_effect_on(parent, |repo| repo, effect);
+}
+
+/// As `run_effect`, with the parent's repository wrapped by `wrap`.
+fn run_effect_on(
+    parent: &Path,
+    wrap: impl FnOnce(Arc<dyn GitRepository>) -> Arc<dyn GitRepository>,
+    effect: Effect,
+) -> (RepositoryRuntimes, AppState) {
     let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
-    let repo = backend.open(parent).unwrap();
+    let repo = wrap(backend.open(parent).unwrap());
     let mut repos = RepositoryRuntimes::default();
     repos.attach_repository_for_test(REPO, repo.clone());
     let mut state = AppState::test_default();
@@ -97,6 +108,7 @@ fn run_effect(parent: &Path, effect: Effect) {
     let executor = super::super::executor::TaskExecutor::new(1);
     apply_effect_with_state_for_test(&executor, &backend, &mut repos, &mut state, effect);
     executor.join();
+    (repos, state)
 }
 
 #[test]
@@ -243,4 +255,202 @@ fn a_discard_that_stashes_in_a_submodule_waits_for_its_stash_actions() {
 
     assert_eq!(git_out(&child, &["rev-parse", "HEAD"]), recorded);
     assert_ne!(git_out(&child, &["stash", "list"]), "");
+}
+
+/// The real parent, whose commit runs `before` and then fails asking for a
+/// signing key's passphrase.
+struct SignInFails {
+    inner: Arc<dyn GitRepository>,
+    before: Box<dyn Fn() + Send + Sync>,
+}
+
+impl GitRepository for SignInFails {
+    fn spec(&self) -> &RepoSpec {
+        self.inner.spec()
+    }
+    fn log_head_page(
+        &self,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<LogPage>> {
+        self.inner.log_head_page(limit, cursor, cancellation)
+    }
+    fn commit_details(&self, id: &CommitId) -> Result<CommitDetails> {
+        self.inner.commit_details(id)
+    }
+    fn reflog_head(&self, limit: usize) -> Result<Vec<ReflogEntry>> {
+        self.inner.reflog_head(limit)
+    }
+    fn current_branch(&self, cancellation: &CancellationToken) -> Result<String> {
+        self.inner.current_branch(cancellation)
+    }
+    fn list_branches(&self, cancellation: &CancellationToken) -> Result<Vec<Branch>> {
+        self.inner.list_branches(cancellation)
+    }
+    fn list_remotes(&self, cancellation: &CancellationToken) -> Result<Vec<Remote>> {
+        self.inner.list_remotes(cancellation)
+    }
+    fn list_remote_branches(&self, cancellation: &CancellationToken) -> Result<Vec<RemoteBranch>> {
+        self.inner.list_remote_branches(cancellation)
+    }
+    fn status(&self, cancellation: &CancellationToken) -> Result<RepoStatus> {
+        self.inner.status(cancellation)
+    }
+    fn diff_unified(&self, target: &DiffTarget) -> Result<String> {
+        self.inner.diff_unified(target)
+    }
+    fn create_branch(&self, name: &str, target: &CommitId) -> Result<()> {
+        self.inner.create_branch(name, target)
+    }
+    fn delete_branch(&self, name: &str) -> Result<()> {
+        self.inner.delete_branch(name)
+    }
+    fn checkout_branch(&self, name: &str) -> Result<()> {
+        self.inner.checkout_branch(name)
+    }
+    fn checkout_commit(&self, id: &CommitId) -> Result<()> {
+        self.inner.checkout_commit(id)
+    }
+    fn stash_create(&self, message: &str, include_untracked: bool) -> Result<()> {
+        self.inner.stash_create(message, include_untracked)
+    }
+    fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>> {
+        self.inner.stash_list(cancellation)
+    }
+    fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+        self.inner.stash_apply(commit)
+    }
+    fn stash_drop(&self, index: usize) -> Result<()> {
+        self.inner.stash_drop(index)
+    }
+    fn stage(&self, paths: &[&Path]) -> Result<()> {
+        self.inner.stage(paths)
+    }
+    fn unstage(&self, paths: &[&Path]) -> Result<()> {
+        self.inner.unstage(paths)
+    }
+    fn commit_with_outcome(&self, message: &str) -> Result<CommitOperationOutcome> {
+        self.inner.commit_with_outcome(message)
+    }
+    fn commit_with_hooks(
+        &self,
+        _message: &str,
+        _identity: Option<&gitcomet_core::commit_identity::CommitIdentity>,
+        _hooks: gitcomet_core::services::GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        (self.before)();
+        Err(Error::new(ErrorKind::Backend(
+            "error: could not read Passphrase for signing key".into(),
+        )))
+    }
+    fn fetch_all(&self, prune: bool) -> Result<CommandOutput> {
+        self.inner.fetch_all(prune)
+    }
+    fn pull(&self, mode: PullMode, scope: PullFetchScope) -> Result<CommandOutput> {
+        self.inner.pull(mode, scope)
+    }
+    fn push_with_output(&self) -> Result<CommandOutput> {
+        self.inner.push_with_output()
+    }
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.inner
+            .discard_worktree_changes_with_submodules(paths, policy, remote_url_policy)
+    }
+}
+
+fn sign_in_fails(
+    before: impl Fn() + Send + Sync + 'static,
+) -> impl FnOnce(Arc<dyn GitRepository>) -> Arc<dyn GitRepository> {
+    move |inner| {
+        Arc::new(SignInFails {
+            inner,
+            before: Box::new(before),
+        })
+    }
+}
+
+fn errors(state: &AppState) -> Vec<String> {
+    state.repos[0]
+        .feedback
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.kind == DiagnosticKind::Error)
+        .map(|entry| entry.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_sign_in_failure_gives_the_shelved_changes_back_and_its_retry_shelves_again() {
+    let _lock = super::super::staged_auth_test_lock();
+    let (_dir, parent) = fixture();
+    let child = parent.join("mods/child");
+    let shelve = SubmoduleShelve {
+        paths: vec![PathBuf::from("mods/child")],
+        message: "Shelved while committing parent: ship".into(),
+    };
+
+    let (mut repos, mut state) = run_effect_on(
+        &parent,
+        sign_in_fails(|| {}),
+        shelving_commit(shelve.paths.clone()),
+    );
+
+    assert_eq!(
+        fs::read_to_string(child.join("child.txt")).unwrap(),
+        "edited\n"
+    );
+    assert_eq!(git_out(&child, &["stash", "list"]), "");
+    let generation = state
+        .auth_prompt
+        .as_ref()
+        .expect("the sign-in prompt opens")
+        .generation;
+    let retry = reduce(
+        &mut repos,
+        &std::sync::atomic::AtomicU64::new(1),
+        &mut state,
+        Msg::SubmitAuthPrompt {
+            generation,
+            username: None,
+            secret: "passphrase".into(),
+        },
+    );
+    assert!(
+        matches!(retry.as_slice(), [Effect::Commit { shelve: Some(retried), .. }] if *retried == shelve),
+        "{retry:?}"
+    );
+}
+
+#[test]
+fn shelved_changes_that_cannot_go_back_say_so_beside_the_sign_in_prompt() {
+    let _lock = super::super::staged_auth_test_lock();
+    let (_dir, parent) = fixture();
+    let child = parent.join("mods/child");
+    // An edit made while the commit ran: the stash no longer applies.
+    let blocking = child.join("child.txt");
+
+    let (_repos, state) = run_effect_on(
+        &parent,
+        sign_in_fails(move || fs::write(&blocking, "meanwhile\n").unwrap()),
+        shelving_commit(vec![PathBuf::from("mods/child")]),
+    );
+
+    assert!(
+        state.auth_prompt.is_some(),
+        "the sign-in prompt still opens"
+    );
+    assert_ne!(git_out(&child, &["stash", "list"]), "");
+    let errors = errors(&state);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("mods/child") && error.contains("stash")),
+        "{errors:?}"
+    );
 }

@@ -515,10 +515,12 @@ pub(super) fn reduce(
         InternalMsg::CommitFinished {
             repo_id,
             request,
+            shelve,
             result,
         } => {
             let finished = result.clone();
-            let mut effects = auth::commit_finished(inputs, repos, state, repo_id, request, result);
+            let mut effects =
+                auth::commit_finished(inputs, repos, state, repo_id, request, shelve, result);
             effects.extend(super::linked_commit::child_commit_finished(
                 inputs, state, repo_id, &finished,
             ));

@@ -277,6 +277,7 @@ fn a_submodule_commit_waiting_for_a_passphrase_keeps_the_plan() {
     let mut state = state();
     start(&mut state, true);
     let operation = AuthRetryOperation::Commit {
+        shelve: None,
         repo_id: CHILD,
         request: request("Fix x", false),
     };

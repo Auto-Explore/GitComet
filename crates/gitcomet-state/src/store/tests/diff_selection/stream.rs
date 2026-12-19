@@ -666,6 +666,7 @@ fn an_operation_that_closes_the_diff_ends_the_stream() {
         (
             "commit",
             Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+                shelve: None,
                 repo_id: REPO,
                 request: crate::model::CommitRequest {
                     message: "commit".to_string(),

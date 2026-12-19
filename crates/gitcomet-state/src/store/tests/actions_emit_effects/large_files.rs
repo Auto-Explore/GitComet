@@ -595,6 +595,7 @@ fn review_commit_and_amend_push_wait_for_running_push() {
             post_head: Some(CommitId("2222222222222222222222222222222222222222".into())),
         });
         let message = InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "ship".into(),
                 amend,
@@ -969,6 +970,7 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "ship".to_string(),
                 amend: false,
