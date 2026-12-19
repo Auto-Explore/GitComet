@@ -118,6 +118,7 @@ fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, in
             path: PathBuf::from("changed.txt"),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         ..Default::default()
     }));

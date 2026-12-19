@@ -4055,6 +4055,7 @@ fn the_uncommitted_changes_row_selects_the_current_worktree(cx: &mut gpui::TestA
                 path: "a.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]
         } else {
             Vec::new()

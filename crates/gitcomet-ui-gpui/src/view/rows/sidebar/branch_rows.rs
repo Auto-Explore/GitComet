@@ -96,7 +96,16 @@ const ROW_NOTE_GAP_PX: f32 = 6.0;
 /// The least a name keeps before the status after it gives way: three letters
 /// at each end and the ellipsis between them.
 const ROW_NAME_FLOOR_PX: f32 = 60.0;
+/// The least a name keeps beside a state that never gives way: a letter or
+/// two and the ellipsis.
+const ROW_NAME_KEPT_PX: f32 = 30.0;
 const MORE_ACTIONS_GLYPH_PX: f32 = 15.0;
+
+/// Whether `name` is surely wider than `floor` px: no letter is under 3px
+/// wide. Spares laying out a copy to measure it.
+fn name_past_floor(name: &str, floor: f32) -> bool {
+    name.len() as f32 * 3.0 > floor
+}
 const OPEN_ENTRY_HOVER_OPACITY: f32 = 0.78;
 pub(in crate::view) const MORE_ACTIONS_TOOLTIP: &str = "More actions";
 
@@ -619,9 +628,7 @@ impl SidebarRowContext {
     /// out and never drawn.
     pub(in crate::view) fn name_floor(&self, name: &SharedString, floor: f32) -> gpui::Div {
         let strut = div().flex_none().h(px(0.0));
-        // No letter is under 3px wide, so a name this long is past the floor
-        // and needs no copy.
-        if name.len() as f32 * 3.0 > floor {
+        if name_past_floor(name, floor) {
             return strut.w(self.px(floor));
         }
         strut
@@ -682,14 +689,19 @@ impl SidebarRowContext {
         self.text_note(selector, text, cx)
     }
 
-    fn state_note(&self, selector: String, text: &'static str, color: gpui::Rgba) -> gpui::Div {
+    fn state_note(
+        &self,
+        selector: String,
+        text: impl Into<SharedString>,
+        color: gpui::Rgba,
+    ) -> gpui::Div {
         self.dot_note(
             selector,
             [div()
                 .flex_none()
                 .whitespace_nowrap()
                 .text_color(color)
-                .child(text)
+                .child(text.into())
                 .into_any_element()],
         )
         .flex_none()
@@ -716,6 +728,45 @@ impl SidebarRowContext {
                     .child(name),
             )
             .child(state)
+            .children(notes.map(|notes| self.gives_way(notes, gap)))
+    }
+
+    /// [`Self::name_state_notes`] for a state that explains a warning glyph:
+    /// the notes go first, then the name `label` is cut down to
+    /// [`ROW_NAME_KEPT_PX`]; the state never gives way. In the narrowest panes
+    /// the row clips it.
+    fn name_kept_state_notes(
+        &self,
+        label: &SharedString,
+        name: impl IntoElement,
+        state: gpui::Div,
+        notes: Option<gpui::Div>,
+    ) -> gpui::Div {
+        let gap = self.px(ROW_NOTE_GAP_PX);
+        let name_box = div()
+            .h_full()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .child(name);
+        // A name under the floor is never cut.
+        let name_box = if name_past_floor(label, ROW_NAME_KEPT_PX) {
+            name_box.min_w(self.px(ROW_NAME_KEPT_PX))
+        } else {
+            name_box.flex_none()
+        };
+        self.fitted_line(gap)
+            .child(
+                div()
+                    .h_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap(gap)
+                    .overflow_hidden()
+                    .child(name_box)
+                    .child(state),
+            )
             .children(notes.map(|notes| self.gives_way(notes, gap)))
     }
 
@@ -1821,6 +1872,8 @@ impl SidebarPaneView {
                 recorded_head,
                 checked_out_head,
                 branch,
+                nested: _,
+                sync,
             } => Self::sidebar_submodule_item_row(
                 this,
                 ctx,
@@ -1831,6 +1884,7 @@ impl SidebarPaneView {
                     recorded_head,
                     checked_out_head,
                     branch,
+                    sync,
                 },
                 cx,
             ),

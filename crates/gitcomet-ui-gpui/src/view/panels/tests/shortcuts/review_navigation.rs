@@ -111,6 +111,7 @@ fn close_commit_details(
         path: "working.rs".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     repo.status = Loadable::Ready(
         gitcomet_core::domain::RepoStatus {
@@ -242,6 +243,7 @@ fn working_copy_repo(staged: &[&str], unstaged: &[&str]) -> RepoState {
                     path: (*path).into(),
                     kind: FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 })
                 .collect(),
         )
@@ -411,6 +413,7 @@ fn review_worktree_files_can_be_focused_from_root_navigation(cx: &mut gpui::Test
                 path: "a.rs".into(),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }],
             line_stats: Default::default(),
         },

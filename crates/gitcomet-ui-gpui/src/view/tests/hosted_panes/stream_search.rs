@@ -59,6 +59,7 @@ pub(super) fn stream_unstaged(
                         path: path.into(),
                         kind: FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),

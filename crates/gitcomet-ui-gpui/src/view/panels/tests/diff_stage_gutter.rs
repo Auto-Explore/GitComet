@@ -854,12 +854,14 @@ fn open_generated_diff_view_with_status(
                 path: format!("src/gen/file_{ix:06}.rs").into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect();
         unstaged.push(gitcomet_core::domain::FileStatus {
             path: path.clone(),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         });
         unstaged.sort_by(|a, b| a.path.cmp(&b.path));
         repo.status = Loadable::Ready(

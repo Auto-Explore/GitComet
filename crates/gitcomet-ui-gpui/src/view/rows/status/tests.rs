@@ -184,6 +184,7 @@ fn file_status(path: &str, kind: FileStatusKind) -> FileStatus {
         path: pb(path),
         kind,
         conflict: None,
+        submodule: None,
     }
 }
 

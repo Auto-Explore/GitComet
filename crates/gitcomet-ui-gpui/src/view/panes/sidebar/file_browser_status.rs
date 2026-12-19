@@ -92,6 +92,7 @@ mod tests {
             path: path.into(),
             kind,
             conflict: None,
+            submodule: None,
         }
     }
 
