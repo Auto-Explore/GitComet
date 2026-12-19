@@ -140,7 +140,7 @@ fn worktree_tooltip_includes_branch_name() {
     }]));
 
     let expanded_key = branch_sidebar::expanded_default_section_storage_key(
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
     )
     .expect("worktrees should support explicit expansion");
     let rows = GitCometView::branch_sidebar_rows_with_collapsed(&repo, &[expanded_key.as_str()]);

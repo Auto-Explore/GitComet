@@ -15,7 +15,7 @@ fn branch_sidebar_branch_label(name: &str) -> SharedString {
 
 fn branch_sidebar_expanded_default_items() -> BTreeSet<String> {
     [
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
         branch_sidebar::submodules_section_storage_key(),
         branch_sidebar::stash_section_storage_key(),
         branch_sidebar::tags_section_storage_key(),

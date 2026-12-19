@@ -417,11 +417,24 @@ impl Default for MaintenancePreferences {
     }
 }
 
-/// What the branch sidebar leaves out in every repository.
+/// Which sections the branch sidebar leaves out in every repository, and
+/// the order it shows the built-in ones in.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct SidebarPreferences {
     /// Keys of the hidden sections; every other section shows.
     pub(super) hidden_sections: Arc<std::collections::BTreeSet<String>>,
+    pub(super) section_order: super::branch_sidebar::section_order::SectionOrder,
+}
+
+#[cfg(test)]
+impl SidebarPreferences {
+    /// Preferences that hide `hidden`, with the sections in the default order.
+    pub(super) fn hiding(hidden: std::collections::BTreeSet<String>) -> Self {
+        Self {
+            hidden_sections: Arc::new(hidden),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -461,8 +474,8 @@ impl UiPreferences {
         if let Some(enabled) = super::preference_sync::current_tab_grouping(cx) {
             preferences.appearance.group_worktree_tabs = enabled;
         }
-        if let Some(hidden) = super::panes::hidden_sections::current_hidden_sections(cx) {
-            preferences.sidebar.hidden_sections = hidden;
+        if let Some(sidebar) = super::panes::section_preferences::current_sidebar_preferences(cx) {
+            preferences.sidebar = sidebar;
         }
         preferences
     }
@@ -586,6 +599,9 @@ impl UiPreferences {
             },
             sidebar: SidebarPreferences {
                 hidden_sections: Arc::new(session.sidebar_hidden_sections.clone()),
+                section_order: super::branch_sidebar::section_order::SectionOrder::from_keys(
+                    &session.sidebar_section_order,
+                ),
             },
             activity: ActivityPreferences {
                 auto_open: session.git_activity_auto_open.unwrap_or_default(),

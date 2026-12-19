@@ -425,7 +425,7 @@ or, for a clean worktree, its HEAD commit.
 The minimized sidebar's section popovers show the rows of folded sections.
 The locate buttons unfold the section that holds the item they scroll to.
 
-## Hiding sidebar sections
+## Hiding and ordering sidebar sections
 
 While the pointer is on a section's header, a **⋮** button shows at the
 header's right end. It opens the section's menu, the one a right-click on the
@@ -450,6 +450,15 @@ Pin the branch you want from its remote’s section.
 **Settings → Sidebar** lists the sections with a switch each. Turn a switch on
 to show its section again, or off to hide it. When every section is hidden,
 the sidebar says so and offers a button that opens that page.
+
+The arrows at the left of a built-in section on that page move it up or down.
+The new order applies to the **Branches** tab and the minimized sidebar in
+every repository and window. **Reset order** puts the built-in sections back
+in their default order: Worktrees, Local Branches, Remote Branches,
+Submodules, git-annex, Stashes and Tags.
+
+A section added by an extension stays before or after the built-in section it
+belongs with, so it moves with that section.
 
 ## Stashes, submodules and tags in the sidebar
 
