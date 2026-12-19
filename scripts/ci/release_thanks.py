@@ -25,7 +25,7 @@ import tempfile
 
 THANKS_HEADING = "## Thanks to everyone who reported issues"
 THANKS_LINE_PREFIX = "* "
-ISSUE_URL_NUMBER = re.compile(r"/issues/(\d+)\b")
+THANKED_ISSUE_NUMBER = re.compile(r" in https://github\.com/[^/\s]+/[^/\s]+/issues/(\d+)$")
 ISSUE_ARGUMENT = re.compile(r"#?(\d+)")
 UNCREDITED_STATE_REASONS = frozenset({"NOT_PLANNED", "DUPLICATE"})
 SEARCH_PAGE_SIZE = 100
@@ -105,7 +105,8 @@ def thanked_issue_numbers(body):
     if section is None:
         return set()
     start, end = section
-    return {int(number) for line in lines[start:end] for number in ISSUE_URL_NUMBER.findall(line)}
+    matches = (THANKED_ISSUE_NUMBER.search(line.rstrip()) for line in lines[start:end])
+    return {int(match.group(1)) for match in matches if match is not None}
 
 
 def reporter_issues(linked, closed, already_thanked):

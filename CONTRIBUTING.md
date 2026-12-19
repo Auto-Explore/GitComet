@@ -247,7 +247,12 @@ The release workflow `.github/workflows/build-release-artifacts.yml` builds and 
 
 ### Release notes
 
-`.github/workflows/release-manual-main.yml` writes the notes with `scripts/ci/release_thanks.py generate`. They hold GitHub's generated list of merged PRs, then a "Thanks to everyone who reported issues" section. That section credits each issue a PR in the release links with `Fixes #N`, and each issue closed as completed since the previous release's tagged commit. Bots are skipped, and so is any issue the previous release already thanked, so an issue closed late is thanked in the next release.
+`.github/workflows/release-manual-main.yml` writes the notes with `scripts/ci/release_thanks.py generate`: GitHub's generated PR list, then a "Thanks to everyone who reported issues" section. The section credits the reporters of:
+
+- issues that a merged PR in the release closes with `Fixes #N`
+- issues closed as completed since the previous release's tagged commit
+
+It skips bots and issues the previous release already thanked, so an issue closed late is thanked in the next release.
 
 To thank reporters in a release that is already published, give the issues as numbers, `#N` or issue URLs:
 

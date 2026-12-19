@@ -62,6 +62,12 @@ class ThankedIssueNumberTests(unittest.TestCase):
         )
         self.assertEqual(release_thanks.thanked_issue_numbers(body), {5, 6})
 
+    def test_an_issue_url_in_a_title_is_not_read_as_thanked(self):
+        body = (f"{release_thanks.THANKS_HEADING}\n"
+                f"* Regression of https://github.com/{REPO}/issues/45 by @b "
+                f"in https://github.com/{REPO}/issues/50\n")
+        self.assertEqual(release_thanks.thanked_issue_numbers(body), {50})
+
     def test_a_body_without_a_thanks_section_thanked_nobody(self):
         self.assertEqual(release_thanks.thanked_issue_numbers("## What's Changed\n* x\n"), set())
 

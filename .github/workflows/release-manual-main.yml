@@ -143,6 +143,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Before the tag push, so a failure here leaves nothing on origin to clean up.
+      - name: Write release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          previous_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ -z "$previous_tag" ]; then
+            echo "::error title=No previous release::Release notes thank reporters since the previous release, and none is published."
+            exit 1
+          fi
+          python3 scripts/ci/release_thanks.py generate --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --target "$GITHUB_SHA" --previous-tag "$previous_tag" > "$RUNNER_TEMP/release-notes.md"
+
       - name: Create annotated tag at current main commit
         run: |
           set -euo pipefail
@@ -160,16 +175,7 @@ jobs:
           PRERELEASE: ${{ needs.validate.outputs.prerelease }}
         run: |
           set -euo pipefail
-          previous_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')"
-          if [ -z "$previous_tag" ]; then
-            echo "::error title=No previous release::Release notes thank reporters since the previous release, and none is published."
-            exit 1
-          fi
-          notes="$RUNNER_TEMP/release-notes.md"
-          python3 scripts/ci/release_thanks.py generate --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
-            --target "$GITHUB_SHA" --previous-tag "$previous_tag" > "$notes"
-
-          args=(release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "GitComet $TAG" --target "$GITHUB_SHA" --notes-file "$notes" --draft)
+          args=(release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "GitComet $TAG" --target "$GITHUB_SHA" --notes-file "$RUNNER_TEMP/release-notes.md" --draft)
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
