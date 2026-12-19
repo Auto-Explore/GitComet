@@ -2067,8 +2067,8 @@ impl SettingsWindowView {
         )
     }
 
-    /// The ▲ and ▼ that move a built-in section, or a blank of the same width
-    /// that keeps the other rows' labels in line.
+    /// The ▲ and ▼ that move a built-in section, or two blanks of their size
+    /// that keep the other rows' labels in line.
     fn sidebar_section_move_buttons(
         &self,
         section: Option<SidebarSection>,
@@ -2084,15 +2084,16 @@ impl SettingsWindowView {
             .self_stretch()
             .flex()
             .items_center()
+            .gap_1()
             .pl_1()
-            .pb_2()
-            .w(size * 2.0 + px(4.0));
+            .pb_2();
         let Some(section) = section else {
-            return column;
+            let blank = || div().flex_none().size(size);
+            return column.child(blank()).child(blank());
         };
         let order = self.sidebar_sections.section_order;
         let mut button = |way: SectionMove| {
-            let (name, icon, tooltip, blocked) = match way {
+            let (name, icon, label, blocked) = match way {
                 SectionMove::Up => (
                     "up",
                     "icons/arrow_up.svg",
@@ -2116,7 +2117,7 @@ impl SettingsWindowView {
             .borderless()
             .square(size)
             .style(components::ButtonStyle::Subtle)
-            .tooltip(tooltip)
+            .tooltip(label.clone())
             .disabled_when(!order.can_move(section, way), blocked)
             .start_slot(svg_icon(
                 icon,
@@ -2126,9 +2127,10 @@ impl SettingsWindowView {
             .on_click(theme, cx, move |this, _, _window, cx| {
                 this.move_sidebar_section(section, way, cx);
             })
+            .flex_none()
+            .aria_label(label)
         };
         column
-            .gap_1()
             .child(button(SectionMove::Up))
             .child(button(SectionMove::Down))
     }
