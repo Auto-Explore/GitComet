@@ -1523,6 +1523,8 @@ fn collapsed_tags_popover_requests_the_tag_list(cx: &mut gpui::TestAppContext) {
     });
     finish_pane_transitions(cx, &view);
     cx.run_until_parked();
+    // The expanded sidebar asked for the tags; wait until the rail's request lands.
+    crate::view::test_support::drain_store_worker(&view, cx);
     assert!(
         !store.snapshot().repos[0].sidebar_data_request.tags,
         "the rail alone does not need the tags"
@@ -1670,6 +1672,7 @@ fn locate_open_file_switches_to_files_and_expands_its_folders(cx: &mut gpui::Tes
         view.update(app, |this, cx| this.locate_open_file_in_explorer(cx));
     });
     cx.run_until_parked();
+    crate::view::test_support::drain_store_worker(&view, cx);
 
     cx.update(|_window, app| {
         let state = view.read(app).store.snapshot();
