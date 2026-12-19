@@ -344,7 +344,7 @@ GitComet keeps local crash reports and recent session diagnostics in:
 
 GitComet offers a report on the next launch after it records a fatal Rust panic
 or finds an operating-system crash record for the exact previous session. The
-banner shows the observed crash time or the time the OS logged the event. The
+notification shows the observed crash time or the time the OS logged the event. The
 prefilled GitHub issue can include the app version, environment, and confirmed
 failure details. Windows reports include the faulting module and its offset
 when the matching event provides them. A Rust panic observation in the local

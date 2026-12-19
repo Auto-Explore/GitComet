@@ -446,15 +446,6 @@ fn error_toasts(
     })
 }
 
-#[test]
-fn auth_prompt_banner_colors_use_accent_palette() {
-    let theme = AppTheme::gitcomet_light();
-    let (bg, border) = GitCometView::auth_prompt_banner_colors(theme);
-
-    assert_eq!(bg, with_alpha(theme.colors.accent.foreground, 0.15));
-    assert_eq!(border, with_alpha(theme.colors.accent.foreground, 0.3));
-}
-
 #[gpui::test]
 fn apply_state_snapshot_routes_command_errors_into_error_toasts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -2082,4 +2073,71 @@ fn explicit_crash_dismissal_retries_private_cleanup_before_acknowledging(
     assert!(!path.exists());
     assert!(!private.exists());
     view.read_with(cx, |view, _| assert!(view.startup_crash_report.is_none()));
+}
+
+#[gpui::test]
+fn auth_prompt_is_a_toast_that_stays_until_answered(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+
+    let mut state = AppState::test_default();
+    state.auth_prompt = Some(AuthPromptState {
+        generation: 1,
+        challenge: None,
+        status: AuthPromptStatus::AwaitingInput,
+        kind: AuthPromptKind::Passphrase,
+        output: Some("Enter passphrase for key '/home/me/.ssh/id_ed25519':".to_string()),
+        operation: AuthRetryOperation::Clone {
+            url: "git@example.com:repo.git".to_string(),
+            dest: PathBuf::from("/tmp/repo"),
+        },
+    });
+    let state = Arc::new(state);
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.apply_state_snapshot(Arc::clone(&state), cx)
+        });
+        let _ = window.draw(app);
+    });
+
+    let prompt_bounds = cx
+        .debug_bounds("auth_prompt_toast")
+        .expect("the passphrase prompt is a toast");
+    let stack_bounds = cx
+        .debug_bounds("toast_stack")
+        .expect("the prompt sits in the toast stack");
+    assert!(stack_bounds.contains(&prompt_bounds.center()));
+    cx.update(|_window, app| {
+        let prompts = view.read(app).toast_host.read(app).prompts_for_tests().to_vec();
+        assert!(
+            matches!(prompts.as_slice(), [toast_host::PromptToast::Auth(prompt)] if prompt.title == "Passphrase required"),
+            "{prompts:?}"
+        );
+    });
+
+    // Unlike other toasts it never times out.
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    assert!(cx.debug_bounds("auth_prompt_confirm").is_some());
+
+    let cleared = Arc::new(AppState::test_default());
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.apply_state_snapshot(Arc::clone(&cleared), cx)
+        });
+        let _ = window.draw(app);
+    });
+    assert!(cx.debug_bounds("auth_prompt_toast").is_none());
+    cx.update(|_window, app| {
+        assert!(
+            view.read(app)
+                .toast_host
+                .read(app)
+                .prompts_for_tests()
+                .is_empty()
+        );
+    });
 }
