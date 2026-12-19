@@ -14,6 +14,11 @@ Keep baseline reports under `target/profiling/ci-baseline` and candidate reports
 These are local build outputs. Regenerate missing baselines from the base revision in a clean checkout with the same toolchain.
 Compile, execute and run doctests for `workspace` before doing the same for `app-gui`. The two builds can replace the same application executable.
 
+The local Linux x86-64 baseline used Rust 1.100.1, nextest 0.9.152, ten build jobs and four test threads per harness.
+All 13,967 active workspace tests passed with 78 ignored. All 576 GUI application tests and both doctest commands passed.
+Workspace compilation took 364.2 seconds and execution took 567.6 seconds. GUI application compilation took 84.6 seconds and execution took 14.3 seconds.
+The machine was shared. Use these results for local comparison only.
+
 ## Baseline and objectives
 
 Across 21 successful Intel jobs sampled December 15–18, 2026, the median job took 75m 39s.
@@ -33,11 +38,16 @@ Keep the [reporting tool's](../scripts/ci/report.py) 30-minute Intel target as t
 
 - [x] Allow manual single-lane runs of [Cross-Platform Tests](../.github/workflows/cross-platform-tests.yml). Preserve the full required matrix. Keep experiments read-only on shared caches.
 - [x] Include auxiliary executables in inventory fingerprints and reject changed binaries before reuse.
-- [ ] Separate download, extraction, compilation, inventory, execution, packing and upload timings.
-- [ ] Split the cache into shared OS sources and compatible compiled dependencies. Use Zstandard, preserve Git hardlinks and timestamps, validate manifests and archive paths, and support either layer missing. Align Fedora's restore path and compression with Ubuntu.
-- [ ] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,856 MiB per Windows architecture, 640 MiB per OS source layer and 64 MiB for audit. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility.
+- [x] Separate download, extraction, compilation, inventory, execution, packing and upload timings.
+- [x] Split the cache into shared OS sources and compatible compiled dependencies. Use Zstandard, preserve Git hardlinks and timestamps, validate manifests and archive paths, and support either layer missing. Align Fedora's restore path and compression with Ubuntu.
+- [x] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,856 MiB per Windows architecture, 640 MiB per OS source layer and 64 MiB for audit. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility. Hosted sizes remain part of the rollout checks below.
 - [ ] Trace Cargo fingerprints on an exact Intel hit. Investigate `vendor/block` invalidating `gpui-ce`. Only cache this external dependency if confirmed, with source content and freshness verified. Exclude credentials, workspace artifacts and results.
 - [ ] Trial `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test`. Preserve release, benchmark and runtime-sensitive settings. The initial local pair used 24% less compiler CPU but only 2% less elapsed build time.
+
+The Linux cache round trip used empty directories at the original absolute paths.
+The source and compiled layers were 573 and 826 MiB respectively, rounded up. Together they unpacked in 15.6 seconds.
+Cargo reported all 1,114 external workspace artifacts fresh. Moving Cargo home invalidated them, so the compiled key includes the build and Cargo home paths.
+The proposed maximum with both Intel images and the audit reserve is 7,744 MiB. Check the [cache diagnostics](windows-test-runtime.md) and repository storage to verify retention during image rollouts.
 
 ### Remove repeated test work
 

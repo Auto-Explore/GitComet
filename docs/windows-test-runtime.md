@@ -46,6 +46,25 @@ default `all` and every required CI call run all seven native platforms and
 Fedora. Manual measurements can restore shared caches. Only successful
 default-branch push jobs publish them.
 
+The [cache helper](../scripts/ci/cache.py) writes two independent Zstandard
+archives. The shared OS layer contains downloads, the registry index and
+the locked Git checkouts with their object databases. Intel macOS and both
+Windows architectures also restore compiled external units with the unpacked
+registry sources they used. Cargo can refill either missing layer. A compatible
+prefix hit can reuse dependencies after a lockfile change. Changes to the
+toolchain, image, feature context, build paths, linker, flags or profiles
+require a new compiled bundle. Bump `ARCHIVE_VERSION` when changing the
+archive format or the set of inputs it contains.
+
+Read `cache-restore.json` in the CI diagnostics for each layer's hit type,
+`download_seconds` and unpack `seconds`. The two `cache-{layer}.json` files
+record packing time and bytes when a bundle is built. Transfer measurements
+include action overhead. `upload_seconds` measures a save attempt. Check
+the cache action log for confirmation. Use `timings.jsonl` for separate
+compilation, inventory, test and doctest times. Inspect repository storage
+with `python3 scripts/ci/report.py caches` before changing the
+[cache budgets](../scripts/ci/cache-budgets.toml).
+
 ```sh
 python scripts/ci/runtime.py target/profiling/throughput --samples 3 --session first \
   --schedule balanced --nextest-profile ci-throughput --batch-pure-tests on

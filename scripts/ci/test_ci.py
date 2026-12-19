@@ -535,12 +535,10 @@ class CacheTests(unittest.TestCase):
             before = cache.cache_keys("windows-arm64-workspace-ci-test")
             self.assertTrue(before["source-restore-key"].startswith(f"{cache.PREFIX}sources-windows-"))
             self.assertTrue(before["source-key"].startswith(before["source-restore-key"]))
-            # A packing change must not prefix-restore bundles the old packer wrote.
-            packer = root / "cache.py"
-            packer.write_text("changed packer")
-            with patch.object(cache, "__file__", str(packer)):
-                self.assertFalse(cache.cache_keys("windows-arm64-workspace-ci-test")["source-key"]
-                                 .startswith(before["source-restore-key"]))
+            with patch.object(cache, "PREFIX", "gitcomet-ci-next-"):
+                updated = cache.cache_keys("windows-arm64-workspace-ci-test")
+                self.assertFalse(updated["source-key"].startswith(before["source-restore-key"]))
+                self.assertFalse(updated["key"].startswith(before["restore-key"]))
             lock.write_text("dependencies v2")
             after = cache.cache_keys("windows-arm64-workspace-ci-test")
             self.assertNotEqual(before["key"], after["key"])
@@ -562,6 +560,36 @@ class CacheTests(unittest.TestCase):
                     self.assertNotEqual(image_before["restore-key"], image_after["restore-key"])
                     self.assertEqual(other["source-key"], image_after["source-key"])
 
+    def test_only_relevant_build_inputs_change_the_compiled_prefix(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(cache, "ROOT", Path(directory)), \
+                patch.object(cache.platform, "platform", return_value="macOS"), \
+                patch.object(cache.platform, "system", return_value="Darwin"), \
+                patch.object(cache.subprocess, "check_output", return_value=b"rustc test"), \
+                patch.dict(os.environ, {}, clear=True):
+            root = Path(directory)
+            (root / "Cargo.lock").write_text("lock")
+            context = "macos15-x64-workspace-ci-test"
+            original = cache.cache_keys(context)
+            for name in ("scripts/windows/windows-lld-linker.cmd", "scripts/linux/mold-linker.sh",
+                         "scripts/ci/run.py", "scripts/ci/cache.py"):
+                tool = root / name
+                tool.parent.mkdir(parents=True, exist_ok=True)
+                tool.write_text("unrelated change")
+                self.assertEqual(cache.cache_keys(context), original)
+            for flag in ("RUSTFLAGS", "CARGO_HOME", "CARGO_PROFILE_CI_TEST_OPT_LEVEL", "MACOSX_DEPLOYMENT_TARGET",
+                         "CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER", "CC", "CXXFLAGS"):
+                with self.subTest(flag=flag), patch.dict(os.environ, {flag: "new"}):
+                    changed = cache.cache_keys(context)
+                    self.assertNotEqual(changed["restore-key"], original["restore-key"])
+                    self.assertEqual(changed["source-key"], original["source-key"])
+            with patch.dict(cache.CONTEXTS, {"app-gui": ["--new-feature"]}):
+                self.assertNotEqual(cache.cache_keys(context)["restore-key"], original["restore-key"])
+            with patch.object(cache.platform, "system", return_value="Windows"):
+                windows = cache.cache_keys("windows-arm64-workspace-ci-test")
+                (root / "scripts/windows/windows-lld-linker.cmd").write_text("new linker")
+                self.assertNotEqual(cache.cache_keys("windows-arm64-workspace-ci-test")["restore-key"],
+                                    windows["restore-key"])
+
     def test_compatible_prefix_restore_reports_actual_bundle_mode(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(cache, "ROOT", Path(directory)), \
                 patch.object(cache, "REPORTS", Path(directory) / "target/ci-reports"), \
@@ -572,7 +600,7 @@ class CacheTests(unittest.TestCase):
             source = root / "source"
             source.write_text("retained timestamp")
             os.utime(source, (1700000000, 1700000000))
-            bundle = root / "cache.tar.gz"
+            bundle = root / "cache.tar.zst"
             unit = "target/ci-test/build/external/0123456789abcdef/out/libexternal-0123456789abcdef.rlib"
             cache.write_bundle(bundle, [(source, "cargo/registry/src/source"), (source, unit)], mode="compiled")
             details = cache.restore(bundle, root / "cargo", root / "target")
@@ -581,12 +609,23 @@ class CacheTests(unittest.TestCase):
             self.assertEqual((root / unit).stat().st_mtime, 1700000000)
             reports = root / "target/ci-reports"
             reports.mkdir()
-            (reports / "cache-unpack.json").write_text(json.dumps(details))
+            (reports / "cache-unpack-compiled.json").write_text(json.dumps(details))
             cache.report_restore()
             state = json.loads((reports / "cache-restore.json").read_text())
             self.assertEqual(state["mode"], "compiled")
             self.assertEqual(state["CI_CACHE_HIT"], "false")
             self.assertEqual(state["CI_CACHE_RESTORED"], "true")
+            self.assertEqual(state["compiled"]["hit"], "prefix")
+            self.assertEqual(state["sources"]["hit"], "miss")
+            sources = dict(mode="sources", bytes=201, seconds=4.5)
+            (reports / "cache-unpack-sources.json").write_text(json.dumps(sources))
+            with patch.dict(os.environ, {"CI_SOURCE_MATCHED_KEY": "exact", "CI_SOURCE_HIT": "true"}):
+                cache.report_restore()
+                both = json.loads((reports / "cache-restore.json").read_text())
+                self.assertEqual(both["mode"], "compiled")
+                self.assertEqual(both["sources"]["hit"], "exact")
+                self.assertEqual(both["bytes"], bundle.stat().st_size + 201)
+                self.assertAlmostEqual(both["seconds"], details["seconds"] + 4.5, places=3)
             with patch.dict(os.environ, {"CI_COLD_CACHE": "true"}):
                 cache.report_restore()
                 self.assertEqual(json.loads((reports / "cache-restore.json").read_text())["mode"], "bypassed")
@@ -595,15 +634,94 @@ class CacheTests(unittest.TestCase):
         def entry(key, created_at, scope="refs/heads/dev"):
             return {"key": key, "ref": scope, "created_at": created_at}
         with patch.object(report, "COMPILED_BUDGETS_MIB", {"windows-x64-workspace-ci-test": 1}):
-            older = entry("gitcomet-ci-v2-compiled-windows-x64-workspace-ci-test-compat-old", "2026-09-19")
-            newer = entry("gitcomet-ci-v2-compiled-windows-x64-workspace-ci-test-compat-new", "2026-09-20")
-            other_scope = entry("gitcomet-ci-v2-compiled-windows-x64-workspace-ci-test-compat-old", "2026-09-19",
+            older = entry("gitcomet-ci-v3-compiled-windows-x64-workspace-ci-test-image.compat-old", "2026-09-19")
+            newer = entry("gitcomet-ci-v3-compiled-windows-x64-workspace-ci-test-image.compat-new", "2026-09-20")
+            other_scope = entry("gitcomet-ci-v3-compiled-windows-x64-workspace-ci-test-image.compat-old", "2026-09-19",
                                 "refs/heads/main")
-            sources = entry("gitcomet-ci-v2-sources-windows-layout1-deps", "2026-09-19")
-            relaid_sources = entry("gitcomet-ci-v2-sources-windows-layout2-deps", "2026-09-20")
+            sources = entry("gitcomet-ci-v3-sources-windows-olddeps", "2026-09-19")
+            relaid_sources = entry("gitcomet-ci-v3-sources-windows-newdeps", "2026-09-20")
             unrelated = entry("release-cache", "2026-09-18")
             obsolete = report.obsolete_caches([older, newer, other_scope, sources, relaid_sources, unrelated])
         self.assertCountEqual(obsolete, [older, sources])
+
+    def test_pruning_covers_alternating_intel_images_without_reusing_an_incompatible_bundle(self):
+        context = "macos15-x64-workspace-ci-test"
+        def bundle(image, build, day):
+            return {"key": f"gitcomet-ci-v3-compiled-{context}-{image}.{build}-deps{day}",
+                    "ref": "refs/heads/dev", "created_at": f"2026-12-{day}", "size_in_bytes": 100}
+        first = bundle("first", "a", 12)
+        older = bundle("second", "a", 13)
+        current = bundle("third", "b", 14)
+        previous = bundle("second", "b", 15)
+        latest = bundle("second", "b", 16)
+        legacy = dict(latest, key=f"gitcomet-ci-v2-compiled-{context}-compat-deps")
+        oldsource = dict(legacy, key="gitcomet-ci-v2-sources-darwin-layout-deps")
+        other = dict(legacy, key="release-cache")
+        entries = [first, older, current, previous, latest, legacy, oldsource, other]
+        obsolete = [first, older, previous, legacy, oldsource]
+        self.assertCountEqual(report.obsolete_caches(entries), obsolete)
+        with patch.object(report, "CACHE_ALLOWANCE_BYTES", 150):
+            self.assertCountEqual(report.obsolete_caches(entries), [*obsolete, current])
+        self.assertCountEqual(report.obsolete_caches(entries, repository_limit=250), [*obsolete, current])
+
+    def test_unknown_repository_limit_disables_only_the_optional_image(self):
+        caches = [
+            {"id": 1, "key": "gitcomet-ci-v3-compiled-macos15-x64-workspace-ci-test-new.compat-deps",
+             "size_in_bytes": 100, "created_at": "2026-12-17"},
+            {"id": 2, "key": "gitcomet-ci-v3-compiled-macos15-x64-workspace-ci-test-old.compat-deps",
+             "size_in_bytes": 100, "created_at": "2026-12-16"},
+            {"id": 3, "key": "release", "size_in_bytes": 200, "created_at": "2026-12-18"},
+        ]
+        requests = []
+        def request(endpoint, method="GET"):
+            requests.append((method, endpoint))
+            if method == "GET":
+                raise subprocess.CalledProcessError(1, ["gh", "api"])
+
+        with patch.object(report, "pages", return_value=caches), patch.object(report, "api", side_effect=request), \
+                patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), redirect_stderr(io.StringIO()) as output, \
+                redirect_stdout(io.StringIO()) as summary:
+            report.manage_caches("owner/repo", prune=True)
+        self.assertIn("::warning::", output.getvalue())
+        self.assertEqual(json.loads(summary.getvalue())["repository_cache_bytes"], 300)
+        self.assertEqual(requests, [("GET", "repos/owner/repo/actions/cache/storage-limit"),
+                                    ("DELETE", "repos/owner/repo/actions/caches/2")])
+
+    def test_cache_transfer_times_are_separate_and_misses_do_not_unpack_a_stale_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cargo, target, metadata = self.cache_job(root)
+            bundle = root / "sources.tar.zst"
+            self.run_cache(root, metadata, "pack-sources", "--bundle", str(bundle), "--cargo-home", str(cargo))
+            before_upload = json.loads((target / "ci-reports/cache-sources.json").read_bytes())
+            self.run_cache(root, metadata, "record-upload", "--layer", "sources",
+                           "--transfer-start", str(time.monotonic() - 3))
+            packed = json.loads((target / "ci-reports/cache-sources.json").read_bytes())
+            self.assertGreaterEqual(packed["upload_seconds"], 3)
+            self.assertEqual(packed["seconds"], before_upload["seconds"])
+            for matched in ("false", "true"):
+                self.run_cache(root, metadata, "restore", "--layer", "sources", "--matched", matched,
+                               "--bundle", str(bundle), "--cargo-home", str(root / "restored"),
+                               "--transfer-start", str(time.monotonic() - 5))
+                unpacked = json.loads((target / "ci-reports/cache-unpack-sources.json").read_bytes())
+                self.assertGreaterEqual(unpacked["download_seconds"], 5)
+                self.assertEqual((root / "restored").exists(), matched == "true")
+                self.assertEqual(unpacked["bytes"], bundle.stat().st_size if matched == "true" else 0)
+
+    def test_actions_restore_both_layers_with_the_same_paths_on_fedora(self):
+        github = Path(__file__).resolve().parents[2] / ".github"
+        setup = (github / "actions/ci-setup/action.yml").read_text(encoding="utf-8")
+        finish = (github / "actions/ci-finish/action.yml").read_text(encoding="utf-8")
+        self.assertNotIn("lookup-only", setup)
+        for layer in ("sources", "compiled"):
+            path = f"target/ci-cache/{layer}.tar.zst"
+            self.assertIn(f"path: {path}", setup)
+            self.assertIn(f"path: {path}", finish)
+            self.assertIn(f"restore --layer {layer} --bundle {path}", setup)
+            self.assertIn(f"--bundle {path}", finish)
+            self.assertIn(f"record-upload --layer {layer}", finish)
+        workflow = (github / "workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
+        self.assertRegex(workflow, r"dnf -y install .*\bzstd\b")
 
     def test_roundtrip_preserves_dependency_and_source_but_no_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -615,8 +733,8 @@ class CacheTests(unittest.TestCase):
             source.chmod(0o755)
             os.utime(source, (1700000000, 1700000000))
             (cargo / "credentials.toml").write_text("never archive")
-            bundle = root / "bundle.tar.gz"
-            cache.write_bundle(bundle, list(cache.extracted_entries(cargo, {"demo-1.0"}, [])))
+            bundle = root / "bundle.tar.zst"
+            cache.write_bundle(bundle, cache.registry_entries(cargo, "src", {"demo-1.0"}), mode="compiled")
             restored = root / "restored"
             cache.restore(bundle, restored, root / "target")
             result = restored / source.relative_to(cargo)
@@ -636,9 +754,11 @@ class CacheTests(unittest.TestCase):
             for path in (module, nested, artifact):
                 path.parent.mkdir(parents=True)
                 path.write_text("content")
-            bundle = root / "bundle.tar.gz"
-            cache.write_bundle(bundle, list(cache.extracted_entries(cargo, {"cc-1.4.7"}, [checkout])))
+            bundle = root / "bundle.tar.zst"
             restored = root / "restored"
+            cache.write_bundle(bundle, cache.registry_entries(cargo, "src", {"cc-1.4.7"}), mode="compiled")
+            cache.restore(bundle, restored, root / "target")
+            cache.write_bundle(bundle, cache.source_entries(cargo, set(), [checkout]), mode="sources")
             cache.restore(bundle, restored, root / "target")
             for kept in (module, nested):
                 self.assertEqual((restored / kept.relative_to(cargo)).read_text(), "content")
@@ -647,14 +767,74 @@ class CacheTests(unittest.TestCase):
     def test_archive_cannot_escape_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            bundle = root / "bundle.tar.gz"
-            with tarfile.open(bundle, "w:gz") as archive:
-                member = tarfile.TarInfo("cargo/../escaped")
-                member.size = 1
-                archive.addfile(member, io.BytesIO(b"x"))
-            with self.assertRaises(tarfile.FilterError):
-                cache.restore(bundle, root / "cargo", root / "target")
+            bundle = root / "bundle.tar.zst"
+            bad = root / "source"
+            bad.write_text("invalid")
+            for name in ("cargo/registry/src/../../../escaped", "cargo/credentials.toml", "cargo/git/db/unrelated",
+                         "target/ci-test/gitcomet", "cache-manifest.json"):
+                with self.subTest(member=name), self.assertRaises((ValueError, tarfile.FilterError)):
+                    cache.write_bundle(bundle, [(bad, name)], mode="compiled")
+                    cache.restore(bundle, root / "cargo", root / "target")
             self.assertFalse((root / "escaped").exists())
+            self.assertFalse((root / "cargo/credentials.toml").exists())
+
+    def test_cache_links_cannot_redirect_extraction_out_of_the_layer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path, target in (("target/ci-test/build/pkg/link", "../../unrelated"),
+                                 ("cargo/registry/src/pkg/link", "../../index")):
+                bundle = root / "links.tar.zst"
+                with tarfile.open(bundle, "w:zst") as archive:
+                    data = b'{"version":3,"mode":"compiled"}'
+                    header = tarfile.TarInfo("cache-manifest.json")
+                    header.size = len(data)
+                    archive.addfile(header, io.BytesIO(data))
+                    link = tarfile.TarInfo(path)
+                    link.type = tarfile.SYMTYPE
+                    link.linkname = target
+                    archive.addfile(link)
+                with self.subTest(path=path), self.assertRaises(tarfile.FilterError):
+                    cache.restore(bundle, root / "cargo", root / "target")
+
+    @unittest.skipIf(os.name == "nt", "Windows checkout symlinks require special privileges")
+    def test_sources_preserve_relative_checkout_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cargo, target, metadata = self.cache_job(root)
+            checkout = cargo / "git/checkouts/gpui-0000/abcdef0"
+            original = checkout / "original"
+            original.write_text("source")
+            alias = checkout / "alias"
+            alias.symlink_to("original")
+            bundle = root / "bundle.tar.zst"
+            self.run_cache(root, metadata, "pack-sources", "--bundle", str(bundle), "--cargo-home", str(cargo))
+            restored = root / "restored"
+            cache.restore(bundle, restored, target, expected="sources")
+            restored_alias = restored / alias.relative_to(cargo)
+            self.assertEqual(restored_alias.readlink(), Path("original"))
+            self.assertEqual(restored_alias.read_text(), "source")
+
+    def test_sources_preserve_git_hardlinks_and_require_a_matching_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cargo, target, metadata = self.cache_job(root)
+            pack = cargo / "git/db/gpui-0000/objects/pack/pack-1.pack"
+            copy = cargo / "git/checkouts/gpui-0000/abcdef0/.git/objects/pack/pack-1.pack"
+            copy.parent.mkdir(parents=True)
+            copy.hardlink_to(pack)
+            bundle = root / "bundle.tar.zst"
+            self.run_cache(root, metadata, "pack-sources", "--bundle", str(bundle), "--cargo-home", str(cargo))
+            self.assertEqual(bundle.read_bytes()[:4], b"\x28\xb5\x2f\xfd")
+            restored = root / "restored"
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                cache.restore(bundle, restored, target, expected="compiled")
+            self.assertFalse(restored.exists())
+            cache.restore(bundle, restored, target, expected="sources")
+            self.assertTrue((restored / copy.relative_to(cargo)).samefile(restored / pack.relative_to(cargo)))
+            with tarfile.open(bundle, "w:zst") as archive:
+                archive.add(pack, arcname="cargo/git/db/foo/pack")
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                cache.restore(bundle, restored, target)
 
     def test_dependency_cache_excludes_workspace_and_vendored_code(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(cache, "REPORTS", Path(directory) / "reports"):
@@ -744,6 +924,7 @@ class CacheTests(unittest.TestCase):
 
     def run_cache(self, root, metadata, *arguments):
         with patch.object(cache, "ROOT", root), patch.object(cache, "REPORTS", root / "target/ci-reports"), \
+                patch.dict(os.environ, {"GITHUB_OUTPUT": ""}), \
                 patch.object(sys, "argv", ["cache.py", *arguments]), \
                 patch.object(cache.subprocess, "check_output", return_value=json.dumps(metadata).encode()), \
                 redirect_stdout(io.StringIO()) as printed:
@@ -755,21 +936,16 @@ class CacheTests(unittest.TestCase):
         cache.restore(bundle, restored / "cargo-home", restored / "target")
         return {path.relative_to(restored).as_posix() for path in restored.rglob("*") if path.is_file()}
 
-    def test_compiled_bundle_keeps_this_jobs_units_and_current_sources_only(self):
+    def test_compiled_bundle_keeps_only_this_jobs_units_and_unpacked_registry_sources(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(cache.COMPILED_BUDGETS_MIB, {"fixture-workspace-ci-test": 1}, clear=True):
             root = Path(directory)
             cargo, target, metadata = self.cache_job(root)
-            bundle = root / "bundle.tar.gz"
+            bundle = root / "bundle.tar.zst"
             self.run_cache(root, metadata, "pack-compiled", "--context", "fixture-workspace-ci-test", "--bundle", str(bundle),
                            "--cargo-home", str(cargo), "--target", str(target))
             self.assertEqual(self.restored_files(root, bundle), {
-                "cargo-home/registry/cache/index-0000/serde-1.0.2.crate",
-                "cargo-home/registry/cache/index-0000/windows-0.62.2.crate",
-                "cargo-home/registry/index/index-0000/.cache/se/rd/serde",
                 "cargo-home/registry/src/index-0000/serde-1.0.2/src/lib.rs",
-                "cargo-home/git/db/gpui-0000/objects/pack/pack-1.pack",
-                "cargo-home/git/checkouts/gpui-0000/abcdef0/src/lib.rs",
                 "target/ci-test/build/serde/1111111111111111/out/libserde-1111111111111111.rlib",
                 "target/ci-test/build/serde/1111111111111111/fingerprint/lib-serde",
                 "target/ci-test/build/serde/3333333333333333/out/build_script_build",
@@ -779,7 +955,7 @@ class CacheTests(unittest.TestCase):
 
     def pack_compiled_fixture(self, root, cargo, target, metadata):
         self.run_cache(root, metadata, "pack-compiled", "--context", "fixture-workspace-ci-test",
-                       "--bundle", str(root / "bundle.tar.gz"), "--cargo-home", str(cargo), "--target", str(target))
+                       "--bundle", str(root / "bundle.tar.zst"), "--cargo-home", str(cargo), "--target", str(target))
 
     def test_compiled_pack_refuses_a_build_directory_layout_it_does_not_know(self):
         # Rust 1.100 moved every unit into build/<package>/<unit>/. The packer of the time matched none of them,
@@ -795,7 +971,7 @@ class CacheTests(unittest.TestCase):
             messages.write_text(json.dumps(earlier_layout) + "\n" + messages.read_text())
             with self.assertRaisesRegex(RuntimeError, r"libserde-1111111111111111\.rlib in .* build directory layout"):
                 self.pack_compiled_fixture(root, cargo, target, metadata)
-            self.assertFalse((root / "bundle.tar.gz").exists())
+            self.assertFalse((root / "bundle.tar.zst").exists())
 
     def test_compiled_pack_refuses_a_unit_cargo_reported_but_did_not_leave(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -805,7 +981,7 @@ class CacheTests(unittest.TestCase):
             shutil.rmtree(target / "ci-test/build/serde/3333333333333333")
             with self.assertRaisesRegex(RuntimeError, "ci-test/build/serde/3333333333333333, which is not a directory"):
                 self.pack_compiled_fixture(root, cargo, target, metadata)
-            self.assertFalse((root / "bundle.tar.gz").exists())
+            self.assertFalse((root / "bundle.tar.zst").exists())
 
     def test_compiled_pack_refuses_a_job_that_built_no_external_unit(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -816,7 +992,7 @@ class CacheTests(unittest.TestCase):
             messages.write_text("".join(line + "\n" for line in messages.read_text().splitlines() if "serde" not in line))
             with self.assertRaisesRegex(RuntimeError, "report no external unit"):
                 self.pack_compiled_fixture(root, cargo, target, metadata)
-            self.assertFalse((root / "bundle.tar.gz").exists())
+            self.assertFalse((root / "bundle.tar.zst").exists())
 
     def test_check_compiled_finds_what_a_pack_would_hold_without_packing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -843,7 +1019,7 @@ class CacheTests(unittest.TestCase):
             cargo, target, metadata = self.cache_job(root)
             (target / "ci-test/build/serde/1111111111111111/out/libserde-1111111111111111.rlib").write_bytes(
                 os.urandom(2 * 1024**2))
-            bundle = root / "bundle.tar.gz"
+            bundle = root / "bundle.tar.zst"
             with self.assertRaisesRegex(RuntimeError, "over its 1 MiB budget"):
                 self.run_cache(root, metadata, "pack-compiled", "--context", "fixture-workspace-ci-test", "--bundle", str(bundle),
                                "--cargo-home", str(cargo), "--target", str(target))
@@ -862,7 +1038,7 @@ class CacheTests(unittest.TestCase):
             messages.write_text(messages.read_text().replace(
                 "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.2",
                 "serde 1.0.2 (registry+https://github.com/rust-lang/crates.io-index)"))
-            bundle = root / "bundle.tar.gz"
+            bundle = root / "bundle.tar.zst"
             with self.assertRaisesRegex(RuntimeError, "unrecognised cargo package id 'serde 1.0.2"):
                 self.run_cache(root, metadata, "pack-compiled", "--context", "fixture-workspace-ci-test",
                                "--bundle", str(bundle), "--cargo-home", str(cargo), "--target", str(target))
@@ -874,17 +1050,17 @@ class CacheTests(unittest.TestCase):
             root = Path(directory)
             cargo, target, metadata = self.cache_job(root)
             (target / "ci-reports/workspace/cargo-messages.jsonl").unlink()
-            bundle = root / "bundle.tar.gz"
+            bundle = root / "bundle.tar.zst"
             with self.assertRaisesRegex(RuntimeError, "cargo-messages.jsonl"):
                 self.run_cache(root, metadata, "pack-compiled", "--context", "fixture-workspace-ci-test", "--bundle", str(bundle),
                                "--cargo-home", str(cargo), "--target", str(target))
             self.assertFalse(bundle.exists())
 
-    def test_shared_source_bundle_holds_only_what_cargo_would_fetch(self):
+    def test_shared_source_bundle_keeps_downloads_and_locked_checkouts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cargo, target, metadata = self.cache_job(root)
-            bundle = root / "bundle.tar.gz"
+            bundle = root / "bundle.tar.zst"
             self.run_cache(root, metadata, "pack-sources", "--bundle", str(bundle), "--cargo-home", str(cargo),
                            "--target", str(target))
             self.assertEqual(self.restored_files(root, bundle), {
@@ -892,6 +1068,7 @@ class CacheTests(unittest.TestCase):
                 "cargo-home/registry/cache/index-0000/windows-0.62.2.crate",
                 "cargo-home/registry/index/index-0000/.cache/se/rd/serde",
                 "cargo-home/git/db/gpui-0000/objects/pack/pack-1.pack",
+                "cargo-home/git/checkouts/gpui-0000/abcdef0/src/lib.rs",
             })
 
     def test_only_budgeted_contexts_restore_compiled_bundles(self):
@@ -981,7 +1158,9 @@ class CacheTests(unittest.TestCase):
             self.assertIn(context.removesuffix("-workspace-ci-test"), lanes)
         # GitHub evicts beyond 10 GB per repository. The audit binary is the only other owned cache (7 MB).
         self.assertLessEqual(cache.CACHE_ALLOWANCE_BYTES, 10_000_000_000)
-        budgets = sum(cache.COMPILED_BUDGETS_MIB.values()) + 3 * cache.SOURCES_BUDGET_MIB
+        budgets = sum(mib * cache.compiled_copies(context) for context, mib in cache.COMPILED_BUDGETS_MIB.items())
+        budgets += 3 * cache.SOURCES_BUDGET_MIB
+        self.assertEqual(cache.compiled_copies("macos15-x64-workspace-ci-test"), 2)
         self.assertLessEqual(budgets * 1024**2 + 64 * 1024**2, cache.CACHE_ALLOWANCE_BYTES)
 
     def test_lanes_with_a_compiled_bundle_have_time_to_build_it_cold(self):
@@ -1032,12 +1211,12 @@ class CacheTests(unittest.TestCase):
 
     def test_contexts_without_a_compiled_budget_lose_their_bundles(self):
         def entry(context, created_at, scope="refs/heads/dev"):
-            return {"key": f"gitcomet-ci-v2-compiled-{context}-compat0123456789-deps0123456789",
+            return {"key": f"gitcomet-ci-v3-compiled-{context}-image.compat0123456789-deps0123456789",
                     "ref": scope, "created_at": created_at}
         budgeted_old = entry("fixture-workspace-ci-test", "2026-10-14")
         budgeted_new = entry("fixture-workspace-ci-test", "2026-10-15")
         orphaned = entry("ubuntu22-x64-workspace-ci-test", "2026-10-15")
-        sources = {"key": "gitcomet-ci-v2-sources-linux-layout0123456789-deps0123456789",
+        sources = {"key": "gitcomet-ci-v3-sources-linux-deps0123456789",
                    "ref": "refs/heads/dev", "created_at": "2026-10-15"}
         with patch.object(report, "COMPILED_BUDGETS_MIB", {"fixture-workspace-ci-test": 1}):
             obsolete = report.obsolete_caches([budgeted_old, budgeted_new, orphaned, sources])
