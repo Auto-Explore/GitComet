@@ -88,13 +88,7 @@ fn fixture() -> Fixture {
     add_submodule_raw(&parent, &child, Path::new("mods/child"), None);
     commit_all(&parent, "add child");
     let checkout = parent.join("mods/child");
-    for (key, value) in [
-        ("user.email", "you@example.com"),
-        ("user.name", "You"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(&checkout, &["config", key, value]);
-    }
+    crate::git_cli::configure_submodule_test_commits(&checkout);
     Fixture {
         _dir: dir,
         root,
@@ -308,13 +302,7 @@ fn a_git_flow_push_stops_for_an_unpushed_submodule_commit_until_pushed_anyway() 
     add_submodule_raw(repo, &child, Path::new("mods/child"), None);
     commit_all(repo, "add child");
     let checkout = repo.join("mods/child");
-    for (key, value) in [
-        ("user.email", "you@example.com"),
-        ("user.name", "You"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(&checkout, &["config", key, value]);
-    }
+    crate::git_cli::configure_submodule_test_commits(&checkout);
     let local = commit_in(&checkout, "a.txt", "a\n");
     commit_all(repo, "Update mods/child");
     let remote_develop = git_flow_finish::rev(&flow.remote, "develop");

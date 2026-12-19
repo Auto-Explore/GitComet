@@ -20,13 +20,14 @@ fn git_out(repo: &Path, args: &[&str]) -> String {
 fn init(repo: &Path, file: &str) {
     fs::create_dir_all(repo).expect("repo dir");
     run_git(repo, &["init", "-q", "-b", "main"]);
-    for (key, value) in [
-        ("user.name", "Test"),
-        ("user.email", "test@example.com"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(repo, &["config", key, value]);
-    }
+    gitcomet_core::test_support::git_fixture::append_config(
+        repo,
+        &[
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+        ],
+    );
     fs::write(repo.join(file), "seed\n").expect("write seed");
     run_git(repo, &["add", file]);
     run_git(repo, &["commit", "-qm", "seed"]);
@@ -54,13 +55,14 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
     );
     run_git(&parent, &["commit", "-qm", "add child"]);
     let checkout = parent.join("mods/child");
-    for (key, value) in [
-        ("user.name", "Test"),
-        ("user.email", "test@example.com"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(&checkout, &["config", key, value]);
-    }
+    gitcomet_core::test_support::git_fixture::append_submodule_config(
+        &checkout,
+        &[
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+        ],
+    );
     fs::write(checkout.join("child.txt"), "edited\n").expect("edit child");
     run_git(&checkout, &["add", "child.txt"]);
     fs::write(parent.join("parent.txt"), "staged\n").expect("edit parent");

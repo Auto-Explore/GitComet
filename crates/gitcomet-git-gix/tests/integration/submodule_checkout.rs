@@ -91,13 +91,7 @@ fn fixture() -> Fixture {
         parent.join("mods/child"),
         parent.join("mods/child/nested/grand"),
     ] {
-        for (key, value) in [
-            ("user.email", "you@example.com"),
-            ("user.name", "You"),
-            ("commit.gpgsign", "false"),
-        ] {
-            run_git(&checkout, &["config", key, value]);
-        }
+        crate::git_cli::configure_submodule_test_commits(&checkout);
     }
     Fixture { _dir: dir, parent }
 }
@@ -399,13 +393,7 @@ fn a_failed_checkout_still_reports_what_the_other_submodules_did() {
     add_submodule_raw(&fixture.parent, &source, Path::new("mods/other"), None);
     commit_all(&fixture.parent, "add other");
     let other = fixture.parent.join("mods/other");
-    for (key, value) in [
-        ("user.email", "you@example.com"),
-        ("user.name", "You"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(&other, &["config", key, value]);
-    }
+    crate::git_cli::configure_submodule_test_commits(&other);
     // As in the test above: the recorded commit tracks extra.txt, which is
     // untracked in the checkout, so this checkout fails.
     let child = fixture.child();
@@ -437,6 +425,29 @@ fn a_failed_checkout_still_reports_what_the_other_submodules_did() {
             .collect::<Vec<_>>(),
         vec![PathBuf::from("mods/child")]
     );
+}
+
+#[test]
+fn the_plain_discard_fails_when_a_submodule_checkout_fails() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    // The recorded commit tracks extra.txt, untracked in the checkout.
+    let child = fixture.child();
+    commit_in(&child, "extra.txt", "theirs\n");
+    commit_all(&fixture.parent, "record extra");
+    run_git(&child, &["rm", "-q", "extra.txt"]);
+    let moved = commit_in(&child, "other.txt", "other\n");
+    fs::write(child.join("extra.txt"), "mine\n").unwrap();
+
+    let error = fixture
+        .open_parent()
+        .discard_worktree_changes(&[Path::new("mods/child")])
+        .expect_err("a checkout that fails fails the discard");
+    assert!(
+        error.to_string().contains("Could not check out mods/child"),
+        "{error}"
+    );
+    assert_eq!(head_of(&child), moved);
 }
 
 #[test]
@@ -645,13 +656,7 @@ fn a_new_submodule_with_a_moved_checkout_goes_back_to_its_staged_pointer() {
     let source = fixture.parent.parent().unwrap().join("child");
     add_submodule_raw(&fixture.parent, &source, Path::new("libs/again"), None);
     let again = fixture.parent.join("libs/again");
-    for (key, value) in [
-        ("user.email", "you@example.com"),
-        ("user.name", "You"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(&again, &["config", key, value]);
-    }
+    crate::git_cli::configure_submodule_test_commits(&again);
     let staged = recorded_in_index(&fixture.parent, "libs/again");
     commit_in(&again, "a.txt", "a\n");
 

@@ -2517,6 +2517,17 @@ impl GitRepository for GixRepo {
         self.discard_worktree_changes_with_submodules_impl(paths, policy, remote_url_policy)
     }
 
+    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.discard_worktree_changes_with_submodules_impl(
+            paths,
+            SubmoduleCheckoutPolicy::Guarded,
+            RemoteUrlPolicy::default(),
+        )
+        .and_then(|report| report.failure().map_or(Ok(()), Err))
+    }
+
     fn update_submodule_to_recorded(
         &self,
         path: &Path,

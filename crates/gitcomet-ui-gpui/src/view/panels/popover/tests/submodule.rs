@@ -377,8 +377,7 @@ fn a_push_stopped_for_unpushed_submodules_opens_its_prompt(cx: &mut gpui::TestAp
         ..AppState::test_default()
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         window.activate();
         view.update(app, |this, cx| {
@@ -439,8 +438,7 @@ fn a_discard_stopped_by_the_submodule_guard_opens_its_prompt(cx: &mut gpui::Test
         ..AppState::test_default()
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         window.activate();
         view.update(app, |this, cx| {
@@ -511,8 +509,7 @@ fn the_checkout_prompt_buttons_fit_its_dialog_at_double_zoom(cx: &mut gpui::Test
         ),
     ];
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     crate::view::panels::tests::set_ui_scale_percent_for_test(cx, &view, 200);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     for (generation, (operation, risks)) in variants.into_iter().enumerate() {
