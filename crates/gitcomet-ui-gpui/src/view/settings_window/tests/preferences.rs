@@ -1553,8 +1553,7 @@ fn maintenance_toggle_reaches_the_store_and_withdraws_cards(cx: &mut gpui::TestA
 #[gpui::test]
 fn submodule_follow_toggle_reaches_the_store(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
