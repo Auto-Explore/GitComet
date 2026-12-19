@@ -456,7 +456,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::LoadAnnexWhereis { .. } => PLAIN,
         Msg::LoadAnnexUnused { .. } => PLAIN,
         Msg::AppendGitattributesRule { .. } => GIT,
-        Msg::Commit { .. } => GIT,
+        Msg::Commit { .. } | Msg::CommitShelvingSubmodules { .. } => GIT,
         Msg::SafePushAfterCommit { .. } => GIT,
         Msg::Fetch(message) => fetch(message),
         Msg::GitFlow(message) => git_flow(message),
