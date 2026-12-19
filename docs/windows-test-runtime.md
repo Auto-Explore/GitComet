@@ -159,9 +159,7 @@ changing the process-wide panic hook. Deterministic pane tests pump to completed
 state; native watcher quiet windows and actual deadline coverage remain intact.
 
 The existing workflows expose these controls for manual experiments. Normal CI
-still runs one workspace sample. The Windows CMD smoke build targets only
-`standalone_tool_mode_integration`, which contains the smoke cases; rebuilding
-unrelated application tests there would add work without coverage.
+still runs one workspace sample.
 
 Use `scripts/ci/report.py --help` for aggregation commands. Compare successful
 repetitions within the same environment and report execution separately from

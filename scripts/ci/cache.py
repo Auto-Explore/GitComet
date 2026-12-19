@@ -56,7 +56,7 @@ def cache_keys(context):
     system = platform.system()
     image = hashlib.sha256(platform.platform().encode())
     selections = ["workspace", "app-gui"]
-    if system == "Windows" or context.startswith("ubuntu22-x64-"):
+    if context.startswith("ubuntu22-x64-"):
         selections.append("app")
     compatibility.update(json.dumps([CONTEXTS[name] for name in selections]).encode())
     for directory, dirs, files in os.walk(ROOT):
