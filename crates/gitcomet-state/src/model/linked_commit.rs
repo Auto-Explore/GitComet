@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// The open tab of the worktree a submodule tab is checked out in, and the
 /// submodule's path there.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct SubmoduleParentTab {
     pub parent: RepoId,
     pub path: PathBuf,
