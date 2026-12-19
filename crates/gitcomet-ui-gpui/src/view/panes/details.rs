@@ -14,6 +14,19 @@ mod file_lists;
 mod review;
 mod review_search;
 
+/// How many recent messages the Previous Messages menu lists; amend reads
+/// HEAD's from the same load.
+pub(in crate::view) const RECENT_COMMIT_MESSAGES_LIMIT: usize = 10;
+
+/// What amend can put in the commit box for HEAD.
+enum AmendMessage {
+    /// The recent messages or HEAD have not loaded yet.
+    Pending,
+    /// HEAD has no message, or the repository is gone.
+    None,
+    Head(String),
+}
+
 /// A commit message being edited in the commit details. Kept only while that
 /// commit stays the one shown.
 pub(in super::super) struct CommitRewordDraft {
@@ -155,6 +168,9 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_skip_hooks_enabled: bool,
     pub(in super::super) pending_commits: FxHashMap<RepoId, PendingCommit>,
     pending_amend_prefill: Option<RepoId>,
+    /// The box's text before amend replaced it with HEAD's message; amend off
+    /// puts it back.
+    pre_amend_draft: Option<SharedString>,
     /// Suggestion (repo and rev) already offered to the commit box, so git's
     /// prepared message is applied once and never re-applied.
     applied_commit_suggestions: rustc_hash::FxHashMap<RepoId, (u64, Option<String>)>,
@@ -649,6 +665,7 @@ impl DetailsPaneView {
             commit_skip_hooks_enabled: false,
             pending_commits: FxHashMap::default(),
             pending_amend_prefill: None,
+            pre_amend_draft: None,
             applied_commit_suggestions: rustc_hash::FxHashMap::default(),
             extension_commit_items: Vec::new(),
             status_multi_selection: FxHashMap::default(),
@@ -899,6 +916,8 @@ impl DetailsPaneView {
             self.prefill_commit_message_for_amend(cx);
         } else {
             self.pending_amend_prefill = None;
+            let draft = self.pre_amend_draft.take().unwrap_or_default();
+            self.set_commit_message_programmatically(draft.to_string(), cx);
         }
         cx.notify();
     }
@@ -954,11 +973,22 @@ impl DetailsPaneView {
             .is_empty()
     }
 
-    fn previous_commit_message(&self, repo_id: RepoId) -> Option<String> {
-        let repo = self.state.repos.iter().find(|repo| repo.id == repo_id)?;
-        match &repo.recent_commit_messages {
-            Loadable::Ready(messages) => messages.first().map(|message| message.message.clone()),
-            _ => None,
+    /// HEAD's full message once the recent messages and HEAD are known.
+    /// The list skips blank messages, so a first entry that is not HEAD means
+    /// HEAD has none.
+    fn head_commit_message(&self, repo_id: RepoId) -> AmendMessage {
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
+            return AmendMessage::None;
+        };
+        let Loadable::Ready(messages) = &repo.recent_commit_messages else {
+            return AmendMessage::Pending;
+        };
+        let Some(head) = repo.head_commit_id() else {
+            return AmendMessage::Pending;
+        };
+        match messages.first() {
+            Some(message) if message.id == head => AmendMessage::Head(message.message.clone()),
+            _ => AmendMessage::None,
         }
     }
 
@@ -1014,31 +1044,24 @@ impl DetailsPaneView {
     }
 
     fn prefill_commit_message_for_amend(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some(repo_id) = self.active_repo_id() else {
+        let Some(repo) = self.active_repo() else {
             return;
         };
-        if !self.commit_message_is_empty(cx) {
-            self.pending_amend_prefill = None;
-            return;
+        let repo_id = repo.id;
+        if matches!(
+            repo.recent_commit_messages,
+            Loadable::NotLoaded | Loadable::Error(_)
+        ) {
+            self.store.dispatch(Msg::LoadRecentCommitMessages {
+                repo_id,
+                limit: RECENT_COMMIT_MESSAGES_LIMIT,
+            });
         }
-
-        match self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .map(|repo| &repo.recent_commit_messages)
-        {
-            Some(Loadable::Ready(_)) => {
-                self.pending_amend_prefill = None;
-                if let Some(message) = self.previous_commit_message(repo_id) {
-                    self.set_commit_message_programmatically(message, cx);
-                }
-            }
-            _ => {
-                self.pending_amend_prefill = Some(repo_id);
-            }
-        }
+        let draft = self.commit_message_editor.read(cx).text(cx);
+        self.pre_amend_draft = Some(draft.into());
+        self.set_commit_message_programmatically(String::new(), cx);
+        self.pending_amend_prefill = Some(repo_id);
+        self.apply_pending_amend_prefill(cx);
     }
 
     pub(in super::super) fn set_commit_message_from_history(
@@ -1072,12 +1095,17 @@ impl DetailsPaneView {
                 if self.state.active_repo == Some(*repo_id) {
                     let unchanged = self.commit_message_editor.read(cx).text(cx).trim()
                         == pending.message.as_ref();
-                    if unchanged {
-                        self.set_commit_message_programmatically(String::new(), cx);
-                        changed = true;
-                    }
-                    if pending.amend && self.commit_amend_enabled {
+                    let amended = pending.amend && self.commit_amend_enabled;
+                    let pre_amend_draft = if amended {
                         self.commit_amend_enabled = false;
+                        changed = true;
+                        self.pre_amend_draft.take()
+                    } else {
+                        None
+                    };
+                    if unchanged {
+                        let next = pre_amend_draft.unwrap_or_default();
+                        self.set_commit_message_programmatically(next.to_string(), cx);
                         changed = true;
                     }
                 } else if self
@@ -1325,8 +1353,10 @@ impl DetailsPaneView {
         if switched_repo {
             self.commit_amend_enabled = false;
             self.pending_amend_prefill = None;
+            let pre_amend_draft = self.pre_amend_draft.take();
             if let Some(prev_repo_id) = prev_active_repo_id {
-                let current: SharedString = self.commit_message_editor.read(cx).text(cx).into();
+                let current: SharedString = pre_amend_draft
+                    .unwrap_or_else(|| self.commit_message_editor.read(cx).text(cx).into());
                 if current.is_empty() {
                     self.commit_message_drafts.remove(&prev_repo_id);
                 } else {
@@ -1438,23 +1468,16 @@ impl DetailsPaneView {
             return;
         }
 
-        let ready = matches!(
-            self.state
-                .repos
-                .iter()
-                .find(|repo| repo.id == repo_id)
-                .map(|repo| &repo.recent_commit_messages),
-            Some(Loadable::Ready(_))
-        );
-        if !ready {
-            return;
-        }
-
+        let message = match self.head_commit_message(repo_id) {
+            AmendMessage::Pending => return,
+            AmendMessage::None => None,
+            AmendMessage::Head(message) => Some(message),
+        };
         self.pending_amend_prefill = None;
-        if !self.commit_message_is_empty(cx) {
-            return;
-        }
-        if let Some(message) = self.previous_commit_message(repo_id) {
+        // Text typed while HEAD's message loaded wins over it.
+        if let Some(message) = message
+            && self.commit_message_is_empty(cx)
+        {
             self.set_commit_message_programmatically(message, cx);
         }
     }

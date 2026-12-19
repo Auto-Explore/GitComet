@@ -381,6 +381,7 @@ fn state_with_recent_commit_message(
     recent: gitcomet_state::model::Loadable<Arc<Vec<gitcomet_core::domain::RecentCommitMessage>>>,
 ) -> Arc<AppState> {
     let mut repo = opening_repo_state(repo_id, Path::new(workdir));
+    repo.detached_head_commit = Some(gitcomet_core::domain::CommitId("commit0".into()));
     repo.recent_commit_messages_rev = u64::from(!matches!(
         recent,
         gitcomet_state::model::Loadable::NotLoaded
@@ -443,7 +444,7 @@ fn amend_prefills_commit_message_from_previous_commit_when_empty(cx: &mut gpui::
 }
 
 #[gpui::test]
-fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContext) {
+fn amend_replaces_the_draft_with_head_message_until_turned_off(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
@@ -454,7 +455,7 @@ fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContex
                 this,
                 state_with_recent_commit_message(
                     repo_id,
-                    "/tmp/repo-amend-no-overwrite",
+                    "/tmp/repo-amend-replaces-draft",
                     recent_messages(&["previous subject"]),
                 ),
                 cx,
@@ -462,31 +463,107 @@ fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContex
         });
     });
 
+    let message = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = view.read(app).details_pane.clone();
+            pane.read(app).commit_message_editor.read(app).text(app)
+        })
+    };
+    let toggle = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                this.details_pane
+                    .update(cx, |pane, cx| pane.toggle_commit_amend(cx));
+            });
+        });
+    };
+
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
                 pane.commit_message_editor
                     .update(cx, |input, cx| input.set_text("draft message", cx));
-                cx.notify();
             });
         });
     });
 
+    toggle(cx);
+    assert_eq!(message(cx), "previous subject");
+
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.toggle_commit_amend(cx);
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("edited amend", cx));
             });
+        });
+    });
+    toggle(cx);
+    assert_eq!(message(cx), "draft message");
+}
+
+#[gpui::test]
+fn amend_leaves_the_box_empty_when_head_has_no_recent_message(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+
+    let repo_id = gitcomet_state::model::RepoId(53);
+    let mut state = state_with_recent_commit_message(
+        repo_id,
+        "/tmp/repo-amend-other-head",
+        recent_messages(&["older subject"]),
+    );
+    Arc::make_mut(&mut state).repos[0].detached_head_commit =
+        Some(gitcomet_core::domain::CommitId("blank-message-head".into()));
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| push_test_state(this, state, cx));
+    });
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, cx| pane.toggle_commit_amend(cx));
         });
     });
 
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
-        assert_eq!(
-            pane.read(app).commit_message_editor.read(app).text(app),
-            "draft message"
-        );
+        assert_eq!(pane.read(app).commit_message_editor.read(app).text(app), "");
     });
+}
+
+#[gpui::test]
+fn amend_asks_the_store_for_head_message(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    store.disable_repo_monitors_for_test();
+    let repo_id = gitcomet_state::model::RepoId(54);
+    let mut state = state_with_recent_commit_message(
+        repo_id,
+        "/tmp/repo-amend-loads-messages",
+        gitcomet_state::model::Loadable::NotLoaded,
+    );
+    Arc::make_mut(&mut state).repos[0].open = gitcomet_state::model::Loadable::Ready(());
+    store.replace_snapshot_for_test(state.clone());
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store.clone(), events);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| push_test_state(this, state, cx));
+    });
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, cx| pane.toggle_commit_amend(cx));
+        });
+    });
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+
+    assert!(!matches!(
+        store.snapshot().repos[0].recent_commit_messages,
+        gitcomet_state::model::Loadable::NotLoaded
+    ));
 }
 
 #[gpui::test]
@@ -1226,6 +1303,81 @@ fn successful_commit_clears_commit_message(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(commit_box_text_of(cx, &view), "");
+}
+
+/// A staged repo whose HEAD message has loaded as "head subject".
+fn amendable_repo(id: u64) -> gitcomet_state::model::RepoState {
+    let mut repo = staged_repo(id);
+    repo.detached_head_commit = Some(gitcomet_core::domain::CommitId("commit0".into()));
+    repo.recent_commit_messages_rev = 1;
+    repo.recent_commit_messages = recent_messages(&["head subject"]);
+    repo
+}
+
+fn toggle_amend(cx: &mut gpui::VisualTestContext, view: &CommitView) {
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, cx| pane.toggle_commit_amend(cx));
+        });
+    });
+}
+
+#[gpui::test]
+fn successful_amend_brings_back_the_pre_amend_draft(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(68);
+    let repo = amendable_repo(68);
+    commit_box_window(cx, &view, app_state_with_repo(repo.clone(), repo_id));
+    set_commit_box_text(cx, &view, "next feature");
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "head subject");
+    submit_commit_box(cx, &view);
+
+    let done = with_command_result(&repo, "Amend", true);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(done, repo_id), cx);
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(commit_box_text_of(cx, &view), "next feature");
+    assert!(!cx.update(|_window, app| view.read(app).details_pane.read(app).commit_amend_enabled));
+}
+
+#[gpui::test]
+fn switching_repo_while_amending_keeps_the_pre_amend_draft(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let (repo_a_id, repo_b_id) = (
+        gitcomet_state::model::RepoId(69),
+        gitcomet_state::model::RepoId(70),
+    );
+    let (repo_a, repo_b) = (amendable_repo(69), staged_repo(70));
+    let show = |cx: &mut gpui::VisualTestContext, active| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                push_test_state(
+                    this,
+                    two_repo_state(repo_a.clone(), repo_b.clone(), active),
+                    cx,
+                );
+            });
+        });
+    };
+    commit_box_window(
+        cx,
+        &view,
+        two_repo_state(repo_a.clone(), repo_b.clone(), repo_a_id),
+    );
+    set_commit_box_text(cx, &view, "draft a");
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "head subject");
+
+    show(cx, repo_b_id);
+    show(cx, repo_a_id);
+
+    assert_eq!(commit_box_text_of(cx, &view), "draft a");
 }
 
 #[gpui::test]
