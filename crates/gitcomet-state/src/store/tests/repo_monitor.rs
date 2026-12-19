@@ -677,6 +677,7 @@ fn activation_loads_an_open_unwatched_linked_diff_once() {
         path: PathBuf::from("changed.txt"),
         kind: gitcomet_core::domain::FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     let linked_calls = std::sync::Arc::new(RepoActivationCallCounts::default());
     let (store, _events) = AppStore::new_test(std::sync::Arc::new(LinkedCheckoutBackend {

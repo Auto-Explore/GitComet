@@ -264,6 +264,8 @@ mod tests {
                 recorded_head: gitcomet_core::domain::CommitId("a".into()),
                 checked_out_head: None,
                 branch: None,
+                nested: false,
+                sync: None,
             },
             BranchSidebarRow::StashItem {
                 stash: crate::view::test_support::stash_target(

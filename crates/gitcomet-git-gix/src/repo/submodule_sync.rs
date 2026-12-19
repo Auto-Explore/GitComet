@@ -642,10 +642,7 @@ pub(super) fn fill_first_level_sync_facts(
     rows: &mut [Submodule],
     cancellation: &CancellationToken,
 ) -> Result<()> {
-    let loaded = |row: &Submodule| !row.nested && row.checked_out_head.is_some();
-    let changed =
-        paths_with_inner_changes(workdir, rows.iter().filter(|row| loaded(row)), cancellation)?;
-    for row in rows.iter_mut().filter(|row| loaded(row)) {
+    for row in rows.iter_mut().filter(|row| !row.nested) {
         cancellation.check_cancelled()?;
         let Some(checked_out) = row.checked_out_head.as_ref() else {
             continue;
@@ -656,9 +653,11 @@ pub(super) fn fill_first_level_sync_facts(
             checked_out,
             cancellation,
         )?;
+        // Inner changes come from the parent's status, which the store reads
+        // anyway, rather than a second `git status` here.
         row.sync = Some(SubmoduleSync {
             drift,
-            has_inner_changes: changed.contains(&row.path),
+            has_inner_changes: false,
         });
     }
     Ok(())
@@ -734,12 +733,9 @@ const RENAMED_PATH_FIELD: usize = 9;
 /// files inside it.
 fn parse_submodule_record(record: &[u8], path_field: usize) -> Option<(PathBuf, bool)> {
     let mut fields = record.splitn(path_field + 1, |byte| *byte == b' ');
-    let sub = fields.nth(2)?;
-    let [b'S', _, modified, _untracked] = sub else {
-        return None;
-    };
+    let changes = super::status::submodule_changes_field(fields.nth(2)?)?;
     let path = fields.nth(path_field - 3)?;
-    let inner = *modified == b'M';
+    let inner = changes.tracked_changes;
     path_buf_from_git_bytes(path, "submodule status path")
         .ok()
         .map(|path| (path, inner))

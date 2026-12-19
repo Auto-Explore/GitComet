@@ -16,6 +16,7 @@ fn file_status(
         path: pb(path),
         kind,
         conflict: None,
+        submodule: None,
     }
 }
 

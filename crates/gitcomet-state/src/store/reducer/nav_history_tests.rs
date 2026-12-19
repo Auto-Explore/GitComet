@@ -140,11 +140,13 @@ fn directory_move_preserves_the_index_path_for_a_deletion_and_retires_removed_un
                     path: path.clone(),
                     kind: first,
                     conflict: None,
+                    submodule: None,
                 },
                 FileStatus {
                     path: other.clone(),
                     kind: second,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
             ..Default::default()

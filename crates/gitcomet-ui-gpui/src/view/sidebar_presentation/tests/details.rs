@@ -672,6 +672,7 @@ fn only_a_listed_worktrees_changes_can_resize_its_details() {
         path: "added".into(),
         kind: FileStatusKind::Added,
         conflict: None,
+        submodule: None,
     }]);
     state.repos[0].staged_status = Loadable::Ready(staged);
     state.repos[0].staged_status_rev += 1;

@@ -919,6 +919,7 @@ fn build_long_status_truncation_entries(entries: usize, section: StatusSection) 
             path,
             kind,
             conflict: None,
+            submodule: None,
         });
     }
     items

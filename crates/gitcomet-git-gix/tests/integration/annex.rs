@@ -104,6 +104,7 @@ fn staged_row(name: &str) -> RepoStatus {
             path: PathBuf::from(name),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]
         .into(),
         unstaged: Vec::new().into(),

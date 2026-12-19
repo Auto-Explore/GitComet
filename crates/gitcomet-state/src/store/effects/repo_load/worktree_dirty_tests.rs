@@ -6,6 +6,7 @@ fn status(path: &str, kind: FileStatusKind) -> FileStatus {
         path: PathBuf::from(path),
         kind,
         conflict: None,
+        submodule: None,
     }
 }
 

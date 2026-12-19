@@ -1050,6 +1050,7 @@ fn status_section_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppCon
         path: PathBuf::from(path),
         kind: gitcomet_core::domain::FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].status = Loadable::Ready(

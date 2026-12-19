@@ -398,6 +398,7 @@ fn a_rescan_re_resolves_an_open_worktree_diff_against_the_new_file_list() {
         path: PathBuf::from(name),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     let summary = |files: &[&str]| WorktreeDirtySummary {
         path: worktree.clone(),
@@ -625,6 +626,7 @@ fn a_rescan_keeps_the_worktree_diff_on_the_half_it_was_opened_from() {
         path: PathBuf::from("both.rs"),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     let summary = || WorktreeDirtySummary {
         path: worktree.clone(),

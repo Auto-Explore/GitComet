@@ -588,6 +588,7 @@ fn cancelled_uncommitted_line_stats_frees_the_repo_load_executor() {
             path: PathBuf::from("snapshot-only.txt"),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
     });
     let repo_a = RepoId(530);

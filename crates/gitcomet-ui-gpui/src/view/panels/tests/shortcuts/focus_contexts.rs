@@ -201,6 +201,7 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
                 path: staged_path,
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![]),
         }
@@ -749,6 +750,7 @@ fn dismissing_change_tracking_settings_with_escape_restores_diff_panel_focus(
                 path: path.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
         }
         .into(),
@@ -881,6 +883,7 @@ fn commit_message_secondary_shift_enter_commits_staged_changes(cx: &mut gpui::Te
                 path: "src/lib.rs".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![]),
         }
