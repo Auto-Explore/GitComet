@@ -5,8 +5,8 @@ Reduce total runner-minutes and time to a green build while keeping full coverag
 ## Resume here
 
 [Pull request 925](https://github.com/Auto-Explore/GitComet/pull/925) landed the first round on `dev` on December 19 as `b7ebd869c`.
-Work continues on branch `faster-ci-vendored-cache` in the `GitComet-faster-ci` worktree, based on that commit.
-Use `git worktree list`, `git status -sb` and `git log --oneline origin/dev..HEAD` to locate the checkout and inspect progress.
+The second round is on branch `component-gallery`, on top of that commit.
+Use `git worktree list` and `git status -sb` to locate the checkout. List the round's code commits with `git log --oneline origin/dev..HEAD -- scripts/ci/cache.py scripts/ci/run.py`.
 Leave the original checkout and its separate dependency changes alone.
 Resume at the first open item with its prerequisites available. Each completed item needs a verified change or a recorded decision based on measurements.
 
@@ -14,7 +14,7 @@ Resume at the first open item with its prerequisites available. Each completed i
 
 The first round holds single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
 It also holds the stash-picker and syntax-cache test changes, typed resizing and the type-erased click handler.
-The second round is local and not pushed. It drops the Windows CMD smoke build, adds the `runner-temp` trial, caches the vendored crates and raises the GPUI process limit.
+The second round is not on the default branch yet. It drops the Windows CMD smoke build, adds the `runner-temp` trial, caches the vendored crates and raises the GPUI process limit.
 Every open item needs hosted runners. A pull request cannot show a cache gain, because only default-branch pushes save caches. Compare default-branch runs.
 
 Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
