@@ -993,7 +993,7 @@ fn a_submodule_menu_words_its_status_as_the_sidebar_row_does(cx: &mut gpui::Test
             ..submodule(SubmoduleStatus::HeadMismatch)
         },
     );
-    assert_eq!(status_lines(&behind), ["2 behind"]);
+    assert_eq!(status_lines(&behind), ["2 behind, changes"]);
     let changed = menu(
         cx,
         Submodule {
