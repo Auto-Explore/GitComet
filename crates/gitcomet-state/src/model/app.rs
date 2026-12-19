@@ -372,6 +372,16 @@ impl AppState {
         }
     }
 
+    /// The folder name `repo_id`'s tab shows, for prompts and notices.
+    pub fn repo_name(&self, repo_id: RepoId) -> Option<String> {
+        let repo = self.repos.iter().find(|repo| repo.id == repo_id)?;
+        let workdir = &repo.spec.workdir;
+        Some(workdir.file_name().map_or_else(
+            || workdir.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        ))
+    }
+
     /// Queues a notification for the window.
     pub fn push_notification(&mut self, notification: AppNotification) {
         self.notifications_seq = self.notifications_seq.wrapping_add(1);

@@ -46,6 +46,7 @@ pub(in crate::view) mod git_flow;
 mod hook_activity;
 mod interactive_cherry_pick_confirm;
 mod keyboard_shortcuts;
+mod linked_push_confirm;
 mod menu_layer;
 mod merge_abort_confirm;
 mod merge_commit_confirm;
@@ -802,6 +803,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::DeleteBranchesConfirm { .. }
             | PopoverKind::ForceRemoveWorktreeConfirm(_)
             | PopoverKind::UnpushedSubmodulesConfirm(_)
+            | PopoverKind::LinkedPushConfirm(_)
             | PopoverKind::SubmoduleCheckoutConfirm(_)
             | PopoverKind::SubmoduleLeaveBehindConfirm(_)
             | PopoverKind::DiscardChangesConfirm { .. }
@@ -1193,6 +1195,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::ForceRemoveWorktreeConfirm(_)
         | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_)
         | PopoverKind::SubmoduleCheckoutConfirm(_)
         | PopoverKind::SubmoduleLeaveBehindConfirm(_)
         | PopoverKind::PullReconcilePrompt { .. }
@@ -1319,7 +1322,8 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         }
         PopoverKind::PullReconcilePrompt { .. }
         | PopoverKind::AddToGitignorePrompt { .. }
-        | PopoverKind::UnpushedSubmodulesConfirm(_) => Some(DIALOG_440_WIDTH),
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_) => Some(DIALOG_440_WIDTH),
         PopoverKind::AppMenu => Some(APP_MENU_WIDTH),
         PopoverKind::AddRepoMenu => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::TerminalShutdownConfirm(_)
