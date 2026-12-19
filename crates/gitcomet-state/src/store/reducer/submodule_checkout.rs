@@ -131,14 +131,6 @@ pub(super) fn checkout_reported(
     if !notices.is_empty() {
         push_notification(inputs, state, AppNotificationKind::Info, notices.join(". "));
     }
-    for (path, reason) in &report.failed {
-        push_notification(
-            inputs,
-            state,
-            AppNotificationKind::Error,
-            format!("Could not check out {}: {reason}", name(path)),
-        );
-    }
     reload_submodules(state, repo_id, !report.checked_out.is_empty())
 }
 

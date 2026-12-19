@@ -77,6 +77,18 @@ impl SubmoduleCheckoutReport {
             && self.not_loaded.is_empty()
             && self.failed.is_empty()
     }
+
+    /// An error naming each submodule whose restore failed, if any did.
+    pub fn failure(&self) -> Option<crate::error::Error> {
+        (!self.failed.is_empty()).then(|| {
+            let reasons = self
+                .failed
+                .iter()
+                .map(|(path, reason)| format!("Could not check out {}: {reason}", path.display()))
+                .collect::<Vec<_>>();
+            crate::error::Error::new(crate::error::ErrorKind::Backend(reasons.join(". ")))
+        })
+    }
 }
 
 /// What following moved pointers did, submodule by submodule.
