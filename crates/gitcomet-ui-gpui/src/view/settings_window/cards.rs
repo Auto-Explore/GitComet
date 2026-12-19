@@ -909,7 +909,7 @@ impl SettingsWindowView {
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child(
-                        "When a checkout, pull, hard reset or stash apply changes the commit a repository records for a submodule, check that submodule out at the new commit if it matched the old one. A submodule with uncommitted changes stays where it is. Skipped when Git's submodule.recurse is set, since Git moves submodules itself.",
+                        "When a checkout (Create branch and checkout too), pull, merge, hard reset, or stash apply, pop or branch changes the commit a repository records for a submodule, check that submodule out at the new commit if it matched the old one. A submodule with uncommitted changes stays where it is. Skipped when Git's submodule.recurse is set, since Git moves submodules itself.",
                     ),
             )
     }

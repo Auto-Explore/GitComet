@@ -718,10 +718,10 @@ loads it again at the recorded commit.
 
 ### Following moved pointers
 
-After a checkout, pull, hard reset, or stash apply or pop, GitComet checks
-out each submodule whose recorded commit moved, if it matched the old
-commit. A submodule with uncommitted changes stays where it is, and a notice
-says so. To turn this off, clear **Move submodules to their new commits**
+After a checkout (Create branch and checkout too), pull, merge, hard reset,
+or stash apply, pop or branch, GitComet checks out each submodule whose
+recorded commit moved, if it matched the old commit. A submodule with
+uncommitted changes stays where it is, and a notice says so. To turn this off, clear **Move submodules to their new commits**
 under **Global Settings → Change tracking**. GitComet skips it when Git's
 `submodule.recurse` is set, since Git then moves submodules itself.
 

@@ -83,7 +83,7 @@ impl<'a> EffectExecutors<'a> {
     }
 }
 
-/// Whether checkouts, pulls, hard resets and stash applies move the in-sync
+/// Whether checkouts, pulls, merges, hard resets and stash applies move the in-sync
 /// first-level submodules to their new pointers.
 fn follow_submodule_pointers(thread_state: &Arc<RwLock<Arc<AppState>>>) -> bool {
     let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
@@ -979,6 +979,7 @@ pub(super) fn schedule_effect(
                 name,
                 target,
                 force,
+                follow_submodule_pointers(thread_state),
             );
         }
         Effect::RenameBranch {
@@ -1162,7 +1163,14 @@ pub(super) fn schedule_effect(
             name,
             stash,
         } => {
-            StashAction::Branch(name).schedule(executor, repos, msg_tx, repo_id, stash, false);
+            StashAction::Branch(name).schedule(
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                stash,
+                follow_submodule_pointers(thread_state),
+            );
         }
     }
 }

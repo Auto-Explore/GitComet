@@ -527,8 +527,10 @@ pub(super) fn schedule_create_branch_and_checkout(
     name: String,
     target: String,
     force: bool,
+    follow_submodules: bool,
 ) {
     let context = single_line_context(format!("{name} at {target}"));
+    let follow_tx = msg_tx.clone();
     if force {
         let branch = name.clone();
         schedule_branch_action(
@@ -543,7 +545,9 @@ pub(super) fn schedule_create_branch_and_checkout(
             WorktreeRedirect::RunThere,
             move |repo, _cancellation| {
                 let target_id = gitcomet_core::domain::CommitId(target.into());
-                repo.create_branch_force_and_checkout(&name, &target_id)
+                following_submodule_pointers(repo, follow_submodules, &follow_tx, repo_id, || {
+                    repo.create_branch_force_and_checkout(&name, &target_id)
+                })
             },
         );
         return;
@@ -586,7 +590,15 @@ pub(super) fn schedule_create_branch_and_checkout(
             let refresh = created.is_ok();
             let result = {
                 let _scope = operation.attach();
-                created.and_then(|()| repo.checkout_branch(&name))
+                created.and_then(|()| {
+                    following_submodule_pointers(
+                        repo.as_ref(),
+                        follow_submodules,
+                        &follow_tx,
+                        repo_id,
+                        || repo.checkout_branch(&name),
+                    )
+                })
             };
             if refresh {
                 send_or_log(&msg_tx, Msg::RefreshBranches { repo_id });
@@ -1536,9 +1548,14 @@ impl StashAction {
                         drop_applied()
                     }
                     StashAction::Drop => repo.stash_drop(index),
-                    StashAction::Branch(name) => repo
-                        .stash_apply_on_new_branch(&name, &stash.key.id)
-                        .and_then(|()| drop_applied()),
+                    StashAction::Branch(name) => following_submodule_pointers(
+                        repo.as_ref(),
+                        follow_submodules,
+                        &follow_tx,
+                        repo_id,
+                        || repo.stash_apply_on_new_branch(&name, &stash.key.id),
+                    )
+                    .and_then(|()| drop_applied()),
                 };
                 reload();
                 result

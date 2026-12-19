@@ -1490,8 +1490,10 @@ fn schedule_merge_ref(
     repo_id: RepoId,
     reference: String,
     fast_forward: MergeFastForward,
+    follow_submodules: bool,
 ) {
     let command_reference = reference.clone();
+    let follow_tx = msg_tx.clone();
     schedule_repo_command(
         executor,
         repos,
@@ -1502,11 +1504,19 @@ fn schedule_merge_ref(
             fast_forward,
         },
         move |repo| {
-            repo.merge_ref_with_output(
-                &reference,
-                &MergeOptions {
-                    fast_forward,
-                    ..MergeOptions::default()
+            following_submodule_pointers(
+                repo.as_ref(),
+                follow_submodules,
+                &follow_tx,
+                repo_id,
+                || {
+                    repo.merge_ref_with_output(
+                        &reference,
+                        &MergeOptions {
+                            fast_forward,
+                            ..MergeOptions::default()
+                        },
+                    )
                 },
             )
         },
@@ -2966,7 +2976,15 @@ pub(super) fn schedule(
             reference,
             fast_forward,
         } => {
-            schedule_merge_ref(executor, repos, msg_tx, repo_id, reference, fast_forward);
+            schedule_merge_ref(
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                reference,
+                fast_forward,
+                super::follow_submodule_pointers(thread_state),
+            );
         }
         RepoCommandEffect::SquashRef { repo_id, reference } => {
             schedule_squash_ref(executor, repos, msg_tx, repo_id, reference);
