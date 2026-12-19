@@ -18,6 +18,7 @@ fn summary(path: &str, modified: usize) -> WorktreeDirtySummary {
             path: PathBuf::from("changed.txt"),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }],
         line_stats: Default::default(),
     }

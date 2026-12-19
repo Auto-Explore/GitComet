@@ -16,6 +16,7 @@ fn repo_with_unstaged_paths(
                 path: (*path).into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
     ));

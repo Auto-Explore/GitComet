@@ -19,6 +19,7 @@ fn dirty_repo() -> RepoState {
         path: "a.txt".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     repo.worktree_status_rev += 1;
     repo.head_branch = Loadable::Ready("main".into());

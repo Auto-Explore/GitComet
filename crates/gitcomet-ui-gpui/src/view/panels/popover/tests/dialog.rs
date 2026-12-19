@@ -516,6 +516,7 @@ fn seed_untracked(
                         path,
                         kind: gitcomet_core::domain::FileStatusKind::Untracked,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),

@@ -968,6 +968,7 @@ fn command_palette_stage_all_asks_before_staging_unresolved_conflicts(
                 path: conflicted.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                submodule: None,
             }]),
         }
         .into(),

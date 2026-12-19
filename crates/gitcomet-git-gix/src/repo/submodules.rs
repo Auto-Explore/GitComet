@@ -111,8 +111,8 @@ impl GixRepo {
         }
     }
 
-    /// The rows without drift and inner-change facts, which cost a `git
-    /// status` and a `git rev-list` per moved submodule to read.
+    /// The rows without sync facts, whose drift costs a `git rev-list` per
+    /// moved submodule to read.
     pub(super) fn submodule_rows_impl(&self) -> Result<Vec<Submodule>> {
         self.submodule_rows_cancellable(&CancellationToken::new())
     }

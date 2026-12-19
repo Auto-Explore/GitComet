@@ -122,6 +122,7 @@ fn discarding_staged_files_closes_only_removed_additions() {
                     path: "shown.rs".into(),
                     kind,
                     conflict: None,
+                    submodule: None,
                 }]));
                 state.repos[0].worktree_status =
                     Loadable::Ready(Arc::new(if has_worktree_changes {
@@ -129,6 +130,7 @@ fn discarding_staged_files_closes_only_removed_additions() {
                             path: "shown.rs".into(),
                             kind: FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         }]
                     } else {
                         vec![]

@@ -742,6 +742,7 @@ fn details_row_renderers_begin_separate_alignment_groups_for_status_and_commit_f
                             ),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+ submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: std::path::PathBuf::from(
@@ -749,6 +750,7 @@ fn details_row_renderers_begin_separate_alignment_groups_for_status_and_commit_f
                             ),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+ submodule: None,
                         },
                     ]),
                     unstaged: std::sync::Arc::new(vec![
@@ -758,6 +760,7 @@ fn details_row_renderers_begin_separate_alignment_groups_for_status_and_commit_f
                             ),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+ submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: std::path::PathBuf::from(
@@ -765,6 +768,7 @@ fn details_row_renderers_begin_separate_alignment_groups_for_status_and_commit_f
                             ),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+ submodule: None,
                         },
                     ]),
                 }
@@ -901,6 +905,7 @@ fn worktree_file_inputs_are_derived_once_per_scan_and_keyed_by_worktree(
                 path: std::path::PathBuf::from(format!("staged_{ix}.rs")),
                 kind: gitcomet_core::domain::FileStatusKind::Added,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
         unstaged: (0..files)
@@ -908,6 +913,7 @@ fn worktree_file_inputs_are_derived_once_per_scan_and_keyed_by_worktree(
                 path: std::path::PathBuf::from(format!("unstaged_{ix}.rs")),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
         line_stats: Default::default(),
@@ -1320,6 +1326,7 @@ fn repo_with_untracked_paths(
                 path: (*path).into(),
                 kind: gitcomet_core::domain::FileStatusKind::Untracked,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
     ));

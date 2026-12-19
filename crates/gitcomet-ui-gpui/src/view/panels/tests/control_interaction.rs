@@ -22,6 +22,7 @@ fn toolbar_repo() -> RepoState {
                 path: "file.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
         }
         .into(),

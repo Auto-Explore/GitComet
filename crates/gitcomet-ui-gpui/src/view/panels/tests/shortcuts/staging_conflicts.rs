@@ -376,6 +376,7 @@ fn space_asks_before_staging_a_file_with_conflict_markers(cx: &mut gpui::TestApp
                 path: conflicted.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                submodule: None,
             }]),
         }
         .into(),
@@ -445,6 +446,7 @@ fn space_stages_a_resolved_conflict_without_asking(cx: &mut gpui::TestAppContext
                 path: resolved.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                submodule: None,
             }]),
         }
         .into(),
@@ -587,16 +589,19 @@ fn ctrl_s_confirms_for_the_whole_ctrl_selected_set(cx: &mut gpui::TestAppContext
                     path: conflicted.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: second.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: third.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
         }
@@ -808,6 +813,7 @@ fn conflict_resolver_ignores_plain_file_step_keys(cx: &mut gpui::TestAppContext)
         path: path.to_path_buf(),
         kind: gitcomet_core::domain::FileStatusKind::Conflicted,
         conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+        submodule: None,
     };
     repo.status = Loadable::Ready(
         gitcomet_core::domain::RepoStatus {
@@ -954,6 +960,7 @@ fn the_bar_offers_unstage_for_a_staged_file(cx: &mut gpui::TestAppContext) {
                 path: staged.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![]),
         }
