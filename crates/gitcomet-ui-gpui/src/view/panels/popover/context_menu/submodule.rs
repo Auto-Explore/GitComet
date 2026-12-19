@@ -87,6 +87,27 @@ pub(super) fn status_label(state: &SubmoduleMenuState) -> Option<SharedString> {
         .map(|state| state.menu_line)
 }
 
+/// A first-level checkout off its recorded commit goes back through the
+/// guarded update, which asks before it overwrites work in it.
+fn update_to_recorded_entry(
+    state: &SubmoduleMenuState,
+    repo_id: RepoId,
+    path: &std::path::Path,
+) -> Option<ContextMenuItem> {
+    (state.status == Some(SubmoduleStatus::HeadMismatch) && !state.nested).then(|| {
+        ContextMenuItem::Entry {
+            label: "Update to recorded commit".into(),
+            icon: Some("icons/arrow_down_to_line.svg".into()),
+            shortcut: Some("U".into()),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::UpdateSubmoduleToRecorded {
+                repo_id,
+                path: path.to_path_buf(),
+            }),
+        }
+    })
+}
+
 /// What a status means for the submodule, under its name in the menu.
 fn status_description(status: Option<SubmoduleStatus>) -> Option<&'static str> {
     match status? {
@@ -150,20 +171,7 @@ pub(super) fn model(
     });
     // Why nothing in the submodule's folder can be opened yet.
 
-    // A first-level checkout goes back through the guarded update, which
-    // asks before it overwrites work in it.
-    if state.status == Some(SubmoduleStatus::HeadMismatch) && !state.nested {
-        items.push(ContextMenuItem::Entry {
-            label: "Update to recorded commit".into(),
-            icon: Some("icons/arrow_down_to_line.svg".into()),
-            shortcut: Some("U".into()),
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::UpdateSubmoduleToRecorded {
-                repo_id,
-                path: path.to_path_buf(),
-            }),
-        });
-    }
+    items.extend(update_to_recorded_entry(&state, repo_id, path));
     // Loading runs `git submodule update --init` for this path, which also
     // moves a nested mismatched checkout back to the recorded commit.
     let load_label = match state.status {

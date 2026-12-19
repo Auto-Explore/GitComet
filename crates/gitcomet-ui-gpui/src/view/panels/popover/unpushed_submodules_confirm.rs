@@ -1,6 +1,10 @@
-use super::*;
+use super::{
+    AppTheme, ClickEvent, ConfirmDialog, DIALOG_440_WIDTH, Msg, PopoverHost, SharedString, Window,
+    components, dialog_cancel_button, div,
+};
 use gitcomet_core::domain::{SubmodulePointer, short_commit_id};
 use gitcomet_state::model::{UnpushedSubmodulesAnswer, UnpushedSubmodulesPrompt};
+use gpui::prelude::*;
 
 fn name(pointer: &SubmodulePointer) -> SharedString {
     crate::view::file_operations::path_label(&pointer.path)
@@ -101,6 +105,7 @@ pub(super) fn panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::RepoId;
     use gitcomet_core::domain::CommitId;
     use std::path::PathBuf;
 

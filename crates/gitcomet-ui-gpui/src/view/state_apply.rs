@@ -696,18 +696,19 @@ impl GitCometView {
                 self.state.force_remove_worktree_prompt.clone();
         }
         if previous.unpushed_submodules_prompt != self.state.unpushed_submodules_prompt {
-            self.pending_unpushed_submodules_prompt = self.state.unpushed_submodules_prompt.clone();
+            self.pending_submodule_prompts.unpushed = self.state.unpushed_submodules_prompt.clone();
         }
         if previous.submodule_checkout_prompt != self.state.submodule_checkout_prompt {
-            self.pending_submodule_checkout_prompt = self.state.submodule_checkout_prompt.clone();
+            self.pending_submodule_prompts.checkout = self.state.submodule_checkout_prompt.clone();
         }
         if previous.submodule_trust_prompt != self.state.submodule_trust_prompt {
-            self.pending_submodule_trust_prompt = self.state.submodule_trust_prompt.clone();
+            self.pending_submodule_prompts.trust = self.state.submodule_trust_prompt.clone();
         }
         if previous.submodule_trust_check_pending != self.state.submodule_trust_check_pending {
             // A newly-started check opens the spinner popover on the next render.
             if self.state.submodule_trust_check_pending.is_some() {
-                self.pending_submodule_trust_check = self.state.submodule_trust_check_pending;
+                self.pending_submodule_prompts.trust_check =
+                    self.state.submodule_trust_check_pending;
             } else if let Some(prev) = previous.submodule_trust_check_pending.as_ref()
                 && self.state.submodule_trust_prompt.is_none()
             {
@@ -928,13 +929,18 @@ impl GitCometView {
 
         git_runtime_changed
             || prev_annex_rail != annex_rail
-            || previous.auth_prompt != self.state.auth_prompt
-            || previous.branch_exists_prompt != self.state.branch_exists_prompt
-            || previous.force_delete_branch_prompt != self.state.force_delete_branch_prompt
-            || previous.force_remove_worktree_prompt != self.state.force_remove_worktree_prompt
-            || previous.unpushed_submodules_prompt != self.state.unpushed_submodules_prompt
-            || previous.submodule_checkout_prompt != self.state.submodule_checkout_prompt
+            || prompts_changed(&previous, &self.state)
     }
+}
+
+/// Whether a prompt the next render opens came, went or changed.
+fn prompts_changed(previous: &AppState, next: &AppState) -> bool {
+    previous.auth_prompt != next.auth_prompt
+        || previous.branch_exists_prompt != next.branch_exists_prompt
+        || previous.force_delete_branch_prompt != next.force_delete_branch_prompt
+        || previous.force_remove_worktree_prompt != next.force_remove_worktree_prompt
+        || previous.unpushed_submodules_prompt != next.unpushed_submodules_prompt
+        || previous.submodule_checkout_prompt != next.submodule_checkout_prompt
 }
 
 /// What the toasts show of every repository's hook and operation activity.

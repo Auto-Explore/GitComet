@@ -96,6 +96,18 @@ fn run_effect_on(
     wrap: impl FnOnce(Arc<dyn GitRepository>) -> Arc<dyn GitRepository>,
     effect: Effect,
 ) -> (RepositoryRuntimes, AppState) {
+    let (backend, mut repos, mut state) = open_parent(parent, wrap);
+    let executor = super::super::executor::TaskExecutor::new(1);
+    apply_effect_with_state_for_test(&executor, &backend, &mut repos, &mut state, effect);
+    executor.join();
+    (repos, state)
+}
+
+/// The parent's tab, open, with its repository wrapped by `wrap`.
+fn open_parent(
+    parent: &Path,
+    wrap: impl FnOnce(Arc<dyn GitRepository>) -> Arc<dyn GitRepository>,
+) -> (Arc<dyn GitBackend>, RepositoryRuntimes, AppState) {
     let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
     let repo = wrap(backend.open(parent).unwrap());
     let mut repos = RepositoryRuntimes::default();
@@ -105,10 +117,7 @@ fn run_effect_on(
     repo_state.set_open(Loadable::Ready(()));
     state.repos.push(repo_state);
     state.active_repo = Some(REPO);
-    let executor = super::super::executor::TaskExecutor::new(1);
-    apply_effect_with_state_for_test(&executor, &backend, &mut repos, &mut state, effect);
-    executor.join();
-    (repos, state)
+    (backend, repos, state)
 }
 
 #[test]
@@ -192,19 +201,22 @@ fn a_later_failed_shelve_gives_the_earlier_ones_back() {
 /// action in the submodule's own tab would; checks `waiting` before letting
 /// it go.
 fn run_holding_child_gate(parent: &Path, effect: Effect, waiting: impl FnOnce()) {
-    let child = gitcomet_git_gix::GixBackend
-        .open(&parent.join("mods/child"))
-        .unwrap();
+    let (backend, mut repos, state) = open_parent(parent, |repo| repo);
+    let child = backend.open(&parent.join("mods/child")).unwrap();
     let gate = crate::store::mutation_gate::for_repo(child.as_ref());
     let held = gate.write().unwrap();
-    let worker = std::thread::spawn({
-        let parent = parent.to_path_buf();
-        move || run_effect(&parent, effect)
-    });
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    let executor = super::super::executor::TaskExecutor::new(1);
+    let (tx, rx) = std::sync::mpsc::channel();
+    schedule_effect_with_state_for_test(
+        &executor, &executor, &backend, &mut repos, state, tx, effect,
+    );
+    assert!(
+        recv_effect_message(&rx, Duration::from_millis(300)).is_err(),
+        "the effect finishes nothing while the gate is held"
+    );
     waiting();
     drop(held);
-    worker.join().unwrap();
+    executor.join();
 }
 
 #[test]

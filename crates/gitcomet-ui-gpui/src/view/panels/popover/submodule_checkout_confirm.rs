@@ -1,7 +1,11 @@
-use super::*;
+use super::{
+    AppTheme, ClickEvent, ConfirmDialog, DIALOG_640_WIDTH, Msg, PopoverHost, SharedString, Window,
+    components, dialog_cancel_button, div,
+};
 use gitcomet_core::domain::short_commit_id;
 use gitcomet_core::submodule_checkout::{SubmoduleCheckoutPolicy, SubmoduleCheckoutRisk};
 use gitcomet_state::model::{SubmoduleCheckoutOperation, SubmoduleCheckoutPrompt};
+use gpui::prelude::*;
 
 fn name(risk: &SubmoduleCheckoutRisk) -> SharedString {
     crate::view::file_operations::path_label(&risk.path)
@@ -171,7 +175,7 @@ pub(super) fn panel(
             .into()
         })
         .collect();
-    let mut dialog = ConfirmDialog::new(copy.title, DIALOG_540_WIDTH)
+    let mut dialog = ConfirmDialog::new(copy.title, DIALOG_640_WIDTH)
         .text(theme, copy.body)
         .file_list(theme, &moves)
         .note(theme, copy.keep_work_note);
@@ -227,6 +231,7 @@ pub(super) fn panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::RepoId;
     use gitcomet_core::domain::CommitId;
     use std::path::PathBuf;
 

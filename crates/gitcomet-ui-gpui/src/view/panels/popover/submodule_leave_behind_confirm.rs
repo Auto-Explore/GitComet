@@ -1,7 +1,11 @@
-use super::*;
+use super::{
+    AppTheme, ClickEvent, ConfirmDialog, DIALOG_540_WIDTH, PopoverHost, SharedString,
+    SubmoduleLeaveBehindPrompt, Window, components, dialog_cancel_button, div,
+};
 use crate::view::file_operations::path_label;
-use crate::view::gitcomet_view_requests::RootRequest;
+use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::model::SubmoduleShelve;
+use gpui::prelude::*;
 
 /// One submodule is named, several are counted.
 struct PromptCopy {
@@ -123,6 +127,7 @@ pub(super) fn panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::RepoId;
     use std::path::PathBuf;
 
     fn prompt(submodules: &[&str], subject: &str) -> SubmoduleLeaveBehindPrompt {

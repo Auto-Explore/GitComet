@@ -1258,8 +1258,6 @@ impl SettingsWindowView {
         let auto_fetch = ui_preferences.remotes.auto_fetch;
         let large_file_settings = ui_preferences.large_files;
         let hidden_ref_settings = ui_preferences.history.hidden_ref_settings.clone();
-        let recommend_repo_maintenance = ui_preferences.maintenance.recommend;
-        let follow_submodule_pointers = ui_preferences.submodules.follow_pointers;
         let sidebar_sections = ui_preferences.sidebar.clone();
         let external_editor_setting = initial_external_editor_setting(&ui_session);
         // Only the saved editor's entry is needed to render the summary row;
@@ -1618,8 +1616,8 @@ impl SettingsWindowView {
             hidden_ref_prefix_input,
             hidden_ref_prefix_error: None,
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
-            recommend_repo_maintenance,
-            follow_submodule_pointers,
+            recommend_repo_maintenance: ui_preferences.maintenance.recommend,
+            follow_submodule_pointers: ui_preferences.submodules.follow_pointers,
             sidebar_sections,
             current_view: SettingsView::Root,
             selected_category: SettingsCategory::General,
