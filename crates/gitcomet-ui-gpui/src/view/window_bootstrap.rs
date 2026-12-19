@@ -99,6 +99,7 @@ fn apply_store_preferences(store: &AppStore, preferences: &UiPreferences) {
     store.dispatch(Msg::SetMaintenanceSettings(MaintenanceSettings {
         recommend: preferences.maintenance.recommend,
     }));
+    store.dispatch(Msg::SetSubmoduleSettings(preferences.submodules));
     store.dispatch(Msg::SetFileBrowserSettings(FileBrowserSettings {
         follow_selected_commit: preferences.history.files_follow_selected_commit,
     }));

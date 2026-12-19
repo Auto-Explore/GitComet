@@ -468,6 +468,7 @@ pub(super) struct UiPreferences {
     pub(super) repository: RepositoryPreferences,
     pub(super) remotes: RemotePreferences,
     pub(super) maintenance: MaintenancePreferences,
+    pub(super) submodules: gitcomet_state::model::SubmoduleSettings,
     pub(super) sidebar: SidebarPreferences,
     pub(super) activity: ActivityPreferences,
     pub(super) terminal: TerminalPreferences,
@@ -603,6 +604,11 @@ impl UiPreferences {
             maintenance: MaintenancePreferences {
                 recommend: session.recommend_repo_maintenance.unwrap_or(true),
             },
+            submodules: gitcomet_state::model::SubmoduleSettings {
+                follow_pointers: session
+                    .follow_submodule_pointers
+                    .unwrap_or(gitcomet_state::model::SubmoduleSettings::default().follow_pointers),
+            },
             sidebar: SidebarPreferences {
                 hidden_sections: Arc::new(session.sidebar_hidden_sections.clone()),
                 section_order: super::branch_sidebar::section_order::SectionOrder::from_keys(
@@ -678,6 +684,10 @@ mod tests {
         assert_eq!(
             preferences.maintenance.recommend,
             gitcomet_state::model::MaintenanceSettings::default().recommend
+        );
+        assert_eq!(
+            preferences.submodules,
+            gitcomet_state::model::SubmoduleSettings::default()
         );
         assert_eq!(
             preferences.security.remote_markdown_images,
