@@ -532,20 +532,18 @@ impl SettingsWindowView {
                         .text_color(theme.colors.foreground.secondary)
                         .child("Each option can have its own global shortcut."),
                 )
-                .child(self.choice_list(
+                .child(self.plain_choice_list(
                     "settings_window_terminal_button_list",
                     [
                         (
                             TerminalButtonTarget::Embedded,
                             "settings_window_terminal_button_embedded",
                             TerminalButtonTarget::Embedded.label(),
-                            "Toggle the embedded terminal panel",
                         ),
                         (
                             TerminalButtonTarget::External,
                             "settings_window_terminal_button_external",
                             TerminalButtonTarget::External.label(),
-                            "Launch the external terminal",
                         ),
                     ],
                     self.terminal_preferences.terminal_button_target,
@@ -1004,7 +1002,7 @@ impl SettingsWindowView {
                 "settings_window_diff_content_mode_list_container",
                 "settings_window_diff_content_mode_scrollbar",
                 &self.diff_content_mode_scroll,
-                SettingsOptionLayout::TwoLines,
+                SettingsOptionLayout::SingleLine,
                 uniform_list(
                     "settings_window_diff_content_mode_list",
                     DIFF_CONTENT_MODE_OPTIONS.len(),
@@ -1037,7 +1035,7 @@ impl SettingsWindowView {
                 "settings_window_diff_view_mode_list_container",
                 "settings_window_diff_view_mode_scrollbar",
                 &self.diff_view_mode_scroll,
-                SettingsOptionLayout::TwoLines,
+                SettingsOptionLayout::SingleLine,
                 uniform_list(
                     "settings_window_diff_view_mode_list",
                     DIFF_VIEW_MODE_OPTIONS.len(),
@@ -1080,7 +1078,7 @@ impl SettingsWindowView {
                 "settings_window_diff_scroll_sync_list_container",
                 "settings_window_diff_scroll_sync_scrollbar",
                 &self.diff_scroll_sync_scroll,
-                SettingsOptionLayout::TwoLines,
+                SettingsOptionLayout::SingleLine,
                 uniform_list(
                     "settings_window_diff_scroll_sync_list",
                     DIFF_SCROLL_SYNC_OPTIONS.len(),

@@ -168,7 +168,7 @@ fn section(
         .flex_col()
         .min_w(px(0.))
         .child(components::settings_subsection_heading(
-            id, title, None, theme, scale,
+            id, title, theme, scale,
         ))
         .child(
             div()

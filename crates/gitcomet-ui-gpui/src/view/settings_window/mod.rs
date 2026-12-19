@@ -185,16 +185,14 @@ const DIFF_SCROLL_SYNC_OPTIONS: &[(&str, DiffScrollSync)] = &[
     ),
 ];
 
-const DIFF_CONTENT_MODE_OPTIONS: &[(&str, DiffContentMode, &str)] = &[
+const DIFF_CONTENT_MODE_OPTIONS: &[(&str, DiffContentMode)] = &[
     (
         "settings_window_diff_content_mode_collapsed",
         DiffContentMode::Collapsed,
-        "Hide unchanged sections, with hunk controls to reveal more context.",
     ),
     (
         "settings_window_diff_content_mode_full",
         DiffContentMode::Full,
-        "Show the full file using the regular file diff view.",
     ),
 ];
 

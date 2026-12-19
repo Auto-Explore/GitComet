@@ -48,16 +48,42 @@ impl SettingsWindowView {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Stateful<gpui::Div> {
+        let options = options.into_iter().map(|(value, id, label, description)| {
+            let detail = components::SettingsOptionDetail::Description(description.into());
+            (value, id, label, detail)
+        });
+        self.choice_rows(id, options, selected, select, theme, cx)
+    }
+
+    /// A [`Self::choice_list`] whose labels need no description.
+    pub(super) fn plain_choice_list<T: Copy + Eq + 'static, Id: Into<SharedString>>(
+        &self,
+        id: &'static str,
+        options: impl IntoIterator<Item = (T, Id, &'static str)>,
+        selected: T,
+        select: fn(&mut Self, T, &mut gpui::Context<Self>),
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let options = options
+            .into_iter()
+            .map(|(value, id, label)| (value, id, label, components::SettingsOptionDetail::None));
+        self.choice_rows(id, options, selected, select, theme, cx)
+    }
+
+    fn choice_rows<T: Copy + Eq + 'static, Id: Into<SharedString>>(
+        &self,
+        id: &'static str,
+        options: impl IntoIterator<Item = (T, Id, &'static str, components::SettingsOptionDetail)>,
+        selected: T,
+        select: fn(&mut Self, T, &mut gpui::Context<Self>),
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
         let mut list = self.detail_container(id, theme);
-        for (value, id, label, description) in options {
+        for (value, id, label, detail) in options {
             let row = self
-                .option_row(
-                    id,
-                    label,
-                    components::SettingsOptionDetail::Description(description.into()),
-                    value == selected,
-                    theme,
-                )
+                .option_row(id, label, detail, value == selected, theme)
                 .on_activate(
                     false,
                     controls::ControlActivation::Action,
@@ -1056,11 +1082,11 @@ impl SettingsWindowView {
         let theme = this.theme;
         range
             .filter_map(|ix| DIFF_CONTENT_MODE_OPTIONS.get(ix).copied())
-            .map(|(id, option, detail)| {
+            .map(|(id, option)| {
                 this.option_row(
                     id,
                     option.label(),
-                    Some(detail.into()),
+                    components::SettingsOptionDetail::None,
                     this.diff_content_mode == option,
                     theme,
                 )
@@ -1161,7 +1187,7 @@ impl SettingsWindowView {
         title: &'static str,
         theme: AppTheme,
     ) -> Stateful<gpui::Div> {
-        components::settings_subsection_heading(id, title, None, theme, self.row_scale(theme))
+        components::settings_subsection_heading(id, title, theme, self.row_scale(theme))
     }
 
     pub(super) fn settings_nav_item(
