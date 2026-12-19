@@ -2206,6 +2206,97 @@ fn resolve_button_menu_discards_a_conflict_as_ours(cx: &mut gpui::TestAppContext
     crate::view::test_support::drain_store_worker(&view, cx);
 }
 
+/// The staged list offers Discard only for a submodule, so a discard there
+/// restores that pointer alone, even inside a larger selection: the plain
+/// discard would delete a new staged file from disk.
+#[gpui::test]
+fn a_staged_submodule_discard_leaves_the_rest_of_the_selection(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    restore_repository(dir.path(), clean_repository_template());
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    git(dir.path(), &["add", "a.txt"]);
+    commit(dir.path(), "base");
+    std::fs::write(dir.path().join("notes.md"), "new\n").unwrap();
+    git(dir.path(), &["add", "notes.md"]);
+    let head =
+        String::from_utf8_lossy(&git_output(dir.path(), &["rev-parse", "HEAD"])).into_owned();
+    std::fs::create_dir(dir.path().join("lib")).unwrap();
+    git(
+        dir.path(),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},lib", head.trim()),
+        ],
+    );
+    let backend = gitcomet_git_gix::GixBackend.open(dir.path()).unwrap();
+    let status = backend
+        .status(&gitcomet_core::services::CancellationToken::new())
+        .unwrap();
+    let mut repo = opening_repo_state(REPO, dir.path());
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    repo.worktree_status = Loadable::Ready(status.unstaged.clone());
+    repo.staged_status = Loadable::Ready(status.staged.clone());
+    repo.status = Loadable::Ready(Arc::new(status));
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
+    crate::view::test_support::drain_store_worker(&view, cx);
+    super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
+    store.insert_repo_for_test(REPO, backend);
+    cx.update(|_, app| {
+        view.read(app).details_pane.clone().update(app, |pane, cx| {
+            pane.status_multi_selection.insert(
+                REPO,
+                StatusMultiSelection {
+                    staged: vec!["lib".into(), "notes.md".into()],
+                    ..Default::default()
+                },
+            );
+            cx.notify();
+        });
+    });
+
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.context_menu_activate_action(
+                ContextMenuAction::DiscardWorktreeChangesSelectionOrPath {
+                    repo_id: REPO,
+                    area: DiffArea::Staged,
+                    path: "lib".into(),
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    draw_and_drain_test_window(cx);
+    click(cx, "discard_changes_go");
+    wait_for(cx, &view, &store, "discard the submodule", |repo| {
+        repo.local_actions_in_flight == 0
+            && matches!(&repo.status, Loadable::Ready(status) if status.staged.len() < 2)
+    });
+
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("notes.md"))
+            .ok()
+            .as_deref(),
+        Some("new\n"),
+        "the new staged file stays on disk"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&git_output(
+            dir.path(),
+            &["diff", "--cached", "--name-only"]
+        ))
+        .trim(),
+        "notes.md"
+    );
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
 /// With the diff in a window of its own, Stage in the main window's status
 /// list keeps that window in front. The button's hop to the diff raised the
 /// diff's window, so the next click and the arrow keys went there.
