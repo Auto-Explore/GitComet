@@ -733,8 +733,9 @@ under **Global Settings → Change tracking**. GitComet skips it when Git's
 ## Committing past submodule changes
 
 A commit does not record uncommitted changes inside a submodule. When a
-first-level submodule has uncommitted changes to tracked files, **Commit**
-and **Commit & Push** first ask what to do with them:
+first-level submodule has uncommitted changes to tracked files, **Commit**,
+**Commit & Push** and the command palette's **Commit** first ask what to do
+with them:
 
 - **Shelve and commit** stashes those changes in each submodule as
   "Shelved while committing `<repository>`: `<subject>`", then commits.
@@ -751,8 +752,8 @@ tab is active by then, nothing is committed.
 
 When the worktree a submodule is checked out in is open in another tab, the
 submodule tab's commit form shows **Record in `<parent>`** under the commit
-message, on by default. While it is on, a commit in the submodule tab is also
-recorded in the parent:
+message, on by default. While it is on, a commit in the submodule tab, the
+command palette's **Commit** included, is also recorded in the parent:
 
 - The box under it holds the parent commit's message. Left empty, it is
   "Update `<path>`: `<subject>`", as its placeholder shows. What you type

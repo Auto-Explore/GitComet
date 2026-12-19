@@ -68,13 +68,21 @@ pub(super) fn panel(
         repo_id,
         submodules,
         push_after_commit,
+        palette_message,
         ..
     } = prompt;
     let answer = move |shelve: Option<SubmoduleShelve>| {
+        let palette_message = palette_message.clone();
         move |this: &mut PopoverHost,
               _: &ClickEvent,
               window: &mut Window,
               cx: &mut gpui::Context<PopoverHost>| {
+            // The palette asked: its message commits, not the form's.
+            if let Some(message) = palette_message.clone() {
+                this.close_popover_and_restore_focus(window, cx);
+                this.commit_from_palette(repo_id, message, shelve.clone(), cx);
+                return;
+            }
             let root_view = this.root_view.clone();
             let request = RootRequest::CommitPastSubmoduleGuard {
                 repo_id,
@@ -130,6 +138,7 @@ mod tests {
             submodules: submodules.iter().map(PathBuf::from).collect(),
             subject: subject.to_string(),
             push_after_commit: false,
+            palette_message: None,
         }
     }
 

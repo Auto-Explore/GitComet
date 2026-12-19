@@ -153,6 +153,34 @@ pub(crate) struct SubmoduleLeaveBehindPrompt {
     /// The commit message's first line, for the stash message.
     pub(crate) subject: String,
     pub(crate) push_after_commit: bool,
+    /// The whole message when the command palette's Commit asked; `None`
+    /// when the commit form did, whose message stays in the form.
+    pub(crate) palette_message: Option<String>,
+}
+
+impl SubmoduleLeaveBehindPrompt {
+    /// The question before committing `message` in `repo_id`, which would
+    /// leave the changes in `submodules` behind.
+    pub(crate) fn new(
+        repo_id: RepoId,
+        submodules: Vec<std::path::PathBuf>,
+        message: &str,
+        push_after_commit: bool,
+        palette_message: Option<String>,
+    ) -> Self {
+        Self {
+            repo_id,
+            submodules,
+            subject: message
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .to_string(),
+            push_after_commit,
+            palette_message,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -8,7 +8,7 @@ use gitcomet_state::model::SubmoduleParentTab;
 
 /// The commit options a submit carries.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct CommitOptions {
+pub(in crate::view) struct CommitOptions {
     pub(super) amend: bool,
     pub(super) push_after: bool,
     pub(super) skip_hooks: bool,
@@ -17,7 +17,7 @@ pub(super) struct CommitOptions {
 impl CommitOptions {
     /// The commit, stashing `shelve` first when there is one, and recorded in
     /// the parent's tab with `parent_message` when there is one.
-    pub(super) fn msg(
+    pub(in crate::view) fn msg(
         self,
         repo_id: RepoId,
         message: String,
@@ -184,6 +184,22 @@ impl DetailsPaneView {
         !self.parent_message.off.contains(&child) && self.state.linked_commit.is_none()
     }
 
+    /// The parent message a commit in `repo_id`'s tab records with, when it
+    /// records in its parent: not an amend, recording left on, and no other
+    /// linked commit running. The palette's Commit asks this too.
+    pub(in crate::view) fn parent_message_for(
+        &self,
+        repo_id: RepoId,
+        amend: bool,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let repo = self.state.repos.iter().find(|repo| repo.id == repo_id)?;
+        (!amend
+            && self.records_in_parent(repo_id)
+            && ParentRecord::read(&self.state, repo).is_some())
+        .then(|| self.parent_message.input.read(cx).text().trim().to_string())
+    }
+
     fn commit_form_disabled_reason(&self, message: &str) -> Option<&'static str> {
         let Some(repo) = self.active_repo() else {
             return Some(OPEN_REPO_REASON);
@@ -223,17 +239,8 @@ impl DetailsPaneView {
         if self.commit_amend_enabled || submodules.is_empty() {
             return self.dispatch_commit(push_after_commit, None, cx);
         }
-        let prompt = SubmoduleLeaveBehindPrompt {
-            repo_id: repo.id,
-            submodules,
-            subject: message
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .unwrap_or_default()
-                .to_string(),
-            push_after_commit,
-        };
+        let prompt =
+            SubmoduleLeaveBehindPrompt::new(repo.id, submodules, &message, push_after_commit, None);
         self.open_popover_centered(PopoverKind::SubmoduleLeaveBehindConfirm(prompt), window, cx);
         false
     }
@@ -267,14 +274,7 @@ impl DetailsPaneView {
             return false;
         }
 
-        let parent_message = self
-            .form_parent_record()
-            .filter(|_| self.records_in_parent(repo_id))
-            .map(|_| {
-                self.parent_message
-                    .input
-                    .read_with(cx, |input, _| input.text().trim().to_string())
-            });
+        let parent_message = self.parent_message_for(repo_id, options.amend, cx);
         let mut pending = PendingCommit::new(
             &self.state,
             repo_id,
