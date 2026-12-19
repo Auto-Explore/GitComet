@@ -1438,6 +1438,7 @@ impl GitCometView {
             pending_force_delete_branch_centered: false,
             pending_force_remove_worktree_prompt: None,
             pending_unpushed_submodules_prompt: None,
+            pending_linked_push_prompt: None,
             pending_submodule_checkout_prompt: None,
             pending_submodule_trust_prompt: None,
             pending_submodule_trust_check: None,

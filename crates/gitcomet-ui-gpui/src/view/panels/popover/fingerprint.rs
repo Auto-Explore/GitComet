@@ -244,6 +244,10 @@ fn repo_for_popover<'a>(
             | PopoverKind::UnpushedSubmodulesConfirm(
                 gitcomet_state::model::UnpushedSubmodulesPrompt { repo_id, .. },
             )
+            | PopoverKind::LinkedPushConfirm(gitcomet_state::model::LinkedPushPrompt {
+                child: repo_id,
+                ..
+            })
             | PopoverKind::SubmoduleCheckoutConfirm(
                 gitcomet_state::model::SubmoduleCheckoutPrompt { repo_id, .. },
             )
@@ -540,6 +544,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::WorktreeFileMenu { .. }
         | PopoverKind::ExplorerSettingsMenu { .. }
         | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_)
         | PopoverKind::SubmoduleCheckoutConfirm(_)
         | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {}
     }
