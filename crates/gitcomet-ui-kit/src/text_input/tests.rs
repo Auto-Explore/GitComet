@@ -8,6 +8,7 @@ use crate::text_layout::TextLayoutExt as _;
 mod chrome;
 mod editing_history;
 mod focus_events;
+mod hard_wrap;
 mod highlighting;
 mod layout;
 mod line_starts;

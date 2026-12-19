@@ -1,3 +1,4 @@
+use super::editing::EditOrigin;
 use super::shaping::primary_modifier_label;
 use super::state::*;
 use super::*;
@@ -19,7 +20,7 @@ impl TextInput {
             return;
         }
         if let Some(text) = crate::clipboard::read_text(cx) {
-            self.replace_text_in_range(None, &text, window, cx);
+            self.replace_text_in_range_from(EditOrigin::Paste, None, &text, window, cx);
         }
     }
 

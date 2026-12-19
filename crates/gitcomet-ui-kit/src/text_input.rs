@@ -102,6 +102,7 @@ mod clipboard;
 mod configuration;
 mod editing;
 mod element;
+mod hard_wrap;
 mod highlight;
 mod highlight_provider;
 mod layout_cache;

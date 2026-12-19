@@ -44,6 +44,7 @@ impl TextInput {
             tab: options.tab,
             line_ending: if cfg!(windows) { "\r\n" } else { "\n" },
             tab_size: TEXT_INPUT_WRAP_TAB_STOP_COLUMNS,
+            hard_wrap_column: None,
             style: TextInputStyle::from_theme(AppTheme::gitcomet_dark()),
             line_height_override: None,
             appearance_metrics: crate::appearance::current(cx),
@@ -509,6 +510,14 @@ impl TextInput {
         self.tab_size = tab_size;
         self.bump_shape_style_epoch();
         self.rebuild_content_width_cache_if_present();
+        cx.notify();
+    }
+
+    pub fn set_hard_wrap_column(&mut self, column: Option<usize>, cx: &mut Context<Self>) {
+        if self.hard_wrap_column == column {
+            return;
+        }
+        self.hard_wrap_column = column;
         cx.notify();
     }
 

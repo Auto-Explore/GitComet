@@ -1129,6 +1129,8 @@ pub struct TextInput {
     pub(super) line_ending: &'static str,
     /// Columns a tab advances to when shaped.
     pub(super) tab_size: usize,
+    /// Typing past this column breaks the line at its last blank.
+    pub(super) hard_wrap_column: Option<usize>,
     pub(super) style: TextInputStyle,
     pub(super) line_height_override: Option<Pixels>,
     /// Design px; scaled with the window's UI zoom at render.
