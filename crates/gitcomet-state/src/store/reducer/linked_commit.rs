@@ -68,17 +68,10 @@ fn start(
     true
 }
 
-/// The folder name a tab shows, for notices.
 fn repo_name(state: &AppState, repo_id: RepoId) -> String {
     state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| repo.spec.workdir.file_name())
-        .map_or_else(
-            || "the repository".to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        )
+        .repo_name(repo_id)
+        .unwrap_or_else(|| "the repository".to_string())
 }
 
 fn end(inputs: &ReducerInputs, state: &mut AppState, notice: Option<String>) {

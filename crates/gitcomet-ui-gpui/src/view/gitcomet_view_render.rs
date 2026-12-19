@@ -186,6 +186,15 @@ impl Render for GitCometView {
         {
             self.open_popover_centered(PopoverKind::UnpushedSubmodulesConfirm(prompt), window, cx);
         }
+        // The submodule push ran in the background, too.
+        if self
+            .pending_linked_push_prompt
+            .as_ref()
+            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.child))
+            && let Some(prompt) = self.pending_linked_push_prompt.take()
+        {
+            self.open_popover_centered(PopoverKind::LinkedPushConfirm(prompt), window, cx);
+        }
         if self
             .pending_submodule_checkout_prompt
             .as_ref()
