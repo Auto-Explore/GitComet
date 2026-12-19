@@ -1748,7 +1748,12 @@ fn reduce_inner(
                 RepoCommandEffect::AppendGitattributesRule { repo_id, rule },
             )]
         }
-        Msg::Commit { repo_id, request } => auth::commit(state, repo_id, request),
+        Msg::Commit { repo_id, request } => auth::commit(state, repo_id, request, None),
+        Msg::CommitShelvingSubmodules {
+            repo_id,
+            request,
+            shelve,
+        } => auth::commit(state, repo_id, request, Some(shelve)),
         Msg::SafePushAfterCommit { repo_id, context } => {
             match annex_takeover(inputs, repos, state, repo_id, false) {
                 Some(effects) => effects,

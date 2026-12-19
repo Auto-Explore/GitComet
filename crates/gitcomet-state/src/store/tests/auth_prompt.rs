@@ -1926,3 +1926,74 @@ fn push_anyway_keeps_its_override_through_the_sign_in_retry() {
     );
     clear_staged_git_auth();
 }
+
+/// The stash runs in the commit's own step, so the sign-in retry of a
+/// shelving commit commits without stashing again.
+#[test]
+fn a_shelving_commit_stashes_once_and_its_retry_does_not() {
+    let _lock = super::staged_auth_test_lock();
+    clear_staged_git_auth();
+
+    let repo_id = RepoId(1);
+    let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
+    let id_alloc = AtomicU64::new(1);
+    let request = CommitRequest {
+        message: "ship".to_string(),
+        amend: false,
+        push_after_commit: true,
+        hooks: gitcomet_core::services::GitHooks::Run,
+    };
+    let shelve = crate::model::SubmoduleShelve {
+        paths: vec![std::path::PathBuf::from("vendor/lib")],
+        message: "Shelved while committing repo: ship".to_string(),
+    };
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::CommitShelvingSubmodules {
+            repo_id,
+            request: request.clone(),
+            shelve: shelve.clone(),
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Commit { repo_id: RepoId(1), request: sent, shelve: Some(sent_shelve), auth: None, .. }]
+            if *sent == request && *sent_shelve == shelve
+    ));
+    assert_eq!(state.repos[0].pending.commit_retry, Some(request.clone()));
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            repo_id,
+            request: request.clone(),
+            result: Err(auth_error(
+                "git commit failed: Enter passphrase for key '/home/user/.ssh/id_ed25519': terminal prompts disabled",
+            )),
+        }),
+    );
+    let generation = state
+        .auth_prompt
+        .as_ref()
+        .expect("a sign-in prompt")
+        .generation;
+    let retry = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SubmitAuthPrompt {
+            generation,
+            username: None,
+            secret: "passphrase".to_string(),
+        },
+    );
+    assert!(matches!(
+        retry.as_slice(),
+        [Effect::Commit { request: sent, shelve: None, .. }] if *sent == request
+    ));
+}

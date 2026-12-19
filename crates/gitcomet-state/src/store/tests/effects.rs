@@ -1433,3 +1433,4 @@ mod retries_errors;
 mod reword;
 mod submodule_checkout;
 mod submodule_push;
+mod submodule_shelve;

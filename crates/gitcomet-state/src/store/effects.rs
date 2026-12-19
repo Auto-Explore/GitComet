@@ -1063,9 +1063,17 @@ pub(super) fn schedule_effect(
             request,
             identity,
             auth,
+            shelve,
         } => {
             repo_actions::schedule_commit(
-                executor, repos, msg_tx, repo_id, request, identity, auth,
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                request,
+                identity,
+                auth,
+                shelve.map(|shelve| (Arc::clone(backend), shelve)),
             );
         }
         Effect::PreviewTagPush {

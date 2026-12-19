@@ -353,6 +353,8 @@ pub enum Effect {
         request: crate::model::CommitRequest,
         identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
         auth: Option<StagedGitAuth>,
+        /// Stashed before the commit. A sign-in retry has none: the stash ran.
+        shelve: Option<crate::model::SubmoduleShelve>,
     },
 
     PreviewTagPush {
