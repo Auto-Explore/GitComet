@@ -13,16 +13,26 @@ pub(super) struct CommitOptions {
 }
 
 impl CommitOptions {
-    pub(super) fn msg(self, repo_id: RepoId, message: String) -> Msg {
-        let hooks = GitHooks::from_skip(self.skip_hooks);
-        Msg::Commit {
-            repo_id,
-            request: gitcomet_state::model::CommitRequest {
-                message,
-                amend: self.amend,
-                push_after_commit: self.push_after,
-                hooks,
+    /// The commit, stashing `shelve` first when there is one.
+    pub(super) fn msg(
+        self,
+        repo_id: RepoId,
+        message: String,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+    ) -> Msg {
+        let request = gitcomet_state::model::CommitRequest {
+            message,
+            amend: self.amend,
+            push_after_commit: self.push_after,
+            hooks: GitHooks::from_skip(self.skip_hooks),
+        };
+        match shelve {
+            Some(shelve) => Msg::CommitShelvingSubmodules {
+                repo_id,
+                request,
+                shelve,
             },
+            None => Msg::Commit { repo_id, request },
         }
     }
 
@@ -57,6 +67,18 @@ impl CommitOptions {
     }
 }
 
+/// First-level submodules with uncommitted changes to tracked files, which a
+/// commit in `repo` would leave behind unrecorded.
+pub(in crate::view) fn submodules_left_behind(repo: &RepoState) -> Vec<std::path::PathBuf> {
+    repo.submodules
+        .ready()
+        .into_iter()
+        .flat_map(|rows| rows.iter())
+        .filter(|row| !row.nested && row.sync.is_some_and(|sync| sync.has_inner_changes))
+        .map(|row| row.path.clone())
+        .collect()
+}
+
 impl DetailsPaneView {
     fn commit_form_disabled_reason(&self, message: &str) -> Option<&'static str> {
         let Some(repo) = self.active_repo() else {
@@ -77,7 +99,61 @@ impl DetailsPaneView {
         self.commit_form_disabled_reason(message).is_none()
     }
 
-    fn submit_commit(&mut self, push_after_commit: bool, cx: &mut gpui::Context<Self>) -> bool {
+    /// Commits, or first asks about the submodule changes the commit would
+    /// leave behind. The question opens deferred: the commit shortcut runs
+    /// inside the root view's update.
+    fn submit_commit(
+        &mut self,
+        push_after_commit: bool,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(repo) = self.active_repo() else {
+            return false;
+        };
+        let message = self.commit_message_editor.read(cx).text(cx);
+        if !self.can_submit_commit(&message) {
+            return false;
+        }
+        let submodules = submodules_left_behind(repo);
+        if self.commit_amend_enabled || submodules.is_empty() {
+            return self.dispatch_commit(push_after_commit, None, cx);
+        }
+        let prompt = SubmoduleLeaveBehindPrompt {
+            repo_id: repo.id,
+            submodules,
+            subject: message
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .to_string(),
+            push_after_commit,
+        };
+        self.open_popover_centered(PopoverKind::SubmoduleLeaveBehindConfirm(prompt), window, cx);
+        false
+    }
+
+    /// Commits `repo_id` as the leave-behind prompt answered, stashing
+    /// `shelve` first. The answer was about that tab's commit, so it commits
+    /// nothing once another tab is active.
+    pub(in crate::view) fn commit_past_submodule_guard(
+        &mut self,
+        repo_id: RepoId,
+        push_after_commit: bool,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.active_repo_id() == Some(repo_id)
+            && self.dispatch_commit(push_after_commit, shelve, cx)
+    }
+
+    fn dispatch_commit(
+        &mut self,
+        push_after_commit: bool,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         let Some(repo_id) = self.active_repo_id() else {
             return false;
         };
@@ -97,7 +173,7 @@ impl DetailsPaneView {
             ),
         );
         self.store
-            .dispatch(options.msg(repo_id, message.trim().to_string()));
+            .dispatch(options.msg(repo_id, message.trim().to_string(), shelve));
         cx.notify();
         true
     }
@@ -127,7 +203,7 @@ impl DetailsPaneView {
             return false;
         }
 
-        let _ = self.submit_commit(push_after_commit, cx);
+        let _ = self.submit_commit(push_after_commit, window, cx);
         true
     }
 
@@ -182,8 +258,8 @@ impl DetailsPaneView {
                 commit_tooltip,
                 vec![components::secondary_shortcut("Enter").into()],
             )
-            .on_click(theme, cx, |this, _e, _w, cx| {
-                let _ = this.submit_commit(false, cx);
+            .on_click(theme, cx, |this, _e, window, cx| {
+                let _ = this.submit_commit(false, window, cx);
             })
             .debug_selector(|| "commit_button".to_string());
         let commit_and_push = components::Button::new("commit_and_push", push_label)
@@ -196,8 +272,8 @@ impl DetailsPaneView {
                 push_tooltip,
                 vec![components::secondary_shortcut("Shift+Enter").into()],
             )
-            .on_click(theme, cx, |this, _e, _w, cx| {
-                let _ = this.submit_commit(true, cx);
+            .on_click(theme, cx, |this, _e, window, cx| {
+                let _ = this.submit_commit(true, window, cx);
             })
             .debug_selector(|| "commit_and_push_button".to_string());
         // The frame and raised fill the old split Commit button used.

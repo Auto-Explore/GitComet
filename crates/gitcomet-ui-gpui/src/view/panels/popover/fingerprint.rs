@@ -247,6 +247,10 @@ fn repo_for_popover<'a>(
             | PopoverKind::SubmoduleCheckoutConfirm(
                 gitcomet_state::model::SubmoduleCheckoutPrompt { repo_id, .. },
             )
+            | PopoverKind::SubmoduleLeaveBehindConfirm(crate::view::SubmoduleLeaveBehindPrompt {
+                repo_id,
+                ..
+            })
             | PopoverKind::TrashFilesConfirm { repo_id, .. }
             | PopoverKind::DiscardChangesConfirm { repo_id, .. }
             | PopoverKind::DiscardFolderChangesConfirm { repo_id, .. }
@@ -536,7 +540,8 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::WorktreeFileMenu { .. }
         | PopoverKind::ExplorerSettingsMenu { .. }
         | PopoverKind::UnpushedSubmodulesConfirm(_)
-        | PopoverKind::SubmoduleCheckoutConfirm(_) => {}
+        | PopoverKind::SubmoduleCheckoutConfirm(_)
+        | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {}
     }
 }
 

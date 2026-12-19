@@ -1635,3 +1635,176 @@ fn commit_message_editors_use_the_editor_font(cx: &mut gpui::TestAppContext) {
         );
     });
 }
+
+/// A staged repo whose first-level submodule `vendor/lib` has uncommitted
+/// changes, which a commit in it would leave behind.
+fn staged_repo_with_dirty_submodule(id: u64) -> gitcomet_state::model::RepoState {
+    let mut repo = staged_repo(id);
+    let head = gitcomet_core::domain::CommitId("a".repeat(40).into());
+    let lib = gitcomet_core::domain::Submodule {
+        path: "vendor/lib".into(),
+        recorded_head: head.clone(),
+        checked_out_head: Some(head),
+        status: gitcomet_core::domain::SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
+        nested: false,
+        sync: Some(gitcomet_core::domain::SubmoduleSync {
+            drift: Some(gitcomet_core::domain::SubmoduleDrift::default()),
+            has_inner_changes: true,
+        }),
+    };
+    repo.submodules = gitcomet_state::model::Loadable::Ready(Arc::new(vec![lib]));
+    repo
+}
+
+/// The leave-behind prompt the window shows, once it has drawn.
+fn leave_behind_prompt(
+    cx: &mut gpui::VisualTestContext,
+    view: &CommitView,
+) -> Option<crate::view::SubmoduleLeaveBehindPrompt> {
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    cx.update(
+        |_window, app| match crate::view::test_support::popover_kind(view.read(app), app) {
+            Some(PopoverKind::SubmoduleLeaveBehindConfirm(prompt)) => Some(prompt),
+            _ => None,
+        },
+    )
+}
+
+fn click_leave_behind_answer(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    let center = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("expected {selector} to be drawn"))
+        .center();
+    crate::view::panels::tests::simulate_counted_click(cx, center, 1);
+    cx.run_until_parked();
+}
+
+/// Cmd/Ctrl+Enter runs inside the root view's update, so the question about
+/// the dirty submodule reaches the root only once that update is over.
+#[gpui::test]
+fn commit_shortcut_with_a_dirty_submodule_asks_first(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(68);
+    commit_box_window(
+        cx,
+        &view,
+        app_state_with_repo(staged_repo_with_dirty_submodule(68), repo_id),
+    );
+    set_commit_box_text(cx, &view, "ship it\n\nbody");
+    let before = crate::view::test_support::repo_ops_rev(&view, cx, repo_id);
+
+    submit_commit_box(cx, &view);
+    let prompt = leave_behind_prompt(cx, &view).expect("the commit asks about vendor/lib first");
+    assert_eq!(prompt.repo_id, repo_id);
+    assert_eq!(
+        prompt.submodules,
+        vec![std::path::PathBuf::from("vendor/lib")]
+    );
+    assert_eq!(prompt.subject, "ship it");
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_eq!(
+        crate::view::test_support::repo_ops_rev(&view, cx, repo_id),
+        before,
+        "nothing is committed before the answer"
+    );
+
+    // The answers fit the dialog: a click past its edge would dismiss it.
+    let dialog = cx.debug_bounds("app_popover").expect("the prompt is open");
+    for answer in [
+        "submodule_leave_behind_cancel",
+        "submodule_leave_behind_commit",
+        "submodule_leave_behind_shelve",
+    ] {
+        let button = cx.debug_bounds(answer).expect(answer);
+        assert!(
+            dialog.left() <= button.left() && button.right() <= dialog.right(),
+            "{answer} {button:?} leaves {dialog:?}"
+        );
+    }
+
+    click_leave_behind_answer(cx, "submodule_leave_behind_shelve");
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_ne!(
+        crate::view::test_support::repo_ops_rev(&view, cx, repo_id),
+        before,
+        "Shelve and commit commits"
+    );
+}
+
+/// An amend records no new commit to leave changes behind from.
+#[gpui::test]
+fn an_amend_with_a_dirty_submodule_does_not_ask(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(71);
+    commit_box_window(
+        cx,
+        &view,
+        app_state_with_repo(staged_repo_with_dirty_submodule(71), repo_id),
+    );
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, _| pane.commit_amend_enabled = true);
+        });
+    });
+    set_commit_box_text(cx, &view, "fixup");
+    let before = crate::view::test_support::repo_ops_rev(&view, cx, repo_id);
+    submit_commit_box(cx, &view);
+    assert!(leave_behind_prompt(cx, &view).is_none());
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_ne!(
+        crate::view::test_support::repo_ops_rev(&view, cx, repo_id),
+        before,
+        "the amend runs at once"
+    );
+}
+
+/// The answer was about the commit of the tab that asked: switching tabs
+/// while the prompt is open must not commit the other tab's box.
+#[gpui::test]
+fn leave_behind_prompt_ignores_a_tab_switched_to_while_open(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let asking_id = gitcomet_state::model::RepoId(69);
+    let other_id = gitcomet_state::model::RepoId(70);
+    let (asking, other) = (staged_repo_with_dirty_submodule(69), staged_repo(70));
+    commit_box_window(
+        cx,
+        &view,
+        two_repo_state(asking.clone(), other.clone(), asking_id),
+    );
+    set_commit_box_text(cx, &view, "ship the parent");
+    submit_commit_box(cx, &view);
+    assert!(leave_behind_prompt(cx, &view).is_some());
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, two_repo_state(asking, other, other_id), cx);
+        });
+    });
+    cx.run_until_parked();
+    set_commit_box_text(cx, &view, "ship the other one");
+    assert!(
+        leave_behind_prompt(cx, &view).is_some(),
+        "the prompt stays open across the switch"
+    );
+    crate::view::test_support::drain_store_worker(&view, cx);
+    let before = (
+        crate::view::test_support::repo_ops_rev(&view, cx, asking_id),
+        crate::view::test_support::repo_ops_rev(&view, cx, other_id),
+    );
+
+    click_leave_behind_answer(cx, "submodule_leave_behind_commit");
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_eq!(
+        (
+            crate::view::test_support::repo_ops_rev(&view, cx, asking_id),
+            crate::view::test_support::repo_ops_rev(&view, cx, other_id),
+        ),
+        before,
+        "neither tab commits"
+    );
+    assert_eq!(commit_box_text_of(cx, &view), "ship the other one");
+}

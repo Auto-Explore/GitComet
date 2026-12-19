@@ -724,6 +724,20 @@ says so. To turn this off, clear **Move submodules to their new commits**
 under **Global Settings → Change tracking**. GitComet skips it when Git's
 `submodule.recurse` is set, since Git then moves submodules itself.
 
+## Committing past submodule changes
+
+A commit does not record uncommitted changes inside a submodule. When a
+first-level submodule has uncommitted changes to tracked files, **Commit**
+and **Commit & Push** first ask what to do with them:
+
+- **Shelve and commit** stashes those changes in each submodule as
+  "Shelved while committing `<repository>`: `<subject>`", then commits.
+- **Leave and commit** commits and leaves the changes as they are.
+
+The stash runs as part of the commit, so if it fails nothing is committed.
+Untracked files stay where they are. An amend does not ask. The answer applies to the tab that asked; if another
+tab is active by then, nothing is committed.
+
 ## Skip Git hooks
 
 Open the commit button's options menu and turn on **Skip Git hooks** (`H`) to

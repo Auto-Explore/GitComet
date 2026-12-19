@@ -1571,6 +1571,20 @@ impl DetailsPaneView {
         .detach();
     }
 
+    /// Deferred, so a caller inside the root view's update can open one.
+    pub(in super::super) fn open_popover_centered(
+        &mut self,
+        kind: impl Into<PopoverRequest>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverCentered(kind.into()),
+            window,
+            cx,
+        );
+    }
+
     pub(in super::super) fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,

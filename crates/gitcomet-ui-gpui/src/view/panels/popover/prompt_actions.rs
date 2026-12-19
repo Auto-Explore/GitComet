@@ -273,6 +273,9 @@ impl PopoverHost {
             PopoverKind::SubmoduleCheckoutConfirm(prompt) => {
                 submodule_checkout_confirm::panel(self, prompt, cx)
             }
+            PopoverKind::SubmoduleLeaveBehindConfirm(prompt) => {
+                submodule_leave_behind_confirm::panel(self, prompt, cx)
+            }
             PopoverKind::TrashFilesConfirm {
                 repo_id,
                 lifetime,
