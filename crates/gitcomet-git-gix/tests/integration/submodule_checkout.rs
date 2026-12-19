@@ -393,13 +393,7 @@ fn a_failed_checkout_still_reports_what_the_other_submodules_did() {
     add_submodule_raw(&fixture.parent, &source, Path::new("mods/other"), None);
     commit_all(&fixture.parent, "add other");
     let other = fixture.parent.join("mods/other");
-    for (key, value) in [
-        ("user.email", "you@example.com"),
-        ("user.name", "You"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(&other, &["config", key, value]);
-    }
+    crate::git_cli::configure_submodule_test_commits(&other);
     // As in the test above: the recorded commit tracks extra.txt, which is
     // untracked in the checkout, so this checkout fails.
     let child = fixture.child();
