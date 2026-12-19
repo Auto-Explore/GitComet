@@ -1360,6 +1360,7 @@ fn a_session_records_the_one_side_its_change_has() {
                 path: PathBuf::from("a.rs"),
                 kind,
                 conflict: None,
+                submodule: None,
             }]),
         })
     };

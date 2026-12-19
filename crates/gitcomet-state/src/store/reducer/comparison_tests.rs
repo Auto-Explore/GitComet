@@ -999,6 +999,7 @@ fn state_with_uncommitted_changes(repo_id: RepoId) -> AppState {
         path: "a.txt".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     state
 }

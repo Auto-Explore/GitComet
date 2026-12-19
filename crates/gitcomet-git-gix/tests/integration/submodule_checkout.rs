@@ -4,7 +4,7 @@
 
 use super::submodules::{add_submodule_raw, init_repo_with_seed, setup_submodule_test};
 use crate::git_cli::{git_stdout, run_git};
-use gitcomet_core::domain::{SubmoduleDrift, SubmoduleStatus, SubmoduleSync};
+use gitcomet_core::domain::{SubmoduleChanges, SubmoduleDrift, SubmoduleStatus, SubmoduleSync};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
@@ -115,7 +115,7 @@ fn blocked_risks(error: Error) -> Vec<SubmoduleCheckoutRisk> {
 }
 
 #[test]
-fn first_level_rows_count_drift_and_inner_changes_and_nested_rows_do_not() {
+fn first_level_rows_count_drift_and_nested_rows_do_not() {
     let _guard = setup_submodule_test();
     let fixture = fixture();
     let parent = fixture.open_parent();
@@ -125,18 +125,17 @@ fn first_level_rows_count_drift_and_inner_changes_and_nested_rows_do_not() {
             .expect("list submodules")
     };
 
-    let sync = |drift: SubmoduleDrift, has_inner_changes: bool| {
+    let sync = |ahead, behind| {
         Some(SubmoduleSync {
-            drift: Some(drift),
-            has_inner_changes,
+            drift: Some(SubmoduleDrift { ahead, behind }),
+            has_inner_changes: false,
         })
     };
-    let ahead_behind = |ahead, behind| SubmoduleDrift { ahead, behind };
 
     let rows = list();
     assert_eq!(rows.len(), 2);
     assert!(!rows[0].nested && rows[1].nested);
-    assert_eq!(rows[0].sync, sync(ahead_behind(0, 0), false));
+    assert_eq!(rows[0].sync, sync(0, 0));
     assert_eq!(rows[1].sync, None, "deeper levels carry no sync facts");
 
     let recorded = rows[0].recorded_head.clone();
@@ -144,7 +143,7 @@ fn first_level_rows_count_drift_and_inner_changes_and_nested_rows_do_not() {
     commit_in(&fixture.child(), "b.txt", "b\n");
     let rows = list();
     assert_eq!(rows[0].status, SubmoduleStatus::HeadMismatch);
-    assert_eq!(rows[0].sync, sync(ahead_behind(2, 0), false));
+    assert_eq!(rows[0].sync, sync(2, 0));
 
     // The recorded commit moves past the checkout: behind.
     commit_all(&fixture.parent, "bump");
@@ -152,23 +151,51 @@ fn first_level_rows_count_drift_and_inner_changes_and_nested_rows_do_not() {
         &fixture.child(),
         &["checkout", "-q", "--detach", recorded.as_ref()],
     );
-    assert_eq!(list()[0].sync, sync(ahead_behind(0, 2), false));
-
-    fs::write(fixture.child().join("child.txt"), "edited\n").unwrap();
-    fs::write(fixture.child().join("untracked.txt"), "new\n").unwrap();
-    assert_eq!(list()[0].sync, sync(ahead_behind(0, 2), true));
-    fs::write(fixture.child().join("child.txt"), "child\n").unwrap();
-    assert_eq!(
-        list()[0].sync,
-        sync(ahead_behind(0, 2), false),
-        "untracked files alone are not changes a commit or stash would take"
-    );
+    assert_eq!(list()[0].sync, sync(0, 2));
 
     commit_in(&fixture.grand(), "deep.txt", "deep\n");
     let rows = list();
     let nested = rows.iter().find(|row| row.nested).unwrap();
     assert_eq!(nested.status, SubmoduleStatus::HeadMismatch);
     assert_eq!(nested.sync, None);
+}
+
+#[test]
+fn the_parent_status_says_what_changed_inside_a_submodule() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    let parent = fixture.open_parent();
+    let path = parent
+        .list_submodules(&CancellationToken::new())
+        .expect("list submodules")[0]
+        .path
+        .clone();
+    let changes = || {
+        parent
+            .status(&CancellationToken::new())
+            .expect("status")
+            .unstaged
+            .iter()
+            .find(|entry| entry.path == path)
+            .and_then(|entry| entry.submodule)
+    };
+    let changed = |commit_changed, tracked_changes, untracked| {
+        Some(SubmoduleChanges {
+            commit_changed,
+            tracked_changes,
+            untracked,
+        })
+    };
+
+    assert_eq!(changes(), None);
+    fs::write(fixture.child().join("untracked.txt"), "new\n").unwrap();
+    assert_eq!(changes(), changed(false, false, true));
+    fs::write(fixture.child().join("child.txt"), "edited\n").unwrap();
+    assert_eq!(changes(), changed(false, true, true));
+    fs::write(fixture.child().join("child.txt"), "child\n").unwrap();
+    fs::remove_file(fixture.child().join("untracked.txt")).unwrap();
+    commit_in(&fixture.child(), "a.txt", "a\n");
+    assert_eq!(changes(), changed(true, false, false));
 }
 
 #[test]

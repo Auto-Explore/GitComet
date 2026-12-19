@@ -15,6 +15,7 @@ fn repo_with_unstaged(repo_id: RepoId, paths: &[&str]) -> gitcomet_state::model:
                 path: (*path).into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
     ));
@@ -278,6 +279,7 @@ fn deleted_linked_worktree_files_keep_diff_and_path_actions_without_file_opening
         path: path.clone(),
         kind: gitcomet_core::domain::FileStatusKind::Deleted,
         conflict: None,
+        submodule: None,
     };
     let repo_id = RepoId(1);
     let mut repo = opening_repo_state(repo_id, Path::new("/tmp/origin-checkout"));

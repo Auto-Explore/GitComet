@@ -244,6 +244,7 @@ impl PopoverHost {
             | ContextMenuAction::LaunchMergetool { repo_id, .. }
             | ContextMenuAction::UpdateSubmodules { repo_id }
             | ContextMenuAction::LoadSubmodule { repo_id, .. }
+            | ContextMenuAction::UpdateSubmoduleToRecorded { repo_id, .. }
             | ContextMenuAction::PullBranch { repo_id, .. }
             | ContextMenuAction::MergeRef { repo_id, .. }
             | ContextMenuAction::SquashRef { repo_id, .. }

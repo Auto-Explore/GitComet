@@ -260,6 +260,7 @@ fn support_storage_changes_reclassify_rows_before_or_after_an_old_scan_finishes(
                 path: "a.bin".into(),
                 kind: FileStatusKind::Added,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: Arc::default(),
         });

@@ -1517,6 +1517,7 @@ fn other_tab(state: &AppState) -> RepoState {
             path: PathBuf::from("changed.txt"),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         ..Default::default()
     }));

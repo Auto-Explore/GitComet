@@ -27,6 +27,7 @@ fn snapshot() -> RepoStatus {
             path: PathBuf::from("changed.txt"),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
     }
 }

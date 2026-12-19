@@ -1375,6 +1375,7 @@ mod tests {
                     path: path.clone(),
                     kind,
                     conflict: None,
+                    submodule: None,
                 }]),
             })));
             repo.diff_state.diff_target = Some(DiffTarget::working_tree(path, DiffArea::Unstaged));

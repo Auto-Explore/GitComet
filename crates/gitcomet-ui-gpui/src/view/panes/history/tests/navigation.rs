@@ -350,6 +350,7 @@ fn paging_includes_worktree_rows(cx: &mut gpui::TestAppContext, indexed: bool) {
         path: "README.md".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     repo.worktree_status_rev += 1;
     repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
@@ -785,6 +786,7 @@ fn commit_steps_pass_over_working_tree_rows(cx: &mut gpui::TestAppContext, index
         path: "README.md".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     repo.worktree_status_rev += 1;
     repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
@@ -1272,6 +1274,7 @@ fn the_outline_follows_the_cursor_onto_the_working_tree_row(
         path: "README.md".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     repo.worktree_status_rev += 1;
     fixture

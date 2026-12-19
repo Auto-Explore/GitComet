@@ -10,6 +10,7 @@ fn modified(path: &str) -> FileStatus {
         path: PathBuf::from(path),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }
 }
 
@@ -206,6 +207,7 @@ fn a_viewed_conflict_card_leaves_the_stream_without_a_selected_file() {
                 path: PathBuf::from("conflicted.rs"),
                 kind: FileStatusKind::Conflicted,
                 conflict: None,
+                submodule: None,
             },
         ]),
     })));

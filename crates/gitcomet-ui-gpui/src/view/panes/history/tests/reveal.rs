@@ -144,6 +144,7 @@ fn history_default_selection_uses_dirty_changes_then_head() {
         path: "a.txt".into(),
         kind: gitcomet_core::domain::FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     assert_eq!(
         history_primary_selection(&repo),

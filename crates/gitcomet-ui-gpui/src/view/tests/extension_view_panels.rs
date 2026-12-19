@@ -171,6 +171,7 @@ fn review_cycle_uses_the_mounted_extension_and_skips_replaced_details(
                         path: "changed.rs".into(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),

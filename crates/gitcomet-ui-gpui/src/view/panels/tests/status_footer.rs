@@ -14,6 +14,7 @@ fn status_repo(repo_id: RepoId, entries: usize) -> RepoState {
                 FileStatusKind::Modified
             },
             conflict: None,
+            submodule: None,
         })
         .collect();
     repo.diff_state.diff_target = files
@@ -140,21 +141,25 @@ fn status_footer_invalidates_for_source_sort_layout_and_line_stats(cx: &mut gpui
             path: selected.into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         },
         FileStatus {
             path: "src/a.rs".into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         },
         FileStatus {
             path: "src/a.rs".into(),
             kind: FileStatusKind::Untracked,
             conflict: None,
+            submodule: None,
         },
         FileStatus {
             path: "z.rs".into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         },
     ]));
     repo.diff_state.diff_target = Some(DiffTarget::working_tree(
@@ -402,6 +407,7 @@ fn status_footer_uses_ready_split_source_then_legacy_fallback(cx: &mut gpui::Tes
                 path: path.clone(),
                 kind: FileStatusKind::Added,
                 conflict: None,
+                submodule: None,
             }]));
             repo.staged_status_rev += 1;
             repo.diff_state.diff_target = Some(DiffTarget::working_tree(path, DiffArea::Staged));

@@ -61,6 +61,7 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
                 path: "staged.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: Arc::new(Vec::new()),
         }
@@ -524,6 +525,7 @@ fn commit_message_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::Te
                     path: std::path::PathBuf::from("staged.txt"),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 }]),
                 unstaged: std::sync::Arc::new(Vec::new()),
             }
@@ -582,6 +584,7 @@ fn commit_click_dispatches_after_state_update_without_intermediate_redraw(
                             path: std::path::PathBuf::from(format!("staged-{ix}.txt")),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         })
                         .collect(),
                 ),
@@ -657,6 +660,7 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
                 path: "staged.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: Arc::new(Vec::new()),
         }
@@ -757,6 +761,7 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
                 path: std::path::PathBuf::from("staged.txt"),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(Vec::new()),
         }
@@ -934,6 +939,7 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
                 path: std::path::PathBuf::from("staged.txt"),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(Vec::new()),
         }
@@ -1025,6 +1031,7 @@ fn staged_repo(id: u64) -> gitcomet_state::model::RepoState {
                 path: "staged.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: Arc::new(Vec::new()),
         }
