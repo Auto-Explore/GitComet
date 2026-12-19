@@ -48,6 +48,11 @@ impl Msg {
             | Self::CherryPickCommit { repo_id, .. }
             | Self::Commit { repo_id, .. }
             | Self::CommitShelvingSubmodules { repo_id, .. }
+            | Self::CommitLinked { child: repo_id, .. }
+            | Self::AnswerLinkedPushPrompt {
+                prompt: crate::model::LinkedPushPrompt { child: repo_id, .. },
+                ..
+            }
             | Self::CompareWithWorkingTree { repo_id, .. }
             | Self::ConflictAddManualAlignment { repo_id, .. }
             | Self::ConflictApplyAutosolve { repo_id, .. }

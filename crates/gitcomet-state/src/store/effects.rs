@@ -1058,6 +1058,15 @@ pub(super) fn schedule_effect(
         } => repo_actions::schedule_update_submodule_to_recorded(
             executor, repos, msg_tx, repo_id, path, policy,
         ),
+        Effect::RecordSubmoduleCommit {
+            repo_id,
+            path,
+            record,
+            hooks,
+            identity,
+        } => repo_actions::schedule_record_submodule_commit(
+            executor, repos, msg_tx, repo_id, path, record, hooks, identity,
+        ),
         Effect::Commit {
             repo_id,
             request,
