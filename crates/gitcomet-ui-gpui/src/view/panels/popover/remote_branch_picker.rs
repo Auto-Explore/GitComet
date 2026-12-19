@@ -206,8 +206,8 @@ pub(super) fn leading_action_count(this: &PopoverHost, spec: &RemoteBranchPicker
 }
 
 /// The row selected when nothing is: the current upstream for `SetUpstream`,
-/// never the fixed action, so an accidental Enter is not destructive; the first
-/// filtered row for `PullIntoCurrent`, so Enter pulls the best match.
+/// never the fixed action, so an accidental Enter is not destructive; for
+/// `PullIntoCurrent`, the first match once a query is typed, and none before.
 fn default_selection(
     this: &PopoverHost,
     spec: &RemoteBranchPickerSpec,
@@ -220,7 +220,9 @@ fn default_selection(
             let display_index = built.layout.display_index(marked)?;
             Some(leading_action_count(this, spec) + display_index)
         }
-        RemoteBranchPurpose::PullIntoCurrent => (built.filtered_len() > 0).then_some(0),
+        RemoteBranchPurpose::PullIntoCurrent => {
+            (!query.is_empty() && built.filtered_len() > 0).then_some(0)
+        }
     }
 }
 
@@ -233,7 +235,7 @@ pub(super) fn initial_selected_index(
         RemoteBranchPurpose::SetUpstream => {
             (built.filtered_len() > 0).then(|| leading_action_count(this, spec))
         }
-        RemoteBranchPurpose::PullIntoCurrent => default_selection(this, spec, &built, ""),
+        RemoteBranchPurpose::PullIntoCurrent => None,
     }
 }
 
@@ -390,7 +392,7 @@ fn header(this: &PopoverHost, spec: &RemoteBranchPickerSpec) -> (&'static str, S
             )
         }
         RemoteBranchPurpose::PullIntoCurrent => (
-            "Pull Remote Branch",
+            "Pull from Remote Branch",
             format!("Current branch: {}", spec.branch),
         ),
     }
@@ -468,6 +470,7 @@ pub(super) fn panel(
     let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
     let width = super::LARGE_PICKER_WIDTH;
     let (title, context) = header(this, &spec);
+    let leading = leading_action(this, &spec);
 
     let mut content = div()
         .flex()
@@ -482,6 +485,8 @@ pub(super) fn panel(
                 .pt_1()
                 .text_size(theme.ui_text(12.0))
                 .text_color(theme.colors.foreground.secondary)
+                // Without a leading action, keep the line with the title, apart from the field.
+                .when(leading.is_none(), |line| line.pb_2())
                 .child(context),
         );
 
@@ -504,7 +509,6 @@ pub(super) fn panel(
     });
     let query = search.read(cx).text().trim().to_string();
     let built = cached(this, &spec, &query);
-    let leading = leading_action(this, &spec);
     let leading_action_count = usize::from(leading.is_some());
     let branch_count = built.filtered_len();
     clear_missing_branch_selection(

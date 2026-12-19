@@ -1112,7 +1112,8 @@ fn open_pull_picker(
 }
 
 /// The Pull picker lists every live remote branch in backend order, the
-/// upstream included and unmarked, with no Create or Unlink action.
+/// upstream included and unmarked, with no Create or Unlink action and no row
+/// selected.
 #[gpui::test]
 fn pull_picker_lists_remote_branches_without_upstream_actions(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
@@ -1145,7 +1146,7 @@ fn pull_picker_lists_remote_branches_without_upstream_actions(cx: &mut gpui::Tes
     );
     assert_eq!(marked, None);
     assert_eq!(nav, (2, Some(RemoteBranchNavTarget::Branch(origin_main))));
-    assert_eq!(selected, Some(0));
+    assert_eq!(selected, None);
     assert!(cx.debug_bounds("upstream_unlink").is_none());
     assert!(cx.debug_bounds("upstream_create_new").is_none());
 }
@@ -1487,5 +1488,67 @@ fn sidebar_pull_into_current_refuses_a_detached_head(cx: &mut gpui::TestAppConte
             .as_ref()
             .map(|reason| reason.as_ref()),
         Some("HEAD is detached — check out a branch first")
+    );
+}
+
+/// Enter before any query pulls nothing, so a stray key cannot merge whichever
+/// branch happens to be listed first; once a query is typed, Enter pulls its
+/// first match.
+#[gpui::test]
+fn pull_picker_enter_before_a_query_pulls_nothing(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx, tracking) = open_pull_picker(cx, tracked_repo(repo_id));
+
+    simulate_key_press(cx, "enter");
+    cx.run_until_parked();
+    redraw(cx);
+    assert!(tracking.actions().is_empty());
+    assert_eq!(popover_kind(&view, cx), Some(pull_picker(repo_id)));
+
+    set_pull_query(&view, cx, "main");
+    simulate_key_press(cx, "enter");
+    super::branch::wait_until("the pull to run", || !tracking.actions().is_empty());
+    assert_eq!(tracking.actions(), ["pull-branch:origin/main"]);
+}
+
+/// The picker replaces the Pull menu at the same place, dropping from the
+/// toolbar button that opened the menu rather than from the menu's corner.
+#[gpui::test]
+fn pull_picker_opens_from_the_pull_menus_invoker(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let button = gpui::Bounds::new(
+        gpui::point(gpui::px(440.0), gpui::px(96.0)),
+        gpui::size(gpui::px(100.0), gpui::px(28.0)),
+    );
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(
+                this,
+                app_state_with_repo(untracked_repo(repo_id), repo_id),
+                cx,
+            );
+        });
+        let _ = window.draw(app);
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.open_popover_for_bounds(PopoverKind::PullPicker, button, window, cx);
+        });
+    });
+    let (_, action) = pull_from_entry(&view, cx, untracked_repo(repo_id));
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.context_menu_activate_action(action, window, cx);
+        });
+    });
+
+    let (kind, anchor) = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        (host.popover_kind_for_tests(), host.popover_anchor.clone())
+    });
+    assert_eq!(kind, Some(pull_picker(repo_id)));
+    assert!(
+        matches!(anchor, Some(PopoverAnchor::Bounds(bounds)) if bounds == button),
+        "{anchor:?}"
     );
 }

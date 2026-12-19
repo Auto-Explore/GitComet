@@ -6,9 +6,9 @@
 
 use super::{
     ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
-    InteractiveRebaseAction, Msg, PopoverHost, PopoverKind, PushRequest, Window, add_repo_menu,
-    app_menu, branch_group, components, context_menu_entry_action_at, push_request, repo_picker,
-    resolve_checkout_file_path, session,
+    InteractiveRebaseAction, Msg, PopoverAnchor, PopoverHost, PopoverKind, PushRequest, Window,
+    add_repo_menu, app_menu, branch_group, components, context_menu_entry_action_at, push_request,
+    repo_picker, resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
 use crate::view::external_diff::Snapshots;
@@ -144,10 +144,15 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if matches!(kind, PopoverKind::CloseRepoGroupConfirm(_)) {
-            self.open_popover_centered(kind, window, cx);
-        } else {
-            self.open_popover_at(kind, self.popover_anchor_point(), window, cx);
+        match (&kind, self.popover_anchor.clone()) {
+            (PopoverKind::CloseRepoGroupConfirm(_), _) => {
+                self.open_popover_centered(kind, window, cx);
+            }
+            // A picker that replaces its menu drops from the menu's own invoker.
+            (PopoverKind::RemoteBranchPicker(_), Some(PopoverAnchor::Bounds(bounds))) => {
+                self.open_popover_for_bounds(kind, bounds, window, cx);
+            }
+            _ => self.open_popover_at(kind, self.popover_anchor_point(), window, cx),
         }
     }
 
