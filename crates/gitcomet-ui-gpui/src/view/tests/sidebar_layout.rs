@@ -1715,10 +1715,13 @@ fn sidebar_tabs_grow_vertically_with_density_at_each_ui_scale(cx: &mut gpui::Tes
             crate::appearance::UiDensity::Spacious,
         ] {
             cx.update(|_, app| {
-                app.set_global(crate::appearance::Appearance {
-                    density,
-                    ..Default::default()
-                });
+                gitcomet_ui_kit::globals::set(
+                    app,
+                    crate::appearance::Appearance {
+                        density,
+                        ..Default::default()
+                    },
+                );
                 ui_scale::set_default(app, scale);
                 view.update(app, |view, cx| {
                     view.notify_font_preferences_changed(cx);
@@ -2268,10 +2271,13 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
 
     let mut height_of = |mode, selectors: &[&'static str], density| {
         cx.update(|_window, app| {
-            app.set_global(Appearance {
-                density,
-                ..Appearance::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                Appearance {
+                    density,
+                    ..Appearance::default()
+                },
+            );
         });
         let mut state = base.clone();
         state.sidebar_mode = mode;

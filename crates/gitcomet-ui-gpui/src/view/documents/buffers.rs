@@ -6,7 +6,7 @@ use gitcomet_core::text_format::{FormatSource, LineEndingStats, SideTextFormat};
 use gitcomet_state::diff_session::DiffViewId;
 use gitcomet_state::model::RepoId;
 use gitcomet_state::{msg::Msg, store::AppStore};
-use gpui::{App, AppContext, Entity, SharedString};
+use gpui::{App, Entity, SharedString, context::AppContextEntity};
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]

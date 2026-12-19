@@ -42,7 +42,7 @@ impl DiffRenderer {
         if prefs == Preferences::current(cx) {
             return;
         }
-        cx.set_global(prefs);
+        prefs.set(cx);
         let sequence = SAVE_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
         cx.spawn(async move |view, cx| {
             let result = crate::ui_runtime::background_compute(move || {

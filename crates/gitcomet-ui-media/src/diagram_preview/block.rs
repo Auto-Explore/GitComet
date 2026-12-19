@@ -64,12 +64,11 @@ impl Default for BlockChoice {
 /// session so a block rebuilt later, or shown elsewhere, opens the same way.
 #[derive(Clone, Default)]
 pub(super) struct BlockChoices(pub(super) Rc<RefCell<FxHashMap<DiagramKey, BlockChoice>>>);
-
-impl gpui::Global for BlockChoices {}
+gitcomet_ui_kit::global_state!(BlockChoices);
 
 impl BlockChoices {
     pub(super) fn current(cx: &mut App) -> Self {
-        cx.default_global::<Self>().clone()
+        gitcomet_ui_kit::globals::read_default::<Self, _>(cx, Clone::clone)
     }
     pub(super) fn get(&self, key: &DiagramKey) -> BlockChoice {
         self.0.borrow().get(key).copied().unwrap_or_default()

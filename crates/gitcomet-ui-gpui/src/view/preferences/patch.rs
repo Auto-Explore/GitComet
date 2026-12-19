@@ -9,28 +9,32 @@ pub(in crate::view) fn enqueue(settings: UiSettings, cx: &mut App) {
         return;
     }
     #[cfg(test)]
-    cx.default_global::<QueuedPatches>()
-        .0
-        .push(settings.clone());
-    cx.default_global::<crate::session_writes::WindowSettings>()
-        .enqueue(settings);
+    gitcomet_ui_kit::globals::update_default::<QueuedPatches, _>(cx, |patches| {
+        patches.0.push(settings.clone())
+    });
+    gitcomet_ui_kit::globals::update_default::<crate::session_writes::WindowSettings, _>(
+        cx,
+        |writes| writes.enqueue(settings),
+    );
 }
 
 #[cfg(test)]
 #[derive(Default)]
 struct QueuedPatches(Vec<UiSettings>);
-
 #[cfg(test)]
-impl gpui::Global for QueuedPatches {}
+gitcomet_ui_kit::global_state!(QueuedPatches);
 
 #[cfg(test)]
 pub(in crate::view) fn take_queued(cx: &mut App) -> Vec<UiSettings> {
-    std::mem::take(&mut cx.default_global::<QueuedPatches>().0)
+    gitcomet_ui_kit::globals::update_default::<QueuedPatches, _>(cx, |patches| {
+        std::mem::take(&mut patches.0)
+    })
 }
 
 #[cfg(test)]
 pub(in crate::view) fn last_queued(cx: &App) -> &UiSettings {
-    cx.global::<QueuedPatches>()
+    cx.try_read_global::<QueuedPatches>()
+        .expect("QueuedPatches global")
         .0
         .last()
         .expect("a preference patch")

@@ -789,10 +789,7 @@ impl GitCometView {
         let change_tracking_view = ui_preferences.change_tracking.view;
         let file_list_layout = ui_preferences.file_lists.layout;
         let file_list_sort = ui_preferences.file_lists.sort;
-        cx.set_global(crate::view::FileListDefaults {
-            layout: file_list_layout,
-            sort: file_list_sort,
-        });
+        crate::view::FileListDefaults::set(file_list_layout, file_list_sort, cx);
         let terminal_preferences = ui_preferences.terminal.clone();
         let diff_scroll_sync = ui_preferences.diff.scroll_sync;
         let diff_content_mode = ui_preferences.diff.content_mode;
@@ -1506,7 +1503,7 @@ impl GitCometView {
         {
             // Fullscreen can hide a native caption without changing the
             // cached tab row's width. Refresh its controls in either direction.
-            gpui::AppContext::notify(cx, self.title_bar.entity_id());
+            gpui::context::AppContextEntity::notify(cx, self.title_bar.entity_id());
         }
         self.window_placement = Some(placement.clone());
         crate::workspaces::record_window_placement(
@@ -1824,7 +1821,7 @@ impl GitCometView {
         self.refresh_collapsed_rail(cx);
         // The cached bottom bar draws this toggle's icon. Notified by id: its own
         // toggle calls this from inside the bar's update.
-        gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
+        gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
         // The collapsed-rail popover only exists while collapsed; drop it (and any
         // in-flight fade) instantly when the full sidebar comes back so it can't
         // linger over the expanded pane.
@@ -1980,8 +1977,8 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.frame_decorations.replace(decorations) != Some(decorations) {
-            gpui::AppContext::notify(cx, self.title_bar.entity_id());
-            gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
+            gpui::context::AppContextEntity::notify(cx, self.title_bar.entity_id());
+            gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
         }
     }
 
@@ -1993,7 +1990,7 @@ impl GitCometView {
         self.details_collapsed = collapsed;
         // The cached bottom bar draws this toggle's icon. Notified by id: its own
         // toggle calls this from inside the bar's update.
-        gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
+        gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
         if matches!(
             self.pane_resize,
             Some(PaneResizeState {
@@ -2544,7 +2541,7 @@ impl GitCometView {
             return;
         };
         let snapshot = cx
-            .try_global::<gitcomet_extension_api::host::RecoveredExit>()
+            .try_read_global::<gitcomet_extension_api::host::RecoveredExit>()
             .map(|exit| exit.0.clone());
         let dismiss = super::extension_host::registry(cx)
             .and_then(|registry| registry.crash_report_dismiss().cloned());
@@ -2831,7 +2828,7 @@ impl GitCometView {
                     }
                     // The step moved only what that view draws; other panes
                     // follow the store.
-                    gpui::AppContext::notify(cx, drawn_by);
+                    gpui::context::AppContextEntity::notify(cx, drawn_by);
                 }
             });
         });

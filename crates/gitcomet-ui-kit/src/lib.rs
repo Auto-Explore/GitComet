@@ -31,6 +31,7 @@ pub mod file_icons;
 pub mod flow_uniform_list;
 pub mod focus_order;
 pub mod font_preferences;
+pub mod globals;
 pub mod hold;
 pub mod icons;
 pub mod interaction;

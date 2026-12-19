@@ -20,14 +20,18 @@ fn pr530_focus_changes_persist_only_when_flushed(cx: &mut gpui::TestAppContext) 
     let recorded = Arc::clone(&writes);
     cx.update(|cx| {
         // Synchronous test sink makes every queued write observable.
-        cx.global::<WorkspaceManager>().state.borrow_mut().writer =
-            Some(Arc::new(WorkspaceWriter {
-                pending: Mutex::new(None),
-                wake: Condvar::new(),
-                writing: Mutex::new(()),
-                worker_running: AtomicBool::new(false),
-                sink: Box::new(move |workspaces| lock(&recorded).push(workspaces.to_vec())),
-            }));
+        let writer = Arc::new(WorkspaceWriter {
+            pending: Mutex::new(None),
+            wake: Condvar::new(),
+            writing: Mutex::new(()),
+            worker_running: AtomicBool::new(false),
+            sink: Box::new(move |workspaces| lock(&recorded).push(workspaces.to_vec())),
+        });
+        gitcomet_ui_kit::globals::update_if::<WorkspaceManager, _>(cx, |manager| {
+            manager.writer = Some(writer);
+            ((), false)
+        })
+        .expect("WorkspaceManager global");
         for window in [first, second, first, second] {
             mark_window_active(cx, window.window_id());
         }
@@ -150,7 +154,7 @@ fn focusing_a_window_stamps_its_workspace_open_time(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
-fn reads_do_not_notify_global_observers(cx: &mut gpui::TestAppContext) {
+fn reads_do_not_tell_subscribers(cx: &mut gpui::TestAppContext) {
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -171,7 +175,7 @@ fn reads_do_not_notify_global_observers(cx: &mut gpui::TestAppContext) {
     let notifications = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&notifications);
     let _subscription = cx.update(|cx| {
-        cx.observe_global::<WorkspaceManager>(move |_cx| {
+        gitcomet_ui_kit::globals::on_change::<WorkspaceManager>(cx, move |_| {
             counter.set(counter.get() + 1);
         })
     });
@@ -184,7 +188,7 @@ fn reads_do_not_notify_global_observers(cx: &mut gpui::TestAppContext) {
         }
     });
     cx.run_until_parked();
-    assert_eq!(notifications.get(), 0, "reads must not lease the global");
+    assert_eq!(notifications.get(), 0, "reads must not emit");
 
     cx.update(|cx| {
         assert!(set_workspace_color(
@@ -660,4 +664,22 @@ fn timing_workspace_persist_on_the_calling_thread() {
         median(sync),
         median(queued)
     );
+}
+
+#[gpui::test]
+fn a_manager_stored_by_a_subscriber_reads_as_none(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        // Settings subscribes before the saved workspaces load.
+        let _subscription = gitcomet_ui_kit::globals::on_change::<WorkspaceManager>(cx, |_| {});
+        assert_eq!(revision(cx), None, "a disabled manager is not a loaded one");
+        assert!(workspaces(cx).is_empty());
+
+        initialize_for_test(cx, snapshot("/repo"));
+        assert_eq!(
+            revision(cx),
+            Some(0),
+            "loading must change Home's cache key"
+        );
+        assert_eq!(workspaces(cx).len(), 1);
+    });
 }

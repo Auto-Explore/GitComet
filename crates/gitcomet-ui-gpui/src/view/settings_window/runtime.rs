@@ -52,7 +52,11 @@ impl SettingsWindowView {
         cx: &mut gpui::Context<Self>,
     ) {
         crate::environment::refresh_current(window, cx);
-        self.runtime_info.environment = cx.global::<crate::environment::Environment>().0.clone();
+        self.runtime_info.environment = cx
+            .try_read_global::<crate::environment::Environment>()
+            .expect("Environment global")
+            .0
+            .clone();
         let summary = crate::environment::summary_for_copy(window, cx);
         crate::clipboard::copy_text(
             window.window_handle().window_id(),

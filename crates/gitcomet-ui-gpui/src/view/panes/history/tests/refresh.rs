@@ -3549,7 +3549,7 @@ fn indexed_history_rows_tile_without_gaps_at_a_fractional_row_height(
 ) {
     cx.update(|app| {
         crate::appearance::pin_density_for_test(app, crate::appearance::UiDensity::Comfortable);
-        app.update_global::<crate::appearance::Appearance, _>(|appearance, _| {
+        gitcomet_ui_kit::globals::update::<crate::appearance::Appearance, _>(app, |appearance| {
             appearance.ui_font_size_px = 15;
         });
     });

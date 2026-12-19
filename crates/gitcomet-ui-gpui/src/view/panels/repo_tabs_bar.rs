@@ -830,16 +830,19 @@ impl RepoTabsBarView {
             .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
         repository_names::lookup_tabs(None, &state, &store, cx);
-        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
-            if this
-                .state
-                .repos
-                .iter()
-                .any(|repo| repo.shared_preferences.is_none())
-            {
-                cx.notify();
-            }
-        })
+        gitcomet_ui_kit::globals::subscribe::<repository_names::RepositoryNames, _>(
+            cx,
+            |this, cx| {
+                if this
+                    .state
+                    .repos
+                    .iter()
+                    .any(|repo| repo.shared_preferences.is_none())
+                {
+                    cx.notify();
+                }
+            },
+        )
         .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
@@ -1564,7 +1567,7 @@ impl RepoTabsBarView {
         let names = repository_names::RepositoryNames::snapshot(cx);
         let workspace =
             crate::workspaces::borrow_workspace_for_window(cx, window.window_handle().window_id());
-        layout::group_close(key, &self.state, &names, workspace.as_deref())
+        layout::group_close(key, &self.state, &names, workspace)
     }
 
     fn open_group_menu(
@@ -1939,7 +1942,7 @@ impl Render for RepoTabsBarView {
                 &groups,
                 state.active_repo,
                 &names,
-                workspace.as_deref(),
+                workspace,
                 &mut self.collapsed,
                 palette.as_deref(),
             );

@@ -4,15 +4,14 @@ use gitcomet_state::model::RepoTabMode;
 use gitcomet_state::msg::RepoTabsMsg;
 
 struct TabGrouping(bool);
-
-impl gpui::Global for TabGrouping {}
+gitcomet_ui_kit::global_state!(TabGrouping);
 
 pub(super) fn current_tab_grouping(cx: &App) -> Option<bool> {
-    cx.try_global::<TabGrouping>().map(|setting| setting.0)
+    cx.try_read_global::<TabGrouping>().map(|setting| setting.0)
 }
 
 pub(super) fn publish_tab_grouping(enabled: bool, cx: &mut App) {
-    cx.set_global(TabGrouping(enabled));
+    gitcomet_ui_kit::globals::set(cx, TabGrouping(enabled));
     preferences::patch::enqueue(
         session::UiSettings {
             group_worktree_tabs: Some(enabled),
@@ -57,7 +56,7 @@ pub(in crate::view) fn publish_appearance(next: crate::appearance::Appearance, c
     if current == next {
         return;
     }
-    cx.set_global(next);
+    gitcomet_ui_kit::globals::set(cx, next);
     preferences::patch::enqueue(appearance_ui_settings(current, next), cx);
     apply_to_windows_after_this_update(PreferenceChange::Fonts, cx);
     cx.refresh_windows();
@@ -551,9 +550,12 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.file_lists.layout = next;
         });
-        cx.update_default_global::<crate::view::FileListDefaults, _>(|defaults, _| {
-            defaults.layout = next;
-        });
+        gitcomet_ui_kit::globals::update_default::<crate::view::FileListDefaults, _>(
+            cx,
+            |defaults| {
+                defaults.layout = next;
+            },
+        );
         self.details_pane
             .update(cx, |pane, cx| pane.set_file_list_layout(next, cx));
         self.save_preference(PreferenceChange::FileListLayout(next), cx);
@@ -572,9 +574,12 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.file_lists.sort = next;
         });
-        cx.update_default_global::<crate::view::FileListDefaults, _>(|defaults, _| {
-            defaults.sort = next;
-        });
+        gitcomet_ui_kit::globals::update_default::<crate::view::FileListDefaults, _>(
+            cx,
+            |defaults| {
+                defaults.sort = next;
+            },
+        );
         self.details_pane
             .update(cx, |pane, cx| pane.set_default_file_list_sort(next, cx));
         self.save_preference(PreferenceChange::FileListSort(next), cx);
@@ -1286,7 +1291,10 @@ impl GitCometView {
                 self.set_show_repo_tab_close_button_preference(enabled, cx)
             }
             PreferenceChange::GroupWorktreeTabs => {
-                let enabled = cx.global::<TabGrouping>().0;
+                let enabled = cx
+                    .try_read_global::<TabGrouping>()
+                    .expect("TabGrouping global")
+                    .0;
                 self.update_ui_preferences(cx, move |preferences| {
                     preferences.appearance.group_worktree_tabs = enabled;
                 });

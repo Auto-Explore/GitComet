@@ -136,7 +136,7 @@ pub(super) fn activate_or_open_workspace(
     let workspace = crate::workspaces::workspace(cx, workspace_id)?;
 
     let backend = cx
-        .try_global::<GitCometBackendGlobal>()
+        .try_read_global::<GitCometBackendGlobal>()
         .map(|backend| Arc::clone(&backend.0))?;
     let base = normal_launch_config(None, None);
     let launch = launch_config_for_workspace(&base, workspace, None);
@@ -249,7 +249,7 @@ pub(super) fn move_repository_to_workspace(
         Some(workspace_id) => activate_or_open_workspace(cx, workspace_id),
         None => {
             let backend = cx
-                .try_global::<GitCometBackendGlobal>()
+                .try_read_global::<GitCometBackendGlobal>()
                 .map(|backend| Arc::clone(&backend.0));
             backend.and_then(|backend| {
                 let launch = normal_empty_launch_config(None);
@@ -509,7 +509,7 @@ pub(super) fn open_repository_switcher_in_window(cx: &mut App, window: &GitComet
 /// which has no window of its own to route a `NewWindow` action through.
 pub(crate) fn open_new_empty_window(cx: &mut App) {
     let Some(backend) = cx
-        .try_global::<GitCometBackendGlobal>()
+        .try_read_global::<GitCometBackendGlobal>()
         .map(|backend| Arc::clone(&backend.0))
     else {
         return;

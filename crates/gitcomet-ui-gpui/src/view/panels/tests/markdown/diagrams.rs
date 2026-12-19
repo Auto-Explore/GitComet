@@ -472,7 +472,7 @@ fn estimate_matches_at_density(
             if let Some(size) = ui_font_size_px {
                 let mut appearance = crate::appearance::current(app);
                 appearance.set_size(crate::appearance::FontRole::Ui, size);
-                app.set_global(appearance);
+                gitcomet_ui_kit::globals::set(app, appearance);
             }
         },
         repo_id,

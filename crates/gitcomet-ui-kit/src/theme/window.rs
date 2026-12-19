@@ -29,6 +29,7 @@ struct WindowThemes {
     /// Never reused, so a theme set again after a forget still reads as a change.
     last_generation: u64,
 }
+crate::global_state!(WindowThemes);
 
 impl WindowThemes {
     fn leader(&self, id: WindowId) -> WindowId {
@@ -36,11 +37,9 @@ impl WindowThemes {
     }
 }
 
-impl gpui::Global for WindowThemes {}
-
 /// The theme window `id` (or the window it follows) draws with, if set.
 fn drawn_with(cx: &App, id: WindowId) -> Option<(AppTheme, ThemeGeneration)> {
-    let themes = cx.try_global::<WindowThemes>()?;
+    let themes = cx.try_read_global::<WindowThemes>()?;
     themes.themes.get(&themes.leader(id)).copied()
 }
 
@@ -76,17 +75,19 @@ pub fn set_window_theme(cx: &mut App, id: WindowId, theme: AppTheme) {
     if drawn_with(cx, id).is_some_and(|(current, _)| current == theme) {
         return;
     }
-    let themes = cx.default_global::<WindowThemes>();
-    let id = themes.leader(id);
-    themes.last_generation += 1;
-    let generation = ThemeGeneration(themes.last_generation);
-    themes.themes.insert(id, (theme, generation));
+    let id = crate::globals::update_default::<WindowThemes, _>(cx, |themes| {
+        let id = themes.leader(id);
+        themes.last_generation += 1;
+        let generation = ThemeGeneration(themes.last_generation);
+        themes.themes.insert(id, (theme, generation));
+        id
+    });
     // Deferred: a window ignores a refresh while it is drawing, and cannot be
     // reached while it is the one being updated.
     cx.defer(move |cx| {
         for window in cx.windows() {
             let follows = cx
-                .try_global::<WindowThemes>()
+                .try_read_global::<WindowThemes>()
                 .is_some_and(|themes| themes.leader(window.window_id()) == id);
             if follows {
                 let _ = window.update(cx, |_, window, _| window.refresh());
@@ -97,19 +98,21 @@ pub fn set_window_theme(cx: &mut App, id: WindowId, theme: AppTheme) {
 
 /// Makes `follower` draw with `leader`'s theme, as a pop-out does.
 pub fn follow_window_theme(cx: &mut App, follower: WindowId, leader: WindowId) {
-    let themes = cx.default_global::<WindowThemes>();
-    let leader = themes.leader(leader);
-    themes.leaders.insert(follower, leader);
+    crate::globals::update_default::<WindowThemes, _>(cx, |themes| {
+        let leader = themes.leader(leader);
+        themes.leaders.insert(follower, leader);
+    });
 }
 
 /// Drops a closed window's theme.
 pub fn forget_window_theme(cx: &mut App, id: WindowId) {
-    if let Some(themes) = cx.try_global::<WindowThemes>()
+    if let Some(themes) = cx.try_read_global::<WindowThemes>()
         && (themes.themes.contains_key(&id) || themes.leaders.contains_key(&id))
     {
-        let themes = cx.default_global::<WindowThemes>();
-        themes.themes.remove(&id);
-        themes.leaders.remove(&id);
+        crate::globals::update::<WindowThemes, _>(cx, |themes| {
+            themes.themes.remove(&id);
+            themes.leaders.remove(&id);
+        });
     }
 }
 
@@ -180,7 +183,7 @@ mod tests {
     fn leaf_window(
         cx: &mut gpui::TestAppContext,
     ) -> (gpui::Entity<Leaf>, WindowId, &mut gpui::VisualTestContext) {
-        use gpui::AppContext as _;
+        use gpui::context::AppContextEntity as _;
         let (root, cx) = cx.add_window_view(|_, cx| {
             Root(cx.new(|_| Leaf {
                 renders: Vec::new(),

@@ -590,8 +590,8 @@ fn review_regression_unchanged_snapshots_do_not_notify_workspace_observers(
     let notifications = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&notifications);
     let _subscription = cx.update(|_window, app| {
-        app.observe_global::<crate::workspaces::WorkspaceManager>(move |_cx| {
-            counter.set(counter.get() + 1);
+        gitcomet_ui_kit::globals::on_change::<crate::workspaces::WorkspaceManager>(app, move |_| {
+            counter.set(counter.get() + 1)
         })
     });
     for _ in 0..4 {

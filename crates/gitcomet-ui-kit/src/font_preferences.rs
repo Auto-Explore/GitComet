@@ -2,7 +2,7 @@ mod cjk;
 
 use crate::bundled_fonts;
 use gitcomet_fonts::{IBM_PLEX_MATH, IBM_PLEX_SANS_ARABIC, ui_fallback_families};
-use gpui::{App, BorrowAppContext, FontFallbacks, FontFeatures, TextSystem, Window};
+use gpui::{App, FontFallbacks, FontFeatures, TextSystem, Window};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, LazyLock, OnceLock};
 
@@ -55,6 +55,7 @@ pub struct AppFontPreferences {
     effective_fallbacks: FontFallbacks,
     initialized: bool,
 }
+crate::global_state!(AppFontPreferences);
 
 impl Default for AppFontPreferences {
     fn default() -> Self {
@@ -105,8 +106,6 @@ impl AppFontPreferences {
     }
 }
 
-impl gpui::Global for AppFontPreferences {}
-
 #[derive(Clone, Debug)]
 struct FontOptionCatalog {
     ui_options: Arc<[String]>,
@@ -139,7 +138,7 @@ pub fn fallback_font_options(window: &Window) -> Arc<[String]> {
 }
 
 pub fn current_fallbacks(cx: &App) -> FontFallbacks {
-    cx.try_global::<AppFontPreferences>().map_or_else(
+    cx.try_read_global::<AppFontPreferences>().map_or_else(
         || DEFAULT_FONT_FALLBACKS.clone(),
         |prefs| prefs.effective_fallbacks.clone(),
     )
@@ -187,11 +186,10 @@ pub fn applied_font_features(use_font_ligatures: bool) -> FontFeatures {
     }
 }
 
-pub fn current<C>(cx: &mut C) -> AppFontPreferences
-where
-    C: BorrowAppContext,
-{
-    cx.update_default_global::<AppFontPreferences, _>(|prefs, _cx| prefs.clone())
+pub fn current(cx: &App) -> AppFontPreferences {
+    cx.try_read_global::<AppFontPreferences>()
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub fn current_editor_font_family(cx: &mut App) -> String {
@@ -220,14 +218,11 @@ pub struct StoredFontPreferences<'a> {
 }
 
 /// The live fonts resolved for `window`, initialized once from `stored`.
-pub fn current_or_initialize<C>(
+pub fn current_or_initialize(
     window: &Window,
     stored: StoredFontPreferences<'_>,
-    cx: &mut C,
-) -> AppFontPreferences
-where
-    C: BorrowAppContext,
-{
+    cx: &mut App,
+) -> AppFontPreferences {
     let current = current(cx);
     let next = if current.initialized {
         let resolved = resolve_for_window(
@@ -250,19 +245,16 @@ where
         )
         .with_fallback_families(stored.fallback_families)
     };
-    cx.set_global(next.clone());
+    crate::globals::set(cx, next.clone());
     next
 }
 
-pub fn set_current<C>(
-    cx: &mut C,
+pub fn set_current(
+    cx: &mut App,
     ui_font_family: String,
     editor_font_family: String,
     use_font_ligatures: bool,
-) -> AppFontPreferences
-where
-    C: BorrowAppContext,
-{
+) -> AppFontPreferences {
     let (ui_font_family, editor_font_family) = if let Some(catalog) = FONT_OPTION_CATALOG.get() {
         (
             normalize_ui_font_family(Some(ui_font_family.as_str()), &catalog.ui_options),
@@ -281,7 +273,7 @@ where
         initialized: true,
         ..current(cx)
     };
-    cx.set_global(next.clone());
+    crate::globals::set(cx, next.clone());
     next
 }
 
@@ -289,7 +281,7 @@ pub fn set_fallback_families(cx: &mut App, families: &[String]) -> AppFontPrefer
     let previous = current(cx);
     let next = previous.clone().with_fallback_families(families);
     if next != previous {
-        cx.set_global(next.clone());
+        crate::globals::set(cx, next.clone());
         if next.effective_fallbacks != previous.effective_fallbacks {
             bundled_fonts::invalidate_font_layouts(cx);
         }

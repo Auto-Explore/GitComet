@@ -314,10 +314,13 @@ fn comfortable_bottom_panel_tabs_grow_with_the_density(cx: &mut gpui::TestAppCon
 
     for density in UiDensity::ALL {
         cx.update(|_window, app| {
-            app.set_global(Appearance {
-                density,
-                ..Appearance::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                Appearance {
+                    density,
+                    ..Appearance::default()
+                },
+            );
             view.update(app, |this, cx| this.notify_font_preferences_changed(cx));
         });
         cx.update(|window, app| {
@@ -509,10 +512,13 @@ fn reflog_panel_visual_capture() {
         ("large-text", AppTheme::gitcomet_dark(), 20),
     ] {
         cx.update(|app| {
-            app.set_global(crate::appearance::Appearance {
-                ui_font_size_px: font_size,
-                ..Default::default()
-            })
+            gitcomet_ui_kit::globals::set(
+                app,
+                crate::appearance::Appearance {
+                    ui_font_size_px: font_size,
+                    ..Default::default()
+                },
+            )
         });
         handle
             .update(&mut cx, |view, _, cx| {

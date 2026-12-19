@@ -16,8 +16,7 @@ struct Bridge {
     // stops before the task can observe its closed channel.
     child: Option<Child>,
 }
-
-impl gpui::Global for Bridge {}
+gitcomet_ui_kit::global_state!(Bridge);
 
 enum Request {
     Forget(WindowId),
@@ -67,19 +66,21 @@ pub(crate) fn initialize(mode: GitCometViewMode, cx: &mut App) {
 
 fn install(cx: &mut App) -> Receiver<Request> {
     let (requests, receiver) = unbounded();
-    cx.set_global(Bridge {
-        requests,
-        child: None,
-    });
+    gitcomet_ui_kit::globals::set(
+        cx,
+        Bridge {
+            requests,
+            child: None,
+        },
+    );
     track_input(cx);
     cx.on_window_closed(|cx, id| send(Request::Forget(id), cx))
         .detach();
     cx.on_app_quit(|cx| {
-        if cx.has_global::<Bridge>() {
-            let bridge = cx.global_mut::<Bridge>();
+        gitcomet_ui_kit::globals::update::<Bridge, _>(cx, |bridge| {
             bridge.requests.close();
             bridge.child = None;
-        }
+        });
         async {}
     })
     .detach();
@@ -87,7 +88,7 @@ fn install(cx: &mut App) -> Receiver<Request> {
 }
 
 pub(super) fn focus(source: AnyWindowHandle, target: AnyWindowHandle, cx: &mut App) {
-    if cx.has_global::<Bridge>() {
+    if cx.try_read_global::<Bridge>().is_some() {
         let serial = input_serial(cx);
         send(
             Request::Focus(Focus {
@@ -101,7 +102,7 @@ pub(super) fn focus(source: AnyWindowHandle, target: AnyWindowHandle, cx: &mut A
 }
 
 fn send(request: Request, cx: &App) {
-    if let Some(bridge) = cx.try_global::<Bridge>() {
+    if let Some(bridge) = cx.try_read_global::<Bridge>() {
         let _ = bridge.requests.try_send(request);
     }
 }

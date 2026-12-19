@@ -1825,10 +1825,13 @@ fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
         (crate::appearance::UiDensity::Spacious, 150),
     ] {
         cx.update(|_, app| {
-            app.set_global(crate::appearance::Appearance {
-                density,
-                ..Default::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                crate::appearance::Appearance {
+                    density,
+                    ..Default::default()
+                },
+            );
             ui_scale::set_default(app, scale);
             view.update(app, |view, cx| view.notify_font_preferences_changed(cx));
         });
@@ -2085,10 +2088,13 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
             (crate::appearance::UiDensity::Spacious, 150),
         ] {
             cx.update(|_, app| {
-                app.set_global(crate::appearance::Appearance {
-                    density,
-                    ..Default::default()
-                });
+                gitcomet_ui_kit::globals::set(
+                    app,
+                    crate::appearance::Appearance {
+                        density,
+                        ..Default::default()
+                    },
+                );
                 ui_scale::set_default(app, scale);
                 view.update(app, |view, cx| {
                     view.notify_font_preferences_changed(cx);

@@ -1,4 +1,4 @@
-use gpui::{App, BorrowAppContext, Pixels, Size, Window, WindowId, px, size};
+use gpui::{App, Pixels, Size, Window, WindowId, px, size};
 use rustc_hash::FxHashMap;
 
 pub const DEFAULT_UI_SCALE_PERCENT: u32 = 100;
@@ -15,6 +15,7 @@ pub struct AppUiScale {
     pub percent: u32,
     pub initialized: bool,
 }
+crate::global_state!(AppUiScale);
 
 impl Default for AppUiScale {
     fn default() -> Self {
@@ -25,8 +26,6 @@ impl Default for AppUiScale {
     }
 }
 
-impl gpui::Global for AppUiScale {}
-
 /// Zoom that windows set for themselves, for this session only.
 #[derive(Default)]
 struct WindowUiScales {
@@ -34,6 +33,7 @@ struct WindowUiScales {
     /// Windows (pop-outs) that render at another window's zoom.
     leaders: FxHashMap<WindowId, WindowId>,
 }
+crate::global_state!(WindowUiScales);
 
 impl WindowUiScales {
     fn leader(&self, id: WindowId) -> WindowId {
@@ -41,18 +41,12 @@ impl WindowUiScales {
     }
 }
 
-impl gpui::Global for WindowUiScales {}
-
 /// The scale of the window being drawn or handling an event; the default
 /// outside any window update.
-pub fn current<C>(cx: &mut C) -> AppUiScale
-where
-    C: std::borrow::BorrowMut<App>,
-{
+pub fn current(cx: &App) -> AppUiScale {
     let default = default_scale(cx);
-    let app: &App = std::borrow::Borrow::<App>::borrow(&*cx);
-    app.current_window_id()
-        .and_then(|id| window_override(app, id))
+    cx.current_window_id()
+        .and_then(|id| window_override(cx, id))
         .map_or(default, |percent| AppUiScale {
             percent,
             initialized: true,
@@ -60,18 +54,14 @@ where
 }
 
 /// The default UI scale.
-pub fn default_scale<C>(cx: &mut C) -> AppUiScale
-where
-    C: BorrowAppContext,
-{
-    cx.update_default_global::<AppUiScale, _>(|scale, _cx| *scale)
+pub fn default_scale(cx: &App) -> AppUiScale {
+    cx.try_read_global::<AppUiScale>()
+        .copied()
+        .unwrap_or_default()
 }
 
 /// The default UI scale, initialized once per app from the stored percent.
-pub fn default_or_initialize<C>(stored_percent: Option<u32>, cx: &mut C) -> AppUiScale
-where
-    C: BorrowAppContext,
-{
+pub fn default_or_initialize(stored_percent: Option<u32>, cx: &mut App) -> AppUiScale {
     let default = default_scale(cx);
     if default.initialized {
         return default;
@@ -79,27 +69,24 @@ where
     set_default(cx, sanitize_percent(stored_percent))
 }
 
-pub fn set_default<C>(cx: &mut C, percent: u32) -> AppUiScale
-where
-    C: BorrowAppContext,
-{
+pub fn set_default(cx: &mut App, percent: u32) -> AppUiScale {
     let next = AppUiScale {
         percent: sanitize_percent(Some(percent)),
         initialized: true,
     };
-    cx.set_global(next);
+    crate::globals::set(cx, next);
     next
 }
 
 /// The zoom window `id` set for itself (or its leader did), if any.
 pub fn window_override(cx: &App, id: WindowId) -> Option<u32> {
-    let scales = cx.try_global::<WindowUiScales>()?;
+    let scales = cx.try_read_global::<WindowUiScales>()?;
     scales.overrides.get(&scales.leader(id)).copied()
 }
 
 /// The default UI scale percent, where the context cannot be mutated.
 pub fn default_percent(cx: &App) -> u32 {
-    cx.try_global::<AppUiScale>()
+    cx.try_read_global::<AppUiScale>()
         .map_or(DEFAULT_UI_SCALE_PERCENT, |scale| scale.percent)
 }
 
@@ -115,29 +102,32 @@ pub fn set_window_percent(cx: &mut App, id: WindowId, percent: Option<u32>) {
     let percent = percent
         .map(|percent| sanitize_percent(Some(percent)))
         .filter(|percent| *percent != default);
-    let scales = cx.default_global::<WindowUiScales>();
-    let id = scales.leader(id);
-    match percent {
-        Some(percent) => scales.overrides.insert(id, percent),
-        None => scales.overrides.remove(&id),
-    };
+    crate::globals::update_default::<WindowUiScales, _>(cx, |scales| {
+        let id = scales.leader(id);
+        match percent {
+            Some(percent) => scales.overrides.insert(id, percent),
+            None => scales.overrides.remove(&id),
+        };
+    });
 }
 
 /// Makes `follower` render at `leader`'s zoom, as a pop-out does.
 pub fn follow_window(cx: &mut App, follower: WindowId, leader: WindowId) {
-    let scales = cx.default_global::<WindowUiScales>();
-    let leader = scales.leader(leader);
-    scales.leaders.insert(follower, leader);
+    crate::globals::update_default::<WindowUiScales, _>(cx, |scales| {
+        let leader = scales.leader(leader);
+        scales.leaders.insert(follower, leader);
+    });
 }
 
 /// Drops a closed window's zoom.
 pub fn forget_window(cx: &mut App, id: WindowId) {
-    if let Some(scales) = cx.try_global::<WindowUiScales>()
+    if let Some(scales) = cx.try_read_global::<WindowUiScales>()
         && (scales.overrides.contains_key(&id) || scales.leaders.contains_key(&id))
     {
-        let scales = cx.default_global::<WindowUiScales>();
-        scales.overrides.remove(&id);
-        scales.leaders.remove(&id);
+        crate::globals::update::<WindowUiScales, _>(cx, |scales| {
+            scales.overrides.remove(&id);
+            scales.leaders.remove(&id);
+        });
     }
 }
 
@@ -205,13 +195,9 @@ impl UiScale {
         }
     }
 
-    pub fn current<C>(cx: &mut C) -> Self
-    where
-        C: std::borrow::BorrowMut<App>,
-    {
+    pub fn current(cx: &App) -> Self {
         let scale = Self::from_percent(current(cx).percent);
-        let appearance = cx
-            .update_default_global::<crate::appearance::Appearance, _>(|appearance, _| *appearance);
+        let appearance = crate::appearance::current(cx);
         scale.with_appearance(appearance)
     }
 
@@ -288,7 +274,7 @@ pub fn design_px<C>(value: f32, cx: &mut C) -> Pixels
 where
     C: std::borrow::BorrowMut<App>,
 {
-    UiScale::current(cx).px(value)
+    UiScale::current(std::borrow::Borrow::<App>::borrow(&*cx)).px(value)
 }
 
 pub fn design_px_from_percent(value: f32, percent: u32) -> Pixels {

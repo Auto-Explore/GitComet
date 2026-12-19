@@ -149,12 +149,15 @@ impl HomeView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
-        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
-            if this.active {
-                this.sync_rows(cx);
-                cx.notify();
-            }
-        })
+        gitcomet_ui_kit::globals::subscribe::<repository_names::RepositoryNames, _>(
+            cx,
+            |this, cx| {
+                if this.active {
+                    this.sync_rows(cx);
+                    cx.notify();
+                }
+            },
+        )
         .detach();
         let search_input = cx.new(|cx| {
             components::TextInput::new(
