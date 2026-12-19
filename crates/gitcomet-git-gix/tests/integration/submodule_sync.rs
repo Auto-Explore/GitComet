@@ -170,14 +170,30 @@ fn a_signed_recording_commit_is_still_reported_unpushed() {
 }
 
 #[test]
-fn a_submodule_pinned_to_a_tag_is_not_reported_unpushed() {
+fn a_submodule_pinned_to_a_tag_counts_as_pushed_once_the_remote_has_the_tag() {
     let _guard = setup_submodule_test();
     let fixture = fixture();
     fixture.record_child_commit();
     assert_eq!(fixture.unpushed().len(), 1);
 
     run_git(&fixture.child(), &["tag", "v1"]);
-    assert!(fixture.unpushed().is_empty());
+    assert_eq!(
+        fixture.unpushed().len(),
+        1,
+        "a local tag is not on the remote"
+    );
+
+    // The remote's own v1 names another commit.
+    let source = fixture.root.join("child");
+    run_git(&source, &["tag", "v1", "HEAD"]);
+    assert_eq!(
+        fixture.unpushed().len(),
+        1,
+        "the remote's v1 is another commit"
+    );
+
+    run_git(&fixture.child(), &["push", "-q", "-f", "origin", "v1"]);
+    assert!(fixture.unpushed().is_empty(), "the remote has v1 now");
 }
 
 #[test]

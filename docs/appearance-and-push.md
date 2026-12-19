@@ -657,10 +657,12 @@ tags untouched.
 ## Unpushed submodule commits
 
 Before a push, GitComet checks the commits it would publish for submodule
-commits that the submodule's remote does not have. A commit any
-remote-tracking branch or tag in the submodule contains counts as pushed. If
-any are missing, the push stops before Git runs and a prompt names the
-submodules and commits:
+commits that the submodule's remote does not have. A commit counts as pushed
+when a remote-tracking branch in the submodule contains it, or a tag
+containing it is on one of the submodule's remotes at the same commit. A
+local tag alone does not count, because it may never have been pushed, and
+neither does a tag on a remote GitComet cannot ask. If any are missing, the
+push stops before Git runs and a prompt names the submodules and commits:
 
 - **Push `<submodule>` first** pushes the submodule branch that contains
   the commit to its upstream, even from a detached checkout, then runs your

@@ -917,23 +917,91 @@ fn parse_raw_gitlinks(stdout: &[u8]) -> Vec<SubmodulePointer> {
     gitlinks
 }
 
-/// Whether a remote-tracking branch or a tag in the submodule holds `commit`.
-/// Tags count because a submodule is often pinned to a release tag that no
-/// remote branch contains.
+/// Whether the submodule's remote has `commit`: a remote-tracking branch
+/// contains it, or a tag containing it is on a remote at the same object. A
+/// local tag alone may never have been pushed.
 fn commit_on_remote(workdir: &Path, commit: &CommitId) -> Result<bool> {
+    if !refs_containing(workdir, commit, "refs/remotes")?.is_empty() {
+        return Ok(true);
+    }
+    let tags = refs_containing(workdir, commit, "refs/tags")?;
+    if tags.is_empty() {
+        return Ok(false);
+    }
+    for remote in remote_names(workdir)? {
+        // A remote that cannot be asked proves nothing; the prompt asks.
+        if remote_tags(workdir, &remote)
+            .is_some_and(|on_remote| tags.iter().any(|tag| on_remote.contains(tag)))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The refs under `prefix` that contain `commit`, as (name, object id).
+fn refs_containing(
+    workdir: &Path,
+    commit: &CommitId,
+    prefix: &str,
+) -> Result<Vec<(String, String)>> {
     let mut cmd = git_workdir_cmd_for(workdir);
     cmd.arg("for-each-ref")
-        .arg("--count=1")
-        .arg("--format=%(refname)")
+        .arg("--format=%(refname)%00%(objectname)")
         .arg(format!("--contains={}", commit.as_ref()))
-        .arg("refs/remotes")
-        .arg("refs/tags");
+        .arg(prefix);
     let output = run_git_background_output(
         cmd,
-        "git for-each-ref --contains refs/remotes refs/tags",
+        "git for-each-ref --contains",
         &CancellationToken::new(),
     )?;
-    Ok(output.status.success() && !output.stdout.trim_ascii().is_empty())
+    if !output.status.success() {
+        return Ok(Vec::new());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (name, id) = line.split_once('\0')?;
+            Some((name.to_string(), id.to_string()))
+        })
+        .collect())
+}
+
+fn remote_names(workdir: &Path) -> Result<Vec<String>> {
+    let mut cmd = git_workdir_cmd_for(workdir);
+    cmd.arg("remote");
+    let output = run_git_background_output(cmd, "git remote", &CancellationToken::new())?;
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// The tags `remote` has, as (name, object id), or `None` when it cannot be
+/// asked.
+fn remote_tags(workdir: &Path, remote: &str) -> Option<Vec<(String, String)>> {
+    let mut cmd = git_workdir_cmd_for(workdir);
+    cmd.arg("ls-remote")
+        .arg("--tags")
+        .arg("--refs")
+        .arg("--")
+        .arg(remote);
+    let output =
+        run_git_background_output(cmd, "git ls-remote --tags", &CancellationToken::new()).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let (id, name) = line.split_once('\t')?;
+                Some((name.trim().to_string(), id.trim().to_string()))
+            })
+            .collect(),
+    )
 }
 
 fn commit_exists(workdir: &Path, commit: &CommitId) -> bool {
