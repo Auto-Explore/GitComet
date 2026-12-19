@@ -1144,6 +1144,20 @@ pub enum Msg {
         request: CommitRequest,
         shelve: SubmoduleShelve,
     },
+    /// Commits in the submodule tab `child`, then records the new commit in
+    /// its parent's tab alone with `parent_message`; with push after commit,
+    /// pushes the submodule first and the parent after it. `shelve` stashes
+    /// the submodule's own submodules first, as `CommitShelvingSubmodules`.
+    CommitLinked {
+        child: RepoId,
+        request: CommitRequest,
+        parent_message: String,
+        shelve: Option<SubmoduleShelve>,
+    },
+    AnswerLinkedPushPrompt {
+        prompt: crate::model::LinkedPushPrompt,
+        choice: crate::model::LinkedPushChoice,
+    },
     SafePushAfterCommit {
         repo_id: RepoId,
         context: SafePushAfterCommitContext,
@@ -1939,6 +1953,11 @@ pub enum InternalMsg {
     CommitFinished {
         repo_id: RepoId,
         request: CommitRequest,
+        result: Result<CommitOperationOutcome, Error>,
+    },
+    /// A linked commit's parent recorded, or recorded again, its submodule.
+    SubmoduleRecorded {
+        repo_id: RepoId,
         result: Result<CommitOperationOutcome, Error>,
     },
     SafePushAfterCommitFinished {

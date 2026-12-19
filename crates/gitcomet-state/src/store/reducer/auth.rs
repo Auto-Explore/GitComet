@@ -740,6 +740,7 @@ pub(super) fn cancel_auth_prompt(state: &mut AppState) -> Vec<Effect> {
     };
     super::reword::cancel_auth(state, &prompt.operation);
     super::submodule_push::auth_cancelled(state, &prompt.operation);
+    super::linked_commit::auth_cancelled(state, &prompt.operation);
     if let AuthRetryOperation::RepoCommand { repo_id, command } = &prompt.operation
         && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == *repo_id)
     {
@@ -848,10 +849,10 @@ pub(super) fn commit_finished(
         clear_staged_git_auth_env();
         install_auth_prompt(state, prompt);
     }
-    if push_after_commit && let Some(push) = annex_takeover(inputs, repos, state, repo_id, false) {
-        effects.extend(push);
-    } else if push_after_commit && let Some(outcome) = outcome {
-        effects.extend(actions_emit_effects::safe_push_after_commit(
+    if push_after_commit && let Some(outcome) = outcome {
+        effects.extend(push_after_commit_of(
+            inputs,
+            repos,
             state,
             repo_id,
             SafePushAfterCommitContext {
@@ -864,6 +865,19 @@ pub(super) fn commit_finished(
         ));
     }
     effects
+}
+
+/// Commit & Push's push of the commit `context` describes: git-annex's own
+/// push where annex takes over, otherwise the safe push preflight.
+pub(super) fn push_after_commit_of(
+    inputs: &ReducerInputs,
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    repo_id: RepoId,
+    context: SafePushAfterCommitContext,
+) -> Vec<Effect> {
+    annex_takeover(inputs, repos, state, repo_id, false)
+        .unwrap_or_else(|| actions_emit_effects::safe_push_after_commit(state, repo_id, context))
 }
 
 pub(super) fn safe_push_after_commit_finished(

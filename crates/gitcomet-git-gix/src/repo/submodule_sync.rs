@@ -9,13 +9,17 @@ use crate::util::{
     run_git_capture, run_git_simple, run_git_with_output, submodule_script_path,
     validate_hex_commit_id, validate_ref_like_arg,
 };
+use gitcomet_core::commit_identity::CommitIdentity;
 use gitcomet_core::domain::{
     CommitId, FileStatus, FileStatusKind, Submodule, SubmoduleDrift, SubmodulePointer,
     SubmoduleStatus, SubmoduleSync, short_commit_id,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
-use gitcomet_core::services::{CancellationToken, CommandOutput, Result, SubmoduleTrustDecision};
+use gitcomet_core::services::{
+    CancellationToken, CommandOutput, CommitOperationOutcome, GitHooks, Result,
+    SubmoduleTrustDecision,
+};
 use gitcomet_core::submodule_checkout::{
     SubmoduleCheckoutBlocked, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport,
     SubmoduleCheckoutRisk, SubmoduleFollowReport, SubmodulePointerSnapshot,
@@ -123,6 +127,67 @@ impl GixRepo {
             .arg(format!("{}:{}", branch.refname, branch.remote_ref));
         run_git_with_output(push, "git push")
     }
+
+    pub(super) fn record_submodule_commit_impl(
+        &self,
+        path: &Path,
+        message: &str,
+        identity: Option<&CommitIdentity>,
+        hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        self.commit_submodule_only(path, SubmoduleRecord::New(message), identity, hooks)
+    }
+
+    pub(super) fn amend_submodule_record_impl(
+        &self,
+        path: &Path,
+        expected_head: &CommitId,
+        identity: Option<&CommitIdentity>,
+        hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        if self.head_commit_id_impl()?.as_ref() != Some(expected_head) {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "HEAD moved since {} was recorded at {}. Stage {} and commit to record it again.",
+                path.display(),
+                short_commit_id(expected_head.as_ref()),
+                path.display()
+            ))));
+        }
+        self.commit_submodule_only(path, SubmoduleRecord::Amend, identity, hooks)
+    }
+
+    /// `git commit --only <path>`: the submodule as checked out, and nothing
+    /// else that is staged.
+    fn commit_submodule_only(
+        &self,
+        path: &Path,
+        record: SubmoduleRecord<'_>,
+        identity: Option<&CommitIdentity>,
+        hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        validate_submodule_path(path)?;
+        let mut cmd = self.git_workdir_cmd();
+        cmd.arg("commit");
+        match record {
+            SubmoduleRecord::New(message) => cmd.arg("-m").arg(message),
+            SubmoduleRecord::Amend => cmd.arg("--amend").arg("--no-edit"),
+        };
+        if let Some(identity) = identity {
+            identity.apply(&mut cmd)?;
+        }
+        if hooks.skipped() {
+            cmd.arg("--no-verify");
+        }
+        cmd.arg("--only");
+        push_literal_paths(&mut cmd, &[path.to_path_buf()]);
+        self.with_commit_outcome(|| run_git_simple(cmd, "git commit --only"))
+    }
+}
+
+enum SubmoduleRecord<'a> {
+    New(&'a str),
+    /// Keeps the commit's message.
+    Amend,
 }
 
 /// What a discard does with one first-level gitlink among its paths.

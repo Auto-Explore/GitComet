@@ -456,7 +456,10 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::LoadAnnexWhereis { .. } => PLAIN,
         Msg::LoadAnnexUnused { .. } => PLAIN,
         Msg::AppendGitattributesRule { .. } => GIT,
-        Msg::Commit { .. } | Msg::CommitShelvingSubmodules { .. } => GIT,
+        Msg::Commit { .. }
+        | Msg::CommitShelvingSubmodules { .. }
+        | Msg::CommitLinked { .. }
+        | Msg::AnswerLinkedPushPrompt { .. } => GIT,
         Msg::SafePushAfterCommit { .. } => GIT,
         Msg::Fetch(message) => fetch(message),
         Msg::GitFlow(message) => git_flow(message),
@@ -622,6 +625,7 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
         InternalMsg::BranchNotFullyMerged { .. } => COMPLETION.prepares(QUERIES),
         InternalMsg::RepoActionFinishedInWorktree { .. } => COMPLETION.prepares(PATHS_AND_QUERIES),
         InternalMsg::CommitFinished { .. } => COMPLETION,
+        InternalMsg::SubmoduleRecorded { .. } => COMPLETION,
         InternalMsg::SafePushAfterCommitFinished { .. } => COMPLETION,
         InternalMsg::RepoCommandFinished { .. } => COMPLETION.prepares(PATHS_AND_QUERIES),
     }

@@ -356,6 +356,15 @@ pub enum Effect {
         /// Stashed before the commit. A sign-in retry has none: the stash ran.
         shelve: Option<crate::model::SubmoduleShelve>,
     },
+    /// Commits the submodule at `path` in `repo_id` alone, or records it again
+    /// in the commit that recorded it.
+    RecordSubmoduleCommit {
+        repo_id: RepoId,
+        path: PathBuf,
+        record: crate::model::SubmoduleRecord,
+        hooks: gitcomet_core::services::GitHooks,
+        identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
+    },
 
     PreviewTagPush {
         repo_id: RepoId,
@@ -470,6 +479,7 @@ impl Effect {
             | Self::DiscardWorktreeChangesPaths { .. }
             | Self::UpdateSubmoduleToRecorded { .. }
             | Self::Commit { .. }
+            | Self::RecordSubmoduleCommit { .. }
             | Self::PreviewTagPush { .. }
             | Self::LoadInteractiveRebaseSetup { .. }
             | Self::LoadInteractiveCherryPickMessages { .. }

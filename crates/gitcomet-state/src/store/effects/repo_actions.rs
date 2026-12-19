@@ -1160,6 +1160,40 @@ pub(super) fn schedule_commit(
     );
 }
 
+pub(super) fn schedule_record_submodule_commit(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    path: PathBuf,
+    record: crate::model::SubmoduleRecord,
+    hooks: GitHooks,
+    identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
+) {
+    use crate::model::SubmoduleRecord;
+    let (label, context) = match &record {
+        SubmoduleRecord::New { message } => ("Commit", commit_context(message, hooks)),
+        SubmoduleRecord::Amend { .. } => ("Amend commit", Some(path.display().to_string())),
+    };
+    schedule_repo_action_with_result(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        label,
+        context,
+        move |repo| match record {
+            SubmoduleRecord::New { message } => {
+                repo.record_submodule_commit(&path, &message, identity.as_ref(), hooks)
+            }
+            SubmoduleRecord::Amend { expected } => {
+                repo.amend_submodule_record(&path, &expected, identity.as_ref(), hooks)
+            }
+        },
+        move |repo_id, result| InternalMsg::SubmoduleRecorded { repo_id, result },
+    );
+}
+
 /// Stashes the tracked changes in each submodule `shelve` names, through the
 /// submodule's own repository. The first failure stops the commit.
 fn shelve_submodule_changes(

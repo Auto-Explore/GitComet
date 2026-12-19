@@ -36,6 +36,9 @@ mod indexed_history;
 mod internal;
 #[cfg(test)]
 mod line_stats_tests;
+mod linked_commit;
+#[cfg(test)]
+mod linked_commit_tests;
 mod loads;
 pub(super) mod maintenance;
 #[cfg(test)]
@@ -1584,6 +1587,7 @@ fn reduce_inner(
         }
         Msg::DismissUnpushedSubmodulesPrompt { prompt } => {
             submodule_push::dismiss(state, &prompt);
+            linked_commit::unpushed_prompt_dismissed(state, prompt.repo_id);
             Vec::new()
         }
         Msg::PushSubmodules {
@@ -1754,6 +1758,15 @@ fn reduce_inner(
             request,
             shelve,
         } => auth::commit(state, repo_id, request, Some(shelve)),
+        Msg::CommitLinked {
+            child,
+            request,
+            parent_message,
+            shelve,
+        } => linked_commit::commit(inputs, state, child, request, &parent_message, shelve),
+        Msg::AnswerLinkedPushPrompt { prompt, choice } => {
+            linked_commit::answer_push_prompt(inputs, repos, state, prompt, choice)
+        }
         Msg::SafePushAfterCommit { repo_id, context } => {
             match annex_takeover(inputs, repos, state, repo_id, false) {
                 Some(effects) => effects,

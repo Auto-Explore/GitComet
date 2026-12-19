@@ -2,14 +2,16 @@
 //! commits the submodules' remotes lack, the push guard, and pushing them.
 
 use super::git_flow_finish;
+use super::git_hooks::write_failing_hook;
 use super::submodules::{add_submodule_raw, init_repo_with_seed, setup_submodule_test};
 use crate::git_cli::{git_command, git_stdout, run_git};
+use gitcomet_core::commit_identity::CommitIdentity;
 use gitcomet_core::domain::{CommitId, SubmodulePointer};
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::git_flow::record::FlowPause;
 use gitcomet_core::git_flow::run::{FlowOutcome, continue_operation};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
+use gitcomet_core::services::{CancellationToken, GitBackend, GitHooks, GitRepository};
 use gitcomet_core::submodule_push::SubmodulePushGuard;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -297,5 +299,138 @@ fn a_git_flow_push_stops_for_an_unpushed_submodule_commit_until_pushed_anyway() 
     assert_eq!(
         git_flow_finish::rev(&flow.remote, "develop"),
         git_flow_finish::rev(repo, "develop")
+    );
+}
+
+fn record(
+    fixture: &Fixture,
+    identity: Option<&CommitIdentity>,
+    hooks: GitHooks,
+) -> gitcomet_core::services::Result<gitcomet_core::services::CommitOperationOutcome> {
+    fixture.open_parent().record_submodule_commit(
+        Path::new("mods/child"),
+        "Update mods/child",
+        identity,
+        hooks,
+    )
+}
+
+#[test]
+fn recording_a_submodule_commit_leaves_other_staged_files_staged() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    let moved = commit_in(&fixture.child(), "a.txt", "a\n");
+    fs::write(fixture.parent.join("parent.txt"), "staged\n").expect("write file");
+    run_git(&fixture.parent, &["add", "parent.txt"]);
+    let identity = CommitIdentity {
+        name: "Parent Owner".into(),
+        email: "owner@example.com".into(),
+    };
+
+    let outcome = record(&fixture, Some(&identity), GitHooks::Run).expect("record");
+
+    assert_eq!(outcome.post_head, Some(fixture.head()));
+    assert_ne!(outcome.pre_head, outcome.post_head);
+    assert_eq!(
+        git_stdout(&fixture.parent, &["rev-parse", "HEAD:mods/child"]),
+        moved
+    );
+    assert_eq!(
+        git_stdout(&fixture.parent, &["log", "-1", "--format=%an <%ae>|%s"]),
+        "Parent Owner <owner@example.com>|Update mods/child"
+    );
+    assert_eq!(
+        git_stdout(&fixture.parent, &["diff", "--cached", "--name-only"]),
+        "parent.txt",
+        "the other staged change is neither committed nor unstaged"
+    );
+}
+
+#[test]
+fn recording_a_submodule_commit_runs_the_hooks_unless_skipped() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    commit_in(&fixture.child(), "a.txt", "a\n");
+    let hooks = fixture.root.join("hooks");
+    write_failing_hook(&hooks, "pre-commit");
+    run_git(
+        &fixture.parent,
+        &[
+            "config",
+            "core.hooksPath",
+            hooks.to_str().expect("utf-8 path"),
+        ],
+    );
+    let before = fixture.head();
+
+    let refused = record(&fixture, None, GitHooks::Run).expect_err("the hook refuses");
+    assert!(
+        refused.to_string().contains("pre-commit refused"),
+        "{refused}"
+    );
+    assert_eq!(fixture.head(), before);
+
+    record(&fixture, None, GitHooks::Skip).expect("skipped hooks");
+    assert_ne!(fixture.head(), before);
+}
+
+#[test]
+fn re_recording_amends_only_while_head_is_the_recording_commit() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    commit_in(&fixture.child(), "a.txt", "a\n");
+    let recorded = record(&fixture, None, GitHooks::Run)
+        .expect("record")
+        .post_head
+        .expect("a commit");
+    run_git(
+        &fixture.child(),
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            "rebased",
+        ],
+    );
+    let rebased = git_stdout(&fixture.child(), &["rev-parse", "HEAD"]);
+    let parent = fixture.open_parent();
+
+    let amended = parent
+        .amend_submodule_record(Path::new("mods/child"), &recorded, None, GitHooks::Run)
+        .expect("amend");
+
+    assert_eq!(amended.pre_head, Some(recorded));
+    assert_eq!(
+        git_stdout(&fixture.parent, &["rev-parse", "HEAD:mods/child"]),
+        rebased
+    );
+    assert_eq!(
+        git_stdout(&fixture.parent, &["log", "-1", "--format=%s"]),
+        "Update mods/child"
+    );
+    assert_eq!(
+        git_stdout(&fixture.parent, &["rev-list", "--count", "HEAD"]),
+        "3",
+        "the recording commit was replaced, not added to"
+    );
+
+    commit_in(&fixture.parent, "later.txt", "later\n");
+    let later = fixture.head();
+    let refused = parent
+        .amend_submodule_record(
+            Path::new("mods/child"),
+            &amended.post_head.expect("a commit"),
+            None,
+            GitHooks::Run,
+        )
+        .expect_err("HEAD moved");
+    assert!(refused.to_string().contains("mods/child"), "{refused}");
+    assert_eq!(
+        fixture.head(),
+        later,
+        "a commit made since is never rewritten"
     );
 }

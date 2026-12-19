@@ -2482,6 +2482,30 @@ impl GitRepository for GixRepo {
         self.push_submodule_commit_with_output_impl(pointer)
     }
 
+    fn record_submodule_commit(
+        &self,
+        path: &Path,
+        message: &str,
+        identity: Option<&gitcomet_core::commit_identity::CommitIdentity>,
+        hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.record_submodule_commit_impl(path, message, identity, hooks)
+    }
+
+    fn amend_submodule_record(
+        &self,
+        path: &Path,
+        expected_head: &CommitId,
+        identity: Option<&gitcomet_core::commit_identity::CommitIdentity>,
+        hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.amend_submodule_record_impl(path, expected_head, identity, hooks)
+    }
+
     fn discard_worktree_changes_with_submodules(
         &self,
         paths: &[&Path],

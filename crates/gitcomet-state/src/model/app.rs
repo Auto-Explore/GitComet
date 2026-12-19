@@ -224,6 +224,10 @@ pub struct AppState {
     pub unpushed_submodules_prompt: Option<UnpushedSubmodulesPrompt>,
     pub unpushed_submodules_prompt_generation: u64,
     pub submodule_push_override: Option<SubmodulePushOverride>,
+    /// The linked commit in progress; one at a time.
+    pub linked_commit: Option<super::LinkedCommit>,
+    pub linked_push_prompt: Option<super::LinkedPushPrompt>,
+    pub linked_push_prompt_generation: u64,
     pub submodule_checkout_prompt: Option<SubmoduleCheckoutPrompt>,
     pub submodule_checkout_prompt_generation: u64,
     pub submodule_settings: SubmoduleSettings,

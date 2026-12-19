@@ -575,6 +575,12 @@ pub(super) fn send_unavailable_git_effect_result(
             request,
             result: Err(git_unavailable_error(runtime)),
         })),
+        Effect::RecordSubmoduleCommit { repo_id, .. } => {
+            send(Msg::Internal(crate::msg::InternalMsg::SubmoduleRecorded {
+                repo_id,
+                result: Err(git_unavailable_error(runtime)),
+            }))
+        }
         Effect::PreviewTagPush {
             repo_id,
             request,
