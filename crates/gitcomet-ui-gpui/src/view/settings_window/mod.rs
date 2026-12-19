@@ -166,26 +166,22 @@ const DIFF_TAB_SIZE_OPTIONS: &[(&str, u8)] = &[
     ("settings_window_diff_tab_size_8", 8),
 ];
 
-const DIFF_SCROLL_SYNC_OPTIONS: &[(&str, DiffScrollSync, &str)] = &[
+const DIFF_SCROLL_SYNC_OPTIONS: &[(&str, DiffScrollSync)] = &[
     (
         "settings_window_diff_scroll_sync_vertical",
         DiffScrollSync::Vertical,
-        "Lock vertical scrolling only.",
     ),
     (
         "settings_window_diff_scroll_sync_horizontal",
         DiffScrollSync::Horizontal,
-        "Lock horizontal scrolling only.",
     ),
     (
         "settings_window_diff_scroll_sync_none",
         DiffScrollSync::None,
-        "Keep split and merge panes independent.",
     ),
     (
         "settings_window_diff_scroll_sync_both",
         DiffScrollSync::Both,
-        "Lock both vertical and horizontal scrolling.",
     ),
 ];
 
@@ -202,17 +198,12 @@ const DIFF_CONTENT_MODE_OPTIONS: &[(&str, DiffContentMode, &str)] = &[
     ),
 ];
 
-const DIFF_VIEW_MODE_OPTIONS: &[(&str, DiffViewMode, &str)] = &[
+const DIFF_VIEW_MODE_OPTIONS: &[(&str, DiffViewMode)] = &[
     (
         "settings_window_diff_view_mode_inline",
         DiffViewMode::Inline,
-        "Show changes inline.",
     ),
-    (
-        "settings_window_diff_view_mode_split",
-        DiffViewMode::Split,
-        "Show changes in split view.",
-    ),
+    ("settings_window_diff_view_mode_split", DiffViewMode::Split),
 ];
 
 const REMOTE_MARKDOWN_IMAGE_OPTIONS: &[(&str, RemoteMarkdownImagePolicy, &str)] = &[
@@ -238,55 +229,55 @@ const REMOTE_PROTOCOL_OPTIONS: &[(&str, RemoteProtocol, &str, &str)] = &[
         "settings_window_remote_protocol_https",
         RemoteProtocol::Https,
         "HTTPS",
-        "Encrypted HTTP transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_ssh",
         RemoteProtocol::Ssh,
         "SSH",
-        "Secure Shell transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_git",
         RemoteProtocol::Git,
         "Git",
-        "Native Git transport (allowed by default).",
+        "Unencrypted. Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_file",
         RemoteProtocol::File,
         "File",
-        "Local file URL transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_http",
         RemoteProtocol::Http,
         "HTTP",
-        "Unencrypted HTTP transport.",
+        "Unencrypted.",
     ),
     (
         "settings_window_remote_protocol_ftp",
         RemoteProtocol::Ftp,
         "FTP",
-        "Unencrypted FTP transport.",
+        "Unencrypted.",
     ),
     (
         "settings_window_remote_protocol_ftps",
         RemoteProtocol::Ftps,
         "FTPS",
-        "FTP transport protected with TLS.",
+        "FTP over TLS.",
     ),
     (
         "settings_window_remote_protocol_git_ssh",
         RemoteProtocol::GitSsh,
         "git+ssh",
-        "Deprecated alias for SSH transport.",
+        "Deprecated alias for SSH.",
     ),
     (
         "settings_window_remote_protocol_ssh_git",
         RemoteProtocol::SshGit,
         "ssh+git",
-        "Deprecated alias for SSH transport.",
+        "Deprecated alias for SSH.",
     ),
 ];
 

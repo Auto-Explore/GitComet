@@ -998,11 +998,11 @@ impl SettingsWindowView {
         let theme = this.theme;
         range
             .filter_map(|ix| DIFF_SCROLL_SYNC_OPTIONS.get(ix).copied())
-            .map(|(id, option, detail)| {
+            .map(|(id, option)| {
                 this.option_row(
                     id,
                     option.label(),
-                    Some(detail.into()),
+                    components::SettingsOptionDetail::None,
                     this.diff_scroll_sync == option,
                     theme,
                 )
@@ -1027,11 +1027,11 @@ impl SettingsWindowView {
         let theme = this.theme;
         range
             .filter_map(|ix| DIFF_VIEW_MODE_OPTIONS.get(ix).copied())
-            .map(|(id, option, detail)| {
+            .map(|(id, option)| {
                 this.option_row(
                     id,
                     option.settings_label(),
-                    Some(detail.into()),
+                    components::SettingsOptionDetail::None,
                     this.diff_view_mode == option,
                     theme,
                 )

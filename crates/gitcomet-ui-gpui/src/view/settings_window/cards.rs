@@ -530,9 +530,7 @@ impl SettingsWindowView {
                         .pb_1()
                         .text_size(theme.ui_text(12.0))
                         .text_color(theme.colors.foreground.secondary)
-                        .child(
-                            "Choose what the terminal button opens. Global shortcuts for each can be configured separately.",
-                        ),
+                        .child("Each option can have its own global shortcut."),
                 )
                 .child(self.choice_list(
                     "settings_window_terminal_button_list",

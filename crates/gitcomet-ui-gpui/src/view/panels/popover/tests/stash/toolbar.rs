@@ -48,7 +48,7 @@ fn stash_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppCon
     crate::view::test_support::assert_diff_menu_over_copy_notice(
         cx,
         &preview,
-        "picker_row_action_4",
+        "picker_row_action_3",
     );
     cx.update(|_, app| {
         assert_eq!(preview.read(app).diff_content_mode, DiffContentMode::Full);

@@ -33,7 +33,7 @@ pub(super) struct RowMetrics {
 }
 
 impl RowMetrics {
-    const CARD_LINES: f32 = 3.0;
+    const CARD_LINES: f32 = 2.0;
 
     fn height(&self, height: RowHeight) -> f32 {
         match height {
@@ -41,7 +41,6 @@ impl RowMetrics {
             RowHeight::Section => self.section,
             RowHeight::SectionGap => self.section_gap,
             RowHeight::Card => self.line * Self::CARD_LINES,
-            RowHeight::ShortCard => self.line * (Self::CARD_LINES - 1.0),
             RowHeight::Details { lines } => self.details_line * f32::from(lines) + self.details_gap,
         }
     }
@@ -643,9 +642,9 @@ mod tests {
         );
         assert_eq!(
             (0..=rows.len()).map(|ix| tops.top(ix)).collect::<Vec<_>>(),
-            [0.0, 24.0, 50.0, 96.0, 168.0, 192.0]
+            [0.0, 24.0, 50.0, 96.0, 144.0, 168.0]
         );
-        assert_eq!(tops.total(), 192.0);
+        assert_eq!(tops.total(), 168.0);
         assert_eq!(tops.first_at(24.0), 1);
         assert_eq!(tops.first_at(25.0), 2);
         assert_eq!(tops.first_at(500.0), rows.len());
@@ -657,10 +656,10 @@ mod tests {
         );
         assert_eq!(
             tops.sticky_positions([4].into_iter(), 120.0, 100.0).next(),
-            Some(48.0)
+            Some(24.0)
         );
         // Navigating to the card puts its top under one stuck header.
-        assert_eq!(navigation_offset(3, &[0], 100.0, &tops, false), 72.0);
+        assert_eq!(navigation_offset(3, &[0], 60.0, &tops, false), 72.0);
     }
 
     #[test]
