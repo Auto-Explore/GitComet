@@ -52,13 +52,7 @@ pub(super) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let parent = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == prompt.repo_id)
-        .map(|repo| path_label(&repo.spec.workdir))
-        .unwrap_or_default();
+    let parent = this.state.repo_name(prompt.repo_id).unwrap_or_default();
     let copy = copy(&prompt, &parent);
     let paths: Vec<SharedString> = prompt
         .submodules

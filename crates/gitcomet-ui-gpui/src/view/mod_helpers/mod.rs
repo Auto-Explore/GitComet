@@ -980,6 +980,7 @@ pub(super) struct WindowStartupWork {
 #[derive(Default)]
 pub(super) struct PendingSubmodulePrompts {
     pub(super) unpushed: Option<gitcomet_state::model::UnpushedSubmodulesPrompt>,
+    pub(super) linked_push: Option<gitcomet_state::model::LinkedPushPrompt>,
     pub(super) checkout: Option<gitcomet_state::model::SubmoduleCheckoutPrompt>,
     pub(super) trust: Option<gitcomet_state::model::SubmoduleTrustPromptState>,
     pub(super) trust_check: Option<gitcomet_state::model::SubmoduleTrustCheckState>,

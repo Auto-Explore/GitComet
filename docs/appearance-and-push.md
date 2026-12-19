@@ -742,6 +742,40 @@ back, an error names the submodules whose stash still holds them.
 Untracked files stay where they are. An amend does not ask. The answer applies to the tab that asked; if another
 tab is active by then, nothing is committed.
 
+## Committing in a submodule tab
+
+When the worktree a submodule is checked out in is open in another tab, the
+submodule tab's commit form shows **Record in `<parent>`** under the commit
+message, on by default. While it is on, a commit in the submodule tab is also
+recorded in the parent:
+
+- The box under it holds the parent commit's message. Left empty, it is
+  "Update `<path>`: `<subject>`", as its placeholder shows. What you type
+  stays with that tab until the commit that used it succeeds.
+- The parent commit holds the submodule only (`git commit --only <path>`).
+  Files staged in the parent stay staged, and the form says how many.
+- The parent commit uses the identity configured for the parent and the
+  commit's **Skip Git hooks** choice.
+
+With **Commit & Push**, the submodule is pushed first and the parent only
+after it. So the parent never publishes a submodule commit others cannot
+fetch. If the submodule push stops, **Pushing `<submodule>` stopped** shows
+Git's output and offers:
+
+- **Keep local**: both commits stay unpushed.
+- **Pull with merge**: pulls the submodule, then pushes both again.
+- **Pull with rebase**: pulls the submodule by rebase, amends the parent's
+  commit to the rebased submodule commit, then pushes both again. If the
+  parent has new commits since, nothing is amended.
+
+A push the [unpushed submodule commits](#unpushed-submodule-commits) check
+stops waits for that prompt's answer.
+
+Only the nearest parent records the commit, and one such commit runs at a
+time: while one is recorded and pushed, a commit in a submodule tab is not
+recorded and the form says why. An amend is never recorded. Closing either
+tab, or cancelling a sign-in the commit waits on, ends the recording.
+
 ## Skip Git hooks
 
 Open the commit button's options menu and turn on **Skip Git hooks** (`H`) to

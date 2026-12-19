@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::view::pending_commit::PendingCommit;
+use gitcomet_core::domain::short_commit_id;
 use gitcomet_core::services::GitHooks;
+use gitcomet_state::model::SubmoduleParentTab;
 
 /// The commit options a submit carries.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -13,12 +15,14 @@ pub(super) struct CommitOptions {
 }
 
 impl CommitOptions {
-    /// The commit, stashing `shelve` first when there is one.
+    /// The commit, stashing `shelve` first when there is one, and recorded in
+    /// the parent's tab with `parent_message` when there is one.
     pub(super) fn msg(
         self,
         repo_id: RepoId,
         message: String,
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        parent_message: Option<String>,
     ) -> Msg {
         let request = gitcomet_state::model::CommitRequest {
             message,
@@ -26,6 +30,14 @@ impl CommitOptions {
             push_after_commit: self.push_after,
             hooks: GitHooks::from_skip(self.skip_hooks),
         };
+        if let Some(parent_message) = parent_message {
+            return Msg::CommitLinked {
+                child: repo_id,
+                request,
+                parent_message,
+                shelve,
+            };
+        }
         match shelve {
             Some(shelve) => Msg::CommitShelvingSubmodules {
                 repo_id,
@@ -79,7 +91,99 @@ pub(in crate::view) fn submodules_left_behind(repo: &RepoState) -> Vec<std::path
         .collect()
 }
 
+/// What a submodule tab's commit form says about the parent it records in.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct ParentRecord {
+    pub(in crate::view) tab: SubmoduleParentTab,
+    pub(in crate::view) parent_name: SharedString,
+    pub(in crate::view) child_name: SharedString,
+    /// The commit the parent records for the submodule now, once its
+    /// submodule list has loaded.
+    pub(in crate::view) recorded: Option<String>,
+    /// Files staged in the parent besides the submodule; they stay staged.
+    pub(in crate::view) other_staged: usize,
+}
+
+impl ParentRecord {
+    fn read(state: &AppState, child: &RepoState) -> Option<Self> {
+        let tab = state.submodule_parent_tab(child.id)?;
+        let parent = state.repos.iter().find(|repo| repo.id == tab.parent)?;
+        let recorded = parent
+            .submodules
+            .ready()
+            .and_then(|rows| rows.iter().find(|row| !row.nested && row.path == tab.path))
+            .map(|row| short_commit_id(row.recorded_head.as_ref()).to_string());
+        let other_staged = parent.staged_status_entries().map_or(0, |entries| {
+            entries.iter().filter(|e| e.path != tab.path).count()
+        });
+        Some(Self {
+            parent_name: state.repo_name(parent.id).unwrap_or_default().into(),
+            child_name: state.repo_name(child.id).unwrap_or_default().into(),
+            recorded,
+            other_staged,
+            tab,
+        })
+    }
+
+    /// The path and the commit it moves from, once the parent's submodule
+    /// list has loaded.
+    fn pointer(&self) -> String {
+        match self.recorded.as_deref() {
+            Some(recorded) => format!("{} {recorded} → new commit", self.tab.path.display()),
+            None => format!("{} → new commit", self.tab.path.display()),
+        }
+    }
+
+    fn other_staged_note(&self) -> Option<String> {
+        let parent = &self.parent_name;
+        match self.other_staged {
+            0 => None,
+            1 => Some(format!(
+                "{parent} has 1 other staged file. It stays staged and out of this commit."
+            )),
+            count => Some(format!(
+                "{parent} has {count} other staged files. They stay staged and out of this commit."
+            )),
+        }
+    }
+
+    fn commit_tooltip(&self, base: &str) -> String {
+        format!("{base}, then record the commit in {}", self.parent_name)
+    }
+
+    fn push_tooltip(&self, base: &str) -> String {
+        format!(
+            "{base}: record the commit in {parent}, then push {child} first and {parent} after it",
+            parent = self.parent_name,
+            child = self.child_name
+        )
+    }
+
+    fn waiting_note(&self, running: &str) -> String {
+        format!(
+            "A commit now is not recorded in {}: the commit in {running} is still being recorded and pushed.",
+            self.parent_name
+        )
+    }
+}
+
 impl DetailsPaneView {
+    /// The parent the active tab's commit form offers to record in; none for
+    /// an amend, which is never recorded.
+    fn form_parent_record(&self) -> Option<ParentRecord> {
+        if self.commit_amend_enabled {
+            return None;
+        }
+        ParentRecord::read(&self.state, self.active_repo()?)
+    }
+
+    /// Whether a commit in `child`'s tab is recorded in its parent: the user
+    /// left recording on, and no other linked commit runs (the store would
+    /// commit the submodule alone then).
+    fn records_in_parent(&self, child: RepoId) -> bool {
+        !self.parent_message.off.contains(&child) && self.state.linked_commit.is_none()
+    }
+
     fn commit_form_disabled_reason(&self, message: &str) -> Option<&'static str> {
         let Some(repo) = self.active_repo() else {
             return Some(OPEN_REPO_REASON);
@@ -163,17 +267,28 @@ impl DetailsPaneView {
             return false;
         }
 
-        self.pending_commits.insert(
+        let parent_message = self
+            .form_parent_record()
+            .filter(|_| self.records_in_parent(repo_id))
+            .map(|_| {
+                self.parent_message
+                    .input
+                    .read_with(cx, |input, _| input.text().trim().to_string())
+            });
+        let mut pending = PendingCommit::new(
+            &self.state,
             repo_id,
-            PendingCommit::new(
-                &self.state,
-                repo_id,
-                options.amend,
-                message.trim().to_string().into(),
-            ),
+            options.amend,
+            message.trim().to_string().into(),
         );
-        self.store
-            .dispatch(options.msg(repo_id, message.trim().to_string(), shelve));
+        pending.parent_message = parent_message.clone().map(SharedString::from);
+        self.pending_commits.insert(repo_id, pending);
+        self.store.dispatch(options.msg(
+            repo_id,
+            message.trim().to_string(),
+            shelve,
+            parent_message,
+        ));
         cx.notify();
         true
     }
@@ -195,11 +310,18 @@ impl DetailsPaneView {
         if !push_after_commit && self.handle_commit_reword_submit_shortcut(window, cx) {
             return true;
         }
-        if !self
+        // The parent message box belongs to the same form and commits too.
+        let focused = self
             .commit_message_editor
             .read(cx)
             .contains_focus(window, cx)
-        {
+            || self
+                .parent_message
+                .input
+                .read(cx)
+                .focus_handle()
+                .is_focused(window);
+        if !focused {
             return false;
         }
 
@@ -226,6 +348,20 @@ impl DetailsPaneView {
         let amend = options.amend;
         let (commit_label, commit_tooltip) = options.button_text();
         let (push_label, push_tooltip) = self.commit_options(true).button_text();
+        // Looked up once for the toggle, the parent message and the tooltips.
+        let parent_record = self.form_parent_record();
+        let child = self.active_repo_id();
+        let record_on = child.is_some_and(|child| !self.parent_message.off.contains(&child));
+        let recording = parent_record
+            .as_ref()
+            .filter(|_| child.is_some_and(|child| self.records_in_parent(child)));
+        let (commit_tooltip, push_tooltip): (SharedString, SharedString) = match recording {
+            Some(record) => (
+                record.commit_tooltip(commit_tooltip).into(),
+                record.push_tooltip(push_tooltip).into(),
+            ),
+            None => (commit_tooltip.into(), push_tooltip.into()),
+        };
         let previous_messages_invoker: SharedString = "previous_commit_messages".into();
         let previous_messages_active = self
             .active_context_menu_invoker
@@ -298,51 +434,12 @@ impl DetailsPaneView {
                     .child(button.flex_1()),
             )
         };
-        let checkbox = |id: &'static str, label: &'static str, on: bool, disabled: bool| {
-            let accent = theme.disabled_color_if(disabled, theme.colors.accent.foreground);
-            div()
-                .id(id)
-                .debug_selector(move || id.to_string())
-                .flex()
-                .items_center()
-                .gap_2()
-                .when(!disabled, |d| d.cursor_pointer())
-                .child(
-                    div()
-                        .size(scaled_px(14.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(theme.radii.control.min(4.0)))
-                        .border_1()
-                        .border_color(if on {
-                            accent
-                        } else {
-                            theme.disabled_color_if(disabled, theme.colors.stroke.default)
-                        })
-                        .when(on, |d| d.bg(accent))
-                        .when(on, |d| {
-                            d.child(svg_icon(
-                                "icons/check.svg",
-                                theme.colors.surface.canvas,
-                                scaled_px(10.0),
-                            ))
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(theme.ui_text(13.0))
-                        .text_color(
-                            theme.disabled_color_if(disabled, theme.colors.foreground.primary),
-                        )
-                        .child(label),
-                )
-        };
         let amend_disabled_reason = self.amend_toggle_disabled_reason();
-        let amend_toggle = checkbox(
+        let amend_toggle = commit_checkbox(
+            theme,
+            scaled_px,
             "commit_amend_toggle",
-            "Amend previous commit",
+            "Amend previous commit".into(),
             amend,
             amend_disabled_reason.is_some(),
         )
@@ -358,9 +455,11 @@ impl DetailsPaneView {
                 }
             }),
         );
-        let skip_hooks_toggle = checkbox(
+        let skip_hooks_toggle = commit_checkbox(
+            theme,
+            scaled_px,
             "commit_skip_hooks_toggle",
-            "Skip hooks",
+            "Skip hooks".into(),
             options.skip_hooks,
             false,
         )
@@ -377,6 +476,9 @@ impl DetailsPaneView {
             theme,
             "Skip the pre-commit, commit-msg and pre-push hooks until this window closes".into(),
         );
+        let parent_card = parent_record
+            .zip(child)
+            .map(|(record, child)| self.parent_message_card(record, child, record_on, cx));
         let previous_messages_menu = components::Button::new("previous_commit_messages", "")
             .start_slot(
                 svg_icon(
@@ -438,6 +540,7 @@ impl DetailsPaneView {
             .flex_col()
             .gap_2()
             .child(message_card)
+            .when_some(parent_card, |form, card| form.child(card))
             .child(
                 div()
                     .flex()
@@ -472,4 +575,168 @@ impl DetailsPaneView {
                     .child(framed("commit_and_push_button_frame", commit_and_push)),
             )
     }
+
+    /// The parent's recording commit under the commit message, headed by
+    /// its on/off toggle for `child`. While on: what it records, its message (the
+    /// placeholder is the default) and the parent's other staged files; while
+    /// another linked commit runs, why this one is not recorded instead.
+    fn parent_message_card(
+        &mut self,
+        record: ParentRecord,
+        child: RepoId,
+        on: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let theme = AppTheme::current(cx);
+        let scaled_px = crate::ui_scale::scaler(crate::ui_scale::current(cx).percent);
+        let toggle = commit_checkbox(
+            theme,
+            scaled_px,
+            "record_in_parent_toggle",
+            format!("Record in {}", record.parent_name).into(),
+            on,
+            false,
+        )
+        .on_activate(
+            false,
+            components::ControlActivation::Action,
+            cx.listener(move |this, e: &ClickEvent, _w, cx| {
+                if e.standard_click() {
+                    if !this.parent_message.off.remove(&child) {
+                        this.parent_message.off.insert(child);
+                    }
+                    cx.notify();
+                }
+            }),
+        )
+        .gitcomet_tooltip(
+            theme,
+            format!(
+                "Commit the new {} commit in {} too, leaving its other staged files staged",
+                record.child_name, record.parent_name
+            )
+            .into(),
+        );
+        let note = |selector: &'static str, text: String| {
+            div()
+                .debug_selector(move || selector.to_string())
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(text)
+        };
+        let running = self
+            .state
+            .linked_commit
+            .as_ref()
+            .map(|running| self.state.repo_name(running.child).unwrap_or_default());
+        let body = match (on, running) {
+            (false, _) => None,
+            (true, Some(running)) => Some(div().px_3().py_2().child(note(
+                "record_in_parent_waiting",
+                record.waiting_note(&running),
+            ))),
+            (true, None) => {
+                let commit_message = self.commit_message_editor.read(cx).text(cx);
+                let placeholder = gitcomet_state::model::default_parent_message(
+                    &record.tab.path,
+                    &commit_message,
+                );
+                self.parent_message
+                    .input
+                    .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+                Some(
+                    div()
+                        .debug_selector(|| "record_in_parent_message".to_string())
+                        .px_3()
+                        .py_2()
+                        .child(self.parent_message.input.clone())
+                        .when_some(record.other_staged_note(), |body, text| {
+                            body.child(div().pt_1().child(note("record_in_parent_note", text)))
+                        }),
+                )
+            }
+        };
+        let pointer = body.is_some().then(|| {
+            div()
+                .debug_selector(|| "record_in_parent_pointer".to_string())
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(theme.ui_text(12.0))
+                .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
+                .text_color(theme.colors.foreground.secondary)
+                .child(record.pointer())
+        });
+        div()
+            .debug_selector(|| "record_in_parent_card".to_string())
+            .flex()
+            .flex_col()
+            .w_full()
+            .border_1()
+            .border_color(theme.colors.stroke.default)
+            .rounded(px(theme.radii.panel))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .when(body.is_some(), |header| {
+                        header.border_b_1().border_color(theme.colors.stroke.subtle)
+                    })
+                    .child(toggle.flex_none())
+                    .when_some(pointer, |header, pointer| header.child(pointer)),
+            )
+            .when_some(body, |card, body| card.child(body))
+    }
+}
+
+/// A labelled checkbox of the commit form's option row.
+fn commit_checkbox(
+    theme: AppTheme,
+    scaled_px: impl Fn(f32) -> Pixels,
+    id: &'static str,
+    label: SharedString,
+    on: bool,
+    disabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let accent = theme.disabled_color_if(disabled, theme.colors.accent.foreground);
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .flex()
+        .items_center()
+        .gap_2()
+        .when(!disabled, |d| d.cursor_pointer())
+        .child(
+            div()
+                .size(scaled_px(14.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme.radii.control.min(4.0)))
+                .border_1()
+                .border_color(if on {
+                    accent
+                } else {
+                    theme.disabled_color_if(disabled, theme.colors.stroke.default)
+                })
+                .when(on, |d| d.bg(accent))
+                .when(on, |d| {
+                    d.child(svg_icon(
+                        "icons/check.svg",
+                        theme.colors.surface.canvas,
+                        scaled_px(10.0),
+                    ))
+                }),
+        )
+        .child(
+            div()
+                .text_size(theme.ui_text(13.0))
+                .text_color(theme.disabled_color_if(disabled, theme.colors.foreground.primary))
+                .child(label),
+        )
 }
