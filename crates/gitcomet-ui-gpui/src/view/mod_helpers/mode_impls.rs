@@ -315,6 +315,7 @@ pub(crate) enum PopoverKind {
     ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt),
     ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
     UnpushedSubmodulesConfirm(gitcomet_state::model::UnpushedSubmodulesPrompt),
+    LinkedPushConfirm(gitcomet_state::model::LinkedPushPrompt),
     SubmoduleCheckoutConfirm(gitcomet_state::model::SubmoduleCheckoutPrompt),
     SubmoduleLeaveBehindConfirm(SubmoduleLeaveBehindPrompt),
     TrashFilesConfirm {
