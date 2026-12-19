@@ -292,14 +292,6 @@ impl SidebarSection {
 }
 
 impl CollapsedSidebarSection {
-    /// Whether the rail shows this section for `repo`.
-    pub(in crate::view) fn is_available(&self, repo: Option<&RepoState>) -> bool {
-        match self {
-            Self::Builtin(section) => section.is_available(repo),
-            Self::Files | Self::Contributed(_) => true,
-        }
-    }
-
     /// A built-in section's rail icon, or Files'. A contributed section's
     /// comes from its extension, so it has none here.
     fn builtin_item(&self) -> Option<CollapsedSidebarItem> {
