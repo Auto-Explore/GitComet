@@ -666,6 +666,22 @@ impl gitcomet_extension_api::progress::ProgressCardImpl for HostedProgressCard {
     }
 }
 
+/// An extension's restart, for either kind of window: refused unless
+/// `executable` is absolute, and deferred so the caller's update ends before
+/// any window closes.
+pub(in crate::view) fn request_restart(
+    executable: std::path::PathBuf,
+    cx: &mut App,
+) -> Result<(), HostError> {
+    if !executable.is_absolute() {
+        return Err(HostError::InvalidRequest(
+            "Restart needs the absolute path of an executable".into(),
+        ));
+    }
+    cx.defer(move |cx| crate::app::request_restart_into(executable, cx));
+    Ok(())
+}
+
 impl WindowHostImpl for HostWindow {
     fn repository_reader(&self) -> gitcomet_extension_api::RepositoryReader {
         let store = self.store.clone();
@@ -1617,6 +1633,15 @@ impl WindowHostImpl for HostWindow {
 
     fn open_path(&self, path: &std::path::Path, cx: &mut App) -> Result<(), HostError> {
         self.launch(super::platform_open::Launch::Path(path.to_path_buf()), cx)
+    }
+
+    fn request_restart(
+        &self,
+        executable: std::path::PathBuf,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        request_restart(executable, cx)
     }
 
     fn notify(&self, message: SharedString, cx: &mut App) -> Result<(), HostError> {

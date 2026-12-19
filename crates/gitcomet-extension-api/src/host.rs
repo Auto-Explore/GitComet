@@ -564,6 +564,9 @@ pub trait WindowHostImpl {
 
     fn open_path(&self, path: &Path, cx: &mut App) -> Result<(), HostError>;
 
+    /// Quits through the close guards, then starts `executable`.
+    fn request_restart(&self, executable: PathBuf, cx: &mut App) -> Result<(), HostError>;
+
     /// The extension's saved state for this window's workspace.
     fn workspace_state(
         &self,
@@ -1307,6 +1310,19 @@ impl WindowHost {
     /// Opens `path` with its default application, like [`Self::open_url`].
     pub fn open_path(&self, path: &Path, cx: &mut App) -> Result<(), HostError> {
         self.0.open_path(path, cx)
+    }
+
+    /// Quits the application once this update ends, as the user's own quit
+    /// does, then starts `executable`: the installed path of a build an
+    /// update has just put in place. The running process cannot stand in for
+    /// it, since its own path may by then name the file that was replaced.
+    ///
+    /// Every close guard is asked first, and cancelling one's prompt cancels
+    /// the restart. The caller answers for the file being there to start: the
+    /// host checks only that the path is absolute, and a relative one is
+    /// [`HostError::InvalidRequest`].
+    pub fn request_restart(&self, executable: PathBuf, cx: &mut App) -> Result<(), HostError> {
+        self.0.request_restart(executable, cx)
     }
 
     pub fn workspace_state(

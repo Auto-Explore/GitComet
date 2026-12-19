@@ -82,6 +82,10 @@ An extension shows its own long work in the card the host draws for fetch and pu
 - **Update:** `ProgressCard::set(ProgressUpdate { phase, percent, detail })`. For `ProgressDetail::Transfer { done, total }` the host writes both byte counts as sizes and works out the speed.
 - **End:** closing or dropping the handle removes the card. Report the outcome with an ordinary `toast`.
 
+### Restarting into an installed build
+
+An extension that installs a new build calls `WindowHost::request_restart(executable)` with the installed path. The application quits as it does for the user, with every close guard asked, and then starts that executable. Cancelling a guard's prompt cancels the restart.
+
 ### Testing with FakeWindowHost
 
 The extension API's `test-support` feature provides `FakeWindowHost`. Register the descriptor with `register_repository_view` and use a GPUI test window's ID to exercise preparation. After running pending GPUI tasks, `requests()` reports actual selections, declines and cancellations. Register canvas overlays with `register_canvas_overlay` to receive visibility callbacks, including `Dropped` when an overlay is forgotten or its repository closes. [Fake host](../crates/gitcomet-extension-api/src/fake_host.rs)

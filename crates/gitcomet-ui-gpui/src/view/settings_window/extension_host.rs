@@ -436,6 +436,14 @@ impl WindowHostImpl for SettingsHost {
             cx,
         )
     }
+    fn request_restart(
+        &self,
+        executable: std::path::PathBuf,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        crate::view::extension_host::request_restart(executable, cx)
+    }
 
     fn workspace_state(
         &self,

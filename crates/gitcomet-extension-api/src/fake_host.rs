@@ -144,6 +144,7 @@ pub enum HostRequest {
     Notify(SharedString),
     OpenUrl(String),
     OpenPath(PathBuf),
+    Restart(PathBuf),
     OpenTerminal {
         repository: RepositoryHandle,
         cwd: PathBuf,
@@ -933,6 +934,11 @@ impl WindowHostImpl for FakeWindowHost {
 
     fn open_path(&self, path: &Path, _cx: &mut App) -> Result<(), HostError> {
         self.record(HostRequest::OpenPath(path.to_path_buf()));
+        Ok(())
+    }
+
+    fn request_restart(&self, executable: PathBuf, _cx: &mut App) -> Result<(), HostError> {
+        self.record(HostRequest::Restart(executable));
         Ok(())
     }
 

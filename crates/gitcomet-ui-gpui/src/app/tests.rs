@@ -92,7 +92,7 @@ fn dismissing_a_restart_terminal_guard_retains_the_saved_renderer(cx: &mut gpui:
     renderer.0.borrow_mut().saved = RendererPreference::Dx11;
     cx.update(|app| {
         gitcomet_ui_kit::globals::set(app, renderer.clone());
-        gitcomet_ui_kit::globals::set(app, windows::PendingRestart(true));
+        gitcomet_ui_kit::globals::set(app, windows::PendingRestart::Restart { executable: None });
         crate::workspaces::initialize_for_test(app, Vec::new());
         bind_app_keys(app);
         bind_text_input_keys(app);
@@ -119,7 +119,7 @@ fn dismissing_a_restart_terminal_guard_retains_the_saved_renderer(cx: &mut gpui:
         assert!(
             !app.try_read_global::<windows::PendingRestart>()
                 .expect("PendingRestart global")
-                .0
+                .is_pending()
         );
         assert_eq!(renderer.0.borrow().saved, RendererPreference::Dx11);
         assert!(renderer.0.borrow().restart_required());
