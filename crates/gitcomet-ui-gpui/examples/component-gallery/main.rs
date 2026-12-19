@@ -221,7 +221,7 @@ impl Gallery {
         control.render(theme, scale, cx, |this, index, window, cx| {
             let mut metrics = appearance::current(cx);
             metrics.density = UiDensity::ALL[index];
-            cx.set_global(metrics);
+            gitcomet_ui_kit::globals::set(cx, metrics);
             this.apply_theme(window, cx);
         })
     }

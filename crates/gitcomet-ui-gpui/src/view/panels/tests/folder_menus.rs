@@ -31,9 +31,7 @@ fn status_tree_view<'a>(
     &'a mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo = repo_with_unstaged(repo_id, paths);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -301,9 +299,7 @@ fn deleted_linked_worktree_files_keep_diff_and_path_actions_without_file_opening
         },
     ]));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |this, cx| {
             push_test_state(this, app_state_with_repo(repo, repo_id), cx)

@@ -282,9 +282,7 @@ fn fixture<'a>(
         paused: std::sync::atomic::AtomicBool::new(false),
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     show_rewordable_commit(cx, &view, original);
     cx.update(|_, app| {
         view.read(app)

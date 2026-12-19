@@ -343,8 +343,6 @@ impl DiffRenderer {
         if let Some(decor) = &mut self.hosted_decor {
             decor.views.invalidate_text_measurements();
         }
-        self.diff_markdown.change_extents_key = None;
-        self.diff_markdown.change_extents_requested = None;
         self.conflict_text_hitboxes.clear();
         self.invalidate_font_metrics(cx);
     }
@@ -450,14 +448,6 @@ impl DiffRenderer {
                 .editor_row_height(crate::ui_scale::UiScale::current(cx).percent()),
             scale_factor: window.scale_factor(),
         }
-    }
-
-    pub(in crate::view) fn diff_vertical_scrollbar_gutter_for_column(
-        &self,
-        _column: DiffHorizontalScrollColumn,
-        _handle: UniformListScrollHandle,
-    ) -> Pixels {
-        components::Scrollbar::gutter()
     }
 
     pub(in crate::view) fn diff_horizontal_scrollbar_gutter(
@@ -1152,7 +1142,7 @@ impl DiffRenderer {
         self.reset_collapsed_diff_projection(true);
         self.diff_visible_cache_len = 0;
         self.diff_visible_cache_projection_rev = u64::MAX;
-        self.diff_scrollbar_markers_cache.clear();
+        self.clear_marker_map();
         if self.needs_file_diff_rows() {
             self.reset_file_diff_cache_data();
             self.ensure_file_diff_cache(cx);
@@ -1194,10 +1184,6 @@ impl DiffRenderer {
         let search_anchor = self.diff_search_layout_anchor();
         self.diff_word_wrap = next;
         self.invalidate_diff_wrap_visible_cache();
-        if !next {
-            // The unwrapped layout may still have the same source rows.
-            self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
-        }
         self.remap_focused_change_after_wrap();
         self.reset_diff_horizontal_scroll_state();
         self.diff_search_after_layout_change(search_anchor, cx);
@@ -2326,16 +2312,13 @@ impl DiffRenderer {
     /// target. Deliberately not gated on [`DiffContentMode`]: an image has no
     /// collapsed form, so its rendered view is the same in either diff mode.
     pub(in crate::view) fn is_file_image_diff_view_active(&self) -> bool {
-        let Some((repo_id, diff_file_rev, diff_target, _workdir, abs_path)) =
-            self.rendered_file_diff_identity()
-        else {
-            return false;
-        };
-        self.file_image_diff_cache_repo_id == Some(repo_id)
-            && self.file_image_diff_cache_rev == diff_file_rev
-            && self.file_image_diff_cache_target == Some(diff_target)
-            && self.file_image_diff_cache_path.as_ref() == Some(&abs_path)
-            && self.file_image_diff_cache_complete
+        self.file_image_diff_cache_complete
+            && self.matches_rendered_file(
+                self.file_image_diff_cache_repo_id,
+                self.file_image_diff_cache_rev,
+                self.file_image_diff_cache_target.as_ref(),
+                self.file_image_diff_cache_path.as_deref(),
+            )
     }
 
     pub(in crate::view) fn consume_suppress_click_after_drag(&mut self) -> bool {

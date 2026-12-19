@@ -105,7 +105,7 @@ fn context_menu_leaves_room_for_redo_beside_its_shortcut_at_large_fonts(
     cx.update(|_, app| {
         let mut appearance = crate::appearance::current(app);
         appearance.set_size(crate::appearance::FontRole::Ui, 24);
-        app.set_global(appearance);
+        crate::globals::set(app, appearance);
         input.update(app, |input, cx| {
             input.interaction.context_menu = Some(TextInputContextMenuState {
                 can_paste: true,

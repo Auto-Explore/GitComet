@@ -466,9 +466,7 @@ mod task_editing;
 #[gpui::test]
 fn file_history_controls_live_in_the_bottom_bar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,

@@ -14,8 +14,10 @@ use std::path::Path;
 fn init_repo(repo: &Path) {
     fs::create_dir_all(repo).expect("create repo directory");
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
+    gitcomet_core::test_support::git_fixture::append_config(
+        repo,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
 }
 
 /// Whether git considers `relative` ignored, via `git check-ignore`.

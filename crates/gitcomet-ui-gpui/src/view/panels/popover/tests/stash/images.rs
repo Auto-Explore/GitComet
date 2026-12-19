@@ -57,8 +57,7 @@ fn staged_and_unstaged_images_compare_the_selected_versions(cx: &mut gpui::TestA
     git(root, &["add", path]);
     fs::write(root.join(path), &working).unwrap();
 
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     assert_image(
@@ -88,8 +87,7 @@ fn untracked_image_uses_the_single_image_viewer(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
     let image = png(255);
     fs::write(dir.path().join("0.png"), &image).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(
         &view,
         cx,
@@ -125,8 +123,7 @@ fn deleted_extensionless_picture_uses_the_old_side(cx: &mut gpui::TestAppContext
     git(root, &["add", "assets"]);
     git(root, &["commit", "-qm", "image", "--", "assets"]);
     fs::remove_file(root.join("assets")).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_1");
     assert_image(
@@ -155,8 +152,7 @@ fn svg_code_keeps_the_stash_line_controls(cx: &mut gpui::TestAppContext) {
     git(root, &["commit", "-qm", "image", "--", "0.svg"]);
     fs::write(root.join("0.svg"), svg("blue")).unwrap();
     fs::write(root.join("1.svg"), svg("green")).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_diff_view_mode(DiffViewMode::Split, cx)
@@ -202,8 +198,7 @@ fn extensionless_text_keeps_its_patch_and_unknown_binary_is_not_an_image(
     );
     fs::write(root.join("0"), "BM changed\n").unwrap();
     fs::write(root.join("1"), b"\0\0\x01\0\xff\xfe\xffbinary data").unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_5");

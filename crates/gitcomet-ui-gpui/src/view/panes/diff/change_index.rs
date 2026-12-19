@@ -4,7 +4,7 @@ use super::helpers::state::{DiffVisibleLayoutKey, DiffWrapVisibleCacheKey};
 use super::input::DiffSourceId;
 use super::{DiffComparison, DiffRenderer, DiffViewMode, Loadable, diff_navigation};
 use gitcomet_core::domain::DiffTarget;
-use std::cell::{Ref, RefCell};
+use std::cell::{OnceCell, Ref, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +25,7 @@ pub(super) fn record_source_build() {
 pub(super) struct ChangeIndex {
     // Collected while preparing the paged split patch's visibility map.
     pub(super) patch: Option<Ranges>,
+    pub(super) split_visible_flags: Vec<u8>,
     current: RefCell<Option<Projection>>,
 }
 
@@ -59,7 +60,7 @@ struct Projection {
     visibility: Visibility,
     ranges: Ranges,
     wrap: Option<DiffWrapVisibleCacheKey>,
-    stops: Rc<[usize]>,
+    stops: OnceCell<Rc<[usize]>>,
 }
 
 impl Projection {
@@ -215,32 +216,42 @@ impl DiffRenderer {
             .filter(|stored| stored.matches(target, &visibility))
         {
             if projected.wrap != wrap {
-                projected.stops = self.visual_stops(visibility.source, &projected.ranges);
+                projected.stops.take();
                 projected.wrap = wrap;
             }
         } else {
             let ranges = self.source_changes(visibility.source);
-            let stops = self.visual_stops(visibility.source, &ranges);
             *current = Some(Projection {
                 target: target.cloned(),
                 visibility,
                 ranges,
                 wrap,
-                stops,
+                stops: OnceCell::new(),
             });
         }
         drop(current);
         Ref::map(index.borrow(), |p| p.as_ref().expect("populated above"))
     }
 
+    pub(super) fn change_ranges(&self) -> Ref<'_, [Range<usize>]> {
+        Ref::map(self.changes(), |changes| changes.ranges.as_ref())
+    }
+
+    fn change_stops<'a>(&self, changes: &'a Projection) -> &'a Rc<[usize]> {
+        changes
+            .stops
+            .get_or_init(|| self.visual_stops(changes.visibility.source, &changes.ranges))
+    }
+
     pub(in crate::view) fn diff_nav_entries(&self) -> Rc<[usize]> {
-        self.changes().stops.clone()
+        self.change_stops(&self.changes()).clone()
     }
 
     pub(super) fn change_at(&self, target: usize) -> Option<Range<usize>> {
         let changes = self.changes();
-        let rank = changes.stops.partition_point(|&row| row < target);
-        if changes.stops.get(rank) != Some(&target) {
+        let stops = self.change_stops(&changes);
+        let rank = stops.partition_point(|&row| row < target);
+        if stops.get(rank) != Some(&target) {
             return None;
         }
         changes.ranges.get(rank).cloned()

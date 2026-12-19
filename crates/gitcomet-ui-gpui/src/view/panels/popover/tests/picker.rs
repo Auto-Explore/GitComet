@@ -6,8 +6,7 @@ use gitcomet_core::domain::{Branch, CommitId};
 #[gpui::test]
 fn repo_picker_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -308,8 +307,7 @@ fn repo_picker_sort_menu_reorders_rows_subprocess(cx: &mut gpui::TestAppContext)
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -381,8 +379,7 @@ fn repo_picker_sort_menu_reorders_rows_subprocess(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn repo_picker_sort_menu_takes_over_navigation_and_escape(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -653,8 +650,7 @@ fn repo_picker_search_never_matches_workspaces_and_reuses_repository_rows(
     use gitcomet_core::history_perf::{self, Work};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
     cx.update(|_window, app| {
@@ -734,8 +730,7 @@ fn repo_picker_typing_long_recent_paths_has_bounded_text_measurements(
     };
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -826,8 +821,7 @@ fn repo_picker_finds_every_recent_repository_at_the_cap(cx: &mut gpui::TestAppCo
     const RECENT_COUNT: usize = 150;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     open_repo_picker(&view, cx);
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
@@ -1374,8 +1368,7 @@ fn workspace_row_menu_activates_other_workspaces_and_links_to_settings(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     // This window sits in an empty named workspace; "Work" is saved elsewhere.
     let mut mine = session::Workspace::new(Vec::new());
     mine.custom_name = Some("Mine".into());
@@ -1468,8 +1461,7 @@ fn workspace_row_menu_activates_other_workspaces_and_links_to_settings(
 #[gpui::test]
 fn workspace_row_menu_delete_forgets_the_workspace(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut work = session::Workspace::new(vec!["/tmp/workspace-row-delete".into()]);
     work.custom_name = Some("Work".into());
     work.restore_on_launch = false;
@@ -1511,8 +1503,7 @@ fn workspace_row_menu_delete_forgets_the_workspace(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn workspace_row_shows_colour_dot_and_its_menu_icons_share_a_column(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut work = session::Workspace::new(vec!["/tmp/workspace-row-dot".into()]);
     work.custom_name = Some("Work".into());
     work.color = Some(session::WorkspaceColor::Blue);
@@ -2327,8 +2318,7 @@ fn row_menu_labels(
 fn repo_picker_selects_a_late_search_result_and_reveals_a_moved_pin(cx: &mut gpui::TestAppContext) {
     use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
     let (store, events, _repo, _workdir) = create_tracking_store("picker-late");
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_repo_picker(&view, cx);
     let picker = cx.update(|_, app| view.read(app).popover_host.clone());
     let path = std::path::PathBuf::from("/tmp/pinned-000");
@@ -2386,8 +2376,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
     use repo_picker::{RepoPickerEntry, RepoPickerSort};
     let (store, events, _repo, workdir) = create_tracking_store("picker-rename");
     let workdir = gitcomet_core::path_utils::canonicalize_or_original(workdir);
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_repo_picker(&view, cx);
     let picker = cx.update(|_, app| view.read(app).popover_host.clone());
     let path = std::path::PathBuf::from("/work/zephyr");
@@ -2552,8 +2541,7 @@ fn sectioned_row_names(
 fn disabled_menu_rows_explain_why_on_hover_and_clear_on_leave(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("disabled-menu-hover");
     let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let host = cx.update(|window, app| {
         let _ = window.draw(app);
         view.read(app).popover_host.clone().update(app, |host, cx| {
@@ -2747,8 +2735,7 @@ fn workspace_chooser_lists_only_workspaces_and_ignores_a_folded_section(
     let other = session::Workspace::new(vec!["/work/beta".into()]);
     let client_id = client.id;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| crate::workspaces::initialize_for_test(app, vec![client, other]));
     let popover_host = cx.update(|_window, app| view.read(app).popover_host.clone());
 

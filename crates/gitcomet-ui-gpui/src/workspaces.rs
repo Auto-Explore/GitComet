@@ -1,26 +1,17 @@
 use gitcomet_state::session::{
     self, PortableWindowPlacement, SavedWindowFrame, Workspace, WorkspaceId, WorkspaceLayout,
 };
-use gpui::{App, BorrowAppContext, WindowId};
+use gpui::{App, WindowId};
 use rustc_hash::FxHashMap;
 use std::borrow::BorrowMut;
-use std::cell::{Ref, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-/// Durable workspaces and which live window holds each. State sits behind a
-/// `RefCell` so an edit leases the global (notifying its observers, such as an
-/// open Settings window) only when it actually changed something.
+/// Durable workspaces and which live window holds each. Subscribers, such as
+/// an open Settings window, hear only of an [`edit`] that changed something.
 #[derive(Default)]
 pub(crate) struct WorkspaceManager {
-    state: RefCell<ManagerState>,
-}
-
-impl gpui::Global for WorkspaceManager {}
-
-#[derive(Default)]
-struct ManagerState {
     enabled: bool,
     writer: Option<Arc<WorkspaceWriter>>,
     workspaces: Vec<Workspace>,
@@ -35,6 +26,7 @@ struct ManagerState {
     /// still marked for restore (see `park_window_workspace`).
     parked_workspace: Option<WorkspaceId>,
 }
+gitcomet_ui_kit::observed_global_state!(WorkspaceManager);
 
 /// What an edit did: nothing, something observers show, or something that
 /// also belongs on disk.
@@ -57,7 +49,7 @@ impl Change {
     }
 }
 
-impl ManagerState {
+impl WorkspaceManager {
     fn enabled(workspaces: Vec<Workspace>, writer: Option<Arc<WorkspaceWriter>>) -> Self {
         let next_activation_order = workspaces
             .iter()
@@ -130,30 +122,28 @@ impl ManagerState {
     }
 }
 
-/// Run `edit` on the manager, then notify observers and queue a disk write as
+/// Run `edit` on the manager, then tell subscribers and queue a disk write as
 /// it reports. Without an initialized manager it sees a disabled state.
-fn edit<C, R>(cx: &mut C, edit: impl FnOnce(&mut ManagerState) -> (R, Change)) -> R
+fn edit<C, R>(cx: &mut C, edit: impl FnOnce(&mut WorkspaceManager) -> (R, Change)) -> R
 where
     C: BorrowMut<App>,
 {
     let app = cx.borrow_mut();
-    let Some(manager) = app.try_global::<WorkspaceManager>() else {
-        return edit(&mut ManagerState::default()).0;
-    };
-    let (result, change, write) = {
-        let mut state = manager.state.borrow_mut();
-        let (result, change) = edit(&mut state);
-        if change != Change::None {
-            state.revision = state.revision.wrapping_add(1);
-        }
-        let write = (change == Change::Persist)
-            .then(|| state.pending_write())
-            .flatten();
-        (result, change, write)
-    };
-    if change != Change::None {
-        app.update_global::<WorkspaceManager, _>(|_, _| {});
+    if app.try_read_global::<WorkspaceManager>().is_none() {
+        return edit(&mut WorkspaceManager::default()).0;
     }
+    let (result, write) =
+        gitcomet_ui_kit::globals::update_if::<WorkspaceManager, _>(app, |manager| {
+            let (result, change) = edit(manager);
+            if change != Change::None {
+                manager.revision = manager.revision.wrapping_add(1);
+            }
+            let write = (change == Change::Persist)
+                .then(|| manager.pending_write())
+                .flatten();
+            ((result, write), change != Change::None)
+        })
+        .expect("the manager was just read");
     if let Some((writer, workspaces)) = write {
         writer.enqueue(workspaces);
     }
@@ -240,16 +230,12 @@ fn persist_workspaces_to_session(workspaces: &[Workspace]) {
 
 pub(crate) fn initialize(cx: &mut App, workspaces: Vec<Workspace>) {
     let writer = WorkspaceWriter::spawn(Box::new(persist_workspaces_to_session));
-    cx.set_global(WorkspaceManager {
-        state: RefCell::new(ManagerState::enabled(workspaces, Some(writer))),
-    });
+    gitcomet_ui_kit::globals::set(cx, WorkspaceManager::enabled(workspaces, Some(writer)));
 }
 
 #[cfg(test)]
 pub(crate) fn initialize_for_test(cx: &mut App, workspaces: Vec<Workspace>) {
-    cx.set_global(WorkspaceManager {
-        state: RefCell::new(ManagerState::enabled(workspaces, None)),
-    });
+    gitcomet_ui_kit::globals::set(cx, WorkspaceManager::enabled(workspaces, None));
 }
 
 /// Queue a write of bounds recorded since the last one.
@@ -262,10 +248,12 @@ pub(crate) fn persist_unsaved_placement(cx: &mut App) {
 
 /// Write the current workspaces synchronously; the app is about to exit.
 pub(crate) fn flush_to_disk(cx: &mut App) {
-    let write = cx.try_global::<WorkspaceManager>().and_then(|manager| {
-        let mut state = manager.state.borrow_mut();
-        state.enabled.then(|| state.pending_write()).flatten()
-    });
+    // Not a change subscribers show: only the unsaved mark is cleared.
+    let write = gitcomet_ui_kit::globals::update_if::<WorkspaceManager, _>(cx, |manager| {
+        let write = manager.enabled.then(|| manager.pending_write()).flatten();
+        (write, false)
+    })
+    .flatten();
     if let Some((writer, workspaces)) = write {
         writer.write_now(&workspaces);
     }
@@ -827,12 +815,13 @@ pub(crate) fn repository_count_label(count: usize) -> String {
     }
 }
 
-/// Read-only view of the manager. Reads must not lease the global: gpui
-/// notifies every global observer on each lease, and the title bar reads the
-/// manager per frame, so a leasing read plus an observer is a repaint loop.
-fn manager(cx: &App) -> Option<Ref<'_, ManagerState>> {
-    cx.try_global::<WorkspaceManager>()
-        .map(|manager| manager.state.borrow())
+/// Read-only view of the initialized manager. A subscriber stores a default,
+/// disabled one before [`initialize`]; readers see that as no manager. Reads
+/// must not tell subscribers: the title bar reads the manager per frame, so a
+/// read that did plus a subscriber is a repaint loop.
+fn manager(cx: &App) -> Option<&WorkspaceManager> {
+    cx.try_read_global::<WorkspaceManager>()
+        .filter(|manager| manager.enabled)
 }
 
 pub(crate) fn workspace_for_window(cx: &App, window_id: WindowId) -> Option<Workspace> {
@@ -844,19 +833,13 @@ pub(crate) fn with_workspace_for_window<R>(
     window_id: WindowId,
     read: impl FnOnce(&Workspace) -> R,
 ) -> Option<R> {
-    borrow_workspace_for_window(cx, window_id)
-        .as_deref()
-        .map(read)
+    borrow_workspace_for_window(cx, window_id).map(read)
 }
 
-pub(crate) fn borrow_workspace_for_window(
-    cx: &App,
-    window_id: WindowId,
-) -> Option<Ref<'_, Workspace>> {
+pub(crate) fn borrow_workspace_for_window(cx: &App, window_id: WindowId) -> Option<&Workspace> {
     let manager = manager(cx)?;
     let id = manager.window_workspaces.get(&window_id)?;
-    let index = manager.workspace_index(*id)?;
-    Some(Ref::map(manager, |state| &state.workspaces[index]))
+    manager.workspaces.get(manager.workspace_index(*id)?)
 }
 
 pub(crate) fn revision(cx: &App) -> Option<u64> {

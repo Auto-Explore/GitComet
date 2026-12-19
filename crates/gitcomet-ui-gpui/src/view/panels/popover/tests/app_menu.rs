@@ -4,8 +4,7 @@ fn open_app_menu(
     cx: &mut gpui::TestAppContext,
 ) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -291,8 +290,7 @@ fn app_menu_view_with(
 ) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(23);
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, backend);

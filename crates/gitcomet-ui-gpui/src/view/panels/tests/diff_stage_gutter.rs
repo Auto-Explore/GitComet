@@ -93,9 +93,7 @@ fn open_stage_gutter_view(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_stage_gutter",
         std::process::id()
@@ -832,9 +830,7 @@ fn open_generated_diff_view_with_status(
     );
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1600.0), px(1000.0)));
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_generated_diff_{}",

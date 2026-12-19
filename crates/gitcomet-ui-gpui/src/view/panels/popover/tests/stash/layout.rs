@@ -10,8 +10,7 @@ use std::fs;
 #[gpui::test]
 fn stash_dialog_is_at_least_as_large_as_activity_after_resizing(cx: &mut gpui::TestAppContext) {
     let (_dir, store, events, repo_id) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.read(app).popover_host.clone().update(app, |host, cx| {
             host.open_popover_centered(
@@ -68,8 +67,7 @@ fn stash_uses_one_column_for_additions_and_deletions_and_restores_split(
     git(root, &["add", "new.txt"]);
     // The same path is a modified file on its unstaged side.
     fs::write(root.join("new.txt"), format!("{text}another line\n")).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |root, cx| {
             root.set_diff_view_mode(DiffViewMode::Split, cx)
@@ -127,8 +125,7 @@ fn stash_uses_one_column_for_additions_and_deletions_and_restores_split(
                     "{painted_columns} vs {wrapped_columns}"
                 );
             }
-            assert!(pane.diff_scrollbar_markers_cache.is_empty());
-            assert!(pane.compute_diff_scrollbar_markers().is_empty());
+            assert!(pane.marker_spans().is_none());
             // The margin already marks the file. The patch should leave the text
             // as readable as the main viewer's whole-file preview.
             assert!(

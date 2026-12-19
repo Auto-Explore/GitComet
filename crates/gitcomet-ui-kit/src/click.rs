@@ -8,6 +8,7 @@ use smallvec::SmallVec;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use crate::globals;
 use crate::hold::{HoldAction, HoldGesture};
 
 const ELEMENT_CLICK_ID: &str = "gitcomet-click";
@@ -60,6 +61,7 @@ struct ClickOrigin {
     pending: Option<PendingClick>,
     holds_under_pointer: SmallVec<[Weak<HoldControl>; 1]>,
 }
+crate::global_state!(ClickOrigin);
 
 struct PendingClick {
     window: WindowId,
@@ -111,14 +113,16 @@ impl HoldControl {
     }
 
     pub(crate) fn on_press_capture(control: Weak<Self>, cx: &mut App) {
-        let holds = &mut cx.default_global::<ClickOrigin>().holds_under_pointer;
-        holds.push(control);
-        if holds.len() == 1 {
+        let first = globals::update_default::<ClickOrigin, _>(cx, |origin| {
+            origin.holds_under_pointer.push(control);
+            origin.holds_under_pointer.len() == 1
+        });
+        if first {
             // Some presses never reach a paired click during bubble.
             cx.defer(|cx| {
-                if !cx.global::<ClickOrigin>().holds_under_pointer.is_empty() {
-                    cx.global_mut::<ClickOrigin>().holds_under_pointer.clear();
-                }
+                globals::update::<ClickOrigin, _>(cx, |origin| {
+                    origin.holds_under_pointer.clear();
+                });
             });
         }
     }
@@ -136,7 +140,7 @@ impl HoldPress {
 
     pub(crate) fn leave(action: &Rc<HoldAction>, window: &Window, cx: &App) {
         if let Some(pending) = cx
-            .try_global::<ClickOrigin>()
+            .try_read_global::<ClickOrigin>()
             .and_then(|state| state.pending.as_ref())
             && pending.window == window.window_handle().window_id()
             && pending
@@ -153,25 +157,27 @@ impl HoldPress {
         if cx.has_active_drag() {
             return false;
         }
-        let Some(pending) = cx.global_mut::<ClickOrigin>().pending.as_mut() else {
-            return false;
-        };
-        if pending.window != window.window_handle().window_id()
-            || pending.cleanup_scheduled
-            || pending
-                .hold
-                .as_ref()
-                .is_none_or(|press| !Rc::ptr_eq(press, self))
-        {
-            return false;
-        }
-        pending.hold = None;
-        pending.consumed = true;
-        true
+        let window_id = window.window_handle().window_id();
+        globals::update::<ClickOrigin, _>(cx, |origin| {
+            let Some(pending) = origin.pending.as_mut() else {
+                return false;
+            };
+            if pending.window != window_id
+                || pending.cleanup_scheduled
+                || pending
+                    .hold
+                    .as_ref()
+                    .is_none_or(|press| !Rc::ptr_eq(press, self))
+            {
+                return false;
+            }
+            pending.hold = None;
+            pending.consumed = true;
+            true
+        })
+        .unwrap_or(false)
     }
 }
-
-impl Global for ClickOrigin {}
 
 #[cfg(test)]
 thread_local! {
@@ -210,7 +216,7 @@ pub(crate) fn reset_window(window: &Window, cx: &mut App) {
 
 fn reset_if(cx: &mut App, should_reset: impl FnOnce(&PendingClick) -> bool) {
     if !cx
-        .try_global::<ClickOrigin>()
+        .try_read_global::<ClickOrigin>()
         .and_then(|state| state.pending.as_ref())
         .is_some_and(should_reset)
     {
@@ -218,11 +224,11 @@ fn reset_if(cx: &mut App, should_reset: impl FnOnce(&PendingClick) -> bool) {
     }
     #[cfg(any(test, feature = "test-support"))]
     CLICK_STATE_WRITES.with(|count| count.set(count.get() + 1));
-    cx.global_mut::<ClickOrigin>().pending = None;
+    globals::update::<ClickOrigin, _>(cx, |origin| origin.pending = None);
 }
 
 pub fn is_pending(cx: &App) -> bool {
-    cx.try_global::<ClickOrigin>()
+    cx.try_read_global::<ClickOrigin>()
         .is_some_and(|state| state.pending.is_some())
 }
 
@@ -231,30 +237,32 @@ fn begin(target: ClickTarget, down: &MouseDownEvent, window: &mut Window, cx: &m
         return;
     }
     let window_id = window.window_handle().window_id();
-    let origin = cx.default_global::<ClickOrigin>();
-    let hold = origin.holds_under_pointer.drain(..).find_map(|binding| {
-        let control = binding.upgrade()?;
-        if down.button != MouseButton::Left
-            || control.window != window_id
-            || control.target != target
-        {
-            return None;
-        }
-        let action = control.action.borrow().upgrade()?;
-        let press = Rc::new(HoldPress {
-            control: binding,
-            native_pair_lost: Cell::new(false),
+    let hold = globals::update_default::<ClickOrigin, _>(cx, |origin| {
+        let hold = origin.holds_under_pointer.drain(..).find_map(|binding| {
+            let control = binding.upgrade()?;
+            if down.button != MouseButton::Left
+                || control.window != window_id
+                || control.target != target
+            {
+                return None;
+            }
+            let action = control.action.borrow().upgrade()?;
+            let press = Rc::new(HoldPress {
+                control: binding,
+                native_pair_lost: Cell::new(false),
+            });
+            Some((press, action))
         });
-        Some((press, action))
-    });
-    origin.pending = Some(PendingClick {
-        window: window_id,
-        target,
-        down: down.clone(),
-        consumed: false,
-        released_on: None,
-        cleanup_scheduled: false,
-        hold: hold.as_ref().map(|(press, _)| press.clone()),
+        origin.pending = Some(PendingClick {
+            window: window_id,
+            target,
+            down: down.clone(),
+            consumed: false,
+            released_on: None,
+            cleanup_scheduled: false,
+            hold: hold.as_ref().map(|(press, _)| press.clone()),
+        });
+        hold
     });
     if let Some((press, action)) = hold {
         action.start(press, down.position, window, cx);
@@ -264,7 +272,7 @@ fn begin(target: ClickTarget, down: &MouseDownEvent, window: &mut Window, cx: &m
 /// Capture visits outer controls first. The innermost hovered control replaces
 /// the release target, even if it never received the original press.
 fn release_over(target: Option<ClickTarget>, up: &MouseUpEvent, window: &Window, cx: &mut App) {
-    let Some(state) = cx.try_global::<ClickOrigin>() else {
+    let Some(state) = cx.try_read_global::<ClickOrigin>() else {
         return;
     };
     let Some(pending) = state.pending.as_ref() else {
@@ -283,11 +291,13 @@ fn release_over(target: Option<ClickTarget>, up: &MouseUpEvent, window: &Window,
         return;
     }
     let needs_cleanup = !pending.cleanup_scheduled;
-    let pending = cx.global_mut::<ClickOrigin>().pending.as_mut().unwrap();
-    if target.is_some() {
-        pending.released_on = target;
-    }
-    pending.cleanup_scheduled = true;
+    globals::update::<ClickOrigin, _>(cx, |origin| {
+        let pending = origin.pending.as_mut().unwrap();
+        if target.is_some() {
+            pending.released_on = target;
+        }
+        pending.cleanup_scheduled = true;
+    });
     if needs_cleanup {
         // Keep ownership until every bubble listener has observed this release.
         // An outside release must also cancel canvas and other custom targets.
@@ -305,7 +315,7 @@ fn complete(
     window: &Window,
     cx: &mut App,
 ) -> Option<ClickEvent> {
-    let pending = cx.try_global::<ClickOrigin>()?.pending.as_ref()?;
+    let pending = cx.try_read_global::<ClickOrigin>()?.pending.as_ref()?;
     if pending.consumed
         || pending.window != window.window_handle().window_id()
         || pending.down.button != up.button
@@ -319,7 +329,12 @@ fn complete(
     }
     let down = pending.down.clone();
     let same_target = pending.released_on.as_ref() == Some(target);
-    cx.global_mut::<ClickOrigin>().pending.as_mut()?.consumed = true;
+    globals::update::<ClickOrigin, _>(cx, |origin| {
+        origin
+            .pending
+            .as_mut()
+            .map(|pending| pending.consumed = true)
+    })??;
     if !same_target || cx.has_active_drag() {
         return None;
     }
@@ -335,12 +350,14 @@ fn complete(
     }))
 }
 
-struct ElementClick<F> {
+struct ElementClick<F: ?Sized> {
     target: RefCell<Option<ClickTarget>>,
     handler: F,
 }
 
-impl<F: Fn(&ClickEvent, &mut Window, &mut App)> ElementClick<F> {
+type ClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App);
+
+impl ElementClick<ClickHandler> {
     fn pointer_up(&self, up: &MouseUpEvent, window: &mut Window, cx: &mut App) {
         let click = self
             .target
@@ -360,16 +377,26 @@ impl<F: Fn(&ClickEvent, &mut Window, &mut App)> ElementClick<F> {
 
 /// Install native pairing without changing focus or keyboard policy.
 pub fn on_click<E: Element + InteractiveElement>(
-    mut control: Stateful<E>,
+    control: Stateful<E>,
     button: MouseButton,
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<E> {
-    #[cfg(any(test, feature = "test-support"))]
-    CLICK_TARGETS.with(|count| count.set(count.get() + 1));
-    let click = Rc::new(ElementClick {
+    // Erase the handler's type so the listeners below compile once per
+    // element type instead of once per call site.
+    let click: Rc<ElementClick<ClickHandler>> = Rc::new(ElementClick {
         target: RefCell::new(None),
         handler,
     });
+    install_click(control, button, click)
+}
+
+fn install_click<E: Element + InteractiveElement>(
+    mut control: Stateful<E>,
+    button: MouseButton,
+    click: Rc<ElementClick<ClickHandler>>,
+) -> Stateful<E> {
+    #[cfg(any(test, feature = "test-support"))]
+    CLICK_TARGETS.with(|count| count.set(count.get() + 1));
     let rendered = click.clone();
     control.interactivity().on_prepaint(move |_, window, _| {
         // Local ids are reusable in different subtrees. Capture the full path
@@ -408,7 +435,7 @@ pub fn on_click<E: Element + InteractiveElement>(
             } else if event.button == button
                 && hitbox.is_hovered(window)
                 && cx
-                    .try_global::<ClickOrigin>()
+                    .try_read_global::<ClickOrigin>()
                     .and_then(|state| state.pending.as_ref()?.hold.as_ref())
                     .is_some_and(|press| press.native_pair_lost.get())
             {

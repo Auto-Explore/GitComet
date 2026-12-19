@@ -19,9 +19,7 @@ fn assert_formatting_only_collapsed_diff_notice(
     diff_view: DiffViewMode,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     difftastic_by_default(cx, &view);
     let target = push_regular_diff_content_mode_state(
         cx,
@@ -208,9 +206,7 @@ fn publish_cleared_viewer(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<
 #[gpui::test]
 fn leaving_show_line_changes_restores_the_whitespace_mode(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     difftastic_by_default(cx, &view);
     let repo_id = gitcomet_state::model::RepoId(935);
     for leave_by_closing in [false, true] {
@@ -285,9 +281,7 @@ fn closing_the_viewer_resets_its_override_without_rebuilding_the_file(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     difftastic_by_default(cx, &view);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -357,9 +351,7 @@ fn closing_the_viewer_resets_its_override_without_rebuilding_the_file(
 #[gpui::test]
 fn a_whitespace_mode_picked_during_line_changes_outlives_them(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     difftastic_by_default(cx, &view);
     let target = push_regular_diff_content_mode_state(
         cx,

@@ -1843,10 +1843,7 @@ fn terminal_text_style(theme: AppTheme, window: &Window, cx: &mut gpui::App) -> 
     style.font_family = gitcomet_ui_kit::font_preferences::current_editor_font_family(cx).into();
     style.font_features = gpui::FontFeatures::disable_ligatures();
     style.font_weight = FontWeight::NORMAL;
-    let appearance =
-        cx.update_default_global::<gitcomet_ui_kit::appearance::Appearance, _>(|appearance, _| {
-            *appearance
-        });
+    let appearance = gitcomet_ui_kit::appearance::current(cx);
     style.font_size = gitcomet_ui_kit::ui_scale::design_px_from_window(
         appearance.editor_font_size_px as f32,
         window,

@@ -2,7 +2,7 @@ use gpui::profiler::{
     hang::{HangDetector, HangIncident, HangTrigger},
     journal::ForegroundEvent,
 };
-use gpui::{App, Global, Priority, Task, Window};
+use gpui::{App, Priority, Task, Window};
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
@@ -15,8 +15,7 @@ struct RecentInteractions {
     history: Arc<Mutex<History>>,
     _sampler: Option<Task<()>>,
 }
-
-impl Global for RecentInteractions {}
+gitcomet_ui_kit::global_state!(RecentInteractions);
 
 struct History {
     detector: HangDetector,
@@ -63,6 +62,10 @@ fn retain_incident(
     }
 }
 
+pub(super) fn is_started(cx: &App) -> bool {
+    cx.try_read_global::<RecentInteractions>().is_some()
+}
+
 pub(super) fn initialize(cx: &mut App) {
     let history = Arc::new(Mutex::new(History {
         detector: HangDetector::new(cx.foreground_journal(), SLOW, SLOW),
@@ -81,10 +84,13 @@ pub(super) fn initialize(cx: &mut App) {
                     }
                 })
         });
-    cx.set_global(RecentInteractions {
-        history,
-        _sampler: sampler,
-    });
+    gitcomet_ui_kit::globals::set(
+        cx,
+        RecentInteractions {
+            history,
+            _sampler: sampler,
+        },
+    );
 }
 
 pub(super) fn append_summary(summary: &mut String, window: &Window, cx: &mut App) {
@@ -114,7 +120,12 @@ pub(super) fn append_summary(summary: &mut String, window: &Window, cx: &mut App
         }
     }
     let records = {
-        let mut history = cx.global::<RecentInteractions>().history.lock().unwrap();
+        let mut history = cx
+            .try_read_global::<RecentInteractions>()
+            .expect("RecentInteractions global")
+            .history
+            .lock()
+            .unwrap();
         history.collect();
         history.incidents.clone()
     };

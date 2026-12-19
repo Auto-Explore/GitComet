@@ -1,5 +1,6 @@
 use crate::buttons::Buttons;
-use gpui::{AnyView, App, AppContext, Window};
+use gpui::context::AppContextEntity as _;
+use gpui::{AnyView, App, Window};
 
 pub struct Page {
     pub title: &'static str,

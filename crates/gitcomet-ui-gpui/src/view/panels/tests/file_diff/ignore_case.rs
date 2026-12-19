@@ -16,8 +16,7 @@ fn open_diff<'a>(
     &'a mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let target = DiffTarget::working_tree("query.sql".into(), area);
     push_commit_file_diff_state(
         cx,

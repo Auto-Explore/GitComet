@@ -360,7 +360,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "zbus 6.6.0",
+ "zbus 6.7.0",
 ]
 
 [[package]]
@@ -426,9 +426,9 @@ dependencies = [
 
 [[package]]
 name = "async-io"
-version = "2.6.0"
+version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc"
+checksum = "a2e652d45e3db18e801f4895dee115f87caeffee0b3b991606756c2c8a950087"
 dependencies = [
  "autocfg",
  "cfg-if",
@@ -439,7 +439,7 @@ dependencies = [
  "polling",
  "rustix",
  "slab",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -689,7 +689,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "shlex",
  "syn 3.0.10",
 ]
@@ -779,9 +779,9 @@ version = "0.1.6"
 
 [[package]]
 name = "block-buffer"
-version = "0.12.2"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
+checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
  "zeroize",
@@ -965,9 +965,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -1016,20 +1016,6 @@ dependencies = [
  "cfg-if",
  "encoding_rs",
  "memchr",
-]
-
-[[package]]
-name = "chrono"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "serde",
- "wasm-bindgen",
- "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1178,16 +1164,6 @@ name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
-
-[[package]]
-name = "combine"
-version = "4.6.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
-dependencies = [
- "bytes",
- "memchr",
-]
 
 [[package]]
 name = "compression-codecs"
@@ -1472,9 +1448,9 @@ dependencies = [
 
 [[package]]
 name = "ctor"
-version = "1.0.14"
+version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea691ed9f36489d087419b8b2ba3ef27d89621380b4178c73e2445a379e4e0f4"
+checksum = "634fddd2efdd9320b175eef51a91fa8c787e76f8f848024daf372cf4fd286392"
 dependencies = [
  "link-section",
  "linktime-proc-macro",
@@ -1660,7 +1636,7 @@ dependencies = [
  "pretty_assertions",
  "radix-heap",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "streaming-iterator",
  "strsim",
  "strum 0.28.0",
@@ -1932,9 +1908,9 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "erased-serde"
-version = "0.4.11"
+version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e59b668157f32d3459d4bd634861a06ffa2503a461ca5f0916b9f0252605e66"
+checksum = "8c54bb9649de9c5a40d6b8cca14d0f3d5e785b4351af73ba52de5e3b98809075"
 dependencies = [
  "serde",
  "serde_core",
@@ -2523,7 +2499,7 @@ dependencies = [
  "log",
  "objc2-foundation 0.3.2",
  "process-wrap",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustix",
  "serde",
  "serde_json",
@@ -2558,7 +2534,7 @@ dependencies = [
  "gpui_ce_shared_string",
  "gpui_ce_sum_tree",
  "memchr",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "smallvec",
 ]
 
@@ -2582,7 +2558,7 @@ dependencies = [
  "percent-encoding",
  "process-wrap",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustix",
  "serde",
  "serde_json",
@@ -2698,7 +2674,7 @@ dependencies = [
  "lru",
  "memchr",
  "process-wrap",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustix",
  "same-file",
  "serde",
@@ -2732,7 +2708,7 @@ dependencies = [
  "gpui_ce_shared_string",
  "memchr",
  "pulldown-cmark",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "unicode-normalization",
 ]
 
@@ -2755,7 +2731,7 @@ dependencies = [
  "gitcomet-git-gix",
  "gitcomet-state",
  "notify",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustfs-mimalloc",
  "rustix",
  "serde",
@@ -2780,7 +2756,7 @@ dependencies = [
  "gpui-ce",
  "gpui_ce_shared_string",
  "memchr",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "tempfile",
  "tree-sitter",
  "tree-sitter-ada",
@@ -2886,7 +2862,7 @@ dependencies = [
  "jiff",
  "lru",
  "memchr",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "smallvec",
 ]
 
@@ -2937,7 +2913,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "resvg",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustfs-mimalloc",
  "rustix",
  "schemars",
@@ -2974,7 +2950,7 @@ dependencies = [
  "palette",
  "raw-window-handle",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "smallvec",
@@ -2999,7 +2975,7 @@ dependencies = [
  "image",
  "lru",
  "resvg",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "tempfile",
 ]
 
@@ -3012,7 +2988,7 @@ dependencies = [
  "gitcomet-ui-kit",
  "gpui-ce",
  "palette",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "smol",
 ]
 
@@ -3949,7 +3925,7 @@ dependencies = [
 [[package]]
 name = "gpui-ce"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3957,7 +3933,6 @@ dependencies = [
  "async-task",
  "backtrace",
  "bitflags 2.13.2",
- "chrono",
  "core-video",
  "ctor",
  "derive_more",
@@ -3981,6 +3956,7 @@ dependencies = [
  "image",
  "inventory",
  "itertools 0.15.0",
+ "jiff",
  "linebender_resource_handle",
  "log",
  "lyon",
@@ -4026,7 +4002,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_apple"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "anyhow",
  "block",
@@ -4053,17 +4029,17 @@ dependencies = [
 [[package]]
 name = "gpui_ce_collections"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "gpui_ce_util",
  "indexmap",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
 ]
 
 [[package]]
 name = "gpui_ce_derive_refineable"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4073,7 +4049,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_linux"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -4121,7 +4097,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_macos"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -4171,7 +4147,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_macros"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -4182,7 +4158,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_media"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "anyhow",
  "bindgen",
@@ -4196,7 +4172,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_parley"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "anyhow",
  "fontique",
@@ -4210,7 +4186,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_platform"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "console_error_panic_hook",
  "gpui-ce",
@@ -4224,7 +4200,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_refineable"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "gpui_ce_derive_refineable",
 ]
@@ -4232,7 +4208,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_render"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "anyhow",
  "gpui-ce",
@@ -4250,13 +4226,13 @@ dependencies = [
 [[package]]
 name = "gpui_ce_scheduler"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "async-task",
  "backtrace",
- "chrono",
  "flume",
  "futures",
+ "jiff",
  "parking_lot 0.13.0",
  "rand 0.10.5",
  "web-time",
@@ -4265,7 +4241,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_shared_string"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "schemars",
  "serde",
@@ -4275,7 +4251,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_sum_tree"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "heapless",
  "log",
@@ -4286,7 +4262,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_util"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "anyhow",
  "log",
@@ -4296,7 +4272,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_web"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -4321,7 +4297,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_wgpu"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "anyhow",
  "core-foundation",
@@ -4353,7 +4329,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_windows"
 version = "0.4.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -4387,7 +4363,7 @@ dependencies = [
 [[package]]
 name = "gpui_xim"
 version = "0.4.0-gpui"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "ahash",
  "hashbrown 0.17.2",
@@ -4640,9 +4616,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-rustls"
-version = "0.27.10"
+version = "0.27.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53"
+checksum = "9c0534eaceb2efbacd90cfc1e9263d6b58a94340cafa4f0c3f093181ff5826a1"
 dependencies = [
  "http",
  "hyper",
@@ -4678,30 +4654,6 @@ dependencies = [
  "tower-service",
  "tracing",
  "windows-registry",
-]
-
-[[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
 ]
 
 [[package]]
@@ -4961,9 +4913,9 @@ dependencies = [
 
 [[package]]
 name = "inventory"
-version = "0.3.25"
+version = "0.3.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
+checksum = "5e1441be27a32db5bbd5cc938e6f105fb6b3b89a00b89640c85faed43d1287fe"
 dependencies = [
  "rustversion",
 ]
@@ -5095,32 +5047,31 @@ dependencies = [
 
 [[package]]
 name = "jni"
-version = "0.22.4"
+version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498"
+checksum = "4248e6ad2d64f22d2571c2797765524dd5b54edb4fa77179bdee2130d85baf34"
 dependencies = [
+ "android_system_properties",
  "cfg-if",
- "combine",
  "jni-macros",
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "walkdir",
- "windows-link 0.2.1",
+ "windows-link 0.100.0",
 ]
 
 [[package]]
 name = "jni-macros"
-version = "0.22.4"
+version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3"
+checksum = "672258ce91341391d5c8d2cea722d54890592df5f63c388d8316d01814fb38f9"
 dependencies = [
  "proc-macro2",
  "quote",
  "rustc_version",
  "simd_cesu8",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -5153,9 +5104,9 @@ dependencies = [
 
 [[package]]
 name = "jobserver"
-version = "0.1.35"
+version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -5221,9 +5172,9 @@ dependencies = [
 
 [[package]]
 name = "kurbo"
-version = "0.13.1"
+version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b60dfc32f652b926df6192e55525b16d186c69d47876c3ead4da5cc9f8450e2"
+checksum = "d81955189231c3ba88324091588384f55ff31b2b651958892675a852cc0237ed"
 dependencies = [
  "arrayvec",
  "euclid",
@@ -5321,9 +5272,9 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 
 [[package]]
 name = "link-section"
-version = "0.19.4"
+version = "0.19.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
+checksum = "91d3c7928816ab9ebef4682f0ade7e64c74f0ecd50428cef4eeaa5aa62155307"
 
 [[package]]
 name = "linktime-proc-macro"
@@ -5819,7 +5770,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 6.6.0",
+ "zbus 6.7.0",
 ]
 
 [[package]]
@@ -6266,7 +6217,7 @@ dependencies = [
  "serde_bytes",
  "sha2",
  "subtle",
- "zbus 6.6.0",
+ "zbus 6.7.0",
  "zeroize",
  "zgvariant",
 ]
@@ -6938,7 +6889,7 @@ dependencies = [
  "pin-project-lite",
  "quinn-proto",
  "quinn-udp",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustls",
  "socket2",
  "thiserror 2.0.21",
@@ -6960,7 +6911,7 @@ dependencies = [
  "rand 0.10.5",
  "rand_pcg",
  "ring",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustls",
  "rustls-pki-types",
  "slab",
@@ -7368,9 +7319,9 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.4"
+version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustc_version"
@@ -7383,9 +7334,9 @@ dependencies = [
 
 [[package]]
 name = "rustfs-mimalloc"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75d37ee20ffc25ce4f25051be32fd2d736ee6a4625ff69cccbf7b1eb931aaf03"
+checksum = "73fdf82a6f7455e1e674df9a5cb6e358bfb964a44631f591399f3b277065f647"
 dependencies = [
  "rustfs-mimalloc-sys",
  "rustversion",
@@ -7393,9 +7344,9 @@ dependencies = [
 
 [[package]]
 name = "rustfs-mimalloc-sys"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fad89b8a01289986170f59f006bcf4c40d63cc3ff0dbc322dc0998bc54a4f7d1"
+checksum = "6ad6546296ac4ac8e3761a74bb9add19bbbb21b7610ade3d6a117d0632da09f9"
 dependencies = [
  "cc",
 ]
@@ -8208,7 +8159,7 @@ version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cae92eb1b204bfd239b5c463e1bd2c3ce4913d2d3abfb5c64f5cfee9d65e5c68"
 dependencies = [
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "slotmap",
  "smallvec",
@@ -8454,9 +8405,9 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
-version = "0.25.21+spec-1.1.0"
+version = "0.25.22+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
 dependencies = [
  "indexmap",
  "toml_datetime",
@@ -8531,9 +8482,9 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "log",
  "pin-project-lite",
@@ -10350,6 +10301,12 @@ checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
 name = "windows-link"
+version = "0.100.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
+
+[[package]]
+name = "windows-link"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
@@ -10671,7 +10628,7 @@ checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
 [[package]]
 name = "xim-ctext"
 version = "0.3.0"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "encoding_rs",
 ]
@@ -10679,7 +10636,7 @@ dependencies = [
 [[package]]
 name = "xim-parser"
 version = "0.2.1"
-source = "git+https://github.com/Havunen/gpui-ce.git?rev=cfa0b82e8bfbb400b6c23c807c527c06edbe39bc#cfa0b82e8bfbb400b6c23c807c527c06edbe39bc"
+source = "git+https://github.com/Havunen/gpui-ce.git?rev=c2c9279df1f372c244341c846f41733e2eee2c0c#c2c9279df1f372c244341c846f41733e2eee2c0c"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -10819,9 +10776,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.6.0"
+version = "6.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e0ea2f1a9da0558d47969ca08a4bb5397aa0a2d1e700e599c72f2064b2c0abe"
+checksum = "2a8c461d636f331358562cc0c05910b6d63ab7303b60924a0700519c8897b12e"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -10830,19 +10787,18 @@ dependencies = [
  "hex",
  "libc",
  "ordered-stream",
- "rustix",
  "serde",
  "serde_repr",
- "socket2",
  "tokio",
  "tracing",
  "uds_windows",
  "uuid",
  "windows-sys 0.61.2",
  "winnow",
- "zbus_macros 6.6.0",
+ "zbus_macros 6.7.0",
  "zbus_utils",
  "zcheapstr",
+ "zocket",
  "zruntime",
 ]
 
@@ -10887,9 +10843,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.6.0"
+version = "6.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6101224e3a5ff01f23f19510837e30aae926060869781b79f7b230203420c26"
+checksum = "f6bc57be3bd8340a795ebb65f39c3ba2af7d154fdebb1956b3f45df9343f1810"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -11073,9 +11029,9 @@ dependencies = [
 
 [[package]]
 name = "zlib-rs"
-version = "0.6.9"
+version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"
@@ -11109,24 +11065,24 @@ dependencies = [
 
 [[package]]
 name = "zune-core"
-version = "0.5.4"
+version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
 
 [[package]]
 name = "zune-inflate"
-version = "0.2.54"
+version = "0.2.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02"
+checksum = "486bacec05a987e052652dcf937e695b83e3920e19c02e01836b2d2dc561eac9"
 dependencies = [
  "simd-adler32",
 ]
 
 [[package]]
 name = "zune-jpeg"
-version = "0.5.15"
+version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
 dependencies = [
  "zune-core",
 ]

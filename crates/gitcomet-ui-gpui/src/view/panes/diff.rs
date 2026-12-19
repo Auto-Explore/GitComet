@@ -22,6 +22,7 @@ mod hosted_people;
 mod hosted_views;
 pub(in crate::view) mod input;
 mod markdown_state;
+mod marker_map;
 mod media;
 mod preview;
 mod review_navigation;

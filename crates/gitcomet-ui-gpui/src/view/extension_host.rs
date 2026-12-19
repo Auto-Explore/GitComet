@@ -47,8 +47,7 @@ pub(crate) struct ExtensionHost {
     /// Whether commands reach palettes, menus, and key bindings.
     commands: bool,
 }
-
-impl gpui::Global for ExtensionHost {}
+gitcomet_ui_kit::global_state!(ExtensionHost);
 
 /// Installs a non-empty registry for every window kind: gates, close guards,
 /// and window hooks read it. An empty registry installs nothing, so every
@@ -57,11 +56,14 @@ pub(crate) fn install_registry(registry: Registry, cx: &mut App) {
     if registry.is_empty() {
         return;
     }
-    cx.set_global(ExtensionHost {
-        registry: Rc::new(registry),
-        palette: &[],
-        commands: false,
-    });
+    gitcomet_ui_kit::globals::set(
+        cx,
+        ExtensionHost {
+            registry: Rc::new(registry),
+            palette: &[],
+            commands: false,
+        },
+    );
 }
 
 /// Offers the installed extensions' commands: key bindings, the app-level
@@ -94,9 +96,11 @@ pub(crate) fn install_bindings(cx: &mut App) {
             });
         });
     });
-    let host = cx.global_mut::<ExtensionHost>();
-    host.palette = palette;
-    host.commands = true;
+    gitcomet_ui_kit::globals::update::<ExtensionHost, _>(cx, |host| {
+        host.palette = palette;
+        host.commands = true;
+    })
+    .expect("ExtensionHost global");
 }
 
 /// A main-window launch: the registry and its commands (tests and benches).
@@ -159,7 +163,7 @@ pub(crate) fn entry_decision(
     origin: EntryOrigin,
     cx: &App,
 ) -> GateDecision {
-    let Some(host) = cx.try_global::<ExtensionHost>() else {
+    let Some(host) = cx.try_read_global::<ExtensionHost>() else {
         return GateDecision::Allow;
     };
     let gates = host.registry.entry_gates();
@@ -224,7 +228,7 @@ pub(in crate::view) fn menu_action_tooltip(
 /// commands are not offered.
 pub(in crate::view) fn menu_entries(location: MenuLocation, cx: &App) -> Rc<[ExtensionMenuEntry]> {
     let Some(registry) = cx
-        .try_global::<ExtensionHost>()
+        .try_read_global::<ExtensionHost>()
         .filter(|host| host.commands)
         .map(|host| Rc::clone(&host.registry))
     else {
@@ -259,7 +263,7 @@ pub(in crate::view) struct ExtensionRefMenuEntry {
 /// the branches-only ones among them; none while commands are not offered.
 pub(in crate::view) fn ref_menu_entries(cx: &App) -> Rc<[ExtensionRefMenuEntry]> {
     let Some(registry) = cx
-        .try_global::<ExtensionHost>()
+        .try_read_global::<ExtensionHost>()
         .filter(|host| host.commands)
         .map(|host| Rc::clone(&host.registry))
     else {
@@ -296,7 +300,7 @@ pub(crate) fn macos_menu_items(bare: bool, cx: &App) -> Vec<gpui::MenuItem> {
 
 /// The extension rows the command palette lists after the built-in ones.
 pub(in crate::view) fn palette_entries(cx: &App) -> &'static [CommandEntry] {
-    cx.try_global::<ExtensionHost>()
+    cx.try_read_global::<ExtensionHost>()
         .map_or(&[], |host| host.palette)
 }
 
@@ -307,7 +311,7 @@ pub(crate) fn provides_update_check(cx: &App) -> bool {
 
 /// The registry, or `None` when no extension is registered.
 pub(crate) fn registry(cx: &App) -> Option<Rc<Registry>> {
-    cx.try_global::<ExtensionHost>()
+    cx.try_read_global::<ExtensionHost>()
         .map(|host| Rc::clone(&host.registry))
 }
 

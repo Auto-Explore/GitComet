@@ -302,7 +302,7 @@ impl Render for GitCometView {
         body = body.child(center_content);
 
         if cx
-            .try_global::<gitcomet_extension_api::host::RecoveredExit>()
+            .try_read_global::<gitcomet_extension_api::host::RecoveredExit>()
             .is_some_and(|exit| exit.0.acknowledged())
         {
             self.startup_crash_report = None;

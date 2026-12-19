@@ -12,8 +12,10 @@ impl DiffRenderer {
         services
             .documents
             .register_repository(cx.entity().downgrade());
-        let fonts =
-            cx.observe_global::<crate::bundled_fonts::FontGeneration>(Self::fonts_registered);
+        let fonts = gitcomet_ui_kit::globals::subscribe::<crate::bundled_fonts::FontGeneration, _>(
+            cx,
+            Self::fonts_registered,
+        );
         cx.on_release(move |pane, cx| {
             drop(fonts);
             pane.release_document_presenter(cx);
@@ -306,7 +308,7 @@ impl DiffRenderer {
             diff_visible_is_file_view: false,
             diff_visible_projection_rev: 0,
             diff_visible_cache_projection_rev: u64::MAX,
-            diff_scrollbar_markers_cache: Vec::new(),
+            marker_maps: None,
             diff_word_highlights: Vec::new(),
             diff_word_highlights_inflight: None,
             diff_file_stats: Vec::new(),

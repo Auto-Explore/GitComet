@@ -121,8 +121,7 @@ pub(super) fn open_view(
     let registry = Registry::build(vec![Box::new(Panels)]).unwrap();
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = RepoState::new_opening(
         RepoId(1),
         RepoSpec {

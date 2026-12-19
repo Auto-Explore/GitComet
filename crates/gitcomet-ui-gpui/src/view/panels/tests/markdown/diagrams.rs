@@ -47,9 +47,7 @@ fn open_diagram_preview_with<'a>(
 ) {
     cx.update(setup);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -472,7 +470,7 @@ fn estimate_matches_at_density(
             if let Some(size) = ui_font_size_px {
                 let mut appearance = crate::appearance::current(app);
                 appearance.set_size(crate::appearance::FontRole::Ui, size);
-                app.set_global(appearance);
+                gitcomet_ui_kit::globals::set(app, appearance);
             }
         },
         repo_id,
@@ -554,9 +552,7 @@ fn open_diagram_preview_without_drawing_diagram<'a>(
     RenderedPreviewFixture,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -647,9 +643,7 @@ fn a_failed_diagram_is_sized_as_its_error_and_source(cx: &mut gpui::TestAppConte
         .collect::<Vec<_>>()
         .join("\n");
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,

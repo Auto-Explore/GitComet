@@ -918,9 +918,7 @@ pub(super) fn assert_file_preview_ctrl_a_ctrl_c_copies_all(
 ) {
     let expected = lines.join("\n");
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     // Create the file on disk so is_file_preview_active() can detect it.
     let _ = std::fs::create_dir_all(&workdir);
@@ -1029,9 +1027,7 @@ pub(super) fn assert_markdown_file_preview_toggle_visible(
     create_worktree_file: bool,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let _ = std::fs::remove_dir_all(&workdir);
     std::fs::create_dir_all(&workdir).expect("create markdown preview workdir");

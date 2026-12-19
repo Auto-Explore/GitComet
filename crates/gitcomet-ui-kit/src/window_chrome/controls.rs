@@ -1,6 +1,6 @@
 //! Which minimize/maximize/close controls a window shows.
 
-use gpui::{BorrowAppContext, Decorations, WindowButton, WindowButtonLayout};
+use gpui::{App, Decorations, WindowButton, WindowButtonLayout};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum WindowControlsMode {
@@ -52,6 +52,7 @@ pub struct AppWindowControls {
     pub mode: WindowControlsMode,
     initialized: bool,
 }
+crate::global_state!(AppWindowControls);
 
 impl Default for AppWindowControls {
     fn default() -> Self {
@@ -62,20 +63,14 @@ impl Default for AppWindowControls {
     }
 }
 
-impl gpui::Global for AppWindowControls {}
-
-pub fn current<C>(cx: &mut C) -> AppWindowControls
-where
-    C: BorrowAppContext,
-{
-    cx.update_default_global::<AppWindowControls, _>(|controls, _cx| *controls)
+pub fn current(cx: &App) -> AppWindowControls {
+    cx.try_read_global::<AppWindowControls>()
+        .copied()
+        .unwrap_or_default()
 }
 
 /// The app-wide mode, initialized once from the saved mode key.
-pub fn current_or_initialize<C>(saved_mode: Option<&str>, cx: &mut C) -> AppWindowControls
-where
-    C: BorrowAppContext,
-{
+pub fn current_or_initialize(saved_mode: Option<&str>, cx: &mut App) -> AppWindowControls {
     let current = current(cx);
     if current.initialized {
         return current;
@@ -87,18 +82,18 @@ where
             .unwrap_or_default(),
         initialized: true,
     };
-    cx.set_global(next);
+    crate::globals::set(cx, next);
     next
 }
 
-pub fn set_current<C>(cx: &mut C, mode: WindowControlsMode)
-where
-    C: BorrowAppContext,
-{
-    cx.set_global(AppWindowControls {
-        mode,
-        initialized: true,
-    });
+pub fn set_current(cx: &mut App, mode: WindowControlsMode) {
+    crate::globals::set(
+        cx,
+        AppWindowControls {
+            mode,
+            initialized: true,
+        },
+    );
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

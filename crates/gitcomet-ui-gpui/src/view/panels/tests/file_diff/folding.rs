@@ -161,9 +161,7 @@ fn assert_collapsed_diff_loading_does_not_render_patch_rows(
 #[gpui::test]
 fn collapsed_diff_inline_loading_does_not_render_patch_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_loading_does_not_render_patch_rows(
         cx,
@@ -177,9 +175,7 @@ fn collapsed_diff_inline_loading_does_not_render_patch_rows(cx: &mut gpui::TestA
 #[gpui::test]
 fn collapsed_diff_split_loading_does_not_render_patch_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_loading_does_not_render_patch_rows(
         cx,
@@ -329,9 +325,7 @@ fn assert_collapsed_hunk_header_hides_after_full_reveal(
 #[gpui::test]
 fn collapsed_diff_reveal_state_survives_projection_reset(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(188);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -418,9 +412,7 @@ fn collapsed_diff_reveal_state_survives_projection_reset(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn collapsed_diff_reveal_state_survives_window_resize(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(189);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -491,9 +483,7 @@ fn collapsed_diff_reveal_state_survives_same_content_diff_cache_rebuild(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(286);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -577,9 +567,7 @@ fn collapsed_diff_reveal_state_survives_same_content_diff_cache_rebuild(
 #[gpui::test]
 fn collapsed_diff_reveal_state_resets_when_diff_content_changes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(287);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -788,9 +776,7 @@ fn assert_collapsed_diff_file_switch_resets_expanded_context(
 #[gpui::test]
 fn collapsed_diff_inline_file_switch_resets_expanded_context(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_file_switch_resets_expanded_context(
         cx,
@@ -804,9 +790,7 @@ fn collapsed_diff_inline_file_switch_resets_expanded_context(cx: &mut gpui::Test
 #[gpui::test]
 fn collapsed_diff_split_file_switch_resets_expanded_context(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_file_switch_resets_expanded_context(
         cx,
@@ -820,9 +804,7 @@ fn collapsed_diff_split_file_switch_resets_expanded_context(cx: &mut gpui::TestA
 #[gpui::test]
 fn collapsed_diff_split_bar_shows_stats_without_column_headers(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(288);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -867,9 +849,7 @@ fn collapsed_diff_revealed_hunk_header_hides_context_and_updates_ranges(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(289);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -942,9 +922,7 @@ fn collapsed_diff_first_open_keeps_hunk_header_visible_after_scrolled_file(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(620.0)));
 
     let repo_id = gitcomet_state::model::RepoId(70633);
@@ -1021,9 +999,7 @@ fn collapsed_diff_first_open_keeps_hunk_header_visible_after_scrolled_file(
 #[gpui::test]
 fn collapsed_diff_reveal_controls_expand_visible_context(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(190);
     let path = PathBuf::from("src/lib.rs");
@@ -1142,9 +1118,7 @@ fn collapsed_diff_reveal_controls_expand_visible_context(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn collapsed_diff_inline_hunk_header_hides_after_full_reveal(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_hunk_header_hides_after_full_reveal(
         cx,
@@ -1158,9 +1132,7 @@ fn collapsed_diff_inline_hunk_header_hides_after_full_reveal(cx: &mut gpui::Test
 #[gpui::test]
 fn collapsed_diff_split_hunk_header_hides_after_full_reveal(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_hunk_header_hides_after_full_reveal(
         cx,
@@ -1176,9 +1148,7 @@ fn collapsed_diff_long_gap_exposes_up_both_and_trailing_down_expansions(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(197);
     let (unified, old_text, new_text) = build_collapsed_diff_long_gap_fixture_texts();
@@ -1241,9 +1211,7 @@ fn collapsed_diff_short_gap_uses_single_expand_all_and_merges_sections(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(198);
     let (unified, old_text, new_text) = build_collapsed_diff_short_gap_fixture_texts();

@@ -146,8 +146,7 @@ fn stash_reads_return_before_worker_release_and_only_show_the_latest_file(
 #[gpui::test]
 fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(8);
     let index = 3usize;
     let target = crate::view::test_support::stash_target(index, "a", "WIP", None);
@@ -335,8 +334,7 @@ fn stash_prompt_escape_cancels(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn stash_prompt_keeps_the_draft_on_outside_click_and_closes_with_x(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_check_1");
     cx.simulate_click(point(px(2.0), px(2.0)), gpui::Modifiers::default());
@@ -357,8 +355,7 @@ fn stash_prompt_keeps_the_draft_on_outside_click_and_closes_with_x(cx: &mut gpui
 #[gpui::test]
 fn stash_prompt_escape_closes_diff_search_before_the_draft(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         crate::app::bind_text_input_keys_for_test(app);
         crate::app::bind_app_keys_for_test(app);
@@ -476,8 +473,7 @@ fn stash_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn switching_repositories_dismisses_the_create_stash_prompt(cx: &mut gpui::TestAppContext) {
     let (store, events, repo, _workdir) = create_tracking_store("stash-tab-switch");
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.open_popover_centered(PopoverKind::stash_all(), window, cx);
@@ -594,8 +590,7 @@ fn stash_prompt_enter_stashes_and_closes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn stash_prompt_combines_selected_hunks_lines_and_untracked_files(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(
         &view,
         cx,
@@ -686,8 +681,7 @@ fn stash_prompt_combines_selected_hunks_lines_and_untracked_files(cx: &mut gpui:
 fn empty_stash_section_explains_why_select_all_is_disabled(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, _) = stash_store();
     git(dir.path(), &["restore", "--staged", "--", "a.txt"]);
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     assert_eq!(
         crate::kit::test_support::hover_tooltip(cx, "stash_staged_all").as_deref(),
@@ -700,8 +694,7 @@ fn stash_prompt_stashes_just_the_selected_section_without_opening_a_diff(
     cx: &mut gpui::TestAppContext,
 ) {
     let (dir, store, events, repo_id) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(
         &view,
         cx,
@@ -741,8 +734,7 @@ fn stash_prompt_stashes_just_the_selected_section_without_opening_a_diff(
 #[gpui::test]
 fn stash_prompt_inline_rows_fill_the_viewport_from_the_first_frame(cx: &mut gpui::TestAppContext) {
     let (_dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_diff_view_mode(crate::view::DiffViewMode::Inline, cx);
@@ -779,8 +771,7 @@ fn stash_prompt_section_checkboxes_and_split_diff_keep_partial_changes(
     cx: &mut gpui::TestAppContext,
 ) {
     let (dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     assert!(cx.debug_bounds("stash_untracked_all").is_none());
     click_debug_selector(cx, "stash_unstaged_all");
@@ -836,8 +827,7 @@ fn stash_prompt_split_view_selects_each_side_of_a_replacement(cx: &mut gpui::Tes
     let (dir, store, events, _) = stash_store();
     let path = dir.path().join("a.txt");
     fs::write(&path, "edited\nstaged\none\ntwo\n").unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_select_all");
     click_debug_selector(cx, "stash_file_0");
@@ -873,8 +863,7 @@ fn stash_prompt_groups_and_sorts_without_losing_the_draft(cx: &mut gpui::TestApp
     let (dir, store, events, _) = stash_store();
     fs::create_dir(dir.path().join("src")).unwrap();
     fs::write(dir.path().join("src/z.txt"), "keep\n").unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     wait_for_stash_control(cx, "stash_check_2");
     click_debug_selector(cx, "stash_check_2");
@@ -950,8 +939,7 @@ fn stash_prompt_inherits_status_grouping_and_sort_without_changing_the_panel(
                     == Some(&RepositoryFileSort::PathDescending)
             })
     });
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let details = cx.update(|window, app| {
         let _ = window.draw(app);
         let details = view.read(app).popover_host.read(app).details_pane.clone();
@@ -1031,8 +1019,7 @@ fn stash_prompt_keeps_line_choices_when_the_tracking_setting_changes(
     use crate::view::ChangeTrackingView;
 
     let (_dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_check_1");
     click_debug_selector(cx, "stash_file_0");
@@ -1068,8 +1055,7 @@ fn stash_prompt_follows_the_split_panel_and_stashes_only_the_untracked_selection
     use crate::view::{ChangeTrackingView, FileListLayout, StatusSection};
 
     let (dir, store, events, repo_id) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         view.read(app).popover_host.clone().update(app, |host, cx| {
@@ -1133,8 +1119,7 @@ fn stash_prompt_keeps_the_draft_after_a_stale_file_and_retries_without_it(
     cx: &mut gpui::TestAppContext,
 ) {
     let (dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_select_all");
     cx.update(|_, app| {
@@ -1179,8 +1164,7 @@ fn stash_prompt_validates_an_overlapping_section_before_opening_a_file(
 ) {
     let (dir, store, events, repo_id) = stash_store();
     fs::write(dir.path().join("a.txt"), "base\nreplaced\n").unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(
         &view,
         cx,
@@ -1225,8 +1209,7 @@ fn stash_prompt_validates_an_overlapping_section_before_opening_a_file(
 fn stash_prompt_blocks_overlapping_edits_until_both_are_selected(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, _) = stash_store();
     fs::write(dir.path().join("a.txt"), "base\nreplaced\n").unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_check_1");
     click_debug_selector(cx, "stash_file_0");

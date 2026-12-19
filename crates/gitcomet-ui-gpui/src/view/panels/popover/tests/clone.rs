@@ -387,8 +387,7 @@ fn clone_repo_popover_clone_button_requires_parent_path(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn clone_repo_browse_opens_at_the_typed_parent_folder(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let parent = unique_parent_dir("browse");
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);

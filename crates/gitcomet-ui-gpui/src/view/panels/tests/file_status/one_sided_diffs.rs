@@ -16,9 +16,7 @@ fn open_view(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    })
+    super::super::super::GitCometView::open_test_window(cx, store, events)
 }
 
 fn test_workdir(name: &str) -> std::path::PathBuf {
@@ -202,11 +200,7 @@ fn single_side_file_rows_hide_markers_but_an_existing_empty_file_keeps_them(
         );
         cx.update(|_, app| {
             let pane = renderer.read(app);
-            assert_eq!(
-                pane.diff_scrollbar_markers_cache.is_empty(),
-                single,
-                "{rev}"
-            );
+            assert_eq!(pane.marker_spans().is_none(), single, "{rev}");
             assert_eq!(pane.diff_view == DiffViewMode::Inline, single, "{rev}");
         });
         assert_eq!(

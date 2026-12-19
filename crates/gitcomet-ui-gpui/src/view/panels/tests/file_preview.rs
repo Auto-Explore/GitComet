@@ -4,9 +4,7 @@ use palette::IntoColor;
 #[gpui::test]
 fn worktree_preview_ready_rows_preserve_trailing_empty_line(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let preview_path = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_preview_trailing_empty_row.rs",
@@ -46,9 +44,7 @@ fn short_file_preview_uses_the_space_below_eof_for_selection_and_menu(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(903);
     let workdir = std::env::temp_dir().join(format!(
@@ -229,9 +225,7 @@ fn copied_preview_selection(
 #[gpui::test]
 fn file_preview_multi_click_drag_extends_by_word_and_line(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = show_file_preview_lines(
         cx,
         &view,
@@ -317,9 +311,7 @@ fn file_preview_multi_click_drag_extends_by_word_and_line(cx: &mut gpui::TestApp
 #[gpui::test]
 fn file_preview_text_multi_clicks_select_word_then_line(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = show_file_preview_lines(
         cx,
         &view,
@@ -389,9 +381,7 @@ fn file_preview_text_multi_clicks_select_word_then_line(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn file_preview_renders_scrollable_syntax_highlighted_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(1);
     let workdir = std::env::temp_dir().join(format!("gitcomet_ui_test_{}", std::process::id()));
@@ -493,9 +483,7 @@ fn html_file_preview_renders_injected_javascript_and_css_from_real_document(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(75);
     let workdir = std::env::temp_dir().join(format!(
@@ -596,9 +584,7 @@ fn html_file_preview_renders_injected_attribute_syntax_from_real_document(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(76);
     let workdir = std::env::temp_dir().join(format!(
@@ -693,9 +679,7 @@ fn added_file_preview_text_file_materializes_and_uses_prepared_syntax_highlighti
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(77);
     let workdir = std::env::temp_dir().join(format!(
@@ -807,9 +791,7 @@ fn deleted_file_preview_text_file_materializes_and_uses_prepared_syntax_highligh
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(78);
     let workdir = std::env::temp_dir().join(format!(
@@ -924,9 +906,7 @@ fn deleted_file_preview_text_file_materializes_and_uses_prepared_syntax_highligh
 #[gpui::test]
 fn file_preview_click_lights_the_matching_json_braces(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(918);
     let workdir = std::env::temp_dir().join(format!(
@@ -1153,9 +1133,7 @@ fn file_preview_click_lights_the_matching_json_braces(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn file_preview_click_lights_whole_html_tags_across_lines(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(919);
     let workdir = std::env::temp_dir().join(format!(
@@ -1269,9 +1247,7 @@ fn file_preview_click_lights_whole_html_tags_across_lines(cx: &mut gpui::TestApp
 #[gpui::test]
 fn file_preview_click_lights_every_use_of_the_clicked_name(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(941);
     let workdir = std::env::temp_dir().join(format!(
@@ -1388,9 +1364,7 @@ fn untracked_json_file_preview_keeps_underscored_string_value_highlighted(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(177);
     let workdir = std::env::temp_dir().join(format!(
@@ -1513,9 +1487,7 @@ fn large_file_preview_keeps_prepared_syntax_document_above_old_line_gate(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(52);
     let workdir = std::env::temp_dir().join(format!(
@@ -1609,9 +1581,7 @@ fn timing_large_file_preview_frame(cx: &mut gpui::TestAppContext) {
 
     let _cached_views = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(53);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_timing_large_file_preview",
@@ -1707,9 +1677,7 @@ fn oversized_json_preview_uses_visible_line_fallback_without_prepared_syntax_doc
     const PREPARED_DOCUMENT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(81);
     let workdir = std::env::temp_dir().join(format!(
@@ -1827,9 +1795,7 @@ fn minified_json_preview_streams_visible_slice_for_giant_line(cx: &mut gpui::Tes
     const PAYLOAD_BYTES: usize = PREPARED_DOCUMENT_MAX_BYTES + 256 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(91);
     let workdir = std::env::temp_dir().join(format!(
@@ -2004,9 +1970,7 @@ fn a_one_sided_commit_diff_keeps_its_commit_badge(cx: &mut gpui::TestAppContext)
     use gitcomet_core::domain::{DiffPreviewTextSide, FileStatusKind};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(194);
     let workdir = tempfile::tempdir().expect("workdir");
     let source = workdir.path().join("blob.txt");
@@ -2079,9 +2043,7 @@ fn committed_deleted_minified_utf8_json_preview_streams_from_indexed_source(
     const PAYLOAD_BYTES: usize = PREPARED_DOCUMENT_MAX_BYTES + 256 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(193);
     let workdir = std::env::temp_dir().join(format!(
@@ -2333,9 +2295,7 @@ fn minified_json_preview_partial_copy_uses_streamed_line_slice(cx: &mut gpui::Te
     const PAYLOAD_BYTES: usize = 256 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(191);
     let workdir = std::env::temp_dir().join(format!(
@@ -2425,9 +2385,7 @@ fn minified_json_preview_context_menu_copy_uses_streamed_line_target(
     const PAYLOAD_BYTES: usize = 96 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(192);
     let workdir = std::env::temp_dir().join(format!(
@@ -2590,9 +2548,7 @@ fn large_file_preview_renders_plain_text_then_upgrades_after_background_syntax(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(60);
     let workdir = std::env::temp_dir().join(format!(
@@ -2732,9 +2688,7 @@ fn large_file_preview_renders_plain_text_then_upgrades_after_background_syntax(
 #[gpui::test]
 fn xml_file_preview_renders_syntax_highlights_from_real_document(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(78);
     let workdir = std::env::temp_dir().join(format!(
@@ -2833,9 +2787,7 @@ fn annotate_column_has_a_resize_handle_in_the_file_content_view(cx: &mut gpui::T
     // The read-only content view drew the annotation column but mounted no drag
     // handle, so only the diff view could resize it.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(954);
     let workdir = std::env::temp_dir().join(format!(
@@ -2922,9 +2874,7 @@ fn file_preview_search_marks_the_current_match_differently_from_the_rest(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(4711);
     let workdir = std::env::temp_dir().join(format!(
@@ -3094,9 +3044,7 @@ fn file_preview_search_scrolls_sideways_to_a_match_far_along_a_line(cx: &mut gpu
     // Measures Compact layout; a fresh session now defaults to Comfortable.
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
 
     let repo_id = gitcomet_state::model::RepoId(4712);
@@ -3217,9 +3165,7 @@ fn file_preview_search_scrolls_sideways_to_a_match_far_along_a_line(cx: &mut gpu
 #[gpui::test]
 fn preview_click_before_the_document_lands_is_replayed(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(919);
     let workdir = std::env::temp_dir().join(format!(
@@ -3343,9 +3289,7 @@ fn preview_click_before_the_document_lands_is_replayed(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn file_preview_click_lights_whole_tags_in_a_template(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(921);
     let workdir = std::env::temp_dir().join(format!(
@@ -3465,9 +3409,7 @@ fn file_preview_click_lights_whole_tags_in_a_template(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn file_preview_click_lights_every_use_of_a_name_in_a_script(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(922);
     let workdir = std::env::temp_dir().join(format!(
@@ -3740,9 +3682,7 @@ fn untracked_preview_recolours_a_file_rewritten_while_another_file_was_shown(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(391);
     let workdir = preview_fixture_workdir("preview_rewritten_while_away");
     let helpers = Path::new("helpers.ts");
@@ -3771,9 +3711,7 @@ fn untracked_preview_recolours_a_file_rewritten_while_another_file_was_shown(
 #[gpui::test]
 fn late_background_parse_does_not_colour_a_rewritten_preview(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(392);
     let workdir = preview_fixture_workdir("preview_late_background_parse");
     let helpers = Path::new("helpers.ts");
@@ -3811,9 +3749,7 @@ fn late_background_parse_does_not_colour_a_rewritten_preview(cx: &mut gpui::Test
 #[gpui::test]
 fn returning_to_an_unchanged_preview_reuses_its_background_parse(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(393);
     let workdir = preview_fixture_workdir("preview_reuses_left_behind_parse");
     let helpers = Path::new("helpers.ts");
@@ -3845,9 +3781,7 @@ fn returning_to_an_unchanged_preview_reuses_its_background_parse(cx: &mut gpui::
 #[gpui::test]
 fn revisiting_previews_keeps_one_cached_parse_per_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(394);
     let workdir = preview_fixture_workdir("preview_revisits_one_parse_per_file");
     let helpers = Path::new("helpers.ts");
@@ -3887,9 +3821,7 @@ fn revisiting_previews_keeps_one_cached_parse_per_file(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn preview_recovers_a_document_dropped_by_the_shared_caches(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(397);
     let workdir = preview_fixture_workdir("preview_recovers_dropped_document");
     let helpers = Path::new("helpers.ts");
@@ -3959,9 +3891,7 @@ fn an_added_files_header_keeps_the_diff_mode_menu_and_hides_layout_controls(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(393);
     let workdir = preview_fixture_workdir("preview_header_keeps_diff_controls");
     let file = Path::new("added.ts");

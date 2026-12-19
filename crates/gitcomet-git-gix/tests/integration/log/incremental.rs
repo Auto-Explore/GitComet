@@ -10,13 +10,18 @@ use std::io::Write as _;
 struct Fixture {
     dir: tempfile::TempDir,
     next_mark: usize,
+    pending: String,
 }
 
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         run_git(dir.path(), &["init", "-q", "-b", "main"]);
-        Self { dir, next_mark: 1 }
+        Self {
+            dir,
+            next_mark: 1,
+            pending: String::new(),
+        }
     }
 
     fn path(&self) -> &Path {
@@ -26,18 +31,32 @@ impl Fixture {
     /// Commits to `branch` with `parents` (marks) at committer time `time`,
     /// and returns the new commit's mark.
     fn commit(&mut self, branch: &str, parents: &[usize], time: i64) -> usize {
+        let mark = self.queue_commit(branch, parents, time);
+        self.flush();
+        mark
+    }
+
+    fn queue_commit(&mut self, branch: &str, parents: &[usize], time: i64) -> usize {
         let mark = self.next_mark;
         self.next_mark += 1;
-        let mut stream = format!(
+        self.pending.push_str(&format!(
             "commit refs/heads/{branch}\nmark :{mark}\ncommitter You <you@example.com> {time} +0000\ndata 5\nnode\n\n"
-        );
+        ));
         for (ix, parent) in parents.iter().enumerate() {
-            stream.push_str(&format!(
+            self.pending.push_str(&format!(
                 "{} :{parent}\n",
                 if ix == 0 { "from" } else { "merge" }
             ));
         }
-        stream.push('\n');
+        self.pending.push('\n');
+        mark
+    }
+
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let _timer = FixtureTimer::new("subprocess", "fast-import");
         let marks = self.path().join(".git/test-marks");
         let mut child = git_cmd(self.path())
             .args(["fast-import", "--quiet"])
@@ -50,10 +69,20 @@ impl Fixture {
             .stdin
             .take()
             .unwrap()
-            .write_all(stream.as_bytes())
+            .write_all(self.pending.as_bytes())
             .unwrap();
         assert!(child.wait().unwrap().success());
-        mark
+        self.pending.clear();
+    }
+
+    fn git_times(&self) -> rustc_hash::FxHashMap<String, i64> {
+        git_stdout(self.path(), &["log", "--all", "--format=%H %ct"])
+            .lines()
+            .map(|line| {
+                let (id, time) = line.split_once(' ').unwrap();
+                (id.to_owned(), time.parse().unwrap())
+            })
+            .collect()
     }
 
     /// `(id, parent ids)` of every row `git log --all --date-order` prints.
@@ -252,8 +281,11 @@ fn an_index_kept_across_random_changes_matches_git_after_each() {
                     // A commit on top of a branch.
                     0..=4 => {
                         let at = pick % branches.len();
-                        let mark =
-                            fixture.commit(&branches[at].0, &[branches[at].1], tick(&mut clock));
+                        let mark = fixture.queue_commit(
+                            &branches[at].0,
+                            &[branches[at].1],
+                            tick(&mut clock),
+                        );
                         branches[at].1 = mark;
                         marks.push(mark);
                     }
@@ -261,7 +293,7 @@ fn an_index_kept_across_random_changes_matches_git_after_each() {
                     5 if branches.len() > 1 => {
                         let (into, from) = (pick % branches.len(), (pick / 7) % branches.len());
                         if into != from {
-                            let mark = fixture.commit(
+                            let mark = fixture.queue_commit(
                                 &branches[into].0,
                                 &[branches[into].1, branches[from].1],
                                 tick(&mut clock),
@@ -274,7 +306,7 @@ fn an_index_kept_across_random_changes_matches_git_after_each() {
                     6 => {
                         let name = format!("b{serial}");
                         let from = marks[pick % marks.len()];
-                        let mark = fixture.commit(&name, &[from], tick(&mut clock));
+                        let mark = fixture.queue_commit(&name, &[from], tick(&mut clock));
                         branches.push((name, mark));
                         marks.push(mark);
                     }
@@ -289,7 +321,7 @@ fn an_index_kept_across_random_changes_matches_git_after_each() {
                         if !dated_back.insert(time) {
                             continue;
                         }
-                        let mark = fixture.commit(&name, &[from], time);
+                        let mark = fixture.queue_commit(&name, &[from], time);
                         branches.push((name, mark));
                         marks.push(mark);
                     }
@@ -297,6 +329,7 @@ fn an_index_kept_across_random_changes_matches_git_after_each() {
                     _ if branches.len() > 1 => {
                         let at = 1 + pick % (branches.len() - 1);
                         let (name, _) = branches.remove(at);
+                        fixture.flush();
                         run_git(
                             fixture.path(),
                             &["update-ref", "-d", &format!("refs/heads/{name}")],
@@ -305,16 +338,14 @@ fn an_index_kept_across_random_changes_matches_git_after_each() {
                     _ => {}
                 }
             }
+            fixture.flush();
             let (index, _, extended) = rebuilt(repo.as_ref());
             extends += extended;
-            assert_eq!(
-                index_rows(&index),
-                fixture.git_rows(),
-                "seed {seed} step {step}"
-            );
+            let expected = fixture.git_rows();
+            assert_eq!(index_rows(&index), expected, "seed {seed} step {step}");
             assert_eq!(
                 page_rows(repo.as_ref()),
-                fixture.git_rows(),
+                expected,
                 "seed {seed} step {step}: pages"
             );
             keep(&mut held, index);
@@ -330,15 +361,11 @@ fn an_index_kept_across_random_changes_matches_git_after_each() {
 /// With equal committer times date order has several answers, so the grown
 /// index is checked for being one of them: every row comes after all its
 /// children and is as new as any other row that could have come instead.
-fn assert_date_order(fixture: &Fixture, rows: &[(String, Vec<String>)], context: &str) {
-    let times: rustc_hash::FxHashMap<String, i64> =
-        git_stdout(fixture.path(), &["log", "--all", "--format=%H %ct"])
-            .lines()
-            .map(|line| {
-                let (id, time) = line.split_once(' ').unwrap();
-                (id.to_owned(), time.parse().unwrap())
-            })
-            .collect();
+fn assert_date_order(
+    times: &rustc_hash::FxHashMap<String, i64>,
+    rows: &[(String, Vec<String>)],
+    context: &str,
+) {
     assert_eq!(rows.len(), times.len(), "{context}: every commit, once");
     let mut waiting: rustc_hash::FxHashMap<&str, usize> =
         rows.iter().map(|(id, _)| (id.as_str(), 0)).collect();
@@ -384,28 +411,31 @@ fn an_index_grown_among_equal_times_is_still_in_date_order() {
                 match next(&mut rng) % 4 {
                     0 => {
                         let name = format!("b{serial}");
-                        let mark = fixture.commit(&name, &[branches[at].1], clock);
+                        let mark = fixture.queue_commit(&name, &[branches[at].1], clock);
                         branches.push((name, mark));
                     }
                     1 if branches.len() > 1 => {
                         let from = (at + 1) % branches.len();
-                        branches[at].1 = fixture.commit(
+                        branches[at].1 = fixture.queue_commit(
                             &branches[at].0,
                             &[branches[at].1, branches[from].1],
                             clock,
                         );
                     }
                     _ => {
-                        branches[at].1 = fixture.commit(&branches[at].0, &[branches[at].1], clock);
+                        branches[at].1 =
+                            fixture.queue_commit(&branches[at].0, &[branches[at].1], clock);
                     }
                 }
             }
+            fixture.flush();
             let (index, _, extended) = rebuilt(repo.as_ref());
             extends += extended;
             let context = format!("seed {seed} step {step}");
-            assert_date_order(&fixture, &index_rows(&index), &context);
+            let times = fixture.git_times();
+            assert_date_order(&times, &index_rows(&index), &context);
             assert_date_order(
-                &fixture,
+                &times,
                 &page_rows(repo.as_ref()),
                 &format!("{context}: pages"),
             );
@@ -424,8 +454,10 @@ fn a_stash_on_top_grows_the_index_and_is_marked_as_one() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.email", "you@example.com"]);
-    run_git(path, &["config", "user.name", "You"]);
+    append_config(
+        path,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     std::fs::write(path.join("file.txt"), "one\n").unwrap();
     run_git(path, &["add", "file.txt"]);
     run_git(path, &["commit", "-qm", "first"]);
@@ -454,8 +486,10 @@ fn a_merge_on_top_named_like_a_stash_is_none_in_a_grown_index() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.email", "you@example.com"]);
-    run_git(path, &["config", "user.name", "You"]);
+    append_config(
+        path,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     std::fs::write(path.join("file.txt"), "one\n").unwrap();
     run_git(path, &["add", "file.txt"]);
     run_git(path, &["commit", "-qm", "first"]);

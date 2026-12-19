@@ -23,6 +23,16 @@ pub(in crate::view) fn terminal_instance(
     }
 }
 
+impl GitCometView {
+    pub(crate) fn open_test_window(
+        cx: &mut gpui::TestAppContext,
+        store: AppStore,
+        events: smol::channel::Receiver<StoreEvent>,
+    ) -> (Entity<Self>, &mut gpui::VisualTestContext) {
+        cx.add_window_view(|window, cx| Self::new(store, events, None, window, cx))
+    }
+}
+
 pub(in crate::view) fn stash_target(
     index: usize,
     id: &str,
@@ -43,6 +53,39 @@ pub(in crate::view) fn diff_renderer(
     view: &Entity<GitCometView>,
 ) -> Entity<DiffRenderer> {
     cx.update(|_, app| view.read(app).diff_renderer.clone())
+}
+
+pub(in crate::view) fn marker_tick_centers(
+    cx: &mut gpui::VisualTestContext,
+    id: &'static str,
+) -> Vec<gpui::Point<gpui::Pixels>> {
+    let bar = cx.debug_bounds(id).unwrap();
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        let scale = window.scale_factor();
+        let mut points = window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                let x = quad.bounds.left().0 / scale;
+                x >= f32::from(bar.left())
+                    && x < f32::from(bar.left()) + crate::kit::MINIMAP_COLUMN_WIDTH_PX
+                    && ((quad.bounds.size.width.0 == 6. * scale
+                        && quad.bounds.size.height.0 == 2. * scale)
+                        || (quad.bounds.size.width.0 == 14. * scale
+                            && quad.bounds.size.height.0 == 3. * scale))
+            })
+            .map(|quad| {
+                gpui::point(
+                    bar.left() + gpui::px(10.),
+                    gpui::px((quad.bounds.top().0 + quad.bounds.size.height.0 * 0.5) / scale),
+                )
+            })
+            .collect::<Vec<_>>();
+        points.sort_by(|a, b| f32::from(a.y).total_cmp(&f32::from(b.y)));
+        points.dedup();
+        points
+    })
 }
 
 /// Hides `remotes` from the history graph, as the repository's shared

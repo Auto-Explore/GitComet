@@ -161,23 +161,49 @@ impl DiffRenderer {
         self.diff_source_id().is_some_and(|repo_id| {
             self.diff_cache_repo_id == Some(repo_id)
                 && self.diff_cache_rev == self.rendered_patch_diff_rev()
-                && self.diff_cache_target == self.rendered_diff_target().cloned()
+                && self.diff_cache_target.as_ref() == self.rendered_diff_target()
         })
     }
 
-    pub(in crate::view::panes::diff) fn rendered_file_diff_cache_is_current(&self) -> bool {
-        let Some((repo_id, diff_file_rev, diff_target, _workdir, abs_path)) =
-            self.rendered_file_diff_identity()
-        else {
+    pub(super) fn matches_rendered_file(
+        &self,
+        source: Option<DiffSourceId>,
+        revision: u64,
+        target: Option<&DiffTarget>,
+        path: Option<&std::path::Path>,
+    ) -> bool {
+        let (Some(source), Some(target), Some(path)) = (source, target, path) else {
             return false;
         };
+        if self.diff_source_id() != Some(source)
+            || self.rendered_file_diff_rev() != revision
+            || self.rendered_diff_target() != Some(target)
+        {
+            return false;
+        }
+        let (Some(workdir), Some(file)) = (
+            self.rendered_diff_workdir(),
+            Self::rendered_file_target_path(target),
+        ) else {
+            return false;
+        };
+        if file.is_absolute() {
+            return path == file;
+        }
+        path.strip_prefix(workdir)
+            .is_ok_and(|suffix| suffix == file)
+            || path == workdir.join(file)
+    }
 
-        self.file_diff_cache_repo_id == Some(repo_id)
-            && self.file_diff_cache_rev == diff_file_rev
-            && self.file_diff_cache_target == Some(diff_target)
-            && self.file_diff_cache_comparison == self.diff_comparison()
+    pub(in crate::view::panes::diff) fn rendered_file_diff_cache_is_current(&self) -> bool {
+        self.file_diff_cache_comparison == self.diff_comparison()
             && self.file_diff_cache_engine == self.effective_diff_engine()
-            && self.file_diff_cache_path.as_ref() == Some(&abs_path)
+            && self.matches_rendered_file(
+                self.file_diff_cache_repo_id,
+                self.file_diff_cache_rev,
+                self.file_diff_cache_target.as_ref(),
+                self.file_diff_cache_path.as_deref(),
+            )
     }
 
     pub(in crate::view) fn is_collapsed_diff_projection_active(&self) -> bool {

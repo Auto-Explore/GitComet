@@ -5,12 +5,11 @@ use crate::view::repository_views::MainSlot;
 use gitcomet_state::session::SidePanelPlacement;
 
 struct ReviewInput(std::cell::Cell<u64>);
-
-impl gpui::Global for ReviewInput {}
+gitcomet_ui_kit::global_state!(ReviewInput);
 
 pub(super) fn track_input(cx: &mut App) -> u64 {
-    if !cx.has_global::<ReviewInput>() {
-        cx.set_global(ReviewInput(Default::default()));
+    if cx.try_read_global::<ReviewInput>().is_none() {
+        gitcomet_ui_kit::globals::set(cx, ReviewInput(Default::default()));
         cx.intercept_keystrokes(|_, _, cx| cancel_focus(cx))
             .detach();
     }
@@ -18,11 +17,14 @@ pub(super) fn track_input(cx: &mut App) -> u64 {
 }
 
 pub(super) fn input_serial(cx: &App) -> u64 {
-    cx.global::<ReviewInput>().0.get()
+    cx.try_read_global::<ReviewInput>()
+        .expect("ReviewInput global")
+        .0
+        .get()
 }
 
 pub(super) fn cancel_focus(cx: &App) {
-    if let Some(serial) = cx.try_global::<ReviewInput>() {
+    if let Some(serial) = cx.try_read_global::<ReviewInput>() {
         serial.0.set(serial.0.get().wrapping_add(1));
     }
 }

@@ -152,8 +152,7 @@ fn indexed_regression_comparison_count_and_cache_survive_metadata_loading(
     let (repo, _) = fixture(&[301, 100, 300]);
     let (store, events) =
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         let pane = view.read(app).details_pane.read(app);
         let mut loading = repo.clone();
@@ -191,8 +190,7 @@ fn indexed_history_comparison_ignores_progress_and_unrelated_blocks(cx: &mut gpu
     let (mut repo, commits) = fixture(&[300, 301]);
     let (store, events) =
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         let pane = view.read(app).details_pane.read(app);
         let cards = pane.range_comparison_commits_shared(&repo);
@@ -237,8 +235,7 @@ fn indexed_history_large_comparisons_prepare_order_once_and_only_build_visible_c
     repo.history_state.range_selection.as_mut().unwrap().source = ComparisonSource::MergedSelection;
     let (store, events) =
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_, app| view.read(app).details_pane.clone());
     cx.update(|_, app| {
         pane.update(app, |pane, cx| {

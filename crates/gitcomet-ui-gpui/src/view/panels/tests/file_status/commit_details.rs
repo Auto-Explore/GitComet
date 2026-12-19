@@ -15,9 +15,7 @@ fn commit_details_metadata_fixture(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(33);
     let commit_sha = "0123456789abcdef0123456789abcdef01234567";
@@ -351,9 +349,7 @@ fn selecting_a_commit_shapes_only_the_visible_part_of_a_long_message(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let message: String = std::iter::once("Long pull request\n\n".to_string())
         .chain((0..400).map(|line| format!("Body line {line} explains one more detail.\n")))
         .collect();
@@ -382,9 +378,7 @@ fn selecting_a_commit_shapes_only_the_visible_part_of_a_long_message(
 #[gpui::test]
 fn commit_details_message_url_click_opens_the_web_link_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     show_commit_details_message(
         cx,
@@ -453,9 +447,7 @@ fn commit_details_message_url_click_opens_the_web_link_menu(cx: &mut gpui::TestA
 #[gpui::test]
 fn commit_details_message_mailto_click_opens_the_web_link_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     show_commit_details_message(
         cx,
@@ -482,9 +474,7 @@ fn commit_details_message_mailto_click_opens_the_web_link_menu(cx: &mut gpui::Te
 #[gpui::test]
 fn commit_details_message_trailers_do_not_linkify_as_commits(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     show_commit_details_message(
         cx,
@@ -510,9 +500,7 @@ fn commit_details_message_trailers_do_not_linkify_as_commits(cx: &mut gpui::Test
 #[gpui::test]
 fn commit_details_message_filename_hashes_do_not_linkify_as_commits(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     show_commit_details_message(
         cx,
@@ -547,9 +535,7 @@ fn commit_details_message_sha_click_menu_navigate_reveals_referenced_commit(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(34);
     let current_sha = "0123456789abcdef0123456789abcdef01234567";
@@ -655,9 +641,7 @@ fn commit_details_message_sha_click_menu_navigate_reveals_referenced_commit(
 #[gpui::test]
 fn commit_details_message_click_beside_a_sha_opens_no_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(36);
     let current_sha = "0123456789abcdef0123456789abcdef01234567";
@@ -746,9 +730,7 @@ fn commit_details_message_sha_retained_details_are_inert_after_selection_changes
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(38);
     let retained_sha = "0123456789abcdef0123456789abcdef01234567";
@@ -862,9 +844,7 @@ fn commit_details_message_sha_click_opens_the_menu_without_navigating(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(35);
     let current_sha = "0123456789abcdef0123456789abcdef01234567";
@@ -948,9 +928,7 @@ fn commit_details_message_sha_double_click_selects_instead_of_opening_the_menu(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(41);
     let current_sha = "0123456789abcdef0123456789abcdef01234567";
@@ -1026,9 +1004,7 @@ fn commit_details_message_sha_double_click_selects_instead_of_opening_the_menu(
 #[gpui::test]
 fn commit_details_message_triple_click_selects_the_line(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let subject = "Fix the regression in the parser";
     show_commit_details_message(
@@ -1063,9 +1039,7 @@ fn commit_details_message_triple_click_selects_the_line(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn commit_card_parent_click_selects_and_scrolls_to_the_parent(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(39);
     let current_sha = "0123456789abcdef0123456789abcdef01234567";
@@ -1181,9 +1155,7 @@ fn commit_card_fixture_with_parents<'a>(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(41);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -1401,9 +1373,7 @@ fn commit_card_chevrons_are_inert_while_the_card_is_stale(cx: &mut gpui::TestApp
 #[gpui::test]
 fn commit_card_root_commit_has_no_parent_chip(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(40);
     let current_sha = "0123456789abcdef0123456789abcdef01234567";
@@ -1575,9 +1545,7 @@ fn commit_details_shows_no_badge_without_a_signature_verdict(cx: &mut gpui::Test
 #[gpui::test]
 fn commit_links_cancel_cross_link_and_outside_releases(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let first_url = "https://example.com/a";
     let second_url = "https://example.com/b";
     show_commit_details_message(
@@ -1638,9 +1606,7 @@ fn commit_links_cancel_cross_link_and_outside_releases(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn status_row_shows_large_file_chip_for_managed_paths(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(7431);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_large_file_chip",
@@ -1745,9 +1711,7 @@ fn commit_details_pane_ignores_unrelated_frames(cx: &mut gpui::TestAppContext) {
 fn commit_file_list_with_truncated_paths_ignores_unrelated_frames(cx: &mut gpui::TestAppContext) {
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(700.0)));
     let repo_id = gitcomet_state::model::RepoId(36);
     let commit_id =
@@ -2152,9 +2116,7 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let message = "Older subject\n\nThe body explains it.";
     show_rewordable_commit(
         cx,
@@ -2229,9 +2191,7 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
 #[gpui::test]
 fn updating_a_commit_message_dispatches_the_reword(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(63);
     show_rewordable_commit(
         cx,
@@ -2350,9 +2310,7 @@ fn reword_failures_logged(
 #[gpui::test]
 fn updating_a_published_commit_asks_to_confirm_and_submits_once(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(65);
     show_rewordable_commit(
         cx,
@@ -2458,9 +2416,7 @@ fn a_submitted_message_edit_waits_for_its_retry_and_not_for_a_paused_rebase(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(66);
     show_rewordable_commit(
         cx,

@@ -15,8 +15,7 @@ fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str
 #[gpui::test]
 fn tag_menu_lists_delete_entries_for_commit_tags(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(2);
     let commit_id = CommitId("0123456789abcdef".into());
@@ -127,8 +126,7 @@ fn tag_menu_lists_delete_entries_for_commit_tags(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn tag_menu_with_name_is_scoped_to_that_tag(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(2);
     let commit_id = CommitId("0123456789abcdef".into());
@@ -220,8 +218,7 @@ fn tag_menu_with_name_is_scoped_to_that_tag(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn tag_menu_lists_remote_push_and_delete_entries(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(20);
     let commit_id = CommitId("fedcba9876543210".into());
@@ -349,8 +346,7 @@ fn tag_menu_lists_remote_push_and_delete_entries(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn combined_ref_menu_scopes_actions_to_expanded_tag(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(21);
     let commit_id = CommitId("0123456789abcdef".into());
@@ -906,8 +902,7 @@ fn create_tag_prompt_enter_with_empty_input_does_not_close_or_create(
 #[gpui::test]
 fn remote_menu_lists_fetch_and_prune_actions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(21);
     let remote_name = "origin".to_string();
@@ -1013,8 +1008,7 @@ fn remote_menu_model_with(
     kind: RemotePopoverKind,
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(22);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -1330,8 +1324,7 @@ fn open_in_browser_picker_shows_an_empty_state(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(22);
     let branch_name = "refs/heads/feature".to_string();
@@ -1504,8 +1497,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(24);
     let branch_name = "feature/pinned".to_string();
@@ -1619,8 +1611,7 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(23);
     let tip = "cafebabe";
@@ -1802,8 +1793,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(2301);
     let selected_tip = CommitId("2222222222222222222222222222222222222222".into());
 
@@ -1943,8 +1933,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
 #[gpui::test]
 fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(232);
     let workdir = std::env::temp_dir().join(format!(
@@ -2013,8 +2002,7 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(230);
     let workdir = std::env::temp_dir().join(format!(
@@ -2157,8 +2145,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(231);
     let workdir = std::env::temp_dir().join(format!(
@@ -2319,8 +2306,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
 #[gpui::test]
 fn pull_and_push_picker_headers_include_tracking_branch_name(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(401);
     let workdir = std::env::temp_dir().join(format!(
@@ -2393,8 +2379,7 @@ fn pull_and_push_picker_headers_include_tracking_branch_name(cx: &mut gpui::Test
 #[gpui::test]
 fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(402);
     let workdir = std::env::temp_dir().join(format!(
@@ -2554,8 +2539,7 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(24);
     let branch_name = "main".to_string();
@@ -2633,8 +2617,7 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
 #[gpui::test]
 fn remote_menu_offers_to_hide_shown_remotes_and_show_hidden_ones(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(23);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -2707,8 +2690,7 @@ fn remote_menu_offers_to_hide_shown_remotes_and_show_hidden_ones(cx: &mut gpui::
 #[gpui::test]
 fn commit_menu_leaves_out_branches_of_remotes_hidden_from_history(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(24);
     let commit_id = CommitId("0123456789abcdef".into());
     cx.update(|_window, app| {

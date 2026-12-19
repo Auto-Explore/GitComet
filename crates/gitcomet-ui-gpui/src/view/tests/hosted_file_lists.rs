@@ -57,8 +57,7 @@ fn mount_changes(
         crate::view::extension_host::install(registry, app);
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (shell, shell_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (shell, shell_cx) = GitCometView::open_test_window(cx, store, events);
     let host = shell_cx.update(|_, app| shell.read(app).extension_window.as_ref().unwrap().host());
     let workdir = PathBuf::from("/tmp/hosted-file-lists");
     let lifetime = RepoState::new_opening(
@@ -77,7 +76,7 @@ fn mount_changes(
     let entity = shell_cx.update(|_, app| {
         app.new(|cx| match defaults {
             Some(defaults) => {
-                cx.set_global(defaults);
+                gitcomet_ui_kit::globals::set(cx, defaults);
                 FileListView::snapshot(host, repository, files, cx)
             }
             None => FileListView::benchmark_snapshot(host, repository, files, cx),

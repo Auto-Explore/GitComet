@@ -27,9 +27,7 @@ use gitcomet_extension_api::{
 };
 use gitcomet_ui_kit::components::{Button, ButtonStyle};
 use gitcomet_ui_kit::gpui::prelude::*;
-use gitcomet_ui_kit::gpui::{
-    AnyView, App, Context, Entity, Global, Window, WindowId, div, rgb_to_hsla,
-};
+use gitcomet_ui_kit::gpui::{AnyView, App, Context, Entity, Window, WindowId, div, rgb_to_hsla};
 use gitcomet_ui_kit::icons::svg_icon;
 use gitcomet_ui_kit::theme::AppTheme;
 use std::cell::RefCell;
@@ -72,13 +70,12 @@ static GATE_SIGNAL: LazyLock<SlotSignal> = LazyLock::new(SlotSignal::default);
 static REVIEW_SIGNAL: LazyLock<SlotSignal> = LazyLock::new(SlotSignal::default);
 
 struct Gate(bool);
-
-impl Global for Gate {}
+gitcomet_ui_kit::global_state!(Gate);
 
 /// Whether windows show the gate: [`GATE_ENV`] until [`set_gated`] says
 /// otherwise (tests cannot set environment variables).
 pub fn is_gated(cx: &App) -> bool {
-    cx.try_global::<Gate>().map_or_else(
+    cx.try_read_global::<Gate>().map_or_else(
         || std::env::var_os(GATE_ENV).is_some_and(|value| value == "1"),
         |gate| gate.0,
     )
@@ -86,7 +83,7 @@ pub fn is_gated(cx: &App) -> bool {
 
 /// Raises or lifts the gate in every window.
 pub fn set_gated(gated: bool, cx: &mut App) {
-    cx.set_global(Gate(gated));
+    gitcomet_ui_kit::globals::set(cx, Gate(gated));
     GATE_SIGNAL.bump();
     cx.refresh_windows();
 }
@@ -144,18 +141,24 @@ impl Reviews {
     }
 }
 
-struct ReviewsGlobal(Entity<Reviews>);
-
-impl Global for ReviewsGlobal {}
+/// Holds the shared model for the App. The holder is never written again,
+/// so views watch the model itself.
+struct Shared(Entity<Reviews>);
+gitcomet_ui_kit::global_state!(Shared);
 
 /// The shared model, created on first use.
 pub fn reviews(cx: &mut App) -> Entity<Reviews> {
-    if let Some(global) = cx.try_global::<ReviewsGlobal>() {
-        return global.0.clone();
+    if let Some(shared) = cx.try_read_global::<Shared>() {
+        return shared.0.clone();
     }
-    let entity = cx.new(|_| Reviews::default());
-    cx.set_global(ReviewsGlobal(entity.clone()));
-    entity
+    let model = cx.new(|_| Reviews::default());
+    gitcomet_ui_kit::globals::set(cx, Shared(model.clone()));
+    model
+}
+
+/// The shared model's state, once anything has used it.
+fn recorded(cx: &App) -> Option<&Reviews> {
+    Some(cx.try_read_global::<Shared>()?.0.read(cx))
 }
 
 fn saved_counts(window: &WindowHost, cx: &App) -> BTreeMap<PathBuf, u64> {
@@ -622,10 +625,9 @@ fn gate(request: &RepositoryEntryRequest, _cx: &App) -> GateDecision {
 }
 
 fn close_guard(request: &CloseRequest, cx: &App) -> CloseDecision {
-    let Some(global) = cx.try_global::<ReviewsGlobal>() else {
+    let Some(reviews) = recorded(cx) else {
         return CloseDecision::Allow;
     };
-    let reviews = global.0.read(cx);
     if request.scope != CloseScope::Repository || !reviews.confirm_close_unreviewed {
         return CloseDecision::Allow;
     }
@@ -737,10 +739,8 @@ fn review_mark(commit: &Commit, color: gitcomet_ui_kit::gpui::Hsla) -> Option<Ro
 
 /// How often this window marked this repository reviewed.
 fn review_count(context: &RepositoryViewContext, cx: &App) -> u64 {
-    cx.try_global::<ReviewsGlobal>().map_or(0, |global| {
-        global
-            .0
-            .read(cx)
+    recorded(cx).map_or(0, |reviews| {
+        reviews
             .counts
             .get(&context.window.id())
             .and_then(|counts| counts.get(context.repository.workdir()))
@@ -782,12 +782,9 @@ fn sidebar_rows(context: &RepositoryViewContext, cx: &App) -> Vec<SidebarSection
             })
         }
     };
-    let reviewed_branches: Vec<SidebarRow> = cx
-        .try_global::<ReviewsGlobal>()
-        .map(|global| {
-            global
-                .0
-                .read(cx)
+    let reviewed_branches: Vec<SidebarRow> = recorded(cx)
+        .map(|reviews| {
+            reviews
                 .reviewed_refs
                 .iter()
                 .filter(|(path, _)| *path == workdir)
@@ -888,10 +885,10 @@ fn sidebar_marks(context: &RepositoryViewContext, cx: &App) -> SidebarOverrides 
             ),
         );
     }
-    let Some(global) = cx.try_global::<ReviewsGlobal>() else {
+    let Some(reviews) = recorded(cx) else {
         return overrides;
     };
-    for (path, target) in &global.0.read(cx).reviewed_refs {
+    for (path, target) in &reviews.reviewed_refs {
         let key = match target {
             RefMenuTarget::LocalBranch { name } if path == workdir => {
                 BranchRowKey::Local(name.clone())

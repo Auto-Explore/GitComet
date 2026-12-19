@@ -130,7 +130,10 @@ fn shown(sides: &[Side; 3]) -> Vec<u64> {
 
 impl Group {
     pub fn new(cx: &mut gpui::Context<Self>) -> Self {
-        let originals = cx.default_global::<cache::SharedOriginals>().0.clone();
+        let originals =
+            gitcomet_ui_kit::globals::read_default::<cache::SharedOriginals, _>(cx, |originals| {
+                originals.0.clone()
+            });
         Self::with_cache(Arc::new(Cache::new(originals)), true, cx)
     }
 
@@ -140,7 +143,7 @@ impl Group {
     }
 
     fn with_cache(cache: Arc<Cache>, owns_cache: bool, cx: &mut gpui::Context<Self>) -> Self {
-        cx.observe_global::<Preferences>(|this, cx| {
+        Preferences::subscribe(cx, |this, cx| {
             for side in &mut this.sides {
                 side.cancel();
             }

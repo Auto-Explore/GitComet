@@ -11,9 +11,7 @@ fn git_op_trace_captures_backend_entry_points_once_per_operation() {
     let repo = dir.path();
 
     run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     std::fs::write(repo.join("story.txt"), "one\ntwo\nthree\n").expect("write base file");
     run_git(repo, &["add", "story.txt"]);

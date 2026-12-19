@@ -1381,8 +1381,7 @@ mod tests {
     #[gpui::test]
     fn tag_search_match_rows_include_tag_rows(cx: &mut gpui::TestAppContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
         let mut state = (*super::super::long_list_tests::branch_fixture(3)).clone();
         state.repos[0].tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
@@ -1422,8 +1421,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
         let state = super::super::long_list_tests::branch_fixture(10);
         cx.update(|_, app| {
@@ -1449,10 +1447,13 @@ mod tests {
         ] {
             for percent in [100, 150] {
                 cx.update(|_, app| {
-                    app.set_global(crate::appearance::Appearance {
-                        density,
-                        ..Default::default()
-                    });
+                    gitcomet_ui_kit::globals::set(
+                        app,
+                        crate::appearance::Appearance {
+                            density,
+                            ..Default::default()
+                        },
+                    );
                     ui_scale::set_default(app, percent);
                     view.update(app, |view, cx| {
                         view.notify_font_preferences_changed(cx);
@@ -1524,8 +1525,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
         let mut state = super::super::long_list_tests::branch_fixture(100);
         let repo = &mut Arc::make_mut(&mut state).repos[0];
@@ -1704,10 +1704,13 @@ mod tests {
         for size in [14, 24] {
             for width in [200., 260., 319., 320., 360., 500.] {
                 cx.update(|_, app| {
-                    app.set_global(crate::appearance::Appearance {
-                        ui_font_size_px: size,
-                        ..Default::default()
-                    });
+                    gitcomet_ui_kit::globals::set(
+                        app,
+                        crate::appearance::Appearance {
+                            ui_font_size_px: size,
+                            ..Default::default()
+                        },
+                    );
                     view.update(app, |view, cx| {
                         view.notify_font_preferences_changed(cx);
                         test_support::set_sidebar_width_for_test(view, px(width), cx);

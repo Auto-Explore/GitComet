@@ -159,8 +159,7 @@ fn mount_views_in<T>(
 ) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     let (pane, thread) = app_cx.update(|_, app| {
         let host = view.read(app).extension_window.as_ref().unwrap().host();
@@ -784,6 +783,50 @@ fn stale_list_metrics_do_not_request_frames_without_a_list(cx: &mut gpui::TestAp
         });
         assert_eq!(window.simulate_next_frame(app), 0);
     });
+}
+
+#[gpui::test]
+fn edit_marker_moves_with_a_growing_hosted_block(cx: &mut gpui::TestAppContext) {
+    for mode in [DiffLayout::Inline, DiffLayout::Split] {
+        let Mounted {
+            thread,
+            renderer,
+            cx,
+            ..
+        } = mount(
+            cx,
+            mode,
+            numbered("line", 100, None),
+            numbered("line", 100, Some(50)),
+            2,
+        );
+        let height = row_height(cx, &renderer);
+        let marker = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                let pane = renderer.read(app);
+                let spans = pane.marker_spans().unwrap();
+                assert_eq!(spans.len(), 1);
+                let document = pane.diff_nav_entries()[0];
+                assert_eq!(spans[0].top, height * pane.diff_list_index(document) as f32);
+                spans[0]
+            })
+        };
+        let before = marker(cx);
+        let original = reserved(cx, &renderer);
+        cx.update(|_, app| {
+            thread.update(app, |thread, cx| {
+                thread.replies += 5;
+                cx.notify();
+            })
+        });
+        draw(cx);
+        let after = marker(cx);
+        let added = reserved(cx, &renderer) - original;
+        assert!(added > 0);
+        assert_eq!(before.first, after.first);
+        assert_eq!(after.top - before.top, height * added as f32);
+        assert_eq!(after.bottom - before.bottom, height * added as f32);
+    }
 }
 
 /// A view growing above the top line keeps that line where it was.

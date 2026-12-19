@@ -19,8 +19,7 @@ fn tooltip_is_retracted_after_row_removal(
     removal: Removal,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let page = Arc::new(log_page(
         (0..80)
             .map(|ix| commit(&format!("c{ix:02}"), &[], &format!("commit {ix:02}")))

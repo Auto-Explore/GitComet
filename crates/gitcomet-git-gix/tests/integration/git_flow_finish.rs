@@ -100,6 +100,18 @@ pub(crate) fn topic(repo: &Path, branch: &str, base: &str, commits: &[(&str, &st
     }
 }
 
+fn revisions<const N: usize>(repo: &Path, names: [&str; N]) -> [String; N] {
+    let mut args = vec!["rev-parse", "--revs-only"];
+    args.extend(names);
+    args.push("--");
+    git_stdout(repo, &args)
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("one object id per revision")
+}
+
 pub(crate) fn rev(repo: &Path, revision: &str) -> String {
     git_stdout(repo, &["rev-parse", revision]).trim().to_owned()
 }
@@ -987,21 +999,18 @@ impl GitRepository for CutOff {
 fn assert_release_finished(fixture: &Fixture, main: &str, develop: &str, tip: &str) {
     let repo = &fixture.repo;
     assert_eq!(parents(repo, "main"), [main.to_owned(), tip.to_owned()]);
-    assert_eq!(rev(repo, "v1.4^{commit}"), rev(repo, "main"));
-    assert_eq!(
-        parents(repo, "develop"),
-        [develop.to_owned(), rev(repo, "main")]
-    );
+    let [main_tip, develop_tip, tag, tagged_commit] =
+        revisions(repo, ["main", "develop", "refs/tags/v1.4", "v1.4^{commit}"]);
+    assert_eq!(tagged_commit, main_tip);
+    assert_eq!(parents(repo, "develop"), [develop, &main_tip]);
     assert!(!exists(repo, "refs/heads/release/1.4"));
     assert_eq!(head_branch(repo), "develop");
     assert!(clean(repo));
-    for reference in ["main", "develop", "refs/tags/v1.4"] {
-        assert_eq!(
-            rev(&fixture.remote, reference),
-            rev(repo, reference),
-            "{reference}"
-        );
-    }
+    let [remote_main, remote_develop, remote_tag] =
+        revisions(&fixture.remote, ["main", "develop", "refs/tags/v1.4"]);
+    assert_eq!(remote_main, main_tip, "main");
+    assert_eq!(remote_develop, develop_tip, "develop");
+    assert_eq!(remote_tag, tag, "refs/tags/v1.4");
     assert_eq!(snapshot(repo).paused, None);
 }
 
@@ -1028,11 +1037,7 @@ fn a_finish_cut_off_after_any_step_completes_on_continue() {
                 saves <= most,
                 "{method:?} never finished within {most} saves; last outcome: {last_outcome}"
             );
-            let (main, develop, tip) = (
-                rev(repo, "main"),
-                rev(repo, "develop"),
-                rev(repo, "release/1.4"),
-            );
+            let [main, develop, tip] = revisions(repo, ["main", "develop", "release/1.4"]);
             let cut = CutOff {
                 inner: open(repo),
                 saves: AtomicUsize::new(saves),
@@ -1057,8 +1062,10 @@ fn a_finish_cut_off_after_any_step_completes_on_continue() {
                     std::slice::from_ref(&main),
                     "after {saves} saves"
                 );
-                assert_eq!(rev(repo, "v1.4^{commit}"), rev(repo, "main"));
-                assert_eq!(rev(&fixture.remote, "develop"), rev(repo, "develop"));
+                let [tagged_commit, main_tip, develop_tip] =
+                    revisions(repo, ["v1.4^{commit}", "main", "develop"]);
+                assert_eq!(tagged_commit, main_tip);
+                assert_eq!(rev(&fixture.remote, "develop"), develop_tip);
             }
             if finished {
                 assert!(saves > 6, "{method:?} cut off at only {saves} points");

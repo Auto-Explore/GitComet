@@ -101,10 +101,11 @@ fn linked_toolbar_controls_fit_narrow_panes(cx: &mut gpui::TestAppContext) {
     let (view, group, cx) = comparison(cx, 2);
     cx.update(|_, app| {
         // Include the extra animation control and a longer sampling label.
-        app.set_global(Preferences {
+        Preferences {
             mode: ImageSamplingMode::Smooth,
             filter: ImageSmoothFilter::Robidoux,
-        });
+        }
+        .set(app);
         group.update(app, |group, cx| {
             group.sides[0].input.preview = Some(Arc::new(gpui::RenderImage::new(vec![
                 image::Frame::new(image::RgbaImage::new(16, 16)),

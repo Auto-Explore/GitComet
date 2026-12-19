@@ -8,10 +8,12 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, po
 use std::rc::Rc;
 use std::sync::Arc;
 
-fn files(cx: &mut TestAppContext, count: usize) -> (Entity<GitCometView>, &mut VisualTestContext) {
+pub(super) fn files(
+    cx: &mut TestAppContext,
+    count: usize,
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = (0..count)
         .map(|ix| format!("dir/{ix:04}.txt"))
         .collect::<Vec<_>>();
@@ -71,6 +73,52 @@ fn an_empty_result_replaces_the_old_files_height(cx: &mut TestAppContext) {
     assert_eq!(stream_scroll(cx, &view).1[1], previous);
     load_section(cx, &view, "dir/0000.txt", |diff| {
         diff.diff_file = Loadable::Ready(None);
+    });
+    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
+    assert!(stream_scroll(cx, &view).1[1] < viewport);
+}
+
+#[gpui::test]
+fn hiding_the_map_preserves_markdown_height_and_clears_it_on_missing_content(
+    cx: &mut TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let path = "notes.md";
+    apply_state(cx, &view, stream_state(&[path.into()], path));
+    cx.update(|_, app| {
+        gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(false));
+        view.update(app, |root, cx| {
+            root.set_diff_content_mode(DiffContentMode::Full, cx)
+        });
+    });
+    let text = (0..500)
+        .map(|row| format!("A paragraph {row}.\n\n"))
+        .collect::<String>();
+    load_section(cx, &view, path, |diff| {
+        diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+            path.into(),
+            Some(format!("before\n\n{text}")),
+            Some(format!("after\n\n{text}")),
+        ))));
+    });
+    assert_eq!(
+        cx.update(|_, app| view
+            .read(app)
+            .main_pane
+            .read(app)
+            .diff_stream
+            .read(app)
+            .section_keys()),
+        [std::path::PathBuf::from(path)]
+    );
+    wait_until(cx, "height of rendered document", |cx| {
+        stream_scroll(cx, &view).1[1] > px(10000.)
+    });
+    load_section(cx, &view, path, |diff| {
+        diff.diff_file = Loadable::Ready(None)
     });
     let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
     assert!(stream_scroll(cx, &view).1[1] < viewport);
@@ -139,8 +187,8 @@ fn scrolling_a_large_list_reuses_unchanged_section_positions(cx: &mut TestAppCon
 fn dragging_across_many_files_loads_only_on_pause_or_release(cx: &mut TestAppContext) {
     let (view, cx) = files(cx, 817);
     let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
-    let start = point(bar.center().x, bar.top() + px(8.0));
-    let middle = bar.center();
+    let start = point(bar.right() - px(8.0), bar.top() + px(8.0));
+    let middle = point(start.x, bar.center().y);
     let end = point(middle.x, bar.bottom() - px(8.0));
     let loaded = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {

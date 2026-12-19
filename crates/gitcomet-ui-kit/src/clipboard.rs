@@ -633,7 +633,7 @@ mod tests {
 
     #[gpui::test]
     fn an_image_is_read_from_the_clipboard_and_text_is_not_one(cx: &mut gpui::TestAppContext) {
-        let reader = gpui::AppContext::new(cx, |_| ());
+        let reader = gpui::context::AppContextEntity::new(cx, |_| ());
         let read = |cx: &mut gpui::TestAppContext| {
             reader.update(cx, |_, cx| super::read_image(cx).map(|image| image.bytes))
         };

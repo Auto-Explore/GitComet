@@ -3,7 +3,6 @@ use super::targets::{STREAM_DEFERRED_CHANGED_LINES, changed_lines};
 use super::{DiffStreamView, FileLanding, StreamBody, StreamSection};
 use crate::view::{DiffCaseMode, DiffContentMode, DiffViewMode, DiffWhitespaceMode, components};
 use gitcomet_core::diff_engine::DiffEngine;
-use gitcomet_state::model::{RepoState, StreamScope};
 use gpui::{App, Context, SharedString};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -24,16 +23,12 @@ pub(super) struct StreamSearch {
     /// The query is a regular expression that does not compile.
     invalid: bool,
     /// Matches per file, for each file searched so far. A count stands for
-    /// the content and display it was taken under: `forget_counts` and
-    /// `follow_worktree` drop the ones a change made stale.
+    /// the content and display it was taken under.
     counts: FxHashMap<PathBuf, usize>,
     next: usize,
     total: usize,
     matching_files: usize,
     counted_under: Option<SearchDisplay>,
-    /// The repository's worktree-change, local-write and diff-base
-    /// revisions at the last look.
-    worktree: Option<[u64; 3]>,
     /// A file stepped into for its first match, or its last, once it has
     /// loaded and been searched.
     pub(super) landing: Option<FileLanding>,
@@ -109,38 +104,6 @@ impl StreamSearch {
         self.total = self.counts.values().sum();
         self.matching_files = self.counts.values().filter(|&&n| n > 0).count();
     }
-
-    /// Drops the counts of the files the working tree or the index changed
-    /// since the last look, when `scope` reads either.
-    pub(super) fn follow_worktree(&mut self, repo: &RepoState, scope: &StreamScope) {
-        let follows = matches!(
-            scope,
-            StreamScope::Worktree { .. } | StreamScope::Range { to: None, .. }
-        );
-        if !follows {
-            return;
-        }
-        let now = [
-            repo.worktree_change_rev,
-            repo.local_worktree_write_rev,
-            repo.diff_base_rev,
-        ];
-        let Some(seen) = self.worktree.replace(now) else {
-            return;
-        };
-        if seen == now {
-            return;
-        }
-        // Our own write and an index change name no path; neither does a
-        // worktree change too broad or too far back to list.
-        match repo.worktree_paths_changed_since(seen[0]).paths() {
-            Some(paths) if seen[1..] == now[1..] => {
-                let changed = gitcomet_state::msg::ChangedPaths::Known(paths.into());
-                self.retain(|path| !changed.may_have_changed(path));
-            }
-            _ => self.forget_counts(),
-        }
-    }
 }
 
 impl DiffStreamView {
@@ -160,6 +123,7 @@ impl DiffStreamView {
         if unchanged {
             return;
         }
+        self.selection.cancel_reveal();
         self.search = search.map(|(query, options)| {
             // Checked once here: an expression that does not compile reads
             // no file and reports itself, not "no matches" from each file.
@@ -175,7 +139,6 @@ impl DiffStreamView {
                 total: 0,
                 matching_files: 0,
                 counted_under: None,
-                worktree: None,
                 landing: None,
             }
         });

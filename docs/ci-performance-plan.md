@@ -1,0 +1,129 @@
+# GitComet CI Performance Plan
+
+Reduce total runner-minutes and time to a green build while keeping full coverage on one `macos-15-intel` runner.
+
+## Resume here
+
+Work on branch `faster-ci` in the `GitComet-faster-ci` worktree, based on `ce6f4d6c6`.
+Use `git worktree list`, `git status -sb` and `git log --oneline ce6f4d6c6..HEAD` to locate the checkout and inspect progress.
+Leave the original checkout and its separate dependency changes alone.
+Resume at the first open item with its prerequisites available. Each completed item needs a verified change or a recorded decision based on measurements.
+
+### Reboot checkpoint, December 19
+
+The local commits include single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
+The stash-picker test is synchronized with a real store load, and the long syntax-cache test draws two fewer frames per view.
+Batching the grammar audits was measured and declined. Typed resizing and the type-erased click handler landed, and the image crate split proved unnecessary.
+Local verification passed except workflow lint, because `actionlint` is not installed here.
+Workflow lint needs only a local `actionlint` install. The other open items need hosted runners: a reviewed revision pushed under the AI policy, then single-lane and full-workflow runs. No changes have been pushed.
+
+Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
+Keep baseline reports under `target/profiling/ci-baseline` and candidate reports in separate directories set by `GITCOMET_CI_REPORT_DIR`.
+These are local build outputs. Regenerate missing baselines from the base revision in a clean checkout with the same toolchain.
+Compile, execute and run doctests for `workspace` before doing the same for `app-gui`. The two builds can replace the same application executable.
+
+The local Linux x86-64 baseline used Rust 1.100.1, nextest 0.9.152, ten build jobs and four test threads per harness.
+All 13,967 active workspace tests passed with 78 ignored. All 576 GUI application tests and both doctest commands passed.
+Workspace compilation took 364.2 seconds and execution took 567.6 seconds. GUI application compilation took 84.6 seconds and execution took 14.3 seconds.
+The machine was shared. Use these results for local comparison only.
+
+## Baseline and objectives
+
+Across 21 successful Intel jobs sampled December 15–18, 2026, the median job took 75m 39s.
+The two compile and inventory steps together took a median 50m 22s. Test execution took 18m 56s.
+Eight jobs [restored compiled dependencies](https://github.com/Auto-Explore/GitComet/actions/runs/50345773347/job/155309835911) and took a median 61m.
+Thirteen [restored sources alone](https://github.com/Auto-Explore/GitComet/actions/runs/50321264716/job/155225241561) and took a median 78m 40s.
+The revisions and runner images differed, so the gap is observational.
+
+Across nine successful first attempts, the [full workflow](https://github.com/Auto-Explore/GitComet/actions/runs/50287985018) took a median 76m 43s and used 456m 52s of runner time.
+Intel finished last five times and Windows four times.
+The first milestone is an Intel median of 60 minutes or less, at least 10% fewer total runner-minutes and a shorter workflow.
+Keep the [reporting tool's](../scripts/ci/report.py) 30-minute Intel target as the longer-term goal.
+
+## Implementation checklist
+
+### Measure and reuse builds
+
+- [x] Allow manual single-lane runs of [Cross-Platform Tests](../.github/workflows/cross-platform-tests.yml). Preserve the full required matrix. Keep experiments read-only on shared caches.
+- [x] Include auxiliary executables in inventory fingerprints and reject changed binaries before reuse.
+- [x] Separate download, extraction, compilation, inventory, execution, packing and upload timings.
+- [x] Split the cache into shared OS sources and compatible compiled dependencies. Use Zstandard, preserve Git hardlinks and timestamps, validate manifests and archive paths, and support either layer missing. Align Fedora's restore path and compression with Ubuntu.
+- [x] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,856 MiB per Windows architecture, 640 MiB per OS source layer and 64 MiB for audit. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility. Hosted sizes remain part of the rollout checks below.
+- [ ] Trace Cargo fingerprints on an exact Intel hit. Investigate `vendor/block` invalidating `gpui-ce`. Only cache this external dependency if confirmed, with source content and freshness verified. Exclude credentials, workspace artifacts and results.
+- [x] Trial `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test`. Preserve release, benchmark and runtime-sensitive settings. The initial local pair used 24% less compiler CPU but only 2% less elapsed build time.
+
+The Linux cache round trip used empty directories at the original absolute paths.
+The source and compiled layers were 573 and 826 MiB respectively, rounded up. Together they unpacked in 15.6 seconds.
+Cargo reported all 1,114 external workspace artifacts and all 1,079 GUI application artifacts fresh.
+Both inventories matched the baseline. Moving Cargo home invalidated the external artifacts, so the compiled key includes the build and Cargo home paths.
+The proposed maximum with both Intel images and the audit reserve is 7,744 MiB. Check the [cache diagnostics](windows-test-runtime.md) and repository storage to verify retention during image rollouts.
+
+Use the manual `build-experiment` options `fingerprints`, `reduced-optimization` and `cache-packing` on a single lane.
+Record the image, SHA, cache hit types and phase timings. Keep `vendor/block` out of the bundle until an exact Intel hit confirms the reason for rebuilding.
+
+One Linux pair with the same restored external dependencies took 159.5 and 50.5 seconds to compile and inventory the two contexts.
+The reduced-optimization trial took 137.5 and 47.4 seconds. Combined child-process CPU time fell from 1,408 to 921 seconds.
+The test names and ignore flags matched. Keep the trial manual until repeated build and execution measurements on hosted lanes support promotion.
+
+### Remove repeated test work
+
+- [x] Reuse one Git history snapshot per checkpoint, batch unobserved fixture writes and group compatible revision queries. Set identity and signing defaults directly in fresh fixture configs. Preserve independent worktrees, mutation checkpoints, hooks, failure cases and seeded histories.
+- [x] Extract repeated GPUI test window construction into a concrete helper. Keep independent application state and the single GPUI harness.
+- [x] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
+- [x] Decided against batching the four syntax grammar audits by exact name. The measurements below show no wall-time gain.
+- [x] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
+- [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
+
+On Linux, tracing successful Git launches in the two seeded history tests gave 2,305 before and 1,214 after.
+All 360 Git log snapshots matched and all 91 branch updates remained. The interrupted release test dropped from 1,278 to 1,166 launches.
+Across the 238 status tests, launches fell from 4,341 to 3,745. The full backend integration run passed all 1,154 active tests with five previously ignored.
+Three alternating, single-threaded runs of those 241 tests without tracing had a median of 20.4 seconds before and 16.9 seconds after.
+
+The shared test window constructor replaced 1,487 matching calls. With dependencies built, one Linux rebuild of the GPUI harness took 70.0 seconds after the change and 75.9 seconds before.
+Code attributed to `add_window_view` fell from 13.28 to 2.95 MiB. All 5,705 test names and ignore flags matched. All 100 focused tests passed.
+Full-suite candidate measurements are still pending.
+
+The stash-picker test replaced a snapshot copied while the startup stash load could still be in flight.
+When the store barrier reduced that load's completion first, the copy restored the in-flight flag and the picker's refresh stayed pending.
+Forcing that ordering locally on Linux reproduced the same timeout three times out of three.
+The test now waits for a real empty load and checks the refreshed revision, entry and drawn picker row. Removing the picker's refresh request makes it time out.
+
+Each of the long syntax-cache test's 768 views rendered the whole window seven times, at about 11 ms a frame.
+Three renders come from the diff's own updates. The test added a settle poll's draw after the frame `show` had just drawn, and a separate draw right before the colour check's own draw.
+The test now drains that work first, falls back to the drawing poll only when it is not settled, and drops the extra draw. No view needed the fallback.
+Three alternating local runs took a median 47.9 seconds before and 34.1 seconds after. Removing the recolouring of rows cached before a syntax document arrived still fails the test at the first view.
+
+The four grammar audits each compile the same grammar queries in their own nextest process.
+Three local runs used a median 9.06 CPU seconds as four processes and 2.27 in one. Wall time stayed at 2.28 seconds either way, because nextest runs the four in parallel.
+Saving under seven CPU seconds does not justify exact-name selectors in the runner's batch partition. Pure batches also run only on Windows by default.
+
+### Reduce production code generation
+
+- [x] Trial one concrete UI click registration path. Check pointer and keyboard behavior, event order, allocation cost and frame time.
+- [x] Trial typed `F32x4` resizing. Verify all filters, alpha handling, edges and tiles against the original implementation.
+- [x] Decided against extracting GPUI-independent raster processing into an internal `gitcomet-image` crate. After typed resizing the media library builds in about two seconds, leaving no phase a split could cut by 10%.
+
+The image resampler called the untyped `Resizer::resize`, which dispatches on pixel type at run time.
+That compiled `fast_image_resize`'s generic resizing for every pixel type into `gitcomet-ui-media`, although the resampler only passes `F32x4`. It now builds typed views and calls `resize_typed`.
+With dependencies fresh, the media library's `ci-test` build fell from 16.5 to 1.9 seconds and from 51 to 7.7 CPU seconds. Its test target fell from 15.7 to 4.1 seconds and from 63 to 20 CPU seconds.
+A digest of 144 tiles produced identical pixels before and after. It covered all three smooth filters, eight output sizes, edge, interior and single-pixel tiles, varied alpha and the split path for large regions. That probe also ran in 0.35 seconds instead of 0.40, and all 76 media tests pass.
+
+`on_click` was generic over its handler, so each call site compiled its own copy of the six listeners it registers and their bookkeeping.
+The handler is now unsized into the `Rc` the listeners already shared, and the listeners compile once per element type. The handler stays inside the one `Rc` allocation it had before, the listeners register in the same order, and a click adds one indirect call.
+In the GPUI test binary, click code fell from 61,765 functions and 6.37 MiB to 3,239 functions and 0.52 MiB, and the binary shrank from 148.9 to 143.2 MiB.
+Three alternating local builds of the GPUI test target took 68.1–70.2 seconds and 116.6–125.4 CPU seconds before, and 65.2–69.8 seconds and 107.3–125.5 CPU seconds after.
+The ranges overlap, so the build-time gain is within local noise. The smaller binary is the measured result. Frame time was not measured.
+All 697 UI kit tests and all 5,677 active GPUI tests pass, with the same 28 ignored.
+
+### Verify and promote
+
+- [x] Run helper tests, formatting, Clippy, dependency boundaries, grammar symbols, licenses and the full Linux test contexts. Compare inventories using `report.py coverage` and inspect runtime exclusions. Run ten watcher-stress repetitions.
+- [ ] Run workflow lint with `actionlint`.
+- [ ] Compare cold, source-only, prefix and exact restores on hosted runners. Record failures and incomplete runs separately. Validate both the cache allowance and repository-wide storage.
+- [ ] Follow the [runtime measurement policy](windows-test-runtime.md) for each scheduling change. Require six successful local samples in two sessions and five hosted samples across at least two jobs per affected lane. Require a 10% median execution improvement, at most 5% p95 regression, no peak-RSS regression and zero failures.
+- [ ] Compare full workflow wall time and total runner-minutes. Keep the existing platform, feature, benchmark, smoke, prerequisite and doctest coverage. Obtain human review before publishing or pushing changes under the [AI policy](../AI_POLICY.md).
+
+On `79bde7bfe` all 155 CI helper tests passed, with one Windows-only test skipped. Formatting, the three Clippy contexts, dependency boundaries, grammar symbols and the licence check passed.
+The workspace inventory held 14,045 tests with 78 ignored, and all 13,967 active tests passed. All 576 GUI application tests and both doctest commands passed.
+`report.py coverage` against the base revision's reports found no missing, newly ignored or added tests in either context. Ten watcher-stress repetitions each passed all 74 watcher tests. The runner rejected no prerequisite skips; runtime exclusions were not inspected beyond that check.
+Workflow lint is still open because `actionlint` is not installed on this machine.

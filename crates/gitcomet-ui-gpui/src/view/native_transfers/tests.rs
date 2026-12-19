@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 fn window(cx: &mut TestAppContext) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx))
+    GitCometView::open_test_window(cx, store, events)
 }
 
 #[gpui::test]
@@ -45,7 +45,9 @@ async fn drag_keeps_the_receipt_and_operation_for_native_completion(cx: &mut Tes
     cx.update(|_, app| {
         assert!(active(app));
         assert!(mark_handled(&[path], app));
-        let transfers = app.global::<NativeTransfers>();
+        let transfers = app
+            .try_read_global::<NativeTransfers>()
+            .expect("NativeTransfers global");
         let (receipt, handled) = &transfers.ready[&files.ownership];
         assert!(*handled);
         assert_eq!(receipt.id.0, files.ownership);
@@ -72,7 +74,12 @@ fn cut_respects_the_clipboard_owner_and_does_not_count_as_an_active_drag(cx: &mu
             Some("newer")
         );
         assert!(!active(app));
-        assert!(app.global::<NativeTransfers>().ready.is_empty());
+        assert!(
+            app.try_read_global::<NativeTransfers>()
+                .expect("NativeTransfers global")
+                .ready
+                .is_empty()
+        );
         root.update(app, |view, cx| {
             view.prepare_native_cut(vec![path.clone()], cx)
         });
@@ -82,7 +89,9 @@ fn cut_respects_the_clipboard_owner_and_does_not_count_as_an_active_drag(cx: &mu
         let files = root.update(app, |_, cx| crate::clipboard::read_files(cx).unwrap());
         assert_eq!(files.intent, FileTransferOperation::Move);
         assert_eq!(files.paths, std::slice::from_ref(&path));
-        let transfers = app.global::<NativeTransfers>();
+        let transfers = app
+            .try_read_global::<NativeTransfers>()
+            .expect("NativeTransfers global");
         assert!(transfers.clipboard.contains(&files.ownership));
         assert_eq!(transfers.ready[&files.ownership].0.id.0, files.ownership);
         assert!(!active(app));
@@ -109,6 +118,11 @@ fn cancellation_after_the_disk_read_suppresses_the_finished_transfer(cx: &mut Te
         super::cancel_preparing(app);
         assert!(pending.finish(result).is_none());
         assert!(!active(app));
-        assert!(app.global::<NativeTransfers>().ready.is_empty());
+        assert!(
+            app.try_read_global::<NativeTransfers>()
+                .expect("NativeTransfers global")
+                .ready
+                .is_empty()
+        );
     });
 }

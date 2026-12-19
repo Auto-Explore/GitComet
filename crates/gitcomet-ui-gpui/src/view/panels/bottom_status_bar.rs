@@ -18,10 +18,7 @@ const PANE_TOGGLE_ICON_SIZE_PX: f32 = 16.0;
 
 /// The bar's height. It is mounted behind a stable cache boundary, which needs
 /// the height before the bar renders; the bar draws itself at the same height.
-pub(in super::super) fn bottom_status_bar_height<C>(cx: &mut C) -> Pixels
-where
-    C: std::borrow::BorrowMut<gpui::App>,
-{
+pub(in super::super) fn bottom_status_bar_height(cx: &gpui::App) -> Pixels {
     crate::ui_scale::UiScale::current(cx).row_height(
         BOTTOM_STATUS_BAR_HEIGHT_PX,
         BOTTOM_STATUS_BAR_COMFORTABLE_HEIGHT_PX,

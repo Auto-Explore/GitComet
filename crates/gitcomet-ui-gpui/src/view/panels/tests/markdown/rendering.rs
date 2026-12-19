@@ -8,9 +8,7 @@ mod preview_limits;
 fn auth_token_readme_tables_render_multiline_code_inside_cells(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend_with_system_fonts(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1400.0), px(1200.0)));
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -59,9 +57,7 @@ fn auth_token_readme_tables_render_multiline_code_inside_cells(cx: &mut gpui::Te
 fn markdown_empty_cells_and_code_lines_keep_their_selection_layout(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend_with_system_fonts(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -155,9 +151,7 @@ fn markdown_diff_preview_cache_does_not_rebuild_when_rev_changes_with_identical_
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(48);
     let workdir = std::env::temp_dir().join(format!(
@@ -277,9 +271,7 @@ fn worktree_markdown_diff_defaults_to_preview_mode_and_shows_preview_toggle(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(62);
     let workdir = std::env::temp_dir().join(format!(
@@ -398,9 +390,7 @@ fn worktree_markdown_diff_defaults_to_preview_mode_and_shows_preview_toggle(
 fn split_markdown_diff_keeps_an_empty_side_at_half_width(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(63);
     let workdir = std::env::temp_dir().join(format!(
@@ -482,9 +472,7 @@ fn worktree_markdown_preview_short_code_block_shell_spans_preview_width(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -514,9 +502,7 @@ fn worktree_markdown_preview_list_text_box_stays_shorter_than_row_shell(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -550,9 +536,7 @@ fn worktree_markdown_preview_list_text_box_stays_shorter_than_row_shell(
 fn diff_target_change_clears_worktree_markdown_preview_cache_state(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(55);
     let workdir = std::env::temp_dir().join(format!(
@@ -668,9 +652,7 @@ fn markdown_diff_preview_keeps_layout_controls_and_ignores_text_hotkeys(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(49);
     let workdir = std::env::temp_dir().join(format!(
@@ -837,9 +819,7 @@ fn markdown_diff_preview_keeps_layout_controls_and_ignores_text_hotkeys(
 fn markdown_file_preview_hides_edit_actions_until_text_mode(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -894,9 +874,7 @@ fn conflict_markdown_preview_hides_text_controls_and_ignores_text_hotkeys(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(50);
     let workdir = std::env::temp_dir().join(format!(
@@ -1065,9 +1043,7 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(215);
     let workdir = std::env::temp_dir().join(format!(
@@ -1336,9 +1312,7 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
 fn worktree_markdown_preview_wraps_long_rows_within_the_viewport(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(74);
     let workdir = std::env::temp_dir().join(format!(
@@ -1497,9 +1471,7 @@ fn source_mode_word_wrap_splits_a_long_line_over_several_rows(cx: &mut gpui::Tes
     // and that list took the file's line count as its length — so the Word wrap
     // toggle had nothing to act on and a long line just ran off the pane.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let long = "wrap this sentence over several rows ".repeat(12);
     let fixture = RenderedPreviewFixture::open(
@@ -1590,9 +1562,7 @@ fn source_mode_word_wrap_columns_are_measured_in_the_editor_font(cx: &mut gpui::
     // current. Measuring the wrong face gives the wrong column count, and every
     // wrapped row lands short or runs past the pane.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let long = "measure this in the right font ".repeat(20);
     let fixture = RenderedPreviewFixture::open(
@@ -1669,9 +1639,7 @@ fn cell_box(cx: &mut gpui::VisualTestContext, row_ix: usize, column: usize) -> B
 fn a_table_is_a_grid_whose_long_cells_wrap_inside_the_pane(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let long_note = "a note that goes on ".repeat(30);
     let source = format!(
@@ -1756,9 +1724,7 @@ fn a_table_is_a_grid_whose_long_cells_wrap_inside_the_pane(cx: &mut gpui::TestAp
 fn a_table_hugs_its_columns_and_a_long_word_breaks_inside_the_pane(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let wide_cell = "w".repeat(200);
     let source = format!(
@@ -1802,9 +1768,7 @@ fn a_code_block_wider_than_the_pane_gets_a_scrollbar(cx: &mut gpui::TestAppConte
     // horizontal wheel. The bar is drawn for every block, but only has a thumb
     // where there is somewhere to scroll to.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let wide = "x".repeat(400);
     let fixture = RenderedPreviewFixture::open(
@@ -1878,9 +1842,7 @@ fn a_code_block_does_not_swallow_the_page_scroll(cx: &mut gpui::TestAppContext) 
     // block that only scrolls sideways would take the page's scroll the moment
     // the pointer crossed it and the document would stop moving.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let wide = "x".repeat(400);
     let filler = (0..200)
@@ -1969,9 +1931,7 @@ fn markdown_preview_code_blocks_scroll_independently(cx: &mut gpui::TestAppConte
     // clipped, and each block holds its own offset — which is what the per-block
     // element id is for. A shared id made them scroll as one.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let wide = "x".repeat(400);
     let source = format!("```sh\nfirst {wide}\n```\n\ntext\n\n```sh\nsecond {wide}\n```\n");
@@ -2059,9 +2019,7 @@ fn worktree_markdown_preview_change_bar_is_unbroken_for_a_wholly_added_file(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     // A top-level heading makes the preview insert a spacer row, and headings
     // carry vertical insets — both used to punch holes in the change bar.
     let fixture = RenderedPreviewFixture::open_with_status(
@@ -2108,9 +2066,7 @@ fn split_markdown_diff_leaves_blank_space_so_both_sides_stay_lined_up(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(700.0)));
 
     let long = "a replacement paragraph that is far longer than the one it replaces ".repeat(8);
@@ -2179,9 +2135,7 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
     // By row count the change is near the end: one long paragraph follows it.
     // Drawn, that paragraph wraps into many lines, so the change is mid-way.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(400.0)));
 
     let short: String = (0..20).map(|ix| format!("Line {ix}.\n\n")).collect();
@@ -2198,25 +2152,180 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
         DiffViewMode::Split,
     );
 
-    let markers = cx.update(|window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
-            let gitcomet_state::model::Loadable::Ready(preview) = &pane.diff_markdown.preview
-            else {
-                panic!("the preview is ready");
-            };
-            let preview = Arc::clone(preview);
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    let id = "diff_markdown_preview_scrollbar";
+    let check = |cx: &mut gpui::VisualTestContext| {
+        let bar = cx.debug_bounds(id).unwrap();
+        assert_eq!(bar.size.width, px(20.));
+        let ticks = crate::view::test_support::marker_tick_centers(cx, id);
+        assert_eq!(ticks.len(), 1);
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            let markers = pane.marker_spans().unwrap();
+            assert_eq!(markers.len(), 1);
+            let marker = markers[0];
             let scroll = pane.diff_scroll.0.borrow().base_handle.clone();
-            pane.markdown_diff_scrollbar_markers(&preview, &scroll, window, cx)
-        })
+            let total = scroll.bounds().size.height + scroll.max_offset().y;
+            assert!(marker.top / total < 0.75, "{marker:?} {total:?}");
+            assert!(marker.bottom > marker.top);
+            let (_, sides) = marker.source();
+            assert!(sides.added && sides.removed);
+            assert_eq!(marker.first, pane.diff_nav_entries()[0]);
+        });
+    };
+    check(cx);
+    cx.update(|_, app| {
+        gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(false));
+        app.refresh_windows();
     });
-    assert!(!markers.is_empty(), "the change is marked");
-    assert!(
-        markers.iter().all(|marker| marker.start < 0.75),
-        "a row count would put it near the end; drawn, it is mid-way: {markers:?}"
-    );
+    for width in [820., 1000., 910.] {
+        cx.simulate_resize(gpui::size(px(width), px(400.)));
+        draw_and_drain_test_window(cx);
+        assert_eq!(cx.debug_bounds(id).unwrap().size.width, px(16.));
+    }
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(pane.marker_spans().is_none());
+        assert!(
+            !pane
+                .markdown_diff_layout()
+                .apply_change_offsets(|_, _, _| panic!())
+        );
+        gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(true));
+        app.refresh_windows();
+    });
+    draw_and_drain_test_window(cx);
+    draw_and_drain_test_window(cx);
+    check(cx);
 
     std::fs::remove_dir_all(&workdir).expect("cleanup");
+}
+
+#[gpui::test]
+fn the_map_tracks_a_change_after_a_wrapping_markdown_list_item(cx: &mut gpui::TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    cx.simulate_resize(gpui::size(px(960.), px(600.)));
+    let old = format!("- {}\n- Same\n- More\n", "a long list item ".repeat(120));
+    let new = format!("{old}- Additional\n");
+    let workdir = open_rendered_markdown_diff_in(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(96),
+        "markdown_map_wrapped_list",
+        &old,
+        &new,
+        DiffViewMode::Inline,
+    );
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    for (width, ratio) in [
+        (960., None),
+        (1180., None),
+        (1700., Some(0.5)),
+        (1700., Some(0.30)),
+    ] {
+        let mut region = DiffTextRegion::Inline;
+        cx.simulate_resize(gpui::size(px(width), px(600.)));
+        if let Some(ratio) = ratio {
+            region = DiffTextRegion::SplitRight;
+            cx.update(|_, app| {
+                pane.update(app, |pane, cx| {
+                    pane.diff_view = DiffViewMode::Split;
+                    pane.diff_split_ratio = ratio;
+                    cx.notify();
+                })
+            });
+        }
+        for _ in 0..5 {
+            draw_and_drain_test_window(cx);
+        }
+        cx.update(|_, app| {
+            let pane = pane.read(app);
+            let map = pane.marker_spans().unwrap();
+            assert_eq!(map.len(), 1);
+            let scroll = pane.diff_scroll.0.borrow().base_handle.clone();
+            let row = pane
+                .diff_text_hitbox_bounds_for_tests(map[0].first, region)
+                .unwrap();
+            let top = row.top() - scroll.bounds().top() - scroll.offset().y;
+            assert!(
+                (top - map[0].top).abs() <= px(3.),
+                "rendered at {top:?}, marked at {:?}",
+                map[0]
+            );
+        });
+    }
+    std::fs::remove_dir_all(&workdir).unwrap();
+}
+
+#[gpui::test]
+fn the_shared_markdown_map_reveals_the_rendered_row_on_tick_and_dot_clicks(
+    cx: &mut gpui::TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let old = (0..1800)
+        .map(|ix| format!("Entry {ix}.\n\n"))
+        .collect::<String>();
+    let mut new = old.clone();
+    for ix in [5, 65, 900, 1700] {
+        let line = format!("Entry {ix}.");
+        new = new.replace(&line, &format!("Added {ix}.\n\n{line}"));
+    }
+    for (mode, region) in [
+        (DiffViewMode::Inline, DiffTextRegion::Inline),
+        (DiffViewMode::Split, DiffTextRegion::SplitRight),
+    ] {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            super::super::super::GitCometView::new(store, events, None, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(960.), px(600.)));
+        let workdir = open_rendered_markdown_diff_in(
+            cx,
+            &view,
+            gitcomet_state::model::RepoId(96),
+            "markdown_map_click",
+            &old,
+            &new,
+            mode,
+        );
+        let pane = crate::view::test_support::diff_renderer(cx, &view);
+        set_diff_scroll_sync_for_test(cx, &view, DiffScrollSync::None);
+        let id = "diff_markdown_preview_scrollbar";
+        assert!(cx.debug_bounds("diff_split_left_scrollbar").is_none());
+        let bar = cx.debug_bounds(id).unwrap();
+        assert_eq!(bar.size.width, px(20.));
+        let ticks = crate::view::test_support::marker_tick_centers(cx, id);
+        assert_eq!(ticks.len(), 2, "{mode:?}");
+        let edge = point(bar.left() + px(15.), bar.bottom() - px(6.));
+        for (index, position) in [(1, ticks[1]), (2, edge)] {
+            cx.simulate_click(position, gpui::Modifiers::default());
+            for _ in 0..4 {
+                draw_and_drain_test_window(cx);
+            }
+            cx.update(|_, app| {
+                let pane = pane.read(app);
+                let edit = pane.marker_spans().unwrap()[index];
+                assert_eq!(
+                    pane.diff_selection_anchor,
+                    Some(edit.first),
+                    "{mode:?} {index}"
+                );
+                assert!(pane.diff_focused_change_block.is_none());
+                let row = pane
+                    .diff_text_hitbox_bounds_for_tests(edit.first, region)
+                    .unwrap();
+                assert!(
+                    row.center().y > bar.top() && row.center().y < bar.bottom(),
+                    "{mode:?} {bar:?} {row:?}"
+                );
+            });
+        }
+        std::fs::remove_dir_all(&workdir).unwrap();
+    }
 }
 
 #[gpui::test]
@@ -2225,9 +2334,7 @@ fn inline_markdown_diff_shows_the_removed_version_before_the_added_one(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(700.0)));
 
     let old_text = "Intro.\n\n| A | B |\n|---|---|\n| 1 | old |\n\nEnd.\n";
@@ -2278,9 +2385,7 @@ fn inline_markdown_diff_shows_the_removed_version_before_the_added_one(
 fn split_markdown_eof_ignores_trailing_alignment_padding(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(105);
     let workdir = std::env::temp_dir().join(format!(
@@ -2397,9 +2502,7 @@ fn split_markdown_eof_ignores_trailing_alignment_padding(cx: &mut gpui::TestAppC
 fn markdown_preview_ignores_the_text_diff_wrap_projection(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(77);
     let workdir = std::env::temp_dir().join(format!(
@@ -2532,9 +2635,7 @@ fn markdown_preview_text_box_starts_where_the_text_is_painted(cx: &mut gpui::Tes
     // be the glyph box. Padding applied to the box itself shifted the highlight
     // left of the text and cut it short at the end of the line.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -2595,9 +2696,7 @@ fn markdown_preview_text_box_starts_where_the_text_is_painted(cx: &mut gpui::Tes
 fn a_markdown_preview_without_a_document_reports_no_matches(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
 
     let repo_id = gitcomet_state::model::RepoId(474);
@@ -2688,9 +2787,7 @@ fn split_markdown_diff_new_side_rows_take_clicks_and_context_menus(cx: &mut gpui
     // under them has to be told apart by its column or the two sides share one
     // element's click state.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(700.0)));
 
     let old_text = "Shared [the docs](https://example.com/docs) paragraph.\n\nOld ending.\n";
@@ -2758,9 +2855,7 @@ fn inline_markdown_diff_keeps_table_rows_whole_when_a_column_is_added(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(700.0)));
 
     let old_text = "| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n";
@@ -2812,9 +2907,7 @@ fn inline_markdown_diff_keeps_table_rows_whole_when_a_column_is_added(
 fn split_markdown_diff_of_an_added_file_says_the_old_side_is_empty(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
 
     let workdir = open_rendered_markdown_diff_in(
@@ -2853,9 +2946,7 @@ fn split_markdown_diff_of_an_added_file_says_the_old_side_is_empty(cx: &mut gpui
 fn inline_code_keeps_the_surrounding_prose_in_the_body_font(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -2898,9 +2989,7 @@ fn switching_between_dark_themes_restyles_an_open_markdown_preview(cx: &mut gpui
     let tab_width = 4;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let set_pane_theme = |cx: &mut gpui::VisualTestContext, theme: AppTheme| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -2966,9 +3055,7 @@ fn switching_between_dark_themes_restyles_an_open_markdown_preview(cx: &mut gpui
 fn code_block_inside_a_list_item_is_indented_with_its_item(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     // Loose on purpose: a tight item currently loses its text (see the parser
     // test `tight_list_item_keeps_its_text_before_a_fenced_code_block`).
     let fixture = RenderedPreviewFixture::open(
@@ -3004,9 +3091,7 @@ fn code_block_inside_a_list_item_is_indented_with_its_item(cx: &mut gpui::TestAp
 fn footnote_definition_shows_its_label(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -3070,9 +3155,7 @@ fn markdown_preview_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
         Err(_) => changelog_markdown(releases),
     };
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1600.0), px(1000.0)));
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -3233,9 +3316,7 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
         .is_none()
         .then(crate::view::enable_stable_cached_views_for_test);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1600.0), px(1000.0)));
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -3530,9 +3611,7 @@ fn a_frame_of_a_long_markdown_preview_builds_only_rows_near_the_viewport(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let source = (0..1_200)
         .map(|ix| format!("Paragraph number {ix}.\n\n"))
         .collect::<String>();
@@ -3568,9 +3647,7 @@ fn a_frame_of_the_markdown_preview_checks_the_preview_surface_a_bounded_number_o
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let source = (0..300)
         .map(|ix| format!("Paragraph number {ix}.\n\n"))
         .collect::<String>();
@@ -3605,9 +3682,7 @@ fn a_reveal_of_a_row_only_the_new_side_draws_brings_that_row_into_view(
     // The old side pads the row the new side inserted, inside its own list.
     // The padded side must not answer the reveal by centring its whole list.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(500.0)));
 
     let items = |insert: bool| {
@@ -3681,9 +3756,7 @@ fn markdown_diff_only_shows_a_side_notice_for_a_present_file(cx: &mut gpui::Test
     // A side missing from the change is not an empty file, and neither is one
     // whose text renders nothing.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
 
     let repo_id = gitcomet_state::model::RepoId(8819);
@@ -3789,9 +3862,7 @@ fn opening_a_conflicted_markdown_preview_parses_off_the_render_path(cx: &mut gpu
     // Three sides of a large file take tens of milliseconds to parse. The frame
     // that opens the preview shows them processing rather than stalling on it.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(8821);
     let workdir = std::env::temp_dir().join(format!(
@@ -3873,9 +3944,7 @@ fn a_frame_of_the_markdown_preview_installs_pointer_listeners_once_per_document(
     // resolves which row a press is over, so a longer document installs no
     // more of them. The rest of the window installs the same number either way.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
 
     let mut frame = |repo_id: u64, name: &str, paragraphs: usize| {
@@ -3922,9 +3991,7 @@ fn a_jump_into_a_long_markdown_preview_comes_to_rest(cx: &mut gpui::TestAppConte
     // sight. Measured at another width than the column lays them out at, each
     // frame threw away every height the other had taken and asked for one more.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
     let source: String = (0..1_200)
         .map(|ix| format!("Paragraph number {ix}.\n\n"))
@@ -3971,9 +4038,7 @@ fn a_conflicted_markdown_file_in_text_mode_is_not_a_markdown_preview(
     // The merge tool shows the conflict's text; the rendered markdown diff it
     // replaces is stale. Search, the text hotkeys, and copy must see the text.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_conflict_text_mode_surface",
         std::process::id()

@@ -621,7 +621,7 @@ pub struct WindowHost(Rc<dyn WindowHostImpl>);
 /// The incident recovered by this process at startup.
 #[doc(hidden)]
 pub struct RecoveredExit(pub crate::StartupExitReport);
-impl gitcomet_ui_kit::gpui::Global for RecoveredExit {}
+gitcomet_ui_kit::global_state!(RecoveredExit);
 
 impl WindowHost {
     /// The local incident currently offered for review by this window.
@@ -629,7 +629,7 @@ impl WindowHost {
         if !self.is_open(cx) {
             return None;
         }
-        cx.try_global::<RecoveredExit>()
+        cx.try_read_global::<RecoveredExit>()
             .map(|exit| exit.0.clone())
             .filter(|report| !report.acknowledged())
     }

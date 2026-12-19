@@ -86,8 +86,7 @@ fn status_window<'a>(
     let state = app_state_with_repo(repo, repo_id);
     let (store, events) = AppStore::new_test(Arc::new(GixBackend));
     store.disable_repo_monitors_for_test();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |this, cx| {
             push_test_state(this, state, cx);

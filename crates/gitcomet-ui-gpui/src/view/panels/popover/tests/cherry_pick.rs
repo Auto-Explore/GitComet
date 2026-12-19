@@ -34,8 +34,7 @@ fn open_confirm<'a>(
 ) {
     let (store, events, repo, _workdir) = create_tracking_store(label);
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         view.update(app, |this, cx| {
@@ -129,8 +128,7 @@ fn start_cherry_pick_asks_whether_to_commit(cx: &mut gpui::TestAppContext) {
     use gitcomet_state::model::{InteractiveCherryPickSetup, RepoState};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     let entries = vec![
         entry(
@@ -203,8 +201,7 @@ fn cherry_pick_colours(
     picked: [&str; 2],
 ) -> Vec<(String, u8)> {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(31);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {

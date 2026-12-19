@@ -805,8 +805,7 @@ fn shortcut_cheat_sheet_searches_dismisses_and_opens_from_the_palette(
 #[gpui::test]
 fn shortcut_dialog_keeps_inside_clicks_and_dismisses_outside(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |view, cx| view.toggle_shortcut_help(window, cx));
     });
@@ -832,8 +831,7 @@ fn shortcut_dialog_keeps_inside_clicks_and_dismisses_outside(cx: &mut gpui::Test
 #[gpui::test]
 fn shortcut_dialog_only_mounts_rows_near_the_viewport(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |view, cx| view.toggle_shortcut_help(window, cx));
     });
@@ -1409,8 +1407,7 @@ fn focused_mergetool_keeps_titlebar_actions_without_repo_tabs_or_command_palette
 #[gpui::test]
 fn window_deactivation_clears_live_pointer_feedback(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, _| window.activate());
     test_support::redraw(cx);
     cx.simulate_mouse_down(
@@ -1855,8 +1852,7 @@ fn toggle_italic_comments_command_flips_the_shared_appearance(cx: &mut gpui::Tes
         "the palette finds the italic comments toggle without a repository"
     );
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     for enabled in [true, false] {
         cx.update(|window, app| {
             view.update(app, |view, cx| {

@@ -22,9 +22,9 @@ use gitcomet_state::session;
 use gitcomet_state::store::AppStore;
 
 use gpui::{
-    Action, AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, DisplayId, KeyBinding,
-    Pixels, Size, TitlebarOptions, Unbind, Window, WindowBounds, WindowDecorations, WindowId,
-    WindowOptions, actions, point, px, size,
+    Action, AnyWindowHandle, App, Bounds, DisplayId, KeyBinding, Pixels, Size, TitlebarOptions,
+    Unbind, Window, WindowBounds, WindowDecorations, WindowId, WindowOptions, actions,
+    context::AppContextEntity, point, px, size,
 };
 #[cfg(any(test, target_os = "macos"))]
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};

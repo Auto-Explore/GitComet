@@ -12,8 +12,7 @@ fn structural_selection_maps_collapsed_rows_and_never_expands_a_block(
     use crate::view::test_support::TestBackend;
     use std::collections::BTreeSet;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         root.read(app).diff_renderer.clone().update(app, |pane, _| {
             let old = "before\nold\nhidden\nhidden\nold tail\nafter\n";
@@ -154,8 +153,7 @@ fn structural_line_keys_follow_the_last_right_click(cx: &mut gpui::TestAppContex
     use crate::view::test_support::TestBackend;
     use std::collections::BTreeSet;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         root.read(app)
             .diff_renderer
@@ -522,8 +520,7 @@ fn a_final_newline_change_draws_the_last_line_once() {
 fn file_view_identity_projection_does_not_store_an_index_per_row(cx: &mut gpui::TestAppContext) {
     use crate::view::test_support::TestBackend;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         root.read(app).diff_renderer.clone().update(app, |pane, _| {
             let count = 100_000;
@@ -628,8 +625,7 @@ fn a_selection_from_a_line_end_leaves_that_line_out(cx: &mut gpui::TestAppContex
     use crate::view::test_support::TestBackend;
     use std::collections::BTreeSet;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         root.read(app).diff_renderer.clone().update(app, |pane, _| {
             pane.diff_view = DiffViewMode::Inline;
@@ -679,8 +675,7 @@ fn right_clicking_a_split_pair_changed_on_one_side_takes_both_lines(cx: &mut gpu
     use crate::view::test_support::TestBackend;
     use std::collections::BTreeSet;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         root.read(app).diff_renderer.clone().update(app, |pane, _| {
             pane.diff_view = DiffViewMode::Split;
@@ -734,8 +729,7 @@ fn right_clicking_a_split_pair_changed_on_one_side_takes_both_lines(cx: &mut gpu
 fn a_right_click_takes_the_selection_only_inside_the_rows_it_takes(cx: &mut gpui::TestAppContext) {
     use crate::view::test_support::TestBackend;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         root.read(app).diff_renderer.clone().update(app, |pane, _| {
             pane.diff_view = DiffViewMode::Split;

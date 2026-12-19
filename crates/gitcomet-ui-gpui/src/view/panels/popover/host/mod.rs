@@ -351,10 +351,7 @@ impl PopoverHost {
             sidebar_pane,
             pinned_branches_by_repo,
         } = init;
-        cx.observe_global::<crate::view::repository_names::RepositoryNames>(
-            repo_picker::names_changed,
-        )
-        .detach();
+        repo_picker::observe_names(cx);
         let preferences = ui_model.read(cx).preferences.clone();
         let state = Arc::clone(&ui_model.read(cx).state);
         let subscription = cx.observe(&ui_model, Self::observe_model);

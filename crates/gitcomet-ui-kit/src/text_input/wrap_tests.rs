@@ -746,7 +746,7 @@ fn wrapped_font_and_viewport_changes_reflow_then_settle(cx: &mut gpui::TestAppCo
                 if font_change {
                     let mut appearance = crate::appearance::current(cx);
                     appearance.ui_font_size_px = 24;
-                    cx.set_global(appearance);
+                    crate::globals::set(cx, appearance);
                 } else {
                     view.width = px(180.0);
                 }

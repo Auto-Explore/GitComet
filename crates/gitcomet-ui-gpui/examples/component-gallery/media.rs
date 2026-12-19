@@ -24,7 +24,7 @@ pub struct Media {
 
 impl Media {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        cx.set_global(Preferences::default());
+        Preferences::default().set(cx);
         let assets = GitCometAssets::default();
         let image = |path, format| {
             let bytes = assets.load(path).unwrap().expect("bundled artwork");
@@ -105,7 +105,7 @@ impl Media {
                             .disabled_reason(choice.disabled_reason(current))
                             .on_select(theme, scale, cx, move |this, _, _, cx| {
                                 let prefs = choice.apply(Preferences::current(cx));
-                                cx.set_global(prefs);
+                                prefs.set(cx);
                                 this.menu = None;
                                 cx.notify();
                             })

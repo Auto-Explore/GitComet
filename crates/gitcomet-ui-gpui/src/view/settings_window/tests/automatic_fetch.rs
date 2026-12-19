@@ -69,8 +69,7 @@ fn automatic_fetch_interval_commits_on_enter_or_blur_and_rejects_invalid_values(
         )]);
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_main, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| open_settings_window(app));
     cx.run_until_parked();
     let settings = cx.update(|_, app| {

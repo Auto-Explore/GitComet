@@ -113,9 +113,7 @@ fn draw_details<'a>(
     &'a mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -424,9 +422,7 @@ mod worktree_uncommitted {
         stale: bool,
     ) -> &mut gpui::VisualTestContext {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
         let worktree_path = summary.path.clone();
         cx.update(|_window, app| {
@@ -493,9 +489,7 @@ mod worktree_uncommitted {
             line_stats,
         };
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
         let edit = cx.update(|_window, app| {
             view.read(app)
@@ -538,9 +532,7 @@ mod worktree_uncommitted {
         };
 
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         let worktree_path = summary.path.clone();
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -630,9 +622,7 @@ mod worktree_uncommitted {
         };
 
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         let worktree_path = summary.path.clone();
         let entries: Arc<[_]> =
             gitcomet_state::model::worktree_inline_diff_entries(&summary).into();

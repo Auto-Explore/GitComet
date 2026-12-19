@@ -5,8 +5,8 @@ use super::{
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::RepoTabSource;
 use gpui::{
-    AppContext as _, Bounds, Context, Div, DragMoveEvent, Pixels, Stateful,
-    StatefulInteractiveElement as _, Window, point, px,
+    Bounds, Context, Div, DragMoveEvent, Pixels, Stateful, StatefulInteractiveElement as _, Window,
+    context::AppContextEntity as _, point, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -212,8 +212,7 @@ mod tests {
     #[gpui::test]
     fn dragging_a_submodule_can_scroll_past_a_pinned_header(cx: &mut gpui::TestAppContext) {
         let (store, events) = AppStore::new_test(Arc::new(test_support::TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.simulate_resize(gpui::size(px(960.0), px(720.0)));
         let parent = PathBuf::from("/work/long-repository-title");
         let mut state = AppState::test_default();

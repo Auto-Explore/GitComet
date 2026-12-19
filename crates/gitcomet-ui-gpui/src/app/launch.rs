@@ -65,6 +65,7 @@ pub(super) struct WindowLaunchConfig {
 pub(super) struct CleanShutdownTracker {
     pub(super) requested: Arc<AtomicBool>,
 }
+gitcomet_ui_kit::global_state!(CleanShutdownTracker);
 
 impl Default for CleanShutdownTracker {
     fn default() -> Self {
@@ -74,17 +75,14 @@ impl Default for CleanShutdownTracker {
     }
 }
 
-impl gpui::Global for CleanShutdownTracker {}
-
 #[derive(Clone)]
 pub(super) struct GitCometBackendGlobal(pub(super) Arc<dyn GitBackend>);
-
-impl gpui::Global for GitCometBackendGlobal {}
+gitcomet_ui_kit::global_state!(GitCometBackendGlobal);
 
 pub(crate) fn repository_settings(
     cx: &App,
 ) -> Option<gitcomet_state::store::repository_settings::RepositorySettings> {
-    let backend = &cx.try_global::<GitCometBackendGlobal>()?.0;
+    let backend = &cx.try_read_global::<GitCometBackendGlobal>()?.0;
     Some(gitcomet_state::store::repository_settings::RepositorySettings::shared(backend.clone()))
 }
 
@@ -618,16 +616,16 @@ pub(super) fn run_windowed_app(
     let handle = application.run(move |cx: &mut App| {
         gitcomet_core::startup_trace::mark("event_loop_callback");
         if let Some(exit) = launch.startup_exit.clone() {
-            cx.set_global(gitcomet_extension_api::host::RecoveredExit(exit));
+            gitcomet_ui_kit::globals::set(cx, gitcomet_extension_api::host::RecoveredExit(exit));
         }
-        cx.set_global(clean_shutdown_tracker);
+        gitcomet_ui_kit::globals::set(cx, clean_shutdown_tracker);
         #[cfg(target_os = "linux")]
         crate::view::wslg::initialize(launch.view_config.view_mode, cx);
         #[cfg(target_os = "windows")]
-        cx.set_global(renderer_session);
+        gitcomet_ui_kit::globals::set(cx, renderer_session);
         crate::ui_probe::start_if_enabled(cx);
         crate::environment::initialize(cx);
-        cx.set_global(GitCometBackendGlobal(Arc::clone(&backend)));
+        gitcomet_ui_kit::globals::set(cx, GitCometBackendGlobal(Arc::clone(&backend)));
         configure_filesystem_journal_storage();
         cx.on_app_quit(|_| {
             AppStore::shutdown_background_fetches();
@@ -1005,7 +1003,7 @@ pub(super) fn open_gitcomet_window(
     })
     .unwrap_or_else(|err| panic!("{}", window_open_failure_message(&err)));
 
-    if let Some(readiness) = cx.try_global::<StartupReadiness>().cloned() {
+    if let Some(readiness) = cx.try_read_global::<StartupReadiness>().cloned() {
         readiness.observe(cx);
     }
 
@@ -1176,7 +1174,7 @@ pub(crate) fn open_extension_workspace(
     cx: &mut App,
 ) -> Result<gitcomet_extension_api::WindowHost, gitcomet_extension_api::HostError> {
     let backend = cx
-        .try_global::<GitCometBackendGlobal>()
+        .try_read_global::<GitCometBackendGlobal>()
         .ok_or(gitcomet_extension_api::HostError::Unsupported)?
         .0
         .clone();

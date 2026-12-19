@@ -22,8 +22,7 @@ fn open_details_menu(
 #[gpui::test]
 fn nested_requests_keep_point_and_bounds_anchors(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| view.update(app, |root, cx| open_details_menu(root, window, cx)));
     cx.run_until_parked();
     let bounds = Bounds::new(point(px(75.), px(43.)), gpui::size(px(44.), px(35.)));
@@ -53,8 +52,7 @@ fn nested_requests_keep_point_and_bounds_anchors(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn deferred_popover_ignores_a_replaced_root_even_when_retained(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (old, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (old, cx) = GitCometView::open_test_window(cx, store, events);
     let replacement = cx.update(|window, app| {
         old.update(app, |root, cx| open_details_menu(root, window, cx));
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));

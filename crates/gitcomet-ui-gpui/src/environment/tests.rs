@@ -1,5 +1,5 @@
 use super::*;
-use gpui::AppContext as _;
+use gpui::context::AppContextEntity as _;
 
 #[test]
 fn selected_gpu_specs_cover_hardware_software_missing_and_partial() {
@@ -95,11 +95,40 @@ fn refresh_keeps_each_live_window_and_removes_closed_windows(cx: &mut gpui::Test
     cx.run_until_parked();
     cx.update(|window, cx| {
         refresh_current(window, cx);
-        assert_eq!(cx.global::<Environment>().0.graphics.len(), 2);
+        assert_eq!(
+            cx.try_read_global::<Environment>()
+                .expect("Environment global")
+                .0
+                .graphics
+                .len(),
+            2
+        );
         second
             .update(cx, |_, window, _| window.remove_window())
             .unwrap();
     });
     cx.run_until_parked();
-    cx.update(|_, cx| assert_eq!(cx.global::<Environment>().0.graphics.len(), 1));
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.try_read_global::<Environment>()
+                .expect("Environment global")
+                .0
+                .graphics
+                .len(),
+            1
+        )
+    });
+}
+
+#[gpui::test]
+fn collection_starts_after_something_subscribed(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        // Subscribing stores a default environment, which is not a started one.
+        let _subscription = gitcomet_ui_kit::globals::on_change::<Environment>(cx, |_| {});
+        initialize(cx);
+        assert!(
+            responsiveness::is_started(cx),
+            "initialize took the subscriber's default for a started collection"
+        );
+    });
 }

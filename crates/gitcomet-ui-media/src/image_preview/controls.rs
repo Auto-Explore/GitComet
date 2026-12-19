@@ -32,11 +32,11 @@ struct ZoomMenuTarget {
 
 #[derive(Default)]
 struct MenuTarget(std::collections::HashMap<gpui::WindowId, ZoomMenuTarget>);
-impl gpui::Global for MenuTarget {}
+gitcomet_ui_kit::global_state!(MenuTarget);
 
 pub fn apply_menu_zoom(zoom: Zoom, window: &Window, cx: &mut App) {
     if let Some(target) = cx
-        .try_global::<MenuTarget>()
+        .try_read_global::<MenuTarget>()
         .and_then(|target| target.0.get(&window.window_handle().window_id()))
         .cloned()
         && let Some(group) = target.group.upgrade()
@@ -115,11 +115,14 @@ impl<V: 'static> Controls<V> {
                             side,
                             target: group.read(cx).target.clone(),
                         });
-                        let targets = &mut cx.default_global::<MenuTarget>().0;
-                        targets.retain(|id, entry| *id != window_id && entry.group.is_upgradable());
-                        if let Some(target) = target {
-                            targets.insert(window_id, target);
-                        }
+                        gitcomet_ui_kit::globals::update_default::<MenuTarget, _>(cx, |targets| {
+                            targets.0.retain(|id, entry| {
+                                *id != window_id && entry.group.is_upgradable()
+                            });
+                            if let Some(target) = target {
+                                targets.0.insert(window_id, target);
+                            }
+                        });
                         open_menu(this, section, id.clone(), event.position(), window, cx);
                     }
                     Control::Zoom(zoom) => group.update(cx, |group, cx| {

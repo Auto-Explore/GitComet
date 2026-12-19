@@ -7,7 +7,7 @@ use crate::preference_writer::PreferenceWriter;
 use crate::view::preference_change::PreferenceChange;
 use crate::view::preferences::SidebarPreferences;
 use gitcomet_state::session;
-use gpui::{App, AppContext as _};
+use gpui::{App, context::AppContextTask as _};
 use std::sync::OnceLock;
 
 /// Newer preferences win when two writes are queued.
@@ -19,16 +19,16 @@ fn sidebar_preferences_writer() -> &'static PreferenceWriter {
 /// Window updates and disk writes are asynchronous. New windows and edits
 /// made before either completes must see the latest preferences.
 struct SidebarSections(SidebarPreferences);
-impl gpui::Global for SidebarSections {}
+gitcomet_ui_kit::global_state!(SidebarSections);
 
 pub(in crate::view) fn current_sidebar_preferences(cx: &App) -> Option<SidebarPreferences> {
-    cx.try_global::<SidebarSections>()
+    cx.try_read_global::<SidebarSections>()
         .map(|sections| sections.0.clone())
 }
 
 /// Saves `preferences` and applies them to every window.
 pub(in crate::view) fn publish_sidebar_preferences(preferences: SidebarPreferences, cx: &mut App) {
-    cx.set_global(SidebarSections(preferences.clone()));
+    gitcomet_ui_kit::globals::set(cx, SidebarSections(preferences.clone()));
     let writer = sidebar_preferences_writer().clone();
     let sequence = writer.next();
     cx.background_spawn(async move {

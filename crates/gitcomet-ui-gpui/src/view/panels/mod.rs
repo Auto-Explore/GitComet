@@ -519,6 +519,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffShowLineNumbers {
         enabled: bool,
     },
+    SetShowMarkerMap {
+        enabled: bool,
+    },
     SetItalicComments {
         enabled: bool,
     },

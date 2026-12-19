@@ -112,8 +112,7 @@ fn assert_keys_redraw_only_the_diff<T: Copy + Default + PartialEq + std::fmt::De
 #[gpui::test]
 fn diff_navigation_keys_redraw_only_the_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
@@ -173,8 +172,7 @@ fn diff_navigation_keys_redraw_only_the_diff(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn fallback_diff_keys_redraw_only_the_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         app.clear_key_bindings();
         crate::app::install_global_diff_shortcut_fallback_for_test(app);

@@ -17,24 +17,22 @@ thread_local! {
 /// renders empty once the epoch moves on, so clicks always hide tooltips.
 #[derive(Default)]
 pub struct TooltipDismissEpoch(u64);
-
-impl gpui::Global for TooltipDismissEpoch {}
+crate::observed_global_state!(TooltipDismissEpoch);
 
 #[derive(Default)]
 pub struct TooltipOverlaySuppression {
     all_windows: bool,
     windows: rustc_hash::FxHashSet<gpui::WindowId>,
 }
-
-impl gpui::Global for TooltipOverlaySuppression {}
+crate::observed_global_state!(TooltipOverlaySuppression);
 
 pub fn set_tooltips_suppressed_by_overlay(open: bool, cx: &mut App) {
     if cx
-        .try_global::<TooltipOverlaySuppression>()
+        .try_read_global::<TooltipOverlaySuppression>()
         .is_some_and(|s| s.all_windows)
         != open
     {
-        cx.update_default_global::<TooltipOverlaySuppression, _>(|state, _| {
+        crate::globals::update_default::<TooltipOverlaySuppression, _>(cx, |state| {
             state.all_windows = open
         });
     }
@@ -42,11 +40,11 @@ pub fn set_tooltips_suppressed_by_overlay(open: bool, cx: &mut App) {
 
 pub fn set_window_tooltips_suppressed(window: gpui::WindowId, open: bool, cx: &mut App) {
     if cx
-        .try_global::<TooltipOverlaySuppression>()
+        .try_read_global::<TooltipOverlaySuppression>()
         .is_some_and(|s| s.windows.contains(&window))
         != open
     {
-        cx.update_default_global::<TooltipOverlaySuppression, _>(|state, _| {
+        crate::globals::update_default::<TooltipOverlaySuppression, _>(cx, |state| {
             if open {
                 state.windows.insert(window);
             } else {
@@ -57,7 +55,7 @@ pub fn set_window_tooltips_suppressed(window: gpui::WindowId, open: bool, cx: &m
 }
 
 pub fn tooltips_suppressed_by_overlay(cx: &App) -> bool {
-    cx.try_global::<TooltipOverlaySuppression>()
+    cx.try_read_global::<TooltipOverlaySuppression>()
         .is_some_and(|state| {
             state.all_windows
                 || cx
@@ -67,7 +65,7 @@ pub fn tooltips_suppressed_by_overlay(cx: &App) -> bool {
 }
 
 pub fn current_tooltip_dismiss_epoch(cx: &App) -> u64 {
-    cx.try_global::<TooltipDismissEpoch>()
+    cx.try_read_global::<TooltipDismissEpoch>()
         .map(|epoch| epoch.0)
         .unwrap_or(0)
 }
@@ -81,7 +79,7 @@ pub fn dismiss_tooltips_on_mouse_down(cx: &mut App) {
 /// Retracts existing bubbles when a keyboard action opens an overlay too.
 pub fn dismiss_tooltips(cx: &mut App) {
     let next = current_tooltip_dismiss_epoch(cx).wrapping_add(1);
-    cx.set_global(TooltipDismissEpoch(next));
+    crate::globals::set(cx, TooltipDismissEpoch(next));
 }
 
 /// How a piece of tooltip text reads.
@@ -321,8 +319,10 @@ fn tooltip_view(
 ) -> AnyView {
     let epoch = current_tooltip_dismiss_epoch(cx);
     AnyView::from(cx.new(|cx| {
-        let epoch_observer = cx.observe_global::<TooltipDismissEpoch>(|_, cx| cx.notify());
-        let overlay_observer = cx.observe_global::<TooltipOverlaySuppression>(|_, cx| cx.notify());
+        let epoch_observer =
+            crate::globals::subscribe::<TooltipDismissEpoch, _>(cx, |_, cx| cx.notify());
+        let overlay_observer =
+            crate::globals::subscribe::<TooltipOverlaySuppression, _>(cx, |_, cx| cx.notify());
         TooltipBubbleView {
             theme,
             content,

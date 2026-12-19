@@ -2526,8 +2526,7 @@ fn first_session(store: &AppStore) -> u64 {
 fn snapshot_panes_diff_texts_without_a_repository(cx: &mut gpui::TestAppContext) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     publish(cx, &view, Arc::new(AppState::test_default()));
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let pane = cx.update(|_window, app| {
@@ -2710,8 +2709,7 @@ fn patch_snapshot_only_materializes_visible_pairs_and_split_pages(
     let snapshot = DiffSnapshot::from_patch("file", Diff::from_unified(target, &patch));
     install_example(test_cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        test_cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(test_cx, store, events);
     let pane = cx.update(|_, app| {
         view.read(app)
             .extension_window
@@ -2774,8 +2772,7 @@ fn hosted_search_counts_raw_source_lines_without_changing_navigation(
     use gitcomet_extension_api::DiffLayout;
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let target = DiffTarget::working_tree("search.txt".into(), DiffArea::Unstaged);
     let snapshots = [
         DiffSnapshot::new(
@@ -2920,8 +2917,7 @@ fn hosted_search_keeps_raw_markdown_while_navigation_uses_rendered_text(
 ) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_, app| {
         view.read(app)
             .extension_window
@@ -2976,8 +2972,7 @@ fn snapshot_markdown_images_resolve_relative_and_absolute_document_paths(
     let document = docs.join("readme.md");
     install_example(test_cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        test_cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(test_cx, store, events);
     let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
     let panes = [document.strip_prefix(&cwd).unwrap().to_path_buf(), document].map(|path| {
         let pane = cx.update(|_, app| {
@@ -3124,8 +3119,7 @@ fn a_pane_at_the_default_layout_follows_the_diff_setting(cx: &mut gpui::TestAppC
     use gitcomet_extension_api::DiffLayout;
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     // The setting's own default is Split; the user chose Inline.
     app_cx.update(|_window, app| {
@@ -3356,8 +3350,7 @@ fn diff_engine_override_is_local_and_survives_snapshot_navigation(cx: &mut gpui:
     use gitcomet_core::diff_engine::DiffEngine;
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, app_cx) = GitCometView::open_test_window(cx, store, events);
     let (pane, other) = app_cx.update(|_, app| {
         let host = root.read(app).extension_window.as_ref().unwrap().host();
         let snapshot = || DiffSnapshot::from_patch("file.rs", gitcomet_core::domain::Diff::from_unified(
@@ -3946,8 +3939,7 @@ fn a_pane_draws_its_owners_bar(cx: &mut gpui::TestAppContext) {
     use gitcomet_extension_api::{DiffBar, DiffBarItem, DiffFileNavigation, DiffLineRange};
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     let host =
         app_cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());

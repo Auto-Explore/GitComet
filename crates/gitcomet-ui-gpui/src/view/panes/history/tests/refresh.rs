@@ -16,8 +16,7 @@ pub(in super::super) fn mount(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_test = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = RepoState::new_opening(
         RepoId(1),
         RepoSpec {
@@ -3549,7 +3548,7 @@ fn indexed_history_rows_tile_without_gaps_at_a_fractional_row_height(
 ) {
     cx.update(|app| {
         crate::appearance::pin_density_for_test(app, crate::appearance::UiDensity::Comfortable);
-        app.update_global::<crate::appearance::Appearance, _>(|appearance, _| {
+        gitcomet_ui_kit::globals::update::<crate::appearance::Appearance, _>(app, |appearance| {
             appearance.ui_font_size_px = 15;
         });
     });

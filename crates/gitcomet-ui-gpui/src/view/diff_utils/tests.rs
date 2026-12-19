@@ -742,18 +742,3 @@ fn diff_text_display_len_expands_tabs_without_allocating() {
     assert_eq!(diff_text_display_len(tab_width, "\twide\tcell"), 16);
     assert_eq!(diff_text_display_len(tab_width, "ab\tc"), 5);
 }
-
-#[test]
-fn scrollbar_markers_from_visible_ranges_matches_per_row_flags() {
-    let per_row = scrollbar_markers_from_flags(20, |ix| {
-        if (3..7).contains(&ix) {
-            1
-        } else if (10..12).contains(&ix) {
-            2
-        } else {
-            0
-        }
-    });
-    let ranged = scrollbar_markers_from_visible_ranges(20, [(3, 7, 1), (10, 12, 2)]);
-    assert_eq!(ranged, per_row);
-}

@@ -525,7 +525,12 @@ pub(super) fn cached(
     })
 }
 
-pub(super) fn names_changed(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
+/// Keeps an open "all repositories" picker's labels current.
+pub(super) fn observe_names(cx: &mut gpui::Context<PopoverHost>) {
+    gitcomet_ui_kit::globals::subscribe::<RepositoryNames, _>(cx, names_changed).detach();
+}
+
+fn names_changed(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
     if !matches!(
         this.popover,
         Some(PopoverKind::RepoPicker {

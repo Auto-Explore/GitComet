@@ -378,8 +378,7 @@ fn opening_waits_for_shared_folds_before_requesting_lazy_sidebar_sections(
 #[gpui::test]
 fn shared_snapshots_update_sidebar_menus_and_every_file_list(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = long_list_tests::branch_fixture(10);
     let first_id = state.repos[0].id;
     let second_id = RepoId(first_id.0 + 1);

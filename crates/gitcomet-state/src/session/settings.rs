@@ -53,6 +53,7 @@ pub struct UiSettings {
     pub diff_word_wrap: Option<bool>,
     pub diff_tab_size: Option<u8>,
     pub diff_show_line_numbers: Option<bool>,
+    pub show_marker_map: Option<bool>,
     pub remote_markdown_image_policy: Option<String>,
     pub allowed_remote_protocols: Option<BTreeSet<String>>,
     pub check_for_updates_on_startup: Option<bool>,
@@ -175,8 +176,12 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
     update_session_file(path, |file| apply_ui_settings(file, settings))
 }
 
-pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) -> SessionUpdate {
+pub(super) fn apply_ui_settings(
+    file: &mut UiSessionFile,
+    mut settings: UiSettings,
+) -> SessionUpdate {
     let mut outcome = SessionUpdate::Unchanged;
+    apply_converted_ui_settings(file, &mut settings, &mut outcome);
     macro_rules! apply_setting {
         ($field:ident) => {
             if let Some(value) = settings.$field {
@@ -185,27 +190,9 @@ pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) 
         };
     }
 
-    if settings.window_width.is_some() && settings.window_height.is_some() {
-        outcome.set(&mut file.window_width, settings.window_width);
-        outcome.set(&mut file.window_height, settings.window_height);
-    }
     apply_setting!(sidebar_width);
     apply_setting!(details_width);
     apply_setting!(sidebar_collapsed);
-    if let Some(items) = settings.repo_sidebar_collapsed_items {
-        let items = path_keyed_string_sets_to_storage(items);
-        outcome.set(
-            &mut file.repo_sidebar_collapsed_items,
-            (!items.is_empty()).then_some(items),
-        );
-    }
-    if let Some(items) = settings.repo_sidebar_pinned_branches {
-        let items = path_keyed_string_sets_to_storage(items);
-        outcome.set(
-            &mut file.repo_sidebar_pinned_branches,
-            (!items.is_empty()).then_some(items),
-        );
-    }
     apply_setting!(theme_mode);
     apply_setting!(ui_scale_percent);
     apply_setting!(image_sampling_mode);
@@ -256,6 +243,7 @@ pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) 
     apply_setting!(auto_save_file_edits);
     apply_setting!(open_next_file_after_last_change);
     apply_setting!(diff_show_line_numbers);
+    apply_setting!(show_marker_map);
     apply_setting!(change_tracking_height);
     apply_setting!(untracked_height);
     apply_setting!(history_branch_names);
@@ -266,23 +254,9 @@ pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) 
     apply_setting!(history_show_sha);
     apply_setting!(terminal_external_mode);
     apply_setting!(terminal_external_program);
-    if let Some(value) = settings.terminal_external_args {
-        let values = value
-            .into_iter()
-            .map(|arg| arg.trim().to_string())
-            .filter(|arg| !arg.is_empty())
-            .collect::<Vec<_>>();
-        outcome.set(&mut file.terminal_external_args, Some(values));
-    }
     apply_setting!(terminal_action_bar_target);
     apply_setting!(history_show_tags);
     apply_setting!(history_verify_commit_signatures);
-    if let Some(enabled) = settings.history_verify_commit_signatures {
-        outcome.set(
-            &mut file.history_verify_commit_signatures_opt_in,
-            Some(enabled),
-        );
-    }
     apply_setting!(history_highlight_commit_chain);
     apply_setting!(file_browser_follow_selected_commit);
     apply_setting!(annex_hide_bookkeeping_refs);
@@ -293,9 +267,6 @@ pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) 
     apply_setting!(history_hidden_refs_enabled);
     apply_setting!(history_hidden_ref_presets);
     apply_setting!(history_hidden_ref_prefixes);
-    if let Some(value) = settings.default_history_mode {
-        outcome.set(&mut file.default_history_mode, Some(value.into()));
-    }
     apply_setting!(default_tag_type);
     apply_setting!(git_activity_auto_open);
     apply_setting!(fetch_prune_deleted_remote_branches);
@@ -303,26 +274,69 @@ pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) 
     apply_setting!(auto_fetch_enabled);
     apply_setting!(auto_fetch_interval_minutes);
     apply_setting!(recommend_repo_maintenance);
-    if let Some(path) = settings.git_executable_path {
+
+    outcome
+}
+
+/// The settings stored in another shape than the patch carries them.
+fn apply_converted_ui_settings(
+    file: &mut UiSessionFile,
+    settings: &mut UiSettings,
+    outcome: &mut SessionUpdate,
+) {
+    if settings.window_width.is_some() && settings.window_height.is_some() {
+        outcome.set(&mut file.window_width, settings.window_width);
+        outcome.set(&mut file.window_height, settings.window_height);
+    }
+    if let Some(items) = settings.repo_sidebar_collapsed_items.take() {
+        let items = path_keyed_string_sets_to_storage(items);
+        outcome.set(
+            &mut file.repo_sidebar_collapsed_items,
+            (!items.is_empty()).then_some(items),
+        );
+    }
+    if let Some(items) = settings.repo_sidebar_pinned_branches.take() {
+        let items = path_keyed_string_sets_to_storage(items);
+        outcome.set(
+            &mut file.repo_sidebar_pinned_branches,
+            (!items.is_empty()).then_some(items),
+        );
+    }
+    if let Some(value) = settings.terminal_external_args.take() {
+        let values = value
+            .into_iter()
+            .map(|arg| arg.trim().to_string())
+            .filter(|arg| !arg.is_empty())
+            .collect::<Vec<_>>();
+        outcome.set(&mut file.terminal_external_args, Some(values));
+    }
+    if let Some(enabled) = settings.history_verify_commit_signatures {
+        outcome.set(
+            &mut file.history_verify_commit_signatures_opt_in,
+            Some(enabled),
+        );
+    }
+    if let Some(value) = settings.default_history_mode.take() {
+        outcome.set(&mut file.default_history_mode, Some(value.into()));
+    }
+    if let Some(path) = settings.git_executable_path.take() {
         outcome.set(
             &mut file.git_executable_path,
             path.map(|path| path_storage_key(&path)),
         );
     }
-    if let Some(editor) = settings.external_code_editor {
+    if let Some(editor) = settings.external_code_editor.take() {
         outcome.set(
             &mut file.external_code_editor,
             editor.map(external_code_editor_to_file),
         );
     }
-    if let Some(command) = settings.external_diff_command {
+    if let Some(command) = settings.external_diff_command.take() {
         outcome.set(&mut file.external_diff_command, command);
     }
-    if let Some(command) = settings.external_merge_command {
+    if let Some(command) = settings.external_merge_command.take() {
         outcome.set(&mut file.external_merge_command, command);
     }
-
-    outcome
 }
 
 /// The focused mergetool's window size, kept apart from the legacy

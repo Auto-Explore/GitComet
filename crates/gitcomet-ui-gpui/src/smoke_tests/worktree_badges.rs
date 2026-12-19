@@ -6,9 +6,7 @@ fn branch_worktree_badge_precedes_the_actions_button_and_right_click_opens_the_b
 ) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_branch_worktree_menu_{}",
@@ -93,9 +91,7 @@ fn a_cut_worktree_branch_name_is_whole_in_the_rows_tooltip(cx: &mut gpui::TestAp
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     cx.simulate_resize(gpui::size(px(760.0), px(440.0)));
 
@@ -159,9 +155,7 @@ fn worktree_row_is_one_line_from_its_icon_to_its_activity_time(cx: &mut gpui::Te
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     cx.simulate_resize(gpui::size(px(1200.0), px(440.0)));
 
@@ -259,9 +253,7 @@ fn worktree_row_is_one_line_from_its_icon_to_its_activity_time(cx: &mut gpui::Te
 fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_appears_{}",
@@ -312,9 +304,7 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
 fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_disappears_{}",
@@ -387,9 +377,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
 fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_detach_{}",
@@ -474,9 +462,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
 fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_move_{}",
@@ -573,9 +559,7 @@ fn a_detached_worktree_item_is_named_by_its_folder_and_says_detached(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_detached_badge_hidden_{}",
@@ -621,9 +605,7 @@ fn a_detached_worktree_item_is_named_by_its_folder_and_says_detached(
 fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_reload_{}",
@@ -724,9 +706,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
 fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_sidebar_cycle_{}",

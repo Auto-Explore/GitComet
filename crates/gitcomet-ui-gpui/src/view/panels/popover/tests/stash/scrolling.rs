@@ -6,7 +6,7 @@ use gpui::{point, px};
 use std::fs;
 
 #[gpui::test]
-fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
+fn stash_collapsed_headers_scroll_with_text_while_hunk_checks_stay_pinned(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::view::{DiffTextRegion, DiffViewMode};
@@ -24,8 +24,7 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
         base.replace("row 40 ", "inserted\nrow 40 "),
     )
     .unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_8");
@@ -71,7 +70,7 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
                 "{mode:?} separator should start after one selection gutter at {expected:?}, got {:?}",
                 header.left()
             );
-            assert!((header.right() - scroll.bounds().right()).abs() <= px(1.));
+            assert!(header.right() >= scroll.bounds().right() - px(1.));
             let text = &pane.diff_text_hitboxes[&(1, region)];
             (scroll, text.bounds.left())
         });
@@ -89,11 +88,30 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
                 "an insertion has no changed words on top of its line tint"
             );
         });
+        let gap = (checkbox.right() + header.left()) / 2.;
+        assert!(gap > checkbox.right());
+        scroll.set_offset(point(gap - reveal.center().x, px(0.)));
+        refresh_and_draw(cx);
+        assert!((cx.debug_bounds(up).unwrap().center().x - gap).abs() <= px(1.));
+        click_debug_selector(cx, up);
+        refresh_and_draw(cx);
+        cx.update(|_, app| {
+            assert_eq!(
+                renderer.read(app).diff_visible_len(),
+                9,
+                "the gutter covers the arrow"
+            );
+        });
         scroll.set_offset(point(px(-140.), px(0.)));
         refresh_and_draw(cx);
         assert!(scroll.offset().x < px(0.));
-        assert_eq!(cx.debug_bounds(shell).unwrap().left(), header.left());
-        assert_eq!(cx.debug_bounds(up).unwrap().left(), reveal.left());
+        let moved = cx.debug_bounds(shell).unwrap();
+        assert_eq!(moved.left() - header.left(), scroll.offset().x);
+        assert!(moved.right() >= scroll.bounds().right() - px(1.));
+        assert_eq!(
+            cx.debug_bounds(up).unwrap().left() - reveal.left(),
+            scroll.offset().x
+        );
         assert_eq!(
             cx.debug_bounds("stash_patch_4").unwrap().left(),
             checkbox.left()
@@ -113,6 +131,8 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
             };
             assert_eq!(host.stash_file_state("0.txt"), expected);
         });
+        scroll.set_offset(point(px(0.), px(0.)));
+        refresh_and_draw(cx);
         if mode == DiffViewMode::Split {
             click_debug_selector(cx, up);
             refresh_and_draw(cx);
@@ -122,7 +142,6 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
                 assert!(pane.collapsed_diff_hidden_up_rows(4) < 37);
             });
         }
-        scroll.set_offset(point(px(0.), px(0.)));
     }
 }
 
@@ -137,8 +156,7 @@ fn revealing_the_gap_between_stash_hunks_keeps_both_git_selections(cx: &mut gpui
     git(root, &["add", "0.txt"]);
     git(root, &["commit", "-qm", "base", "--", "0.txt"]);
     fs::write(root.join("0.txt"), &both).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_select_all");
     click_debug_selector(cx, "stash_file_0");
@@ -179,8 +197,7 @@ fn stash_uses_the_editor_row_height_without_extra_headers_for_a_fully_visible_fi
     use crate::view::panes::diff::{device_snapped, list_row_pitch};
 
     let (_dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
@@ -227,8 +244,7 @@ fn stash_uses_the_editor_row_height_without_extra_headers_for_a_fully_visible_fi
 fn stash_diff_reuses_its_frame_when_the_message_changes(cx: &mut gpui::TestAppContext) {
     let _cached_views = crate::view::enable_stable_cached_views_for_test();
     let (_dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
@@ -278,8 +294,7 @@ fn stash_split_scroll_keeps_the_columns_together_and_offscreen_rows_paged(
     let (dir, store, events, _) = stash_store();
     let root = dir.path();
     edit_every_tenth_line(root, "0.txt");
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_diff_view_mode(crate::view::DiffViewMode::Split, cx)
@@ -363,8 +378,7 @@ fn stash_large_replacement_only_highlights_visible_pairs(cx: &mut gpui::TestAppC
     git(root, &["add", "0.txt"]);
     git(root, &["commit", "-qm", "base", "--", "0.txt"]);
     fs::write(root.join("0.txt"), text("new")).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_diff_view_mode(DiffViewMode::Inline, cx)
@@ -440,8 +454,7 @@ fn stash_and_main_diff_scroll_timing(cx: &mut gpui::TestAppContext) {
             && data.diff.ready().is_some()
             && matches!(data.diff_file.ready(), Some(Some(_)))
     });
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.update(|_, app| {
         view.update(app, |view, cx| {

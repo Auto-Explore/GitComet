@@ -110,8 +110,7 @@ fn choose_popover_anchor_corner_prefers_side_with_more_space() {
 #[gpui::test]
 fn reword_dialog_with_long_squash_message_stays_within_viewport(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let description = (0..120)
         .map(|ix| format!("Squashed commit message {ix}"))

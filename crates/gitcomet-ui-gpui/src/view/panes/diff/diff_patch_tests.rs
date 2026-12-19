@@ -3,8 +3,7 @@ use crate::view::*;
 #[gpui::test]
 fn structural_context_menu_opens_without_installed_extensions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         assert!(root.read(app).extension_window.is_none());
         root.read(app)
@@ -33,8 +32,7 @@ fn structural_context_menu_opens_without_installed_extensions(cx: &mut gpui::Tes
 #[gpui::test]
 fn structural_unstage_explains_the_linked_worktree_restriction(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let renderer = crate::view::test_support::diff_renderer(cx, &root);
     cx.update(|window, app| {
         renderer.update(app, |pane, cx| {

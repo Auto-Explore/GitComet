@@ -88,9 +88,7 @@ fn selection(
 #[gpui::test]
 fn commit_file_tree_shift_click_spans_drawn_files(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(162);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -141,9 +139,7 @@ fn commit_file_tree_shift_click_spans_drawn_files(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn commit_file_selection_apply_skips_submodules(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(163);
     let mut submodule = file("vendor/lib");
     submodule.is_submodule = true;
@@ -218,9 +214,7 @@ fn commit_tree_view(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, _cx| {
@@ -371,9 +365,7 @@ fn folder_menu_collapses_and_expands_everything_under_it(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn commit_file_click_opens_a_renamed_file_from_its_old_path(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(164);
     push_commit(
         &view,
@@ -461,9 +453,7 @@ fn first_row_follow_filtered(
     filter: crate::view::rows::CommitFileFilter,
 ) -> DiffTarget {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(163);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {

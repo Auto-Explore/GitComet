@@ -19,6 +19,13 @@ fn reads_own_working_tree(target: &DiffTarget) -> bool {
     }
 }
 
+fn reads_working_tree_file(source: &FileSource) -> bool {
+    match source {
+        FileSource::WorkingDirectory => true,
+        FileSource::Commit(_) | FileSource::Branch(_) => false,
+    }
+}
+
 impl PopoverKind {
     pub(in crate::view) fn working_tree_repository(
         &self,
@@ -251,10 +258,7 @@ impl PopoverHost {
             }
             ContextMenuAction::OpenFileContent {
                 repo_id, source, ..
-            } => match source {
-                FileSource::WorkingDirectory => Some(*repo_id),
-                FileSource::Commit(_) | FileSource::Branch(_) => None,
-            },
+            } => reads_working_tree_file(source).then_some(*repo_id),
             ContextMenuAction::RunLargeFileCommand { repo_id, command } => {
                 command.repository_requirement().needs_working_tree().then_some(*repo_id)
             }
@@ -348,6 +352,7 @@ impl PopoverHost {
             | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }
             | ContextMenuAction::SetDiffWordWrap { .. }
             | ContextMenuAction::SetDiffShowLineNumbers { .. }
+            | ContextMenuAction::SetShowMarkerMap { .. }
             | ContextMenuAction::SetItalicComments { .. }
             | ContextMenuAction::SetExplorerVisibility { .. }
             | ContextMenuAction::SetChangeTrackingView { .. }

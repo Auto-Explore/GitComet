@@ -1,5 +1,5 @@
 use super::*;
-use crate::kit::{TextInput, TextInputOptions};
+use crate::kit::TextInput;
 use crate::view::components::{
     PICKER_LIST_MAX_HEIGHT_PX, PickerPrompt, PickerPromptGeometry, PickerPromptItem,
     PickerPromptLayout, PickerPromptOrder, picker_prompt_layout, picker_prompt_layout_ordered,
