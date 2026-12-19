@@ -52,6 +52,43 @@ fn diff_mode_menu_follows_the_pane_when_the_preference_differs(cx: &mut gpui::Te
     });
 }
 
+#[gpui::test]
+fn a_pane_without_a_stream_does_not_offer_scrolling_through_all_files(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                let offers = |host: &PopoverHost, cx: &gpui::Context<PopoverHost>| {
+                    host.context_menu_model(&PopoverKind::DiffMenu(DiffMenu::ContentMode), cx)
+                        .expect("diff mode menu")
+                        .items
+                        .iter()
+                        .any(|item| {
+                            matches!(
+                                item,
+                                ContextMenuItem::Entry { action, .. }
+                                    if matches!(
+                                        action.as_ref(),
+                                        ContextMenuAction::SetDiffStream { .. }
+                                    )
+                            )
+                        })
+                };
+                assert!(offers(host, cx), "the window's own pane has the stream");
+                host.diff_renderer
+                    .update(cx, |pane, _| pane.stream.view = None);
+                assert!(
+                    !offers(host, cx),
+                    "a pane given no stream, as a hosted one is, cannot switch the window's"
+                );
+            });
+        });
+    });
+}
+
 fn open_repository() -> AppState {
     let mut repo = RepoState::new_opening(
         RepoId(1),
