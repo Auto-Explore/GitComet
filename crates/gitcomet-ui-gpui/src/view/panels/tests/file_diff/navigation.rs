@@ -491,13 +491,19 @@ fn next_after_a_wrap_change_advances_from_the_same_source_block(cx: &mut gpui::T
     let pane = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|window, app| {
         pane.update(app, |pane, cx| {
-            let marker_starts = |markers: &[crate::view::components::ScrollbarMarker]| {
-                markers
-                    .iter()
-                    .map(|marker| marker.start)
-                    .collect::<Vec<_>>()
-            };
-            let starts = marker_starts(&pane.diff_scrollbar_markers_cache);
+            let marker_starts =
+                |pane: &mut DiffRenderer,
+                 window: &gpui::Window,
+                 cx: &mut gpui::Context<DiffRenderer>| {
+                    pane.prepare_text_map(cx);
+                    pane.measure_text_map(window, cx);
+                    pane.marker_spans()
+                        .unwrap()
+                        .iter()
+                        .map(|marker| marker.top)
+                        .collect::<Vec<_>>()
+                };
+            let starts = marker_starts(pane, window, cx);
             assert!(!starts.is_empty());
             pane.diff_jump_next();
             let first = pane.live_focused_change_block().unwrap().rows.clone();
@@ -509,7 +515,7 @@ fn next_after_a_wrap_change_advances_from_the_same_source_block(cx: &mut gpui::T
             pane.ensure_diff_wrap_visible_rows(window, cx);
             let wrapped = pane.diff_nav_entries();
             assert!(wrapped[0] > plain[0]);
-            assert_ne!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
+            assert_ne!(marker_starts(pane, window, cx), starts);
             assert_eq!(pane.diff_selection_anchor, Some(wrapped[0]));
             assert_eq!(pane.live_focused_change_block().unwrap().rows, first);
             pane.set_default_tab_size(8, cx);
@@ -528,13 +534,13 @@ fn next_after_a_wrap_change_advances_from_the_same_source_block(cx: &mut gpui::T
             assert_eq!(pane.diff_selection_anchor, Some(plain[1]));
             pane.diff_jump_prev();
             assert_eq!(pane.diff_selection_anchor, Some(plain[0]));
-            assert_eq!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
+            assert_eq!(marker_starts(pane, window, cx), starts);
 
             pane.set_default_tab_size(4, cx);
             pane.sync_display_tab_width(cx);
             pane.ensure_diff_visible_indices();
             pane.ensure_diff_wrap_visible_rows(window, cx);
-            assert_eq!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
+            assert_eq!(marker_starts(pane, window, cx), starts);
         })
     });
 }

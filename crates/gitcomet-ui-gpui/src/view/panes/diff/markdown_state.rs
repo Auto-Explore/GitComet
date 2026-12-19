@@ -73,12 +73,6 @@ pub(in crate::view) struct DiffMarkdownPreview {
     /// whose row indices overlap.
     pub(in crate::view) block_scrolls: [rows::MarkdownDocumentBlockScrolls; 3],
     pub(in crate::view) layouts: [rows::MarkdownDocumentLayoutCache; 3],
-    /// Where the diff drew its changes last frame, which preview and layout
-    /// that frame drew, and the one a follow-up frame was already asked for to
-    /// measure.
-    pub(in crate::view) change_extents: rows::MarkdownChangeExtents,
-    pub(in crate::view) change_extents_key: Option<(u64, DiffViewMode)>,
-    pub(in crate::view) change_extents_requested: Option<(u64, DiffViewMode)>,
 }
 
 impl Default for DiffMarkdownPreview {
@@ -93,14 +87,18 @@ impl Default for DiffMarkdownPreview {
             cache_target: None,
             block_scrolls: Default::default(),
             layouts: Default::default(),
-            change_extents: Default::default(),
-            change_extents_key: None,
-            change_extents_requested: None,
         }
     }
 }
 
 impl DiffMarkdownPreview {
+    pub(in crate::view) fn layout(&self, view: DiffViewMode) -> &rows::MarkdownDocumentLayoutCache {
+        &self.layouts[match view {
+            DiffViewMode::Split => 0,
+            DiffViewMode::Inline => 2,
+        }]
+    }
+
     /// Drop the built preview and what it was built from.
     pub(in crate::view) fn clear_cache(&mut self) {
         self.cache_repo_id = None;

@@ -24,8 +24,20 @@ pub(crate) fn appearance(session: &UiSession) -> Appearance {
     Appearance::from_preferences(appearance_preferences(session))
 }
 
-pub(crate) fn initialize_appearance(session: &UiSession, cx: &mut App) {
+pub(crate) fn initialize_view_preferences(session: &UiSession, cx: &mut App) {
     appearance::initialize(appearance_preferences(session), cx);
+    if !cx.has_global::<ShowMarkerMap>() {
+        cx.set_global(ShowMarkerMap(session.show_marker_map.unwrap_or(true)));
+    }
+}
+
+pub(crate) struct ShowMarkerMap(pub bool);
+
+impl gpui::Global for ShowMarkerMap {}
+
+pub(crate) fn show_marker_map(cx: &App) -> bool {
+    cx.try_global::<ShowMarkerMap>()
+        .is_none_or(|setting| setting.0)
 }
 
 /// The default UI scale new windows open at, seeded from the session once.
@@ -61,6 +73,32 @@ pub(crate) fn font_preferences<C: BorrowAppContext>(
 mod tests {
     use super::*;
     use crate::appearance::UiDensity;
+
+    #[gpui::test]
+    fn new_windows_inherit_the_latest_marker_preference(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            assert!(show_marker_map(cx));
+            initialize_view_preferences(
+                &UiSession {
+                    show_marker_map: Some(false),
+                    ..Default::default()
+                },
+                cx,
+            );
+            assert!(!show_marker_map(cx));
+            initialize_view_preferences(&UiSession::default(), cx);
+            assert!(!show_marker_map(cx));
+            cx.set_global(ShowMarkerMap(true));
+            initialize_view_preferences(
+                &UiSession {
+                    show_marker_map: Some(false),
+                    ..Default::default()
+                },
+                cx,
+            );
+            assert!(show_marker_map(cx));
+        })
+    }
 
     #[test]
     fn a_session_maps_every_stored_appearance_field() {

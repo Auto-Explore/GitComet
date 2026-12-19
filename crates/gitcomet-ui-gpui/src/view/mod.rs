@@ -317,7 +317,6 @@ mod linux_desktop_integration;
 use gitcomet_markdown as markdown_preview;
 mod markdown_disclosures;
 mod markdown_interaction;
-mod markdown_scrollbar;
 mod menu_presentation;
 mod mod_helpers;
 mod native_transfers;
@@ -427,7 +426,7 @@ use diff_utils::{
     build_unified_patch_for_hunks, build_unified_patch_for_selected_lines_across_hunks,
     build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply,
     compute_diff_file_for_src_ix, compute_diff_file_stats, diff_content_text,
-    image_format_for_path, parse_unified_hunk_header_for_display, scrollbar_markers_from_flags,
+    image_format_for_path, parse_unified_hunk_header_for_display,
 };
 use error_notices::{ErrorAction, ErrorNotice, ErrorReport};
 use file_diff_display::{

@@ -431,10 +431,12 @@ index 1111111..2222222 100644
                     .contains("softwrapneedle"),
             "resized search match should still point at the visual row containing the query"
         );
-        assert!(
-            !pane.diff_scrollbar_markers_cache.is_empty(),
-            "scrollbar markers should be recomputed after the wrap projection changes"
-        );
+        let markers = pane.marker_spans().expect("map");
+        assert_eq!(markers.len(), 1);
+        let pitch = pane.diff_list_built.pitch().unwrap();
+        assert_eq!(markers[0].top, pitch);
+        assert_eq!(markers[0].bottom, pitch * pane.diff_visible_len() as f32);
+        assert!(markers[0].bottom > pitch * markers[0].source().0.end as f32);
     });
 
     cx.update(|_window, app| {

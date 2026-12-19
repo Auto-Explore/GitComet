@@ -1434,11 +1434,9 @@ fn diff_vertical_scrollbar_gutter_stays_reserved_when_unmeasured(cx: &mut gpui::
 
             let left_gutter = pane.diff_vertical_scrollbar_gutter_for_column(
                 crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn::Primary,
-                pane.diff_scroll.clone(),
             );
             let right_gutter = pane.diff_vertical_scrollbar_gutter_for_column(
                 crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn::SplitRight,
-                pane.diff_split_right_scroll.clone(),
             );
 
             assert_eq!(

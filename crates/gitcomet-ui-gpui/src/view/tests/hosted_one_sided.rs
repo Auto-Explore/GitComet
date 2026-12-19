@@ -57,10 +57,14 @@ fn a_commit_patch_only_highlights_changed_lines_in_existing_files(
         cx.update(|window, app| {
             let diff = renderer.read(app);
             let colors = diff.theme.colors;
-            let markers = &diff.diff_scrollbar_markers_cache;
+            let markers = diff.marker_spans().unwrap();
             assert_eq!(markers.len(), 1, "{layout:?} {markers:?}");
-            assert_eq!(markers[0].kind, components::ScrollbarMarkerKind::Add);
-            assert_eq!(markers, &diff.compute_diff_scrollbar_markers());
+            let (_, sides) = markers[0].source();
+            assert!(sides.added && !sides.removed);
+            assert_eq!(
+                diff.diff_visual_ix_for_source_visible_ix(markers[0].first),
+                diff.diff_nav_entries()[0]
+            );
             assert_eq!(diff.diff_nav_entries().len(), 3, "{layout:?} wrap={wrap}");
             let region = if layout == DiffLayout::Split {
                 crate::view::DiffTextRegion::SplitRight
@@ -255,11 +259,7 @@ fn one_sided_hosted_comparisons_fill_the_pane_and_keep_line_actions(
                 pane_cx.update(|_, app| {
                     let diff = renderer.read(app);
                     assert!(diff.diff_visible_len() > 0);
-                    assert!(
-                        diff.diff_scrollbar_markers_cache.is_empty(),
-                        "{path} {layout:?}"
-                    );
-                    assert!(diff.compute_diff_scrollbar_markers().is_empty());
+                    assert!(diff.marker_spans().is_none(), "{path} {layout:?}");
                 });
                 let bounds = pane_cx
                     .debug_bounds(selector(format!("hosted_diff_{id}_row_0")))
@@ -304,18 +304,7 @@ fn one_sided_hosted_comparisons_fill_the_pane_and_keep_line_actions(
         });
         assert!(pane_cx.debug_bounds("diff_diagram_left").is_none());
         assert!(pane_cx.debug_bounds("diff_split").is_none());
-        if path == "added.md" {
-            pane_cx.update(|window, app| {
-                renderer.update(app, |diff, cx| {
-                    let preview = diff.diff_markdown.preview.ready().unwrap().clone();
-                    let scroll = diff.diff_scroll.0.borrow().base_handle.clone();
-                    assert!(
-                        diff.markdown_diff_scrollbar_markers(&preview, &scroll, window, cx)
-                            .is_empty()
-                    );
-                });
-            });
-        }
+        pane_cx.update(|_, app| assert!(renderer.read(app).marker_spans().is_none()));
     }
 }
 
@@ -386,7 +375,7 @@ fn patch_snapshots_only_offer_split_when_there_are_two_sides(test_cx: &mut gpui:
                         .any(|row| matches!(row.painted_text.as_ref(), "hello" | "bye")),
                     "the snapshot must paint its patch even without separate file contents"
                 );
-                assert!(diff.diff_scrollbar_markers_cache.is_empty());
+                assert!(diff.marker_spans().is_none());
             }
         });
         assert_eq!(cx.debug_bounds("diff_view_toggle").is_none(), single);

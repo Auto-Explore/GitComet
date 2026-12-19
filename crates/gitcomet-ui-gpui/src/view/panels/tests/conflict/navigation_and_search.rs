@@ -322,7 +322,7 @@ fn conflict_resolver_materialized_output_parks_caret_at_the_start(cx: &mut gpui:
 /// Seed a conflict session with every region left unresolved, so the resolved
 /// output still renders conflict markers and the column/output anchor list is
 /// non-trivial.
-fn seed_unresolved_conflict_state(
+pub(super) fn seed_unresolved_conflict_state(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
@@ -351,6 +351,8 @@ fn seed_unresolved_conflict_state(
                 theirs_text.to_string(),
                 current_text.to_string(),
             );
+            repo.conflict_state.conflict_file_load_mode =
+                gitcomet_state::model::ConflictFileLoadMode::Full;
             // Plan-backed, the way the app builds a full-text conflict:
             // `from_merged_text` derives geometry from whatever markers happen
             // to be in the worktree and leaves `merge_plan` empty, which would
@@ -1953,7 +1955,7 @@ fn resetting_the_markers_survives_the_resync_it_triggers(cx: &mut gpui::TestAppC
             pane.conflict_resolver_reset_output_from_markers(cx);
         });
     });
-    draw_and_drain_test_window(cx);
+    crate::view::test_support::drain_store_worker(&view, cx);
     assert!(!protected(cx), "the reset must clear protection");
 
     // Now resolve something. That dispatches, which bumps `conflict_rev`, which
@@ -1969,13 +1971,7 @@ fn resetting_the_markers_survives_the_resync_it_triggers(cx: &mut gpui::TestAppC
             );
         });
     });
-    draw_and_drain_test_window(cx);
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            crate::view::test_support::sync_store_snapshot(this, cx);
-        });
-    });
-    draw_and_drain_test_window(cx);
+    publish_conflict_actions(cx, &view);
     assert!(
         !protected(cx),
         "protection came back after the first pick, so the reset did nothing"

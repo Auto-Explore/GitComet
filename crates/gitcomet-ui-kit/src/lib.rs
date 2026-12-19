@@ -66,8 +66,8 @@ pub mod test_support;
 
 pub use minimap::{MINIMAP_COLUMN_WIDTH_PX, MinimapBandColor, MinimapColumn};
 pub use scrollbar::{
-    SCROLLBAR_GUTTER_PX, Scrollbar, ScrollbarAxis, ScrollbarDriver, ScrollbarMarker,
-    ScrollbarMarkerKind,
+    MinimapEvent, SCROLLBAR_GUTTER_PX, Scrollbar, ScrollbarAxis, ScrollbarDriver, ScrollbarMarker,
+    ScrollbarMarkerKind, ScrollbarMinimap,
 };
 #[cfg(feature = "benchmarks")]
 pub use scrollbar::{ThumbMetrics, compute_click_offset, thumb_metrics};

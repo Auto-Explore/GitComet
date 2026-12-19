@@ -443,8 +443,6 @@ fn file_diff_visual_kinds_ignore_whitespace_only_changes() {
     );
     assert!(split.change_blocks().is_empty());
     assert!(inline.change_blocks().is_empty());
-    assert!(split.scrollbar_markers().is_empty());
-    assert!(inline.scrollbar_markers().is_empty());
 }
 
 fn visual_kinds_for_test(
@@ -475,20 +473,33 @@ const IGNORE_CASE: DiffComparison = DiffComparison {
 
 #[test]
 fn full_inline_markers_count_case_only_pairs_once() {
-    use components::ScrollbarMarkerKind;
+    use gitcomet_core::domain::DiffLineKind;
     let source = streamed_file_diff_source_for_test_with_mode(
         "SELECT name\nFROM users\nWHERE active = 1\nORDER BY name;\n",
         "select name\nfrom accounts\nwhere active = 1\nORDER BY name;\n",
         IGNORE_CASE,
     );
     let inline = PagedFileDiffInlineRows::new(source, 1);
-    let markers = inline.scrollbar_markers();
     assert_eq!(inline.full_visible_map.visible_len(), 5);
-    assert_eq!(markers.len(), 2);
-    assert_eq!(markers[0].kind, ScrollbarMarkerKind::Remove);
-    assert_eq!(markers[1].kind, ScrollbarMarkerKind::Add);
-    assert_eq!((markers[0].start, markers[0].end), (0.2, 0.4));
-    assert_eq!((markers[1].start, markers[1].end), (0.4, 0.6));
+    let visible_changes = inline
+        .change_blocks()
+        .iter()
+        .cloned()
+        .flatten()
+        .map(|source| {
+            (
+                inline
+                    .full_visible_map
+                    .visible_ix_for_src_ix(source)
+                    .unwrap(),
+                inline.visual_kind(source).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_changes,
+        [(1, DiffLineKind::Remove), (2, DiffLineKind::Add)]
+    );
 }
 
 #[test]
@@ -511,8 +522,6 @@ fn file_diff_visual_kinds_ignore_case_only_changes() {
     assert_eq!(inline.visual_kind(1), Some(DK::Context));
     assert!(split.change_blocks().is_empty());
     assert!(inline.change_blocks().is_empty());
-    assert!(split.scrollbar_markers().is_empty());
-    assert!(inline.scrollbar_markers().is_empty());
 
     // Case counts by default.
     assert_eq!(

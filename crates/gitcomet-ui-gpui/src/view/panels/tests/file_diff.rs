@@ -148,7 +148,7 @@ index 1111111..2222222 100644
     (unified, old_text, new_text)
 }
 
-fn build_collapsed_diff_horizontal_scroll_fixture_texts() -> (String, String, String) {
+pub(super) fn build_collapsed_diff_horizontal_scroll_fixture_texts() -> (String, String, String) {
     let old_lines = (1..=70usize)
         .map(|line| {
             if line == 35 {
@@ -1112,6 +1112,7 @@ mod engine;
 mod folding;
 mod ignore_case;
 mod layout;
+mod marker_map;
 mod navigation;
 mod rebuild_retry;
 mod selection;

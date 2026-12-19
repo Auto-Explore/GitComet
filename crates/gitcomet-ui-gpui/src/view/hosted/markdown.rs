@@ -644,7 +644,6 @@ impl Render for MarkdownView {
             scroll: self.scroll.clone(),
             diagram_heights: crate::view::diagram_preview::block::DiagramHeights::new(cx),
             hovered_link: self.hovered_link.clone(),
-            change_extents: None,
             tasks_editable: false,
             disclosures: Some(self.disclosures.clone()),
             flush_left: self.text_style == gitcomet_extension_api::MarkdownTextStyle::Interface,

@@ -87,6 +87,7 @@ pub struct UiSession {
     /// Columns a tab advances to in the text views.
     pub diff_tab_size: Option<u8>,
     pub diff_show_line_numbers: Option<bool>,
+    pub show_marker_map: Option<bool>,
     pub remote_markdown_image_policy: Option<String>,
     pub allowed_remote_protocols: Option<BTreeSet<String>>,
     pub check_for_updates_on_startup: Option<bool>,
@@ -303,6 +304,8 @@ pub(crate) struct UiSessionFile {
     diff_tab_size: Option<u8>,
     #[serde(default, deserialize_with = "lenient")]
     diff_show_line_numbers: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    show_marker_map: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     remote_markdown_image_policy: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -624,6 +627,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         diff_word_wrap: file.diff_word_wrap,
         diff_tab_size: file.diff_tab_size,
         diff_show_line_numbers: file.diff_show_line_numbers,
+        show_marker_map: file.show_marker_map,
         remote_markdown_image_policy: file.remote_markdown_image_policy,
         allowed_remote_protocols: file.allowed_remote_protocols,
         check_for_updates_on_startup: file.check_for_updates_on_startup,

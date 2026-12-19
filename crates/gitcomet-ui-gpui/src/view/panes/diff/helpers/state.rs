@@ -728,7 +728,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_visible_cache_projection_rev: u64,
 
     // Per-row render caches: scrollbar markers, word highlights, styled text.
-    pub(in crate::view) diff_scrollbar_markers_cache: Vec<components::ScrollbarMarker>,
+    pub(in crate::view::panes::diff) marker_maps: Option<Box<super::super::marker_map::PaneMaps>>,
     pub(in crate::view) diff_word_highlights: Vec<Option<Vec<Range<usize>>>>,
     pub(in crate::view) diff_word_highlights_inflight: Option<u64>,
     pub(in crate::view) diff_file_stats: Vec<crate::view::diff_utils::PatchFileStats>,

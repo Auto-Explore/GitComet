@@ -6,7 +6,7 @@ use gpui::{point, px};
 use std::fs;
 
 #[gpui::test]
-fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
+fn stash_collapsed_headers_scroll_with_text_while_hunk_checks_stay_pinned(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::view::{DiffTextRegion, DiffViewMode};
@@ -71,7 +71,7 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
                 "{mode:?} separator should start after one selection gutter at {expected:?}, got {:?}",
                 header.left()
             );
-            assert!((header.right() - scroll.bounds().right()).abs() <= px(1.));
+            assert!(header.right() >= scroll.bounds().right() - px(1.));
             let text = &pane.diff_text_hitboxes[&(1, region)];
             (scroll, text.bounds.left())
         });
@@ -89,11 +89,30 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
                 "an insertion has no changed words on top of its line tint"
             );
         });
+        let gap = (checkbox.right() + header.left()) / 2.;
+        assert!(gap > checkbox.right());
+        scroll.set_offset(point(gap - reveal.center().x, px(0.)));
+        refresh_and_draw(cx);
+        assert!((cx.debug_bounds(up).unwrap().center().x - gap).abs() <= px(1.));
+        click_debug_selector(cx, up);
+        refresh_and_draw(cx);
+        cx.update(|_, app| {
+            assert_eq!(
+                renderer.read(app).diff_visible_len(),
+                9,
+                "the gutter covers the arrow"
+            );
+        });
         scroll.set_offset(point(px(-140.), px(0.)));
         refresh_and_draw(cx);
         assert!(scroll.offset().x < px(0.));
-        assert_eq!(cx.debug_bounds(shell).unwrap().left(), header.left());
-        assert_eq!(cx.debug_bounds(up).unwrap().left(), reveal.left());
+        let moved = cx.debug_bounds(shell).unwrap();
+        assert_eq!(moved.left() - header.left(), scroll.offset().x);
+        assert!(moved.right() >= scroll.bounds().right() - px(1.));
+        assert_eq!(
+            cx.debug_bounds(up).unwrap().left() - reveal.left(),
+            scroll.offset().x
+        );
         assert_eq!(
             cx.debug_bounds("stash_patch_4").unwrap().left(),
             checkbox.left()
@@ -113,6 +132,8 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
             };
             assert_eq!(host.stash_file_state("0.txt"), expected);
         });
+        scroll.set_offset(point(px(0.), px(0.)));
+        refresh_and_draw(cx);
         if mode == DiffViewMode::Split {
             click_debug_selector(cx, up);
             refresh_and_draw(cx);
@@ -122,7 +143,6 @@ fn stash_collapsed_headers_and_hunk_checks_stay_pinned_as_text_scrolls(
                 assert!(pane.collapsed_diff_hidden_up_rows(4) < 37);
             });
         }
-        scroll.set_offset(point(px(0.), px(0.)));
     }
 }
 

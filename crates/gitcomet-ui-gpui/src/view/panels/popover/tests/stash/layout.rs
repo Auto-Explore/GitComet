@@ -127,8 +127,7 @@ fn stash_uses_one_column_for_additions_and_deletions_and_restores_split(
                     "{painted_columns} vs {wrapped_columns}"
                 );
             }
-            assert!(pane.diff_scrollbar_markers_cache.is_empty());
-            assert!(pane.compute_diff_scrollbar_markers().is_empty());
+            assert!(pane.marker_spans().is_none());
             // The margin already marks the file. The patch should leave the text
             // as readable as the main viewer's whole-file preview.
             assert!(
