@@ -54,8 +54,18 @@ impl Render for PaneHost {
     }
 }
 
+/// Options for a pane that decorates its file with what `decor` holds.
+fn decorated_by(decor: &Rc<std::cell::RefCell<DiffFileDecor>>) -> DiffPaneOptions {
+    let decor = decor.clone();
+    DiffPaneOptions {
+        file_decor: Some(Rc::new(move |_, _| decor.borrow().clone())),
+        ..DiffPaneOptions::default()
+    }
+}
+
 pub struct ExtensionFrameFixture {
     pane: DiffPane,
+    decor: Rc<std::cell::RefCell<DiffFileDecor>>,
     pane_entity: Entity<DiffPaneView>,
     files: Entity<FileListView>,
     window: gpui::WindowHandle<PaneHost>,
@@ -128,9 +138,10 @@ impl ExtensionFrameFixture {
             .collect();
         let new = old.replace(" = ", " = 1 + ");
         let snapshot = DiffSnapshot::new("src/example.rs", old, new);
+        let decor = Rc::default();
         let (pane, files, groups) = cx.update(|cx| {
             let pane = host
-                .create_snapshot_pane(snapshot.clone(), DiffPaneOptions::default(), cx)
+                .create_snapshot_pane(snapshot.clone(), decorated_by(&decor), cx)
                 .unwrap();
             let changes: Arc<Vec<CommitFileChange>> = Arc::new(
                 (0..files)
@@ -169,6 +180,7 @@ impl ExtensionFrameFixture {
         });
         let mut this = Self {
             pane,
+            decor,
             pane_entity,
             files,
             window,
@@ -214,7 +226,7 @@ impl ExtensionFrameFixture {
             })
             .unwrap();
         let pane = self.cx.update(|cx| {
-            host.create_snapshot_pane(self.snapshot.clone(), DiffPaneOptions::default(), cx)
+            host.create_snapshot_pane(self.snapshot.clone(), decorated_by(&self.decor), cx)
                 .unwrap()
         });
         self.pane_entity = pane.view().downcast::<DiffPaneView>().unwrap();
@@ -234,18 +246,16 @@ impl ExtensionFrameFixture {
             for line in (1..=200).step_by(7) {
                 marks = marks.with(DiffLineSide::New, line, DiffAnnotation::new(gpui::red()));
             }
-            self.pane.set_annotations(marks, cx);
+            let mut decor = self.decor.borrow_mut();
+            decor.annotations = Arc::new(marks);
             if insets {
-                self.pane.set_insets(
-                    (1..=200)
-                        .step_by(10)
-                        .map(|line| {
-                            DiffInset::new(DiffLineSide::New, line, ["An inline note".into()])
-                        })
-                        .collect(),
-                    cx,
-                );
+                decor.insets = (1..=200)
+                    .step_by(10)
+                    .map(|line| DiffInset::new(DiffLineSide::New, line, ["An inline note".into()]))
+                    .collect();
             }
+            drop(decor);
+            self.pane.refresh_file(&DiffFile::Snapshot, cx);
         });
         self.settle();
     }

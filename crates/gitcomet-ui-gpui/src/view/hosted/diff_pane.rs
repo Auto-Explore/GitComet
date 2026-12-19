@@ -2,13 +2,13 @@ use super::*;
 use crate::view::hosted::environment::{DiffPaneEnvironment, DiffPreferences};
 use crate::view::panes::diff::diff_cache::{PrefetchedFileDiff, SharedFileDiffCache};
 use crate::view::panes::diff::input::DiffPaneInput;
-use crate::view::panes::diff::{DiffBody, DiffRendererInit};
+use crate::view::panes::diff::{DiffBody, DiffRendererInit, FileDecor};
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::text_format::TextEncoding;
 use gitcomet_extension_api::{
-    DiffAnnotations, DiffHostedView, DiffInset, DiffLayout, DiffLegendItem, DiffLineRange,
-    DiffLineSide, DiffPaneEvent, DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, DiffSnapshot,
-    RepositoryHandle, StateSubscription, WindowHost, panes::DiffPaneImpl,
+    DiffFile, DiffLayout, DiffLegendItem, DiffLineRange, DiffLineSide, DiffPaneEvent,
+    DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, DiffSnapshot, RepositoryHandle,
+    StateSubscription, WindowHost, panes::DiffPaneImpl,
 };
 use gitcomet_state::diff_session::{DiffSession, DiffSessionMsg, DiffViewId};
 use std::rc::Rc;
@@ -60,10 +60,16 @@ pub(crate) struct DiffPaneView {
     /// A patch that failed while its file loaded. The renderer shows it only
     /// when its body is the patch.
     patch_error: Option<SharedString>,
-    insets: Arc<[DiffInset]>,
-    views: Arc<[DiffHostedView]>,
-    view_observers: rustc_hash::FxHashMap<gpui::EntityId, gpui::Subscription>,
-    annotations: Arc<DiffAnnotations>,
+    /// The file the pane decorates on its own: its file while no stream
+    /// stands in for it.
+    decor_wanted: Option<DiffFile>,
+    /// Numbers each ask for a decoration; an answer to an earlier one is
+    /// dropped unasked.
+    decor_request: u64,
+    /// The file whose decoration the pane holds, once its owner gave it.
+    decorated: Option<DiffFile>,
+    decor: FileDecor,
+    _released: gpui::Subscription,
     legend: Vec<DiffLegendItem>,
     selection: Option<DiffLineRange>,
     search: SharedString,
@@ -94,6 +100,13 @@ impl DiffPaneView {
         }
         let window = environment.window;
         let weak = cx.weak_entity();
+        let _released = cx.on_release(|pane: &mut Self, cx| {
+            if let (Some(file), Some(handler)) =
+                (pane.decorated.take(), pane.options.on_event.clone())
+            {
+                cx.defer(move |cx| handler(DiffPaneEvent::FileReleased(file), cx));
+            }
+        });
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let _ = weak.update(cx, |pane, cx| pane.prepare_renderer(window, cx));
@@ -128,10 +141,11 @@ impl DiffPaneView {
             open_request: 0,
             error: None,
             patch_error: None,
-            insets: Arc::from([]),
-            views: Arc::from([]),
-            view_observers: Default::default(),
-            annotations: Arc::default(),
+            decor_wanted: None,
+            decor_request: 0,
+            decorated: None,
+            decor: FileDecor::default(),
+            _released,
             legend: Vec::new(),
             selection: None,
             search: SharedString::default(),
@@ -263,13 +277,8 @@ impl DiffPaneView {
                     },
                     cx,
                 );
-                pane.set_hosted_decor(
-                    self.view_id.0,
-                    self.options.clone(),
-                    self.annotations.clone(),
-                    self.insets.clone(),
-                    self.views.clone(),
-                );
+                pane.set_hosted_options(self.view_id.0, self.options.clone());
+                pane.set_file_decor(self.decor.clone(), cx);
                 pane.hosted_decor.as_mut().unwrap().file_cache = self.file_cache.clone();
                 pane.annotate_enabled = self.options.policy.blame;
                 pane.set_diff_view_mode(diff_view_mode(self.options.layout, preferred), cx);
@@ -415,12 +424,10 @@ impl DiffPaneView {
         }
     }
 
-    /// Forgets the shown file, its views with it: the renderer too, so it
-    /// neither draws them nor keeps their rows in the next file.
+    /// Forgets the shown file, its decoration with it: the renderer too, so
+    /// it neither draws its views nor keeps their rows in the next file.
     fn reset(&mut self, cx: &mut gpui::Context<Self>) {
-        self.views = Arc::from([]);
-        self.view_observers.clear();
-        self.sync_decor(cx);
+        self.forget_decor(cx);
         self.engaged = next_engaged();
         self.revision = self.revision.wrapping_add(1);
         if let Some(cache) = self.file_cache.take() {
@@ -507,6 +514,7 @@ impl DiffPaneView {
         self.set_file_cache(cache, cx);
         self.loading = false;
         self.sync_renderer(cx);
+        self.decorate_the_file_alone(cx);
         self.notify_loaded(cx);
         cx.notify();
     }
@@ -526,6 +534,7 @@ impl DiffPaneView {
         self.pending_target = None;
         if self.session_revision == Some(session.rev) {
             self.sync_renderer(cx);
+            self.decorate_the_file_alone(cx);
             return;
         }
         self.revision = self.revision.wrapping_add(1);
@@ -600,6 +609,7 @@ impl DiffPaneView {
             self.emit(DiffPaneEvent::TargetChanged(None), cx);
         }
         self.sync_renderer(cx);
+        self.decorate_the_file_alone(cx);
         self.notify_loaded(cx);
         cx.notify();
     }
@@ -643,6 +653,7 @@ impl DiffPaneView {
                 if let Some(renderer) = &self.renderer {
                     renderer.update(cx, |pane, cx| pane.detach_stream(cx));
                 }
+                self.decorate_the_file_alone(cx);
                 cx.notify();
             }
             return;
@@ -747,6 +758,7 @@ impl DiffPaneView {
         let stream = followed.stream.clone();
         if !stream.read(cx).shows() {
             self.leave_the_stream(cx);
+            self.decorate_the_file_alone(cx);
             return;
         }
         if !followed.was_shown {
@@ -762,6 +774,7 @@ impl DiffPaneView {
                     stream.update_source(|source| source.select(&target), cx)
                 });
             }
+            self.decorate_the_file_alone(cx);
             cx.notify();
         }
         let Some(viewed) = stream.read(cx).selected_target().cloned() else {
@@ -868,20 +881,88 @@ impl DiffPaneView {
         cx.notify();
     }
 
-    pub(crate) fn set_annotations(
-        &mut self,
-        annotations: Arc<DiffAnnotations>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.annotations = annotations;
-        self.sync_decor(cx);
-        cx.notify();
+    /// The file the pane shows on its own, whether a stream stands in for
+    /// it or not.
+    fn file_alone(&self, cx: &App) -> Option<DiffFile> {
+        match &self.source {
+            PaneSource::Snapshot(_) => Some(DiffFile::Snapshot),
+            PaneSource::Session { .. } => self.target_alone(cx).map(DiffFile::Target),
+        }
     }
-    pub(crate) fn set_insets(&mut self, insets: Vec<DiffInset>, cx: &mut gpui::Context<Self>) {
-        self.insets = insets.into();
-        self.sync_decor(cx);
-        cx.notify();
+
+    /// Asks for the decoration of the file the pane shows on its own, and
+    /// lets go of the one it held for another, or for a file a stream now
+    /// shows in its place.
+    fn decorate_the_file_alone(&mut self, cx: &mut gpui::Context<Self>) {
+        let wanted = self
+            .options
+            .file_decor
+            .as_ref()
+            .filter(|_| self.shown_stream(cx).is_none())
+            .and_then(|_| self.file_alone(cx));
+        let unchanged = match (&wanted, &self.decor_wanted) {
+            (Some(wanted), Some(held)) => is_same_file(wanted, held),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.forget_decor(cx);
+        if let Some(file) = wanted {
+            self.decor_wanted = Some(file.clone());
+            self.ask_for_decor(file, cx);
+        }
     }
+
+    /// Asks the owner for `file`'s decoration once the pane and its owner
+    /// are no longer being updated.
+    fn ask_for_decor(&mut self, file: DiffFile, cx: &mut gpui::Context<Self>) {
+        let Some(provider) = self.options.file_decor.clone() else {
+            return;
+        };
+        self.decor_request = self.decor_request.wrapping_add(1);
+        let request = self.decor_request;
+        let pane = cx.weak_entity();
+        cx.defer(move |cx| {
+            if !pane
+                .read_with(cx, |pane, _| pane.decor_request == request)
+                .unwrap_or(false)
+            {
+                return;
+            }
+            let decor = provider(&file, cx).into();
+            let _ = pane.update(cx, |pane, cx| {
+                if pane.decor_request == request {
+                    pane.decorated = Some(file);
+                    pane.decor = decor;
+                    pane.sync_file_decor(cx);
+                }
+            });
+        });
+    }
+
+    /// Drops the decoration held, telling the owner, and any ask on its way.
+    fn forget_decor(&mut self, cx: &mut gpui::Context<Self>) {
+        self.decor_wanted = None;
+        self.decor_request = self.decor_request.wrapping_add(1);
+        self.decor = FileDecor::default();
+        self.sync_file_decor(cx);
+        if let Some(file) = self.decorated.take() {
+            self.emit(DiffPaneEvent::FileReleased(file), cx);
+        }
+    }
+
+    pub(crate) fn refresh_file(&mut self, file: &DiffFile, cx: &mut gpui::Context<Self>) {
+        if self
+            .decor_wanted
+            .as_ref()
+            .is_some_and(|wanted| is_same_file(wanted, file))
+        {
+            self.ask_for_decor(file.clone(), cx);
+        }
+    }
+
     pub(in crate::view) fn renderer(&self) -> Option<&Entity<DiffRenderer>> {
         self.renderer.as_ref()
     }
@@ -897,19 +978,22 @@ impl DiffPaneView {
         }
     }
 
-    fn sync_decor(&self, cx: &mut gpui::Context<Self>) {
+    fn sync_options(&self, cx: &mut gpui::Context<Self>) {
         if let Some(renderer) = &self.renderer {
             renderer.update(cx, |pane, cx| {
-                pane.set_hosted_decor(
-                    self.view_id.0,
-                    self.options.clone(),
-                    self.annotations.clone(),
-                    self.insets.clone(),
-                    self.views.clone(),
-                );
+                pane.set_hosted_options(self.view_id.0, self.options.clone());
                 cx.notify();
             });
         }
+        cx.notify();
+    }
+
+    fn sync_file_decor(&self, cx: &mut gpui::Context<Self>) {
+        if let Some(renderer) = &self.renderer {
+            let decor = self.decor.clone();
+            renderer.update(cx, |pane, cx| pane.set_file_decor(decor, cx));
+        }
+        cx.notify();
     }
 
     pub(crate) fn set_legend(&mut self, legend: Vec<DiffLegendItem>, cx: &mut gpui::Context<Self>) {
@@ -937,6 +1021,7 @@ impl DiffPaneView {
         });
         self.pending_target = Some(target.clone());
         self.open_request = self.open_request.wrapping_add(1);
+        self.decorate_the_file_alone(cx);
         let Some(store) = store.upgrade() else {
             return;
         };
@@ -1183,11 +1268,14 @@ impl Render for DiffPaneView {
                         .child(item.label.clone())
                 }))
         });
+        let selection_actions = self
+            .renderer_of_the_file_shown(cx)
+            .and_then(|renderer| renderer.read(cx).hosted_selection_actions());
         let actions = self
             .selection
             .filter(|_| self.options.policy.select_lines)
-            .filter(|_| !self.options.selection_actions.is_empty())
-            .map(|range| {
+            .zip(selection_actions)
+            .map(|(range, selection_actions)| {
                 div()
                     .flex()
                     .flex_none()
@@ -1196,19 +1284,17 @@ impl Render for DiffPaneView {
                     .py(ui_scale.px(4.0))
                     .border_b_1()
                     .border_color(theme.colors.stroke.subtle)
-                    .children(self.options.selection_actions.iter().enumerate().map(
-                        |(index, action)| {
-                            let run = Rc::clone(&action.run);
-                            components::Button::new(
-                                format!("hosted_diff_{pane_id}_action_{index}"),
-                                action.label.clone(),
-                            )
-                            .on_click(theme, cx, move |_, _, _, cx| {
-                                let run = Rc::clone(&run);
-                                cx.defer(move |cx| run(range, cx));
-                            })
-                        },
-                    ))
+                    .children(selection_actions.iter().enumerate().map(|(index, action)| {
+                        let run = Rc::clone(&action.run);
+                        components::Button::new(
+                            format!("hosted_diff_{pane_id}_action_{index}"),
+                            action.label.clone(),
+                        )
+                        .on_click(theme, cx, move |_, _, _, cx| {
+                            let run = Rc::clone(&run);
+                            cx.defer(move |cx| run(range, cx));
+                        })
+                    }))
             });
         let markers = self
             .renderer
@@ -1318,6 +1404,17 @@ fn close_the_sessions_of(
     stream.update_source(|source| source.follow_hosted_list(None), cx);
 }
 
+/// Whether `a` and `b` are one file; `==` on targets leaves out the rename
+/// source, which the old side loads from.
+fn is_same_file(a: &DiffFile, b: &DiffFile) -> bool {
+    match (a, b) {
+        (DiffFile::Target(a), DiffFile::Target(b)) => {
+            a == b && a.old_file_path() == b.old_file_path()
+        }
+        _ => a == b,
+    }
+}
+
 fn diff_view_mode(layout: DiffLayout, preferred: DiffViewMode) -> DiffViewMode {
     match layout {
         DiffLayout::Split => DiffViewMode::Split,
@@ -1410,63 +1507,14 @@ impl DiffPaneImpl for HostedDiffPane {
         })
     }
 
-    fn set_annotations(&self, annotations: Arc<DiffAnnotations>, cx: &mut App) {
-        self.entity
-            .update(cx, |pane, cx| pane.set_annotations(annotations, cx));
-    }
-
     fn set_legend(&self, legend: Vec<DiffLegendItem>, cx: &mut App) {
         self.entity
             .update(cx, |pane, cx| pane.set_legend(legend, cx));
     }
 
-    fn set_insets(&self, insets: Vec<DiffInset>, cx: &mut App) {
+    fn refresh_file(&self, file: &DiffFile, cx: &mut App) {
         self.entity
-            .update(cx, |pane, cx| pane.set_insets(insets, cx));
-    }
-    fn set_views(&self, views: Vec<DiffHostedView>, cx: &mut App) {
-        /// The same view at the same place; the observer is the entity's.
-        fn same(a: &DiffHostedView, b: &DiffHostedView) -> bool {
-            a.anchor() == b.anchor()
-                && a.placement() == b.placement()
-                && a.view().entity_id() == b.view().entity_id()
-        }
-        self.entity.update(cx, |pane, cx| {
-            // An entity shows once: its first place wins.
-            let mut seen = rustc_hash::FxHashSet::default();
-            let views: Vec<_> = views
-                .into_iter()
-                .filter(|view| seen.insert(view.view().entity_id()))
-                .collect();
-            if pane.views.len() == views.len()
-                && pane.views.iter().zip(&views).all(|(a, b)| same(a, b))
-            {
-                return;
-            }
-            pane.view_observers.retain(|id, _| seen.contains(id));
-            for view in &views {
-                let id = view.view().entity_id();
-                pane.view_observers.entry(id).or_insert_with(|| {
-                    let pane_entity = cx.weak_entity();
-                    view.observe(
-                        move |cx| {
-                            let _ = pane_entity.update(cx, |pane, cx| {
-                                if let Some(renderer) = &pane.renderer {
-                                    renderer.update(cx, |renderer, _| {
-                                        renderer.mark_hosted_view_notified(id)
-                                    });
-                                }
-                                cx.notify();
-                            });
-                        },
-                        cx,
-                    )
-                });
-            }
-            pane.views = views.into();
-            pane.sync_decor(cx);
-            cx.notify();
-        });
+            .update(cx, |pane, cx| pane.refresh_file(file, cx));
     }
 
     fn selected_text(&self, cx: &App) -> Option<String> {
@@ -1486,17 +1534,6 @@ impl DiffPaneImpl for HostedDiffPane {
         pane.renderer_of_the_file_shown(cx)?
             .read(cx)
             .hosted_text_for_range(range)
-    }
-    fn set_context_actions(
-        &self,
-        actions: Vec<gitcomet_extension_api::DiffSelectionAction>,
-        cx: &mut App,
-    ) {
-        self.entity.update(cx, |pane, cx| {
-            pane.options.context_actions = actions;
-            pane.sync_decor(cx);
-            cx.notify();
-        });
     }
     fn selected_bytes(&self, cx: &App) -> Option<Arc<[u8]>> {
         let pane = self.entity.read(cx);
@@ -1542,8 +1579,7 @@ impl DiffPaneImpl for HostedDiffPane {
                     view: pane.view_id,
                 }));
             }
-            pane.sync_decor(cx);
-            cx.notify();
+            pane.sync_options(cx);
         });
     }
     fn set_layout(&self, layout: DiffLayout, cx: &mut App) {
@@ -1592,8 +1628,7 @@ impl DiffPaneImpl for HostedDiffPane {
     ) {
         self.entity.update(cx, |pane, cx| {
             pane.options.file_navigation = navigation;
-            pane.sync_decor(cx);
-            cx.notify();
+            pane.sync_options(cx);
         });
     }
     fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -1611,8 +1646,7 @@ impl DiffPaneImpl for HostedDiffPane {
     fn set_bar(&self, bar: gitcomet_extension_api::DiffBar, cx: &mut App) {
         self.entity.update(cx, |pane, cx| {
             pane.options.bar = bar;
-            pane.sync_decor(cx);
-            cx.notify();
+            pane.sync_options(cx);
         });
     }
     fn scroll_anchor(&self, cx: &App) -> Option<DiffScrollAnchor> {

@@ -195,20 +195,25 @@ fn hosted_views_visual_capture() {
                         let owner =
                             app.new(|cx| GitCometView::new(store, events, None, window, cx));
                         let host = owner.read(app).extension_window.as_ref().unwrap().host();
-                        let pane = host
-                            .create_snapshot_pane(
-                                DiffSnapshot::new(
-                                    "example.rs",
-                                    "fn current() -> bool {\n    false\n}\n",
-                                    "fn current() -> bool {\n    true\n}\n",
-                                ),
-                                DiffPaneOptions {
-                                    layout,
-                                    ..Default::default()
-                                },
-                                app,
-                            )
-                            .unwrap();
+                        let pane = TestPane::create(
+                            DiffPaneOptions {
+                                layout,
+                                ..Default::default()
+                            },
+                            Default::default(),
+                            |options| {
+                                host.create_snapshot_pane(
+                                    DiffSnapshot::new(
+                                        "example.rs",
+                                        "fn current() -> bool {\n    false\n}\n",
+                                        "fn current() -> bool {\n    true\n}\n",
+                                    ),
+                                    options,
+                                    app,
+                                )
+                                .unwrap()
+                            },
+                        );
                         let marker =
                             |color: gpui::Hsla, icon: &'static str, label: &'static str| {
                                 gitcomet_extension_api::DiffAnnotation::new(color)
@@ -284,7 +289,7 @@ fn hosted_views_visual_capture() {
                         );
                         app.new(|_| ReviewPreview {
                             _owner: owner,
-                            pane,
+                            pane: pane.pane,
                         })
                     })
                     .unwrap();

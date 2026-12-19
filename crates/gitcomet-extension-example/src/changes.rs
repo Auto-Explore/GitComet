@@ -1,13 +1,15 @@
 //! The example's Changes view: the working tree against HEAD in a hosted
 //! file list grouped by the files' roles, the picked file in one diff pane and
 //! the previous pick in a second, read-only one. Retargeting either leaves the
-//! other and History as they were. Clicking the current pane's gutter flags
-//! a line; a file with flagged lines gets a flag in the list and its
+//! other and History as they were. The current pane decorates each file it
+//! loads from the example's own records of that file. Clicking its gutter
+//! flags a line; a file with flagged lines gets a flag in the list and its
 //! "Flagged" chip shows only those files; clicking a flag removes it. A
 //! selection can be given a note shown under it, and clicking the note
 //! removes it; a flag on a noted line shows who wrote the note instead. A
 //! selection can also be discussed in a view of the example's own under it,
-//! with a reply box and a button closing it. The
+//! with a reply box and a button closing it. A file's notes and discussions
+//! go once the pane lets go of the file. The
 //! current pane can pop out into a window of its own and comes back when
 //! that window closes. Its action-bar context names the comparison and marks
 //! the repository reviewed. When the repository has linked worktrees, the
@@ -15,11 +17,11 @@
 
 use gitcomet_core::domain::{CommitId, DiffTarget};
 use gitcomet_extension_api::{
-    ChangeSource, DiffAnnotation, DiffAnnotations, DiffBar, DiffBarItem, DiffFileNavigation,
-    DiffHostedView, DiffInset, DiffLegendItem, DiffLineRange, DiffLineSide, DiffPane,
-    DiffPaneEvent, DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, FileList, FileListFilterChip,
-    FileListGroups, FileListMarks, FileListMode, FileListVisible, HostedAction, PopOutWindow,
-    RepositoryViewContext, RepositoryWatch, RowGlyph, RowMark,
+    ChangeSource, DiffAnnotation, DiffAnnotations, DiffBar, DiffBarItem, DiffFile, DiffFileDecor,
+    DiffFileNavigation, DiffHostedView, DiffInset, DiffLegendItem, DiffLineRange, DiffLineSide,
+    DiffPane, DiffPaneEvent, DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, FileList,
+    FileListFilterChip, FileListGroups, FileListMarks, FileListMode, FileListVisible, HostedAction,
+    PopOutWindow, RepositoryViewContext, RepositoryWatch, RowGlyph, RowMark,
 };
 use gitcomet_ui_kit::components::{Button, TextInput, TextInputOptions};
 use gitcomet_ui_kit::gpui::prelude::*;
@@ -67,16 +69,18 @@ pub struct ChangesView {
     previous: Option<DiffPane>,
     /// The file the current pane shows.
     current_path: Option<PathBuf>,
-    /// Flagged lines by file; the current pane shows its file's.
+    /// Flagged lines by file.
     flags: BTreeMap<PathBuf, Flags>,
     /// Bumped with every flag change.
     flags_revision: u64,
-    /// The current pane's notes by id; a new pick clears them.
-    notes: Vec<(u64, DiffInset)>,
+    /// Each file's notes by id, while the current pane holds the file.
+    notes: BTreeMap<PathBuf, Vec<(u64, DiffInset)>>,
     /// The next note's or discussion's id.
     next_id: u64,
-    /// The current pane's discussions; a new pick clears them too.
-    discussions: Vec<DiffHostedView>,
+    /// Each file's discussions, while the current pane holds the file.
+    discussions: BTreeMap<PathBuf, Vec<DiffHostedView>>,
+    /// The files the current pane decorates, as it asked for them.
+    decorated: BTreeMap<PathBuf, DiffFile>,
     /// The window the current pane is shown in instead of here.
     popped: Option<PopOutWindow>,
     diff_panel: Option<gitcomet_extension_api::SidePanelHandle>,
@@ -120,9 +124,10 @@ impl ChangesView {
             current_path: None,
             flags: BTreeMap::new(),
             flags_revision: 0,
-            notes: Vec::new(),
+            notes: BTreeMap::new(),
             next_id: 0,
-            discussions: Vec::new(),
+            discussions: BTreeMap::new(),
+            decorated: BTreeMap::new(),
             popped: None,
             diff_panel: None,
             log_panel: None,
@@ -212,20 +217,24 @@ impl ChangesView {
         cx.notify();
     }
 
-    /// Options for the current pane: gutter flags (a flag's own click
-    /// removes it) and the bar.
+    /// Options for the current pane: each file's decoration and the bar.
     fn current_options(&self, cx: &mut Context<Self>) -> DiffPaneOptions {
         let view = cx.weak_entity();
         let (back, ahead) = (view.clone(), view.clone());
-        let toggle: gitcomet_extension_api::DiffGutterAction = Rc::new(move |side, line, cx| {
-            let _ = view.update(cx, |this, cx| this.toggle_flag(side, line, cx));
-        });
         let owner = cx.weak_entity();
+        let decorated = cx.weak_entity();
         DiffPaneOptions {
             on_event: Some(Rc::new(move |event, cx| {
-                if matches!(event, DiffPaneEvent::TargetChanged(None)) {
-                    let _ = owner.update(cx, |this, cx| this.close_empty_side_diff(cx));
-                }
+                let _ = owner.update(cx, |this, cx| match event {
+                    DiffPaneEvent::TargetChanged(None) => this.close_empty_side_diff(cx),
+                    DiffPaneEvent::FileReleased(file) => this.forget_file(&file),
+                    _ => {}
+                });
+            })),
+            file_decor: Some(Rc::new(move |file, cx| {
+                decorated
+                    .update(cx, |this, cx| this.decor_of(file, cx))
+                    .unwrap_or_default()
             })),
             // Previous and next follow the list's drawn order, from the
             // pane's file arrows and F1/F4.
@@ -237,8 +246,6 @@ impl ChangesView {
                     step(&ahead, 1, cx);
                 })),
             },
-            on_gutter_click: Some(Rc::clone(&toggle)),
-            on_annotation_click: Some(toggle),
             bar: self.current_bar(cx),
             ..DiffPaneOptions::default()
         }
@@ -303,11 +310,60 @@ impl ChangesView {
 
     /// The current file's flagged lines.
     pub fn flags(&self) -> &Flags {
+        self.flags_of(self.current_path.as_deref())
+    }
+
+    fn flags_of(&self, path: Option<&Path>) -> &Flags {
         static NONE: Flags = BTreeSet::new();
-        self.current_path
-            .as_ref()
-            .and_then(|path| self.flags.get(path))
-            .unwrap_or(&NONE)
+        path.and_then(|path| self.flags.get(path)).unwrap_or(&NONE)
+    }
+
+    /// `file`'s decoration: its flags, notes and discussions, with gutter
+    /// clicks that flag its lines (a flag's own click removes it).
+    fn decor_of(&mut self, file: &DiffFile, cx: &mut Context<Self>) -> DiffFileDecor {
+        let DiffFile::Target(target) = file else {
+            return DiffFileDecor::default();
+        };
+        let Some(path) = target.file_path().map(Path::to_path_buf) else {
+            return DiffFileDecor::default();
+        };
+        self.decorated.insert(path.clone(), file.clone());
+        let view = cx.weak_entity();
+        let flagged = path.clone();
+        let toggle: gitcomet_extension_api::DiffGutterAction = Rc::new(move |side, line, cx| {
+            let _ = view.update(cx, |this, cx| this.toggle_flag(&flagged, side, line, cx));
+        });
+        DiffFileDecor {
+            annotations: self.annotations_of(&path, cx).into(),
+            insets: self.notes_of(&path),
+            views: self.discussions.get(&path).cloned().unwrap_or_default(),
+            on_gutter_click: Some(Rc::clone(&toggle)),
+            on_annotation_click: Some(toggle),
+            ..DiffFileDecor::default()
+        }
+    }
+
+    /// Forgets what the pane no longer shows of `file`: its notes and
+    /// discussions.
+    fn forget_file(&mut self, file: &DiffFile) {
+        let DiffFile::Target(target) = file else {
+            return;
+        };
+        let Some(path) = target.file_path() else {
+            return;
+        };
+        if self.decorated.get(path) == Some(file) {
+            self.decorated.remove(path);
+            self.notes.remove(path);
+            self.discussions.remove(path);
+        }
+    }
+
+    /// Has the current pane decorate `path` again from the records of it.
+    fn refresh(&self, path: &Path, cx: &mut Context<Self>) {
+        if let (Some(current), Some(file)) = (&self.current, self.decorated.get(path)) {
+            current.refresh_file(file, cx);
+        }
     }
 
     /// Files with flagged lines.
@@ -315,50 +371,52 @@ impl ChangesView {
         self.flags.keys().cloned().collect()
     }
 
-    fn toggle_flag(&mut self, side: DiffLineSide, line: u32, cx: &mut Context<Self>) {
-        let Some(path) = self.current_path.clone() else {
-            return;
-        };
-        let flags = self.flags.entry(path.clone()).or_default();
+    fn toggle_flag(&mut self, path: &Path, side: DiffLineSide, line: u32, cx: &mut Context<Self>) {
+        let flags = self.flags.entry(path.to_path_buf()).or_default();
         if !flags.remove(&(side, line)) {
             flags.insert((side, line));
         }
         if flags.is_empty() {
-            self.flags.remove(&path);
+            self.flags.remove(path);
         }
         self.flags_revision += 1;
-        self.show_flags(cx);
+        self.refresh(path, cx);
+        self.show_legend(cx);
         self.mark_flagged_files(cx);
     }
 
-    /// The current file's flags as annotations in the current pane.
-    fn show_flags(&self, cx: &mut Context<Self>) {
+    /// `path`'s flags as annotations.
+    fn annotations_of(&self, path: &Path, cx: &App) -> DiffAnnotations {
+        let color = rgb_to_hsla(self.context.window.theme(cx).colors.accent.solid);
+        let notes = self.notes.get(path).map(Vec::as_slice).unwrap_or_default();
+        self.flags_of(Some(path)).iter().fold(
+            DiffAnnotations::new(),
+            |annotations, (side, line)| {
+                let noted = notes
+                    .iter()
+                    .any(|(_, note)| (note.side, note.line) == (*side, *line));
+                let flag = DiffAnnotation::new(color).with_label("Flagged");
+                let flag = if noted {
+                    flag.with_people([NOTE_WRITER])
+                } else {
+                    flag.with_glyph(RowGlyph::Icon("icons/pin.svg".into()))
+                };
+                annotations.with(*side, *line, flag)
+            },
+        )
+    }
+
+    /// The current pane's legend: what a flag is, while its file has one.
+    fn show_legend(&self, cx: &mut Context<Self>) {
         let Some(current) = &self.current else {
             return;
         };
         let color = rgb_to_hsla(self.context.window.theme(cx).colors.accent.solid);
-        let annotations =
-            self.flags()
-                .iter()
-                .fold(DiffAnnotations::new(), |annotations, (side, line)| {
-                    let noted = self
-                        .notes
-                        .iter()
-                        .any(|(_, note)| (note.side, note.line) == (*side, *line));
-                    let flag = DiffAnnotation::new(color).with_label("Flagged");
-                    let flag = if noted {
-                        flag.with_people([NOTE_WRITER])
-                    } else {
-                        flag.with_glyph(RowGlyph::Icon("icons/pin.svg".into()))
-                    };
-                    annotations.with(*side, *line, flag)
-                });
         let legend = if self.flags().is_empty() {
             Vec::new()
         } else {
             vec![DiffLegendItem::new("Flagged", color)]
         };
-        current.set_annotations(annotations, cx);
         current.set_legend(legend, cx);
     }
 
@@ -380,27 +438,30 @@ impl ChangesView {
         list.set_filter_chips(vec![FileListFilterChip::visible("Flagged", visible)], cx);
     }
 
-    /// The current pane's notes.
+    /// The current file's notes.
     pub fn notes(&self) -> Vec<DiffInset> {
-        self.notes.iter().map(|(_, note)| note.clone()).collect()
+        self.current_path
+            .as_deref()
+            .map(|path| self.notes_of(path))
+            .unwrap_or_default()
     }
 
-    fn show_notes(&self, cx: &mut Context<Self>) {
-        if let Some(current) = &self.current {
-            current.set_insets(self.notes(), cx);
-        }
-        self.show_flags(cx);
+    fn notes_of(&self, path: &Path) -> Vec<DiffInset> {
+        self.notes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .map(|(_, note)| note.clone())
+            .collect()
     }
 
-    /// The current pane's discussions.
+    /// The current file's discussions.
     pub fn discussions(&self) -> &[DiffHostedView] {
-        &self.discussions
-    }
-
-    fn show_discussions(&self, cx: &mut Context<Self>) {
-        if let Some(current) = &self.current {
-            current.set_views(self.discussions.clone(), cx);
-        }
+        self.current_path
+            .as_deref()
+            .and_then(|path| self.discussions.get(path))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     pub fn current(&self) -> Option<&DiffPane> {
@@ -450,12 +511,8 @@ impl ChangesView {
             }
         }
         self.current_path = target.file_path().map(Path::to_path_buf);
-        self.notes.clear();
-        self.discussions.clear();
-        self.show_flags(cx);
-        current.set_insets(Vec::new(), cx);
-        current.set_views(Vec::new(), cx);
         current.set_target(target, cx);
+        self.show_legend(cx);
         let bar = self.current_bar(cx);
         current.set_bar(bar, cx);
         cx.notify();
@@ -479,28 +536,38 @@ fn add_note(view: &WeakEntity<ChangesView>, range: DiffLineRange, cx: &mut App) 
         } else {
             format!("Note on lines {}–{}", range.start, range.end)
         };
+        let Some(path) = this.current_path.clone() else {
+            return;
+        };
         let id = this.next_id;
         this.next_id += 1;
         let owner = cx.weak_entity();
+        let noted = path.clone();
         let remove = HostedAction::new("Remove note", move |cx| {
             let _ = owner.update(cx, |this, cx| {
-                this.notes.retain(|(note, _)| *note != id);
-                this.show_notes(cx);
+                if let Some(notes) = this.notes.get_mut(&noted) {
+                    notes.retain(|(note, _)| *note != id);
+                }
+                this.refresh(&noted, cx);
             });
         });
         let note =
             DiffInset::new(range.side, range.end, [SharedString::from(text)]).with_action(remove);
-        this.notes.push((id, note));
-        this.show_notes(cx);
+        this.notes.entry(path.clone()).or_default().push((id, note));
+        this.refresh(&path, cx);
     });
 }
 
 /// Opens a discussion of the selection under its last line.
 fn discuss(view: &WeakEntity<ChangesView>, range: DiffLineRange, cx: &mut App) {
     let _ = view.update(cx, |this, cx| {
+        let Some(path) = this.current_path.clone() else {
+            return;
+        };
         let id = this.next_id;
         this.next_id += 1;
         let owner = cx.weak_entity();
+        let discussed = path.clone();
         let theme = this.context.window.theme(cx);
         let title = if range.start == range.end {
             format!("Discussion of line {}", range.start)
@@ -523,9 +590,10 @@ fn discuss(view: &WeakEntity<ChangesView>, range: DiffLineRange, cx: &mut App) {
                 }),
                 close: HostedAction::new("Close", move |cx| {
                     let _ = owner.update(cx, |this, cx| {
-                        this.discussions
-                            .retain(|view| view.view().entity_id() != closed);
-                        this.show_discussions(cx);
+                        if let Some(discussions) = this.discussions.get_mut(&discussed) {
+                            discussions.retain(|view| view.view().entity_id() != closed);
+                        }
+                        this.refresh(&discussed, cx);
                     });
                 }),
                 theme,
@@ -536,8 +604,10 @@ fn discuss(view: &WeakEntity<ChangesView>, range: DiffLineRange, cx: &mut App) {
             line: range.end,
         };
         this.discussions
+            .entry(path.clone())
+            .or_default()
             .push(DiffHostedView::block(anchor, discussion));
-        this.show_discussions(cx);
+        this.refresh(&path, cx);
     });
 }
 

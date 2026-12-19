@@ -5,10 +5,23 @@
 //! A pane lives while its handle or its mounted view does; dropping both
 //! closes its session and cancels its work.
 //!
-//! File-line features (selection, reveal, annotations, insets, hosted views,
-//! blame, and gutter actions) require a single-file target or a snapshot.
-//! Whole-commit and whole-comparison patches display and search all files;
-//! their repeated line numbers cannot be addressed by the side/line API.
+//! File-line features (selection, reveal, decoration, blame, and gutter
+//! actions) require a single-file target or a snapshot. Whole-commit and
+//! whole-comparison patches display and search all files; their repeated
+//! line numbers cannot be addressed by the side/line API.
+//!
+//! A pane decorates its file with what its owner's
+//! [`DiffPaneOptions::file_decor`] gives for that file ([`DiffFileDecor`]):
+//! annotations, insets, hosted views, row decorations, the gutter and
+//! annotation clicks, and the selection and context actions. The pane asks
+//! when it opens the file, outside any draw and outside the owner's own
+//! update, and holds the answer while it keeps the file. When it lets go
+//! (the pane retargeted, a new snapshot, the target closed, the pane
+//! dropped) it sends [`DiffPaneEvent::FileReleased`].
+//! [`DiffPane::refresh_file`] asks again for the file the pane holds and
+//! replaces its decoration in place: a hosted view whose entity is in the
+//! new decoration keeps its state, size and focus, and no `FileReleased` is
+//! sent.
 //!
 //! A repository pane given a file list ([`DiffPane::set_file_list`]) shows
 //! every file of that list in one scroller while the user's "Scroll through
@@ -29,9 +42,9 @@
 //!   [`DiffPane::scroll_anchor`] read it. A selection made in another file
 //!   makes that file the viewed one before
 //!   [`DiffPaneEvent::SelectionChanged`] reports it.
-//! - Annotations, insets, hosted views, context actions, change stops,
-//!   [`DiffPane::selected_bytes`] and [`DiffPane::search_matches`] belong to
-//!   the pane's single file and are not shown or sent for the stacked files.
+//! - Decoration, change stops, [`DiffPane::selected_bytes`] and
+//!   [`DiffPane::search_matches`] belong to the pane's single file and are
+//!   not shown or sent for the stacked files.
 //!   Staging follows the pane's [`DiffPanePolicy`]; no stacked file offers
 //!   Edit.
 //!
@@ -519,7 +532,43 @@ pub enum DiffPaneEvent {
     /// whenever their number or the one the cursor is on changes. Failed
     /// diff loads and snapshot panes send no change stops.
     ChangeStops(DiffChangeStops),
+    /// The pane let go of the decoration it was given for this file, as the
+    /// module documentation describes. Never sent for
+    /// [`DiffPane::refresh_file`].
+    FileReleased(DiffFile),
 }
+
+/// A file a pane decorates: a repository pane's target, or a snapshot
+/// pane's one file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DiffFile {
+    Target(DiffTarget),
+    Snapshot,
+}
+
+/// Everything one file's decoration has. Build with
+/// `..DiffFileDecor::default()`; fields are added over time. The handlers
+/// capture the file they were made for.
+#[derive(Clone, Default)]
+pub struct DiffFileDecor {
+    pub annotations: Arc<DiffAnnotations>,
+    /// Each shows after its line on its side.
+    pub insets: Vec<DiffInset>,
+    /// The extension's own views; an entity shows once, at its first place.
+    pub views: Vec<DiffHostedView>,
+    pub row_decor: Option<DiffRowDecorProvider>,
+    pub on_gutter_click: Option<DiffGutterAction>,
+    /// Runs instead of `on_gutter_click` when the user clicks a line's
+    /// annotation. Both need [`DiffPanePolicy::line_action`].
+    pub on_annotation_click: Option<DiffGutterAction>,
+    pub selection_actions: Vec<DiffSelectionAction>,
+    pub context_actions: Vec<DiffSelectionAction>,
+}
+
+/// Gives a file's decoration. It may make entities, and is never called
+/// while a pane draws or while the owner is being updated.
+pub type DiffFileDecorProvider = Rc<dyn Fn(&DiffFile, &mut App) -> DiffFileDecor>;
 
 /// The changes Down and F3 step through in `target`, as the pane draws them,
 /// numbered from zero at the top. `count` is the total, and `current` is the
@@ -557,13 +606,8 @@ pub struct DiffPaneOptions {
     pub on_event: Option<DiffPaneEventHandler>,
     pub policy: DiffPanePolicy,
     pub style: DiffRowStyle,
-    pub decor: Option<DiffRowDecorProvider>,
-    pub on_gutter_click: Option<DiffGutterAction>,
-    /// Runs instead of `on_gutter_click` when the user clicks a line's
-    /// annotation. Both need [`DiffPanePolicy::line_action`].
-    pub on_annotation_click: Option<DiffGutterAction>,
-    pub selection_actions: Vec<DiffSelectionAction>,
-    pub context_actions: Vec<DiffSelectionAction>,
+    /// Each loaded file's decoration; `None` decorates none.
+    pub file_decor: Option<DiffFileDecorProvider>,
     /// The bottom bar's place in the owner's list and its buttons.
     pub bar: DiffBar,
 }
@@ -702,14 +746,12 @@ pub trait DiffPaneImpl {
     fn set_search(&self, query: SharedString, cx: &mut App);
     /// The number of rows matching the search.
     fn search_matches(&self, cx: &App) -> usize;
-    fn set_annotations(&self, annotations: Arc<DiffAnnotations>, cx: &mut App);
     fn set_legend(&self, legend: Vec<DiffLegendItem>, cx: &mut App);
-    /// Replaces the pane's insets; each shows after its line on its side.
-    fn set_insets(&self, insets: Vec<DiffInset>, cx: &mut App);
+    /// Asks the owner again for `file`'s decoration while the pane holds it.
+    fn refresh_file(&self, file: &DiffFile, cx: &mut App);
     /// The selected file lines' text, one line each; insets never included.
     fn selected_text(&self, cx: &App) -> Option<String>;
     fn text_for_range(&self, range: DiffLineRange, cx: &App) -> Option<String>;
-    fn set_context_actions(&self, actions: Vec<DiffSelectionAction>, cx: &mut App);
     /// Original file bytes for the selected whole lines, including line endings.
     fn selected_bytes(&self, cx: &App) -> Option<Arc<[u8]>>;
     fn set_policy(&self, policy: DiffPanePolicy, cx: &mut App);
@@ -727,10 +769,6 @@ pub trait DiffPaneImpl {
     fn set_bar(&self, bar: DiffBar, cx: &mut App) {
         let _ = (bar, cx);
     }
-    /// Replaces the extension's own views in the pane.
-    fn set_views(&self, views: Vec<DiffHostedView>, cx: &mut App) {
-        let _ = (views, cx);
-    }
     /// Follows `list`, or none.
     fn set_file_list(&self, list: Option<&FileList>, cx: &mut App) {
         let _ = (list, cx);
@@ -743,10 +781,6 @@ pub trait DiffPaneImpl {
 pub struct DiffPane(Rc<dyn DiffPaneImpl>);
 
 impl DiffPane {
-    /// Replaces the extension's own views in the pane.
-    pub fn set_views(&self, views: Vec<DiffHostedView>, cx: &mut App) {
-        self.0.set_views(views, cx)
-    }
     pub fn text_for_range(&self, range: DiffLineRange, cx: &App) -> Option<String> {
         self.0.text_for_range(range, cx)
     }
@@ -760,9 +794,14 @@ impl DiffPane {
         self.0.set_file_list(list, cx)
     }
 
-    pub fn set_context_actions(&self, actions: Vec<DiffSelectionAction>, cx: &mut App) {
-        self.0.set_context_actions(actions, cx)
+    /// Asks the owner's [`DiffPaneOptions::file_decor`] again for `file`,
+    /// the file the pane holds or is opening, and replaces its decoration in
+    /// place, as the module documentation describes. Any other file is left
+    /// alone: it is asked for when the pane opens it.
+    pub fn refresh_file(&self, file: &DiffFile, cx: &mut App) {
+        self.0.refresh_file(file, cx)
     }
+
     #[doc(hidden)]
     pub fn new(pane: Rc<dyn DiffPaneImpl>) -> Self {
         Self(pane)
@@ -825,16 +864,8 @@ impl DiffPane {
         self.0.search_matches(cx)
     }
 
-    pub fn set_annotations(&self, annotations: impl Into<Arc<DiffAnnotations>>, cx: &mut App) {
-        self.0.set_annotations(annotations.into(), cx)
-    }
-
     pub fn set_legend(&self, legend: Vec<DiffLegendItem>, cx: &mut App) {
         self.0.set_legend(legend, cx)
-    }
-
-    pub fn set_insets(&self, insets: Vec<DiffInset>, cx: &mut App) {
-        self.0.set_insets(insets, cx)
     }
 
     pub fn selected_text(&self, cx: &App) -> Option<String> {

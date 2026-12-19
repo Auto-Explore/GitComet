@@ -4,6 +4,7 @@
 use super::*;
 
 mod annotations;
+mod file_decor;
 mod list_stream;
 mod side_panels;
 mod stream_search;
@@ -25,6 +26,102 @@ mod one_sided;
 mod prefetch;
 #[path = "hosted_views.rs"]
 mod views;
+
+/// A test's pane with the decoration its `file_decor` gives every file:
+/// each `set_` replaces a part of it and asks the pane to show it on its
+/// file, as an owner's change to a file's records does. The records go when
+/// the pane lets go of the file.
+#[derive(Clone)]
+struct TestPane {
+    pane: DiffPane,
+    decor: std::rc::Rc<std::cell::RefCell<gitcomet_extension_api::DiffFileDecor>>,
+    released: std::rc::Rc<std::cell::RefCell<Vec<gitcomet_extension_api::DiffFile>>>,
+}
+
+impl std::ops::Deref for TestPane {
+    type Target = DiffPane;
+
+    fn deref(&self) -> &DiffPane {
+        &self.pane
+    }
+}
+
+impl TestPane {
+    /// `options` with a `file_decor` giving `decor`, and the pane they make.
+    fn create(
+        options: DiffPaneOptions,
+        decor: gitcomet_extension_api::DiffFileDecor,
+        create: impl FnOnce(DiffPaneOptions) -> DiffPane,
+    ) -> Self {
+        let decor = std::rc::Rc::new(std::cell::RefCell::new(decor));
+        let released: std::rc::Rc<std::cell::RefCell<Vec<_>>> = std::rc::Rc::default();
+        let (given, forgotten, noted) =
+            (decor.clone(), decor.clone(), std::rc::Rc::clone(&released));
+        let owner = options.on_event.clone();
+        let pane = create(DiffPaneOptions {
+            file_decor: Some(std::rc::Rc::new(move |_, _| given.borrow().clone())),
+            on_event: Some(std::rc::Rc::new(move |event, app| {
+                if let gitcomet_extension_api::DiffPaneEvent::FileReleased(file) = &event {
+                    *forgotten.borrow_mut() = Default::default();
+                    noted.borrow_mut().push(file.clone());
+                }
+                if let Some(owner) = &owner {
+                    owner(event, app);
+                }
+            })),
+            ..options
+        });
+        Self {
+            pane,
+            decor,
+            released,
+        }
+    }
+
+    /// The files the pane let go of, in order.
+    fn released(&self) -> Vec<gitcomet_extension_api::DiffFile> {
+        self.released.borrow().clone()
+    }
+
+    fn decorate(
+        &self,
+        change: impl FnOnce(&mut gitcomet_extension_api::DiffFileDecor),
+        app: &mut App,
+    ) {
+        change(&mut self.decor.borrow_mut());
+        let file = self
+            .pane
+            .target(app)
+            .map_or(gitcomet_extension_api::DiffFile::Snapshot, |target| {
+                gitcomet_extension_api::DiffFile::Target(target)
+            });
+        self.pane.refresh_file(&file, app);
+    }
+
+    fn set_views(&self, views: Vec<gitcomet_extension_api::DiffHostedView>, app: &mut App) {
+        self.decorate(|decor| decor.views = views, app);
+    }
+
+    fn set_insets(&self, insets: Vec<gitcomet_extension_api::DiffInset>, app: &mut App) {
+        self.decorate(|decor| decor.insets = insets, app);
+    }
+
+    fn set_annotations(
+        &self,
+        annotations: impl Into<Arc<gitcomet_extension_api::DiffAnnotations>>,
+        app: &mut App,
+    ) {
+        self.decorate(|decor| decor.annotations = annotations.into(), app);
+    }
+
+    fn set_context_actions(
+        &self,
+        actions: Vec<gitcomet_extension_api::DiffSelectionAction>,
+        app: &mut App,
+    ) {
+        self.decorate(|decor| decor.context_actions = actions, app);
+    }
+}
 
 fn git(dir: &Path, args: &[&str]) {
     crate::test_support::git(dir, args);
@@ -286,17 +383,17 @@ fn two_panes_and_a_list_change_cancel_and_drop_independently(cx: &mut gpui::Test
         (side == DiffLineSide::New && line == 4).then(|| DiffRowDecor::gutter("●"))
     });
     let (left, right, list) = cx.update(|_window, app| {
-        let left = host
-            .create_diff_pane(
-                &repository,
-                target("a.rs"),
-                DiffPaneOptions {
-                    decor: Some(decor),
-                    ..DiffPaneOptions::default()
-                },
-                app,
-            )
-            .unwrap();
+        let left = TestPane::create(
+            DiffPaneOptions::default(),
+            gitcomet_extension_api::DiffFileDecor {
+                row_decor: Some(decor),
+                ..Default::default()
+            },
+            |options| {
+                host.create_diff_pane(&repository, target("a.rs"), options, app)
+                    .unwrap()
+            },
+        );
         let right = host
             .create_diff_pane(
                 &repository,
@@ -2038,13 +2135,19 @@ fn a_sideless_decor_tint_follows_the_side_a_row_draws(cx: &mut gpui::TestAppCont
     let (_dir, _store, _view, cx, renderer) = difftastic_file(cx, "b.rs", 3);
     let pair = row_with_lines(&renderer, (Some(1), Some(1)), cx);
     cx.update(|_window, app| {
-        renderer.update(app, |pane, _| {
-            pane.hosted_decor.as_mut().unwrap().options.decor =
-                Some(std::rc::Rc::new(|side: DiffLineSide, line: u32| {
-                    (side == DiffLineSide::Old && line == 1).then(|| {
-                        DiffRowDecor::gutter("●").with_tint(gpui::hsla(0.5, 0.5, 0.5, 1.0))
-                    })
-                }));
+        renderer.update(app, |pane, cx| {
+            pane.set_file_decor(
+                gitcomet_extension_api::DiffFileDecor {
+                    row_decor: Some(std::rc::Rc::new(|side: DiffLineSide, line: u32| {
+                        (side == DiffLineSide::Old && line == 1).then(|| {
+                            DiffRowDecor::gutter("●").with_tint(gpui::hsla(0.5, 0.5, 0.5, 1.0))
+                        })
+                    })),
+                    ..Default::default()
+                }
+                .into(),
+                cx,
+            );
         });
         // Only the old line is tinted, so a tint means the old side was read.
         assert!(renderer.read(app).hosted_row_tint(pair, None).is_some());
@@ -3059,17 +3162,22 @@ fn whole_commit_panes_do_not_bind_contributions_to_ambiguous_file_lines(
     let pane = cx.update(|_, app| {
         let host = view.read(app).extension_window.as_ref().unwrap().host();
         let repository = host.active_repository(app).unwrap().unwrap();
-        let pane = host
-            .create_diff_pane(
-                &repository,
-                DiffTarget::commit_range(CommitId(head(dir.path()).into()), None, None),
-                DiffPaneOptions {
-                    layout: DiffLayout::Inline,
-                    ..Default::default()
-                },
-                app,
-            )
-            .unwrap();
+        let pane = TestPane::create(
+            DiffPaneOptions {
+                layout: DiffLayout::Inline,
+                ..Default::default()
+            },
+            Default::default(),
+            |options| {
+                host.create_diff_pane(
+                    &repository,
+                    DiffTarget::commit_range(CommitId(head(dir.path()).into()), None, None),
+                    options,
+                    app,
+                )
+                .unwrap()
+            },
+        );
         pane.set_insets(
             vec![DiffInset::new(
                 DiffLineSide::New,

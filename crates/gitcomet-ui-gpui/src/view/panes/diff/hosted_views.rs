@@ -395,6 +395,13 @@ impl DiffRenderer {
             .map_or(px(0.0), |decor| decor.row_height)
     }
 
+    /// The focus handle of the frame view `id` is drawn in.
+    #[cfg(test)]
+    pub(in crate::view) fn hosted_view_focus(&self, id: EntityId) -> Option<gpui::FocusHandle> {
+        let state = self.hosted_decor.as_ref()?.views.states.get(&id)?;
+        Some(state.focus.clone())
+    }
+
     /// How many views the pane keeps state for.
     #[cfg(test)]
     pub(in crate::view) fn hosted_view_states(&self) -> usize {

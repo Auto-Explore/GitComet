@@ -1235,13 +1235,7 @@ impl DiffStreamView {
         let split_ratio = self.split_ratio;
         Some(cx.new(|cx| {
             let mut pane = DiffRenderer::new(input, preferences, services, init, cx);
-            pane.set_hosted_decor(
-                view.0,
-                options,
-                Default::default(),
-                Arc::from([]),
-                Arc::from([]),
-            );
+            pane.set_hosted_options(view.0, options);
             if let Some(decor) = pane.hosted_decor.as_mut() {
                 decor.stream_scroll = Some(self.scroll.handle());
             }
