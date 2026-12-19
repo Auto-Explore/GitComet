@@ -703,7 +703,15 @@ fn commit_details_message_click_beside_a_sha_opens_no_menu(cx: &mut gpui::TestAp
         .expect("expected commit details message bounds");
     // The SHA occupies the head of the line; " fixes the regression" follows it.
     let link = commit_details_message_link_point(cx);
-    let beside_link = point(link.x + px(320.0), link.y);
+    let sha_end = cx.update(|_window, app| {
+        let pane = view.read(app).details_pane.read(app);
+        pane.commit_details_message_input
+            .read(app)
+            .hotspot_bounds(&(0..target_sha.len()))
+            .expect("the SHA is laid out")
+            .right()
+    });
+    let beside_link = point(sha_end + px(24.0), link.y);
     assert!(
         beside_link.x < bounds.right(),
         "the point past the SHA has to stay inside the message"

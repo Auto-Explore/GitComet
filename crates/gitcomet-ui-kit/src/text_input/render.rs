@@ -324,6 +324,9 @@ impl Render for TextInput {
                     )
                 })
             })
+            .when(self.editor_font, |d| {
+                d.font_family(crate::font_preferences::current_editor_font_family(cx))
+            })
             .when(!multiline && !chromeless, |d| {
                 d.h(crate::ui_scale::design_px_from_window(
                     self.appearance_metrics

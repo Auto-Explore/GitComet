@@ -192,6 +192,11 @@ impl TextInput {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn uses_editor_font(&self) -> bool {
+        self.editor_font
+    }
+
     pub(super) fn effective_line_height(&self, window: &Window) -> Pixels {
         if let Some(size) = self.text_size {
             return self

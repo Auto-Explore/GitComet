@@ -1437,3 +1437,27 @@ fn a_new_placeholder_is_drawn_in_place_of_the_old(cx: &mut gpui::TestAppContext)
         )
     });
 }
+
+#[gpui::test]
+fn editor_font_input_shapes_in_the_editor_family(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    cx.update(|_, app| input.update(app, |input, cx| input.set_text("fn main() {}", cx)));
+    crate::test_support::redraw(cx);
+    let editor_family =
+        cx.update(|_, app| crate::font_preferences::current_editor_font_family(app));
+    let shaped_family = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            input
+                .read(app)
+                .layout
+                .shape_font
+                .as_ref()
+                .map(|(font, _)| font.family.to_string())
+        })
+    };
+    assert_ne!(shaped_family(cx).as_deref(), Some(editor_family.as_str()));
+
+    cx.update(|_, app| input.update(app, |input, cx| input.set_editor_font(cx)));
+    crate::test_support::redraw(cx);
+    assert_eq!(shaped_family(cx).as_deref(), Some(editor_family.as_str()));
+}

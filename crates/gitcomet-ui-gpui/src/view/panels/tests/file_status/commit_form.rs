@@ -1353,3 +1353,21 @@ fn commit_buttons_fill_their_frames(cx: &mut gpui::TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+fn commit_message_inputs_use_the_editor_font(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    cx.update(|_window, app| {
+        let pane = view.read(app).details_pane.read(app);
+        for (name, input) in [
+            ("commit message", &pane.commit_message_input),
+            ("commit details message", &pane.commit_details_message_input),
+            ("reword message", &pane.commit_reword_input),
+        ] {
+            assert!(input.read(app).uses_editor_font(), "{name} input");
+        }
+    });
+}
