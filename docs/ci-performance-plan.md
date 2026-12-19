@@ -14,8 +14,8 @@ Resume at the first open item with its prerequisites available. Each completed i
 The local commits include single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
 The stash-picker test is synchronized with a real store load, and the long syntax-cache test draws two fewer frames per view.
 Batching the grammar audits was measured and declined. Typed resizing and the type-erased click handler landed, and the image crate split proved unnecessary.
-The next local task is final verification.
-Hosted comparisons require a reviewed revision and the appropriate runner. No changes have been pushed.
+Local verification passed except workflow lint, because `actionlint` is not installed here.
+Workflow lint needs only a local `actionlint` install. The other open items need hosted runners: a reviewed revision pushed under the AI policy, then single-lane and full-workflow runs. No changes have been pushed.
 
 Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
 Keep baseline reports under `target/profiling/ci-baseline` and candidate reports in separate directories set by `GITCOMET_CI_REPORT_DIR`.
@@ -117,7 +117,13 @@ All 697 UI kit tests and all 5,677 active GPUI tests pass, with the same 28 igno
 
 ### Verify and promote
 
-- [ ] Run helper tests, workflow lint, formatting, Clippy, dependency boundaries, grammar symbols, licenses and the full Linux test contexts. Compare inventories using `report.py coverage` and inspect runtime exclusions. Run ten watcher-stress repetitions.
+- [x] Run helper tests, formatting, Clippy, dependency boundaries, grammar symbols, licenses and the full Linux test contexts. Compare inventories using `report.py coverage` and inspect runtime exclusions. Run ten watcher-stress repetitions.
+- [ ] Run workflow lint with `actionlint`.
 - [ ] Compare cold, source-only, prefix and exact restores on hosted runners. Record failures and incomplete runs separately. Validate both the cache allowance and repository-wide storage.
 - [ ] Follow the [runtime measurement policy](windows-test-runtime.md) for each scheduling change. Require six successful local samples in two sessions and five hosted samples across at least two jobs per affected lane. Require a 10% median execution improvement, at most 5% p95 regression, no peak-RSS regression and zero failures.
 - [ ] Compare full workflow wall time and total runner-minutes. Keep the existing platform, feature, benchmark, smoke, prerequisite and doctest coverage. Obtain human review before publishing or pushing changes under the [AI policy](../AI_POLICY.md).
+
+On `79bde7bfe` all 155 CI helper tests passed, with one Windows-only test skipped. Formatting, the three Clippy contexts, dependency boundaries, grammar symbols and the licence check passed.
+The workspace inventory held 14,045 tests with 78 ignored, and all 13,967 active tests passed. All 576 GUI application tests and both doctest commands passed.
+`report.py coverage` against the base revision's reports found no missing, newly ignored or added tests in either context. Ten watcher-stress repetitions each passed all 74 watcher tests. The runner rejected no prerequisite skips; runtime exclusions were not inspected beyond that check.
+Workflow lint is still open because `actionlint` is not installed on this machine.
