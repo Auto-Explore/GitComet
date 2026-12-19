@@ -12,8 +12,8 @@ Resume at the first open item with its prerequisites available. Each completed i
 ### Reboot checkpoint, December 19
 
 The local commits include single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
-The stash-picker test is synchronized with a real store load.
-The next local task is the long syntax-cache test. Then batch the grammar audits, trial the production changes and run final verification.
+The stash-picker test is synchronized with a real store load, and the long syntax-cache test draws two fewer frames per view.
+The next local task is batching the grammar audits. Then trial the production changes and run final verification.
 Hosted comparisons require a reviewed revision and the appropriate runner. No changes have been pushed.
 
 Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
@@ -68,7 +68,7 @@ The test names and ignore flags matched. Keep the trial manual until repeated bu
 
 - [x] Reuse one Git history snapshot per checkpoint, batch unobserved fixture writes and group compatible revision queries. Set identity and signing defaults directly in fresh fixture configs. Preserve independent worktrees, mutation checkpoints, hooks, failure cases and seeded histories.
 - [x] Extract repeated GPUI test window construction into a concrete helper. Keep independent application state and the single GPUI harness.
-- [ ] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
+- [x] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
 - [ ] Batch the four syntax grammar audits by exact name with inventory accounting. Retain every existing test and ignore flag.
 - [x] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
 - [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
@@ -86,6 +86,11 @@ The stash-picker test replaced a snapshot copied while the startup stash load co
 When the store barrier reduced that load's completion first, the copy restored the in-flight flag and the picker's refresh stayed pending.
 Forcing that ordering locally on Linux reproduced the same timeout three times out of three.
 The test now waits for a real empty load and checks the refreshed revision, entry and drawn picker row. Removing the picker's refresh request makes it time out.
+
+Each of the long syntax-cache test's 768 views rendered the whole window seven times, at about 11 ms a frame.
+Three renders come from the diff's own updates. The test added a settle poll's draw after the frame `show` had just drawn, and a separate draw right before the colour check's own draw.
+The test now drains that work first, falls back to the drawing poll only when it is not settled, and drops the extra draw. No view needed the fallback.
+Three alternating local runs took a median 47.9 seconds before and 34.1 seconds after. Removing the recolouring of rows cached before a syntax document arrived still fails the test at the first view.
 
 ### Reduce production code generation
 
