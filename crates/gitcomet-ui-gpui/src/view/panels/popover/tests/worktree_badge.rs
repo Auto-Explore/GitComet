@@ -767,10 +767,7 @@ mod badges {
         });
         assert_eq!(
             kind,
-            Some(PopoverKind::UpstreamPicker {
-                repo_id,
-                branch: "main".to_string(),
-            })
+            Some(PopoverKind::upstream_picker(repo_id, "main".to_string()))
         );
     }
 

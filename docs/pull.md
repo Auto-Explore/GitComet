@@ -34,6 +34,14 @@ The selected merge, rebase, or fast-forward strategy is preserved. Adjusted
 git-annex branches retain their configured git-annex routing; see
 [Git Annex](git-annex.md).
 
+## Pulling another branch
+
+**Pull from remote branch…** in the Pull menu opens a searchable list of the
+fetched remote branches. Picking one merges it into the checked-out branch without
+checking it out, fast-forwarding when possible. **Pull into current** on a
+branch's sidebar menu does the same for that branch. Both need a checked-out
+branch; neither needs an upstream.
+
 ## Fetching every branch
 
 **Pull fetches every branch of the remote** in Global Settings › Remotes is off by

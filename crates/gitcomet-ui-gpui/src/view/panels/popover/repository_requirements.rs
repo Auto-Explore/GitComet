@@ -54,6 +54,10 @@ impl PopoverKind {
                 purpose: BranchPickerPurpose::Checkout | BranchPickerPurpose::RebaseOnto,
             }
             | Self::RebaseReword { .. } => active,
+            Self::RemoteBranchPicker(picker) => match picker.purpose {
+                RemoteBranchPurpose::SetUpstream => None,
+                RemoteBranchPurpose::PullIntoCurrent => Some(picker.repo_id),
+            },
             Self::StashPrompt(seed) => seed.repository(active),
             Self::ResetPrompt { repo_id, mode, .. } => match mode {
                 ResetMode::Soft => None,
@@ -77,7 +81,6 @@ impl PopoverKind {
             | Self::BranchPicker {
                 purpose: BranchPickerPurpose::Delete,
             }
-            | Self::UpstreamPicker { .. }
             | Self::CreateBranchFromRefPrompt { .. }
             | Self::RenameBranchPrompt { .. }
             | Self::FileHistoryFilePicker { .. }

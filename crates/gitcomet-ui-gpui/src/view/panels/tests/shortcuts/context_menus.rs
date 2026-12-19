@@ -954,7 +954,7 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
 
     let pull_model =
         cx.update(|_window, app| context_menu_model_for(&view, app, PopoverKind::PullPicker));
-    assert_declared_shortcuts(&pull_model, &["F", "O", "R", "A"]);
+    assert_declared_shortcuts(&pull_model, &["F", "O", "R", "B", "A"]);
     assert_shortcut_action!(
         pull_model,
         "Enter",
@@ -986,6 +986,14 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
             repo_id: rid,
             mode: gitcomet_core::services::PullMode::Rebase
         } if *rid == repo_id
+    );
+    assert_shortcut_action!(
+        pull_model,
+        "B",
+        ContextMenuAction::OpenPopover {
+            kind: PopoverKind::RemoteBranchPicker(picker)
+        } if picker.repo_id == repo_id
+            && picker.purpose == RemoteBranchPurpose::PullIntoCurrent
     );
     assert_shortcut_action!(
         pull_model,

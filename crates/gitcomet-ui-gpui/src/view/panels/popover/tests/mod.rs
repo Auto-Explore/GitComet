@@ -120,6 +120,7 @@ mod mergetool_settings;
 mod navigation;
 mod picker;
 mod refs;
+mod remote_branch_picker;
 mod repository_switcher;
 mod section_menus;
 mod sidebar_details;
@@ -127,7 +128,6 @@ mod stash;
 mod status;
 mod submenus;
 mod submodule;
-mod upstream;
 mod worktree;
 mod worktree_badge;
 
