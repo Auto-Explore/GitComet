@@ -35,6 +35,13 @@ pub(in crate::view) enum RootRequest {
     PerformCloseAction(TerminalShutdownAction),
     ShowRepositoryCanvas,
     OpenRepoPath(PathBuf),
+    /// The leave-behind prompt's answer: commit `repo_id`, stashing `shelve`
+    /// first.
+    CommitPastSubmoduleGuard {
+        repo_id: RepoId,
+        push_after_commit: bool,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+    },
     CloseRepoGroup(std::sync::Arc<super::RepoGroupClose>),
     CloseRepos {
         repo_ids: Vec<RepoId>,
@@ -405,6 +412,16 @@ impl GitCometView {
             } => self.main_pane.update(cx, |pane, cx| {
                 pane.reveal_history_branch_commit(repo_id, target, commit_id, fallback_scope, cx)
             }),
+            RootRequest::CommitPastSubmoduleGuard {
+                repo_id,
+                push_after_commit,
+                shelve,
+            } => {
+                self.details_pane.update(cx, |pane, cx| {
+                    let _ =
+                        pane.commit_past_submodule_guard(repo_id, push_after_commit, shelve, cx);
+                });
+            }
             RootRequest::MirrorBranchFilter { query, options } => self
                 .popover_host
                 .update(cx, |host, cx| host.set_branch_search(query, options, cx)),

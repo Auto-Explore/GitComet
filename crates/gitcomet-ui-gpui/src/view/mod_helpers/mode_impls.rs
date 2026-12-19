@@ -144,6 +144,17 @@ pub(in crate::view) struct RepoGroupCloseTab {
     pub(in crate::view) label: SharedString,
 }
 
+/// The commit form's question before a commit in `repo_id` that would leave
+/// changes in first-level `submodules` behind. Its answers commit that tab.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct SubmoduleLeaveBehindPrompt {
+    pub(crate) repo_id: RepoId,
+    pub(crate) submodules: Vec<std::path::PathBuf>,
+    /// The commit message's first line, for the stash message.
+    pub(crate) subject: String,
+    pub(crate) push_after_commit: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
@@ -304,6 +315,7 @@ pub(crate) enum PopoverKind {
     ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
     UnpushedSubmodulesConfirm(gitcomet_state::model::UnpushedSubmodulesPrompt),
     SubmoduleCheckoutConfirm(gitcomet_state::model::SubmoduleCheckoutPrompt),
+    SubmoduleLeaveBehindConfirm(SubmoduleLeaveBehindPrompt),
     TrashFilesConfirm {
         repo_id: RepoId,
         lifetime: u64,
