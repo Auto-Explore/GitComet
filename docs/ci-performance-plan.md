@@ -4,18 +4,18 @@ Reduce total runner-minutes and time to a green build while keeping full coverag
 
 ## Resume here
 
-Work on branch `faster-ci` in the `GitComet-faster-ci` worktree, based on `ce6f4d6c6`.
-Use `git worktree list`, `git status -sb` and `git log --oneline ce6f4d6c6..HEAD` to locate the checkout and inspect progress.
+[Pull request 925](https://github.com/Auto-Explore/GitComet/pull/925) landed the first round on `dev` on December 19 as `b7ebd869c`.
+Work continues on branch `faster-ci-vendored-cache` in the `GitComet-faster-ci` worktree, based on that commit.
+Use `git worktree list`, `git status -sb` and `git log --oneline origin/dev..HEAD` to locate the checkout and inspect progress.
 Leave the original checkout and its separate dependency changes alone.
 Resume at the first open item with its prerequisites available. Each completed item needs a verified change or a recorded decision based on measurements.
 
-### Reboot checkpoint, December 19
+### Checkpoint, December 19
 
-The local commits include single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
-The stash-picker test is synchronized with a real store load, and the long syntax-cache test draws two fewer frames per view.
-Batching the grammar audits was measured and declined. Typed resizing and the type-erased click handler landed, and the image crate split proved unnecessary.
-Local verification passed except workflow lint, because `actionlint` is not installed here.
-Workflow lint needs only a local `actionlint` install. The other open items need hosted runners: a reviewed revision pushed under the AI policy, then single-lane and full-workflow runs. No changes have been pushed.
+The first round holds single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
+It also holds the stash-picker and syntax-cache test changes, typed resizing and the type-erased click handler.
+The second round is local and not pushed. It drops the Windows CMD smoke build, adds the `runner-temp` trial, caches the vendored crates and raises the GPUI process limit.
+Every open item needs hosted runners. A pull request cannot show a cache gain, because only default-branch pushes save caches. Compare default-branch runs.
 
 Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
 Keep baseline reports under `target/profiling/ci-baseline` and candidate reports in separate directories set by `GITCOMET_CI_REPORT_DIR`.
@@ -148,7 +148,7 @@ All 697 UI kit tests and all 5,677 active GPUI tests pass, with the same 28 igno
 ### Verify and promote
 
 - [x] Run helper tests, formatting, Clippy, dependency boundaries, grammar symbols, licenses and the full Linux test contexts. Compare inventories using `report.py coverage` and inspect runtime exclusions. Run ten watcher-stress repetitions.
-- [ ] Run workflow lint with `actionlint`.
+- [x] Run workflow lint with `actionlint`. It does not check the composite actions under `.github/actions`; only hosted runs cover those.
 - [ ] Compare cold, source-only, prefix and exact restores on hosted runners. Record failures and incomplete runs separately. Validate both the cache allowance and repository-wide storage.
 - [ ] Follow the [runtime measurement policy](windows-test-runtime.md) for each scheduling change. Require six successful local samples in two sessions and five hosted samples across at least two jobs per affected lane. Require a 10% median execution improvement, at most 5% p95 regression, no peak-RSS regression and zero failures.
 - [ ] Compare full workflow wall time and total runner-minutes. Keep the existing platform, feature, benchmark, Linux display smoke, prerequisite and doctest coverage. Obtain human review before publishing or pushing changes under the [AI policy](../AI_POLICY.md).
@@ -156,4 +156,37 @@ All 697 UI kit tests and all 5,677 active GPUI tests pass, with the same 28 igno
 On `79bde7bfe` all 155 CI helper tests passed, with one Windows-only test skipped. Formatting, the three Clippy contexts, dependency boundaries, grammar symbols and the licence check passed.
 The workspace inventory held 14,045 tests with 78 ignored, and all 13,967 active tests passed. All 576 GUI application tests and both doctest commands passed.
 `report.py coverage` against the base revision's reports found no missing, newly ignored or added tests in either context. Ten watcher-stress repetitions each passed all 74 watcher tests. The runner rejected no prerequisite skips; runtime exclusions were not inspected beyond that check.
-Workflow lint is still open because `actionlint` is not installed on this machine.
+On the second round, `actionlint` 1.7.12 with the flags CI uses reported nothing, and all 211 CI helper tests passed with two platform skips.
+
+The [first hosted run](https://github.com/Auto-Explore/GitComet/actions/runs/50479378066) of the pull request started every lane from empty caches. The branch had changed the cache format, and the default branch held none in the new one.
+The table compares it with a [default-branch run](https://github.com/Auto-Explore/GitComet/actions/runs/50367869308) of the base revision, in seconds. Each cell is one run.
+
+| Lane | Workspace compile, before | After | GPUI test process, before | After |
+| --- | --- | --- | --- | --- |
+| Ubuntu x64 | 1,196 | 1,026 | 464 | 324 |
+| macOS arm64 | 1,574 | 1,309 | 402 | 335 |
+| Windows x64 | 1,852 | 1,677 | 515 | 442 |
+| Fedora | 928 | 1,125 | 361 | 435 |
+| Intel macOS | 2,550 | 3,082 | 474 | over 600 |
+
+Fedora and Intel were slower in both phases in that run, by about 20% on Fedora. The runner killed Intel's GPUI process at its 600-second limit, so that figure is a lower bound. The before runs restored dependency sources and the after run did not. The compile step excludes that download.
+
+### Further compile-time candidates
+
+On the four-core runners the build keeps the cores busy: an average of 3.9 on Ubuntu and 3.8 on Intel. Splitting crates would not shorten it there. Only less work does.
+Intel needs 2.6 times the CPU time of macOS arm64 for the same build, 9,656 seconds against 3,746, so it is the lane to cut.
+
+- [ ] Build the GUI application step against the workspace step's libraries. See the feature mismatch below.
+- [ ] Remove the whole-`gpui-ce` build dependency of `gpui_ce_render` in the gpui-ce fork. See the duplicate builds below.
+- [ ] Decide whether the vendored crates' own tests run on every lane. Compiling `mermaid-rs-renderer`'s 335 tests took 91 CPU seconds on Ubuntu x64 and 216 to 421 on Intel. They run in under a second.
+- [ ] Cross-compile the Intel test binaries on an Apple Silicon runner only if Intel misses the 60-minute first milestone above. Intel would download those binaries and only run the tests.
+
+The GUI application step selects only the two application packages, so the test-only features the workspace step enabled are off.
+`gitcomet-base` and `gitcomet-core` lose `benchmarks`, ten crates lose `test-support` and `gpui-ce` loses its test features, so every library above them compiles again.
+That step compiled for 180 seconds on Ubuntu x64, 190 on macOS arm64, 312 on Windows x64 and 334 on Intel, to run 576 tests in 21 to 90 seconds.
+Selecting the workspace's packages with `ui-gpui` added leaves three packages different: the two applications and `process-wrap`, which `gitcomet-core` also uses. The GUI tests would then run against libraries built with test features.
+
+`gpui_ce_render` lists `gpui-ce` as a build dependency, for a dozen geometry types its shader build script shares with the library.
+Cargo therefore compiles `gpui-ce` twice in one workspace build, once for that script. The second copy took 73 CPU seconds on Ubuntu x64 and 198 on Intel.
+Of the crates in its dependency tree, 221 on Ubuntu and 232 on Intel also compiled twice, for 382 of 4,002 CPU seconds and 950 of 9,656.
+That is an upper bound. Some of them, such as `syn`, would compile for build scripts and procedural macros anyway.
