@@ -520,11 +520,12 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(before, cache.cache_keys("workspace"))
 
     def test_dependency_changes_reuse_only_compatible_compiled_bundles(self):
+        # Windows finds no home directory in a cleared environment, so name Cargo home.
         with tempfile.TemporaryDirectory() as directory, patch.object(cache, "ROOT", Path(directory)), \
                 patch.object(cache, "subprocess") as subprocess_mock, \
                 patch.object(cache.platform, "platform", return_value="test-platform"), \
                 patch.object(cache.platform, "system", return_value="Windows"), \
-                patch.dict(os.environ, {}, clear=True):
+                patch.dict(os.environ, {"CARGO_HOME": "cargo-home"}, clear=True):
             # Keep the Rust probe mock separate from subprocess calls in platform.
             subprocess_mock.check_output.return_value = b"rustc test host"
             root = Path(directory)
@@ -565,7 +566,7 @@ class CacheTests(unittest.TestCase):
                 patch.object(cache.platform, "platform", return_value="macOS"), \
                 patch.object(cache.platform, "system", return_value="Darwin"), \
                 patch.object(cache.subprocess, "check_output", return_value=b"rustc test"), \
-                patch.dict(os.environ, {}, clear=True):
+                patch.dict(os.environ, {"CARGO_HOME": "cargo-home"}, clear=True):
             root = Path(directory)
             (root / "Cargo.lock").write_text("lock")
             context = "macos15-x64-workspace-ci-test"

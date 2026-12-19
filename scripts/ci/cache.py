@@ -52,7 +52,7 @@ def cache_keys(context):
     dependencies = hashlib.sha256((ROOT / "Cargo.lock").read_bytes())
     compatibility = hashlib.sha256(context.encode())
     compatibility.update(os.fsencode(ROOT))
-    compatibility.update(os.fsencode(os.environ.get("CARGO_HOME", Path.home() / ".cargo")))
+    compatibility.update(os.fsencode(os.environ.get("CARGO_HOME") or Path.home() / ".cargo"))
     system = platform.system()
     image = hashlib.sha256(platform.platform().encode())
     selections = ["workspace", "app-gui"]
