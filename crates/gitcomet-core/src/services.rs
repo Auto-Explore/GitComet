@@ -2598,6 +2598,35 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Commits the submodule at `path` as checked out now, leaving anything
+    /// else that is staged out of the commit and staged.
+    fn record_submodule_commit(
+        &self,
+        _path: &Path,
+        _message: &str,
+        _identity: Option<&crate::commit_identity::CommitIdentity>,
+        _hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "recording a submodule commit is not implemented for this backend",
+        )))
+    }
+
+    /// Records the submodule at `path` again in HEAD, keeping its message.
+    /// Refuses unless HEAD is still `expected_head`, so a commit made since
+    /// is never rewritten.
+    fn amend_submodule_record(
+        &self,
+        _path: &Path,
+        _expected_head: &CommitId,
+        _identity: Option<&crate::commit_identity::CommitIdentity>,
+        _hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "re-recording a submodule commit is not implemented for this backend",
+        )))
+    }
+
     /// Discards `paths`, moving the checkout of each first-level submodule
     /// among them to the pointer the discard restores, as `policy` says. The
     /// guarded policy refuses with `SubmoduleCheckoutBlocked` before anything
