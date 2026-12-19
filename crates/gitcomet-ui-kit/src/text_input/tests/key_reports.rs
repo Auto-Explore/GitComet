@@ -83,3 +83,24 @@ fn a_single_line_paste_joins_lines_unless_overflow_is_reported(cx: &mut gpui::Te
         });
     });
 }
+
+#[gpui::test]
+fn up_on_the_first_row_is_reported(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.set_text("one\ntwo", cx);
+            input.move_to(5, cx);
+        })
+    });
+    crate::test_support::redraw(cx);
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.up(&Up, window, cx);
+            assert_eq!(input.cursor_offset(), 1);
+            assert!(!input.take_arrow_up_at_top_pressed());
+            input.up(&Up, window, cx);
+            assert!(input.take_arrow_up_at_top_pressed());
+        });
+    });
+}

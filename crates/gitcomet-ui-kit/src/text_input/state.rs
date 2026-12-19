@@ -1040,6 +1040,8 @@ pub(super) struct InteractionState {
     pub(super) submit_on_enter: bool,
     /// Backspace with the caret at the start and nothing selected.
     pub(super) backspace_at_start_pressed: bool,
+    /// Up with the caret already on the first row.
+    pub(super) arrow_up_at_top_pressed: bool,
     /// A single-line input keeps a paste's first line and hands the rest out.
     pub(super) reports_paste_overflow: bool,
     pub(super) paste_overflow: Option<String>,
@@ -1085,6 +1087,7 @@ impl InteractionState {
             shift_tab_pressed: false,
             submit_on_enter: false,
             backspace_at_start_pressed: false,
+            arrow_up_at_top_pressed: false,
             reports_paste_overflow: false,
             paste_overflow: None,
         }

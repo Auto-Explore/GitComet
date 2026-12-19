@@ -270,7 +270,12 @@ impl TextInput {
         self.interaction.tab_pressed = false;
         self.interaction.shift_tab_pressed = false;
         self.interaction.backspace_at_start_pressed = false;
+        self.interaction.arrow_up_at_top_pressed = false;
         self.interaction.paste_overflow = None;
+    }
+
+    pub fn take_arrow_up_at_top_pressed(&mut self) -> bool {
+        std::mem::take(&mut self.interaction.arrow_up_at_top_pressed)
     }
 
     pub fn take_backspace_at_start_pressed(&mut self) -> bool {

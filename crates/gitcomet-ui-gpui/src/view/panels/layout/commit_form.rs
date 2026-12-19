@@ -81,9 +81,7 @@ impl DetailsPaneView {
         let Some(repo_id) = self.active_repo_id() else {
             return false;
         };
-        let message = self
-            .commit_message_input
-            .read_with(cx, |input, _| input.text().to_string());
+        let message = self.commit_message_editor.read(cx).text(cx);
         let options = self.commit_options(push_after_commit);
         if !self.can_submit_commit(&message) {
             return false;
@@ -122,10 +120,9 @@ impl DetailsPaneView {
             return true;
         }
         if !self
-            .commit_message_input
+            .commit_message_editor
             .read(cx)
-            .focus_handle()
-            .is_focused(window)
+            .contains_focus(window, cx)
         {
             return false;
         }
@@ -142,7 +139,7 @@ impl DetailsPaneView {
             .active_repo()
             .is_some_and(|repo| repo.commit_in_flight > 0);
         let disabled_reason =
-            self.commit_form_disabled_reason(self.commit_message_input.read(cx).text());
+            self.commit_form_disabled_reason(&self.commit_message_editor.read(cx).text(cx));
         let repo_key = self.active_repo_id().map(|id| id.0).unwrap_or(0);
         let icon_color = theme.colors.accent.foreground;
         let icon = |path: &'static str| svg_icon(path, icon_color, scaled_px(14.0));
@@ -167,7 +164,7 @@ impl DetailsPaneView {
             .id(("commit_message_container", repo_key))
             .w_full()
             .min_w(px(0.0))
-            .child(self.commit_message_input.clone());
+            .child(self.commit_message_editor.clone());
         let start_slot =
             |id: &'static str, icon_selector: &'static str| -> components::ButtonSlot {
                 if commit_in_flight {

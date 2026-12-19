@@ -72,7 +72,7 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
         });
         let pane = view.read(app).details_pane.read(app);
         (
-            pane.commit_message_input.clone(),
+            pane.commit_message_editor.read(app).body_input().clone(),
             pane.commit_message_scroll.clone(),
         )
     });
@@ -87,9 +87,9 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
         for _ in 0..4 {
             crate::test_support::refresh_and_draw(cx);
         }
-        // The input starts four rows tall, so growth begins at the fifth row.
-        let mut heights = [px(0.0); 6];
-        let mut five_row_end = 0;
+        // The body starts three rows tall, so growth begins at the fourth row.
+        let mut heights = [px(0.0); 5];
+        let mut four_row_end = 0;
         let message = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
         for (index, word) in message
             .split_whitespace()
@@ -102,27 +102,27 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
             }
             cx.simulate_input(word);
             let rows = draw_and_assert_commit_end_caret(&input, cx);
-            assert!(rows <= 6, "fixture must pass through each row");
+            assert!(rows <= 5, "fixture must pass through each row");
             heights[rows - 1] = scroll.bounds().size.height;
-            if rows == 5 {
-                five_row_end = cx.update(|_, app| input.read(app).text().encode_utf16().count());
+            if rows == 4 {
+                four_row_end = cx.update(|_, app| input.read(app).text().encode_utf16().count());
             }
-            if rows == 6 {
+            if rows == 5 {
                 break;
             }
         }
         assert!(
-            heights[3] == heights[0] && heights[4] > heights[3] && heights[5] > heights[4],
+            heights[2] == heights[0] && heights[3] > heights[2] && heights[4] > heights[3],
             "commit input must grow: {heights:?}"
         );
         cx.update(|window, app| {
             input.update(app, |input, cx| {
                 let end = input.text().encode_utf16().count();
-                input.replace_text_in_range(Some(five_row_end..end), "", window, cx);
+                input.replace_text_in_range(Some(four_row_end..end), "", window, cx);
             })
         });
-        assert_eq!(draw_and_assert_commit_end_caret(&input, cx), 5);
-        assert_eq!(scroll.bounds().size.height, heights[4]);
+        assert_eq!(draw_and_assert_commit_end_caret(&input, cx), 4);
+        assert_eq!(scroll.bounds().size.height, heights[3]);
     }
 }
 
@@ -146,7 +146,7 @@ fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAp
         cx.update(|_window, app| {
             let details_pane = view.read(app).details_pane.clone();
             let pane = details_pane.read(app);
-            pane.commit_message_input.read(app).text().to_string()
+            pane.commit_message_editor.read(app).text(app).to_string()
         })
     };
 
@@ -180,9 +180,8 @@ fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAp
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("my own words".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("my own words", cx));
                 cx.notify();
             });
         });
@@ -199,6 +198,45 @@ fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAp
         });
     });
     assert_eq!(commit_box_text(cx), "my own words");
+}
+
+#[gpui::test]
+fn a_withdrawn_suggestion_clears_its_autofill_after_the_box_reshapes_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = gitcomet_state::model::RepoId(52);
+    let state_with = |message: Option<&str>, rev: u64| {
+        let mut repo = opening_repo_state(repo_id, Path::new("/tmp/repo"));
+        repo.suggested_commit_message = message.map(str::to_string);
+        repo.suggested_commit_message_rev = rev;
+        Arc::new(AppState {
+            repos: vec![repo],
+            active_repo: Some(repo_id),
+            ..AppState::test_default()
+        })
+    };
+    let commit_box_text = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = view.read(app).details_pane.read(app);
+            pane.commit_message_editor.read(app).text(app)
+        })
+    };
+
+    // The summary/body split drops the trailing newline and adds the blank
+    // line under the summary, so the box no longer holds Git's exact text.
+    let message = "Merge branch 'x'\n# Conflicts:\n";
+    for (text, rev) in [(Some(message), 1), (None, 2)] {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                push_test_state(this, state_with(text, rev), cx);
+            });
+        });
+    }
+    assert_eq!(commit_box_text(cx), "");
 }
 
 #[gpui::test]
@@ -229,9 +267,8 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("draft message".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("draft message", cx));
                 cx.notify();
             });
         });
@@ -247,15 +284,14 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
     cx.update(|_window, app| {
         let details_pane = view.read(app).details_pane.clone();
         let pane = details_pane.read(app);
-        assert_eq!(pane.commit_message_input.read(app).text(), "");
+        assert_eq!(pane.commit_message_editor.read(app).text(app), "");
     });
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("repo-b draft".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("repo-b draft", cx));
                 cx.notify();
             });
         });
@@ -271,7 +307,10 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
     cx.update(|_window, app| {
         let details_pane = view.read(app).details_pane.clone();
         let pane = details_pane.read(app);
-        assert_eq!(pane.commit_message_input.read(app).text(), "draft message");
+        assert_eq!(
+            pane.commit_message_editor.read(app).text(app),
+            "draft message"
+        );
     });
 
     cx.update(|_window, app| {
@@ -284,7 +323,10 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
     cx.update(|_window, app| {
         let details_pane = view.read(app).details_pane.clone();
         let pane = details_pane.read(app);
-        assert_eq!(pane.commit_message_input.read(app).text(), "repo-b draft");
+        assert_eq!(
+            pane.commit_message_editor.read(app).text(app),
+            "repo-b draft"
+        );
     });
 }
 
@@ -312,9 +354,8 @@ fn merge_start_prefills_default_commit_message(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("draft message".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("draft message", cx));
                 cx.notify();
             });
         });
@@ -330,7 +371,7 @@ fn merge_start_prefills_default_commit_message(cx: &mut gpui::TestAppContext) {
         let details_pane = view.read(app).details_pane.clone();
         let pane = details_pane.read(app);
         assert_eq!(
-            pane.commit_message_input.read(app).text(),
+            pane.commit_message_editor.read(app).text(app),
             "Merge branch 'feature'"
         );
     });
@@ -397,7 +438,7 @@ fn amend_prefills_commit_message_from_previous_commit_when_empty(cx: &mut gpui::
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
         assert_eq!(
-            pane.read(app).commit_message_input.read(app).text(),
+            pane.read(app).commit_message_editor.read(app).text(app),
             "previous subject\n\nbody"
         );
     });
@@ -426,9 +467,8 @@ fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContex
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("draft message".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("draft message", cx));
                 cx.notify();
             });
         });
@@ -445,7 +485,7 @@ fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContex
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
         assert_eq!(
-            pane.read(app).commit_message_input.read(app).text(),
+            pane.read(app).commit_message_editor.read(app).text(app),
             "draft message"
         );
     });
@@ -481,7 +521,7 @@ fn amend_prefills_commit_message_once_recent_messages_load(cx: &mut gpui::TestAp
 
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
-        assert_eq!(pane.read(app).commit_message_input.read(app).text(), "");
+        assert_eq!(pane.read(app).commit_message_editor.read(app).text(app), "");
     });
 
     cx.update(|_window, app| {
@@ -501,7 +541,7 @@ fn amend_prefills_commit_message_once_recent_messages_load(cx: &mut gpui::TestAp
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
         assert_eq!(
-            pane.read(app).commit_message_input.read(app).text(),
+            pane.read(app).commit_message_editor.read(app).text(app),
             "deferred subject"
         );
     });
@@ -542,7 +582,7 @@ fn commit_message_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::Te
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -556,9 +596,9 @@ fn commit_message_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::Te
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .text()
+            .text(app)
             .to_string()
     });
     assert_eq!(text, "x");
@@ -609,8 +649,8 @@ fn commit_click_dispatches_after_state_update_without_intermediate_redraw(
         view.update(app, |this, cx| {
             push_test_state(this, make_state(1, 0), cx);
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input
-                    .update(cx, |input, cx| input.set_text("hello".to_string(), cx));
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("hello", cx));
                 cx.notify();
             });
         });
@@ -668,7 +708,7 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
         });
         let pane = view.read(app).details_pane.read(app);
         (
-            pane.commit_message_input.clone(),
+            pane.commit_message_editor.read(app).body_input().clone(),
             pane.commit_message_scroll.clone(),
         )
     });
@@ -685,8 +725,8 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
             (rows, scroll.bounds().size.height)
         })
     };
-    // The box is four rows tall at rest and grows from the fifth row.
-    const MIN_ROWS: usize = 4;
+    // The body is three rows tall at rest and grows from the fourth row.
+    const MIN_ROWS: usize = 3;
     let (rows, min_height) = rows_and_height(cx);
     assert_eq!(rows, 1);
     let line_height =
@@ -778,7 +818,7 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -817,9 +857,9 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .text()
+            .text(app)
             .to_string()
     });
     assert_eq!(text, "hello");
@@ -957,11 +997,11 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text(message.clone(), cx);
-                    input.set_caret(0, cx);
-                });
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                pane.commit_message_editor
+                    .update(cx, |editor, cx| editor.set_text(&message, cx));
+                let body = pane.commit_message_editor.read(cx).body_input().clone();
+                body.update(cx, |input, cx| input.set_caret(0, cx));
+                let focus = body.read(cx).focus_handle();
                 window.focus(&focus, cx);
             });
         });
@@ -1004,7 +1044,9 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
+            .read(app)
+            .body_input()
             .read(app)
             .selected_range()
     });
@@ -1076,7 +1118,7 @@ fn commit_box_window(cx: &mut gpui::VisualTestContext, view: &CommitView, state:
         view.update(app, |this, cx| {
             push_test_state(this, state, cx);
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -1088,8 +1130,8 @@ fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input
-                    .update(cx, |input, cx| input.set_text(text.to_string(), cx));
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text(text, cx));
             });
         });
     });
@@ -1098,7 +1140,7 @@ fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text
 fn commit_box_text_of(cx: &mut gpui::VisualTestContext, view: &CommitView) -> String {
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
-        pane.commit_message_input.read(app).text().to_string()
+        pane.commit_message_editor.read(app).text(app).to_string()
     })
 }
 
@@ -1355,7 +1397,7 @@ fn commit_buttons_fill_their_frames(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn commit_message_inputs_use_the_editor_font(cx: &mut gpui::TestAppContext) {
+fn commit_message_editors_use_the_editor_font(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::super::GitCometView::new(store, events, None, window, cx)
@@ -1363,9 +1405,23 @@ fn commit_message_inputs_use_the_editor_font(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
         for (name, input) in [
-            ("commit message", &pane.commit_message_input),
+            (
+                "commit summary",
+                pane.commit_message_editor.read(app).summary_input(),
+            ),
+            (
+                "commit body",
+                pane.commit_message_editor.read(app).body_input(),
+            ),
             ("commit details message", &pane.commit_details_message_input),
-            ("reword message", &pane.commit_reword_input),
+            (
+                "reword summary",
+                pane.commit_reword_message_editor.read(app).summary_input(),
+            ),
+            (
+                "reword body",
+                pane.commit_reword_message_editor.read(app).body_input(),
+            ),
         ] {
             assert!(input.read(app).uses_editor_font(), "{name} input");
         }
