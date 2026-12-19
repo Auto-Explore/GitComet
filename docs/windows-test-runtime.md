@@ -55,6 +55,7 @@ setting is available locally as `CI_BUILD_EXPERIMENT` for the runner.
 | `reduced-optimization` | Compile and test times with `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test` only |
 | `fingerprints` | Cargo rebuild reasons in `workspace-compile.log` and `app-gui-compile.log` |
 | `cache-packing` | Manual workflow only. Pack each applicable layer and check the size limits without uploading a cache |
+| `runner-temp` | Manual workflow only. Test execution time with `TMP`, `TEMP` and `TMPDIR` under `RUNNER_TEMP`, beside the checkout |
 
 For the Intel investigation, first confirm a successful default-branch
 push saved the new cache format on the same runner image. Select

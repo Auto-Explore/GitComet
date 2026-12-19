@@ -907,8 +907,22 @@ def verify_inventory(context, suites, batches):
     return fingerprints
 
 
+def use_runner_temp():
+    """The manual `runner-temp` trial: test fixtures go beside the checkout, off the system temp directory."""
+    if os.environ.get("CI_BUILD_EXPERIMENT") != "runner-temp":
+        return
+    if not os.environ.get("RUNNER_TEMP"):
+        raise RuntimeError("the runner-temp experiment needs RUNNER_TEMP, which GitHub Actions sets")
+    directory = Path(os.environ["RUNNER_TEMP"]) / "gitcomet-ci-tmp"
+    directory.mkdir(parents=True, exist_ok=True)
+    # Windows reads TMP then TEMP; other hosts read TMPDIR.
+    for name in ("TMP", "TEMP", "TMPDIR"):
+        os.environ[name] = str(directory)
+
+
 def execute(context, schedule="serial", nextest_threads=None, nextest_profile="ci", ui_threads=None,
             batch_pure_tests="auto", pure_threads=None, resource_stats=False):
+    use_runner_temp()
     batch_pure_enabled(batch_pure_tests)
     if schedule not in ("serial", "balanced"):
         raise ValueError(f"Unsupported schedule: {schedule}")

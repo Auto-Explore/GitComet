@@ -1156,7 +1156,7 @@ class CacheTests(unittest.TestCase):
         workflow = (github / "workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
         reusable, manual = workflow.split("  workflow_dispatch:\n")
         self.assertNotIn("build-experiment", reusable)
-        self.assertIn("options: [baseline, reduced-optimization, fingerprints, cache-packing]", manual)
+        self.assertIn("options: [baseline, reduced-optimization, fingerprints, cache-packing, runner-temp]", manual)
         self.assertIn("CI_BUILD_EXPERIMENT: ${{ inputs.build-experiment || 'baseline' }}", manual)
         finish = (github / "actions/ci-finish/action.yml").read_text(encoding="utf-8")
         self.assertEqual(manual.count("measure-cache: ${{ inputs.build-experiment == 'cache-packing' }}"), 2)
@@ -1262,7 +1262,7 @@ class RunnerTests(unittest.TestCase):
         suite = {"package-id": "app", "testcases": {"example": {"ignored": False}}}
         overrides = [f"profile.ci-test.package.gitcomet-{package}.opt-level=0"
                      for package in ("state", "git-gix", "ui-media")]
-        for experiment in ("baseline", "reduced-optimization", "fingerprints", "cache-packing"):
+        for experiment in ("baseline", "reduced-optimization", "fingerprints", "cache-packing", "runner-temp"):
             with self.subTest(experiment=experiment), tempfile.TemporaryDirectory() as directory, \
                     patch.dict(os.environ, {"CI_BUILD_EXPERIMENT": experiment}), \
                     patch.object(runner, "REPORTS", Path(directory)), \
@@ -1735,6 +1735,28 @@ class RunnerTests(unittest.TestCase):
                 runner.execute("workspace", schedule, ui_threads=threads)
         with self.assertRaises(ValueError):
             runner.execute("workspace", nextest_profile="unknown")
+
+    def test_runner_temp_trial_moves_fixtures_only_when_selected(self):
+        names = ("TMP", "TEMP", "TMPDIR")
+        with tempfile.TemporaryDirectory() as directory:
+            system = {name: "system-temp" for name in names}
+            for experiment in ("baseline", "reduced-optimization"):
+                with self.subTest(experiment=experiment), \
+                        patch.dict(os.environ, {**system, "CI_BUILD_EXPERIMENT": experiment, "RUNNER_TEMP": directory}):
+                    runner.use_runner_temp()
+                    self.assertEqual({name: os.environ[name] for name in names}, system)
+            with patch.dict(os.environ, {**system, "CI_BUILD_EXPERIMENT": "runner-temp", "RUNNER_TEMP": directory}):
+                runner.use_runner_temp()
+                fixtures = Path(directory) / "gitcomet-ci-tmp"
+                self.assertEqual({os.environ[name] for name in names}, {str(fixtures)})
+                self.assertTrue(fixtures.is_dir())
+
+    def test_runner_temp_trial_refuses_to_run_tests_without_a_runner_directory(self):
+        environment = {name: value for name, value in os.environ.items() if name != "RUNNER_TEMP"}
+        with patch.dict(os.environ, {**environment, "CI_BUILD_EXPERIMENT": "runner-temp"}, clear=True), \
+                patch.object(runner, "prepare_runtime_binaries", side_effect=AssertionError("the tests started")), \
+                self.assertRaisesRegex(RuntimeError, "RUNNER_TEMP"):
+            runner.execute("workspace")
 
     def test_parallel_failure_cancels_a_running_process_tree_and_records_it(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(runner, "REPORTS", Path(directory)), \

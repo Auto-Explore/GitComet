@@ -53,9 +53,9 @@ on:
         options: [all, ubuntu22-x64, ubuntu22-arm64, macos15-arm64, macos26-arm64, macos15-x64, windows-x64, windows-arm64, fedora45-x64]
         default: all
       build-experiment:
-        description: Measure compiler settings, Cargo rebuilds or cache sizes
+        description: Measure compiler settings, Cargo rebuilds, cache sizes or the test temp directory
         type: choice
-        options: [baseline, reduced-optimization, fingerprints, cache-packing]
+        options: [baseline, reduced-optimization, fingerprints, cache-packing, runner-temp]
         default: baseline
       watcher-stress:
         description: Repeat native watcher and worktree cleanup tests ten times
