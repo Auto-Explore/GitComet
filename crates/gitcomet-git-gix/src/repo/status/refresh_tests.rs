@@ -247,6 +247,7 @@ fn gitlink_selection_keeps_uncertain_layouts_and_staged_changes() {
             path: path.into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         };
         assert_eq!(selected_gitlinks(root, &[changed]), selected);
     }
@@ -452,6 +453,7 @@ fn filesystem_cache_configuration_preserves_status_and_is_fresh_per_scan() {
         path: path.into(),
         kind,
         conflict: None,
+        submodule: None,
     });
     for enabled in [false, true] {
         git_success(
@@ -711,34 +713,65 @@ fn the_gitlink_query_and_the_walk_run_at_once() {
 }
 
 #[test]
-fn a_submodules_own_status_says_whether_its_gitlink_is_modified() {
+fn a_submodules_own_status_says_what_changed_in_it() {
+    use gitcomet_core::domain::SubmoduleChanges;
     let recorded = gix::ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
-    let modified =
-        |status: &str| super::checkout_is_modified(status.as_bytes(), &recorded).unwrap();
+    let changes =
+        |status: &str| super::read_checkout_changes(status.as_bytes(), &recorded).unwrap();
+    let changed = |commit_changed, tracked_changes, untracked| {
+        Some(SubmoduleChanges {
+            commit_changed,
+            tracked_changes,
+            untracked,
+        })
+    };
     let same = "# branch.oid 1111111111111111111111111111111111111111\n# branch.head main\n";
-    assert!(!modified(same));
-    assert!(!modified(""));
+    assert_eq!(changes(same), None);
+    assert_eq!(changes(""), None);
     // Nothing is checked out yet, which Git takes to match any commit.
-    assert!(!modified("# branch.oid (initial)\n# branch.head main\n"));
-    assert!(modified(
-        "# branch.oid 2222222222222222222222222222222222222222\n# branch.head (detached)\n"
-    ));
+    assert_eq!(
+        changes("# branch.oid (initial)\n# branch.head main\n"),
+        None
+    );
+    assert_eq!(
+        changes(
+            "# branch.oid 2222222222222222222222222222222222222222\n# branch.head (detached)\n"
+        ),
+        changed(true, false, false)
+    );
+    assert_eq!(
+        changes(&format!("{same}? new.txt\n")),
+        changed(false, false, true)
+    );
     for record in [
-        "? new.txt",
         "1 .M N... 100644 100644 100644 1111 1111 changed.txt",
         "2 R. N... 100644 100644 100644 1111 1111 R100 to.txt\tfrom.txt",
         "u UU N... 100644 100644 100644 100644 1111 1111 1111 both.txt",
     ] {
-        assert!(modified(&format!("{same}{record}\n")), "{record}");
+        assert_eq!(
+            changes(&format!("{same}{record}\n? new.txt\n")),
+            changed(false, true, true),
+            "{record}"
+        );
     }
+    // A nested submodule counts as Git counts it: untracked files alone in
+    // it are untracked content.
+    let nested = |sub: &str| format!("{same}1 .M {sub} 160000 160000 160000 1111 1111 nested\n");
+    assert_eq!(changes(&nested("S..U")), changed(false, false, true));
+    assert_eq!(changes(&nested("S.MU")), changed(false, true, true));
+    assert_eq!(changes(&nested("SC..")), changed(false, true, false));
     // Ignored files are not shown, and would not make it dirty.
-    assert!(!modified(&format!("{same}! ignored.txt\n")));
+    assert_eq!(changes(&format!("{same}! ignored.txt\n")), None);
 
     // Read to the end past the answer, so that Git can finish writing; no
     // line outlives the next.
     let many: String = (0..10_000).map(|n| format!("? new-{n}.txt\n")).collect();
     let mut status = std::io::Cursor::new(format!("{same}{many}").into_bytes());
-    assert!(super::checkout_is_modified(&mut status, &recorded).unwrap());
+    assert!(
+        super::read_checkout_changes(&mut status, &recorded)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(status.position() as usize, status.get_ref().len());
 }
 
@@ -819,6 +852,7 @@ fn checked_out_submodules_are_asked_directly_and_the_rest_through_the_repository
         path: "plain".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     let (checkouts, paths) = select(&[staged]);
     assert_eq!(checkouts, both[..1]);

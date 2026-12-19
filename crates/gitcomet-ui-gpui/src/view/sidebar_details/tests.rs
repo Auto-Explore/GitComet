@@ -234,6 +234,8 @@ fn stashes_submodules_and_tags_keep_to_their_ref_and_state() {
             recorded_head: CommitId(recorded.into()),
             checked_out_head: checked_out.map(|id| CommitId(id.into())),
             branch: None,
+            nested: false,
+            sync: None,
         };
     assert_eq!(
         details(
@@ -262,10 +264,24 @@ fn stashes_submodules_and_tags_keep_to_their_ref_and_state() {
             },
             DetailLine::Actions(vec![
                 DetailAction::OpenSubmodule(PathBuf::from(WORKDIR).join("vendor/lib")),
-                DetailAction::CheckOutRecordedCommit(PathBuf::from("vendor/lib")),
+                DetailAction::UpdateToRecordedCommit(PathBuf::from("vendor/lib")),
             ]),
         ]
     );
+    // The guarded update reaches first-level submodules only.
+    let nested = BranchSidebarRow::SubmoduleItem {
+        path: PathBuf::from("vendor/lib"),
+        status: SubmoduleStatus::HeadMismatch,
+        recorded_head: CommitId("1111".into()),
+        checked_out_head: Some(CommitId("2222".into())),
+        branch: None,
+        nested: true,
+        sync: None,
+    };
+    assert!(details(&repo, &nested).contains(&DetailLine::Actions(vec![
+        DetailAction::OpenSubmodule(PathBuf::from(WORKDIR).join("vendor/lib")),
+        DetailAction::CheckOutRecordedCommit(PathBuf::from("vendor/lib")),
+    ])));
     // A conflicted pointer records no commit and can be neither opened nor loaded.
     assert_eq!(
         details(

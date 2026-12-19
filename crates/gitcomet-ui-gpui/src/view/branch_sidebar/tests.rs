@@ -730,6 +730,7 @@ fn source_fingerprint_ignores_status_only_changes() {
             path: PathBuf::from("src/lib.rs"),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
     }));
 

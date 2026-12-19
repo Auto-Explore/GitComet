@@ -95,16 +95,19 @@ fn split_untracked_file_navigation_stays_within_untracked_section(cx: &mut gpui:
                     path: untracked_a.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Untracked,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: tracked.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: untracked_b.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Untracked,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
         }
@@ -156,16 +159,19 @@ fn split_tracked_file_navigation_does_not_cross_into_untracked_section(
                     path: untracked.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Untracked,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: tracked_a.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: tracked_b.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
         }
@@ -771,11 +777,13 @@ fn create_branch_popover_text_input_f4_navigates_diff_without_closing_popover(
                     path: first.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: second.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
         }
@@ -1131,16 +1139,19 @@ fn switching_change_tracking_view_restores_diff_panel_focus_for_adjacent_navigat
                     path: untracked_a.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Untracked,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: tracked,
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: untracked_b.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Untracked,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
         }
