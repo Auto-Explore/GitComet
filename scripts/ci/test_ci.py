@@ -1371,7 +1371,6 @@ class RunnerTests(unittest.TestCase):
                 # Compile and test are separate CLI invocations; only the latter knows the mode.
                 with patch.object(runner, "run", side_effect=nextest_compile_output), redirect_stdout(io.StringIO()):
                     runner.compile_tests("workspace", "ci-test")
-                (target / "workspace/binaries.json").write_text(json.dumps({"rust-build-meta": {"target-directory": directory}}))
                 (target / "nextest/ci").mkdir(parents=True)
                 routed = {}
 
@@ -1430,6 +1429,8 @@ class RunnerTests(unittest.TestCase):
                 target = Path(directory)
                 (target / "workspace").mkdir()
                 (target / "workspace/binaries.json").write_text(json.dumps({"rust-build-meta": {"target-directory": str(target / "cargo-artifacts")}}))
+                (target / "workspace/coverage.json").write_text(json.dumps(
+                    dict(runner.compiled_fingerprints("workspace", selected), tests=[])))
                 (target / "nextest" / profile).mkdir(parents=True)
                 junit = target / "nextest" / profile / "junit.xml"
                 junit.write_text("stale results must be removed before execution")
@@ -1539,6 +1540,8 @@ class RunnerTests(unittest.TestCase):
                 target = Path(directory)
                 (target / "workspace").mkdir()
                 (target / "workspace/binaries.json").write_text(json.dumps({"rust-build-meta": {"target-directory": directory}}))
+                (target / "workspace/coverage.json").write_text(json.dumps(
+                    dict(runner.compiled_fingerprints("workspace", suites), tests=[])))
                 (target / "nextest/ci").mkdir(parents=True)
                 completed = []
 

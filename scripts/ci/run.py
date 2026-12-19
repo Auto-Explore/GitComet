@@ -505,8 +505,10 @@ def compile_tests(context, profile, test_targets=()):
         "--message-format", "json", "--ignore-default-filter"], output=directory / "tests.json")
     packages = package_names(context)
     entries = []
-    batched = batched_test_names(pure_batches(inventory(context)["rust-suites"]))
-    for binary_id, suite in inventory(context)["rust-suites"].items():
+    listing = inventory(context)
+    suites = listing["rust-suites"]
+    batched = batched_test_names(pure_batches(suites))
+    for binary_id, suite in suites.items():
         package = packages[suite["package-id"]]
         for name, test in suite["testcases"].items():
             entries.append(dict(package=package, binary=binary_id, test=name,
@@ -514,7 +516,7 @@ def compile_tests(context, profile, test_targets=()):
     if not entries:
         raise RuntimeError(f"No tests discovered for {context}")
     (directory / "coverage.json").write_text(json.dumps({
-        "context": context, "selection": [*selection, *targets], "profile": profile,
+        **compiled_fingerprints(context, suites), "selection": [*selection, *targets], "profile": profile,
         "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
         "tests": entries,
     }, indent=2) + "\n", encoding="utf-8")
@@ -850,26 +852,49 @@ def isolated_nextest_config(context):
     return config_file
 
 
-_BINARY_HASHES = {}
-
-
-def execution_fingerprints(suites):
+def execution_fingerprints(suites, build=None):
     names = {binary: {"kind": suite.get("kind"), "tests": {
         name: test["ignored"] for name, test in suite.get("testcases", {}).items()}}
         for binary, suite in suites.items()}
     inventory_hash = hashlib.sha256(json.dumps(names, sort_keys=True).encode()).hexdigest()
+    binaries = {name: Path(suite["binary-path"]) for name, suite in suites.items() if suite.get("binary-path")}
+    for outputs in (build or {}).get("non-test-binaries", {}).values():
+        for output in outputs:
+            path = Path(output["path"])
+            binaries[f"auxiliary/{path.as_posix()}"] = Path(build["target-directory"]) / path
     hashes = {}
-    for binary, suite in sorted(suites.items()):
-        if not (path := suite.get("binary-path")):
-            continue
-        path = Path(path)
-        stat = path.stat()
-        identity = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
-        if identity not in _BINARY_HASHES:
-            with path.open("rb") as source:
-                _BINARY_HASHES[identity] = hashlib.file_digest(source, "sha256").hexdigest()
-        hashes[binary] = _BINARY_HASHES[identity]
+    for binary, path in binaries.items():
+        with path.open("rb") as source:
+            hashes[binary] = hashlib.file_digest(source, "sha256").hexdigest()
     return inventory_hash, hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+
+def compiled_fingerprints(context, suites, *, expected=None):
+    metadata = (paths(context) / "binaries.json").read_bytes()
+    metadata_hash = hashlib.sha256(metadata).hexdigest()
+    if expected is not None and expected.get("metadata_sha256") != metadata_hash:
+        raise RuntimeError(f"Binary metadata changed, recompile {context}")
+    inventory_hash, binaries_hash = execution_fingerprints(suites, json.loads(metadata)["rust-build-meta"])
+    return {"context": context, "inventory_sha256": inventory_hash, "binaries_sha256": binaries_hash,
+            "metadata_sha256": metadata_hash}
+
+
+def verify_inventory(context, suites, batches):
+    coverage = paths(context) / "coverage.json"
+    try:
+        document = json.loads(coverage.read_bytes())
+        fingerprints = compiled_fingerprints(context, suites, expected=document)
+    except FileNotFoundError as error:
+        raise RuntimeError(f"Missing {error.filename}, recompile {context}") from error
+    for key, value in fingerprints.items():
+        if document.get(key) != value:
+            raise RuntimeError(f"Compiled {key} changed, recompile {context}")
+    all_batched = {(binary, name) for binary, suite, prefix in batches
+                   for name in suite["testcases"] if name.startswith(prefix)}
+    for test in document["tests"]:
+        test["runner"] = runner_label(test["package"], test["binary"], test["test"], all_batched)
+    coverage.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return fingerprints
 
 
 def execute(context, schedule="serial", nextest_threads=None, nextest_profile="ci", ui_threads=None,
@@ -887,20 +912,12 @@ def execute(context, schedule="serial", nextest_threads=None, nextest_profile="c
     suites = inventory(context)["rust-suites"]
     batches = pure_batches(suites, batch_pure_tests)
     batched, has_nextest = validate_partition(suites, packages, batches)
-    coverage = paths(context) / "coverage.json"
-    if coverage.exists():
-        document = json.loads(coverage.read_text(encoding="utf-8"))
-        all_batched = {(binary, name) for binary, suite, prefix in batches
-                       for name in suite["testcases"] if name.startswith(prefix)}
-        for test in document["tests"]:
-            test["runner"] = runner_label(test["package"], test["binary"], test["test"], all_batched)
-        coverage.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    fingerprints = verify_inventory(context, suites, batches)
     cpus = available_cpus()
     libtest = [(binary, suite) for binary, suite in suites.items() if uses_libtest(packages[suite["package-id"]])]
     families = (["ui"] if libtest else []) + (["nextest"] if has_nextest else []) + (["pure"] if batches else [])
     balanced = schedule == "balanced" and len(families) > 1 and cpus >= len(families)
     budgets = thread_budgets(cpus, families, overrides) if balanced else {}
-    inventory_hash, binaries_hash = execution_fingerprints(suites)
     config_file = isolated_nextest_config(context) if has_nextest else None
     resources = None
     if resource_stats:
@@ -968,7 +985,7 @@ def execute(context, schedule="serial", nextest_threads=None, nextest_profile="c
             "effective_ui_threads": budgets.get("ui", ui_threads if ui_threads is not None else int(default_ui) if default_ui.isdecimal() else None),
             "effective_nextest_threads": budgets.get("nextest", nextest_threads or cpus),
             "effective_pure_threads": budgets.get("pure", pure_threads or nextest_threads or cpus),
-            "inventory_sha256": inventory_hash, "binaries_sha256": binaries_hash,
+            **fingerprints,
             "resource_stats": resources.summary() if resources else None,
             "cpus": cpus, "seconds": round(time.monotonic() - start, 3), "success": succeeded,
         }, indent=2) + "\n", encoding="utf-8")

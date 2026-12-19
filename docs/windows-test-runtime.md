@@ -12,7 +12,12 @@ python scripts/ci/runtime.py target/profiling/test-runtime --samples 5 --session
 `runtime.py` reuses compiled inventory, writes separate logs for each repetition,
 and records failures instead of treating incomplete runs as successful samples.
 Use `--checkout PATH` to measure another checkout with the current driver after
-compiling that checkout's inventory. `--nextest-threads`, `--ui-threads`,
+compiling that checkout's inventory with the same version of the CI driver.
+Recompile older inventories before measuring. Finish each context before
+building the next one. The workspace and GUI application can write different
+executables to the same path. Each run verifies the context, inventory,
+binary metadata and contents of the harnesses and auxiliary executables.
+`--nextest-threads`, `--ui-threads`,
 `--pure-threads` and `--nextest-profile` select concurrency explicitly.
 `balanced` runs nextest, rendered UI, and audited pure batches concurrently when
 capacity permits. Their thread budgets sum to available CPUs, accounting for
