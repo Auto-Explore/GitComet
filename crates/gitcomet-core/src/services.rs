@@ -494,7 +494,7 @@ pub struct InteractiveRebaseEntry {
     pub commit_id: String,
     /// Single-line original commit subject (git's `%s`), used for list display
     /// and autosquash grouping. Never reflects `new_message` — display code
-    /// derives an edited subject via `squash::split_subject_body`.
+    /// derives an edited summary via `commit_message::split`.
     pub summary: String,
     /// Full original commit message (subject + body). Seeds the reword dialog
     /// (`squash::reword_seed_message`) and contributes to combined squash

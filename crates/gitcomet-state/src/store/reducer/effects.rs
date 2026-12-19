@@ -3004,7 +3004,10 @@ pub(super) fn squash_message_preview_loaded(
             repo_state.history_state.squash_preview_pending = None;
             let value = match result {
                 Ok(message) => {
-                    let (subject, body) = gitcomet_core::squash::split_subject_body(&message);
+                    let gitcomet_core::commit_message::CommitMessageParts {
+                        summary: subject,
+                        body,
+                    } = gitcomet_core::commit_message::split(&message);
                     Loadable::Ready(crate::model::SquashPreview {
                         oldest,
                         head,

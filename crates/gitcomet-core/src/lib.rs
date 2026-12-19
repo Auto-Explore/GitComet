@@ -7,6 +7,7 @@ pub mod annex;
 pub mod auth;
 pub mod branch_name;
 pub mod command_words;
+pub mod commit_message;
 pub mod conflict_labels;
 pub mod conflict_output;
 pub mod conflict_session;
