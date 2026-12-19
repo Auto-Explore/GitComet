@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn registered_svgs_render_visible_pixels() {
         let registry = Arc::new(AssetRegistry::from(GitCometAssets::default()));
-        let renderer = SvgRenderer::new(Arc::clone(&registry));
+        let renderer = SvgRenderer::default();
         for path in expected_asset_paths().filter(|path| path.ends_with(".svg")) {
             let bytes = registry
                 .load(path)
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn submodule_hexagon_has_a_clear_center_at_row_and_badge_sizes() {
         let registry = Arc::new(AssetRegistry::from(GitCometAssets::default()));
-        let renderer = SvgRenderer::new(Arc::clone(&registry));
+        let renderer = SvgRenderer::default();
         let bytes = registry
             .load(gitcomet_ui_kit::icons::SUBMODULE_ICON_PATH)
             .unwrap();

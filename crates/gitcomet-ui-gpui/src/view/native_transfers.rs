@@ -10,19 +10,19 @@ struct NativeTransfers {
     preparing: Registrations,
     ready: BTreeMap<u64, (OutboundReceipt, bool)>,
 }
-impl gpui::Global for NativeTransfers {}
+gitcomet_ui_kit::global_state!(NativeTransfers);
 
 pub(super) fn active(cx: &gpui::App) -> bool {
     if cx.has_pending_native_file_transfers() {
         return true;
     }
-    cx.try_global::<NativeTransfers>().is_some_and(|t| {
+    cx.try_read_global::<NativeTransfers>().is_some_and(|t| {
         !t.preparing.borrow().is_empty() || t.ready.keys().any(|id| !t.clipboard.contains(id))
     })
 }
 
 pub(super) fn cancel_preparing(cx: &mut gpui::App) {
-    cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
+    gitcomet_ui_kit::globals::update_default::<NativeTransfers, _>(cx, |transfers| {
         for cancellation in transfers.preparing.borrow().values() {
             cancellation.cancel();
         }
@@ -30,7 +30,7 @@ pub(super) fn cancel_preparing(cx: &mut gpui::App) {
 }
 
 pub(super) fn mark_handled(paths: &[std::path::PathBuf], cx: &mut gpui::App) -> bool {
-    cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
+    gitcomet_ui_kit::globals::update_default::<NativeTransfers, _>(cx, |transfers| {
         let Some((_, handled)) = transfers
             .ready
             .iter_mut()
@@ -63,7 +63,10 @@ impl Preparation {
     fn start(cx: &mut gpui::App) -> (Self, Cancellation) {
         let id = OperationId::allocate();
         let cancellation = Cancellation::default();
-        let registrations = cx.default_global::<NativeTransfers>().preparing.clone();
+        let registrations =
+            gitcomet_ui_kit::globals::read_default::<NativeTransfers, _>(cx, |global| {
+                global.preparing.clone()
+            });
         registrations
             .borrow_mut()
             .insert(id.0, cancellation.clone());
@@ -140,10 +143,13 @@ impl GitCometView {
                         ) {
                             return;
                         }
-                        cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-                            transfers.clipboard.insert(receipt.id.0);
-                            transfers.ready.insert(receipt.id.0, (receipt, false));
-                        });
+                        gitcomet_ui_kit::globals::update_default::<NativeTransfers, _>(
+                            cx,
+                            |transfers| {
+                                transfers.clipboard.insert(receipt.id.0);
+                                transfers.ready.insert(receipt.id.0, (receipt, false));
+                            },
+                        );
                     }
                     Err(error) => {
                         this.push_toast(components::ToastKind::Error, error.to_string(), cx)
@@ -173,9 +179,12 @@ impl GitCometView {
                             .zip(receipt.directories.iter().copied()),
                     )
                     .with_transfer(intent, receipt.id.0);
-                    cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-                        transfers.ready.insert(receipt.id.0, (receipt, false));
-                    });
+                    gitcomet_ui_kit::globals::update_default::<NativeTransfers, _>(
+                        cx,
+                        |transfers| {
+                            transfers.ready.insert(receipt.id.0, (receipt, false));
+                        },
+                    );
                     Some(gpui::ExternalDragPayload::Files(payload))
                 }
                 Err(error) => {
@@ -194,10 +203,11 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         for completion in cx.take_file_transfer_completions() {
-            let receipt = cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-                transfers.clipboard.remove(&completion.files.ownership);
-                transfers.ready.remove(&completion.files.ownership)
-            });
+            let receipt =
+                gitcomet_ui_kit::globals::update_default::<NativeTransfers, _>(cx, |transfers| {
+                    transfers.clipboard.remove(&completion.files.ownership);
+                    transfers.ready.remove(&completion.files.ownership)
+                });
             let Some((receipt, handled)) = receipt else {
                 continue;
             };

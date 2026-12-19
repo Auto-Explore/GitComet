@@ -62,7 +62,7 @@ mod windows {
 
     #[derive(Clone)]
     pub(crate) struct RendererSession(pub Rc<RefCell<RendererState>>);
-    impl gpui::Global for RendererSession {}
+    gitcomet_ui_kit::global_state!(RendererSession);
 
     impl RendererState {
         pub fn new(saved: RendererPreference, restart_allowed: bool) -> Self {

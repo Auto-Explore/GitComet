@@ -1173,10 +1173,13 @@ fn comfortable_chrome_chips_grow_with_the_density(cx: &mut gpui::TestAppContext)
 
     for density in UiDensity::ALL {
         cx.update(|_, app| {
-            app.set_global(Appearance {
-                density,
-                ..Appearance::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                Appearance {
+                    density,
+                    ..Appearance::default()
+                },
+            );
             view.update(app, |this, cx| {
                 this.notify_font_preferences_changed(cx);
             });
@@ -1266,11 +1269,14 @@ fn comfortable_stage_and_commit_targets_fit_rows_at_laptop_and_4k_sizes(
         cx.simulate_resize(gpui::size(px(width), px(height)));
         for ui_font_size_px in [14, 24] {
             cx.update(|_, app| {
-                app.set_global(Appearance {
-                    density: UiDensity::Comfortable,
-                    ui_font_size_px,
-                    ..Appearance::default()
-                });
+                gitcomet_ui_kit::globals::set(
+                    app,
+                    Appearance {
+                        density: UiDensity::Comfortable,
+                        ui_font_size_px,
+                        ..Appearance::default()
+                    },
+                );
                 crate::ui_scale::set_default(app, percent);
                 view.update(app, |this, cx| {
                     this.notify_font_preferences_changed(cx);

@@ -341,7 +341,7 @@ pub(in crate::view) trait ResizeDividerDrag:
     /// on each pointer move, including the panes the divider does not move.
     fn on_resize_drag<T: 'static>(self, handle: T) -> Self {
         self.on_drag(handle, |_handle, _offset, _window, cx| {
-            gpui::AppContext::new(cx, |_cx| ResizeDragGhost)
+            gpui::context::AppContextEntity::new(cx, |_cx| ResizeDragGhost)
         })
         .drag_move_refresh(gpui::DragMoveRefresh::Preview)
     }

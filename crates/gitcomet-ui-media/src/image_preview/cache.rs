@@ -58,7 +58,7 @@ impl Default for Originals {
 
 #[derive(Default)]
 pub(super) struct SharedOriginals(pub Arc<Originals>);
-impl gpui::Global for SharedOriginals {}
+gitcomet_ui_kit::global_state!(SharedOriginals);
 
 impl Originals {
     fn get(&self, key: &OriginalKey) -> Option<Arc<source::Decoded>> {

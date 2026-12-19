@@ -14,8 +14,7 @@ enum ReadinessState {
 
 #[derive(Clone)]
 pub(super) struct StartupReadiness(Rc<RefCell<ReadinessState>>);
-
-impl gpui::Global for StartupReadiness {}
+gitcomet_ui_kit::global_state!(StartupReadiness);
 
 impl StartupReadiness {
     pub(super) fn new(callback: Option<ReadyCallback>) -> Self {
@@ -49,7 +48,7 @@ impl StartupReadiness {
         if self.observe(cx) {
             return;
         }
-        cx.set_global(self.clone());
+        gitcomet_ui_kit::globals::set(cx, self.clone());
         let readiness = self.clone();
         cx.spawn(async move |cx| {
             loop {

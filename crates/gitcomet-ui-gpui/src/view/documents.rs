@@ -30,19 +30,19 @@ pub(crate) use picker::DocumentPicker;
 use text::{encode_for_save, file_editor_text_fingerprint};
 
 struct RecentDocuments(Entity<RecentDocumentList>);
-impl gpui::Global for RecentDocuments {}
+gitcomet_ui_kit::global_state!(RecentDocuments);
 struct RecentDocumentList {
     paths: Vec<PathBuf>,
 }
 
 fn shared_recents(cx: &mut gpui::App) -> Entity<RecentDocumentList> {
-    if let Some(recents) = cx.try_global::<RecentDocuments>() {
+    if let Some(recents) = cx.try_read_global::<RecentDocuments>() {
         return recents.0.clone();
     }
     let list = cx.new(|_| RecentDocumentList {
         paths: session::load().recent_documents,
     });
-    cx.set_global(RecentDocuments(list.clone()));
+    gitcomet_ui_kit::globals::set(cx, RecentDocuments(list.clone()));
     list
 }
 
@@ -1522,7 +1522,7 @@ impl GitCometView {
     /// The bar draws the Documents button's state. Notified by id: the bar's
     /// own buttons reach these methods from inside its update.
     fn notify_bottom_status_bar(&self, cx: &mut gpui::Context<Self>) {
-        gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
+        gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
     }
 
     /// Drops any queued foreground open so a late reply cannot steal focus.

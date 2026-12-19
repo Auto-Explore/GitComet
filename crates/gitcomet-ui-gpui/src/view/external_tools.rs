@@ -10,8 +10,7 @@ struct Commands {
     diff: Option<String>,
     merge: Option<String>,
 }
-
-impl gpui::Global for Commands {}
+gitcomet_ui_kit::global_state!(Commands);
 
 #[derive(Clone, Copy)]
 pub(super) enum ExternalTool {
@@ -21,16 +20,19 @@ pub(super) enum ExternalTool {
 
 impl ExternalTool {
     pub(super) fn initialize(session: &gitcomet_state::session::UiSession, cx: &mut gpui::App) {
-        if !cx.has_global::<Commands>() {
-            cx.set_global(Commands {
-                diff: session.external_diff_command.clone(),
-                merge: session.external_merge_command.clone(),
-            });
+        if cx.try_read_global::<Commands>().is_none() {
+            gitcomet_ui_kit::globals::set(
+                cx,
+                Commands {
+                    diff: session.external_diff_command.clone(),
+                    merge: session.external_merge_command.clone(),
+                },
+            );
         }
     }
 
     pub(super) fn current(self, cx: &gpui::App) -> Option<&str> {
-        let commands = cx.try_global::<Commands>()?;
+        let commands = cx.try_read_global::<Commands>()?;
         match self {
             Self::Diff => &commands.diff,
             Self::Merge => &commands.merge,
@@ -41,11 +43,10 @@ impl ExternalTool {
     }
 
     pub(super) fn set(self, command: Option<String>, cx: &mut gpui::App) {
-        let commands = cx.default_global::<Commands>();
-        match self {
+        gitcomet_ui_kit::globals::update_default::<Commands, _>(cx, |commands| match self {
             Self::Diff => commands.diff = command,
             Self::Merge => commands.merge = command,
-        }
+        });
     }
 }
 

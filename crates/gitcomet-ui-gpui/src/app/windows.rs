@@ -20,8 +20,7 @@ pub(super) struct GitCometWindowRegistry {
     pub(super) last_focused_normal_window: Option<gpui::WindowId>,
     external_diff_windows: FxHashMap<gpui::WindowId, gpui::WindowId>,
 }
-
-impl gpui::Global for GitCometWindowRegistry {}
+gitcomet_ui_kit::global_state!(GitCometWindowRegistry);
 
 impl GitCometWindowRegistry {
     pub(super) fn normal_window_owner(&self, id: gpui::WindowId) -> Option<&GitCometWindowEntry> {
@@ -39,7 +38,7 @@ pub(crate) fn route_document_to_existing_window(
     cx: &mut App,
 ) -> bool {
     let window = cx
-        .try_global::<GitCometWindowRegistry>()
+        .try_read_global::<GitCometWindowRegistry>()
         .and_then(|r| {
             r.windows
                 .values()
@@ -65,7 +64,7 @@ pub(crate) fn route_document_to_existing_window(
 fn filesystem_document_windows(
     cx: &App,
 ) -> Vec<gpui::WeakEntity<crate::view::documents::DocumentsView>> {
-    cx.try_global::<GitCometWindowRegistry>()
+    cx.try_read_global::<GitCometWindowRegistry>()
         .map(|r| r.windows.values().map(|w| w.documents.clone()).collect())
         .unwrap_or_default()
 }
@@ -124,7 +123,7 @@ pub(crate) fn finish_filesystem_editors(
         owner.finish_presenters(id, changes, versions, cx);
     }
     let views: Vec<_> = cx
-        .try_global::<GitCometWindowRegistry>()
+        .try_read_global::<GitCometWindowRegistry>()
         .map(|r| r.windows.values().map(|w| w.view.clone()).collect())
         .unwrap_or_default();
     for view in views {
@@ -143,22 +142,17 @@ pub(crate) fn finish_filesystem_editors(
 pub(super) struct ProcessStartupHooksState {
     pub(super) ran: bool,
 }
-
-impl gpui::Global for ProcessStartupHooksState {}
+gitcomet_ui_kit::global_state!(ProcessStartupHooksState);
 
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct StartupHookInvocationCount(pub(super) usize, pub(super) Option<gpui::WindowId>);
+#[cfg(test)]
+gitcomet_ui_kit::global_state!(StartupHookInvocationCount);
 
 #[cfg(test)]
-impl gpui::Global for StartupHookInvocationCount {}
-
-#[cfg(test)]
-pub(crate) fn record_startup_hook_invocation_for_test<C>(cx: &mut C, window_id: gpui::WindowId)
-where
-    C: BorrowAppContext,
-{
-    cx.update_default_global::<StartupHookInvocationCount, _>(|count, _cx| {
+pub(crate) fn record_startup_hook_invocation_for_test(cx: &mut App, window_id: gpui::WindowId) {
+    gitcomet_ui_kit::globals::update_default::<StartupHookInvocationCount, _>(cx, |count| {
         count.0 += 1;
         count.1 = Some(window_id);
     });
@@ -166,7 +160,7 @@ where
 
 #[cfg(test)]
 pub(super) fn startup_hook_invocation_count_for_test(cx: &mut App) -> usize {
-    cx.update_default_global::<StartupHookInvocationCount, _>(|count, _cx| count.0)
+    gitcomet_ui_kit::globals::update_default::<StartupHookInvocationCount, _>(cx, |count| count.0)
 }
 
 pub(super) fn run_process_startup_hooks_once(cx: &mut App, startup_window: Option<gpui::WindowId>) {
@@ -175,14 +169,15 @@ pub(super) fn run_process_startup_hooks_once(cx: &mut App, startup_window: Optio
     let Some(window) = startup_window.and_then(|id| normal_gitcomet_window_by_id(cx, id)) else {
         return;
     };
-    let should_run = cx.update_default_global::<ProcessStartupHooksState, _>(|state, _cx| {
-        if state.ran {
-            false
-        } else {
-            state.ran = true;
-            true
-        }
-    });
+    let should_run =
+        gitcomet_ui_kit::globals::update_default::<ProcessStartupHooksState, _>(cx, |state| {
+            if state.ran {
+                false
+            } else {
+                state.ran = true;
+                true
+            }
+        });
     if !should_run {
         return;
     }
@@ -191,8 +186,8 @@ pub(super) fn run_process_startup_hooks_once(cx: &mut App, startup_window: Optio
     });
 }
 
-pub(crate) fn sync_gitcomet_window_registry<C>(
-    cx: &mut C,
+pub(crate) fn sync_gitcomet_window_registry(
+    cx: &mut App,
     handle: gpui::AnyWindowHandle,
     view: gpui::WeakEntity<GitCometView>,
     diff_renderer: gpui::WeakEntity<DiffRenderer>,
@@ -200,13 +195,10 @@ pub(crate) fn sync_gitcomet_window_registry<C>(
     view_mode: GitCometViewMode,
     workspace_id: Option<session::WorkspaceId>,
     repo_paths: Arc<[PathBuf]>,
-) where
-    C: std::borrow::BorrowMut<App>,
-{
+) {
     let entry = GitCometWindowEntry {
         diff_fallback_enabled: cx
-            .borrow()
-            .try_global::<GitCometWindowRegistry>()
+            .try_read_global::<GitCometWindowRegistry>()
             .and_then(|registry| registry.windows.get(&handle.window_id()))
             .map_or(view_mode == GitCometViewMode::Normal, |entry| {
                 entry.diff_fallback_enabled
@@ -221,12 +213,11 @@ pub(crate) fn sync_gitcomet_window_registry<C>(
     };
     // Every store tick lands here; skip the lease when nothing moved.
     let unchanged = cx
-        .borrow()
-        .try_global::<GitCometWindowRegistry>()
+        .try_read_global::<GitCometWindowRegistry>()
         .and_then(|registry| registry.windows.get(&handle.window_id()))
         .is_some_and(|current| *current == entry);
     if !unchanged {
-        cx.update_default_global::<GitCometWindowRegistry, _>(|registry, _cx| {
+        gitcomet_ui_kit::globals::update_default::<GitCometWindowRegistry, _>(cx, |registry| {
             registry.windows.insert(handle.window_id(), entry);
         });
     }
@@ -238,32 +229,29 @@ pub(crate) fn set_external_diff_window(
     main: Option<gpui::WindowId>,
     cx: &mut App,
 ) {
-    cx.update_default_global::<GitCometWindowRegistry, _>(|registry, _| match main {
-        Some(main) => {
-            registry.external_diff_windows.insert(external, main);
-        }
-        None => {
-            registry.external_diff_windows.remove(&external);
-        }
-    });
+    gitcomet_ui_kit::globals::update_default::<GitCometWindowRegistry, _>(
+        cx,
+        |registry| match main {
+            Some(main) => {
+                registry.external_diff_windows.insert(external, main);
+            }
+            None => {
+                registry.external_diff_windows.remove(&external);
+            }
+        },
+    );
 }
 
 pub(crate) fn set_diff_fallback_enabled(window: gpui::WindowId, enabled: bool, cx: &mut App) {
-    if !cx.has_global::<GitCometWindowRegistry>() {
-        return;
-    }
-    cx.update_global::<GitCometWindowRegistry, _>(|registry, _| {
+    gitcomet_ui_kit::globals::update::<GitCometWindowRegistry, _>(cx, |registry| {
         if let Some(entry) = registry.windows.get_mut(&window) {
             entry.diff_fallback_enabled = enabled && entry.view_mode == GitCometViewMode::Normal;
         }
     });
 }
 
-pub(crate) fn mark_gitcomet_window_focused<C>(cx: &mut C, window_id: gpui::WindowId)
-where
-    C: BorrowAppContext,
-{
-    cx.update_default_global::<GitCometWindowRegistry, _>(|registry, _cx| {
+pub(crate) fn mark_gitcomet_window_focused(cx: &mut App, window_id: gpui::WindowId) {
+    gitcomet_ui_kit::globals::update_default::<GitCometWindowRegistry, _>(cx, |registry| {
         if registry
             .windows
             .get(&window_id)
@@ -280,7 +268,7 @@ pub(super) fn gitcomet_window_entries(cx: &mut App) -> Vec<GitCometWindowEntry> 
         .into_iter()
         .map(|window| window.window_id())
         .collect();
-    cx.update_default_global::<GitCometWindowRegistry, _>(|registry, _cx| {
+    gitcomet_ui_kit::globals::update_default::<GitCometWindowRegistry, _>(cx, |registry| {
         registry
             .windows
             .retain(|window_id, _| live_window_ids.contains(window_id));
@@ -306,7 +294,7 @@ pub(super) fn flush_open_workspace_environments(cx: &mut App) {
 }
 
 pub(super) fn last_focused_normal_window_id(cx: &mut App) -> Option<gpui::WindowId> {
-    cx.update_default_global::<GitCometWindowRegistry, _>(|registry, _cx| {
+    gitcomet_ui_kit::globals::read_default::<GitCometWindowRegistry, _>(cx, |registry| {
         registry.last_focused_normal_window
     })
 }
@@ -448,17 +436,14 @@ pub(super) fn locate_file_in_active_or_existing_normal_window(cx: &mut App) {
     }
 }
 
-pub(super) fn mark_clean_shutdown<C>(cx: &mut C)
-where
-    C: BorrowAppContext,
-{
-    cx.update_default_global::<CleanShutdownTracker, _>(|tracker, _cx| {
+pub(super) fn mark_clean_shutdown(cx: &mut App) {
+    gitcomet_ui_kit::globals::update_default::<CleanShutdownTracker, _>(cx, |tracker| {
         tracker.requested.store(true, Ordering::SeqCst);
     });
 }
 
 pub(super) fn clear_clean_shutdown_request(cx: &mut App) {
-    if let Some(tracker) = cx.try_global::<CleanShutdownTracker>() {
+    if let Some(tracker) = cx.try_read_global::<CleanShutdownTracker>() {
         tracker.requested.store(false, Ordering::SeqCst);
     }
 }
@@ -617,34 +602,34 @@ pub(crate) fn close_active_window_or_warn(cx: &mut App) {
 
 #[derive(Default)]
 pub(crate) struct PendingRestart(pub(crate) bool);
-impl gpui::Global for PendingRestart {}
+gitcomet_ui_kit::global_state!(PendingRestart);
 
 #[cfg(target_os = "windows")]
 pub(crate) fn request_restart(cx: &mut App) {
     if cx
-        .try_global::<crate::windows_renderer::RendererSession>()
+        .try_read_global::<crate::windows_renderer::RendererSession>()
         .is_none_or(|session| !session.0.borrow().restart_allowed)
     {
         return;
     }
-    cx.set_global(PendingRestart(true));
+    gitcomet_ui_kit::globals::set(cx, PendingRestart(true));
     quit_app_or_warn(cx);
 }
 
 pub(crate) fn cancel_pending_restart(cx: &mut App) {
-    if let Some(pending) = cx.try_global::<PendingRestart>()
+    if let Some(pending) = cx.try_read_global::<PendingRestart>()
         && pending.0
     {
-        cx.set_global(PendingRestart(false));
+        gitcomet_ui_kit::globals::set(cx, PendingRestart(false));
     }
 }
 
 /// Every approved application quit goes through this point, including close guards.
 pub(crate) fn finish_quit_or_restart(cx: &mut App) {
     let restart = cx
-        .try_global::<PendingRestart>()
+        .try_read_global::<PendingRestart>()
         .is_some_and(|pending| pending.0);
-    cx.set_global(PendingRestart(false));
+    gitcomet_ui_kit::globals::set(cx, PendingRestart(false));
     mark_clean_shutdown(cx);
     if restart {
         cx.restart();
@@ -759,7 +744,9 @@ pub(crate) fn quit_app_or_warn(cx: &mut App) {
 pub(super) fn find_normal_gitcomet_window(cx: &mut App) -> Option<GitCometWindowEntry> {
     let entries = gitcomet_window_entries(cx);
     if let Some(active) = cx.active_window() {
-        let registry = cx.global::<GitCometWindowRegistry>();
+        let registry = cx
+            .try_read_global::<GitCometWindowRegistry>()
+            .expect("window registry global");
         let id = active.window_id();
         let owner = registry.normal_window_owner(id);
         if owner.is_some() || registry.external_diff_windows.contains_key(&id) {
@@ -820,9 +807,13 @@ mod restart_tests {
     ) {
         let restart = cx.expect_restart();
         cx.update(|cx| {
-            cx.set_global(PendingRestart(true));
+            gitcomet_ui_kit::globals::set(cx, PendingRestart(true));
             finish_quit_or_restart(cx);
-            assert!(!cx.global::<PendingRestart>().0);
+            assert!(
+                !cx.try_read_global::<PendingRestart>()
+                    .expect("PendingRestart global")
+                    .0
+            );
         });
         let (path, arguments) = restart.await.unwrap();
         assert!(path.is_none());
@@ -836,12 +827,20 @@ mod restart_tests {
             let mut state = RendererState::new(RendererPreference::Auto, true);
             state.saved = RendererPreference::Dx11;
             let session = RendererSession(std::rc::Rc::new(std::cell::RefCell::new(state)));
-            cx.set_global(session.clone());
-            cx.set_global(PendingRestart(true));
+            gitcomet_ui_kit::globals::set(cx, session.clone());
+            gitcomet_ui_kit::globals::set(cx, PendingRestart(true));
             cancel_pending_restart(cx);
-            assert!(!cx.global::<PendingRestart>().0);
+            assert!(
+                !cx.try_read_global::<PendingRestart>()
+                    .expect("PendingRestart global")
+                    .0
+            );
             cancel_pending_restart(cx);
-            assert!(!cx.global::<PendingRestart>().0);
+            assert!(
+                !cx.try_read_global::<PendingRestart>()
+                    .expect("PendingRestart global")
+                    .0
+            );
             assert_eq!(session.0.borrow().saved, RendererPreference::Dx11);
             assert!(session.0.borrow().restart_required());
         });

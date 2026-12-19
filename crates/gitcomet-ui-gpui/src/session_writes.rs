@@ -13,8 +13,7 @@ fn when_live(write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
 
 #[derive(Default)]
 pub(crate) struct WindowSettings(UiSettingsWrites);
-
-impl gpui::Global for WindowSettings {}
+gitcomet_ui_kit::global_state!(WindowSettings);
 
 impl WindowSettings {
     pub(crate) fn enqueue(&mut self, settings: UiSettings) {
@@ -49,7 +48,7 @@ impl SettingsDraft {
 }
 
 pub(crate) fn load_for_window(cx: &gpui::App) -> session::UiSession {
-    cx.try_global::<WindowSettings>()
+    cx.try_read_global::<WindowSettings>()
         .map_or_else(session::load, |writes| writes.0.load())
 }
 

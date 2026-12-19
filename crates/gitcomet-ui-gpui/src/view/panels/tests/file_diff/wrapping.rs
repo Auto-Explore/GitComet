@@ -1133,7 +1133,7 @@ index 1111111..2222222 100644
         crate::ui_scale::set_default(app, crate::ui_scale::DEFAULT_UI_SCALE_PERCENT);
         let mut appearance = crate::appearance::current(app);
         appearance.editor_font_size_px = 26;
-        app.set_global(appearance);
+        gitcomet_ui_kit::globals::set(app, appearance);
         view.update(app, |view, cx| view.notify_font_preferences_changed(cx));
     });
     draw_and_drain_test_window(cx);

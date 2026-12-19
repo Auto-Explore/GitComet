@@ -12,8 +12,10 @@ impl DiffRenderer {
         services
             .documents
             .register_repository(cx.entity().downgrade());
-        let fonts =
-            cx.observe_global::<crate::bundled_fonts::FontGeneration>(Self::fonts_registered);
+        let fonts = gitcomet_ui_kit::globals::subscribe::<crate::bundled_fonts::FontGeneration, _>(
+            cx,
+            Self::fonts_registered,
+        );
         cx.on_release(move |pane, cx| {
             drop(fonts);
             pane.release_document_presenter(cx);

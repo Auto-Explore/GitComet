@@ -327,7 +327,13 @@ impl gpui::RenderOnce for DiagramPreview {
 /// window.
 #[cfg(any(test, feature = "test-support"))]
 pub fn cached_tiles_for_tests(cx: &App) -> Vec<(u8, u32)> {
-    let inner = cx.global::<AppDiagramCache>().0.inner.lock().unwrap();
+    let inner = cx
+        .try_read_global::<AppDiagramCache>()
+        .expect("AppDiagramCache global")
+        .0
+        .inner
+        .lock()
+        .unwrap();
     inner
         .tiles
         .iter()
@@ -338,7 +344,13 @@ pub fn cached_tiles_for_tests(cx: &App) -> Vec<(u8, u32)> {
 /// Diagnostics of every prepared diagram, for tests that drive the real window.
 #[cfg(any(test, feature = "test-support"))]
 pub fn cached_diagnostics_for_tests(cx: &App) -> usize {
-    let inner = cx.global::<AppDiagramCache>().0.inner.lock().unwrap();
+    let inner = cx
+        .try_read_global::<AppDiagramCache>()
+        .expect("AppDiagramCache global")
+        .0
+        .inner
+        .lock()
+        .unwrap();
     inner
         .entries
         .iter()

@@ -360,7 +360,7 @@ fn narrow_reflog_columns_keep_the_message_visible_with_large_text(cx: &mut gpui:
             ..Default::default()
         };
         cx.update(|window, app| {
-            app.set_global(metrics);
+            gitcomet_ui_kit::globals::set(app, metrics);
             crate::theme::set_window_theme(
                 app,
                 window.window_handle().window_id(),

@@ -155,7 +155,7 @@ chardetng = { version = "1.0.0", default-features = false }
 # links gitcomet-tree-sitter-alloc, tests included, so no process ever switches
 # allocators while tree-sitter is already holding blocks. Already in the graph
 # via gpui, so this adds no new compilation.
-ctor = "1.0.14"
+ctor = "1.0.15"
 # Groovy grammar: the `tree-sitter-groovy` crate name is taken by amaanq's fork,
 # which ships no highlights query. This one does.
 dekobon-tree-sitter-groovy = "0.8.0"
@@ -182,17 +182,17 @@ gix-quote = "0.10.2"
 gix-validate = "0.13.2"
 hmac = "0.13.0"
 glob = "0.3.4"
-gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
-gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", features = ["font-kit"] }
-gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
-gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", default-features = false }
+gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
+gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", features = ["font-kit"] }
+gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
+gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", default-features = false }
 # The portable glyph rasterizer the kit's test text backend paints with.
-gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", features = ["swash"] }
-gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
-gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
+gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", features = ["swash"] }
+gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
+gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
 # Already in the graph through gpui_platform; the app builds the Windows
 # platform itself to opt out of accessibility.
-gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
+gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
 hashbrown = "0.17.2"
 http = "1.6.0"
 image = "0.25.10"
@@ -229,9 +229,9 @@ resvg = { version = "0.51.0", default-features = false, features = ["text", "sys
 # Match resvg's usvg version for the vendored Mermaid renderer's PNG output.
 usvg = { version = "0.51.0", default-features = false }
 strum = { version = "0.28", default-features = false, features = ["derive"] }
-rustc-hash = "2.1.4"
-rustfs-mimalloc = "0.8.0"
-rustfs-mimalloc-sys = "0.8.0"
+rustc-hash = "2.1.5"
+rustfs-mimalloc = "0.8.1"
+rustfs-mimalloc-sys = "0.8.1"
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 same-file = "1.0.6"
 semver = "1.0.28"

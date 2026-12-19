@@ -109,10 +109,11 @@ fn image_preview_lifecycle_evicted_and_closed_tiles_leave_the_window_atlas() {
             move || Some(Box::new(renderer.clone())),
         );
         cx.update(|cx| {
-            cx.set_global(Preferences {
+            Preferences {
                 mode: ImageSamplingMode::Pixels,
                 ..Default::default()
-            })
+            }
+            .set(cx)
         });
         let source = source(64, 64);
         let key = tile_key(&source, (64, 64));
@@ -231,9 +232,12 @@ fn image_preview_lifecycle_cached_fit_updates_the_rendered_zoom_label() {
         Arc::new(gpui::TestTextSystem),
         Arc::new(gitcomet_ui_kit::assets::KitAssets),
     );
-    cx.set_global(Preferences {
-        mode: ImageSamplingMode::Pixels,
-        ..Default::default()
+    cx.update(|cx| {
+        Preferences {
+            mode: ImageSamplingMode::Pixels,
+            ..Default::default()
+        }
+        .set(cx)
     });
     let first = source(200, 100);
     let second = source(1000, 1000);

@@ -255,10 +255,11 @@ impl GitCometView {
         if self.repositories.registered_workdirs.as_ref() != live_repo_paths.as_slice() {
             self.repositories.registered_workdirs = live_repo_paths.into();
         }
+        let view = cx.weak_entity();
         crate::app::sync_gitcomet_window_registry(
             cx,
             self.window_handle,
-            cx.weak_entity(),
+            view,
             self.diff_renderer.downgrade(),
             self.documents.downgrade(),
             self.view_mode,
