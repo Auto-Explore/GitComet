@@ -96,6 +96,7 @@ pub struct UiSettings {
     pub auto_fetch_enabled: Option<bool>,
     pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
     pub recommend_repo_maintenance: Option<bool>,
+    pub follow_submodule_pointers: Option<bool>,
     pub git_executable_path: Option<Option<PathBuf>>,
     pub external_code_editor: Option<Option<ExternalCodeEditorSetting>>,
     pub external_diff_command: Option<Option<String>>,
@@ -274,6 +275,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(auto_fetch_enabled);
     apply_setting!(auto_fetch_interval_minutes);
     apply_setting!(recommend_repo_maintenance);
+    apply_setting!(follow_submodule_pointers);
 
     outcome
 }
