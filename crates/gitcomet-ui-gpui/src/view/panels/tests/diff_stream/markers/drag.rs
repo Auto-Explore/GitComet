@@ -24,9 +24,22 @@ fn holding_the_minimap_frame_at_either_edge_scrolls_until_release(cx: &mut TestA
     let center = tick_location(cx, 0.5);
     let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
     let top = |cx: &mut VisualTestContext| stream_scroll(cx, &view).0;
+    // Halfway into the edge zone: the frame's travel ends at the track's
+    // end, and the zone is 24px or a quarter of that travel.
+    let near = {
+        let (start, span) = map_window(cx, &view);
+        let track = bar.size.height - px(24.);
+        let frame = track * (bar.size.height / span);
+        let frame_top = track * ((top(cx) - start) / span);
+        let zone = px(24.).min((track - frame) * 0.25);
+        point(
+            center.x,
+            center.y + (track - frame - zone * 0.5) - frame_top,
+        )
+    };
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
 
-    drag_to(cx, point(center.x, bar.bottom() - px(32.)));
+    drag_to(cx, near);
     let near = top(cx);
     advance_frame(cx);
     let first = top(cx);
@@ -153,6 +166,14 @@ fn drag_from_top_to_bottom(cx: &mut VisualTestContext) -> Point<Pixels> {
 #[gpui::test]
 fn resizing_a_file_above_the_drag_keeps_the_viewport_on_the_same_rows(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 2);
+    // Line counts as long as the files make the map as long as its frame
+    // allows, so the drag reaches past the first file.
+    let paths = ["dir/0000.txt".to_string(), "dir/0001.txt".to_string()];
+    apply_state(
+        cx,
+        &view,
+        previews::counted_stream(&paths, FileStatusKind::Modified, 4800),
+    );
     load_edit(cx, &view, "dir/0000.txt", 180, 4);
     load_edit(cx, &view, "dir/0001.txt", 4800, 1000);
     activate(cx);
@@ -201,8 +222,12 @@ fn holding_the_frame_loads_files_beyond_the_original_map(cx: &mut TestAppContext
     assert_eq!(loaded(cx).len(), 3);
     let (start, tops) = stream_scroll(cx, &view);
     assert_eq!(start, px(0.));
+    let map_end = cx
+        .update(|_, app| stream.read(app).map_window())
+        .map(|(start, span)| start + span)
+        .unwrap();
     let edge = drag_from_top_to_bottom(cx);
-    assert!(stream_scroll(cx, &view).0 < tops[3]);
+    assert!(stream_scroll(cx, &view).0 < map_end);
     advance_frame(cx);
     wait_for_stream(cx, &view, "new files measured during the drag", |cx| {
         let (_, now) = stream_scroll(cx, &view);

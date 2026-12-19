@@ -9,6 +9,7 @@ mod minimap;
 mod scrollbars;
 mod search;
 pub(in crate::view) mod targets;
+mod thumb;
 
 use super::input::DiffPaneInput;
 use super::review_navigation::StreamStep;
@@ -101,6 +102,13 @@ impl Selection {
     }
 }
 
+/// Where a frame put the viewport, and whether a request (a revealed file
+/// or its first edit) moved it rather than the layout under the anchor.
+struct Placement {
+    top: Pixels,
+    requested: bool,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum MeasuredBody {
     Rows(usize),
@@ -178,6 +186,8 @@ pub(crate) struct DiffStreamView {
     tops: Rc<[Pixels]>,
     scrollbar: components::Scrollbar,
     minimap: Rc<super::marker_map::MarkerMap<Self>>,
+    /// The content the map shows at once, from the files' typical height.
+    map_span: Option<Pixels>,
     has_comparison: bool,
     /// The repository's selection request the stream last scrolled for.
     seen_request: Option<u64>,
@@ -250,6 +260,7 @@ impl DiffStreamView {
             tops: Rc::from([px(0.0)]),
             scrollbar,
             minimap: Rc::new(super::marker_map::MarkerMap::new(owner, ())),
+            map_span: None,
             has_comparison: false,
             seen_request: None,
             reveal: None,
@@ -569,6 +580,7 @@ impl DiffStreamView {
         let key = self.current_key(cx);
         if key != self.key {
             self.minimap.reset();
+            self.scroll.forget_thumb();
             // The old stream's sessions close under its own repository.
             let closed = self.close_all();
             if let Some(old) = self.key.take() {
@@ -636,7 +648,9 @@ impl DiffStreamView {
         }
         // Where the active file sits, for the file that takes its place.
         let active_ix = self.active.as_ref().and_then(|key| self.section_ix(key));
-        self.minimap.reset();
+        // The anchor keeps the viewport's content through the rebuild, and
+        // the map moves with it.
+        self.minimap.cancel_press();
         self.dimensions = None;
         self.live.clear();
         self.positions.clear();
@@ -893,16 +907,18 @@ impl DiffStreamView {
             && self.placeholder(section).is_none()
     }
 
+    /// Anchors the active file's first edit once it is indexed; true when it
+    /// moved the anchor.
     fn reveal_first_edit(
         &mut self,
         tops: &[Pixels],
         pitch: Pixels,
         mode: DiffContentMode,
         cx: &App,
-    ) {
+    ) -> bool {
         let Some(ix) = self.active.as_ref().and_then(|key| self.section_ix(key)) else {
             self.selection = Selection::FollowViewport;
-            return;
+            return false;
         };
         let section = &self.sections[ix];
         if section.display.content.unwrap_or(mode) != DiffContentMode::Full
@@ -913,17 +929,17 @@ impl DiffStreamView {
                 != section.entry.selection_target()
         {
             self.selection = Selection::HoldFile;
-            return;
+            return false;
         }
         let Some(live) = &section.live else {
-            return;
+            return false;
         };
         if !live.edits.ready() {
-            return;
+            return false;
         }
         self.selection = Selection::HoldFile;
         let Some(&edit) = section.edits().first() else {
-            return;
+            return false;
         };
         let offset = self.edit_offset(ix, edit);
         self.anchor = Some(geometry::Anchor::at(
@@ -941,13 +957,21 @@ impl DiffStreamView {
                 .reveal
                 .request_in_section(edit.first, tops[ix], heading);
         }
+        true
     }
 
     /// Where the viewport starts in the new `tops`: a requested file's top,
     /// else the anchor's place.
-    fn place(&mut self, tops: &[Pixels], pitch: Pixels, mode: DiffContentMode, cx: &App) -> Pixels {
+    fn place(
+        &mut self,
+        tops: &[Pixels],
+        pitch: Pixels,
+        mode: DiffContentMode,
+        cx: &App,
+    ) -> Placement {
         let handle = self.scroll.handle();
         let viewport = handle.bounds().size.height;
+        let mut requested = false;
         // Before the first layout there is no end to clamp to.
         if viewport > px(0.0)
             && self.listed.is_some()
@@ -955,6 +979,7 @@ impl DiffStreamView {
             && let Some(ix) = self.section_ix(&key)
         {
             // The requested file is the one being worked in now.
+            requested = true;
             self.active = Some(key.clone());
             self.anchor = Some(geometry::Anchor::heading(key));
             self.selection = if self.sections[ix].entry.selection_target().is_none() {
@@ -969,7 +994,7 @@ impl DiffStreamView {
             };
         }
         if self.selection == Selection::AwaitingFirstEdit {
-            self.reveal_first_edit(tops, pitch, mode, cx);
+            requested |= self.reveal_first_edit(tops, pitch, mode, cx);
         }
         let anchored = self.anchor.as_ref().and_then(|anchor| {
             let ix = self.section_ix(&anchor.key)?;
@@ -989,7 +1014,7 @@ impl DiffStreamView {
             handle.set_offset(point(handle.offset().x, -top));
             self.placed = top;
         }
-        top
+        Placement { top, requested }
     }
 
     /// Has the file list show section `ix`'s file, which the stream moved
@@ -1545,22 +1570,31 @@ impl DiffStreamView {
     ) -> Rc<[Pixels]> {
         let viewport = self.scroll.handle().bounds().size.height;
         let dimensions = (pitch, header, viewport);
-        let height = |section: &StreamSection| {
+        let fixed = |section: &StreamSection| {
             if self.placeholder(section).is_some() {
-                return header + pitch * PLACEHOLDER_ROWS as f32;
+                Some(header + pitch * PLACEHOLDER_ROWS as f32)
+            } else if section.display.uses_media_viewport() {
+                Some(viewport.max(header + pitch * NON_ROW_BODY_ROWS as f32))
+            } else {
+                None
             }
-            if section.display.uses_media_viewport() {
-                return viewport.max(header + pitch * NON_ROW_BODY_ROWS as f32);
+        };
+        let estimated_rows = |section: &StreamSection| {
+            geometry::estimated_rows(
+                section.entry.stats.as_ref(),
+                section.display.content.unwrap_or(preferences.content_mode),
+                section.display.layout.unwrap_or(preferences.view_mode) == DiffViewMode::Split,
+                section.one_sided(),
+            )
+        };
+        let height = |section: &StreamSection| {
+            if let Some(height) = fixed(section) {
+                return height;
             }
             let rows = match section.measured {
                 Some(MeasuredBody::Document(height)) => return header + height,
                 Some(MeasuredBody::Rows(rows)) => rows,
-                None => geometry::estimated_rows(
-                    section.entry.stats.as_ref(),
-                    section.display.content.unwrap_or(preferences.content_mode),
-                    section.display.layout.unwrap_or(preferences.view_mode) == DiffViewMode::Split,
-                    section.one_sided(),
-                ),
+                None => estimated_rows(section),
             };
             header + pitch * rows as f32 + section.bottom_gutter
         };
@@ -1581,7 +1615,21 @@ impl DiffStreamView {
             top += height(section);
             tops.push(top);
         }
+        // From estimates alone, so loading files never rescales the map.
+        let map_span = (self.dimensions != Some(dimensions)).then(|| {
+            let mut estimates = self
+                .sections
+                .iter()
+                .map(|section| {
+                    fixed(section).unwrap_or(header + pitch * estimated_rows(section) as f32)
+                })
+                .collect::<Vec<_>>();
+            minimap::typical_span(&mut estimates)
+        });
         self.has_comparison = has_comparison;
+        if let Some(map_span) = map_span {
+            self.map_span = map_span;
+        }
         self.dimensions = Some(dimensions);
         tops.into()
     }
@@ -2094,13 +2142,28 @@ impl Render for DiffStreamView {
             window.scale_factor(),
         );
         self.minimap.autoscroll(self, window, cx);
+        // Scrolling since the last frame moves the thumb; the layout below
+        // moves only the content under it.
+        let scrolled_to = self.scroll.top();
+        let thumb = self.scroll.thumb_at(scrolled_to);
         self.note_outside_scroll(cx);
         self.sync_section_width(window, cx);
         let preferences = self.preferences(cx);
         self.follow_layout(&preferences.diff, scale);
         self.measure_sections(pitch, &preferences.diff, window, cx);
         let tops = self.section_positions(pitch, header, &preferences.diff);
-        let view_top = self.place(&tops, pitch, preferences.diff.content_mode, cx);
+        let placement = self.place(&tops, pitch, preferences.diff.content_mode, cx);
+        let view_top = placement.top;
+        let max = (tops.last().copied().unwrap_or_default()
+            - self.scroll.handle().bounds().size.height)
+            .max(px(0.0));
+        if placement.requested {
+            self.scroll
+                .settle_thumb(self.scroll.thumb_at(view_top), view_top, max);
+        } else {
+            self.scroll.settle_thumb(thumb, view_top, max);
+            self.minimap.shift(view_top - scrolled_to);
+        }
         self.tops = tops.clone();
         let load_top = if let Some(key) = &self.reveal
             && self.listed.is_some()

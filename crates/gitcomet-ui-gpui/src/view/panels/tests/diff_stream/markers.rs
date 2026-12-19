@@ -3,6 +3,34 @@ use gitcomet_core::domain::{Diff, FileDiffText};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 mod drag;
+mod loading;
+
+/// The content the map last drew: its start and its span.
+pub(super) fn map_window(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+) -> (gpui::Pixels, gpui::Pixels) {
+    cx.update(|_, app| {
+        view.read(app)
+            .main_pane
+            .read(app)
+            .diff_stream
+            .read(app)
+            .map_window()
+    })
+    .unwrap()
+}
+
+/// Where the map draws content `offset` down the stream, as a fraction of
+/// its track.
+pub(super) fn map_fraction(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+    offset: gpui::Pixels,
+) -> f32 {
+    let (start, span) = map_window(cx, view);
+    (offset - start) / span
+}
 
 pub(super) fn painted_markers(cx: &mut VisualTestContext) -> Vec<f32> {
     let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
@@ -176,6 +204,10 @@ fn a_frame_drag_uses_the_initial_mapping_and_a_blank_click_centers_the_location(
     let top = stream_scroll(cx, &view).0;
     let frame = tick_location(cx, 0.5);
     let viewport = bar.size.height;
+    let track = viewport - px(24.);
+    let (_, span) = map_window(cx, &view);
+    // Each pixel of the track stands for the same content throughout the drag.
+    let moved = |dy: f32| span * (px(dy) / track);
     cx.simulate_mouse_down(frame, gpui::MouseButton::Left, Modifiers::default());
     for dy in [8., 24., 48.] {
         cx.simulate_mouse_move(
@@ -184,7 +216,7 @@ fn a_frame_drag_uses_the_initial_mapping_and_a_blank_click_centers_the_location(
             Modifiers::default(),
         );
         draw_and_drain_test_window(cx);
-        assert!((stream_scroll(cx, &view).0 - top - viewport * (dy / 24.)).abs() <= px(1.));
+        assert!((stream_scroll(cx, &view).0 - top - moved(dy)).abs() <= px(1.));
     }
     cx.simulate_mouse_up(
         frame + point(px(0.), px(48.)),
@@ -192,11 +224,12 @@ fn a_frame_drag_uses_the_initial_mapping_and_a_blank_click_centers_the_location(
         Modifiers::default(),
     );
     draw_and_drain_test_window(cx);
-    assert!((stream_scroll(cx, &view).0 - top - viewport * 2.).abs() <= px(1.));
+    assert!((stream_scroll(cx, &view).0 - top - moved(48.)).abs() <= px(1.));
+    let (start, span) = map_window(cx, &view);
     let blank = tick_location(cx, 0.25);
     cx.simulate_click(blank, Modifiers::default());
     draw_and_drain_test_window(cx);
-    let expected = top - viewport * ((viewport - px(24.)) / px(96.));
+    let expected = start + span * 0.25 - viewport * 0.5;
     assert!((stream_scroll(cx, &view).0 - expected).abs() < px(1.));
     assert!(cx.update(|_, app| {
         renderers_of(&view, app)[0]
@@ -427,7 +460,7 @@ fn collapsed_stream_maps_only_changes_and_follows_expansion(cx: &mut TestAppCont
 fn wrapping_repositions_edits_and_unloading_drops_their_markers(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 12);
     let path = "dir/0000.txt";
-    let start = format!("{}\n", "wide line ".repeat(70)).repeat(30);
+    let start = format!("{}\n", "wide line ".repeat(70)).repeat(10);
     let end = "narrow\n".repeat(40);
     previews::load_section(cx, &view, path, |diff| {
         diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
@@ -611,9 +644,10 @@ fn rendered_markdown_markers_follow_the_drawn_block_in_a_later_section(cx: &mut 
     replace(cx, "Short ending.");
     wait_until(cx, "rendered Markdown markers below the viewport", |cx| {
         let (_, tops) = stream_scroll(cx, &view);
+        let heading = map_fraction(cx, &view, tops[1]);
         painted_markers(cx)
             .first()
-            .is_some_and(|start| *start > tops[1] / tops[2])
+            .is_some_and(|start| *start > heading)
     });
     let (_, short) = stream_scroll(cx, &view);
     let before = painted_markers(cx)[0];
@@ -658,8 +692,8 @@ fn rendered_markdown_markers_follow_the_drawn_block_in_a_later_section(cx: &mut 
                 return false;
             };
             let stream = cx.debug_bounds("diff_stream").unwrap();
-            let (top, tops) = stream_scroll(cx, &view);
-            let actual = (edit.top() - stream.top() + top) / tops[2];
+            let (top, _) = stream_scroll(cx, &view);
+            let actual = map_fraction(cx, &view, edit.top() - stream.top() + top);
             let markers = painted_markers(cx);
             markers.len() == 1 && (markers[0] - actual).abs() < 0.015
         });

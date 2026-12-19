@@ -1,3 +1,4 @@
+use super::thumb::ThumbTrack;
 use super::{DiffRenderer, DiffStreamView, DiffViewMode, VariableHeightListDecoration, components};
 use crate::kit::{ScrollbarAxis, ScrollbarDriver};
 use gpui::{
@@ -19,6 +20,7 @@ struct ThumbDrag {
 pub(super) struct StreamScroll {
     pub(super) list: UniformListScrollHandle,
     drag: Rc<Cell<Option<ThumbDrag>>>,
+    thumb: Rc<Cell<Option<ThumbTrack>>>,
 }
 
 impl StreamScroll {
@@ -26,7 +28,30 @@ impl StreamScroll {
         Self {
             list: UniformListScrollHandle::new(),
             drag: Rc::default(),
+            thumb: Rc::default(),
         }
+    }
+
+    pub(super) fn top(&self) -> Pixels {
+        -self.handle().offset().y
+    }
+
+    /// The thumb for `top` on the track as last laid out.
+    pub(super) fn thumb_at(&self, top: Pixels) -> Option<f32> {
+        Some(self.thumb.get()?.fraction(top))
+    }
+
+    /// Holds the thumb at `fraction` over the list as just laid out; with no
+    /// thumb yet, places it by the offset alone.
+    pub(super) fn settle_thumb(&self, fraction: Option<f32>, top: Pixels, max: Pixels) {
+        self.thumb.set(Some(match fraction {
+            Some(fraction) => ThumbTrack::new(fraction, top, max),
+            None => ThumbTrack::exact(top, max),
+        }));
+    }
+
+    pub(super) fn forget_thumb(&self) {
+        self.thumb.set(None);
     }
 
     pub(super) fn handle(&self) -> gpui::ScrollHandle {
@@ -67,8 +92,33 @@ impl ScrollbarDriver for StreamScroll {
         self.list.raw_offset(axis)
     }
 
+    fn logical_metrics(&self, axis: ScrollbarAxis) -> Option<(f64, f64)> {
+        let track = self
+            .thumb
+            .get()
+            .filter(|_| axis == ScrollbarAxis::Vertical)?;
+        let viewport = self.handle().bounds().size.height;
+        if track.max() <= px(0.) || viewport <= px(0.) {
+            return None;
+        }
+        Some((
+            f64::from(track.fraction(self.top())),
+            f64::from(viewport / (track.max() + viewport)),
+        ))
+    }
+
     fn set_axis_offset(&self, axis: ScrollbarAxis, offset: Pixels) {
-        self.list.set_axis_offset(axis, offset);
+        let max = self.list.max_offset(axis);
+        let track = self.thumb.get().filter(|_| axis == ScrollbarAxis::Vertical);
+        let (Some(track), true) = (track, max > px(0.)) else {
+            self.list.set_axis_offset(axis, offset);
+            return;
+        };
+        // The scrollbar asks for the thumb's place on the track; the offset
+        // under that place comes from the same map that draws the thumb.
+        let top = track.offset(offset.abs() / max);
+        self.list
+            .set_axis_offset(axis, if offset < px(0.) { -top } else { top });
     }
 
     fn drag_started(&self, axis: ScrollbarAxis) {

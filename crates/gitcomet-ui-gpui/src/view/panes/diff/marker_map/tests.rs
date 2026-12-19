@@ -6,7 +6,7 @@ use std::hint::black_box;
 fn slow_edge_scroll_accumulates_fractional_steps_in_large_diffs() {
     let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(20.), px(624.)));
     let max = px(20_000_000.);
-    let map = Projection::new(bounds, px(0.)..max, px(10_000_000.), px(600.), None).unwrap();
+    let map = Projection::new(bounds, px(0.)..max, None, px(10_000_000.), px(600.), None).unwrap();
     let start = px(10_000_000.);
     let mut top = start;
     let now = Instant::now();
@@ -26,7 +26,15 @@ fn slow_edge_scroll_accumulates_fractional_steps_in_large_diffs() {
 #[test]
 fn edge_scroll_tracks_time_and_stops_at_the_stream_limits() {
     let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(20.), px(624.)));
-    let map = Projection::new(bounds, px(0.)..px(60_000.), px(30_000.), px(600.), None).unwrap();
+    let map = Projection::new(
+        bounds,
+        px(0.)..px(60_000.),
+        None,
+        px(30_000.),
+        px(600.),
+        None,
+    )
+    .unwrap();
     let travel = map.span - map.viewport;
     assert_eq!(map.edge_velocity(travel / 2.), px(0.));
     assert_eq!(map.edge_velocity(px(0.)), -map.edge_velocity(travel));
@@ -58,6 +66,11 @@ fn edge_scroll_tracks_time_and_stops_at_the_stream_limits() {
 }
 
 impl<V: MapView> MarkerMap<V> {
+    /// The content the map last drew: its start and its span.
+    pub(in crate::view::panes::diff) fn window(&self) -> Option<(Pixels, Pixels)> {
+        self.projection.get().map(|map| (map.start, map.span))
+    }
+
     pub(in crate::view::panes::diff) fn assert_allocations(
         &self,
         view: &V,
@@ -77,9 +90,15 @@ impl<V: MapView> MarkerMap<V> {
         assert!(guide.edge_edit(false).is_some());
         let now = Instant::now();
         let mut exercise = || {
-            let available = view.map_available(black_box(top), map.viewport, total);
-            let current =
-                Projection::new(map.bounds, available, top, map.viewport, Some(map)).unwrap();
+            let current = Projection::new(
+                map.bounds,
+                px(0.)..black_box(total),
+                view.map_span(map.viewport),
+                top,
+                map.viewport,
+                Some(map),
+            )
+            .unwrap();
             let guide = Guide::new(view, current, top, total);
             guide.paint(|quad| {
                 black_box(quad);
@@ -178,7 +197,7 @@ fn edge_dots_prefer_the_closest_unresolved_conflict_in_each_direction() {
         view.push(row, kind);
     }
     let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(20.), px(224.)));
-    let map = Projection::new(bounds, px(0.)..px(4400.), px(1800.), px(200.), None).unwrap();
+    let map = Projection::new(bounds, px(0.)..px(4400.), None, px(1800.), px(200.), None).unwrap();
     let verify = |view: &Merge, above: usize, below: usize| {
         let guide = Guide::new(view, map, px(1800.), px(4400.));
         for (down, index) in [(false, above), (true, below)] {
@@ -204,7 +223,7 @@ fn shared_ticks_paint_and_hit_the_highest_priority_target_even_when_rows_coincid
         view.push(10, kind);
     }
     let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(20.), px(224.)));
-    let map = Projection::new(bounds, px(0.)..px(4400.), px(0.), px(200.), None).unwrap();
+    let map = Projection::new(bounds, px(0.)..px(4400.), None, px(0.), px(200.), None).unwrap();
     let guide = Guide::new(&view, map, px(0.), px(4400.));
     let mut ticks = Vec::new();
     guide.ticks(|y, mark| ticks.push((y, mark)));
@@ -246,7 +265,8 @@ fn a_long_fold_is_one_paint_and_hit_candidate_and_retains_directional_targets() 
     assert!(clipped.next().is_none());
     let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(20.), px(224.)));
     for (top, below, index) in [(0., true, 20_002), (4_000., false, 20_003)] {
-        let map = Projection::new(bounds, px(0.)..px(4400.), px(top), px(200.), None).unwrap();
+        let map =
+            Projection::new(bounds, px(0.)..px(4400.), None, px(top), px(200.), None).unwrap();
         let guide = Guide::new(&view, map, px(top), px(4400.));
         assert_eq!(guide.edge_edit(below), Some((index, view.edits[index])));
     }

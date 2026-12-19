@@ -4,6 +4,10 @@ use gpui::App;
 use std::hint::black_box;
 
 impl DiffStreamView {
+    pub(in crate::view) fn map_window(&self) -> Option<(Pixels, Pixels)> {
+        self.minimap.window()
+    }
+
     pub(in crate::view) fn assert_markdown_minimap_allocations(&mut self, cx: &mut App) {
         let section = &mut self.sections[0];
         let layout = section

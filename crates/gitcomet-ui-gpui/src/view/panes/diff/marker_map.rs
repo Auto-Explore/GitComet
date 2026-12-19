@@ -119,8 +119,10 @@ pub(super) trait MapView: Sized + 'static {
         0
     }
 
-    fn map_available(&self, _top: Pixels, _height: Pixels, total: Pixels) -> Range<Pixels> {
-        px(0.)..total
+    /// The most content the map shows at once; by default as much as keeps
+    /// the viewport outline visible.
+    fn map_span(&self, _viewport: Pixels) -> Option<Pixels> {
+        None
     }
 }
 
@@ -318,6 +320,19 @@ impl<V: MapView> MarkerMap<V> {
         self.press.set(None);
     }
 
+    pub(super) fn cancel_press(&self) {
+        self.press.set(None);
+    }
+
+    /// Moves the map with content the owner's layout moved by `delta`, so a
+    /// correction above the viewport leaves the map where it was.
+    pub(super) fn shift(&self, delta: Pixels) {
+        if let Some(mut projection) = self.projection.get() {
+            projection.start += delta;
+            self.projection.set(Some(projection));
+        }
+    }
+
     pub(super) fn autoscroll(&self, view: &V, window: &Window, cx: &App) {
         let Some(mut press) = self.press.get() else {
             return;
@@ -458,7 +473,8 @@ impl<V: MapView> ScrollbarMinimap for MarkerMap<V> {
             self.press.set(None);
             Projection::new(
                 bounds,
-                view.map_available(top, viewport, total),
+                px(0.)..total,
+                view.map_span(viewport),
                 top,
                 viewport,
                 self.projection.get(),

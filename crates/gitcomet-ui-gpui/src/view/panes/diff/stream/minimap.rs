@@ -7,6 +7,25 @@ use super::{Context, DiffStreamView, LOADED_MARGIN, Pixels, Range, px};
 use crate::theme::AppTheme;
 use gitcomet_core::domain::FileStatusKind;
 
+/// The stream's map shows about this many typical files at once: the one
+/// in view and its loaded neighbours. The span comes from the files' line
+/// counts, not from what has loaded, so the map's scale holds while files
+/// load and unload.
+const MAP_FILES: f32 = 5.;
+/// The least the map shows, in viewports, however short the files.
+const MIN_MAP_VIEWPORTS: f32 = 4.;
+
+/// `MAP_FILES` files of the median estimated height.
+pub(super) fn typical_span(estimates: &mut [Pixels]) -> Option<Pixels> {
+    if estimates.is_empty() {
+        return None;
+    }
+    let middle = estimates.len() / 2;
+    let (_, median, _) =
+        estimates.select_nth_unstable_by(middle, |a, b| f32::from(*a).total_cmp(&f32::from(*b)));
+    Some(*median * MAP_FILES)
+}
+
 impl DiffStreamView {
     pub(super) fn nearby_sections(&self) -> Range<usize> {
         if self.tops.len() != self.sections.len() + 1 || self.search.is_none() {
@@ -17,6 +36,22 @@ impl DiffStreamView {
         let visible = self.visible_at(top, top + handle.bounds().size.height);
         visible.start.saturating_sub(LOADED_MARGIN)
             ..(visible.end + LOADED_MARGIN).min(self.sections.len())
+    }
+
+    /// A section whose height will not change when it loads: measured, a
+    /// fixed card or viewport, or a one-sided file counted in lines. Files
+    /// load nearest first, so a loading file moves only unsettled files
+    /// beyond it.
+    fn settled(&self, ix: usize) -> bool {
+        self.sections.get(ix).is_some_and(|section| {
+            section.measured.is_some()
+                || self.placeholder(section).is_some()
+                || section.display.uses_media_viewport()
+                || (section.one_sided()
+                    && section.entry.stats.as_ref().is_some_and(|stats| {
+                        stats.additions.max(stats.deletions).unwrap_or_default() > 0
+                    }))
+        })
     }
 }
 
@@ -41,7 +76,11 @@ impl MapView for DiffStreamView {
 
     fn map_section(&self, ix: usize) -> Section<'_> {
         let section = &self.sections[ix];
-        let block = (section.one_sided()
+        // The map draws only edges that hold still: an estimated file's
+        // far edge moves when it loads.
+        let settled = self.settled(ix);
+        let block = (settled
+            && section.one_sided()
             && self.placeholder(section).is_none()
             && !section.display.uses_media_viewport())
         .then_some(match section.entry.kind {
@@ -51,7 +90,7 @@ impl MapView for DiffStreamView {
         Section {
             revision: section.view().map_or(0, |id| id.0),
             body: self.tops[ix] + self.dimensions.unwrap().1,
-            boundary: Some(self.tops[ix + 1]),
+            boundary: (settled || self.settled(ix + 1)).then_some(self.tops[ix + 1]),
             block,
             edits: section.edits(),
             merge: None,
@@ -66,23 +105,12 @@ impl MapView for DiffStreamView {
         self.cancel_navigation();
     }
 
-    fn map_available(&self, top: Pixels, height: Pixels, _: Pixels) -> Range<Pixels> {
-        let visible = self.visible_at(top, top + height);
-        let mut start = visible.start;
-        let mut end = visible.end;
-        let known = |ix: usize| {
-            let section = &self.sections[ix];
-            self.placeholder(section).is_some()
-                || section.display.uses_media_viewport()
-                || (section.live.is_some() && section.measured.is_some())
-        };
-        while start > visible.start.saturating_sub(LOADED_MARGIN) && known(start - 1) {
-            start -= 1;
-        }
-        while end < (visible.end + LOADED_MARGIN).min(self.sections.len()) && known(end) {
-            end += 1;
-        }
-        self.tops[start]..self.tops[end]
+    fn map_span(&self, viewport: Pixels) -> Option<Pixels> {
+        Some(
+            self.map_span
+                .unwrap_or_default()
+                .max(viewport * MIN_MAP_VIEWPORTS),
+        )
     }
 
     fn map_current(&self, top: Pixels, height: Pixels) -> usize {
