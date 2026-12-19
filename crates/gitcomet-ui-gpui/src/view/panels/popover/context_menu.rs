@@ -1447,9 +1447,11 @@ impl PopoverHost {
                         .map(|sel| sel.selected_paths_for_area(area))
                         .unwrap_or(&[]);
 
-                    let use_selection =
-                        selection.len() > 1 && selection.iter().any(|p| p == clicked_path);
-                    if !use_selection {
+                    if !discard_changes_confirm::discard_takes_selection(
+                        area,
+                        selection,
+                        clicked_path,
+                    ) {
                         return None;
                     }
 
