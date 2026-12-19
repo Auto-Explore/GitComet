@@ -192,16 +192,7 @@ pub(super) fn model(
             kind,
         ));
     }
-    items.push(ContextMenuItem::Entry {
-        label: "File history".into(),
-        icon: Some("icons/history.svg".into()),
-        shortcut: Some(secondary_shortcut("H").into()),
-        disabled_reason: None,
-        action: Box::new(ContextMenuAction::OpenFileHistory {
-            repo_id,
-            path: path.to_path_buf(),
-        }),
-    });
+    items.push(file_history_entry(repo_id, path));
     if is_conflicted {
         items.push(ContextMenuItem::Separator);
         push_conflict_resolve_entries(&mut items, repo_id, area, path, selected_count);

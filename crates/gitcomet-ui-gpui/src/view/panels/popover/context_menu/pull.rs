@@ -103,18 +103,20 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
     let pull_branch_unavailable = actions.as_ref().map_or(Some(OPEN_REPO_REASON), |actions| {
         actions.pull_branch_unavailable()
     });
-    let pull_from_remote_branch = this
+    // Without a ready HEAD the entry is disabled, so the empty branch is never opened.
+    let head_branch = this
         .active_repo()
         .and_then(|repo| repo.head_branch.ready().cloned())
-        .map(|head_branch| ContextMenuItem::Entry {
-            label: "Pull from remote branch…".into(),
-            icon: Some("icons/arrow_down.svg".into()),
-            shortcut: Some("B".into()),
-            disabled_reason: pull_branch_unavailable.map(Into::into),
-            action: Box::new(ContextMenuAction::OpenPopover {
-                kind: PopoverKind::pull_into_current_picker(repo_id, head_branch),
-            }),
-        });
+        .unwrap_or_default();
+    let pull_from_remote_branch = ContextMenuItem::Entry {
+        label: "Pull from remote branch…".into(),
+        icon: Some("icons/arrow_down.svg".into()),
+        shortcut: Some("B".into()),
+        disabled_reason: pull_branch_unavailable.map(Into::into),
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::pull_into_current_picker(repo_id, head_branch),
+        }),
+    };
 
     let mut model = ContextMenuModel::new(vec![
         ContextMenuItem::Header(super::action_menu_title("Pull", upstream).into()),
@@ -160,7 +162,7 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             }),
         },
     ]);
-    model.items.extend(pull_from_remote_branch);
+    model.items.push(pull_from_remote_branch);
     model.items.extend([
         ContextMenuItem::Separator,
         ContextMenuItem::Entry {

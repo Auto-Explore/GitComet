@@ -1328,6 +1328,15 @@ fn pull_menu_offers_pulling_a_remote_branch_without_an_upstream(cx: &mut gpui::T
         disabled.as_ref().map(|reason| reason.as_ref()),
         Some("HEAD is detached — check out a branch first")
     );
+
+    let mut loading = untracked_repo(repo_id);
+    loading.head_branch = Loadable::Loading;
+    let (disabled, _) = pull_from_entry(&view, cx, loading);
+    assert_eq!(
+        disabled.as_ref().map(|reason| reason.as_ref()),
+        Some(crate::view::mod_helpers::REPOSITORY_LOADING_REASON),
+        "while HEAD loads the entry stays in place, disabled with the loading reason"
+    );
 }
 
 /// Against a real repository: the Pull menu's entry and the picker merge

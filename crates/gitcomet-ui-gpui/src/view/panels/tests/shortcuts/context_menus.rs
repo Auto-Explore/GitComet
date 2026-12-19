@@ -1378,7 +1378,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     });
     assert_declared_shortcuts(
         &unstaged_status_model,
-        &[&sec("H"), &sec("S"), &sec("U"), &sec("Shift+C")],
+        &["Ctrl+H", &sec("S"), &sec("U"), &sec("Shift+C")],
     );
     assert_shortcut_action!(
         unstaged_status_model,
@@ -1388,7 +1388,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     );
     assert_shortcut_action!(
         unstaged_status_model,
-        &sec("H"),
+        "Ctrl+H",
         ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &unstaged_path
     );
     assert_shortcut_action!(
@@ -1428,7 +1428,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     });
     assert_declared_shortcuts(
         &staged_status_model,
-        &[&sec("H"), &sec("U"), &sec("Shift+C")],
+        &["Ctrl+H", &sec("U"), &sec("Shift+C")],
     );
     assert_shortcut_action!(
         staged_status_model,
@@ -1438,7 +1438,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     );
     assert_shortcut_action!(
         staged_status_model,
-        &sec("H"),
+        "Ctrl+H",
         ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &staged_path
     );
     assert_shortcut_action!(
@@ -1475,7 +1475,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     });
     assert_declared_shortcuts(
         &conflicted_status_model,
-        &[&sec("H"), &sec("O"), &sec("T"), &sec("U"), &sec("Shift+C")],
+        &["Ctrl+H", &sec("O"), &sec("T"), &sec("U"), &sec("Shift+C")],
     );
     assert_shortcut_action!(
         conflicted_status_model,
@@ -1485,7 +1485,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     );
     assert_shortcut_action!(
         conflicted_status_model,
-        &sec("H"),
+        "Ctrl+H",
         ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &conflicted_path
     );
     assert_shortcut_action!(

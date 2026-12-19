@@ -59,17 +59,7 @@ fn push_file_entries(
             }),
         });
     }
-    items.push(ContextMenuItem::Entry {
-        label: "File history".into(),
-        icon: Some("icons/history.svg".into()),
-        // Ctrl on macOS too: Cmd+H hides the app.
-        shortcut: Some("Ctrl+H".into()),
-        disabled_reason: None,
-        action: Box::new(ContextMenuAction::OpenFileHistory {
-            repo_id,
-            path: path.to_path_buf(),
-        }),
-    });
+    items.push(file_history_entry(repo_id, path));
     items.push(ContextMenuItem::Separator);
 }
 
