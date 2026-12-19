@@ -126,9 +126,13 @@ pub(super) fn checkout_reported(
     if !state.repos.iter().any(|repo| repo.id == repo_id) {
         return Vec::new();
     }
-    for message in report_notices(&report) {
-        push_notification(inputs, state, AppNotificationKind::Info, message);
-    }
+    // One notice, so the steps read in the order they ran.
+    push_notification(
+        inputs,
+        state,
+        AppNotificationKind::Info,
+        report_notices(&report).join(". "),
+    );
     reload_submodules(state, repo_id, !report.checked_out.is_empty())
 }
 
@@ -176,7 +180,9 @@ pub(super) fn pointers_followed(
     reload_submodules(state, repo_id, !report.checked_out.is_empty())
 }
 
-/// A listed submodule whose checkout moved now shows stale drift.
+/// A listed submodule whose checkout moved now shows stale drift. Reloaded
+/// as a submodule command's list is: an action finishing after this report
+/// cancels the load, and its sidebar refresh then asks again.
 fn reload_submodules(state: &mut AppState, repo_id: RepoId, moved: bool) -> Vec<Effect> {
     let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return Vec::new();
@@ -184,6 +190,7 @@ fn reload_submodules(state: &mut AppState, repo_id: RepoId, moved: bool) -> Vec<
     if !moved || !matches!(repo.submodules, Loadable::Ready(_)) {
         return Vec::new();
     }
+    repo.set_submodules(Loadable::Loading);
     if repo.loads_in_flight.request(LoadKind::Submodules) {
         vec![Effect::LoadSubmodules { repo_id }]
     } else {
