@@ -502,6 +502,24 @@ fn configured_submodules(repo: &gix::Repository) -> Result<Vec<gix::Submodule<'_
     Ok(submodules.map(Iterator::collect).unwrap_or_default())
 }
 
+/// The paths of `repo`'s configured submodules whose checkout is initialized.
+pub(super) fn loaded_submodule_paths(
+    repo: &gix::Repository,
+    workdir: &Path,
+) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for submodule in configured_submodules(repo)? {
+        let Ok(path) = submodule.path() else {
+            continue;
+        };
+        let path = pathbuf_from_gix_path(path.as_ref())?;
+        if workdir.join(&path).join(".git").exists() {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
 /// What there is to list: each configured submodule that has a gitlink, by
 /// its first mention, then the gitlinks left over.
 fn submodule_tasks(
