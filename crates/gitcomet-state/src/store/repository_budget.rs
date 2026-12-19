@@ -62,6 +62,10 @@ fn has_pending_continuation(state: &AppState, repo_id: RepoId) -> bool {
             .as_ref()
             .is_some_and(|prompt| prompt.repo_id == repo_id)
         || state
+            .linked_commit
+            .as_ref()
+            .is_some_and(|plan| plan.child == repo_id || plan.parent == repo_id)
+        || state
             .submodule_trust_check_pending
             .as_ref()
             .is_some_and(|pending| pending.repo_id == repo_id)
