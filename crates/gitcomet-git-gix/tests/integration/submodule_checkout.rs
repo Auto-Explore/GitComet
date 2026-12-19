@@ -357,15 +357,20 @@ fn a_failed_checkout_after_stashing_gives_the_changes_back() {
     fs::write(child.join("extra.txt"), "mine\n").unwrap();
     fs::write(child.join("child.txt"), "edited\n").unwrap();
 
-    let error = discard(
+    let report = discard(
         &fixture.open_parent(),
         SubmoduleCheckoutPolicy::KeepWorkAndCheckOut,
     )
-    .expect_err("the checkout cannot overwrite the untracked file");
+    .expect("discard");
+    let [(path, reason)] = report.failed.as_slice() else {
+        panic!("the checkout cannot overwrite the untracked file: {report:?}");
+    };
+    assert_eq!(path, Path::new("mods/child"));
     assert!(
-        !error.to_string().contains("stash@{0}"),
-        "the changes came back, so the error does not point at the stash: {error}"
+        !reason.contains("stash@{0}"),
+        "the changes came back, so the reason does not point at the stash: {reason}"
     );
+    assert!(report.stashed.is_empty(), "the stash was given back");
     assert_eq!(head_of(&child), moved, "the checkout did not move");
     assert_eq!(
         fs::read_to_string(child.join("child.txt")).unwrap(),
@@ -376,6 +381,50 @@ fn a_failed_checkout_after_stashing_gives_the_changes_back() {
         "mine\n"
     );
     assert_eq!(git_stdout(&child, &["stash", "list"]), "");
+}
+
+#[test]
+fn a_failed_checkout_still_reports_what_the_other_submodules_did() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    let source = fixture.parent.parent().unwrap().join("other");
+    fs::create_dir_all(&source).unwrap();
+    init_repo_with_seed(&source, "other.txt", "other\n", "seed other");
+    add_submodule_raw(&fixture.parent, &source, Path::new("mods/other"), None);
+    commit_all(&fixture.parent, "add other");
+    let other = fixture.parent.join("mods/other");
+    crate::git_cli::configure_submodule_test_commits(&other);
+    // As in the test above: the recorded commit tracks extra.txt, which is
+    // untracked in the checkout, so this checkout fails.
+    let child = fixture.child();
+    commit_in(&child, "extra.txt", "theirs\n");
+    commit_all(&fixture.parent, "record extra");
+    run_git(&child, &["rm", "-q", "extra.txt"]);
+    commit_all(&child, "drop extra");
+    fs::write(child.join("extra.txt"), "mine\n").unwrap();
+    let recorded = head_of(&other);
+    commit_in(&other, "b.txt", "b\n");
+    fs::write(other.join("other.txt"), "edited\n").unwrap();
+
+    let report = fixture
+        .open_parent()
+        .discard_worktree_changes_with_submodules(
+            &[Path::new("mods/other"), Path::new("mods/child")],
+            SubmoduleCheckoutPolicy::KeepWorkAndCheckOut,
+            RemoteUrlPolicy::default(),
+        )
+        .expect("the discard reports what each submodule did");
+
+    assert_eq!(report.stashed, vec![PathBuf::from("mods/other")]);
+    assert_eq!(head_of(&other), recorded);
+    assert_eq!(
+        report
+            .failed
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>(),
+        vec![PathBuf::from("mods/child")]
+    );
 }
 
 #[test]
