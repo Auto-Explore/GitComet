@@ -1029,6 +1029,7 @@ pub(super) fn schedule_effect(
             repo_actions::schedule_discard_worktree_changes(
                 executor,
                 repos,
+                backend.clone(),
                 msg_tx,
                 repo_id,
                 crate::msg::RepoActionKind::DiscardWorktreeChangesPath,
@@ -1044,6 +1045,7 @@ pub(super) fn schedule_effect(
         } => repo_actions::schedule_discard_worktree_changes(
             executor,
             repos,
+            backend.clone(),
             msg_tx,
             repo_id,
             crate::msg::RepoActionKind::DiscardWorktreeChangesPaths,
@@ -1056,7 +1058,13 @@ pub(super) fn schedule_effect(
             path,
             policy,
         } => repo_actions::schedule_update_submodule_to_recorded(
-            executor, repos, msg_tx, repo_id, path, policy,
+            executor,
+            repos,
+            backend.clone(),
+            msg_tx,
+            repo_id,
+            path,
+            policy,
         ),
         Effect::RecordSubmoduleCommit {
             repo_id,

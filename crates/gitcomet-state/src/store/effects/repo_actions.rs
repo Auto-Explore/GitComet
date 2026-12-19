@@ -973,6 +973,7 @@ pub(super) fn schedule_unstage_paths(
 pub(super) fn schedule_discard_worktree_changes(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
+    backend: Arc<dyn GitBackend>,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     action: RepoActionKind,
@@ -987,6 +988,7 @@ pub(super) fn schedule_discard_worktree_changes(
     schedule_submodule_checkout(
         executor,
         repos,
+        (policy == SubmoduleCheckoutPolicy::KeepWorkAndCheckOut).then_some(backend),
         msg_tx,
         repo_id,
         action,
@@ -1003,6 +1005,7 @@ pub(super) fn schedule_discard_worktree_changes(
 pub(super) fn schedule_update_submodule_to_recorded(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
+    backend: Arc<dyn GitBackend>,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     path: PathBuf,
@@ -1011,6 +1014,7 @@ pub(super) fn schedule_update_submodule_to_recorded(
     schedule_submodule_checkout(
         executor,
         repos,
+        (policy == SubmoduleCheckoutPolicy::KeepWorkAndCheckOut).then_some(backend),
         msg_tx,
         repo_id,
         RepoActionKind::UpdateSubmoduleToRecorded,
@@ -1022,10 +1026,13 @@ pub(super) fn schedule_update_submodule_to_recorded(
 
 /// Runs an action that may move submodule checkouts, reports what moved, and
 /// finishes for `paths`, which name the operation a guard prompt runs again.
+/// With `stash_in`, the action may stash inside the submodules among `paths`,
+/// so it holds their mutation gates as their own tabs' stash actions do.
 #[allow(clippy::too_many_arguments)]
 fn schedule_submodule_checkout(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
+    stash_in: Option<Arc<dyn GitBackend>>,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     action: RepoActionKind,
@@ -1040,9 +1047,16 @@ fn schedule_submodule_checkout(
         msg_tx,
         action,
         move |repo, msg_tx| {
+            let gates = stash_in
+                .map(|backend| submodule_gates(backend.as_ref(), repo.as_ref(), &paths))
+                .unwrap_or_default();
             let operation =
                 GitOperationTask::start(repo_id, action.hook_activity_label(), context, &msg_tx);
             let result = {
+                let _writes: Vec<_> = gates
+                    .values()
+                    .map(|gate| gate.write().unwrap_or_else(|error| error.into_inner()))
+                    .collect();
                 let _scope = operation.attach();
                 run(repo.as_ref())
             };
@@ -1066,6 +1080,32 @@ fn schedule_submodule_checkout(
             );
         },
     );
+}
+
+/// The mutation gates of the loaded repositories at `paths` in `parent`,
+/// keyed as every holder of several gates orders them.
+fn submodule_gates(
+    backend: &dyn GitBackend,
+    parent: &dyn GitRepository,
+    paths: &[PathBuf],
+) -> std::collections::BTreeMap<PathBuf, Arc<std::sync::RwLock<()>>> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let workdir = parent.spec().workdir.join(path);
+            if !workdir.join(".git").exists() {
+                return None;
+            }
+            let submodule = backend.open(&workdir).ok()?;
+            let key = submodule
+                .common_dir()
+                .unwrap_or_else(|| submodule.spec().workdir.clone());
+            Some((
+                key,
+                super::super::mutation_gate::for_repo(submodule.as_ref()),
+            ))
+        })
+        .collect()
 }
 
 /// Runs `operation`, then checks out the first-level submodules whose
@@ -1141,16 +1181,27 @@ pub(super) fn schedule_commit(
         if amend { "Amend commit" } else { "Commit" },
         context,
         move |repo| {
-            if let Some((backend, shelve)) = &shelve {
-                shelve_submodule_changes(backend.as_ref(), repo.as_ref(), shelve)?;
-            }
-            run_with_git_auth(auth, || {
+            let shelved = match &shelve {
+                Some((backend, shelve)) => {
+                    shelve_submodule_changes(backend.as_ref(), repo.as_ref(), shelve)?
+                }
+                None => Vec::new(),
+            };
+            let result = run_with_git_auth(auth, || {
                 if amend {
                     repo.commit_amend_with_hooks(&message, identity.as_ref(), hooks)
                 } else {
                     repo.commit_with_hooks(&message, identity.as_ref(), hooks)
                 }
-            })
+            });
+            // A sign-in retry commits again without shelving, so the changes
+            // wait in the stash for it; any other failure gives them back.
+            match result {
+                Err(error) if crate::store::reducer::detect_auth_prompt_kind(&error).is_none() => {
+                    Err(give_back_shelved(&shelved, error))
+                }
+                result => result,
+            }
         },
         move |repo_id, result| InternalMsg::CommitFinished {
             repo_id,
@@ -1194,25 +1245,91 @@ pub(super) fn schedule_record_submodule_commit(
     );
 }
 
+/// A stash the commit's shelve made in one submodule.
+struct Shelved {
+    path: PathBuf,
+    submodule: Arc<dyn GitRepository>,
+    stash: gitcomet_core::domain::CommitId,
+}
+
 /// Stashes the tracked changes in each submodule `shelve` names, through the
-/// submodule's own repository. The first failure stops the commit.
+/// submodule's own repository and under its mutation gate, as its own tab's
+/// stash actions run. The first failure gives back what was stashed and
+/// stops the commit.
 fn shelve_submodule_changes(
     backend: &dyn GitBackend,
     parent: &dyn GitRepository,
     shelve: &crate::model::SubmoduleShelve,
-) -> Result<(), Error> {
+) -> Result<Vec<Shelved>, Error> {
+    let mut shelved = Vec::new();
     for path in &shelve.paths {
-        backend
+        let stashed = backend
             .open(&parent.spec().workdir.join(path))
-            .and_then(|submodule| submodule.stash_create(&shelve.message, false))
-            .map_err(|error| {
-                Error::new(ErrorKind::Backend(format!(
+            .and_then(|submodule| {
+                let gate = super::super::mutation_gate::for_repo(submodule.as_ref());
+                let _write = gate.write().unwrap_or_else(|error| error.into_inner());
+                let before = newest_stash(submodule.as_ref())?;
+                submodule.stash_create(&shelve.message, false)?;
+                // A submodule with nothing Git would stash makes no entry.
+                Ok(newest_stash(submodule.as_ref())?
+                    .filter(|after| before.as_ref() != Some(after))
+                    .map(|stash| Shelved {
+                        path: path.clone(),
+                        submodule,
+                        stash,
+                    }))
+            });
+        match stashed {
+            Ok(entry) => shelved.extend(entry),
+            Err(error) => {
+                let error = Error::new(ErrorKind::Backend(format!(
                     "Stashing the changes in {} failed, so nothing was committed: {error}",
                     path.display()
-                )))
-            })?;
+                )));
+                return Err(give_back_shelved(&shelved, error));
+            }
+        }
     }
-    Ok(())
+    Ok(shelved)
+}
+
+fn newest_stash(
+    repo: &dyn GitRepository,
+) -> Result<Option<gitcomet_core::domain::CommitId>, Error> {
+    Ok(repo
+        .stash_list(&CancellationToken::new())?
+        .into_iter()
+        .find(|entry| entry.index == 0)
+        .map(|entry| entry.id))
+}
+
+/// After the commit failed: applies and drops each shelved stash, or, when
+/// that fails, says on `error` where the changes are.
+fn give_back_shelved(shelved: &[Shelved], error: Error) -> Error {
+    let stranded: Vec<String> = shelved
+        .iter()
+        .filter_map(|entry| {
+            let gate = super::super::mutation_gate::for_repo(entry.submodule.as_ref());
+            let _write = gate.write().unwrap_or_else(|error| error.into_inner());
+            let given_back = entry.submodule.stash_apply(&entry.stash).and_then(|()| {
+                let index = entry
+                    .submodule
+                    .stash_list(&CancellationToken::new())?
+                    .into_iter()
+                    .find(|stashed| stashed.id == entry.stash)
+                    .map(|stashed| stashed.index);
+                index.map_or(Ok(()), |index| entry.submodule.stash_drop(index))
+            });
+            given_back.err().map(|_| entry.path.display().to_string())
+        })
+        .collect();
+    if stranded.is_empty() {
+        return error;
+    }
+    Error::new(ErrorKind::Backend(format!(
+        "{error}. The changes shelved in {} stay in its stash: putting them back failed.",
+        stranded.join(", ")
+    )))
 }
 
 pub(super) fn schedule_stash(
