@@ -3,8 +3,7 @@ use super::*;
 #[gpui::test]
 fn refresh_keeps_the_top_visible_commit_at_the_same_pixel(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let commits: Vec<_> = (0..600)
         .map(|i| commit(&format!("c{i}"), &[], "commit"))
         .collect();
@@ -210,8 +209,7 @@ fn selecting_the_working_tree_preserves_a_file_preview_when_following(
 #[gpui::test]
 fn a_worktree_reveal_caches_the_commits_row_not_the_worktree_row(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let worktree_path = PathBuf::from("/tmp/history-worktree-reveal/linked");
@@ -316,8 +314,7 @@ fn arrowing_off_a_worktree_row_with_no_index_does_not_jump_to_the_end(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let worktree_path = PathBuf::from("/tmp/history-worktree-nav/linked");
@@ -402,8 +399,7 @@ fn arrowing_off_a_worktree_row_with_no_index_does_not_jump_to_the_end(
 #[gpui::test]
 fn a_stash_list_arriving_replans_the_worktree_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let worktree_path = PathBuf::from("/tmp/history-stash-replan/linked");
     // `helper` is the stash's second parent, so it disappears from the page
@@ -547,8 +543,7 @@ fn a_stash_list_arriving_replans_the_worktree_rows(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     // `behind` sits on the main lane. Pointing a branch at it makes
     // `force_branch_head_lane` fork a whisker lane for the head, and that fork
@@ -664,8 +659,7 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let page = Arc::new(log_page(
         vec![
@@ -785,8 +779,7 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
 #[gpui::test]
 fn date_time_changes_reuse_history_cache_and_rows_still_render(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let page = Arc::new(log_page(vec![commit("tip", &[], "tip")], None));
@@ -958,8 +951,7 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
     mode: HistoryBranchNamesMode,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_, app| view.update(app, |view, cx| view.set_history_branch_names(mode, cx)));
 
@@ -1562,8 +1554,7 @@ fn cached_history_row_selection_requires_a_completed_click(cx: &mut gpui::TestAp
 fn history_row_click_and_drag(cx: &mut gpui::TestAppContext, cached: bool) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let repo_path = PathBuf::from(format!(
@@ -1701,8 +1692,7 @@ fn cached_history_rows_ignore_overlay_clicks(cx: &mut gpui::TestAppContext) {
 
 fn history_rows_ignore_overlay_clicks(cx: &mut gpui::TestAppContext, cached: bool) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commits = (0..12)
@@ -1824,8 +1814,7 @@ fn history_refs_hover_closes_when_history_scrolls_without_mouse_move(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commits = (0..80)
@@ -1929,8 +1918,7 @@ fn history_refs_hover_closes_when_history_scrolls_without_mouse_move(
 #[gpui::test]
 fn history_refs_hover_does_not_open_while_overlay_is_open(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let page = Arc::new(log_page(vec![commit("c00", &[], "commit 00")], None));
@@ -2027,8 +2015,7 @@ fn history_refs_hover_closes_when_click_selects_another_commit_without_mouse_mov
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commits = vec![
@@ -2127,8 +2114,7 @@ fn history_refs_hover_closes_when_click_selects_another_commit_without_mouse_mov
 #[gpui::test]
 fn history_refs_hover_item_click_keeps_existing_history_selection(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let selected_commit = CommitId("c0".into());
@@ -2270,8 +2256,7 @@ fn history_refs_hover_and_item_menu_close_when_history_page_changes_without_mous
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let base_commit_id = CommitId("base".into());
@@ -2476,8 +2461,7 @@ fn history_refs_hover_and_item_menu_close_when_history_page_changes_without_mous
 #[gpui::test]
 fn history_refs_hover_closes_when_history_scrolls_programmatically(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let selected_commit = CommitId("c50".into());
@@ -2601,8 +2585,7 @@ fn history_refs_hover_closes_when_history_scrolls_programmatically(cx: &mut gpui
 fn history_refs_hover_survives_index_build_progress(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_test = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let page = Arc::new(log_page(vec![commit("c00", &[], "commit 00")], None));
@@ -2701,8 +2684,7 @@ fn current_branch_remote_branch_changes_reuse_base_cache_and_refresh_decorations
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let page = Arc::new(log_page(vec![commit("tip", &[], "tip")], None));
@@ -2850,8 +2832,7 @@ fn current_branch_remote_branch_changes_reuse_base_cache_and_refresh_decorations
 #[gpui::test]
 fn hiding_a_remote_drops_its_branch_labels_from_the_graph(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let page = Arc::new(log_page(vec![commit("tip", &[], "tip")], None));
@@ -2930,8 +2911,7 @@ fn current_branch_local_branch_changes_reuse_base_cache_and_refresh_decorations(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let page = Arc::new(log_page(vec![commit("tip", &[], "tip")], None));
@@ -3080,8 +3060,7 @@ fn current_branch_head_target_changes_rebuild_base_cache_and_move_head_marker(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let page = Arc::new(log_page(
@@ -3278,8 +3257,7 @@ fn history_scope_switch_keeps_rows_visible_and_refreshes_automatically(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let initial_scope = LogScope::FullReachable;
@@ -3409,8 +3387,7 @@ fn filtered_modes_do_not_infer_detached_head_target_from_first_visible_row(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -3472,8 +3449,7 @@ fn filtered_modes_do_not_infer_detached_head_target_from_first_visible_row(
 fn retained_history_rows_support_keyboard_navigation_while_loading(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let first = CommitId("tip".into());
@@ -3569,8 +3545,7 @@ fn a_date_cell_tooltip_is_retracted_when_the_pointer_leaves_the_cell(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let page = Arc::new(log_page(
@@ -3673,8 +3648,7 @@ fn a_date_cell_tooltip_is_retracted_when_the_pointer_leaves_the_cell(
 #[gpui::test]
 fn history_bounds_belong_to_the_active_repository(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let page = Arc::new(log_page(vec![commit("tip", &[], "tip")], None));
     let make_repo = |repo_id: RepoId, path: &str| {

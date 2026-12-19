@@ -97,9 +97,7 @@ fn open_window(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    })
+    super::super::GitCometView::open_test_window(cx, store, events)
 }
 
 fn koi8() -> TextEncoding {

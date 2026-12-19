@@ -38,26 +38,32 @@ runs:
       id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/gitcomet-ci-compiled.tar.gz
+        path: target/ci-cache/compiled.tar.zst
         key: ${{ steps.key.outputs.key }}
         restore-keys: ${{ steps.key.outputs.restore-key }}
     - name: Unpack compiled dependency cache
-      if: steps.cache.outputs.cache-matched-key != ''
+      if: inputs.cold-cache != 'true' && steps.key.outputs.compiled == 'true'
+      id: unpack-compiled
       shell: bash
-      run: python3 scripts/ci/cache.py restore --bundle "$RUNNER_TEMP/gitcomet-ci-compiled.tar.gz"
-    - name: Restore shared sources after a compiled miss (otherwise lookup only)
+      run: >-
+        python3 scripts/ci/cache.py restore --layer compiled --bundle target/ci-cache/compiled.tar.zst
+        --matched "${{ steps.cache.outputs.cache-matched-key != '' }}"
+        --transfer-start "${{ steps.key.outputs.transfer-start }}"
+    - name: Restore shared sources
       if: inputs.cold-cache != 'true'
       id: sources
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/gitcomet-ci-sources.tar.gz
+        path: target/ci-cache/sources.tar.zst
         key: ${{ steps.key.outputs.source-key }}
         restore-keys: ${{ steps.key.outputs.source-restore-key }}
-        lookup-only: ${{ steps.cache.outputs.cache-matched-key != '' }}
     - name: Unpack shared sources
-      if: steps.sources.outputs.cache-matched-key != '' && steps.cache.outputs.cache-matched-key == ''
+      if: inputs.cold-cache != 'true'
       shell: bash
-      run: python3 scripts/ci/cache.py restore --bundle "$RUNNER_TEMP/gitcomet-ci-sources.tar.gz"
+      run: >-
+        python3 scripts/ci/cache.py restore --layer sources --bundle target/ci-cache/sources.tar.zst
+        --matched "${{ steps.sources.outputs.cache-matched-key != '' }}"
+        --transfer-start "${{ steps.unpack-compiled.outputs.transfer-start || steps.key.outputs.transfer-start }}"
     # ci-finish reads this state from the job environment, so no caller forwards it.
     - name: Report and export cache state
       shell: bash

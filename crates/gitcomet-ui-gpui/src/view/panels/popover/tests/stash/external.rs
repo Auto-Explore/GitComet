@@ -34,8 +34,7 @@ fn wait_for_review(cx: &mut VisualTestContext) {
 fn warns_before_submit_and_keeps_other_line_choices_on_refresh(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
     let root = dir.path();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
@@ -74,8 +73,7 @@ fn detects_index_content_changes_even_when_both_statuses_are_unchanged(
 ) {
     let (dir, store, events, repo_id) = stash_store();
     let root = dir.path();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     let before = git(root, &["status", "--porcelain"]);
     let path = root.join("a.txt");
@@ -100,8 +98,7 @@ fn detects_index_content_changes_even_when_both_statuses_are_unchanged(
 fn refresh_lists_new_files_unchecked_and_drops_deleted_paths(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
     let root = dir.path();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_1");
     wait_for_stash_control(cx, "diff_search_toggle");
@@ -127,8 +124,7 @@ fn refresh_reloads_the_open_patch_and_only_stashes_newly_checked_lines(
 ) {
     let (dir, store, events, repo_id) = stash_store();
     let root = dir.path();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_check_1");
     click_debug_selector(cx, "stash_file_0");
@@ -160,8 +156,7 @@ fn refresh_reloads_the_open_patch_and_only_stashes_newly_checked_lines(
 fn later_additions_never_silently_join_the_stash(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
     let root = dir.path();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     fs::write(root.join("other.txt"), "later\n").unwrap();
     report_change(&view, cx, repo_id, RepoExternalChange::worktree());
@@ -179,8 +174,7 @@ fn later_additions_never_silently_join_the_stash(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn an_empty_draft_reports_files_restored_by_an_external_apply(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     git(dir.path(), &["stash", "push", "-q", "--include-untracked"]);
     report_change(&view, cx, repo_id, RepoExternalChange::all());
@@ -207,8 +201,7 @@ fn an_empty_draft_reports_files_restored_by_an_external_apply(cx: &mut gpui::Tes
 fn retry_keeps_the_draft_after_a_temporary_index_conflict(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
     let root = dir.path();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_check_1");
     let initial = String::from_utf8(git(root, &["write-tree"])).unwrap();
@@ -236,8 +229,7 @@ fn retry_keeps_the_draft_after_a_temporary_index_conflict(cx: &mut gpui::TestApp
 #[gpui::test]
 fn changing_head_requires_a_new_selection_and_keeps_the_name(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_2");
     wait_for_stash_control(cx, "stash_patch_4");
@@ -262,8 +254,7 @@ fn reverting_an_external_edit_restores_the_original_draft(cx: &mut gpui::TestApp
     let (dir, store, events, repo_id) = stash_store();
     let path = dir.path().join("a.txt");
     let original = fs::read(&path).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     fs::write(&path, "base\nstaged\none\nnew\n").unwrap();
     report_change(&view, cx, repo_id, RepoExternalChange::worktree());

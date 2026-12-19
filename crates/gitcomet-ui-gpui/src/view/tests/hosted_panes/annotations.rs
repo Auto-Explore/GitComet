@@ -10,8 +10,7 @@ fn pane_contributions_annotate_act_and_inset_without_touching_file_lines(
     };
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     let host =
         app_cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
@@ -213,8 +212,7 @@ fn clickable_pane(
 fn insets_and_annotations_run_their_actions(cx: &mut gpui::TestAppContext) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     let host =
         app_cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
@@ -299,8 +297,7 @@ fn people_annotations_draw_in_a_column_before_the_rows(cx: &mut gpui::TestAppCon
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     let host =
         app_cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());

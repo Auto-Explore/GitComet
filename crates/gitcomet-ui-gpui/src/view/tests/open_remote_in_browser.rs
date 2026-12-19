@@ -335,8 +335,7 @@ fn nothing_to_open_warns_instead_of_launching(cx: &mut gpui::TestAppContext) {
 fn without_a_repository_nothing_happens(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(backend);
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let opened = open_with_stub(cx, &view);
 
@@ -550,8 +549,7 @@ fn an_open_picker_follows_the_remotes(cx: &mut gpui::TestAppContext) {
 fn secondary_k_without_a_repository_does_nothing(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     install_app_shortcuts_for_test(cx, backend);
     focus_detached_window_focus(cx);
 

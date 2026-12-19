@@ -57,9 +57,7 @@ fn status_and_conflict_stages_cover_all_conflict_kinds() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "seed.txt", "seed\n");
     run_git(repo, &["add", "seed.txt"]);
@@ -288,9 +286,7 @@ fn checkout_conflict_side_resolves_all_conflict_stage_shapes() {
             let repo = dir.path();
 
             run_git(repo, &["init"]);
-            run_git(repo, &["config", "user.email", "you@example.com"]);
-            run_git(repo, &["config", "user.name", "You"]);
-            run_git(repo, &["config", "commit.gpgsign", "false"]);
+            crate::git_cli::configure_test_commits(repo);
 
             write(repo, "seed.txt", "seed\n");
             run_git(repo, &["add", "seed.txt"]);
@@ -429,9 +425,7 @@ fn accept_conflict_deletion_resolves_delete_outcome_conflicts() {
         let repo = dir.path();
 
         run_git(repo, &["init"]);
-        run_git(repo, &["config", "user.email", "you@example.com"]);
-        run_git(repo, &["config", "user.name", "You"]);
-        run_git(repo, &["config", "commit.gpgsign", "false"]);
+        crate::git_cli::configure_test_commits(repo);
 
         write(repo, "seed.txt", "seed\n");
         run_git(repo, &["add", "seed.txt"]);
@@ -495,9 +489,7 @@ fn status_reports_single_conflict_for_modify_delete() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -551,9 +543,7 @@ fn status_reports_conflict_kind_for_add_add() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "base.txt", "base\n");
     run_git(repo, &["add", "base.txt"]);
@@ -601,9 +591,7 @@ fn conflict_file_stages_preserve_non_utf8_bytes() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let base_bytes = b"\x00base\xff\n".to_vec();
     let ours_bytes = b"\x00ours\xff\n".to_vec();
@@ -673,9 +661,7 @@ fn checkout_conflict_side_resolves_non_utf8_binary_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let base_bytes = b"\x00base\xff\n".to_vec();
     let ours_bytes = b"\x00ours\xff\n".to_vec();
@@ -747,9 +733,7 @@ fn conflict_session_both_deleted_binary_prefers_decision_strategy() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "seed.txt", "seed\n");
     run_git(repo, &["add", "seed.txt"]);
@@ -793,9 +777,7 @@ fn diff_file_text_handles_modify_delete_conflicts() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -842,9 +824,7 @@ fn checkout_conflict_side_resolves_modify_delete_using_ours() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -900,9 +880,7 @@ fn checkout_conflict_side_resolves_modify_delete_using_theirs() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -962,9 +940,7 @@ fn checkout_conflict_side_stages_resolution() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -1020,9 +996,7 @@ fn discard_resolves_merge_conflicts_as_ours_beside_plain_changes() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     write(repo, "b.txt", "b\n");

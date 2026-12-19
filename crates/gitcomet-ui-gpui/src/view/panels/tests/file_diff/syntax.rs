@@ -29,8 +29,7 @@ fn assert_razor_prepared_diff_styles(cx: &mut gpui::TestAppContext, filename: &s
     let workdir = directory.path().canonicalize().unwrap();
     let path = std::path::Path::new(filename);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.read(app).diff_renderer.clone().update(app, |pane, _| {
             pane.set_full_document_syntax_budget_override_for_tests(rows::DiffSyntaxBudget {
@@ -178,9 +177,7 @@ fn razor_rendered_diff_rows(pane: &DiffRenderer) -> Option<Vec<&super::CachedDif
 #[gpui::test]
 fn whole_patch_target_has_no_diff_rows_in_the_main_pane(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(2);
     let workdir =
@@ -263,9 +260,7 @@ fn whole_patch_target_has_no_diff_rows_in_the_main_pane(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn patch_diff_text_multi_clicks_match_editor_selection_behavior(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(901);
     let workdir = std::env::temp_dir().join(format!(
@@ -601,9 +596,7 @@ fn yaml_commit_file_diff_keeps_consistent_highlighting_for_added_paths_and_keys(
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(81);
     let workdir = std::env::temp_dir().join(format!(
@@ -1014,9 +1007,7 @@ fn yaml_commit_patch_diff_matches_commit_file_diff_for_build_release_artifacts(
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let theme = cx.update(|_window, app| view.read(app).diff_renderer.read(app).theme);
     let yaml_string_color = rows::syntax_highlights_for_line(
         theme,
@@ -1402,9 +1393,7 @@ fn yaml_commit_patch_diff_matches_commit_file_diff_for_build_release_artifacts(
 #[gpui::test]
 fn smoke_tests_diff_draw_stabilizes_without_notify_churn(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(46);
     let workdir = std::env::temp_dir().join(format!(
@@ -1542,8 +1531,7 @@ fn diff_cog_italic_comments_restyles_the_open_diff(cx: &mut gpui::TestAppContext
     let workdir = directory.path().canonicalize().unwrap();
     let path = std::path::Path::new("src/bump.rs");
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     seed_file_diff_state(
         cx,
         &view,

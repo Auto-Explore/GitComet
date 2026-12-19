@@ -435,8 +435,7 @@ fn cached_history_paging_uses_retained_rows_while_loading(cx: &mut gpui::TestApp
 #[gpui::test]
 fn history_paging_without_rows_or_layout_is_safe(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         let history = view.read(app).main_pane.read(app).history_view.clone();
         history.update(app, |history, cx| {

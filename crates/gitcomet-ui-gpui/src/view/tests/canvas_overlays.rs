@@ -135,8 +135,7 @@ fn open(cx: &mut gpui::TestAppContext, initial: Arc<AppState>) -> Opened<'_> {
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(test_support::StandaloneBackend));
     store.replace_snapshot_for_test(initial);
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         extension_host::window_opened(&view, app);
         window.activate();

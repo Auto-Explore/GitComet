@@ -397,9 +397,7 @@ fn with_commit_pane(
     check: impl FnOnce(&mut DetailsPaneView),
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
         pane.update(app, |pane, _cx| {

@@ -37,8 +37,7 @@ impl Fixture {
         });
         let (store, events) = AppStore::new_test(Arc::new(GixBackend));
         store.disable_repo_monitors_for_test();
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let mut repo = opening_repo_state(REPO, root);
         repo.open = Loadable::Ready(());
         repo.repository_mode = Some(RepositoryMode::WorkingTree);

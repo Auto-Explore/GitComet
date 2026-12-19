@@ -7,8 +7,7 @@ use super::*;
 #[gpui::test]
 fn the_multi_selection_lookup_borrows_the_selected_paths(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(12);
     let list = crate::view::rows::FileListId::CommitFiles;
 

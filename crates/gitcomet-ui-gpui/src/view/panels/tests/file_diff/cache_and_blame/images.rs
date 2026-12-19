@@ -5,9 +5,7 @@ fn retargeting_before_the_worker_runs_skips_the_obsolete_image_decode(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo = gitcomet_state::model::RepoId(150);
     let workdir = tempfile::tempdir().unwrap();
     let old = std::path::Path::new("old.svg");
@@ -68,9 +66,7 @@ fn file_image_diff_cache_does_not_rebuild_when_rev_changes_with_identical_payloa
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(147);
     let workdir = std::env::temp_dir().join(format!(
@@ -141,9 +137,7 @@ fn file_image_diff_cache_does_not_rebuild_when_rev_changes_with_identical_payloa
 #[gpui::test]
 fn file_image_diff_decodes_an_image_named_without_an_extension(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(148);
     let workdir = std::env::temp_dir().join(format!(
@@ -174,9 +168,7 @@ fn file_image_diff_decodes_an_image_named_without_an_extension(cx: &mut gpui::Te
 #[gpui::test]
 fn an_untracked_image_named_without_an_extension_shows_as_an_image(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(149);
     let workdir = std::env::temp_dir().join(format!(
@@ -220,9 +212,7 @@ fn an_untracked_image_named_without_an_extension_shows_as_an_image(cx: &mut gpui
 #[gpui::test]
 fn replacing_file_image_diff_cache_releases_old_sprite_atlas_tiles(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(156);
     let workdir = std::env::temp_dir().join(format!(
@@ -298,9 +288,7 @@ fn file_image_diff_cache_keeps_valid_svg_on_render_fast_path_across_rev_refreshe
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(148);
     let workdir = std::env::temp_dir().join(format!(
@@ -383,9 +371,7 @@ fn file_image_diff_cache_keeps_distinct_valid_svg_sides_on_render_fast_path(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(149);
     let workdir = std::env::temp_dir().join(format!(
@@ -440,9 +426,7 @@ fn file_image_diff_cache_falls_back_to_cached_svg_paths_for_invalid_svg_payloads
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(150);
     let workdir = std::env::temp_dir().join(format!(
@@ -493,9 +477,7 @@ fn failed_raster_image_diff_cache_is_terminal_instead_of_processing_forever(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(155);
     let workdir = std::env::temp_dir().join(format!(
@@ -534,9 +516,7 @@ fn failed_raster_image_diff_cache_is_terminal_instead_of_processing_forever(
 #[gpui::test]
 fn untracked_svg_keeps_the_code_view_and_toggle_in_collapsed_mode(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(151);
     let workdir = std::env::temp_dir().join(format!(
@@ -614,9 +594,7 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]));
     let mut bytes = std::io::Cursor::new(Vec::new());
@@ -685,9 +663,7 @@ fn image_preview_lifecycle_invalid_svg_path_keeps_the_unavailable_placeholder(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     seed_file_image_diff_state_with_rev(
         cx,

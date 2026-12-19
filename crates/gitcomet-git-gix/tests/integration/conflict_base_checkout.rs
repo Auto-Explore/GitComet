@@ -85,9 +85,7 @@ fn checkout_conflict_base_restores_non_utf8_stage_and_resolves_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     fs::write(repo.join("seed.txt"), b"seed\n").unwrap();
     run_git(repo, &["add", "seed.txt"]);
@@ -148,9 +146,7 @@ fn checkout_conflict_base_replaces_a_symlink_instead_of_writing_through_it() {
     let repo = repo.as_path();
 
     run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     symlink("target-a", repo.join("notes")).unwrap();
     run_git(repo, &["add", "notes"]);
     run_git(repo, &["commit", "-m", "base"]);
@@ -200,9 +196,7 @@ fn checkout_conflict_base_applies_the_checkout_filters() {
     let repo = dir.path();
 
     run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     fs::write(repo.join(".gitattributes"), "x.txt text eol=crlf\n").unwrap();
     fs::write(repo.join("x.txt"), "base\r\n").unwrap();
     run_git(repo, &["add", "."]);
@@ -243,9 +237,7 @@ fn checkout_conflict_base_refuses_a_submodule_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     fs::write(repo.join("seed.txt"), b"seed\n").unwrap();
     run_git(repo, &["add", "seed.txt"]);
     run_git(repo, &["commit", "-m", "seed"]);
@@ -253,8 +245,10 @@ fn checkout_conflict_base_refuses_a_submodule_conflict() {
     let sub = repo.join("s");
     fs::create_dir_all(&sub).unwrap();
     run_git(&sub, &["init"]);
-    run_git(&sub, &["config", "user.email", "you@example.com"]);
-    run_git(&sub, &["config", "user.name", "You"]);
+    gitcomet_core::test_support::git_fixture::append_config(
+        &sub,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     run_git(&sub, &["commit", "--allow-empty", "-m", "checked out"]);
     let ours = git_cmd(&sub)
         .args(["rev-parse", "HEAD"])
@@ -301,9 +295,7 @@ fn checkout_conflict_base_errors_when_base_stage_is_missing() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     fs::write(repo.join("seed.txt"), b"seed\n").unwrap();
     run_git(repo, &["add", "seed.txt"]);

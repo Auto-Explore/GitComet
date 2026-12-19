@@ -16,9 +16,7 @@ fn review_split_search_retries_when_one_column_has_stale_scroll_geometry(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let patch = "diff --git a/wide.txt b/wide.txt\n--- a/wide.txt\n+++ b/wide.txt\n@@ -1 +1 @@\n-old\n+new\n".to_string();
     push_file_patch_diff_state_with_rev(
         cx,
@@ -131,9 +129,7 @@ fn assert_diff_search_scrolls_sideways(
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.simulate_resize(gpui::size(px(900.0), px(560.0)));
     push_file_patch_diff_state_with_rev(cx, &view, repo_id, fixture_name, unified, 1);

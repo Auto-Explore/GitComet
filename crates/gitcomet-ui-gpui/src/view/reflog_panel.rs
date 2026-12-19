@@ -310,8 +310,7 @@ mod tests {
     ) -> (Entity<GitCometView>, RepoId, &mut gpui::VisualTestContext) {
         let repo_id = RepoId(1);
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
         let state = Arc::new(AppState {
             repos: vec![RepoState::new_opening(
@@ -391,8 +390,7 @@ mod tests {
     #[gpui::test]
     fn opening_from_a_menu_without_a_repository_is_inert(cx: &mut gpui::TestAppContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
         cx.update(|_window, app| {
             view.update(app, |this, cx| {

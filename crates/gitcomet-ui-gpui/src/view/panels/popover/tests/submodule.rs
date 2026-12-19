@@ -35,8 +35,7 @@ fn backing_out_of_submodule_trust_restores_the_add_form(cx: &mut gpui::TestAppCo
         ..AppState::test_default()
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         window.activate();
         view.update(app, |this, cx| {

@@ -25,8 +25,7 @@ fn commit_prompt_field_aligns_with_its_footer_and_scrolls_inside_the_border(
         active_repo: Some(repo_id),
         ..AppState::test_default()
     }));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let (input, scroll) = cx.update(|window, app| {
         let host = view.read(app).popover_host.clone();
         host.update(app, |host, cx| {
@@ -328,8 +327,7 @@ fn merge_entry_names_and_gates_on_the_commits_own_repository(cx: &mut gpui::Test
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let active_id = RepoId(1);
     let other_id = RepoId(2);
@@ -392,8 +390,7 @@ fn merge_entry_names_and_gates_on_the_commits_own_repository(cx: &mut gpui::Test
 #[gpui::test]
 fn copy_branch_name_entries_follow_the_commits_branches(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     // The active tab is a different, empty repository: the entries must come

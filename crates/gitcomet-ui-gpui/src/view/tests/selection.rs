@@ -46,8 +46,7 @@ fn home_search_filters_workspaces_and_repositories(cx: &mut gpui::TestAppContext
     let alpha_row: &'static str = format!("home_workspace_{}", alpha.id).leak();
     let beta_row: &'static str = format!("home_workspace_{}", beta.id).leak();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![alpha, beta]);
         let home = view.read(app).home.clone();

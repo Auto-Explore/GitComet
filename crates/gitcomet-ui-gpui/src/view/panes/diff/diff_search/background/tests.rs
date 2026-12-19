@@ -8,8 +8,7 @@ fn windows_and_search_snapshots_keep_their_own_tab_width(cx: &mut gpui::TestAppC
     use gitcomet_state::store::AppStore;
     let panes = [2, 8].map(|width| {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, window_cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, window_cx) = GitCometView::open_test_window(cx, store, events);
         window_cx.update(|window, app| {
             let pane = view.read(app).diff_renderer.clone();
             let snapshot = pane.update(app, |pane, cx| {
@@ -115,8 +114,7 @@ fn search_snapshot_shares_rows_and_resize_only_invalidates_changed_wrap_plans(
     use gitcomet_core::domain::DiffLineKind;
     use gitcomet_state::store::AppStore;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let pane = view.read(app).diff_renderer.clone();
         pane.update(app, |pane, cx| {
@@ -207,8 +205,7 @@ fn inline_patch_search_reads_diff_lines_without_materializing_pages(cx: &mut gpu
     let diff = Arc::new(Diff::from_unified(target, &text));
     let provider = Arc::new(PagedPatchDiffRows::new(diff.clone(), 256));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         let pane = view.read(app).diff_renderer.clone();
         pane.update(app, |pane, _| {

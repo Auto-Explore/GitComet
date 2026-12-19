@@ -56,8 +56,7 @@ fn both_headings_use_the_clicked_status_files_menu(cx: &mut gpui::TestAppContext
         (DiffArea::Staged, FileStatusKind::Added),
     ] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|_, app| {
             view.update(app, |root, cx| {
                 root.set_change_tracking_view(ChangeTrackingView::SplitUntracked, cx)
@@ -99,8 +98,7 @@ fn both_headings_use_the_clicked_status_files_menu(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn heading_menus_retain_rename_and_comparison_submodule_details(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = ["a.rs".into(), "dir/new.rs".into()];
     let mut state = commit_stream_state(&paths, &paths[0]);
     let repo = &mut Arc::make_mut(&mut state).repos[0];

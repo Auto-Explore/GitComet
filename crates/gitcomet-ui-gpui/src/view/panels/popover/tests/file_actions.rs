@@ -78,8 +78,7 @@ fn commit_menu_test_repo(repo_id: RepoId, commit_id: &CommitId) -> RepoState {
 #[gpui::test]
 fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -147,8 +146,7 @@ fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn commit_menu_disables_add_tag_when_history_tags_are_hidden(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -201,8 +199,7 @@ fn commit_menu_disables_add_tag_when_history_tags_are_hidden(cx: &mut gpui::Test
 #[gpui::test]
 fn commit_menu_cherry_pick_action_opens_confirm_popover(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -245,8 +242,7 @@ fn commit_menu_cherry_pick_action_opens_confirm_popover(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn commit_menu_revert_action_opens_confirm_popover(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -290,8 +286,7 @@ fn commit_menu_revert_action_opens_confirm_popover(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn revert_confirm_keeps_and_restores_the_commit_menu_invoker_focus(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     let commit_id = CommitId("deadbeefdeadbeef".into());
     cx.update(|_window, app| {
@@ -342,8 +337,7 @@ fn revert_confirm_keeps_and_restores_the_commit_menu_invoker_focus(cx: &mut gpui
 #[gpui::test]
 fn commit_menu_hides_cherry_pick_for_current_head(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -381,8 +375,7 @@ fn commit_menu_disables_cherry_pick_when_local_operation_in_progress(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -418,8 +411,7 @@ fn commit_menu_disables_cherry_pick_when_local_operation_in_progress(
 #[gpui::test]
 fn commit_menu_disables_merge_when_repository_is_busy(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(11);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -471,8 +463,7 @@ fn commit_menu_disables_merge_when_repository_is_busy(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn detached_head_commit_menu_names_head_as_merge_destination(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(12);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -519,8 +510,7 @@ fn detached_head_commit_menu_names_head_as_merge_destination(cx: &mut gpui::Test
 #[gpui::test]
 fn commit_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(2);
     let commit_id = CommitId("deadbeefdeadbeef".into());
@@ -620,8 +610,7 @@ fn commit_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn status_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(3);
     let workdir = std::env::temp_dir().join(format!(
@@ -714,8 +703,7 @@ fn unopened_submodule_menus_disable_open_in_code_editor(cx: &mut gpui::TestAppCo
         },
     ));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(4);
     let commit_id = CommitId("baadf00dbaadf00d".into());
@@ -828,8 +816,7 @@ fn unopened_submodule_menus_disable_open_in_code_editor(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn status_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(33);
     let workdir = std::env::temp_dir().join(format!(
@@ -921,8 +908,7 @@ fn status_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn commit_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(34);
     let commit_id = CommitId("beadbeadbeadbead".into());
@@ -1008,8 +994,7 @@ fn commit_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn commit_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(35);
     let commit_id = CommitId("feedfacefeedface".into());
@@ -1130,8 +1115,7 @@ fn commit_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
 #[gpui::test]
 fn status_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(36);
     let workdir = std::env::temp_dir().join(format!(
@@ -1258,8 +1242,7 @@ fn status_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
 #[gpui::test]
 fn diff_editor_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(4);
     let path = std::path::PathBuf::from("a.txt");
@@ -1329,8 +1312,7 @@ fn diff_editor_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn file_preview_context_menu_matches_diff_editor_actions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(44);
     let workdir = std::env::temp_dir().join(format!(
@@ -1525,8 +1507,7 @@ fn file_browser_menu_model(
     configure: impl FnOnce(&mut AppState),
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(71);
     let workdir = std::env::temp_dir().join(format!(
@@ -2035,8 +2016,7 @@ fn copy_path_mnemonic_selects_the_relative_entry_in_every_menu(cx: &mut gpui::Te
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(72);
     let commit_id = CommitId("aaaaaaaaaaaa".into());
@@ -2215,8 +2195,7 @@ fn lfs_row(missing: bool, lockable: bool) -> gitcomet_core::large_files::Uncommi
 #[gpui::test]
 fn status_file_menu_offers_git_lfs_entries_by_row_state(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let psd = std::path::Path::new("art/hero.psd");
     let has =
         |labels: &[(String, bool)], wanted: &str| labels.iter().any(|(label, _)| label == wanted);
@@ -2308,8 +2287,7 @@ fn annex_support(initialized: bool) -> gitcomet_core::large_files::LargeFileSupp
 #[gpui::test]
 fn review_annex_sync_menu_disables_only_for_a_running_pull_or_push(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(991);
     for (pull, worktree_pull, push, disabled) in
         [(1, 0, 0, false), (1, 1, 0, true), (0, 0, 1, true)]
@@ -2346,8 +2324,7 @@ fn review_annex_sync_menu_disables_only_for_a_running_pull_or_push(cx: &mut gpui
 #[gpui::test]
 fn review_adjusted_branch_menus_disable_merge_and_squash(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(992);
     let commit_id = CommitId("deadbeefdeadbeef".into());
     cx.update(|_, app| {
@@ -2407,8 +2384,7 @@ fn review_annex_repository_menu_shows_description_with_local_remote_name(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(993);
     cx.update(|_, app| {
         view.update(app, |this, cx| {
@@ -2432,8 +2408,7 @@ fn review_annex_repository_menu_shows_description_with_local_remote_name(
 #[gpui::test]
 fn hunk_and_line_menus_honor_the_current_pane_permissions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let id = RepoId(996);
     let target = DiffTarget::working_tree("file.rs".into(), DiffArea::Unstaged);
     let patch =
@@ -2545,8 +2520,7 @@ fn review_hunk_menu_uses_rendered_large_file_target(cx: &mut gpui::TestAppContex
     use gitcomet_core::large_files::{LargeFileContent, LargeFilePointer, LargeFileSide};
     use gitcomet_state::model::{ForeignDiffOrigin, InlineSubmoduleDiffState};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(994);
     let renderer = diff_renderer(cx, &view);
     cx.update(|_, app| {
@@ -2689,8 +2663,7 @@ fn annex_row(present: Option<bool>) -> gitcomet_core::large_files::UncommittedLa
 #[gpui::test]
 fn status_file_menu_offers_git_annex_entries_by_presence(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let psd = std::path::Path::new("art/hero.psd");
     let has = |labels: &[(String, bool)], wanted: &str| labels.iter().any(|(l, _)| l == wanted);
 
@@ -2779,8 +2752,7 @@ fn annex_menu_labels_on(
 #[gpui::test]
 fn annex_section_and_repository_menus_follow_repo_state(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let fresh = annex_menu_labels(
         cx,
@@ -2903,8 +2875,7 @@ fn annex_text_prompts_submit_on_enter(cx: &mut gpui::TestAppContext) {
         (AnnexPrompt::Numcopies { current: Some(1) }, "2"),
     ] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|window, app| {
             crate::app::bind_text_input_keys_for_test(app);
             view.update(app, |view, cx| {
@@ -2936,8 +2907,7 @@ fn annex_text_prompts_submit_on_enter(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn annex_unused_prompt_drops_only_a_loaded_listing(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_annex_unused",

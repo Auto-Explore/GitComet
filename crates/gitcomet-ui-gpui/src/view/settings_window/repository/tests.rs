@@ -57,9 +57,7 @@ fn returning_to_home_refreshes_closed_checkouts_after_a_drive_reconnects(
     });
     let (store, events) =
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (main, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (main, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     let home = cx.update(|_, app| main.read(app).home.clone());
     let refresh = |cx: &mut gpui::VisualTestContext| {
         home.update(cx, |home, cx| {
@@ -296,9 +294,7 @@ fn confirming_quit_protects_a_name_edited_after_the_terminal_prompt(cx: &mut gpu
     let editor = cx.update(|app| windows(app)[0]);
     let (store, events) =
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (main, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (main, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     let prompt = cx.update(|_, app| {
         assert!(!guard_quit(app));
         main.update(app, |view, cx| {
