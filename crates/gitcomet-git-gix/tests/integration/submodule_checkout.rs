@@ -431,6 +431,53 @@ fn update_to_recorded_moves_only_the_checkout_and_is_guarded() {
     );
 }
 
+#[test]
+fn the_guard_sees_changes_the_ignore_setting_hides() {
+    for ignore in ["dirty", "all"] {
+        let _guard = setup_submodule_test();
+        let fixture = fixture();
+        let moved = commit_in(&fixture.child(), "a.txt", "a\n");
+        run_git(
+            &fixture.parent,
+            &["config", "submodule.mods/child.ignore", ignore],
+        );
+        fs::write(fixture.child().join("child.txt"), "edited\n").unwrap();
+        let parent = fixture.open_parent();
+
+        let risks = blocked_risks(
+            parent
+                .update_submodule_to_recorded(
+                    Path::new("mods/child"),
+                    SubmoduleCheckoutPolicy::Guarded,
+                )
+                .err()
+                .unwrap_or_else(|| panic!("ignore={ignore} must not hide the work")),
+        );
+        assert!(risks[0].has_inner_changes, "ignore={ignore}");
+        assert_eq!(head_of(&fixture.child()), moved, "ignore={ignore}");
+    }
+}
+
+#[test]
+fn a_submodule_dirty_under_an_ignore_setting_stays_put_when_its_pointer_moves() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    let (original, _) = side_branch_moves_the_pointer(&fixture);
+    run_git(
+        &fixture.parent,
+        &["config", "submodule.mods/child.ignore", "dirty"],
+    );
+    let parent = fixture.open_parent();
+    let snapshot = parent.submodule_pointer_snapshot().unwrap().unwrap();
+    fs::write(fixture.child().join("child.txt"), "edited\n").unwrap();
+    run_git(&fixture.parent, &["checkout", "-q", "side"]);
+
+    let report = parent.follow_submodule_pointers(&snapshot).unwrap();
+    assert!(report.checked_out.is_empty());
+    assert_eq!(report.left_with_changes.len(), 1);
+    assert_eq!(head_of(&fixture.child()), original);
+}
+
 /// Leaves `parent` on master, where `mods/child` records the original
 /// commit and is checked out there, with branch `side` recording a newer
 /// one. Returns (original, newer).

@@ -685,8 +685,9 @@ fn paths_with_inner_changes<'a>(
 
 /// Which of `paths` have uncommitted changes to tracked files inside, per the
 /// parent's `git status` submodule field (`S.M.`). Untracked files are left
-/// out, as a commit or stash would leave them, and the repository's own
-/// `submodule.<name>.ignore` settings apply.
+/// out, as a commit or stash would leave them. `submodule.<name>.ignore` does
+/// not apply: the sidebar shows those changes, and the guard must not move a
+/// checkout over them.
 fn inner_change_flags(
     workdir: &Path,
     paths: &[PathBuf],
@@ -698,6 +699,7 @@ fn inner_change_flags(
         .arg("--porcelain=v2")
         .arg("-z")
         .arg("--untracked-files=no")
+        .arg("--ignore-submodules=none")
         .arg("--");
     push_literal_paths(&mut cmd, paths);
     let output = run_git_background_output(cmd, "git status --porcelain=v2", cancellation)?;
