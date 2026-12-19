@@ -1229,6 +1229,24 @@ class CacheTests(unittest.TestCase):
                 "cargo-home/git/checkouts/gpui-0000/abcdef0/src/lib.rs",
             })
 
+    def test_a_source_bundle_answers_to_its_own_os_family_budget(self):
+        # Windows downloads more crates than the other families, so one shared budget fits none of them well.
+        for system, family in (("Linux", "linux"), ("Darwin", "darwin"), ("Windows", "windows")):
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(cache.platform, "system", return_value=system):
+                root = Path(directory)
+                cargo, target, metadata = self.cache_job(root)
+                arguments = ("pack-sources", "--bundle", str(root / "bundle.tar.zst"), "--cargo-home", str(cargo),
+                             "--target", str(target))
+                others = {name: 0 for name in cache.SOURCE_FAMILIES - {family}}
+                with patch.dict(cache.SOURCES_BUDGETS_MIB, {**others, family: 1}):
+                    self.run_cache(root, metadata, *arguments)
+                self.assertTrue((root / "bundle.tar.zst").exists())
+                with patch.dict(cache.SOURCES_BUDGETS_MIB, {name: 1 for name in others} | {family: 0}), \
+                        self.assertRaisesRegex(RuntimeError, "sources cache bundle is 0 MiB, over its 0 MiB budget"):
+                    self.run_cache(root, metadata, *arguments)
+                self.assertFalse((root / "bundle.tar.zst").exists())
+
     def test_only_budgeted_contexts_restore_compiled_bundles(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(cache.COMPILED_BUDGETS_MIB, {"fixture-workspace-ci-test": 1}, clear=True), \
@@ -1350,7 +1368,7 @@ class CacheTests(unittest.TestCase):
         # GitHub evicts beyond 10 GB per repository. The audit binary is the only other owned cache (7 MB).
         self.assertLessEqual(cache.CACHE_ALLOWANCE_BYTES, 10_000_000_000)
         budgets = sum(mib * cache.compiled_copies(context) for context, mib in cache.COMPILED_BUDGETS_MIB.items())
-        budgets += 3 * cache.SOURCES_BUDGET_MIB
+        budgets += sum(cache.SOURCES_BUDGETS_MIB.values())
         self.assertEqual(cache.compiled_copies("macos15-x64-workspace-ci-test"), 2)
         self.assertLessEqual(budgets * 1024**2 + 64 * 1024**2, cache.CACHE_ALLOWANCE_BYTES)
 
@@ -1374,9 +1392,9 @@ class CacheTests(unittest.TestCase):
             original = Path(cache.__file__).with_name("cache-budgets.toml").read_text(encoding="utf-8")
             budgets.write_text(original, encoding="utf-8")
             before = cache.cache_keys("windows-x64-workspace-ci-test")
-            source_budget = cache.SOURCES_BUDGET_MIB
-            updated = original.replace(f"\nsources_mib = {source_budget}\n",
-                                       f"\nsources_mib = {source_budget + 1}\n")
+            source_budget = cache.SOURCES_BUDGETS_MIB["linux"]
+            updated = original.replace(f"\nlinux = {source_budget}\n",
+                                       f"\nlinux = {source_budget + 1}\n")
             self.assertNotEqual(updated, original)
             budgets.write_text(updated, encoding="utf-8")
             self.assertEqual(cache.cache_keys("windows-x64-workspace-ci-test"), before)
@@ -1384,11 +1402,19 @@ class CacheTests(unittest.TestCase):
     def test_misspelled_budget_tables_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             budgets = Path(directory) / "cache-budgets.toml"
-            budgets.write_text('allowance_bytes = 1\nsources_mib = 1\n[compiled_mb]\nfixture-workspace-ci-test = 1\n')
-            with self.assertRaisesRegex(ValueError, "exactly allowance_bytes, sources_mib and \\[compiled_mib\\]"):
+            sources = "[sources_mib]\nlinux = 1\ndarwin = 2\nwindows = 3\n"
+            budgets.write_text(f'allowance_bytes = 1\n{sources}[compiled_mb]\nfixture-workspace-ci-test = 1\n')
+            with self.assertRaisesRegex(ValueError, "exactly allowance_bytes, \\[sources_mib\\] and \\[compiled_mib\\]"):
                 cache.load_budgets(budgets)
             budgets.write_text(budgets.read_text().replace("[compiled_mb]", "[compiled_mib]"))
-            self.assertEqual(cache.load_budgets(budgets), (1, 1, {"fixture-workspace-ci-test": 1}))
+            self.assertEqual(cache.load_budgets(budgets),
+                             (1, {"linux": 1, "darwin": 2, "windows": 3}, {"fixture-workspace-ci-test": 1}))
+            for broken in ("sources_mib = 640\n", "[sources_mib]\nlinux = 1\ndarwin = 2\n",
+                           sources + "freebsd = 4\n"):
+                with self.subTest(sources=broken):
+                    budgets.write_text(f"allowance_bytes = 1\n{broken}[compiled_mib]\nfixture-workspace-ci-test = 1\n")
+                    with self.assertRaisesRegex(ValueError, "\\[sources_mib\\] must define exactly darwin, linux, windows"):
+                        cache.load_budgets(budgets)
 
     def test_ci_finish_reads_only_the_cache_state_ci_setup_exports(self):
         actions = Path(__file__).resolve().parents[2] / ".github/actions"

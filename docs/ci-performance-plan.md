@@ -48,16 +48,20 @@ Keep the [reporting tool's](../scripts/ci/report.py) 30-minute Intel target as t
 - [x] Include auxiliary executables in inventory fingerprints and reject changed binaries before reuse.
 - [x] Separate download, extraction, compilation, inventory, execution, packing and upload timings.
 - [x] Split the cache into shared OS sources and compatible compiled dependencies. Use Zstandard, preserve Git hardlinks and timestamps, validate manifests and archive paths, and support either layer missing. Align Fedora's restore path and compression with Ubuntu.
-- [x] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,856 MiB per Windows architecture, 640 MiB per OS source layer and 64 MiB for audit. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility. Hosted sizes remain part of the rollout checks below.
+- [x] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,536 MiB per Windows architecture and 64 MiB for audit. Budget 640 MiB for the Linux and macOS source layers and 1,088 MiB for the Windows one. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility. Hosted sizes remain part of the rollout checks below.
 - [x] Trace why an exact Intel hit still rebuilt `gpui-ce`. Cache the vendored crates and the font assets one of them embeds, with pinned file times and a content digest. Exclude credentials, the rest of the workspace and results.
-- [ ] Measure the Intel and Windows bundle sizes with the pinned units, using `cache-packing`, before the change reaches the default branch. A bundle over its budget fails the job that packs it.
+- [ ] Measure the Intel and Windows bundle sizes with the pinned units, using `cache-packing`. A bundle over its budget fails the job that packs it. Without them Intel packed 699 MiB of its 1,024, and they added 113 MiB on Linux.
 - [x] Trial `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test`. Preserve release, benchmark and runtime-sensitive settings. The initial local pair used 24% less compiler CPU but only 2% less elapsed build time.
 
 The Linux cache round trip used empty directories at the original absolute paths.
 The source and compiled layers were 573 and 826 MiB respectively, rounded up. Together they unpacked in 15.6 seconds.
 Cargo reported all 1,114 external workspace artifacts and all 1,079 GUI application artifacts fresh.
 Both inventories matched the baseline. Moving Cargo home invalidated the external artifacts, so the compiled key includes the build and Cargo home paths.
-The proposed maximum with both Intel images and the audit reserve is 7,744 MiB. Check the [cache diagnostics](windows-test-runtime.md) and repository storage to verify retention during image rollouts.
+The proposed maximum with both Intel images and the audit reserve is 7,552 MiB. Check the [cache diagnostics](windows-test-runtime.md) and repository storage to verify retention during image rollouts.
+
+The [first default-branch run](https://github.com/Auto-Explore/GitComet/actions/runs/50488517505) in the new format packed 699 MiB of compiled units on Intel and 1,044 MiB on Windows x64.
+The source layers were 545 MiB on macOS, 546 MiB on Linux and 940 MiB on Windows.
+Every family shared one 640 MiB source budget, so the Windows x64 job failed while packing. Each family now has its own, and the Windows compiled budgets fell from 1,856 MiB to make room.
 
 Use the manual `build-experiment` options `fingerprints`, `reduced-optimization` and `cache-packing` on a single lane.
 Record the image, SHA, cache hit types and phase timings.
