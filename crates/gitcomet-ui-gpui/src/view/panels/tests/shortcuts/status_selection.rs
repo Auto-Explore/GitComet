@@ -15,6 +15,7 @@ fn status_repo() -> RepoState {
         path: path.into(),
         kind,
         conflict: None,
+        submodule: None,
     };
     repo.worktree_status = Loadable::Ready(Arc::new(vec![
         file("a.rs", FileStatusKind::Modified),
@@ -259,6 +260,7 @@ fn status_select_all_includes_collapsed_and_offscreen_files(cx: &mut gpui::TestA
                 path: path.clone(),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
     ));
@@ -397,6 +399,7 @@ fn status_select_all_range_tracks_line_stats_and_refresh_prunes_only_missing_fil
         path: "d.rs".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     });
     repo.worktree_status_rev += 1;
     apply_state(cx, &view, app_state_with_active_repo(repo));

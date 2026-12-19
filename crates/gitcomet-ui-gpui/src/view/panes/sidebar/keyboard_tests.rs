@@ -894,6 +894,7 @@ fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool, locat
             path: "file.txt".into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]));
         repo.worktree_status_rev += 1;
     }

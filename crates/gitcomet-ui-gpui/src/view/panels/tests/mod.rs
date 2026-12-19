@@ -1290,6 +1290,7 @@ pub(super) fn set_test_file_status_with_conflict(
         path: path.clone(),
         kind,
         conflict,
+        submodule: None,
     };
     let (staged, unstaged) = match area {
         gitcomet_core::domain::DiffArea::Staged => (vec![file_status], vec![]),

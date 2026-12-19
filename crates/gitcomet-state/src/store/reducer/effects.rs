@@ -390,6 +390,7 @@ pub(super) fn submodules_loaded(
             }
         };
         repo_state.set_submodules(submodules);
+        super::submodule_status::apply_inner_changes(repo_state);
         if repo_state.loads_in_flight.finish(LoadKind::Submodules) {
             effects.push(Effect::LoadSubmodules { repo_id });
         }
@@ -2375,6 +2376,8 @@ pub(super) fn status_loaded(
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        let moved_before = super::submodule_status::status_shows_moved_checkout(repo_state);
+        let loaded = result.is_ok();
         match result {
             Ok(next) => {
                 // Also restore individual lanes after a partial-load error.
@@ -2390,6 +2393,9 @@ pub(super) fn status_loaded(
         StatusLane::Worktree.finish(repo_state, &mut effects);
         StatusLane::Staged.finish(repo_state, &mut effects);
         effects.extend(super::util::replan_one_sided_change(inputs, repo_state));
+        if loaded {
+            super::submodule_status::status_refreshed(repo_state, moved_before, &mut effects);
+        }
     }
     effects
 }
@@ -2402,6 +2408,8 @@ pub(super) fn worktree_status_loaded(
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        let moved_before = super::submodule_status::status_shows_moved_checkout(repo_state);
+        let loaded = result.is_ok();
         match result {
             Ok(next) => {
                 let status_unchanged = matches!(&repo_state.worktree_status, Loadable::Ready(prev) if prev.as_slice() == next.as_slice());
@@ -2417,6 +2425,9 @@ pub(super) fn worktree_status_loaded(
         }
         StatusLane::Worktree.finish(repo_state, &mut effects);
         effects.extend(super::util::replan_one_sided_change(inputs, repo_state));
+        if loaded {
+            super::submodule_status::status_refreshed(repo_state, moved_before, &mut effects);
+        }
     }
     effects
 }

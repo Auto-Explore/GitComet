@@ -29,11 +29,13 @@ fn status_file_menu_uses_multi_selection_for_stage(cx: &mut gpui::TestAppContext
                             path: a.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: b.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                     ]),
                 }
@@ -146,11 +148,13 @@ fn status_file_menu_uses_multi_selection_for_unstage(cx: &mut gpui::TestAppConte
                             path: a.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: b.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                     ]),
                     unstaged: std::sync::Arc::new(vec![]),
@@ -257,6 +261,7 @@ fn status_file_menu_offers_resolve_actions_for_conflicts(cx: &mut gpui::TestAppC
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Conflicted,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -374,6 +379,7 @@ fn status_file_menu_hides_external_mergetool_for_staged_conflicts(cx: &mut gpui:
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Conflicted,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(vec![]),
                 }
@@ -448,6 +454,7 @@ fn status_file_menu_hides_permalink_for_local_only_branch(cx: &mut gpui::TestApp
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -529,6 +536,7 @@ fn status_file_menu_offers_permalink_for_pushed_branch(cx: &mut gpui::TestAppCon
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -626,6 +634,7 @@ fn status_file_menu_open_from_details_pane_does_not_double_lease_panic(
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Conflicted,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -709,6 +718,7 @@ fn status_menu_kind_for(
             path: std::path::PathBuf::from(path),
             kind: *kind,
             conflict: None,
+            submodule: None,
         })
         .collect();
     let (staged, unstaged) = match menu {
@@ -1071,6 +1081,7 @@ fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAp
                             path: path.clone(),
                             kind: FileStatusKind::Untracked,
                             conflict: None,
+                            submodule: None,
                         }
                     })
                     .collect(),
@@ -1357,6 +1368,7 @@ fn discard_dialogs_note_ours_only_for_conflicted_targets() {
         path: path.into(),
         kind,
         conflict: None,
+        submodule: None,
     };
     repo.status = Loadable::Ready(
         gitcomet_core::domain::RepoStatus {

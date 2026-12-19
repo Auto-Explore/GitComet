@@ -293,6 +293,7 @@ mod tests {
             path: path.into(),
             kind,
             conflict: None,
+            submodule: None,
         }
     }
 
@@ -410,6 +411,7 @@ mod tests {
             path: path.into(),
             kind,
             conflict: None,
+            submodule: None,
         })
         .collect();
         let paths: Vec<_> = entries.iter().map(|entry| entry.path.clone()).collect();

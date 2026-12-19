@@ -891,6 +891,7 @@ fn indexed_selections_pair_with_the_uncommitted_changes() {
             path: "a.txt".into(),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         },
     ]));
     let projection = HistoryProjection::new(index.clone(), vec![]);

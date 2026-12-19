@@ -233,6 +233,7 @@ fn history_repeated_author_dot_animates_with_cached_selection_frames(
                         path: PathBuf::from("README.md"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]));
                 selected.repos[0].worktree_status_rev += 1;
                 set_history_view_state_for_tests(cx, &view, Arc::new(selected.clone()));

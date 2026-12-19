@@ -468,12 +468,19 @@ A stash shows its title, the branch it came from (such as **· main**) and
 its age. Hover the row to see its base commit.
 
 A submodule shows any state label immediately after its name, followed by
-its parent folder and branch. An amber **· head mismatch** means the checked-out
-commit differs from the recorded commit. A red warning marks a conflict or a
-missing entry in `.gitmodules`. An unloaded submodule keeps its hexagon and
-has a dimmed name. The short SHA at the right shows the checked-out commit
-when available, otherwise the recorded commit. Hover for the recorded commit
-and URL.
+its parent folder and branch. An amber label says how a first-level
+submodule's checkout stands against the recorded commit: **· 2 ahead**,
+**· 1 behind** or **· 2 ahead, 1 behind** counts commits, and **· changes**
+means uncommitted changes to tracked files inside. **· head mismatch** means
+the checkout moved but its commits are not there to count. A red warning
+marks a conflict or a missing entry in `.gitmodules`.
+
+A label beside a warning sign stays when the pane is narrow: the folder and
+branch go first, then the name is shortened. An unloaded submodule keeps its
+hexagon and has a dimmed name. The short SHA at the right shows the
+checked-out commit when available, otherwise the recorded commit. Hover for
+the recorded commit, the counts and the URL. The submodule's menus show the
+same label.
 
 The **Open submodule** and **Remove submodule** pickers put the folder’s
 initials inside the hexagon. Look for the plain hexagon in the Files tree, changed
@@ -697,6 +704,14 @@ submodule whose status or refs cannot be read counts as at risk.
 
 If the checkout fails after a stash, the stashed changes go back into the
 submodule.
+
+### Updating to the recorded commit
+
+Right-click a first-level submodule whose checkout moved and choose
+**Update to recorded commit**, or press **Use recorded** in its details. The
+update is guarded like a discard, and its prompt has no **Leave checkout as
+is**. A nested submodule offers **Check out recorded commit** instead, which
+loads it again at the recorded commit.
 
 ### Following moved pointers
 

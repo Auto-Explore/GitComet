@@ -125,6 +125,7 @@ fn selected_submodule_command_reloads_selected_summary() {
                 path: command_path.to_path_buf(),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             staged: std::sync::Arc::new(Vec::new()),
         })));

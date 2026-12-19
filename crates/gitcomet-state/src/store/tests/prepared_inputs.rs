@@ -203,6 +203,7 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
             path: path.clone(),
             kind: FileStatusKind::Deleted,
             conflict: None,
+            submodule: None,
         }]),
         unstaged: Arc::default(),
     })));
@@ -393,6 +394,7 @@ fn selected_status(kind: FileStatusKind) -> Vec<FileStatus> {
         path: PathBuf::from("vendor/submodule"),
         kind,
         conflict: None,
+        submodule: None,
     }]
 }
 

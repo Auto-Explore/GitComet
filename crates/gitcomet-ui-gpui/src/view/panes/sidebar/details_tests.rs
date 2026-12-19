@@ -1264,6 +1264,7 @@ fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
                     path: format!("{i}.txt").into(),
                     kind: FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 })
                 .collect(),
         ));

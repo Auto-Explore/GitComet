@@ -24,6 +24,7 @@ fn unstaged_with(
                             FileStatusKind::Modified
                         },
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),
@@ -534,6 +535,7 @@ fn a_stream_without_a_selection_never_borrows_another_repositorys_list(
         path: path.into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     // The first repository streams its staged list.
     let mut first = opening_repo_state(RepoId(7101), Path::new("/tmp/gitcomet_stream_first"));

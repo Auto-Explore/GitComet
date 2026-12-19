@@ -543,6 +543,7 @@ pub(crate) fn build_synthetic_status_entries(entries: usize, area: DiffArea) -> 
             path,
             kind,
             conflict: None,
+            submodule: None,
         });
     }
     items
@@ -558,6 +559,7 @@ pub(crate) fn build_synthetic_partially_staged_entries(entries: usize) -> Vec<Fi
             )),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         });
     }
     items
@@ -600,6 +602,7 @@ pub(crate) fn build_synthetic_status_entries_mixed_depth(entries: usize) -> Vec<
             path,
             kind,
             conflict: None,
+            submodule: None,
         });
     }
     items

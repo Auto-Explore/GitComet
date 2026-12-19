@@ -466,3 +466,107 @@ fn a_discard_stopped_by_the_submodule_guard_opens_its_prompt(cx: &mut gpui::Test
     crate::view::test_support::redraw(cx);
     assert!(cx.debug_bounds("submodule_checkout_keep_work").is_none());
 }
+
+/// Each answer row of the checkout prompt stays inside the dialog, one
+/// button beside the next, at 200% zoom.
+#[gpui::test]
+fn the_checkout_prompt_buttons_fit_its_dialog_at_double_zoom(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitId, RepoSpec};
+    use gitcomet_core::submodule_checkout::SubmoduleCheckoutRisk;
+    use gitcomet_state::model::{SubmoduleCheckoutOperation, SubmoduleCheckoutPrompt};
+
+    let repo_id = RepoId(1);
+    let risk = |path: &str, has_inner_changes, unreferenced| SubmoduleCheckoutRisk {
+        path: path.into(),
+        checked_out: CommitId("c41f9e2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+        target: CommitId("a1b2c3dbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()),
+        has_inner_changes,
+        unreferenced,
+    };
+    let discard = SubmoduleCheckoutOperation::Discard {
+        paths: vec!["fixtures/syntax_test".into()],
+    };
+    let variants = [
+        // "Leave checkout as is" and "Stash and check out".
+        (
+            discard.clone(),
+            vec![risk("fixtures/syntax_test", true, false)],
+        ),
+        // "Leave checkouts as is" and "Keep work and check out".
+        (
+            discard,
+            vec![
+                risk("fixtures/syntax_test", true, false),
+                risk("vendor/lib", false, true),
+            ],
+        ),
+        // An update: "Branch and check out" alone.
+        (
+            SubmoduleCheckoutOperation::UpdateToRecorded {
+                path: "vendor/lib".into(),
+            },
+            vec![risk("vendor/lib", false, true)],
+        ),
+    ];
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    crate::view::panels::tests::set_ui_scale_percent_for_test(cx, &view, 200);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    for (generation, (operation, risks)) in variants.into_iter().enumerate() {
+        let mut repo = RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: "/parent".into(),
+            },
+        );
+        repo.open = Loadable::Ready(());
+        let has_leave = matches!(operation, SubmoduleCheckoutOperation::Discard { .. });
+        let state = Arc::new(AppState {
+            repos: vec![repo],
+            active_repo: Some(repo_id),
+            submodule_checkout_prompt: Some(SubmoduleCheckoutPrompt {
+                generation: generation as u64 + 1,
+                repo_id,
+                operation,
+                risks,
+            }),
+            ..AppState::test_default()
+        });
+        cx.update(|window, app| {
+            window.activate();
+            view.update(app, |this, cx| {
+                crate::view::test_support::push_test_state(this, state, cx);
+            });
+        });
+        crate::view::test_support::redraw(cx);
+        let dialog = cx.debug_bounds("app_popover").expect("the prompt is open");
+        let mut buttons = vec![
+            cx.debug_bounds("submodule_checkout_cancel")
+                .expect("Cancel"),
+        ];
+        if has_leave {
+            buttons.push(
+                cx.debug_bounds("submodule_checkout_keep_checkout")
+                    .expect("the leave answer"),
+            );
+        }
+        buttons.push(
+            cx.debug_bounds("submodule_checkout_keep_work")
+                .expect("the keep-work answer"),
+        );
+        for button in &buttons {
+            assert!(
+                dialog.left() <= button.left() && button.right() <= dialog.right(),
+                "variant {generation}: {button:?} leaves {dialog:?}"
+            );
+        }
+        for pair in buttons.windows(2) {
+            assert!(
+                pair[0].right() <= pair[1].left(),
+                "variant {generation}: {:?} overlaps {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+}

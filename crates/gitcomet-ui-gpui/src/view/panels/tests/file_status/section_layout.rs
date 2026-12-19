@@ -213,11 +213,13 @@ fn status_section_drag_updates_saved_height(cx: &mut gpui::TestAppContext) {
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(vec![gitcomet_core::domain::FileStatus {
                         path: std::path::PathBuf::from("unstaged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -324,6 +326,7 @@ fn staged_section_remains_visible_after_window_resize_with_saved_split_height(
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(
                         (0..30)
@@ -331,6 +334,7 @@ fn staged_section_remains_visible_after_window_resize_with_saved_split_height(
                                 path: std::path::PathBuf::from(format!("unstaged-{ix}.txt")),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .collect(),
                     ),
@@ -441,17 +445,20 @@ fn split_status_section_resize_moves_untracked_section(cx: &mut gpui::TestAppCon
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(vec![
                         gitcomet_core::domain::FileStatus {
                             path: std::path::PathBuf::from("new.txt"),
                             kind: gitcomet_core::domain::FileStatusKind::Untracked,
                             conflict: None,
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: std::path::PathBuf::from("tracked.txt"),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                     ]),
                 }
@@ -598,6 +605,7 @@ fn unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::TestApp
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(
                         (0..30)
@@ -605,6 +613,7 @@ fn unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::TestApp
                                 path: std::path::PathBuf::from(format!("unstaged-{ix}.txt")),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .collect(),
                     ),
@@ -698,6 +707,7 @@ fn split_unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::T
                                 path: std::path::PathBuf::from(format!("unstaged-{ix}.txt")),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .collect(),
                     ),
@@ -796,6 +806,7 @@ fn split_unstaged_scroll_viewport_updates_after_outer_resize_shrink(cx: &mut gpu
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(
                         (0..30)
@@ -803,6 +814,7 @@ fn split_unstaged_scroll_viewport_updates_after_outer_resize_shrink(cx: &mut gpu
                                 path: std::path::PathBuf::from(format!("unstaged-{ix}.txt")),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .collect(),
                     ),
@@ -931,11 +943,13 @@ fn stage_selected_label_shrinks_when_the_details_pane_is_narrow(cx: &mut gpui::T
                             path: a.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: b.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                     ]),
                 }
@@ -1024,6 +1038,7 @@ fn a_measured_width_change_redraws_the_details_pane_by_itself(cx: &mut gpui::Tes
                                 path: path.clone(),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .to_vec(),
                     ),
@@ -1230,11 +1245,13 @@ fn comfortable_stage_and_commit_targets_fit_rows_at_laptop_and_4k_sizes(
                         path: "staged.txt".into(),
                         kind: FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: Arc::new(vec![FileStatus {
                         path: "unstaged.txt".into(),
                         kind: FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),

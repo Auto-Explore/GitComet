@@ -931,8 +931,9 @@ pub struct SubmoduleSync {
     /// How far the checkout moved, zero when in sync; `None` when either
     /// commit is missing locally.
     pub drift: Option<SubmoduleDrift>,
-    /// Uncommitted changes to tracked files inside, as the parent's status
-    /// reports them, so `submodule.<name>.ignore` applies.
+    /// Uncommitted changes to tracked files inside. The listing leaves it
+    /// false; the store sets it from the parent's status
+    /// ([`FileStatus::submodule`]), which already looked inside.
     pub has_inner_changes: bool,
 }
 
@@ -974,6 +975,20 @@ pub struct FileStatus {
     pub path: PathBuf,
     pub kind: FileStatusKind,
     pub conflict: Option<FileConflictKind>,
+    /// What changed inside, for a changed submodule whose status Git read;
+    /// `None` for files and for gitlinks Git did not look into.
+    pub submodule: Option<SubmoduleChanges>,
+}
+
+/// What `git status` found in a submodule, its `S<c><m><u>` field.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleChanges {
+    /// Another commit is checked out than the parent records.
+    pub commit_changed: bool,
+    /// Tracked files inside are modified, staged or conflicted.
+    pub tracked_changes: bool,
+    /// Untracked files inside.
+    pub untracked: bool,
 }
 
 /// `None` means unknown: binary, a submodule, over the size cap, in a change

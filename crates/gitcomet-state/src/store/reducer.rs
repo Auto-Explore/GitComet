@@ -52,6 +52,9 @@ mod settings;
 mod stash;
 mod submodule_checkout;
 mod submodule_push;
+mod submodule_status;
+#[cfg(test)]
+mod submodule_status_tests;
 mod submodule_trust;
 #[cfg(test)]
 pub(super) mod test_inputs;

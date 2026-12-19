@@ -385,6 +385,7 @@ mod worktree_uncommitted {
             path: std::path::PathBuf::from(path),
             kind,
             conflict: None,
+            submodule: None,
         }
     }
 

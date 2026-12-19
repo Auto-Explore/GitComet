@@ -224,6 +224,7 @@ fn grouped_status_sections_keep_their_drawn_order_and_reveal_hidden_files(
             path: (*path).into(),
             kind: *kind,
             conflict: None,
+            submodule: None,
         })
         .collect(),
     ));
@@ -373,6 +374,7 @@ fn the_search_icon_filters_its_own_list_and_closes_again(cx: &mut gpui::TestAppC
                 path: (*path).into(),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
     );
