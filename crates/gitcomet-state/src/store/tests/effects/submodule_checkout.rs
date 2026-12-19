@@ -49,6 +49,8 @@ struct SubmoduleCheckoutRepo {
     inner: DummyRepo,
     calls: Arc<Mutex<Vec<String>>>,
     snapshot_fails: bool,
+    /// The discard's second submodule fails to check out.
+    checkout_fails: bool,
 }
 
 impl SubmoduleCheckoutRepo {
@@ -67,6 +69,11 @@ impl SubmoduleCheckoutRepo {
                     commit: recorded(),
                 }],
                 stashed: vec![child()],
+                failed: if self.checkout_fails {
+                    vec![(PathBuf::from("vendor/lib"), "untracked file".into())]
+                } else {
+                    Vec::new()
+                },
                 ..SubmoduleCheckoutReport::default()
             }),
             SubmoduleCheckoutPolicy::KeepCheckout => Ok(SubmoduleCheckoutReport::default()),
@@ -249,10 +256,10 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    fixture_with(false)
+    fixture_with(false, false)
 }
 
-fn fixture_with(snapshot_fails: bool) -> Fixture {
+fn fixture_with(snapshot_fails: bool, checkout_fails: bool) -> Fixture {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut repos = RepositoryRuntimes::default();
     repos.attach_repository_for_test(
@@ -261,6 +268,7 @@ fn fixture_with(snapshot_fails: bool) -> Fixture {
             inner: DummyRepo::new("/tmp/app"),
             calls: Arc::clone(&calls),
             snapshot_fails,
+            checkout_fails,
         }),
     );
     let mut state = AppState::test_default();
@@ -394,40 +402,24 @@ fn keeping_the_work_runs_the_discard_again_and_says_what_moved() {
 }
 
 #[test]
-fn a_report_with_a_failed_submodule_says_what_the_others_did_and_why() {
-    let mut fixture = fixture();
-    reduce(
-        &mut fixture.repos,
-        &AtomicU64::new(1),
-        &mut fixture.state,
-        Msg::Internal(InternalMsg::SubmoduleCheckoutReported {
-            repo_id: REPO,
-            report: SubmoduleCheckoutReport {
-                stashed: vec![child()],
-                failed: vec![(PathBuf::from("vendor/lib"), "untracked file".into())],
-                ..SubmoduleCheckoutReport::default()
-            },
-        }),
-    );
-    let notices: Vec<_> = fixture
-        .state
-        .notifications
-        .iter()
-        .map(|notice| (notice.kind, notice.message.as_str()))
-        .collect();
+fn a_failed_submodule_fails_the_discard_after_saying_what_the_others_did() {
+    let mut fixture = fixture_with(false, true);
+    fixture.run_msg(discard_child_and_readme());
+    fixture.calls();
+    let prompt = fixture.prompt();
+    fixture.run_msg(Msg::AnswerSubmoduleCheckoutPrompt {
+        prompt,
+        policy: SubmoduleCheckoutPolicy::KeepWorkAndCheckOut,
+    });
     assert_eq!(
-        notices,
-        vec![
-            (
-                crate::model::AppNotificationKind::Info,
-                "Stashed the changes in child first"
-            ),
-            (
-                crate::model::AppNotificationKind::Error,
-                "Could not check out lib: untracked file"
-            ),
-        ]
+        fixture.notices().first().map(String::as_str),
+        Some("Stashed the changes in child first. Checked out child at a1b2c3d")
     );
+    assert_eq!(
+        fixture.repo().feedback.last_error.as_deref(),
+        Some("Could not check out vendor/lib: untracked file")
+    );
+    assert_eq!(fixture.repo().local_actions_in_flight, 0);
 }
 
 #[test]
@@ -613,7 +605,7 @@ fn followed_pointers_that_stay_or_fail_are_reported() {
 
 #[test]
 fn a_snapshot_that_cannot_be_read_is_reported_and_the_checkout_still_runs() {
-    let mut fixture = fixture_with(true);
+    let mut fixture = fixture_with(true, false);
     fixture.run_msg(Msg::CheckoutBranch {
         repo_id: REPO,
         name: "side".into(),

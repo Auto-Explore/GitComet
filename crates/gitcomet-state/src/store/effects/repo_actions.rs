@@ -1072,13 +1072,17 @@ fn schedule_submodule_checkout(
                 let _scope = operation.attach();
                 run(repo.as_ref())
             };
-            let result = result.map(|report| {
+            // What the other submodules did is reported either way; a
+            // failed one fails the action.
+            let result = result.and_then(|report| {
+                let failed = report.failure();
                 if !report.is_empty() {
                     send_or_log(
                         &msg_tx,
                         Msg::Internal(InternalMsg::SubmoduleCheckoutReported { repo_id, report }),
                     );
                 }
+                failed.map_or(Ok(()), Err)
             });
             let outcome = GitOperationTask::outcome(&result);
             operation.finish(
