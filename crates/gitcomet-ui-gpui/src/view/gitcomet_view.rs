@@ -2108,13 +2108,6 @@ impl GitCometView {
             .update(cx, |host, cx| host.push_error(report, cx));
     }
 
-    pub(super) fn auth_prompt_banner_colors(theme: AppTheme) -> (gpui::Rgba, gpui::Rgba) {
-        (
-            with_alpha(theme.colors.accent.foreground, 0.15),
-            with_alpha(theme.colors.accent.foreground, 0.3),
-        )
-    }
-
     pub(super) fn try_auth_prompt_submit(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(prompt) = self.state.auth_prompt.as_ref() else {
             return;

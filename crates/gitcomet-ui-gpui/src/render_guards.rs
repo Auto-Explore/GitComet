@@ -319,6 +319,7 @@ mod tests {
             ("view/panes/history/find.rs", 1),
             ("view/splash.rs", 1),
             ("view/toast_host.rs", 1),
+            ("view/toast_host/prompts.rs", 1),
             // Rebase rows: the dropped row's dim and the drag source's fade both
             // stay on; the reordered pair fades in.
             ("view/panes/main/interactive_rebase.rs", 3),
