@@ -1820,7 +1820,7 @@ fn explorer_entries_carry_icons_and_platform_shortcuts(cx: &mut gpui::TestAppCon
         ),
         ("Undo", "icons/undo.svg", Some(secondary_shortcut("Z"))),
         ("Redo", "icons/redo.svg", redo),
-        ("File history", "icons/refresh.svg", None),
+        ("File history", "icons/history.svg", None),
     ];
     for (label, icon, shortcut) in expected {
         let (actual_icon, actual_shortcut) = entry(label);

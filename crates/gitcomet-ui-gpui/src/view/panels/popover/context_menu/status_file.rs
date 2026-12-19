@@ -194,7 +194,7 @@ pub(super) fn model(
     }
     items.push(ContextMenuItem::Entry {
         label: "File history".into(),
-        icon: Some("icons/refresh.svg".into()),
+        icon: Some("icons/history.svg".into()),
         shortcut: Some(secondary_shortcut("H").into()),
         disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {

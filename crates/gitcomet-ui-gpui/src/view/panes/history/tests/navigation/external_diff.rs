@@ -561,7 +561,7 @@ fn going_to_the_graph_keeps_the_external_diff(cx: &mut gpui::TestAppContext) {
 }
 
 /// File history from the diff's own menu opens in the main window's sidebar,
-/// which takes the keys there.
+/// which comes forward with the keys.
 #[gpui::test]
 fn file_history_from_the_external_diff_menu_opens_in_the_main_window(
     cx: &mut gpui::TestAppContext,
@@ -592,6 +592,8 @@ fn file_history_from_the_external_diff_menu_opens_in_the_main_window(
         });
     });
     let mut external = drawn(handle, cx);
+    external.update(|window, _| window.activate());
+    assert_eq!(cx.cx.update(|app| app.active_window()), Some(handle));
     let item = external
         .debug_bounds("context_menu_file_history")
         .expect("File history entry");
@@ -612,6 +614,11 @@ fn file_history_from_the_external_diff_menu_opens_in_the_main_window(
         )
     });
     assert_eq!(target, Some((RepoId(1), PathBuf::from("a.rs"))));
+    assert_eq!(
+        cx.cx.update(|app| app.active_window()),
+        Some(cx.update(|window, _| window.window_handle())),
+        "the main window comes forward"
+    );
     cx.update(|window, _| {
         assert!(
             filter.is_focused(window),
