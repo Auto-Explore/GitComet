@@ -2085,14 +2085,16 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "matches no tests"):
             runner.run_suite("app", "app::smoke", suite, test_filter="misspelled", exact=True)
 
-    def test_only_full_windows_gpui_library_gets_a_longer_timeout(self):
+    def test_only_the_full_gpui_library_gets_a_longer_timeout(self):
         suite = {"binary-path": "unused", "cwd": runner.ROOT, "testcases": {"required": {"ignored": False}}}
         cases = [
             ("win32", runner.UI, None, 900),
             ("win32", runner.UI, "required", 180),
             ("win32", "gitcomet-ui-kit", None, 600),
-            ("darwin", runner.UI, None, 600),
-            ("linux", runner.UI, None, 600),
+            ("darwin", runner.UI, None, 900),
+            ("darwin", runner.UI, "required", 180),
+            ("linux", runner.UI, None, 900),
+            ("linux", "gitcomet-ui-kit", None, 600),
         ]
         with tempfile.TemporaryDirectory() as directory, patch.object(runner, "REPORTS", Path(directory)), \
                 patch.object(runner, "suite_env", return_value={}), patch.object(runner, "run", return_value=0) as run:
