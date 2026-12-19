@@ -13,7 +13,7 @@ Resume at the first open item with its prerequisites available. Each completed i
 
 The local commits include single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
 The stash-picker test is synchronized with a real store load, and the long syntax-cache test draws two fewer frames per view.
-The next local task is batching the grammar audits. Then trial the production changes and run final verification.
+Batching the grammar audits was measured and declined. The next local task is the production trials, then final verification.
 Hosted comparisons require a reviewed revision and the appropriate runner. No changes have been pushed.
 
 Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
@@ -69,7 +69,7 @@ The test names and ignore flags matched. Keep the trial manual until repeated bu
 - [x] Reuse one Git history snapshot per checkpoint, batch unobserved fixture writes and group compatible revision queries. Set identity and signing defaults directly in fresh fixture configs. Preserve independent worktrees, mutation checkpoints, hooks, failure cases and seeded histories.
 - [x] Extract repeated GPUI test window construction into a concrete helper. Keep independent application state and the single GPUI harness.
 - [x] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
-- [ ] Batch the four syntax grammar audits by exact name with inventory accounting. Retain every existing test and ignore flag.
+- [x] Decided against batching the four syntax grammar audits by exact name. The measurements below show no wall-time gain.
 - [x] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
 - [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
 
@@ -91,6 +91,10 @@ Each of the long syntax-cache test's 768 views rendered the whole window seven t
 Three renders come from the diff's own updates. The test added a settle poll's draw after the frame `show` had just drawn, and a separate draw right before the colour check's own draw.
 The test now drains that work first, falls back to the drawing poll only when it is not settled, and drops the extra draw. No view needed the fallback.
 Three alternating local runs took a median 47.9 seconds before and 34.1 seconds after. Removing the recolouring of rows cached before a syntax document arrived still fails the test at the first view.
+
+The four grammar audits each compile the same grammar queries in their own nextest process.
+Three local runs used a median 9.06 CPU seconds as four processes and 2.27 in one. Wall time stayed at 2.28 seconds either way, because nextest runs the four in parallel.
+Saving under seven CPU seconds does not justify exact-name selectors in the runner's batch partition. Pure batches also run only on Windows by default.
 
 ### Reduce production code generation
 
