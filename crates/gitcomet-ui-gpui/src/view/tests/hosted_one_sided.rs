@@ -315,8 +315,7 @@ fn patch_snapshots_only_offer_split_when_there_are_two_sides(test_cx: &mut gpui:
 
     install_example(test_cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        test_cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(test_cx, store, events);
     let added = "diff --git a/new b/new\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+hello\n";
     let removed = "diff --git a/old b/old\n--- a/old\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n";
     let snapshot = |path: &str, patch: &str| {

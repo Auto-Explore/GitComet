@@ -43,8 +43,7 @@ fn open(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let initial = state(RepositoryMode::Bare);
     store.replace_snapshot_for_test(initial.clone());
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, initial, cx)

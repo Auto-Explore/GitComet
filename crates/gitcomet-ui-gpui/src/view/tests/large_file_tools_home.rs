@@ -50,8 +50,7 @@ fn fixture(
     if initially_opening {
         store.dispatch(Msg::OpenRepo(native.root.path().join("repository")));
     }
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::drain_store_worker(&view, cx);
     let root = native.root.path().to_path_buf();
     let calls = Arc::clone(&native.calls);

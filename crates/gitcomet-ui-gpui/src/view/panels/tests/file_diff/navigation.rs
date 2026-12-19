@@ -325,9 +325,7 @@ fn kept_rows_do_not_supply_change_stops_after_the_provider_swap(
     wrap: bool,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(70681);
     let name = if wrap {
         "kept_rows_wrap"
@@ -398,8 +396,7 @@ fn stage_advance_waits_for_the_file_when_the_patch_arrives_first(cx: &mut gpui::
     use gitcomet_state::model::Loadable;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let stops = activate_full_diff_nav_fixture(
         cx,
         &view,
@@ -470,9 +467,7 @@ fn same_length_refresh_replaces_the_wrapped_stops(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn next_after_a_wrap_change_advances_from_the_same_source_block(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let (patch, old, new) = build_full_diff_multi_block_fixture_texts();
     let long = "\tA".repeat(180);
     let plain = activate_full_diff_nav_fixture(
@@ -550,9 +545,7 @@ fn full_diff_cursor_and_scrolling_reuse_source_ranges_and_visual_stops(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let (patch, old, new) = build_full_diff_multi_block_fixture_texts();
     let long = "alpha ".repeat(180);
     let tail = "unchanged\n".repeat(300);
@@ -635,9 +628,7 @@ fn full_diff_cursor_and_scrolling_reuse_source_ranges_and_visual_stops(
 #[gpui::test]
 fn full_diff_inline_change_shortcuts_visit_each_change_block(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_change_shortcuts_visit_each_change_block(
         cx,
@@ -651,9 +642,7 @@ fn full_diff_inline_change_shortcuts_visit_each_change_block(cx: &mut gpui::Test
 #[gpui::test]
 fn full_diff_split_change_shortcuts_visit_each_change_block(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_change_shortcuts_visit_each_change_block(
         cx,
@@ -711,9 +700,7 @@ fn assert_full_diff_app_keys_move_one_block_per_press(
 #[gpui::test]
 fn full_diff_inline_app_keys_move_one_block_per_press(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_app_keys_move_one_block_per_press(
         cx,
@@ -727,9 +714,7 @@ fn full_diff_inline_app_keys_move_one_block_per_press(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn full_diff_split_app_keys_move_one_block_per_press(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_app_keys_move_one_block_per_press(
         cx,
@@ -803,9 +788,7 @@ fn assert_full_diff_f3_without_selection_reaches_block_at_first_row(
 #[gpui::test]
 fn full_diff_inline_f3_without_selection_reaches_block_at_first_row(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_f3_without_selection_reaches_block_at_first_row(
         cx,
@@ -819,9 +802,7 @@ fn full_diff_inline_f3_without_selection_reaches_block_at_first_row(cx: &mut gpu
 #[gpui::test]
 fn full_diff_split_f3_without_selection_reaches_block_at_first_row(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_f3_without_selection_reaches_block_at_first_row(
         cx,
@@ -835,9 +816,7 @@ fn full_diff_split_f3_without_selection_reaches_block_at_first_row(cx: &mut gpui
 #[gpui::test]
 fn full_diff_ignore_whitespace_drops_whitespace_only_block_stop(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let old_text = "alpha\nold one\nmiddle\n  keep\nomega\n".to_string();
     let new_text = "alpha\nnew one\nmiddle\nkeep\nomega\n".to_string();
@@ -901,9 +880,7 @@ fn full_diff_ignore_case_drops_case_only_block_and_keeps_changed_words(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let old_text = "alpha\nSELECT id\nmiddle\nSELECT name FROM users\nomega\n".to_string();
     let new_text = "alpha\nselect id\nmiddle\nselect email FROM users\nomega\n".to_string();
@@ -1152,9 +1129,7 @@ fn assert_full_diff_focused_change_block_shows_accent_bar(
 #[gpui::test]
 fn full_diff_inline_focused_change_block_shows_accent_bar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_focused_change_block_shows_accent_bar(
         cx,
@@ -1168,9 +1143,7 @@ fn full_diff_inline_focused_change_block_shows_accent_bar(cx: &mut gpui::TestApp
 #[gpui::test]
 fn full_diff_split_focused_change_block_shows_accent_bar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_focused_change_block_shows_accent_bar(
         cx,
@@ -1253,9 +1226,7 @@ index 1111111..2222222 100644
 #[gpui::test]
 fn full_diff_inline_pure_change_blocks_outline_only_their_side(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_pure_change_blocks_outline_only_their_side(
         cx,
@@ -1269,9 +1240,7 @@ fn full_diff_inline_pure_change_blocks_outline_only_their_side(cx: &mut gpui::Te
 #[gpui::test]
 fn full_diff_split_pure_change_blocks_outline_only_their_side(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_pure_change_blocks_outline_only_their_side(
         cx,
@@ -1287,9 +1256,7 @@ fn full_diff_whitespace_mode_change_does_not_restore_focused_block_on_row_click(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let unified = "\
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
@@ -1374,9 +1341,7 @@ diff --git a/src/lib.rs b/src/lib.rs
 #[gpui::test]
 fn focused_change_block_bar_hides_after_the_layout_changes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let entries = activate_full_diff_nav_fixture(
         cx,
@@ -1562,9 +1527,7 @@ fn assert_collapsed_diff_hunk_with_two_change_runs_has_two_stops(
 #[gpui::test]
 fn collapsed_diff_inline_hunk_with_two_change_runs_has_two_stops(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_hunk_with_two_change_runs_has_two_stops(
         cx,
@@ -1578,9 +1541,7 @@ fn collapsed_diff_inline_hunk_with_two_change_runs_has_two_stops(cx: &mut gpui::
 #[gpui::test]
 fn collapsed_diff_split_hunk_with_two_change_runs_has_two_stops(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_hunk_with_two_change_runs_has_two_stops(
         cx,

@@ -32,8 +32,7 @@ fn repository_switcher_opens_the_repo_picker_with_a_fresh_search_input(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -72,8 +71,7 @@ fn repository_switcher_opens_the_repo_picker_with_a_fresh_search_input(
 #[gpui::test]
 fn repository_switcher_reopen_clears_previous_search_text(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -153,8 +151,7 @@ fn repository_switcher_selecting_recent_repo_opens_it_subprocess(cx: &mut gpui::
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -240,8 +237,7 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
     let (removed, kept) = seeded.split_first().unwrap();
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -330,8 +326,7 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn repository_switcher_shortcut_toggles_the_picker_closed(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let toggle = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, app| {

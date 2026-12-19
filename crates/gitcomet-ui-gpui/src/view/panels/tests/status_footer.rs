@@ -31,8 +31,7 @@ fn fixture(
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let repo_id = repo.id;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);

@@ -90,9 +90,7 @@ fn collapsed_first_changed_source_visible_ix(
 #[gpui::test]
 fn diff_word_wrap_toggles_full_file_diff_wrapped_row_path(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1000.0), px(520.0)));
 
     let path = PathBuf::from("src/lib.rs");
@@ -454,9 +452,7 @@ index 1111111..2222222 100644
 #[gpui::test]
 fn split_diff_word_wrap_copy_omits_soft_wrap_newlines(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(860.0), px(460.0)));
 
     let (unified, old_text, new_text) = build_full_diff_word_wrap_navigation_fixture_texts();
@@ -601,9 +597,7 @@ fn collapsed_diff_word_wrap_continuation_rows_use_source_visible_row(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(820.0), px(420.0)));
 
     let repo_id = gitcomet_state::model::RepoId(188);
@@ -689,9 +683,7 @@ fn collapsed_diff_word_wrap_continuation_rows_use_source_visible_row(
 #[gpui::test]
 fn collapsed_diff_word_wrap_copy_uses_continuation_slice(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(820.0), px(420.0)));
 
     let repo_id = gitcomet_state::model::RepoId(190);
@@ -830,9 +822,7 @@ fn collapsed_diff_word_wrap_copy_uses_continuation_slice(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn collapsed_diff_word_wrap_selection_survives_resize(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(820.0), px(420.0)));
 
     let repo_id = gitcomet_state::model::RepoId(191);
@@ -967,9 +957,7 @@ fn assert_unwrapped_rows_measure_their_own_line(
 #[gpui::test]
 fn collapsed_diff_word_wrap_measures_rows_below_a_wrapped_line(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(820.0), px(420.0)));
 
     let (unified, old_text, new_text) = build_collapsed_diff_horizontal_scroll_fixture_texts();
@@ -996,9 +984,7 @@ fn collapsed_diff_word_wrap_measures_rows_below_a_wrapped_line(cx: &mut gpui::Te
 #[gpui::test]
 fn full_diff_word_wrap_measures_rows_below_a_wrapped_line(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(820.0), px(420.0)));
 
     let long_new_line = format!("wrapped {}", "payload ".repeat(60));
@@ -1050,9 +1036,7 @@ index 1111111..2222222 100644
 #[gpui::test]
 fn diff_word_wrap_columns_follow_scaled_font_metrics(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1000.0), px(520.0)));
 
     let path = PathBuf::from("src/lib.rs");
@@ -1156,9 +1140,7 @@ async fn diff_word_wrap_column_count_consistency_with_available_width(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1200.0), px(600.0)));
 
     let path = PathBuf::from("src/lib.rs");
@@ -1297,9 +1279,7 @@ async fn diff_word_wrap_segments_are_maximal_for_their_column_budget(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1000.0), px(520.0)));
 
     let path = PathBuf::from("src/lib.rs");
@@ -1440,9 +1420,7 @@ async fn diff_word_wrap_segments_are_maximal_for_their_column_budget(
 #[gpui::test]
 async fn diff_word_wrap_columns_are_measured_in_the_editor_font(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1000.0), px(520.0)));
 
     let path = PathBuf::from("src/lib.rs");
@@ -1691,9 +1669,7 @@ fn full_diff_word_wrap_inline_change_shortcuts_skip_continuation_rows(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_word_wrap_change_shortcuts_skip_continuations(
         cx,
@@ -1709,9 +1685,7 @@ fn full_diff_word_wrap_inline_change_shortcuts_map_provider_rows_through_visible
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.simulate_resize(gpui::size(px(760.0), px(420.0)));
     let path = PathBuf::from("src/lib.rs");
@@ -1862,9 +1836,7 @@ fn full_diff_word_wrap_split_change_shortcuts_skip_continuation_rows(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_full_diff_word_wrap_change_shortcuts_skip_continuations(
         cx,
@@ -1995,9 +1967,7 @@ fn collapsed_diff_word_wrap_inline_change_shortcuts_use_visual_block_starts(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_word_wrap_change_shortcuts_use_visual_block_starts(
         cx,
@@ -2013,9 +1983,7 @@ fn collapsed_diff_word_wrap_split_change_shortcuts_use_visual_block_starts(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_word_wrap_change_shortcuts_use_visual_block_starts(
         cx,

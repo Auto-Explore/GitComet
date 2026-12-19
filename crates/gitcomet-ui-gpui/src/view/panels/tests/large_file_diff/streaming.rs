@@ -7,9 +7,7 @@ fn oversized_json_file_diff_uses_visible_line_fallback_without_prepared_syntax_d
     const OBJECT_COUNT: usize = 512;
     const PAYLOAD_BYTES: usize = 16 * 1024;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(82);
     let workdir = std::env::temp_dir().join(format!(
@@ -240,9 +238,7 @@ fn minified_json_file_diff_streams_visible_slices_and_inline_search(cx: &mut gpu
     const PAYLOAD_BYTES: usize = PREPARED_DOCUMENT_MAX_BYTES + 256 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(92);
     let workdir = std::env::temp_dir().join(format!(
@@ -546,9 +542,7 @@ fn minified_json_file_diff_partial_copy_uses_streamed_inline_row_source(
     const PAYLOAD_BYTES: usize = 256 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(193);
     let workdir = std::env::temp_dir().join(format!(
@@ -637,9 +631,7 @@ fn minified_json_file_diff_context_menu_copy_uses_streamed_inline_row_source(
     const PAYLOAD_BYTES: usize = 96 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(194);
     let workdir = std::env::temp_dir().join(format!(
@@ -733,9 +725,7 @@ fn minified_json_file_diff_split_partial_copy_uses_streamed_row_source(
     const PAYLOAD_BYTES: usize = 256 * 1024;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(195);
     let workdir = std::env::temp_dir().join(format!(

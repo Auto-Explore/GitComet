@@ -1190,8 +1190,7 @@ impl StickyRows {
 fn review_fractional_sidebar_rows_share_the_decoration_geometry(cx: &mut gpui::TestAppContext) {
     use crate::view::test_support::{self, TestBackend};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = super::long_list_tests::branch_fixture(18);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
@@ -1230,8 +1229,7 @@ mod animation_tests {
     fn header_animation_retargets_and_manual_scrolling_cancels(cx: &mut gpui::TestAppContext) {
         use crate::view::test_support::{self, TestBackend};
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let mut state = super::super::long_list_tests::branch_fixture(10_000);
         Arc::make_mut(&mut state).repos[0].stashes = super::super::long_list_tests::fixture(
             100,

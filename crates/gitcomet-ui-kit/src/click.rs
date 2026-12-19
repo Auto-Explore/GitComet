@@ -350,12 +350,14 @@ fn complete(
     }))
 }
 
-struct ElementClick<F> {
+struct ElementClick<F: ?Sized> {
     target: RefCell<Option<ClickTarget>>,
     handler: F,
 }
 
-impl<F: Fn(&ClickEvent, &mut Window, &mut App)> ElementClick<F> {
+type ClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App);
+
+impl ElementClick<ClickHandler> {
     fn pointer_up(&self, up: &MouseUpEvent, window: &mut Window, cx: &mut App) {
         let click = self
             .target
@@ -375,16 +377,26 @@ impl<F: Fn(&ClickEvent, &mut Window, &mut App)> ElementClick<F> {
 
 /// Install native pairing without changing focus or keyboard policy.
 pub fn on_click<E: Element + InteractiveElement>(
-    mut control: Stateful<E>,
+    control: Stateful<E>,
     button: MouseButton,
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<E> {
-    #[cfg(any(test, feature = "test-support"))]
-    CLICK_TARGETS.with(|count| count.set(count.get() + 1));
-    let click = Rc::new(ElementClick {
+    // Erase the handler's type so the listeners below compile once per
+    // element type instead of once per call site.
+    let click: Rc<ElementClick<ClickHandler>> = Rc::new(ElementClick {
         target: RefCell::new(None),
         handler,
     });
+    install_click(control, button, click)
+}
+
+fn install_click<E: Element + InteractiveElement>(
+    mut control: Stateful<E>,
+    button: MouseButton,
+    click: Rc<ElementClick<ClickHandler>>,
+) -> Stateful<E> {
+    #[cfg(any(test, feature = "test-support"))]
+    CLICK_TARGETS.with(|count| count.set(count.get() + 1));
     let rendered = click.clone();
     control.interactivity().on_prepaint(move |_, window, _| {
         // Local ids are reusable in different subtrees. Capture the full path

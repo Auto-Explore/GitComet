@@ -8,9 +8,7 @@ fn worktrees_section_shows_spinner_while_removing_worktree(cx: &mut gpui::TestAp
     let gate = backend.gate.clone();
     let (store, events) = AppStore::new_test(backend);
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_worktrees_spinner_{}",
@@ -52,9 +50,7 @@ fn submodules_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext)
     let gate = backend.gate.clone();
     let (store, events) = AppStore::new_test(backend);
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     // Idle metadata prefetch can start as soon as the repository opens.
     // Hold it before restoring the session so expansion cannot race completion.
@@ -114,9 +110,7 @@ fn stash_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext) {
     let pending = gate.hold();
     let (store, events) = AppStore::new_test(backend);
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_stash_spinner_{}",

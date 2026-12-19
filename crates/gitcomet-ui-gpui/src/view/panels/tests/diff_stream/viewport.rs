@@ -13,8 +13,7 @@ pub(super) fn files(
     count: usize,
 ) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = (0..count)
         .map(|ix| format!("dir/{ix:04}.txt"))
         .collect::<Vec<_>>();

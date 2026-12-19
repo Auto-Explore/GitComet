@@ -9,9 +9,7 @@ fn markdown_preview_draws_an_inline_picture_beside_its_heading(cx: &mut gpui::Te
     // the kind of constraint that can collapse to zero without any parse-level
     // assertion noticing.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let logo = "docs/logo.svg";
     let source = "# <img alt=\"logo\" src=\"logo.svg\" width=\"26\" /> Title\n\nBody.\n";
@@ -66,9 +64,7 @@ fn markdown_diff_preview_draws_rows_that_carry_inline_pictures(cx: &mut gpui::Te
     // with text has to fit into the line rather than take a block of its own.
     // Its rows still have to draw.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(81);
     let workdir = std::env::temp_dir().join(format!(
@@ -176,9 +172,7 @@ fn copying_across_a_picture_writes_its_description_once(cx: &mut gpui::TestAppCo
     // across it writes: once. (It was cut into eight bands for a fixed-row
     // renderer, and copy repeated the description per band.)
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -236,9 +230,7 @@ fn a_picture_draws_at_the_size_its_skeleton_reserved(cx: &mut gpui::TestAppConte
     // remove it. The decode itself is too fast to catch mid-flight in a test,
     // so the skeleton is measured through its own unit test instead.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -283,9 +275,7 @@ fn ask_mode_blocks_remote_markdown_images_and_offers_approval_controls(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
@@ -392,9 +382,7 @@ fn ask_mode_blocks_remote_markdown_images_and_offers_approval_controls(
 fn markdown_image_access_snapshots_share_approved_url_storage(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
@@ -411,9 +399,7 @@ fn markdown_image_access_snapshots_share_approved_url_storage(cx: &mut gpui::Tes
 fn blocked_remote_image_summary_does_not_rescan_unchanged_document(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
@@ -452,9 +438,7 @@ fn blocked_remote_image_summary_does_not_rescan_unchanged_document(cx: &mut gpui
 fn markdown_below_eof_drag_selects_an_image_only_document(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -507,9 +491,7 @@ fn markdown_below_eof_drag_selects_an_image_only_document(cx: &mut gpui::TestApp
 fn markdown_below_eof_surface_starts_after_a_trailing_picture(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -634,9 +616,7 @@ fn a_picture_that_is_still_decoding_is_waited_on(cx: &mut gpui::TestAppContext) 
     // decode finished and holds an empty slot. The pane waits on its own
     // pictures instead of relying on that.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -683,9 +663,7 @@ fn an_svg_root_background_is_painted_under_the_picture(cx: &mut gpui::TestAppCon
     // left transparent they vanish into a dark theme.
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -742,9 +720,7 @@ fn diff_scroll_offset_y(
 fn change_navigation_reaches_an_added_picture_or_rule(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(500.0)));
 
     let filler: String = (0..80).map(|ix| format!("paragraph {ix:03}\n\n")).collect();
@@ -808,9 +784,7 @@ fn change_navigation_reaches_an_added_picture_or_rule(cx: &mut gpui::TestAppCont
 fn searching_a_picture_description_finds_it_once(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -856,9 +830,7 @@ fn a_frame_of_a_picture_heavy_preview_checks_only_the_pictures_it_draws(
     // Each local picture is a stat. A frame draws the ones near the viewport;
     // the rest of a long document's pictures are not its business.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
 
     let pictures = 300;
@@ -899,9 +871,7 @@ fn the_merge_tool_preview_draws_tables_and_local_pictures_like_the_file_preview(
     // text and, with nowhere to resolve them from, every local picture as
     // "Image unavailable".
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1400.0), px(800.0)));
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_conflict_preview_flowing",
@@ -966,9 +936,7 @@ fn an_aligned_html_picture_moves_across_the_document(cx: &mut gpui::TestAppConte
     // `<p align="center"><img …></p>` is how READMEs centre a logo: the
     // picture keeps its size and moves; its block stays full width.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -1020,9 +988,7 @@ fn centred_text_beside_a_logo_wraps_inside_the_pane(cx: &mut gpui::TestAppContex
     // An aligned row with a picture hugs its text so the two can move as one,
     // and that text box must still take the width it needs to wrap.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let long = "words that wrap beside a logo ".repeat(20);
     let fixture = RenderedPreviewFixture::open(
@@ -1102,9 +1068,7 @@ fn pictures_alone_on_a_row_keep_their_own_size(cx: &mut gpui::TestAppContext) {
     // height cap keeps a picture from forcing a sentence open; with no
     // sentence around them they keep their own size, as on GitHub.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -1140,9 +1104,7 @@ fn pictures_alone_on_a_row_keep_their_own_size(cx: &mut gpui::TestAppContext) {
 fn a_centred_row_of_badges_is_centred_exactly(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let fixture = RenderedPreviewFixture::open(
         cx,
@@ -1245,9 +1207,7 @@ fn assert_inside(column: Bounds<Pixels>, picture: Bounds<Pixels>) {
 fn an_aligned_label_with_many_badges_wraps_inside_the_column(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let badges = "<img src=\"b.png\" width=\"300\" height=\"20\">".repeat(8);
     let (fixture, column) = open_with_pictures(
@@ -1279,9 +1239,7 @@ fn an_aligned_label_with_many_badges_wraps_inside_the_column(cx: &mut gpui::Test
 fn pictures_alone_on_a_row_stay_inside_the_column(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let (fixture, column) = open_with_pictures(
         cx,
@@ -1306,9 +1264,7 @@ fn pictures_alone_on_a_row_stay_inside_the_column(cx: &mut gpui::TestAppContext)
 fn a_picture_written_before_its_caption_keeps_its_size(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let (fixture, column) = open_with_pictures(
         cx,
@@ -1334,9 +1290,7 @@ fn a_picture_written_before_its_caption_keeps_its_size(cx: &mut gpui::TestAppCon
 fn a_centred_picture_wider_than_the_column_stays_inside_it(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let (fixture, column) = open_with_pictures(
         cx,
@@ -1360,9 +1314,7 @@ fn a_centred_picture_wider_than_the_column_stays_inside_it(cx: &mut gpui::TestAp
 #[gpui::test]
 fn table_images_render_inside_their_cells_and_fit_a_narrow_pane(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(950.0), px(900.0)));
     for (name, source) in [
         (
@@ -1416,9 +1368,7 @@ fn table_images_render_inside_their_cells_and_fit_a_narrow_pane(cx: &mut gpui::T
 #[gpui::test]
 fn table_picture_selection_copies_descriptions_once(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let (fixture, _) = open_with_pictures(
         cx,
         &view,
@@ -1488,9 +1438,7 @@ fn table_picture_selection_copies_descriptions_once(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn remote_table_images_keep_approval_controls_in_their_cells(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.clone();
         pane.update(app, |pane, cx| {
@@ -1547,9 +1495,7 @@ fn remote_table_images_keep_approval_controls_in_their_cells(cx: &mut gpui::Test
 #[gpui::test]
 fn html_table_pictures_render_in_inline_and_split_diffs(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.clone();
         pane.update(app, |pane, cx| {

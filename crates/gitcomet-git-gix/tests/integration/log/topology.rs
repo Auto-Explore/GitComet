@@ -88,8 +88,10 @@ fn a_missing_commit_builds_the_topology_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.email", "you@example.com"]);
-    run_git(path, &["config", "user.name", "You"]);
+    append_config(
+        path,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     for message in ["one", "two", "three"] {
         run_git(path, &["commit", "-q", "--allow-empty", "-m", message]);
     }

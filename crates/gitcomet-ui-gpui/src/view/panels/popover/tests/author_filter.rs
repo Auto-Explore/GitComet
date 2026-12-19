@@ -44,8 +44,7 @@ fn suggestion_names(authors: &[SharedString]) -> Vec<String> {
 #[gpui::test]
 fn author_suggestions_are_reused_until_the_log_changes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(9001);
 
     cx.update(|_window, app| {
@@ -99,8 +98,7 @@ fn author_suggestions_are_reused_until_the_log_changes(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn author_suggestions_survive_an_applied_filter(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(9002);
 
     cx.update(|_window, app| {
@@ -139,8 +137,7 @@ fn completed_author_catalog_replaces_bootstrap_suggestions_without_a_log_change(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(9003);
     let mut repo = repo_with_authors(repo_id, 1, &["Recent author"]);
     repo.history_state.history_author_filter = Some("Recent author".into());
@@ -205,8 +202,7 @@ fn completed_author_catalog_replaces_bootstrap_suggestions_without_a_log_change(
 #[gpui::test]
 fn author_catalog_from_another_scope_is_not_offered(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(9004);
     let mut repo = repo_with_authors(repo_id, 1, &["Current branch author"]);
     repo.history_state.history_scope = gitcomet_core::domain::HistoryMode::AllBranches;
@@ -292,8 +288,7 @@ fn author_navigation_targets_wait_for_a_new_query(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn author_rows_are_reused_until_their_data_changes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(9006);
     let push =
         |cx: &mut gpui::VisualTestContext, log_rev, authors: &[&str], filter: Option<&str>| {

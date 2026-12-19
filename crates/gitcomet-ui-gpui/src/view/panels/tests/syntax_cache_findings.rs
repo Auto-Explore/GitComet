@@ -59,9 +59,7 @@ fn file_of(state: &AppState) -> Arc<FileDiffText> {
 
 pub(super) fn new_view(cx: &mut gpui::TestAppContext) -> (View, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, _| {
@@ -89,21 +87,24 @@ pub(super) fn set_eager(cx: &mut gpui::VisualTestContext, view: &View, enabled: 
 }
 
 /// Rows for `rev` are installed and no side worker is pending.
+fn is_settled(pane: &DiffRenderer, rev: u64, path: &Path) -> bool {
+    pane.file_diff_cache_rev == rev
+        && pane.file_diff_cache_inflight.is_none()
+        && pane
+            .file_diff_cache_path
+            .as_deref()
+            .is_some_and(|cached| cached.ends_with(path))
+        && pane.file_diff_click_syntax_inflight.is_empty()
+}
+
+/// Waits for [`is_settled`], drawing a frame before each check.
 pub(super) fn wait_settled(cx: &mut gpui::VisualTestContext, view: &View, rev: u64, path: &str) {
     let path = PathBuf::from(path);
     wait_for_main_pane_condition(
         cx,
         view,
         "file diff settled",
-        move |pane| {
-            pane.file_diff_cache_rev == rev
-                && pane.file_diff_cache_inflight.is_none()
-                && pane
-                    .file_diff_cache_path
-                    .as_deref()
-                    .is_some_and(|cached| cached.ends_with(&path))
-                && pane.file_diff_click_syntax_inflight.is_empty()
-        },
+        move |pane| is_settled(pane, rev, &path),
         |pane| {
             format!(
                 "rev={} rows_pending={:?} path={:?} syntax_pending={:?} error={}",
@@ -211,7 +212,19 @@ fn long_sessions_keep_both_file_diff_sides_coloured(cx: &mut gpui::TestAppContex
                 &view,
                 &file_diff_state(repo_id, &workdir, &path, rev, &old, &new, i, i + 1),
             );
-            wait_settled(cx, &view, rev, &path);
+            // `show` already drew this state, so drain its work before
+            // drawing again: a frame costs most of each of the 768 views.
+            cx.run_until_parked();
+            let settled = cx.update(|_window, app| {
+                is_settled(
+                    view.read(app).diff_renderer.read(app),
+                    rev,
+                    Path::new(&path),
+                )
+            });
+            if !settled {
+                wait_settled(cx, &view, rev, &path);
+            }
             if i == 0 {
                 set_diff_content_mode_for_test(cx, &view, DiffContentMode::Full);
             }
@@ -224,7 +237,6 @@ fn long_sessions_keep_both_file_diff_sides_coloured(cx: &mut gpui::TestAppContex
                 entries <= 2,
                 "view {i} retained {entries} unreachable file-diff documents"
             );
-            draw_and_drain_test_window(cx);
             assert_eq!(
                 comment_continuation_coloured(cx, &view, false),
                 (Some(true), Some(true)),

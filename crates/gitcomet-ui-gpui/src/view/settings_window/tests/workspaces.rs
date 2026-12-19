@@ -253,8 +253,7 @@ fn appearance_theme_tiles_switch_main_windows_and_explain_workspace_overrides(
         gitcomet_state::session::Workspace::new(vec![PathBuf::from("/tmp/appearance-tiles-a")]);
     workspace.theme_mode = Some("tokyo_night".to_string());
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         let _ = window.draw(app);
@@ -342,8 +341,7 @@ fn appearance_page_hides_the_workspace_override_note_without_overrides(
     let workspace =
         gitcomet_state::session::Workspace::new(vec![PathBuf::from("/tmp/appearance-tiles-b")]);
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         let _ = window.draw(app);
@@ -387,8 +385,7 @@ fn workspace_theme_picker_offers_follow_app_when_the_app_theme_is_gone(
     workspace.theme_mode = Some("tokyo_night".to_string());
     let id = workspace.id;
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         let _ = window.draw(app);
@@ -436,8 +433,7 @@ fn workspaces_page_edits_colour_theme_name_and_deletes(cx: &mut gpui::TestAppCon
     let other =
         gitcomet_state::session::Workspace::new(vec![PathBuf::from("/tmp/workspaces-page-b")]);
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![workspace, other]);
         let _ = window.draw(app);
@@ -612,8 +608,7 @@ fn deleting_an_open_workspace_from_settings_closes_its_window(cx: &mut gpui::Tes
     let backend: std::sync::Arc<dyn gitcomet_core::services::GitBackend> =
         std::sync::Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(std::sync::Arc::clone(&backend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
     let main_window = cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![workspace.clone()]);
         crate::app::install_app_shortcuts_for_test(app, backend);
@@ -679,8 +674,7 @@ fn opening_settings_to_a_workspace_selects_its_page_and_row(cx: &mut gpui::TestA
     let second = gitcomet_state::session::Workspace::new(vec![PathBuf::from("/tmp/ws-link-b")]);
     let (first_id, second_id) = (first.id, second.id);
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![first, second]);
         let _ = window.draw(app);
@@ -730,8 +724,7 @@ fn opening_settings_to_a_workspace_selects_its_page_and_row(cx: &mut gpui::TestA
 #[gpui::test]
 fn new_workspace_button_opens_an_empty_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, std::sync::Arc::new(TestBackend));
         let _ = window.draw(app);

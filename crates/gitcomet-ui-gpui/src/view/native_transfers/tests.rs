@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 fn window(cx: &mut TestAppContext) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx))
+    GitCometView::open_test_window(cx, store, events)
 }
 
 #[gpui::test]

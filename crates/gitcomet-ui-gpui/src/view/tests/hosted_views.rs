@@ -167,8 +167,7 @@ fn mount_views_in<T>(
 ) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     let (pane, thread) = app_cx.update(|_, app| {
         let host = view.read(app).extension_window.as_ref().unwrap().host();

@@ -59,9 +59,7 @@ impl Harness {
         edit: bool,
     ) -> (Self, &'a mut gpui::VisualTestContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
         let repo_id = gitcomet_state::model::RepoId(repo_id);
         let workdir = unique_workdir(label);
         let file_rel = std::path::PathBuf::from("main.rs");

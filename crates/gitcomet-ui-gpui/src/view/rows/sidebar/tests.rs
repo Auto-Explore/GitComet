@@ -1105,8 +1105,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
     std::fs::create_dir(&feature_path).expect("feature worktree directory");
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     crate::view::test_support::redraw(cx);
@@ -1501,8 +1500,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
 fn branch_reveal_marks_the_branch_chip_on_the_revealed_history_row(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let feature_tip = commit_id("feature-tip");
@@ -1607,8 +1605,7 @@ fn branch_reveal_marks_the_branch_chip_on_the_revealed_history_row(cx: &mut gpui
 fn branch_reveal_routes_through_main_pane_and_selects_commit(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let sync_view_from_store = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, app| {
@@ -1724,8 +1721,7 @@ fn branch_reveal_closes_open_history_refs_hover_without_reentrant_root_update(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let sync_view_from_store = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, app| {

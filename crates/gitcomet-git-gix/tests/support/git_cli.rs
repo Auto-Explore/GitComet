@@ -49,6 +49,17 @@ pub(crate) fn run_git(repo: &Path, args: &[&str]) {
     run_checked(&mut git_cmd(repo), args);
 }
 
+pub(crate) fn configure_test_commits(repo: &Path) {
+    gitcomet_core::test_support::git_fixture::append_config(
+        repo,
+        &[
+            ("user.email", "you@example.com"),
+            ("user.name", "You"),
+            ("commit.gpgsign", "false"),
+        ],
+    );
+}
+
 pub(crate) fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) {
     let mut cmd = git_cmd(repo);
     cmd.envs(envs.iter().copied());

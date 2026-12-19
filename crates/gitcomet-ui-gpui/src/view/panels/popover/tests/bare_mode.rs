@@ -55,8 +55,7 @@ fn bare_context_menus_preserve_supported_actions_and_existing_disabled_reasons(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             crate::view::test_support::push_test_state(view, state(RepositoryMode::Bare), cx);
@@ -140,8 +139,7 @@ fn bare_large_file_menu_matrix_keeps_force_and_all_versions_semantics(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             crate::view::test_support::push_test_state(view, state(RepositoryMode::Bare), cx);
@@ -431,8 +429,7 @@ fn a_stale_checkout_menu_and_keyboard_prompt_cannot_start_checkout_in_bare_mode(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             crate::view::test_support::push_test_state(view, state(RepositoryMode::WorkingTree), cx)

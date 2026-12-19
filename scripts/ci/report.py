@@ -10,8 +10,9 @@ from pathlib import Path
 import re
 import statistics
 import subprocess
+import sys
 
-from cache import CACHE_ALLOWANCE_BYTES, COMPILED_BUDGETS_MIB
+from cache import CACHE_ALLOWANCE_BYTES, COMPILED_BUDGETS_MIB, PREFIX, compiled_copies
 
 LEGACY_LANES = {
     "Linux Headless Suite (x86_64-linux / ubuntu-22.04)": "native/ubuntu22-x64",
@@ -128,10 +129,12 @@ def summarize(records):
 
 
 def cache_context(key):
-    if key.startswith("gitcomet-ci-v2-compiled-"):
-        return "compiled/" + key.removeprefix("gitcomet-ci-v2-compiled-").rsplit("-", 2)[0]
-    if key.startswith("gitcomet-ci-v2-sources-"):
-        return "sources/" + key.removeprefix("gitcomet-ci-v2-sources-").rsplit("-", 2)[0]
+    if key.startswith(("gitcomet-ci-v2-compiled-", "gitcomet-ci-v2-sources-")):
+        return "legacy"
+    if key.startswith(PREFIX + "compiled-"):
+        return "compiled/" + key.removeprefix(PREFIX + "compiled-").rsplit("-", 2)[0]
+    if key.startswith(PREFIX + "sources-"):
+        return "sources/" + key.removeprefix(PREFIX + "sources-").rsplit("-", 1)[0]
     if key.startswith("gitcomet-ci-audit-"):
         return "gitcomet-ci-audit"
     return None
@@ -165,6 +168,7 @@ def runtime_statistics(directory):
                 continue
             seen[identity] = record
         environment = {field: record.get(field) for field in environment_fields}
+        environment["build_experiment"] = record.get("build_experiment", "baseline")
         environment["dirty"] = record.get("dirty", False)
         # Hosted runners get a new hostname per job; their image identifies the machine.
         environment["runner_environment"] = record.get("runner_environment")
@@ -245,35 +249,58 @@ def git_trace2(path):
             "records": list(processes.values())}
 
 
-def obsolete_caches(caches):
-    seen, obsolete = set(), []
+def obsolete_caches(caches, *, repository_limit=None):
+    seen, obsolete, optional = {}, [], []
+    primary_bytes = unrelated_bytes = 0
     for cache in sorted(caches, key=lambda item: item["created_at"], reverse=True):
         context = cache_context(cache["key"])
+        size = cache.get("size_in_bytes", 0)
         if context is None:
+            unrelated_bytes += size
             continue
-        scope = cache.get("ref", "")
-        # No lane restores a compiled bundle for a context without a budget.
-        if context.startswith("compiled/") and context.removeprefix("compiled/") not in COMPILED_BUDGETS_MIB:
+        lane = context.removeprefix("compiled/")
+        if context == "legacy" or (lane != context and lane not in COMPILED_BUDGETS_MIB):
             obsolete.append(cache)
             continue
-        identity = (scope, context)
-        if identity in seen:
+        images = seen.setdefault((cache.get("ref", ""), context), set())
+        image = cache["key"].rsplit("-", 2)[1].partition(".")[0] if lane != context else None
+        if image in images or len(images) >= compiled_copies(lane):
             obsolete.append(cache)
-        seen.add(identity)
+            continue
+        if images:
+            optional.append(cache)
+        else:
+            primary_bytes += size
+        images.add(image)
+    remaining = CACHE_ALLOWANCE_BYTES - primary_bytes
+    if repository_limit is not None:
+        remaining = min(remaining, repository_limit - unrelated_bytes - primary_bytes)
+    for cache in optional:
+        if cache["size_in_bytes"] > remaining:
+            obsolete.append(cache)
+        else:
+            remaining -= cache["size_in_bytes"]
     return obsolete
 
 
 def manage_caches(repository, prune):
     caches = pages(f"repos/{repository}/actions/caches", "actions_caches")
-    obsolete = obsolete_caches(caches)
+    try:
+        limit = api(f"repos/{repository}/actions/cache/storage-limit")["max_cache_size_gb"] * 1_000_000_000
+    except subprocess.CalledProcessError:
+        print("::warning::Repository storage limit unavailable. Retaining primary CI caches only.", file=sys.stderr)
+        limit = None
+    obsolete = obsolete_caches(caches, repository_limit=limit or 0)
     if prune:
         for cache in obsolete:
-            print(f"Retiring superseded CI cache {cache['key']}")
+            print(f"Retiring superseded CI cache {cache['key']}", file=sys.stderr)
             api(f"repos/{repository}/actions/caches/{cache['id']}", "DELETE")
     removed = {cache["id"] for cache in obsolete} if prune else set()
-    owned = [cache for cache in caches if cache_context(cache["key"]) and cache["id"] not in removed]
+    retained = [cache for cache in caches if cache["id"] not in removed]
+    owned = [cache for cache in retained if cache_context(cache["key"])]
     total = sum(cache["size_in_bytes"] for cache in owned)
     report = {"validation_cache_bytes": total, "budget_bytes": CACHE_ALLOWANCE_BYTES,
+              "repository_cache_bytes": sum(item["size_in_bytes"] for item in retained), "repository_limit_bytes": limit,
               "cache_count": len(owned), "obsolete_count": len(obsolete), "pruned": prune}
     print(json.dumps(report, indent=2))
     if os.environ.get("GITHUB_STEP_SUMMARY"):

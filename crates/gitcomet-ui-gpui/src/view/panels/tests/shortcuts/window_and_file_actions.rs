@@ -3,9 +3,7 @@ use super::*;
 #[gpui::test]
 fn bottom_status_bar_zoom_button_zooms_this_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(709);
     let commit_id = CommitId("9988776655443322".into());
@@ -83,9 +81,7 @@ fn bottom_status_bar_zoom_button_zooms_this_window(cx: &mut gpui::TestAppContext
 fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpui::TestAppContext) {
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(711);
     let commit_id = CommitId("1199228833774466".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -133,9 +129,7 @@ fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpu
 #[gpui::test]
 fn ui_scale_commands_zoom_the_window_that_runs_them(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
         let _ = window.draw(app);
@@ -180,9 +174,7 @@ fn bottom_status_bar_free_badge_opens_editions_page_and_updates_tooltip_on_hover
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(710), "bottom_status_free_badge");
 
@@ -214,9 +206,7 @@ fn bottom_status_bar_free_badge_opens_editions_page_and_updates_tooltip_on_hover
 #[gpui::test]
 fn bottom_status_bar_pro_link_renders_and_opens_editions_page(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(710), "bottom_status_pro_link");
 
@@ -241,9 +231,7 @@ fn bottom_status_bar_pro_link_renders_and_opens_editions_page(cx: &mut gpui::Tes
 #[gpui::test]
 fn bottom_status_bar_free_badge_scales_with_ui_zoom(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(711), "bottom_status_free_badge_zoom");
 
@@ -264,9 +252,7 @@ fn bottom_status_bar_free_badge_scales_with_ui_zoom(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn bottom_status_bar_branding_opens_discord_and_release_notes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(712), "bottom_status_branding");
 
@@ -302,9 +288,7 @@ fn bottom_status_bar_branding_opens_discord_and_release_notes(cx: &mut gpui::Tes
 #[gpui::test]
 fn bottom_status_bar_brand_opens_the_website_and_shows_a_tooltip(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(713), "bottom_status_brand_link");
 
@@ -336,9 +320,7 @@ fn bottom_status_bar_brand_opens_the_website_and_shows_a_tooltip(cx: &mut gpui::
 #[gpui::test]
 fn shared_context_menu_rows_fill_the_popover_width(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(710);
     let commit_id = CommitId("1234432112344321".into());
@@ -363,9 +345,7 @@ fn shared_context_menu_rows_fill_the_popover_width(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn context_menus_grow_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(711);
     let commit_id = CommitId("2233445566778899".into());
@@ -401,9 +381,7 @@ fn context_menus_grow_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn prompt_popovers_grow_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(712);
     let commit_id = CommitId("3344556677889900".into());
@@ -446,9 +424,7 @@ fn prompt_popovers_grow_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn history_horizontal_wheel_does_not_scroll_vertically(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(709);
     let commit_id = CommitId("8877665544332211".into());
@@ -553,9 +529,7 @@ fn history_horizontal_wheel_does_not_scroll_vertically(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn macos_ui_scale_uses_command_keys_instead_of_scroll(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(708);
     let commit_id = CommitId("8877665544332211".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -624,9 +598,7 @@ fn macos_ui_scale_uses_command_keys_instead_of_scroll(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn ui_scale_ctrl_scroll_wheel_changes_zoom(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(708);
     let commit_id = CommitId("8877665544332211".into());
@@ -682,9 +654,7 @@ fn ui_scale_ctrl_scroll_wheel_changes_zoom(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ui_scale_smooth_ctrl_scroll_steps_once_per_40_px(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     draw_and_drain_test_window(cx);
 
     let position = point(px(320.0), px(240.0));
@@ -718,9 +688,7 @@ fn ui_scale_smooth_ctrl_scroll_steps_once_per_40_px(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn ctrl_s_stages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70600);
     let commit_id = CommitId("abcdef00112233bb".into());
@@ -757,9 +725,7 @@ fn ctrl_s_stages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ctrl_s_stages_last_file_and_clears_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70601);
     let commit_id = CommitId("abcdef00112233cc".into());
@@ -810,9 +776,7 @@ fn ctrl_s_stages_last_file_and_clears_diff(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ctrl_shift_c_copies_current_file_path(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70602);
     let commit_id = CommitId("abcdef00112233dd".into());
@@ -858,9 +822,7 @@ fn ctrl_shift_c_copies_current_file_path(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ctrl_u_in_an_unstaged_diff_opens_discard_confirm_popover(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70603);
     let commit_id = CommitId("abcdef00112233ee".into());
@@ -906,9 +868,7 @@ fn ctrl_u_in_an_unstaged_diff_opens_discard_confirm_popover(cx: &mut gpui::TestA
 #[gpui::test]
 fn ctrl_h_opens_file_history_tab(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70604);
     let commit_id = CommitId("abcdef00112233ff".into());
@@ -961,9 +921,7 @@ fn ctrl_h_opens_file_history_tab(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ctrl_h_opens_file_history_for_a_file_at_a_commit(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70604);
     let commit_id = CommitId("abcdef00112233ff".into());
@@ -1014,9 +972,7 @@ fn file_history_picker_view<'a>(
 ) {
     use gitcomet_core::domain::{FileEntry, FileEntryKind, FileStatus, FileStatusKind};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(id);
     let commit_id = CommitId("abcdef00112233ff".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -1232,9 +1188,7 @@ fn palette_file_history_picker_loads_files_when_needed(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn ctrl_shortcuts_do_not_crash_without_diff_target(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70605);
     let commit_id = CommitId("abcdef00112233gg".into());
@@ -1283,9 +1237,7 @@ fn ctrl_e_opens_file_in_code_editor(cx: &mut gpui::TestAppContext) {
     ));
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70620);
     let commit_id = CommitId("abcdef00112233cc".into());
@@ -1325,9 +1277,7 @@ fn ctrl_e_is_ignored_when_no_editor_configured(cx: &mut gpui::TestAppContext) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70621);
     let commit_id = CommitId("abcdef00112233dd".into());
@@ -1363,9 +1313,7 @@ fn ctrl_e_is_ignored_when_no_editor_configured(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ctrl_u_unstages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70606);
     let commit_id = CommitId("abcdef00112233hh".into());
@@ -1420,9 +1368,7 @@ fn ctrl_u_unstages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn file_history_context_menu_action_opens_the_tab(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70605);
     let commit_id = CommitId("abcdef00112233ff".into());

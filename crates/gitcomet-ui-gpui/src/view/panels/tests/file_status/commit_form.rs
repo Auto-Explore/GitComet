@@ -129,9 +129,7 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
 #[gpui::test]
 fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(51);
     let state_with = |message: Option<&str>, rev: u64| {
@@ -206,9 +204,7 @@ fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAp
 #[gpui::test]
 fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_a = gitcomet_state::model::RepoId(41);
     let repo_b = gitcomet_state::model::RepoId(42);
@@ -295,9 +291,7 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
 #[gpui::test]
 fn merge_start_prefills_default_commit_message(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(43);
     let make_state = |merge_message: Option<&str>| {
@@ -375,9 +369,7 @@ fn recent_messages(
 #[gpui::test]
 fn amend_prefills_commit_message_from_previous_commit_when_empty(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(50);
     cx.update(|_window, app| {
@@ -414,9 +406,7 @@ fn amend_prefills_commit_message_from_previous_commit_when_empty(cx: &mut gpui::
 #[gpui::test]
 fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(51);
     cx.update(|_window, app| {
@@ -464,9 +454,7 @@ fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn amend_prefills_commit_message_once_recent_messages_load(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(52);
     cx.update(|_window, app| {
@@ -581,9 +569,7 @@ fn commit_click_dispatches_after_state_update_without_intermediate_redraw(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(44);
     let make_state = |staged_count: usize, local_actions_in_flight: u32| {
@@ -854,9 +840,7 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
 fn collapsing_a_pane_rerenders_the_cached_bottom_bar(cx: &mut gpui::TestAppContext) {
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(46);
     let repo = opening_repo_state(repo_id, Path::new("/tmp/repo-cached-bottom-bar-toggles"));
     cx.update(|window, app| {
@@ -896,9 +880,7 @@ fn collapsing_a_pane_rerenders_the_cached_bottom_bar(cx: &mut gpui::TestAppConte
 fn a_tiling_change_rerenders_the_cached_bottom_bar(cx: &mut gpui::TestAppContext) {
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(47);
     let repo = opening_repo_state(repo_id, Path::new("/tmp/repo-cached-bottom-bar-tiling"));
     cx.update(|window, app| {
@@ -1348,9 +1330,7 @@ fn background_repo_commit_success_drops_its_draft(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn commit_buttons_fill_their_frames(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             push_test_state(this, app_state_with_repo(staged_repo(45), RepoId(45)), cx);

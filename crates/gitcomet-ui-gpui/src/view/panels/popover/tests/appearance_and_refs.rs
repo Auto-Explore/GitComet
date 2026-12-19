@@ -55,8 +55,7 @@ fn combined_history_ref_groups_keep_exact_targets_and_toggle_with_keyboard(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo = ref_repo();
     let commit_id = repo.branches.ready().unwrap()[0].target.clone();
     let state = Arc::new(AppState {
@@ -121,8 +120,7 @@ fn refreshing_tags_keeps_compare_on_the_commit_below_an_expanded_branch(
     use crate::view::test_support::{push_test_state, redraw};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1200.), px(1800.)));
     let mut repo = ref_repo();
     let repo_id = repo.id;
@@ -223,8 +221,7 @@ fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppCont
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = ref_repo();
     let commit_id = repo.branches.ready().unwrap()[0].target.clone();
     let state_with = |repo: RepoState| {
@@ -392,8 +389,7 @@ fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn history_ref_submenus_share_the_sidebar_header_surface(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo = ref_repo();
     let commit_id = repo.branches.ready().unwrap()[0].target.clone();
     let state = Arc::new(AppState {
@@ -497,8 +493,7 @@ fn history_ref_submenus_share_the_sidebar_header_surface(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn the_push_menu_disables_push_without_remotes_and_says_why(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let with_remote = ref_repo();
     let mut without_remotes = ref_repo();
     without_remotes.remotes = Loadable::Ready(Arc::new(Vec::new()));
@@ -549,8 +544,7 @@ fn the_push_menu_disables_push_without_remotes_and_says_why(cx: &mut gpui::TestA
 #[gpui::test]
 fn the_push_menu_keeps_force_push_last_and_fenced_off(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo = ref_repo();
     let state = Arc::new(AppState {
         active_repo: Some(repo.id),
@@ -608,8 +602,7 @@ fn lfs_push_menu_preserves_the_structured_upstream_remote(cx: &mut gpui::TestApp
     use gitcomet_core::domain::Upstream;
     use gitcomet_core::large_files::{LargeFileCommand, LargeFileSupport};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     // The first two upstreams have the same display label but target distinct remotes.
     for (remote, branch, expected) in [
         (Some("team/alice"), "main", "team/alice"),
@@ -691,8 +684,7 @@ fn tag_push_menu_keeps_actions_enabled_when_preview_is_unavailable_and_preserves
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = ref_repo();
     let request =
         super::super::tag_push::request(&repo, TagPushMode::All, &Default::default()).unwrap();
@@ -756,8 +748,7 @@ fn pull_controls_on_adjusted_branches_follow_annex_support_and_settings(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = ref_repo();
     let head = "adjusted/main(unlocked)";
     repo.head_branch = Loadable::Ready(head.into());

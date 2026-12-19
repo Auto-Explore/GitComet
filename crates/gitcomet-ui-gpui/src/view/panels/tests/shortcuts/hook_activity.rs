@@ -69,8 +69,7 @@ fn hook_activity_state_for_two_repos(
 #[gpui::test]
 fn silent_annex_command_exposes_stop_without_hooks_or_progress(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(730);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -103,8 +102,7 @@ fn silent_annex_command_exposes_stop_without_hooks_or_progress(cx: &mut gpui::Te
 #[gpui::test]
 fn lfs_transfer_without_hooks_opens_activity_and_shows_progress(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(729);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -170,8 +168,7 @@ fn drag_activity_text(cx: &mut gpui::VisualTestContext, key: &'static str) {
 #[gpui::test]
 fn hook_activity_text_selects_copies_and_keeps_run_clicks(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     let repo_id = RepoId(720);
     let mut repo = shortcut_fixture_repo(
@@ -275,8 +272,7 @@ fn hook_activity_text_selects_copies_and_keeps_run_clicks(cx: &mut gpui::TestApp
 #[gpui::test]
 fn hook_activity_live_output_preserves_selection_and_view(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     let repo_id = RepoId(722);
     let mut repo = shortcut_fixture_repo(
@@ -409,8 +405,7 @@ fn activity_text_input_is_empty_selection(
 #[gpui::test]
 fn hook_activity_minimized_indicator_is_repository_specific(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let first = shortcut_fixture_repo(
         RepoId(723),
         &std::env::temp_dir().join("hook-first"),
@@ -484,8 +479,7 @@ fn hook_activity_minimized_indicator_is_repository_specific(cx: &mut gpui::TestA
 #[gpui::test]
 fn hook_activity_text_layout_and_selected_fill_across_appearances(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = shortcut_fixture_repo(
         RepoId(725),
         &std::env::temp_dir().join("hook-appearance"),
@@ -597,9 +591,7 @@ fn hook_activity_text_layout_and_selected_fill_across_appearances(cx: &mut gpui:
 #[gpui::test]
 fn hook_activity_dialog_only_hides_progress_for_its_own_repository(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let first_id = RepoId(718);
     let second_id = RepoId(719);
     let first_commit = CommitId("7187187187187187".into());
@@ -681,9 +673,7 @@ fn hook_activity_dialog_only_suppresses_completion_for_its_own_repository(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let first_id = RepoId(720);
     let second_id = RepoId(721);
     let first_commit = CommitId("7207207207207207".into());
@@ -763,9 +753,7 @@ fn hook_activity_auto_opens_centered_and_minimizes_to_compact_progress(
     // Measures Compact layout; a fresh session now defaults to Comfortable.
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(714);
     let commit_id = CommitId("7147147147147147".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -1236,9 +1224,7 @@ fn hook_activity_stays_minimized_when_another_overlay_blocks_auto_open(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(717);
     let commit_id = CommitId("7177177177177177".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -1334,9 +1320,7 @@ fn running_fetch(operation_id: u64, percent: Option<u8>) -> GitHookOperation {
 #[gpui::test]
 fn operation_progress_card_shows_git_meter_and_stops_the_operation(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(731);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -1397,8 +1381,7 @@ fn pull_monitor_opens_exact_command_details_and_can_stop_while_silent(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(751);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -1482,8 +1465,7 @@ fn pull_keeps_a_direct_stop_control_when_another_repository_starts_hooks(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(753);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -1568,9 +1550,7 @@ fn pull_keeps_a_direct_stop_control_when_another_repository_starts_hooks(
 #[gpui::test]
 fn hook_runs_stay_out_of_the_operation_progress_lane(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(732);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -1601,9 +1581,7 @@ fn hook_runs_stay_out_of_the_operation_progress_lane(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn maintenance_recommendation_stays_until_answered(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(741);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -1686,9 +1664,7 @@ fn maintenance_progress_card_explains_the_wait() {
 fn operation_progress_card_keeps_percentage_and_counts_steady(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(733);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -1959,9 +1935,7 @@ fn operation_progress_card_keeps_percentage_and_counts_steady(cx: &mut gpui::Tes
 fn fetch_progress_card_keeps_its_height_from_the_first_frame(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(734);
     let mut repo = shortcut_fixture_repo(
         repo_id,
@@ -2030,9 +2004,7 @@ fn fetch_progress_card_keeps_its_height_from_the_first_frame(cx: &mut gpui::Test
 fn clone_progress_card_keeps_percentage_steady(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let dest = Arc::new(std::env::temp_dir().join("clone_steady_test"));
     let mut expected_percent_bounds = None;
     for (seq, percent) in [(1_u64, 0_u8), (2, 9), (3, 45), (4, 100)] {
@@ -2071,9 +2043,7 @@ fn clone_progress_card_keeps_percentage_steady(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn progress_follows_feedback_while_other_state_changes_beside_it(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = |id: u64| {
         shortcut_fixture_repo(
             RepoId(id),
@@ -2154,9 +2124,7 @@ fn progress_already_reported_when_the_window_attaches_is_shown(cx: &mut gpui::Te
         .push(running_fetch(762, Some(30)));
     repo.feedback_mut().hook_activity_rev = 1;
     store.replace_snapshot_for_test(app_state_with_active_repo(repo));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     draw_and_drain_test_window(cx);
     let lane = cx.update(|_window, app| {
         view.read(app)
@@ -2212,8 +2180,7 @@ fn run_post_merge_pull(
     before_draw: impl FnOnce(&mut GitCometView) + 'static,
 ) -> AutoOpenOutcome {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |view, cx| {
             view.update_ui_preferences(cx, move |preferences| {
@@ -2335,8 +2302,7 @@ fn activity_never_leaves_a_failure_to_its_notice(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn activity_never_keeps_an_lfs_transfer_in_its_progress_notice(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |view, cx| {
             view.update_ui_preferences(cx, |preferences| {

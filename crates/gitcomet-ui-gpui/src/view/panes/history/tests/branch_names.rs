@@ -91,8 +91,7 @@ fn assert_ref_node_paint(
 #[gpui::test]
 fn history_selection_settles_frames_in_the_deterministic_runtime(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(size(px(1400.0), px(900.0)));
     let page = Arc::new(log_page(
         (0..5)
@@ -155,8 +154,7 @@ fn history_repeated_author_dot_animates_with_cached_selection_frames(
 ) {
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(size(px(1400.0), px(900.0)));
     let page = Arc::new(log_page(
         (0..5)
@@ -310,8 +308,7 @@ fn history_branch_names_repositions_headers_and_separates_hover_regions(
 ) {
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(size(px(1400.0), px(900.0)));
     let page = Arc::new(log_page(
         vec![

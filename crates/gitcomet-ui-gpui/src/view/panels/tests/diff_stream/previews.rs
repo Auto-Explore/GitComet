@@ -49,8 +49,7 @@ fn image_stream(
     comparison: bool,
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..20).map(|ix| format!("shot_{ix:02}.png")).collect();
     let path = &paths[0];
     apply_state(cx, &view, stream_state(&paths, path));
@@ -144,8 +143,7 @@ fn the_image_toolbar_operates_on_the_streams_comparison(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn loading_pictures_does_not_change_the_stream_extent(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("shot_{ix:02}.png")).collect();
     apply_state(cx, &view, stream_state(&paths, &paths[0]));
     let (_, tops) = stream_scroll(cx, &view);
@@ -168,8 +166,7 @@ fn a_picture_detected_by_its_bytes_keeps_its_viewport_after_unloading(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut paths: Vec<_> = (0..20).map(|ix| format!("shot_{ix:02}.png")).collect();
     paths[0] = "drawing".to_string();
     apply_state(cx, &view, stream_state(&paths, &paths[0]));
@@ -195,8 +192,7 @@ fn a_picture_detected_by_its_bytes_keeps_its_viewport_after_unloading(
 #[gpui::test]
 fn svg_and_diagram_headings_swap_their_own_preview_for_source(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     for (path, body, text) in [
         (
             "drawing.svg",
@@ -262,8 +258,7 @@ fn svg_and_diagram_headings_swap_their_own_preview_for_source(cx: &mut gpui::Tes
 #[gpui::test]
 fn markdown_keeps_the_last_code_block_above_the_next_heading(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let path = "NOTES.md";
     cx.simulate_resize(gpui::size(px(1580.0), px(980.0)));
     apply_state(cx, &view, stream_state(&[path.into(), "z.rs".into()], path));
@@ -313,8 +308,7 @@ fn markdown_can_switch_between_collapsed_source_and_a_flowing_preview(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let path = "README.md";
     apply_state(cx, &view, stream_state(&[path.into(), "z.md".into()], path));
     cx.update(|_, app| {
@@ -418,8 +412,7 @@ pub(super) fn counted_stream(
 #[gpui::test]
 fn reading_a_long_file_does_not_resize_every_unopened_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(
         cx,
@@ -446,8 +439,7 @@ fn reading_a_long_file_does_not_resize_every_unopened_file(cx: &mut gpui::TestAp
 #[gpui::test]
 fn new_files_are_counted_once_even_in_collapsed_mode(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(
         cx,
@@ -501,8 +493,7 @@ fn check_picture_boundary(cx: &mut gpui::TestAppContext, path: &str, body: Strin
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(path), &body).unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = [path.to_string(), "shot.png".into(), "shot2.png".into()];
     let mut state = counted_stream(
         &paths,
@@ -570,8 +561,7 @@ fn check_picture_boundary(cx: &mut gpui::TestAppContext, path: &str, body: Strin
 fn markdown_approval_survives_scrolling_but_not_policy_changes(cx: &mut gpui::TestAppContext) {
     use crate::view::RemoteMarkdownImagePolicy::{AskBeforeLoading, NeverLoad};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.md")).collect();
     let url = "https://example.invalid/icon.png";
     let policy = |cx: &mut gpui::VisualTestContext, next| {
@@ -621,8 +611,7 @@ fn markdown_approval_survives_scrolling_but_not_policy_changes(cx: &mut gpui::Te
 fn markdown_approval_follows_the_image_policy_for_live_sections(cx: &mut gpui::TestAppContext) {
     use crate::view::RemoteMarkdownImagePolicy;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let set_policy = |cx: &mut gpui::VisualTestContext, policy| {
         cx.update(|_, app| {
             view.update(app, |root, cx| {
@@ -664,8 +653,7 @@ fn an_added_markdown_document_opens_at_its_heading_without_switching_modes(
     let markdown = "# Introduction\n\nA paragraph.\n\n".repeat(90);
     std::fs::write(dir.path().join("new.md"), &markdown).unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = ["a.rs".to_string(), "new.md".into(), "shot.png".into()];
     let mut state = counted_stream(&paths, FileStatusKind::Untracked, 360);
     let repo = &mut Arc::make_mut(&mut state).repos[0];
@@ -703,8 +691,7 @@ fn whole_markdown_files_use_one_margin_bar_without_tinting_the_blocks(
     let content = "# Title\n\nText.\n\n| Key | Value |\n| --- | --- |\n| A | B |\n";
     for side in [DiffPreviewTextSide::Old, DiffPreviewTextSide::New] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         apply_state(cx, &view, stream_state(&[path.into(), "z.md".into()], path));
         cx.update(|_, app| {
             view.update(app, |root, cx| {
@@ -771,8 +758,7 @@ fn the_viewed_file_supplies_the_bottom_bars_text_tools(cx: &mut gpui::TestAppCon
         }))
     };
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let path = "file.txt";
     apply_state(
         cx,
@@ -799,8 +785,7 @@ fn the_viewed_file_supplies_the_bottom_bars_text_tools(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn a_narrow_heading_offers_the_same_actions_in_a_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let path = "folder/with/a/long/path/somefile.rs";
     apply_state(cx, &view, stream_state(&[path.into(), "z.rs".into()], path));
     cx.simulate_resize(gpui::size(px(1040.0), px(900.0)));
@@ -825,8 +810,7 @@ fn a_narrow_heading_offers_the_same_actions_in_a_menu(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn search_reads_a_rendered_document_below_the_viewport(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = [
         "first.png".to_string(),
         "second.png".into(),

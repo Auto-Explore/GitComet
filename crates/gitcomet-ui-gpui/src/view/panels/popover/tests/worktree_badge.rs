@@ -682,8 +682,7 @@ mod badges {
         repo_id: RepoId,
     ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
         cx.update(|window, app| {
             crate::app::bind_text_input_keys_for_test(app);
@@ -1037,8 +1036,7 @@ mod badges {
     #[gpui::test]
     fn no_badges_without_an_active_repo(cx: &mut gpui::TestAppContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (_view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (_view, cx) = GitCometView::open_test_window(cx, store, events);
         redraw(cx);
 
         assert!(cx.debug_bounds("worktree_badge").is_none());
@@ -1202,8 +1200,7 @@ fn review_regression_picking_a_worktree_open_elsewhere_uses_the_invoking_window(
 
     let (opened_tx, opened_rx) = std::sync::mpsc::channel();
     let (store, events) = AppStore::new_test(Arc::new(RecordingOpenBackend(opened_tx)));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     cx.update(|window, app| {
         view.update(app, |this, cx| {

@@ -11,9 +11,7 @@ use gitcomet_core::domain::{CommitDetails, CommitFileChange};
 #[gpui::test]
 fn a_section_that_loads_again_reads_a_new_session(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
@@ -48,8 +46,7 @@ fn a_section_that_loads_again_reads_a_new_session(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn a_tab_size_chosen_through_the_section_survives_unloading(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, &paths[0]));
     let viewed = |cx: &mut gpui::VisualTestContext| {
@@ -162,9 +159,7 @@ fn space_in_a_focused_file_stages_without_closing_or_retargeting_the_stream(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
@@ -199,9 +194,7 @@ fn space_in_a_focused_file_stages_without_closing_or_retargeting_the_stream(
 #[gpui::test]
 fn the_stage_chord_in_a_focused_file_does_not_retarget_its_section(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
@@ -226,9 +219,7 @@ fn the_stage_chord_in_a_focused_file_does_not_retarget_its_section(cx: &mut gpui
 #[gpui::test]
 fn escape_in_a_focused_file_moves_to_the_file_list(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
@@ -258,9 +249,7 @@ fn escape_in_a_focused_file_moves_to_the_file_list(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn layout_and_blame_shortcuts_apply_only_to_the_viewed_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
@@ -315,8 +304,7 @@ fn file_headings_copy_the_filename_even_when_the_path_is_clipped_or_pinned(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = [
         "a/mod.rs".to_string(),
         "b/a/long/path/with/a/longer/name/than/the/available/space/Résumé 2.rs".into(),
@@ -420,8 +408,7 @@ fn compact_file_headings_have_thin_dividers_and_only_the_selection_is_tinted(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     apply_state(
         cx,
         &view,
@@ -447,8 +434,7 @@ fn file_headings_keep_fading_when_pinned_and_settle_immediately_with_reduced_mot
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = (0..10)
         .map(|ix| format!("file_{ix}.rs"))
         .collect::<Vec<_>>();
@@ -512,8 +498,7 @@ fn file_heading_choices_survive_unloading_and_the_pinned_heading_can_change_them
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, &paths[0]));
     cx.update(|_, app| {
@@ -621,9 +606,7 @@ fn closing_the_editor_restores_file_choices_only_in_the_same_stream(cx: &mut gpu
 #[gpui::test]
 fn the_editor_chord_in_a_focused_file_opens_the_panes_editor(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
@@ -665,9 +648,7 @@ fn the_editor_chord_in_a_focused_file_opens_the_panes_editor(cx: &mut gpui::Test
 #[gpui::test]
 fn whitespace_markers_and_scroll_sync_reach_every_live_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
@@ -709,9 +690,7 @@ fn whitespace_markers_and_scroll_sync_reach_every_live_file(cx: &mut gpui::TestA
 #[gpui::test]
 fn a_deleted_worktree_file_cannot_open_an_empty_editor(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let pane = diff_renderer(cx, &view);
     for mode in [DiffSelectionMode::Stream, DiffSelectionMode::Single] {
         let mut state = stream_state(&["gone.rs".into()], "gone.rs");
@@ -751,8 +730,7 @@ fn a_deleted_worktree_file_cannot_open_an_empty_editor(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn a_deferred_file_can_only_be_edited_after_show_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     apply_state(
         cx,
         &view,
@@ -782,9 +760,7 @@ fn a_deferred_file_can_only_be_edited_after_show_diff(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let pane = diff_renderer(cx, &view);
     let pictures = vec!["photo.png".to_string()];
@@ -846,8 +822,7 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
 #[gpui::test]
 fn a_copy_keeps_its_source_side_and_layout_controls(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = commit_stream_state(&["copy.rs".into(), "new.rs".into()], "copy.rs");
     let repo = &mut Arc::make_mut(&mut state).repos[0];
     let Loadable::Ready(details) = &mut repo.history_state.commit_details else {
@@ -872,9 +847,7 @@ fn a_copy_keeps_its_source_side_and_layout_controls(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn a_changed_rename_source_retargets_the_live_session(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths = vec!["new.rs".to_string(), "other.rs".to_string()];
     apply_state(cx, &view, commit_stream_state(&paths, "new.rs"));
     drain_store_worker(&view, cx);
@@ -982,9 +955,7 @@ fn horizontal_scrollbars_follow_the_visible_part_of_a_long_diff(cx: &mut gpui::T
     use gpui::{Modifiers, MouseButton, point, px};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let path = "wide.txt";
     apply_state(
         cx,
@@ -1093,9 +1064,7 @@ fn ignore_case_applies_to_every_live_file(cx: &mut gpui::TestAppContext) {
     use crate::view::DiffCaseMode;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..4).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);

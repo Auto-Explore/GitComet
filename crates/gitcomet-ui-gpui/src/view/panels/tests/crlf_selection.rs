@@ -152,9 +152,7 @@ pub(super) fn drag_between_alpha_and_gamma(
 fn crlf_preview_drag_paints_every_row_and_preserves_copy(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     let path = std::path::PathBuf::from("selection.razor");
     let repo_id = gitcomet_state::model::RepoId(9901);

@@ -1,6 +1,16 @@
 use super::*;
 use std::time::Duration;
 
+impl GitCometView {
+    pub(crate) fn open_test_window(
+        cx: &mut gpui::TestAppContext,
+        store: AppStore,
+        events: smol::channel::Receiver<StoreEvent>,
+    ) -> (Entity<Self>, &mut gpui::VisualTestContext) {
+        cx.add_window_view(|window, cx| Self::new(store, events, None, window, cx))
+    }
+}
+
 pub(in crate::view) fn stash_target(
     index: usize,
     id: &str,

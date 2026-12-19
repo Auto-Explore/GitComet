@@ -52,6 +52,7 @@ def measure(output, samples, schedule, threads, nextest_profile="ci", ui_threads
         "platform": sys.platform, "machine": platform.machine(), "cpus": os.cpu_count(),
         "os_version": platform.version(), "runner_image": os.environ.get("ImageVersion"),
         "profile": build.get("profile"), "selection": build.get("selection"),
+        "build_experiment": build.get("build_experiment", "baseline"),
         "rust": subprocess.check_output(["rustc", "-Vv"], text=True).strip(),
         "job": "/".join(os.environ.get(key, "local") for key in
                         ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB", "RUNNER_NAME")),

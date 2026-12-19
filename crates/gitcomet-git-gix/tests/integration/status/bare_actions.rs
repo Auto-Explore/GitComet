@@ -14,9 +14,14 @@ use std::sync::Arc;
 fn fixture() -> (tempfile::TempDir, Arc<dyn GitRepository>) {
     let dir = tempfile::tempdir().unwrap();
     init_bare(dir.path(), true);
-    run_git(dir.path(), &["config", "user.name", "Test"]);
-    run_git(dir.path(), &["config", "user.email", "test@example.com"]);
-    run_git(dir.path(), &["config", "commit.gpgsign", "false"]);
+    gitcomet_core::test_support::git_fixture::append_config_file(
+        &dir.path().join("config"),
+        &[
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+        ],
+    );
     let repo = GixBackend.open(dir.path()).unwrap();
     (dir, repo)
 }

@@ -3,8 +3,7 @@ use super::*;
 #[gpui::test]
 fn escape_from_sidebar_does_not_enter_review_files(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     open_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
@@ -28,8 +27,7 @@ fn escape_from_sidebar_does_not_enter_review_files(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn escape_from_unrelated_diff_does_not_open_first_status_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut repo = working_copy_repo(&[], &["unrelated.rs"]);
     repo.diff_state.diff_target = Some(DiffTarget::commit(
@@ -58,8 +56,7 @@ fn escape_from_unrelated_diff_does_not_open_first_status_file(cx: &mut gpui::Tes
 #[gpui::test]
 fn reopened_file_search_does_not_consume_old_escape(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     cx.simulate_keystrokes("enter");
     wait_until_store_diff_target_path(cx, &view, std::path::Path::new("a.rs"));
@@ -76,8 +73,7 @@ fn reopened_file_search_does_not_consume_old_escape(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn returning_to_graph_ends_temporary_diff_engine(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     open_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
@@ -116,8 +112,7 @@ fn returning_to_graph_ends_temporary_diff_engine(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn landing_pending_jump_does_not_also_advance_a_change(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     open_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
@@ -192,8 +187,7 @@ fn preview_fixture(
 #[gpui::test]
 fn alt_arrows_navigate_from_whole_file_preview(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let _dir = preview_fixture(cx, &view, false);
     cx.simulate_keystrokes("alt-down");
     wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
@@ -201,8 +195,7 @@ fn alt_arrows_navigate_from_whole_file_preview(cx: &mut gpui::TestAppContext) {
 
 fn page_preview(cx: &mut gpui::TestAppContext, markdown: bool) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let _dir = preview_fixture(cx, &view, markdown);
     cx.simulate_keystrokes("pagedown");
     draw_and_drain_test_window(cx);
@@ -249,8 +242,7 @@ fn page_keys_scroll_visible_markdown_preview(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn status_list_does_not_forward_diff_only_keys(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut repo = working_copy_repo(&[], &["a.rs"]);
     repo.diff_state.diff_target = Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged));
@@ -276,8 +268,7 @@ fn status_list_does_not_forward_diff_only_keys(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn tab_navigation_reaches_graph_and_file_lists(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut reached_graph = false;
     let mut reached_files = false;

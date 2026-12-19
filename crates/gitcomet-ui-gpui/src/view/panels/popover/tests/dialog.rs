@@ -32,8 +32,7 @@ fn assert_popover_open(view: &gpui::Entity<GitCometView>, app: &gpui::App, expec
 #[gpui::test]
 fn force_push_confirm_renders_cancel_hint(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -52,8 +51,7 @@ fn force_push_confirm_renders_cancel_hint(cx: &mut gpui::TestAppContext) {
 fn stash_prompt_renders_cancel_hint(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) =
         super::branch::create_tracking_store("stash_prompt_renders_cancel_hint");
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -67,8 +65,7 @@ fn stash_prompt_renders_cancel_hint(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn reset_prompt_renders_cancel_hint(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -129,8 +126,7 @@ fn force_push_confirm_overwrites_only_the_remote_tip_it_showed(cx: &mut gpui::Te
         })
     };
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let show = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
@@ -189,8 +185,7 @@ fn merge_commit_confirm_runs_the_merge_mode_it_was_opened_for(cx: &mut gpui::Tes
             ..AppState::test_default()
         });
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|window, app| {
             crate::app::bind_text_input_keys_for_test(app);
             view.update(app, |this, cx| {
@@ -258,8 +253,7 @@ fn special_remote_banner_confirms_or_removes_a_remote_someone_else_configured(
         ..AppState::test_default()
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         view.update(app, |this, cx| {
@@ -312,8 +306,7 @@ fn special_remote_banner_confirms_or_removes_a_remote_someone_else_configured(
 #[gpui::test]
 fn force_push_confirm_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -337,8 +330,7 @@ fn force_push_confirm_escape_closes(cx: &mut gpui::TestAppContext) {
 fn stash_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) =
         super::branch::create_tracking_store("stash_prompt_escape_closes");
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -357,8 +349,7 @@ fn stash_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn reset_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -385,8 +376,7 @@ fn reset_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn pull_reconcile_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -409,8 +399,7 @@ fn pull_reconcile_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn terminal_shutdown_confirm_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -436,8 +425,7 @@ fn terminal_shutdown_confirm_escape_closes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn discard_changes_confirm_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -464,8 +452,7 @@ fn discard_changes_confirm_escape_closes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn submodule_change_pointer_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -548,8 +535,7 @@ fn gitignore_pattern_text(view: &gpui::Entity<GitCometView>, app: &gpui::App) ->
 #[gpui::test]
 fn add_to_gitignore_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -576,8 +562,7 @@ fn add_to_gitignore_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn add_to_gitignore_prompt_prefills_the_anchored_file_pattern(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -606,8 +591,7 @@ fn add_to_gitignore_prompt_prefills_the_anchored_file_pattern(cx: &mut gpui::Tes
 #[gpui::test]
 fn add_to_gitignore_prompt_scope_switch_rewrites_the_pattern(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -648,8 +632,7 @@ fn add_to_gitignore_prompt_scope_switch_rewrites_the_pattern(cx: &mut gpui::Test
 #[gpui::test]
 fn add_to_gitignore_prompt_submits_the_hand_edited_pattern(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -750,8 +733,7 @@ fn prompts_use_the_shared_shell_pieces() {
 #[gpui::test]
 fn long_truncated_values_never_widen_their_dialog(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -813,8 +795,7 @@ impl gpui::Render for HostedForm {
 #[gpui::test]
 fn hosted_extension_dialog_keeps_tab_inside(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);

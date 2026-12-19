@@ -82,8 +82,7 @@ fn open_popover(
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let repo_id = repo.id;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         view.update(app, |this, cx| {

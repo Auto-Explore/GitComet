@@ -74,9 +74,7 @@ fn three_hunk_diff(target: DiffTarget) -> gitcomet_core::domain::Diff {
 #[gpui::test]
 fn split_untracked_file_navigation_stays_within_untracked_section(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(703);
     let commit_id = CommitId("cafebabecafebabe".into());
@@ -137,9 +135,7 @@ fn split_tracked_file_navigation_does_not_cross_into_untracked_section(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(704);
     let commit_id = CommitId("deadc0dedeadc0de".into());
@@ -198,9 +194,7 @@ fn split_tracked_file_navigation_does_not_cross_into_untracked_section(
 #[gpui::test]
 fn commit_details_file_navigation_scrolls_selected_row_into_view(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(7051);
     let commit_id = CommitId("fedcba0987654321".into());
@@ -274,9 +268,7 @@ fn commit_details_file_navigation_scrolls_selected_row_into_view(cx: &mut gpui::
 #[gpui::test]
 fn commit_details_file_list_keys_preview_without_moving_focus(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(7053);
     let commit_id = CommitId("0123456789abcdef".into());
@@ -392,9 +384,7 @@ fn commit_details_text_input_f4_navigates_files_without_stealing_focus(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(7052);
     let commit_id = CommitId("1122334455667788".into());
@@ -472,9 +462,7 @@ fn commit_details_text_input_f4_navigates_files_without_stealing_focus(
 #[gpui::test]
 fn comparison_diff_steps_through_range_files_with_arrows_and_f1_f4(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70521);
     let tip = CommitId("aabbccddeeff0011".into());
@@ -581,9 +569,7 @@ fn commit_message_text_input_change_navigation_shortcuts_move_diff_without_steal
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70532);
     let commit_id = CommitId("8899aabbccddef11".into());
@@ -765,9 +751,7 @@ fn create_branch_popover_text_input_f4_navigates_diff_without_closing_popover(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(7054);
     let commit_id = CommitId("0102030405060708".into());
@@ -865,9 +849,7 @@ fn create_branch_popover_text_input_f1_navigates_previous_diff_without_closing_p
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70541);
     let commit_id = CommitId("0102030405060718".into());
@@ -949,9 +931,7 @@ fn create_branch_popover_text_input_f1_navigates_previous_diff_without_closing_p
 #[gpui::test]
 fn non_text_context_menu_focus_f4_uses_app_level_diff_navigation(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70561);
     let commit_id = CommitId("abcdef0011223355".into());
@@ -1003,9 +983,7 @@ fn switching_diff_content_mode_restores_diff_panel_focus_for_change_navigation(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70566);
     let commit_id = CommitId("abcdef00112233aa".into());
@@ -1132,9 +1110,7 @@ fn switching_change_tracking_view_restores_diff_panel_focus_for_adjacent_navigat
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(705);
     let commit_id = CommitId("1234567812345678".into());
@@ -1233,9 +1209,7 @@ fn image_toolbar_preserves_file_navigation_and_staging_at_normal_window_widths(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     let paths = ["first.png", "second.png", "third.png"].map(std::path::PathBuf::from);
     let mut repo = simple_worktree_repo(
@@ -1320,9 +1294,7 @@ fn assert_diff_tooltips(cx: &mut gpui::VisualTestContext, controls: &[(&'static 
 #[gpui::test]
 fn diff_controls_show_shortcuts_or_explain_why_they_are_disabled(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70568);
     let commit_id = CommitId("abcdef001122338c".into());
@@ -1405,9 +1377,7 @@ fn diff_controls_show_shortcuts_or_explain_why_they_are_disabled(cx: &mut gpui::
 #[gpui::test]
 fn diff_navigation_hints_at_the_last_file_and_change(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     let paths = ["src/first.rs", "src/lib.rs"].map(std::path::PathBuf::from);
     let mut repo = simple_worktree_repo(
