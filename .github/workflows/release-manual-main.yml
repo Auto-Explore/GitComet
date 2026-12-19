@@ -132,6 +132,10 @@ jobs:
     timeout-minutes: 20
     needs: validate
     environment: release
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
     outputs:
       release_id: ${{ steps.create_release.outputs.release_id }}
     steps:
@@ -152,18 +156,26 @@ jobs:
         id: create_release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
         run: |
           set -euo pipefail
-          tag="${{ needs.validate.outputs.tag }}"
-          prerelease="${{ needs.validate.outputs.prerelease }}"
+          previous_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ -z "$previous_tag" ]; then
+            echo "::error title=No previous release::Release notes thank reporters since the previous release, and none is published."
+            exit 1
+          fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          python3 scripts/ci/release_thanks.py generate --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --target "$GITHUB_SHA" --previous-tag "$previous_tag" > "$notes"
 
-          args=(release create "$tag" --repo "$GITHUB_REPOSITORY" --title "GitComet $tag" --target "$GITHUB_SHA" --generate-notes --draft)
-          if [ "$prerelease" = "true" ]; then
+          args=(release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "GitComet $TAG" --target "$GITHUB_SHA" --notes-file "$notes" --draft)
+          if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
 
           gh "${args[@]}"
-          release_id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id --jq '.id')"
+          release_id="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json id --jq '.id')"
           echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
 
   build_and_upload:

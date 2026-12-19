@@ -245,6 +245,16 @@ The release workflow `.github/workflows/build-release-artifacts.yml` builds and 
 - macOS: DMG + tar.gz for `arm64` and `x86_64`
 - Homebrew cask asset: `gitcomet.rb` (generated from macOS DMG artifacts and Linux AppImages plus their SHA256 values)
 
+### Release notes
+
+`.github/workflows/release-manual-main.yml` writes the notes with `scripts/ci/release_thanks.py generate`. They hold GitHub's generated list of merged PRs, then a "Thanks to everyone who reported issues" section. That section credits each issue a PR in the release links with `Fixes #N`, and each issue closed as completed since the previous release's tagged commit. Bots are skipped, and so is any issue the previous release already thanked, so an issue closed late is thanked in the next release.
+
+To thank reporters in a release that is already published, give the issues as numbers, `#N` or issue URLs:
+
+```bash
+python3 scripts/ci/release_thanks.py add --repo Auto-Explore/GitComet --tag v0.3.7 812 https://github.com/Auto-Explore/GitComet/issues/821
+```
+
 ### Homebrew deployment
 
 To push `Casks/gitcomet.rb` into a Homebrew tap repo automatically on release:
