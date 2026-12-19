@@ -1,14 +1,17 @@
 # Leave room for non-validation caches and replacement bundles.
 allowance_bytes = 8_200_000_000
 
+# Each budget is the bundle's measured size plus an equal share, about 250 MiB, of what the
+# allowance leaves. docs/ci-performance-plan.md holds the measurements; split again from new ones.
+
 # One bundle per OS family containing downloads, the index, Git databases and checkouts.
 [sources_mib]
-linux = 640
-darwin = 640
-windows = 1088
+linux = 800
+darwin = 800
+windows = 1196
 
 # Per compatible image. Intel can keep two during runner image rollouts.
 [compiled_mib]
-macos15-x64-workspace-ci-test = 1024
-windows-x64-workspace-ci-test = 1536
-windows-arm64-workspace-ci-test = 1536
+macos15-x64-workspace-ci-test = 1064
+windows-x64-workspace-ci-test = 1408
+windows-arm64-workspace-ci-test = 1408
