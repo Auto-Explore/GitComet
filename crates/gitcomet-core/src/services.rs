@@ -2645,7 +2645,7 @@ pub trait GitRepository: Send + Sync {
             crate::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
             crate::remote_url::RemoteUrlPolicy::default(),
         )
-        .map(drop)
+        .and_then(|report| report.failure().map_or(Ok(()), Err))
     }
 
     /// Checks a first-level submodule out at the commit this repository

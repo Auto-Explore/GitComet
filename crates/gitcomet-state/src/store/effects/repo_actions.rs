@@ -1075,7 +1075,7 @@ fn schedule_submodule_checkout(
             // What the other submodules did is reported either way; a
             // failed one fails the action.
             let result = result.and_then(|report| {
-                let failed = checkout_failure(&report.failed);
+                let failed = report.failure();
                 if !report.is_empty() {
                     send_or_log(
                         &msg_tx,
@@ -1096,16 +1096,6 @@ fn schedule_submodule_checkout(
             );
         },
     );
-}
-
-fn checkout_failure(failed: &[(PathBuf, String)]) -> Option<Error> {
-    (!failed.is_empty()).then(|| {
-        let reasons = failed
-            .iter()
-            .map(|(path, reason)| format!("Could not check out {}: {reason}", path.display()))
-            .collect::<Vec<_>>();
-        Error::new(ErrorKind::Backend(reasons.join(". ")))
-    })
 }
 
 /// The mutation gates of the loaded repositories at `paths` in `parent`,
