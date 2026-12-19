@@ -93,6 +93,7 @@ pub struct UiSession {
     pub check_for_updates_on_startup: Option<bool>,
     pub auto_save_file_edits: Option<bool>,
     pub open_next_file_after_last_change: Option<bool>,
+    pub commit_message_auto_wrap: Option<bool>,
     pub mergetool_auto_advance: Option<bool>,
     pub mergetool_collapse_unchanged: Option<bool>,
     pub mergetool_output_scroll_sync: Option<bool>,
@@ -316,6 +317,8 @@ pub(crate) struct UiSessionFile {
     auto_save_file_edits: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     open_next_file_after_last_change: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    commit_message_auto_wrap: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     mergetool_auto_advance: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
@@ -633,6 +636,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         check_for_updates_on_startup: file.check_for_updates_on_startup,
         auto_save_file_edits: file.auto_save_file_edits,
         open_next_file_after_last_change: file.open_next_file_after_last_change,
+        commit_message_auto_wrap: file.commit_message_auto_wrap,
         mergetool_auto_advance: file.mergetool_auto_advance,
         mergetool_collapse_unchanged: file.mergetool_collapse_unchanged,
         mergetool_output_scroll_sync: file.mergetool_output_scroll_sync,

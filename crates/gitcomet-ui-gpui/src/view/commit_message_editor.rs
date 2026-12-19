@@ -253,6 +253,13 @@ impl CommitMessageEditor {
         self.summary.read(cx).focus_handle()
     }
 
+    /// Break description lines at git's 72 columns as they are typed.
+    pub(in crate::view) fn set_auto_wrap(&mut self, auto_wrap: bool, cx: &mut gpui::Context<Self>) {
+        self.body.update(cx, |input, cx| {
+            input.set_hard_wrap_column(auto_wrap.then_some(LINE_LIMIT), cx)
+        });
+    }
+
     pub(in crate::view) fn set_read_only(&mut self, read_only: bool, cx: &mut gpui::Context<Self>) {
         for input in [&self.summary, &self.body] {
             input.update(cx, |input, cx| input.set_read_only(read_only, cx));

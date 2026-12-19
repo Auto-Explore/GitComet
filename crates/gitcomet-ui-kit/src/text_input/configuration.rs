@@ -535,6 +535,11 @@ impl TextInput {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hard_wrap_column(&self) -> Option<usize> {
+        self.hard_wrap_column
+    }
+
     pub fn set_hard_wrap_column(&mut self, column: Option<usize>, cx: &mut Context<Self>) {
         if self.hard_wrap_column == column {
             return;

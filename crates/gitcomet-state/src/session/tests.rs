@@ -2737,6 +2737,31 @@ fn persist_ui_settings_round_trips_auto_save_file_edits() {
 }
 
 #[test]
+fn persist_ui_settings_round_trips_commit_message_auto_wrap() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    assert_eq!(load_from_path(&path).commit_message_auto_wrap, None);
+
+    let persist = |value: Option<bool>| {
+        persist_ui_settings_to_path(
+            UiSettings {
+                commit_message_auto_wrap: value,
+                ..UiSettings::default()
+            },
+            &path,
+        )
+        .expect("persist");
+    };
+    persist(Some(false));
+    assert_eq!(load_from_path(&path).commit_message_auto_wrap, Some(false));
+    // A write that says nothing about the toggle keeps it.
+    persist(None);
+    assert_eq!(load_from_path(&path).commit_message_auto_wrap, Some(false));
+    persist(Some(true));
+    assert_eq!(load_from_path(&path).commit_message_auto_wrap, Some(true));
+}
+
+#[test]
 fn persist_ui_settings_round_trips_open_next_file_after_last_change() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();

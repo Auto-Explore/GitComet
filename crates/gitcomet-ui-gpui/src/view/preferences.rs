@@ -355,12 +355,15 @@ impl Default for HistoryPreferences {
 pub(super) struct StagingPreferences {
     /// Open the next file once the open one has no changes left in its list.
     pub(super) open_next_file_after_last_change: bool,
+    /// Break commit message lines at 72 columns as they are typed.
+    pub(super) commit_message_auto_wrap: bool,
 }
 
 impl Default for StagingPreferences {
     fn default() -> Self {
         Self {
             open_next_file_after_last_change: true,
+            commit_message_auto_wrap: true,
         }
     }
 }
@@ -524,6 +527,7 @@ impl UiPreferences {
                 open_next_file_after_last_change: session
                     .open_next_file_after_last_change
                     .unwrap_or(true),
+                commit_message_auto_wrap: session.commit_message_auto_wrap.unwrap_or(true),
             },
             file_lists: FileListPreferences {
                 layout: session

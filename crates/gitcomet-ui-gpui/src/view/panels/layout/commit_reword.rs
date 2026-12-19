@@ -557,7 +557,15 @@ impl DetailsPaneView {
                     .child(
                         div()
                             .mr_auto()
-                            .child(self.commit_reword_message_readout.clone()),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(self.commit_reword_message_readout.clone())
+                            .child(self.commit_message_wrap_toggle(
+                                "commit_reword_wrap_toggle",
+                                theme,
+                                cx,
+                            )),
                     )
                     .child(cancel)
                     .child(update),
