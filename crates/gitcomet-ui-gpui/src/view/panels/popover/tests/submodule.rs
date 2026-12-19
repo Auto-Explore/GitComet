@@ -500,7 +500,7 @@ fn the_checkout_prompt_buttons_fit_its_dialog_at_double_zoom(cx: &mut gpui::Test
                 risk("vendor/lib", false, true),
             ],
         ),
-        // An update: "Branch and check out" alone.
+        // An update: "Branch and update" alone.
         (
             SubmoduleCheckoutOperation::UpdateToRecorded {
                 path: "vendor/lib".into(),

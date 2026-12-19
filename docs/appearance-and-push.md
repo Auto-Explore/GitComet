@@ -471,7 +471,8 @@ A submodule shows any state label immediately after its name, followed by
 its parent folder and branch. An amber label says how a first-level
 submodule's checkout stands against the recorded commit: **· 2 ahead**,
 **· 1 behind** or **· 2 ahead, 1 behind** counts commits, and **· changes**
-means uncommitted changes to tracked files inside. **· head mismatch** means
+means uncommitted changes to tracked files inside. A checkout that moved and
+has changes shows both, such as **· 1 behind, changes**. **· head mismatch** means
 the checkout moved but its commits are not there to count. A red warning
 marks a conflict or a missing entry in `.gitmodules`.
 
@@ -709,8 +710,9 @@ submodule.
 
 Right-click a first-level submodule whose checkout moved and choose
 **Update to recorded commit**, or press **Use recorded** in its details. The
-update is guarded like a discard, and its prompt has no **Leave checkout as
-is**. A nested submodule offers **Check out recorded commit** instead, which
+update is guarded like a discard, with **Stash and update**, **Branch and
+update** or **Keep work and update** in place of the discard's answers and no
+**Leave checkout as is**. A nested submodule offers **Check out recorded commit** instead, which
 loads it again at the recorded commit.
 
 ### Following moved pointers
