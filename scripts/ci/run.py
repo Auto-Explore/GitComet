@@ -489,10 +489,9 @@ def compiler_options(profile):
             for arg in ("--config", f"profile.ci-test.package.{package}.opt-level=0")]
 
 
-def compile_tests(context, profile, test_targets=()):
+def compile_tests(context, profile):
     directory = paths(context)
     selection = CONTEXTS[context]
-    targets = [arg for target in test_targets for arg in ("--test", target)]
     # Metadata cannot select packages, but must use the same feature switches.
     features = feature_args(selection)
     run(f"{context}-metadata", ["cargo", "metadata", "--format-version", "1", "--locked", *features],
@@ -505,7 +504,7 @@ def compile_tests(context, profile, test_targets=()):
     env = windows_linker_environment()
     if experiment == "fingerprints":
         env = dict(os.environ if env is None else env, CARGO_LOG="cargo::compiler::fingerprint=info")
-    run(f"{context}-compile", ["cargo", "nextest", "list", *selection, *targets,
+    run(f"{context}-compile", ["cargo", "nextest", "list", *selection,
         "--locked", "--cargo-profile", profile, *compiler_options(profile), "--timings",
         "--list-type", "binaries-only", "--message-format", "json",
         "--cargo-message-format", "json-render-diagnostics"],
@@ -527,7 +526,7 @@ def compile_tests(context, profile, test_targets=()):
     if not entries:
         raise RuntimeError(f"No tests discovered for {context}")
     (directory / "coverage.json").write_text(json.dumps({
-        **compiled_fingerprints(context, suites), "selection": [*selection, *targets], "profile": profile,
+        **compiled_fingerprints(context, suites), "selection": selection, "profile": profile,
         "build_experiment": experiment, "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
         "tests": entries,
     }, indent=2) + "\n", encoding="utf-8")
@@ -1014,11 +1013,9 @@ def smoke(context, target, selector, *, exact=False, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=["compile", "test", "watcher-stress", "doc", "display", "cmd-smoke", "command"])
+    parser.add_argument("phase", choices=["compile", "test", "watcher-stress", "doc", "display", "command"])
     parser.add_argument("--context", choices=CONTEXTS, default="workspace")
     parser.add_argument("--cargo-profile", default="ci-test")
-    parser.add_argument("--test-target", action="append", default=[],
-                        help="Compile only this integration target; repeat for multiple smoke targets")
     parser.add_argument("--name", default="command")
     parser.add_argument("--iterations", type=int, default=10, help="Independent watcher-stress repetitions")
     parser.add_argument("--schedule", choices=["serial", "balanced"], default="serial")
@@ -1030,8 +1027,6 @@ def main():
     parser.add_argument("--batch-pure-tests", choices=("auto", "on", "off"), default="auto",
                         help="Batch audited pure tests in libtest (auto enables on Windows)")
     args, extra = parser.parse_known_args()
-    if args.test_target and args.phase != "compile":
-        parser.error("--test-target requires compile")
     if args.resource_stats and args.phase != "test":
         parser.error("--resource-stats requires test")
     for option in ("nextest", "ui", "pure"):
@@ -1044,7 +1039,7 @@ def main():
         parser.error("--iterations must be positive")
     os.chdir(ROOT)
     if args.phase == "compile":
-        compile_tests(args.context, args.cargo_profile, args.test_target)
+        compile_tests(args.context, args.cargo_profile)
     elif args.phase == "test":
         execute(args.context, args.schedule, args.nextest_threads, args.nextest_profile,
                 args.ui_threads, args.batch_pure_tests, args.pure_threads, args.resource_stats)
@@ -1068,8 +1063,6 @@ def main():
             for target in ("mergetool_git_integration", "difftool_git_integration"):
                 smoke("app", target, "gui_default", env=env)
             smoke("workspace", "gitcomet_ui_gpui", "smoke_tests::component_rendering::smoke_view_renders_without_panicking", exact=True, env=env)
-    elif args.phase == "cmd-smoke":
-        smoke("app", "standalone_tool_mode_integration", "help_flag_exits_zero", exact=True)
     else:
         command = extra[1:] if extra[:1] == ["--"] else extra
         if not command:

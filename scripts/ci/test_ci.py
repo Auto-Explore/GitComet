@@ -2249,24 +2249,6 @@ class ApplicationProbeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "did not return LIB"):
                 runner.windows_linker_environment()
 
-    def test_compile_smoke_target_keeps_feature_metadata_and_selection(self):
-        suite = {"package-id": "app", "testcases": {"help_flag_exits_zero": {"ignored": False}}}
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(runner, "REPORTS", Path(directory)), \
-                patch.object(runner, "run", side_effect=nextest_compile_output) as run_mock, \
-                patch.object(runner, "windows_linker_environment", return_value=None), \
-                patch.object(runner, "prepare_runtime_binaries"), \
-                patch.object(runner, "package_names", return_value={"app": "gitcomet"}), \
-                patch.object(runner, "inventory", return_value={"rust-suites": {"smoke": suite}}), \
-                patch.object(runner.subprocess, "check_output", return_value="rust"):
-            runner.compile_tests("app", "ci-test", ["standalone_tool_mode_integration"])
-            calls = {call.args[0]: call.args[1] for call in run_mock.call_args_list}
-            self.assertNotIn("--test", calls["app-metadata"])
-            self.assertNotIn("--test", calls["app-features"])
-            self.assertIn("--test", calls["app-compile"])
-            coverage = json.loads((Path(directory) / "app/coverage.json").read_text())
-            self.assertEqual(coverage["selection"][-2:], ["--test", "standalone_tool_mode_integration"])
-
     def test_compile_keeps_cargo_messages_apart_from_the_binary_list(self):
         suite = {"package-id": "app", "testcases": {"help_flag_exits_zero": {"ignored": False}}}
         listing = {"rust-build-meta": {"target-directory": "target"}, "rust-binaries": {}}
