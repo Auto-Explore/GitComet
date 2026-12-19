@@ -2,7 +2,9 @@
 //! Callers read and write one message string; the split stays in here.
 
 use super::*;
-use gitcomet_core::commit_message::{self, CommitMessageParts};
+use gitcomet_core::commit_message::{self, CommitMessageParts, LINE_LIMIT, SUMMARY_SOFT_LIMIT};
+use palette::IntoColor;
+use tab_width::{DEFAULT_TAB_WIDTH, char_columns};
 
 /// How the two fields sit: inside a card that draws the border, or as two
 /// bordered fields.
@@ -14,11 +16,105 @@ pub(in crate::view) enum CommitMessageLayout {
 
 /// With the summary line above it, about the height of the old single box.
 const BODY_MIN_LINES: u32 = 3;
+/// Both fields count columns, and draw tabs, at the same width.
+const TAB_SIZE: usize = DEFAULT_TAB_WIDTH as usize;
+/// The body starts on the message's third line, under the blank one.
+const BODY_FIRST_LINE: usize = 3;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MessageField {
+    Summary,
+    Body,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LimitSeverity {
+    Warning,
+    Danger,
+}
+
+/// The git limit a line runs past.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct LimitCrossed {
+    limit: usize,
+    severity: LimitSeverity,
+}
+
+/// The caret's line in the whole message and its column, both 1-based;
+/// columns count tabs to the next tab stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) struct CaretPosition {
+    line: usize,
+    column: usize,
+    crossed: Option<LimitCrossed>,
+}
+
+fn columns(text: &str) -> usize {
+    text.chars()
+        .fold(0, |column, ch| column + char_columns(TAB_SIZE, ch, column))
+}
+
+/// The byte ranges of each line of `text` past `limit` columns.
+fn past_limit(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut line_start = 0;
+    for line in text.split('\n') {
+        let mut column = 0;
+        for (offset, ch) in line.char_indices() {
+            if column >= limit {
+                ranges.push(line_start + offset..line_start + line.len());
+                break;
+            }
+            column += char_columns(TAB_SIZE, ch, column);
+        }
+        line_start += line.len() + 1;
+    }
+    ranges
+}
+
+fn summary_crossed(summary: &str) -> Option<LimitCrossed> {
+    let (limit, severity) = match columns(summary) {
+        n if n > LINE_LIMIT => (LINE_LIMIT, LimitSeverity::Danger),
+        n if n > SUMMARY_SOFT_LIMIT => (SUMMARY_SOFT_LIMIT, LimitSeverity::Warning),
+        _ => return None,
+    };
+    Some(LimitCrossed { limit, severity })
+}
+
+fn body_line_crossed(line: &str) -> Option<LimitCrossed> {
+    (columns(line) > LINE_LIMIT).then_some(LimitCrossed {
+        limit: LINE_LIMIT,
+        severity: LimitSeverity::Warning,
+    })
+}
+
+fn caret_position(field: MessageField, text: &str, caret: usize) -> CaretPosition {
+    let before = &text[..caret.min(text.len())];
+    let line_start = before.rfind('\n').map_or(0, |offset| offset + 1);
+    let line_end = text[line_start..]
+        .find('\n')
+        .map_or(text.len(), |offset| line_start + offset);
+    let column = columns(&before[line_start..]) + 1;
+    match field {
+        MessageField::Summary => CaretPosition {
+            line: 1,
+            column,
+            crossed: summary_crossed(text),
+        },
+        MessageField::Body => CaretPosition {
+            line: BODY_FIRST_LINE + before.matches('\n').count(),
+            column,
+            crossed: body_line_crossed(&text[line_start..line_end]),
+        },
+    }
+}
 
 pub(in crate::view) struct CommitMessageEditor {
     summary: Entity<components::TextInput>,
     body: Entity<components::TextInput>,
     layout: CommitMessageLayout,
+    /// The field the caret readout follows: the one focused last.
+    active: MessageField,
     _subscriptions: [gpui::Subscription; 2],
 }
 
@@ -45,6 +141,7 @@ impl CommitMessageEditor {
                 cx,
             );
             input.set_editor_font(cx);
+            input.set_tab_size(TAB_SIZE, cx);
             input.set_reports_paste_overflow(true);
             input
         });
@@ -62,6 +159,8 @@ impl CommitMessageEditor {
             );
             input.set_scrollable(body_scroll, body_max_height, cx);
             input.set_editor_font(cx);
+            input.set_tab_size(TAB_SIZE, cx);
+            input.set_guide_column(Some(LINE_LIMIT), cx);
             input
         });
         let subscriptions = [
@@ -72,8 +171,47 @@ impl CommitMessageEditor {
             summary,
             body,
             layout,
+            active: MessageField::Summary,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(in crate::view) fn caret_position(&self, cx: &App) -> CaretPosition {
+        let input = match self.active {
+            MessageField::Summary => &self.summary,
+            MessageField::Body => &self.body,
+        };
+        let input = input.read(cx);
+        caret_position(self.active, input.text(), input.cursor_offset())
+    }
+
+    /// Tints what runs past git's limits: the summary past 50 and 72
+    /// columns, body lines past 72.
+    fn sync_limit_highlights(&self, cx: &mut gpui::Context<Self>) {
+        let theme = AppTheme::current(cx);
+        let tint = |color: gpui::Rgba| gpui::HighlightStyle {
+            color: Some(color.into_color()),
+            ..Default::default()
+        };
+        let warning = tint(theme.colors.status.warning.foreground);
+        let danger = tint(theme.colors.status.danger.foreground);
+        let summary = self.summary.read(cx).text();
+        let summary_highlights = match (
+            past_limit(summary, SUMMARY_SOFT_LIMIT).pop(),
+            past_limit(summary, LINE_LIMIT).pop(),
+        ) {
+            (Some(soft), Some(hard)) => vec![(soft.start..hard.start, warning), (hard, danger)],
+            (Some(soft), None) => vec![(soft, warning)],
+            _ => Vec::new(),
+        };
+        let body_highlights = past_limit(self.body.read(cx).text(), LINE_LIMIT)
+            .into_iter()
+            .map(|range| (range, warning))
+            .collect();
+        self.summary
+            .update(cx, |input, cx| input.set_highlights(summary_highlights, cx));
+        self.body
+            .update(cx, |input, cx| input.set_highlights(body_highlights, cx));
     }
 
     #[cfg(test)]
@@ -137,6 +275,9 @@ impl CommitMessageEditor {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if summary.read(cx).focus_handle().is_focused(window) {
+            self.active = MessageField::Summary;
+        }
         let (to_body, overflow) = summary.update(cx, |input, _| {
             let enter = input.take_enter_pressed();
             let down = input.take_arrow_down_pressed();
@@ -157,6 +298,7 @@ impl CommitMessageEditor {
             self.body.update(cx, |input, cx| input.set_caret(0, cx));
             self.focus_body(window, cx);
         }
+        self.sync_limit_highlights(cx);
         cx.notify();
     }
 
@@ -166,6 +308,9 @@ impl CommitMessageEditor {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if body.read(cx).focus_handle().is_focused(window) {
+            self.active = MessageField::Body;
+        }
         let to_summary = body.update(cx, |input, _| {
             let backspace = input.take_backspace_at_start_pressed();
             let up = input.take_arrow_up_at_top_pressed();
@@ -178,13 +323,16 @@ impl CommitMessageEditor {
             });
             let focus = self.summary.read(cx).focus_handle();
             window.focus(&focus, cx);
+            self.active = MessageField::Summary;
         }
+        self.sync_limit_highlights(cx);
         cx.notify();
     }
 
-    fn focus_body(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    fn focus_body(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         let focus = self.body.read(cx).focus_handle();
         window.focus(&focus, cx);
+        self.active = MessageField::Body;
     }
 }
 
@@ -202,6 +350,52 @@ impl Render for CommitMessageEditor {
                 .child(self.summary.clone())
                 .child(self.body.clone()),
         }
+    }
+}
+
+/// The caret's line and column, and the git limit its line runs past, which
+/// also colours it. Its own view, so a caret move repaints it alone.
+pub(in crate::view) struct CommitMessageReadout {
+    editor: Entity<CommitMessageEditor>,
+    _subscription: gpui::Subscription,
+}
+
+impl CommitMessageReadout {
+    pub(in crate::view) fn new(
+        editor: Entity<CommitMessageEditor>,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        let subscription = cx.observe(&editor, |_, _, cx| cx.notify());
+        Self {
+            editor,
+            _subscription: subscription,
+        }
+    }
+}
+
+impl Render for CommitMessageReadout {
+    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let theme = AppTheme::current(cx);
+        let position = self.editor.read(cx).caret_position(cx);
+        let mut text = format!("Ln {}, Col {}", position.line, position.column);
+        let color = match position.crossed {
+            None => theme.colors.foreground.secondary,
+            Some(crossed) => {
+                text.push_str(&format!(" / {}", crossed.limit));
+                match crossed.severity {
+                    LimitSeverity::Warning => theme.colors.status.warning.foreground,
+                    LimitSeverity::Danger => theme.colors.status.danger.foreground,
+                }
+            }
+        };
+        div()
+            .debug_selector(|| "commit_message_readout".to_string())
+            .flex_none()
+            // Fixed-width digits keep the readout from shifting as they change.
+            .font_family(crate::font_preferences::current_editor_font_family(cx))
+            .text_size(theme.ui_text(12.0))
+            .text_color(color)
+            .child(text)
     }
 }
 

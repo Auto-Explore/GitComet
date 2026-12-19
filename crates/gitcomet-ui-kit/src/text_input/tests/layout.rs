@@ -1461,3 +1461,43 @@ fn editor_font_input_shapes_in_the_editor_family(cx: &mut gpui::TestAppContext) 
     crate::test_support::redraw(cx);
     assert_eq!(shaped_family(cx).as_deref(), Some(editor_family.as_str()));
 }
+
+#[gpui::test]
+fn a_guide_column_paints_a_line_at_that_column(test_cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(test_cx);
+    let (input, cx) = multiline_input(test_cx);
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.set_editor_font(cx);
+            input.set_text("0123456789", cx);
+        })
+    });
+    crate::test_support::redraw(cx);
+    let guide_quads = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            let color = input.read(app).style.guide;
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.background == color.into())
+                .map(|quad| quad.bounds)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(guide_quads(cx).is_empty(), "no guide without a column");
+
+    cx.update(|_, app| input.update(app, |input, cx| input.set_guide_column(Some(4), cx)));
+    crate::test_support::redraw(cx);
+    let quads = guide_quads(cx);
+    let (expected_x, scale) = cx.update(|window, app| {
+        let input = input.read(app);
+        let fifth_char = input.hotspot_bounds(&(4..5)).unwrap();
+        (fifth_char.left(), window.scale_factor())
+    });
+    assert_eq!(quads.len(), 1, "{quads:?}");
+    let x = quads[0].origin.x.0 / scale;
+    assert!(
+        (x - f32::from(expected_x)).abs() <= 1.0,
+        "guide at {x}, the fifth character starts at {expected_x:?}"
+    );
+}

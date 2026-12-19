@@ -500,6 +500,7 @@ pub(super) struct TextInputStyle {
     pub(super) placeholder: gpui::Hsla,
     pub(super) cursor: Rgba,
     pub(super) selection: Rgba,
+    pub(super) guide: Rgba,
 }
 
 /// Two pixels show inside the border, one wider than the hover ring.
@@ -596,6 +597,7 @@ impl TextInputStyle {
             placeholder: theme.colors.foreground.placeholder.into_color(),
             cursor: theme.colors.editor.cursor,
             selection: theme.colors.editor.selection_background,
+            guide: theme.colors.stroke.subtle,
         }
     }
 
@@ -1142,6 +1144,8 @@ pub struct TextInput {
     pub(super) tab_size: usize,
     /// Typing past this column breaks the line at its last blank.
     pub(super) hard_wrap_column: Option<usize>,
+    /// A vertical line drawn behind the text at this column.
+    pub(super) guide_column: Option<usize>,
     pub(super) style: TextInputStyle,
     pub(super) line_height_override: Option<Pixels>,
     /// Design px; scaled with the window's UI zoom at render.

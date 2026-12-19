@@ -1,3 +1,7 @@
+/// Git's convention: a summary of about 50 characters, every line within 72.
+pub const SUMMARY_SOFT_LIMIT: usize = 50;
+pub const LINE_LIMIT: usize = 72;
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CommitMessageParts {
     pub summary: String,

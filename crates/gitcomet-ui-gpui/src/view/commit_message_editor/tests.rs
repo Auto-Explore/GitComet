@@ -2,17 +2,35 @@ use super::*;
 
 struct Host {
     editor: Entity<CommitMessageEditor>,
+    readout: Entity<CommitMessageReadout>,
 }
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.editor.clone())
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(self.readout.clone())
+            .child(div().w_full().child(self.editor.clone()))
     }
 }
 
 fn editor(
     cx: &mut gpui::TestAppContext,
 ) -> (Entity<CommitMessageEditor>, &mut gpui::VisualTestContext) {
+    let (editor, _, cx) = editor_and_readout(cx);
+    (editor, cx)
+}
+
+fn editor_and_readout(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    Entity<CommitMessageEditor>,
+    Entity<CommitMessageReadout>,
+    &mut gpui::VisualTestContext,
+) {
     let (host, cx) = cx.add_window_view(|window, cx| {
         window.activate();
         let editor = cx.new(|cx| {
@@ -24,11 +42,15 @@ fn editor(
                 cx,
             )
         });
-        Host { editor }
+        let readout = cx.new(|cx| CommitMessageReadout::new(editor.clone(), cx));
+        Host { editor, readout }
     });
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
-    let editor = cx.update(|_, app| host.read(app).editor.clone());
-    (editor, cx)
+    let (editor, readout) = cx.update(|_, app| {
+        let host = host.read(app);
+        (host.editor.clone(), host.readout.clone())
+    });
+    (editor, readout, cx)
 }
 
 fn focus_summary(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) {
@@ -163,4 +185,148 @@ fn pasting_lines_into_the_summary_moves_the_rest_to_the_body(cx: &mut gpui::Test
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "Fix parser\n\nHandle CRLF\nkept body");
     assert!(body_focused(&editor, cx));
+}
+
+#[test]
+fn past_limit_marks_each_line_past_the_limit_by_bytes() {
+    assert_eq!(past_limit("abcdef\nab\néabcd", 4), vec![4..6, 15..16]);
+}
+
+#[test]
+fn past_limit_counts_tabs_to_the_next_tab_stop() {
+    assert_eq!(past_limit("\tab", 5), vec![2..3]);
+}
+
+#[test]
+fn the_summary_warns_past_50_columns_and_more_past_72() {
+    let crossed = |limit, severity| Some(LimitCrossed { limit, severity });
+    assert_eq!(summary_crossed(&"a".repeat(50)), None);
+    assert_eq!(
+        summary_crossed(&"a".repeat(51)),
+        crossed(50, LimitSeverity::Warning)
+    );
+    assert_eq!(
+        summary_crossed(&"a".repeat(73)),
+        crossed(72, LimitSeverity::Danger)
+    );
+}
+
+#[test]
+fn the_caret_counts_message_lines_from_the_summary() {
+    let summary = caret_position(MessageField::Summary, "Fix\tit", 4);
+    assert_eq!((summary.line, summary.column), (1, 5));
+    let body = caret_position(MessageField::Body, "first\nsecond", 9);
+    assert_eq!((body.line, body.column), (4, 4));
+    assert_eq!(body.crossed, None);
+    let long = "x".repeat(73);
+    let past = caret_position(MessageField::Body, &long, 0);
+    assert_eq!(
+        past.crossed,
+        Some(LimitCrossed {
+            limit: 72,
+            severity: LimitSeverity::Warning
+        })
+    );
+}
+
+fn caret(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) -> (usize, usize) {
+    cx.update(|_, app| {
+        let position = editor.read(app).caret_position(app);
+        (position.line, position.column)
+    })
+}
+
+#[gpui::test]
+fn the_readout_follows_the_caret_across_both_fields(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    focus_summary(&editor, cx);
+    cx.simulate_input("Fix");
+    assert_eq!(caret(&editor, cx), (1, 4));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_input("why");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("ab");
+    assert_eq!(caret(&editor, cx), (4, 3));
+}
+
+#[gpui::test]
+fn text_past_the_limits_is_tinted_and_the_body_has_a_ruler(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    let summary = "s".repeat(80);
+    let body = format!("{}\nshort", "b".repeat(75));
+    cx.update(|_, app| {
+        editor.update(app, |editor, cx| {
+            editor.set_text(format!("{summary}\n\n{body}"), cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let editor = editor.read(app);
+        let theme = AppTheme::current(app);
+        let colors = |input: &Entity<components::TextInput>, len: usize, app: &mut App| {
+            input.update(app, |input, _| {
+                input
+                    .debug_effective_highlights_for_range(0..len)
+                    .into_iter()
+                    .map(|(range, style)| (range, style.color))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let warning = Some(theme.colors.status.warning.foreground.into_color());
+        let danger = Some(theme.colors.status.danger.foreground.into_color());
+        let (summary_input, body_input) =
+            (editor.summary_input().clone(), editor.body_input().clone());
+        assert_eq!(
+            colors(&summary_input, 80, app),
+            vec![(50..72, warning), (72..80, danger)]
+        );
+        assert_eq!(
+            colors(&body_input, body.len(), app),
+            vec![(72..75, warning)]
+        );
+        assert_eq!(body_input.read(app).guide_column(), Some(LINE_LIMIT));
+        assert_eq!(summary_input.read(app).guide_column(), None);
+    });
+}
+
+#[gpui::test]
+fn the_drawn_readout_follows_the_caret(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("123456789", cx)));
+    focus_summary(&editor, cx);
+    let readout_width = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        cx.debug_bounds("commit_message_readout")
+            .expect("the readout is drawn")
+            .size
+            .width
+    };
+    cx.simulate_keystrokes("home");
+    let col_1 = readout_width(cx);
+    cx.simulate_keystrokes("end");
+    let col_10 = readout_width(cx);
+    assert!(
+        col_10 > col_1,
+        "Col 1 is drawn {col_1:?}, Col 10 {col_10:?}"
+    );
+}
+
+/// The details pane is a cached view, so the readout repaints only when it is
+/// notified itself.
+#[gpui::test]
+fn a_caret_move_notifies_the_readout(cx: &mut gpui::TestAppContext) {
+    let (editor, readout, cx) = editor_and_readout(cx);
+    cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("123456789", cx)));
+    focus_summary(&editor, cx);
+    cx.simulate_keystrokes("home");
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _subscription = cx.update(|_, app| {
+        let notified = notified.clone();
+        app.observe(&readout, move |_, _| notified.set(notified.get() + 1))
+    });
+    cx.simulate_keystrokes("end");
+    assert!(notified.get() > 0, "the readout heard the caret move");
 }

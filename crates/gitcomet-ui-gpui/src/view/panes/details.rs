@@ -1,6 +1,8 @@
 use super::super::path_display;
 use super::super::*;
-use crate::view::commit_message_editor::{CommitMessageEditor, CommitMessageLayout};
+use crate::view::commit_message_editor::{
+    CommitMessageEditor, CommitMessageLayout, CommitMessageReadout,
+};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::pending_commit::PendingCommit;
 use gitcomet_core::commit_message;
@@ -139,9 +141,11 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_scroll: ScrollHandle,
 
     pub(in super::super) commit_message_editor: Entity<CommitMessageEditor>,
+    pub(in super::super) commit_message_readout: Entity<CommitMessageReadout>,
     pub(in super::super) commit_details_message_input: Entity<components::TextInput>,
     /// The editable message while [`Self::commit_reword`] is set.
     pub(in super::super) commit_reword_message_editor: Entity<CommitMessageEditor>,
+    pub(in super::super) commit_reword_message_readout: Entity<CommitMessageReadout>,
     pub(in super::super) commit_reword_scroll: ScrollHandle,
     pub(in super::super) commit_reword: Option<CommitRewordDraft>,
     pub(in super::super) commit_details_message_link_menu: Entity<components::CommitLinkMenu>,
@@ -464,6 +468,8 @@ impl DetailsPaneView {
                 cx,
             )
         });
+        let commit_message_readout =
+            cx.new(|cx| CommitMessageReadout::new(commit_message_editor.clone(), cx));
 
         let commit_details_message_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
@@ -487,6 +493,8 @@ impl DetailsPaneView {
                 cx,
             )
         });
+        let commit_reword_message_readout =
+            cx.new(|cx| CommitMessageReadout::new(commit_reword_message_editor.clone(), cx));
         let commit_reword_subscription =
             cx.observe(&commit_reword_message_editor, |this, editor, cx| {
                 let Some(draft) = this.commit_reword.as_mut() else {
@@ -622,8 +630,10 @@ impl DetailsPaneView {
             commit_message_scroll,
             commit_scroll,
             commit_message_editor,
+            commit_message_readout,
             commit_details_message_input,
             commit_reword_message_editor,
+            commit_reword_message_readout,
             commit_reword_scroll,
             commit_reword: None,
             commit_details_message_link_menu,

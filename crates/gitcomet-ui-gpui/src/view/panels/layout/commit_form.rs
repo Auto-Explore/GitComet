@@ -322,14 +322,22 @@ impl DetailsPaneView {
             .overflow_hidden()
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
                     .px_3()
                     .py_1p5()
                     .border_b_1()
                     .border_color(theme.colors.stroke.subtle)
-                    .text_size(theme.ui_text(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.colors.foreground.primary)
-                    .child("Commit Message"),
+                    .child(
+                        div()
+                            .text_size(theme.ui_text(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.colors.foreground.primary)
+                            .child("Commit Message"),
+                    )
+                    .child(self.commit_message_readout.clone()),
             )
             .child(div().px_3().py_2().child(commit_message));
         div()

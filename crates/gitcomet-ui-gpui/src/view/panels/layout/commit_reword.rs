@@ -554,6 +554,11 @@ impl DetailsPaneView {
                     .items_center()
                     .justify_end()
                     .gap_2()
+                    .child(
+                        div()
+                            .mr_auto()
+                            .child(self.commit_reword_message_readout.clone()),
+                    )
                     .child(cancel)
                     .child(update),
             )

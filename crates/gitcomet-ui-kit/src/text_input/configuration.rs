@@ -45,6 +45,7 @@ impl TextInput {
             line_ending: if cfg!(windows) { "\r\n" } else { "\n" },
             tab_size: TEXT_INPUT_WRAP_TAB_STOP_COLUMNS,
             hard_wrap_column: None,
+            guide_column: None,
             style: TextInputStyle::from_theme(AppTheme::gitcomet_dark()),
             line_height_override: None,
             appearance_metrics: crate::appearance::current(cx),
@@ -539,6 +540,19 @@ impl TextInput {
             return;
         }
         self.hard_wrap_column = column;
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn guide_column(&self) -> Option<usize> {
+        self.guide_column
+    }
+
+    pub fn set_guide_column(&mut self, column: Option<usize>, cx: &mut Context<Self>) {
+        if self.guide_column == column {
+            return;
+        }
+        self.guide_column = column;
         cx.notify();
     }
 
