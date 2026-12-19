@@ -1401,6 +1401,56 @@ fn repo_tab_settings_round_trip_and_survive_other_writers() {
 }
 
 #[test]
+fn sidebar_section_order_round_trips_and_defaults_to_none_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    // No file, and a file written before the setting existed: the default.
+    assert!(load_from_path(&path).sidebar_section_order.is_empty());
+    fs::write(
+        &path,
+        format!(r#"{{"version":{CURRENT_SESSION_FILE_VERSION},"open_repos":[]}}"#),
+    )
+    .unwrap();
+    assert!(load_from_path(&path).sidebar_section_order.is_empty());
+
+    let order = vec!["section:tags".to_string(), "section:worktrees".to_string()];
+    persist_ui_settings_to_path(
+        UiSettings {
+            sidebar_section_order: Some(order.clone()),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["sidebar_section_order"],
+        serde_json::json!(["section:tags", "section:worktrees"])
+    );
+    // A writer that does not own the setting leaves it alone.
+    persist_ui_settings_to_path(
+        UiSettings {
+            show_timezone: Some(true),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .unwrap();
+    assert_eq!(load_from_path(&path).sidebar_section_order, order);
+
+    // Going back to the default writes the empty order, not "unchanged".
+    persist_ui_settings_to_path(
+        UiSettings {
+            sidebar_section_order: Some(Vec::new()),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .unwrap();
+    assert!(load_from_path(&path).sidebar_section_order.is_empty());
+}
+
+#[test]
 fn sidebar_hidden_sections_round_trip_and_default_to_none_hidden() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");

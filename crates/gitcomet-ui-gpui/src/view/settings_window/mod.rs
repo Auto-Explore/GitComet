@@ -514,8 +514,9 @@ impl SettingsCategory {
             }
             Self::Terminal => "terminal external terminal button opens status bar",
             Self::Sidebar => {
-                "sidebar side panel sections visible show hide hidden worktrees local branches \
-                 remote branches submodules git-annex stashes tags"
+                "sidebar side panel sections visible show hide hidden order reorder move up down \
+                 reset order worktrees local branches remote branches submodules git-annex \
+                 stashes tags"
             }
             Self::ChangeTracking => {
                 "change tracking untracked files open next file automatically stage unstage discard last change"
@@ -734,8 +735,8 @@ pub(crate) struct SettingsWindowView {
     hidden_ref_prefix_error: Option<gitcomet_state::model::HiddenRefPrefixError>,
     _hidden_ref_prefix_subscriptions: Vec<gpui::Subscription>,
     recommend_repo_maintenance: bool,
-    /// Sidebar section keys hidden in every repository.
-    sidebar_hidden_sections: Arc<std::collections::BTreeSet<String>>,
+    /// Hidden sidebar sections and the built-in sections' order.
+    sidebar_sections: crate::view::preferences::SidebarPreferences,
     current_view: SettingsView,
     selected_category: SettingsCategory,
     /// Extension pages, fixed when the window opens; empty without extensions.
@@ -1252,7 +1253,7 @@ impl SettingsWindowView {
         let large_file_settings = ui_preferences.large_files;
         let hidden_ref_settings = ui_preferences.history.hidden_ref_settings.clone();
         let recommend_repo_maintenance = ui_preferences.maintenance.recommend;
-        let sidebar_hidden_sections = Arc::clone(&ui_preferences.sidebar.hidden_sections);
+        let sidebar_sections = ui_preferences.sidebar.clone();
         let external_editor_setting = initial_external_editor_setting(&ui_session);
         // Only the saved editor's entry is needed to render the summary row;
         // installed editors are detected once the row is expanded, see
@@ -1634,7 +1635,7 @@ impl SettingsWindowView {
             hidden_ref_prefix_error: None,
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
             recommend_repo_maintenance,
-            sidebar_hidden_sections,
+            sidebar_sections,
             current_view: SettingsView::Root,
             selected_category: SettingsCategory::General,
             extension_pages: extension_pages::extension_pages(cx),

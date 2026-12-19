@@ -382,7 +382,7 @@ mod user_survey;
 use gitcomet_core::word_diff;
 
 use app_model::{ActiveRepoIndex, AppUiModel};
-use branch_sidebar::{BranchMenuTarget, BranchSection, BranchSidebarRow};
+use branch_sidebar::{BranchMenuTarget, BranchSection, BranchSidebarRow, SidebarSection};
 use caches::{
     HistoryAuthorVm, HistoryBaseCache, HistoryBaseCacheRequest, HistoryBaseRowVm,
     HistoryBranchChipKind, HistoryBranchChipVm, HistoryCache, HistoryCacheBuildRequest,

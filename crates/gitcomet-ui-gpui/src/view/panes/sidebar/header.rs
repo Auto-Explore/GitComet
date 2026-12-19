@@ -193,7 +193,9 @@ impl SidebarPaneView {
             }
             SidebarTool::LocateWorktree => {
                 let worktree = self
-                    .section_locator_target(CollapsedSidebarSection::Worktrees)
+                    .section_locator_target(CollapsedSidebarSection::Builtin(
+                        SidebarSection::Worktrees,
+                    ))
                     .and_then(|_| self.active_repo());
                 let tooltip = worktree.map_or_else(
                     || SharedString::from("No active worktree to show"),

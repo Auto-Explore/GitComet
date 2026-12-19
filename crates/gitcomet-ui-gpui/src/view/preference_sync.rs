@@ -505,17 +505,17 @@ impl GitCometView {
         self.save_preference(PreferenceChange::ShowTimezone(enabled), cx);
     }
 
-    pub(in crate::view) fn set_sidebar_hidden_sections_preference(
+    pub(in crate::view) fn set_sidebar_sections_preference(
         &mut self,
-        hidden: Arc<std::collections::BTreeSet<String>>,
+        sidebar: super::preferences::SidebarPreferences,
         cx: &mut gpui::Context<Self>,
     ) {
-        let preference = Arc::clone(&hidden);
+        let preference = sidebar.clone();
         self.update_ui_preferences(cx, move |preferences| {
-            preferences.sidebar.hidden_sections = preference;
+            preferences.sidebar = preference;
         });
         self.sidebar_pane
-            .update(cx, |pane, cx| pane.set_hidden_sections(hidden, cx));
+            .update(cx, |pane, cx| pane.set_sidebar_preferences(sidebar, cx));
         // Redraws the rail and closes the flyout of a section now hidden.
         self.collapsed_rail_changed(cx);
     }
@@ -1385,9 +1385,9 @@ impl GitCometView {
             PreferenceChange::MaintenanceRecommendations(enabled) => {
                 self.set_maintenance_recommendation_preference(enabled, cx)
             }
-            PreferenceChange::SidebarHiddenSections => {
-                if let Some(hidden) = panes::hidden_sections::current_hidden_sections(cx) {
-                    self.set_sidebar_hidden_sections_preference(hidden, cx);
+            PreferenceChange::SidebarSections => {
+                if let Some(sidebar) = panes::section_preferences::current_sidebar_preferences(cx) {
+                    self.set_sidebar_sections_preference(sidebar, cx);
                 }
             }
             PreferenceChange::ResetHistoryColumnWidths => self.reset_history_column_widths(cx),

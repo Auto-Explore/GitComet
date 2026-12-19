@@ -186,7 +186,7 @@ fn review_sidebar_requests_follow_the_visible_top_level_sections() {
     let rows = branch_sidebar::expanded_sidebar_rows(
         &state.repos[0],
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         "",
         &mut Default::default(),
     );
@@ -351,15 +351,15 @@ fn a_folded_lazy_section_is_not_requested_until_it_unfolds() {
 }
 
 /// The hidden set holding `sections`.
-fn hiding(sections: &[&str]) -> Arc<BTreeSet<String>> {
-    Arc::new(sections.iter().map(|key| key.to_string()).collect())
+fn hiding(sections: &[&str]) -> SidebarPreferences {
+    SidebarPreferences::hiding(sections.iter().map(|key| key.to_string()).collect())
 }
 
 fn build_hiding(
     cache: &mut SidebarPresentationCache,
     state: &AppState,
     pins: &BTreeMap<PathBuf, BTreeSet<String>>,
-    hidden: &Arc<BTreeSet<String>>,
+    hidden: &SidebarPreferences,
     query: &str,
 ) -> SidebarPresentation {
     build_sidebar_presentation_scoped(
@@ -444,7 +444,7 @@ fn a_hidden_section_is_not_requested_but_worktrees_always_are() {
     let stash = branch_sidebar::stash_section_storage_key();
     let tags = branch_sidebar::tags_section_storage_key();
     let submodules = branch_sidebar::submodules_section_storage_key();
-    let worktrees = branch_sidebar::worktrees_section_storage_key();
+    let worktrees = branch_sidebar::SidebarSection::Worktrees.storage_key();
     let rail_open = [stash, tags, submodules]
         .into_iter()
         .filter_map(branch_sidebar::expanded_default_section_storage_key)
@@ -489,7 +489,7 @@ fn branch_rows_keep_their_worktree_badges_with_worktrees_hidden() {
         repos: vec![repo],
         ..AppState::test_default()
     };
-    let hidden = hiding(&[branch_sidebar::worktrees_section_storage_key()]);
+    let hidden = hiding(&[branch_sidebar::SidebarSection::Worktrees.storage_key()]);
     let presentation = build_hiding(
         &mut SidebarPresentationCache::default(),
         &state,
@@ -511,11 +511,11 @@ fn branch_rows_keep_their_worktree_badges_with_worktrees_hidden() {
 fn with_every_section_hidden_the_list_says_so_under_the_pins() {
     let (state, pins) = review_cache_fixture();
     let every: Vec<&str> = [
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
         branch_sidebar::local_section_storage_key(),
         branch_sidebar::remote_section_storage_key(),
         branch_sidebar::submodules_section_storage_key(),
-        branch_sidebar::annex_section_storage_key(),
+        branch_sidebar::SidebarSection::Annex.storage_key(),
         branch_sidebar::stash_section_storage_key(),
         branch_sidebar::tags_section_storage_key(),
     ]
@@ -915,7 +915,7 @@ fn build_sidebar_presentation_reloads_worktree_row_branch_after_worktree_refresh
         ..AppState::test_default()
     };
     let expanded_worktrees = branch_sidebar::expanded_default_section_storage_key(
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
     )
     .expect("worktrees should support explicit expansion");
     let collapsed_items = BTreeMap::from([(
@@ -1594,7 +1594,7 @@ mod contributed {
         );
         let local = header_ix(&p, branch_sidebar::local_section_storage_key());
         let remote = header_ix(&p, branch_sidebar::remote_section_storage_key());
-        let worktrees = header_ix(&p, branch_sidebar::worktrees_section_storage_key());
+        let worktrees = header_ix(&p, branch_sidebar::SidebarSection::Worktrees.storage_key());
         let after_local = header_ix(&p, &sections[0].id);
         let before_worktrees = header_ix(&p, &sections[1].id);
         assert_eq!(next_section_after(&p, local), after_local);
@@ -1806,7 +1806,7 @@ mod contributed {
         // Hidden along with every built-in section, nothing is left to show.
         let mut every: Vec<&str> = sections.iter().map(|section| section.id.as_ref()).collect();
         every.extend([
-            branch_sidebar::worktrees_section_storage_key(),
+            branch_sidebar::SidebarSection::Worktrees.storage_key(),
             branch_sidebar::local_section_storage_key(),
             branch_sidebar::remote_section_storage_key(),
             branch_sidebar::submodules_section_storage_key(),
@@ -1891,6 +1891,66 @@ mod contributed {
             labels,
             ["a", "b", "[1 stopped]"],
             "its rows and its folded group, without its header"
+        );
+    }
+
+    #[test]
+    fn a_placed_section_moves_with_the_section_it_is_placed_by() {
+        use crate::view::branch_sidebar::SidebarSection;
+        use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
+        let (state, _) = review_cache_fixture();
+        let sections = [section(
+            "after-local",
+            SidebarPlacement::After(BuiltinSection::LocalBranches),
+            &["a"],
+        )];
+        let mut local_last = SectionOrder::default();
+        while local_last.can_move(SidebarSection::Local, SectionMove::Down) {
+            local_last = local_last.moved(SidebarSection::Local, SectionMove::Down);
+        }
+        let build = |cache: &mut SidebarPresentationCache, order: SectionOrder| {
+            build_sidebar_presentation_scoped(
+                cache,
+                &state,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &SidebarPreferences {
+                    section_order: order,
+                    ..Default::default()
+                },
+                "",
+                Default::default(),
+                None,
+                Some(ContributedSections {
+                    revision: 1,
+                    sections: &sections,
+                    replacing: &[],
+                    overrides: &SidebarOverrides::default(),
+                }),
+            )
+            .unwrap()
+        };
+        // One cache serves both orders: a new order rebuilds the tree.
+        let mut cache = SidebarPresentationCache::default();
+        let p = build(&mut cache, SectionOrder::default());
+        let local = header_ix(&p, branch_sidebar::local_section_storage_key());
+        assert!(local < header_ix(&p, branch_sidebar::remote_section_storage_key()));
+        assert_eq!(
+            next_section_after(&p, local),
+            header_ix(&p, &sections[0].id)
+        );
+
+        let p = build(&mut cache, local_last);
+        let local = header_ix(&p, branch_sidebar::local_section_storage_key());
+        assert!(local > header_ix(&p, branch_sidebar::tags_section_storage_key()));
+        assert_eq!(
+            next_section_after(&p, local),
+            header_ix(&p, &sections[0].id)
+        );
+        assert_eq!(
+            p.structure.sections.last(),
+            Some(&header_ix(&p, &sections[0].id)),
+            "Local Branches is last, and its follower after it"
         );
     }
 
