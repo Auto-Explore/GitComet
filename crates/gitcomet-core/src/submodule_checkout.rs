@@ -64,6 +64,9 @@ pub struct SubmoduleCheckoutReport {
     /// Restored pointers of submodules that are not loaded, because loading
     /// them needs their source approved first.
     pub not_loaded: Vec<PathBuf>,
+    /// Submodules whose restore failed part way, with Git's reason; the
+    /// others still moved.
+    pub failed: Vec<(PathBuf, String)>,
 }
 
 impl SubmoduleCheckoutReport {
@@ -72,6 +75,7 @@ impl SubmoduleCheckoutReport {
             && self.stashed.is_empty()
             && self.kept_on_branch.is_empty()
             && self.not_loaded.is_empty()
+            && self.failed.is_empty()
     }
 }
 

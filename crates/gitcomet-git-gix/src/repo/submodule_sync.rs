@@ -320,34 +320,52 @@ impl GixRepo {
         if !plain.is_empty() {
             self.discard_worktree_changes_impl(&plain)?;
         }
+        // One submodule that fails does not stop the rest, and what the
+        // others already stashed or kept on a branch is still reported.
         let mut report = SubmoduleCheckoutReport::default();
-        for GitlinkRestore {
-            unstage,
-            target,
-            row,
-        } in restores
-        {
-            if unstage {
-                let mut reset = self.git_workdir_cmd();
-                reset.arg("reset").arg("-q").arg("--");
-                push_literal_paths(&mut reset, [&row.path]);
-                run_git_simple(reset, "git reset")?;
-            }
-            if policy == SubmoduleCheckoutPolicy::KeepCheckout {
-                continue;
-            }
-            if row.checked_out_head.is_some() {
-                let risk = risks.iter().find(|risk| risk.path == row.path);
-                let done = self.check_out_submodule_at(&row, &target, risk)?;
-                add_to_report(&mut report, &row.path, &target, done);
-            } else if row.status == SubmoduleStatus::NotInitialized {
-                match self.load_restored_submodule(&row.path, remote_url_policy)? {
-                    Some(pointer) => report.checked_out.push(pointer),
-                    None => report.not_loaded.push(row.path),
-                }
+        for restore in restores {
+            let path = restore.row.path.clone();
+            if let Err(error) =
+                self.restore_gitlink(restore, policy, &risks, remote_url_policy, &mut report)
+            {
+                report.failed.push((path, error.to_string()));
             }
         }
         Ok(report)
+    }
+
+    fn restore_gitlink(
+        &self,
+        GitlinkRestore {
+            unstage,
+            target,
+            row,
+        }: GitlinkRestore,
+        policy: SubmoduleCheckoutPolicy,
+        risks: &[SubmoduleCheckoutRisk],
+        remote_url_policy: RemoteUrlPolicy,
+        report: &mut SubmoduleCheckoutReport,
+    ) -> Result<()> {
+        if unstage {
+            let mut reset = self.git_workdir_cmd();
+            reset.arg("reset").arg("-q").arg("--");
+            push_literal_paths(&mut reset, [&row.path]);
+            run_git_simple(reset, "git reset")?;
+        }
+        if policy == SubmoduleCheckoutPolicy::KeepCheckout {
+            return Ok(());
+        }
+        if row.checked_out_head.is_some() {
+            let risk = risks.iter().find(|risk| risk.path == row.path);
+            let done = self.check_out_submodule_at(&row, &target, risk)?;
+            add_to_report(report, &row.path, &target, done);
+        } else if row.status == SubmoduleStatus::NotInitialized {
+            match self.load_restored_submodule(&row.path, remote_url_policy)? {
+                Some(pointer) => report.checked_out.push(pointer),
+                None => report.not_loaded.push(row.path),
+            }
+        }
+        Ok(())
     }
 
     /// Splits `paths` into the gitlinks a discard restores and the paths the

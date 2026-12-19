@@ -367,6 +367,43 @@ fn keeping_the_work_runs_the_discard_again_and_says_what_moved() {
 }
 
 #[test]
+fn a_report_with_a_failed_submodule_says_what_the_others_did_and_why() {
+    let mut fixture = fixture();
+    reduce(
+        &mut fixture.repos,
+        &AtomicU64::new(1),
+        &mut fixture.state,
+        Msg::Internal(InternalMsg::SubmoduleCheckoutReported {
+            repo_id: REPO,
+            report: SubmoduleCheckoutReport {
+                stashed: vec![child()],
+                failed: vec![(PathBuf::from("vendor/lib"), "untracked file".into())],
+                ..SubmoduleCheckoutReport::default()
+            },
+        }),
+    );
+    let notices: Vec<_> = fixture
+        .state
+        .notifications
+        .iter()
+        .map(|notice| (notice.kind, notice.message.as_str()))
+        .collect();
+    assert_eq!(
+        notices,
+        vec![
+            (
+                crate::model::AppNotificationKind::Info,
+                "Stashed the changes in child first"
+            ),
+            (
+                crate::model::AppNotificationKind::Error,
+                "Could not check out lib: untracked file"
+            ),
+        ]
+    );
+}
+
+#[test]
 fn keeping_the_checkout_discards_in_the_parent_only() {
     let mut fixture = fixture();
     fixture.run_msg(discard_child_and_readme());

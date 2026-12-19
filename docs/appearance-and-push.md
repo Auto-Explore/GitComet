@@ -704,7 +704,8 @@ submodule whose status or refs cannot be read counts as at risk.
   submodule where it is.
 
 If the checkout fails after a stash, the stashed changes go back into the
-submodule.
+submodule. If one submodule cannot be restored, a notice says why, and the
+other submodules still move.
 
 ### Updating to the recorded commit
 
