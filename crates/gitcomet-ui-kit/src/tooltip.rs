@@ -6,6 +6,8 @@ const TOOLTIP_CURSOR_OFFSET_X_PX: f32 = 11.0;
 const TOOLTIP_CURSOR_OFFSET_Y_PX: f32 = 17.0;
 /// Widest a tooltip grows before its text wraps.
 pub(crate) const TOOLTIP_MAX_WIDTH_PX: f32 = 480.0;
+/// gpui's default line height (phi), pinned so leading icons can match it.
+const TOOLTIP_LINE_HEIGHT_EM: f32 = 1.618;
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -451,36 +453,63 @@ impl TooltipBubbleView {
                 return div();
             }
             let icon_size = scaled_px(12.0);
-            // Each line is one paragraph, so a long piece wraps as prose
-            // instead of squeezing the pieces beside it.
-            let lines = rich.lines.iter().enumerate().map(|(ix, line)| {
+            let icon_gap = scaled_px(5.0);
+            let line_height = gpui::rems(theme.ui_text(12.0).0 * TOOLTIP_LINE_HEIGHT_EM);
+            let icon = |path: &SharedString, color: gpui::Rgba| {
                 div()
+                    .pr(icon_gap)
+                    .child(crate::icons::svg_icon(path.clone(), color, icon_size))
+            };
+            // Leading icons keep their own column, one text line tall; the
+            // rest of the line is one paragraph, so a long piece wraps as
+            // prose instead of squeezing the pieces beside it.
+            let lines = rich.lines.iter().enumerate().map(|(ix, line)| {
+                let text_start = line
+                    .iter()
+                    .position(|piece| matches!(piece, TooltipPiece::Text { .. }))
+                    .unwrap_or(line.len());
+                let (leading, rest) = line.split_at(text_start);
+                div()
+                    .flex()
+                    .items_start()
                     // The title line stands a little apart from its details.
                     .when(ix == 1, |line| line.mt(scaled_px(2.0)))
-                    .children(line.iter().map(|piece| {
+                    .children(leading.iter().filter_map(|piece| {
                         match piece {
-                            TooltipPiece::Icon { path, color } => div()
-                                .inline_flex()
-                                .align_middle()
-                                .pr(scaled_px(5.0))
-                                .child(crate::icons::svg_icon(path.clone(), *color, icon_size))
-                                .into_any_element(),
-                            TooltipPiece::Text { text, tone } => {
-                                let base = div().inline().child(text.clone());
-                                match tone {
-                                    TooltipTone::Normal => base,
-                                    TooltipTone::Title => base
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.colors.foreground.emphasis),
-                                    TooltipTone::Muted => {
-                                        base.text_color(theme.colors.foreground.secondary)
-                                    }
-                                    TooltipTone::Color(color) => base.text_color(*color),
-                                }
-                                .into_any_element()
-                            }
+                            TooltipPiece::Icon { path, color } => Some(
+                                icon(path, *color)
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .h(line_height),
+                            ),
+                            TooltipPiece::Text { .. } => None,
                         }
                     }))
+                    .child(div().flex_1().min_w_0().line_height(line_height).children(
+                        rest.iter().map(|piece| {
+                            match piece {
+                                TooltipPiece::Icon { path, color } => icon(path, *color)
+                                    .inline_flex()
+                                    .align_middle()
+                                    .into_any_element(),
+                                TooltipPiece::Text { text, tone } => {
+                                    let base = div().inline().child(text.clone());
+                                    match tone {
+                                        TooltipTone::Normal => base,
+                                        TooltipTone::Title => base
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(theme.colors.foreground.emphasis),
+                                        TooltipTone::Muted => {
+                                            base.text_color(theme.colors.foreground.secondary)
+                                        }
+                                        TooltipTone::Color(color) => base.text_color(*color),
+                                    }
+                                    .into_any_element()
+                                }
+                            }
+                        }),
+                    ))
             });
             return div()
                 .max_w(window.viewport_size().width)
