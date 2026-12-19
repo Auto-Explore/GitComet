@@ -205,9 +205,7 @@ fn a_withdrawn_suggestion_clears_its_autofill_after_the_box_reshapes_it(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(52);
     let state_with = |message: Option<&str>, rev: u64| {
         let mut repo = opening_repo_state(repo_id, Path::new("/tmp/repo"));
@@ -1399,9 +1397,7 @@ fn commit_buttons_fill_their_frames(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn commit_message_editors_use_the_editor_font(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
         for (name, input) in [
