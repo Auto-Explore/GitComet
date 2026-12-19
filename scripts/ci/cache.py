@@ -33,14 +33,24 @@ PINNED_SOURCES = ("vendor", "crates/gitcomet-fonts")
 PINNED_MTIME = 946684800  # 2000-01-01, older than any build output
 
 
+SOURCE_FAMILIES = {"linux", "darwin", "windows"}
+
+
+def source_family():
+    """The host's name in the source cache key and in [sources_mib]."""
+    return platform.system().lower()
+
+
 def load_budgets(path):
     budgets = tomllib.loads(path.read_text(encoding="utf-8"))
     if set(budgets) != {"allowance_bytes", "sources_mib", "compiled_mib"}:
-        raise ValueError(f"{path.name} must define exactly allowance_bytes, sources_mib and [compiled_mib]")
+        raise ValueError(f"{path.name} must define exactly allowance_bytes, [sources_mib] and [compiled_mib]")
+    if not isinstance(budgets["sources_mib"], dict) or set(budgets["sources_mib"]) != SOURCE_FAMILIES:
+        raise ValueError(f"{path.name} [sources_mib] must define exactly {', '.join(sorted(SOURCE_FAMILIES))}")
     return budgets["allowance_bytes"], budgets["sources_mib"], budgets["compiled_mib"]
 
 
-CACHE_ALLOWANCE_BYTES, SOURCES_BUDGET_MIB, COMPILED_BUDGETS_MIB = load_budgets(
+CACHE_ALLOWANCE_BYTES, SOURCES_BUDGETS_MIB, COMPILED_BUDGETS_MIB = load_budgets(
     Path(__file__).with_name("cache-budgets.toml"))
 UNIT = re.compile(r"[0-9a-f]{16}")
 PACKAGE_ID = re.compile(r"(?P<kind>registry|sparse|git|path)\+(?P<location>[^#]+)#(?:(?P<name>[^@#]+)@)?(?P<version>\S+)")
@@ -135,7 +145,7 @@ def cache_keys(context):
                               "MACOSX_DEPLOYMENT_TARGET", "SDKROOT")):
             compatibility.update(f"{name}={value}".encode())
     restore_key = f"{PREFIX}compiled-{context}-{image.hexdigest()[:16]}.{compatibility.hexdigest()[:16]}-"
-    source_prefix = f"{PREFIX}sources-{system.lower()}-"
+    source_prefix = f"{PREFIX}sources-{source_family()}-"
     dependency_hash = dependencies.hexdigest()[:16]
     if context in COMPILED_BUDGETS_MIB:
         # An exact hit never repacks, so new pinned content has to miss it.
@@ -387,7 +397,7 @@ def main():
         metadata = cargo_metadata()
         entries = source_entries(args.cargo_home, registry_crates(metadata), git_checkouts(args.cargo_home, metadata))
         pack(args.bundle, list(entries), mode="sources", start=start,
-             budget_mib=SOURCES_BUDGET_MIB)
+             budget_mib=SOURCES_BUDGETS_MIB[source_family()])
     elif args.operation == "check-compiled":
         units, _, pinned = build_record()
         print(f"The compiled cache would hold {len(list(dependency_entries(args.target, units)))} external "

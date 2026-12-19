@@ -2,10 +2,13 @@
 allowance_bytes = 8_200_000_000
 
 # One bundle per OS family containing downloads, the index, Git databases and checkouts.
-sources_mib = 640
+[sources_mib]
+linux = 640
+darwin = 640
+windows = 1088
 
 # Per compatible image. Intel can keep two during runner image rollouts.
 [compiled_mib]
 macos15-x64-workspace-ci-test = 1024
-windows-x64-workspace-ci-test = 1856
-windows-arm64-workspace-ci-test = 1856
+windows-x64-workspace-ci-test = 1536
+windows-arm64-workspace-ci-test = 1536
