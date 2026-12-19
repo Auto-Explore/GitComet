@@ -1463,6 +1463,34 @@ fn editor_font_input_shapes_in_the_editor_family(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn monospace_input_shapes_in_the_editor_family_at_the_ui_size(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    cx.update(|_, app| input.update(app, |input, cx| input.set_text("fn main() {}", cx)));
+    crate::test_support::redraw(cx);
+    let editor_family =
+        cx.update(|_, app| crate::font_preferences::current_editor_font_family(app));
+    let shaped = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let (font, size) = input.read(app).layout.shape_font.clone().unwrap();
+            (font.family.to_string(), size)
+        })
+    };
+    let (_, ui_size) = shaped(cx);
+
+    cx.update(|_, app| input.update(app, |input, cx| input.set_monospace_font(cx)));
+    crate::test_support::redraw(cx);
+    assert_eq!(shaped(cx), (editor_family.to_string(), ui_size));
+
+    cx.update(|_, app| input.update(app, |input, cx| input.set_editor_font(cx)));
+    crate::test_support::redraw(cx);
+    assert_ne!(
+        shaped(cx).1,
+        ui_size,
+        "the editor font takes the editor size"
+    );
+}
+
+#[gpui::test]
 fn a_guide_column_paints_a_line_at_that_column(test_cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(test_cx);
     let (input, cx) = multiline_input(test_cx);

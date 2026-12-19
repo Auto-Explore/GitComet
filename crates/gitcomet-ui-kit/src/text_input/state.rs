@@ -622,6 +622,18 @@ const FIELD_BORDER_PX: f32 = 1.0;
 /// From a field's edge to its text, for labels that line up with it.
 pub const TEXT_INPUT_FIELD_TEXT_INSET_PX: f32 = FIELD_PADDING_X_PX + FIELD_BORDER_PX;
 
+/// The font a [`TextInput`] draws its text in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TextInputFont {
+    /// The UI family at the UI text size.
+    #[default]
+    Ui,
+    /// The editor family at the UI text size, for code-like text among UI text.
+    Monospace,
+    /// The editor family, size and line height.
+    Editor,
+}
+
 /// What a [`TextInput`] draws around its text.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum TextInputChrome {
@@ -1119,7 +1131,7 @@ pub struct TextInput {
     pub(super) secondary_text: bool,
     pub(super) probe_action: u64,
     pub(super) appearance_metrics: crate::appearance::Appearance,
-    pub(super) editor_font: bool,
+    pub(super) font: TextInputFont,
     pub(super) editor_line_height: Pixels,
     pub(super) focus_handle: FocusHandle,
     pub(super) content: TextModel,

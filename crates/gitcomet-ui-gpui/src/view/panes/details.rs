@@ -484,7 +484,7 @@ impl DetailsPaneView {
             // handle the input treats all of its height as visible and shapes
             // every line of a long message when a commit is selected.
             input.set_vertical_scroll_handle(Some(commit_scroll.clone()));
-            input.set_editor_font(cx);
+            input.set_monospace_font(cx);
             input
         });
         let commit_reword_scroll = ScrollHandle::new();

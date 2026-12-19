@@ -18,8 +18,10 @@ Font sizes are saved separately and apply immediately across open windows:
 | Setting | Default | Range | Applies to |
 | --- | --- | --- | --- |
 | UI Font size | 14 px | 10–24 px | Interface text, preserving heading and label proportions |
-| Editor Font size | 14 px | 8–32 px | File editors, diffs, merge resolution, commit messages and terminal text |
+| Editor Font size | 14 px | 8–32 px | File editors, diffs, merge resolution, the commit message box, the reword editor and terminal text |
 | Markdown preview size | 16 px | 10–32 px | Rendered Markdown, preserving heading proportions |
+
+A commit's message in Commit details uses the editor font family at the UI font size.
 
 Use the minus/plus buttons or type a whole-number value. Reset affects only that
 font size. UI scale remains a separate multiplier for the whole window.

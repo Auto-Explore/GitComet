@@ -1409,7 +1409,6 @@ fn commit_message_editors_use_the_editor_font(cx: &mut gpui::TestAppContext) {
                 "commit body",
                 pane.commit_message_editor.read(app).body_input(),
             ),
-            ("commit details message", &pane.commit_details_message_input),
             (
                 "reword summary",
                 pane.commit_reword_message_editor.read(app).summary_input(),
@@ -1419,7 +1418,15 @@ fn commit_message_editors_use_the_editor_font(cx: &mut gpui::TestAppContext) {
                 pane.commit_reword_message_editor.read(app).body_input(),
             ),
         ] {
-            assert!(input.read(app).uses_editor_font(), "{name} input");
+            assert_eq!(
+                input.read(app).font(),
+                gitcomet_ui_kit::TextInputFont::Editor,
+                "{name} input"
+            );
         }
+        assert_eq!(
+            pane.commit_details_message_input.read(app).font(),
+            gitcomet_ui_kit::TextInputFont::Monospace
+        );
     });
 }

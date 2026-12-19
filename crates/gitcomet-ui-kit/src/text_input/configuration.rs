@@ -49,7 +49,7 @@ impl TextInput {
             style: TextInputStyle::from_theme(AppTheme::gitcomet_dark()),
             line_height_override: None,
             appearance_metrics: crate::appearance::current(cx),
-            editor_font: false,
+            font: TextInputFont::Ui,
             editor_line_height: px(20.0),
             vertical_padding_override: None,
             scroll_max_height: None,
@@ -190,13 +190,24 @@ impl TextInput {
     }
 
     pub fn set_editor_font(&mut self, cx: &mut Context<Self>) {
-        self.editor_font = true;
+        self.set_font(TextInputFont::Editor, cx);
+    }
+
+    pub fn set_monospace_font(&mut self, cx: &mut Context<Self>) {
+        self.set_font(TextInputFont::Monospace, cx);
+    }
+
+    fn set_font(&mut self, font: TextInputFont, cx: &mut Context<Self>) {
+        if self.font == font {
+            return;
+        }
+        self.font = font;
         cx.notify();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn uses_editor_font(&self) -> bool {
-        self.editor_font
+    pub fn font(&self) -> TextInputFont {
+        self.font
     }
 
     pub(super) fn effective_line_height(&self, window: &Window) -> Pixels {
@@ -208,7 +219,7 @@ impl TextInput {
         if self.display_text {
             return window.line_height();
         }
-        if self.editor_font {
+        if self.font == TextInputFont::Editor {
             return self.editor_line_height;
         }
         let line_height = self

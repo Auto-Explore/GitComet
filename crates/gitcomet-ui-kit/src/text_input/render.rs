@@ -97,7 +97,7 @@ impl Render for TextInput {
             crate::appearance::current(cx).editor_line_height(),
             window,
         );
-        if self.editor_font {
+        if self.font == TextInputFont::Editor {
             self.line_height_override = Some(self.editor_line_height);
         }
         let leading_icon = self.leading_icon;
@@ -315,7 +315,7 @@ impl Render for TextInput {
             .when(!self.display_text || self.text_size.is_some(), |d| {
                 d.text_size(if let Some(size) = self.text_size {
                     crate::ui_scale::design_px_from_window(size, window)
-                } else if self.editor_font {
+                } else if self.font == TextInputFont::Editor {
                     crate::appearance::editor_size(window, cx)
                 } else {
                     crate::ui_scale::design_px_from_window(
@@ -324,7 +324,7 @@ impl Render for TextInput {
                     )
                 })
             })
-            .when(self.editor_font, |d| {
+            .when(self.font != TextInputFont::Ui, |d| {
                 d.font_family(crate::font_preferences::current_editor_font_family(cx))
             })
             .when(!multiline && !chromeless, |d| {
