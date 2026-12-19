@@ -22,13 +22,14 @@ fn git_out(repo: &Path, args: &[&str]) -> String {
 fn init(repo: &Path, file: &str) {
     fs::create_dir_all(repo).unwrap();
     run_git(repo, &["init", "-q", "-b", "main"]);
-    for (key, value) in [
-        ("user.name", "Test"),
-        ("user.email", "test@example.com"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(repo, &["config", key, value]);
-    }
+    gitcomet_core::test_support::git_fixture::append_config(
+        repo,
+        &[
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+        ],
+    );
     fs::write(repo.join(file), "seed\n").unwrap();
     run_git(repo, &["add", file]);
     run_git(repo, &["commit", "-qm", "seed"]);
