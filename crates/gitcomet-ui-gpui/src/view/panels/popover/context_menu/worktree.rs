@@ -34,6 +34,21 @@ pub(super) fn row_model(
     )
 }
 
+/// Copies a worktree's absolute location; the worktree row and the
+/// repository tab menus share it.
+pub(super) fn copy_path_entry(path: &std::path::Path) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "Copy worktree path".into(),
+        icon: Some("icons/copy.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::copy_text(
+            "Worktree path",
+            super::path_text_for_copy(path),
+        )),
+    }
+}
+
 fn model(
     repo_id: RepoId,
     path: &std::path::Path,
@@ -83,6 +98,7 @@ fn model(
             }),
         });
     }
+    items.push(copy_path_entry(path));
     let mut menu = ContextMenuModel::new(items);
     let branch = branch.map(|(name, actions)| {
         menu.items.push(ContextMenuItem::Separator);
@@ -240,6 +256,7 @@ mod tests {
             [
                 "Open in new tab",
                 "Open folder location",
+                "Copy worktree path",
                 "Open #3",
                 "Remove worktree"
             ]
@@ -303,6 +320,31 @@ mod tests {
         assert!(matches!(
             open_action,
             ContextMenuAction::OpenRepo { path: open_path } if open_path == path
+        ));
+    }
+
+    #[test]
+    fn model_copies_the_worktree_path() {
+        let path = std::path::PathBuf::from("/tmp/worktree");
+        let model = model(RepoId(1), &path, None, false, Some(true), false);
+
+        let copy_action = model
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ContextMenuItem::Entry { label, action, .. }
+                    if label.as_ref() == "Copy worktree path" =>
+                {
+                    Some((**action).clone())
+                }
+                _ => None,
+            })
+            .expect("expected Copy worktree path entry");
+
+        assert!(matches!(
+            copy_action,
+            ContextMenuAction::CopyText { subject: "Worktree path", text }
+                if text == super::super::path_text_for_copy(&path)
         ));
     }
 

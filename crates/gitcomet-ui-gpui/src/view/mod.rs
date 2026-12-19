@@ -340,6 +340,7 @@ mod pop_out;
 mod preference_change;
 mod preference_sync;
 mod preferences;
+mod prompt_toasts;
 mod reflog_panel;
 mod repo_open;
 pub(crate) mod repository_names;

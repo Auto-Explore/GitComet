@@ -7,6 +7,11 @@ use super::*;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::model::SubmoduleAddProgressState;
 
+mod prompts;
+pub(super) use prompts::{
+    AnnexRemoteCheckToast, AuthPromptToast, PromptToast, PromptToastAction, StartupCrashReportToast,
+};
+
 const PROGRESS_PERCENT_SAMPLE: &str = "100%";
 const PROGRESS_ESTIMATED_PERCENT_SAMPLE: &str = "~100%";
 const PROGRESS_BYTES_SAMPLE: &str = "1023.99 MiB";
@@ -84,6 +89,10 @@ pub(super) struct ToastHost {
     hosted_progress: Vec<HostedProgress>,
     /// Asked until answered: never expires and is never pushed out of view.
     maintenance_recommendations: Vec<MaintenanceRecommendation>,
+    /// Questions waiting for an answer, such as a passphrase git needs. Like
+    /// the maintenance recommendations they never expire and are never
+    /// pushed out of view.
+    prompts: Vec<PromptToast>,
     /// Repaints elapsed times while an operation's or an extension's card is
     /// up, and takes away a card whose handle was dropped.
     progress_ticker: Option<gpui::Task<()>>,
@@ -325,6 +334,7 @@ impl ToastHost {
             operation_progress: Vec::new(),
             hosted_progress: Vec::new(),
             maintenance_recommendations: Vec::new(),
+            prompts: Vec::new(),
             progress_ticker: None,
             hook_activity_dialog_repo: None,
             #[cfg(any(test, feature = "benchmarks"))]
@@ -2065,6 +2075,7 @@ impl Render for ToastHost {
             && self.operation_progress.is_empty()
             && self.hosted_progress.is_empty()
             && self.maintenance_recommendations.is_empty()
+            && self.prompts.is_empty()
         {
             return div().into_any_element();
         }
@@ -2112,6 +2123,11 @@ impl Render for ToastHost {
         {
             progress_toasts.push(self.render_hosted_progress_toast(progress, now, window, cx));
         }
+        let max_width = (window.viewport_size().width - scaled_px(32.0)).max(px(0.0));
+        // Nearest the corner: the toast the user has to act on.
+        for prompt in self.prompts.clone() {
+            progress_toasts.push(self.render_prompt_toast(&prompt, max_width, cx));
+        }
         let has_progress = !progress_toasts.is_empty();
         let max_other = if has_progress { 2 } else { 3 };
         let visible = self.toasts.iter().rev();
@@ -2145,7 +2161,6 @@ impl Render for ToastHost {
                 .into_any_element()
         });
 
-        let max_width = (window.viewport_size().width - scaled_px(32.0)).max(px(0.0));
         let mut children = displayed
             .drain(..)
             .map(move |t| {

@@ -175,6 +175,10 @@ fn model_for_state_with_editor(
     }
 
     if let Some(ref workdir) = workdir {
+        items.push(super::worktree::copy_path_entry(workdir));
+    }
+
+    if let Some(ref workdir) = workdir {
         let move_entry = |label, target_workspace| ContextMenuItem::Entry {
             label,
             icon: Some("icons/swap.svg".into()),
@@ -395,6 +399,21 @@ mod tests {
         assert!(
             matches!(action, ContextMenuAction::OpenSettings(SettingsDestination::Repository(path)) if path == &workdir)
         );
+    }
+
+    #[test]
+    fn copy_worktree_path_entry_copies_the_tab_workdir() {
+        let state = state_with_repo_tabs(RepoId(1), 3);
+        let workdir = PathBuf::from("/tmp/repo-tab-menu-2");
+        let model = test_model(&state, RepoId(2), Some(workdir.clone()));
+
+        let (disabled, action) = entry_action(&model, "Copy worktree path");
+        assert!(!disabled);
+        assert!(matches!(
+            action,
+            ContextMenuAction::CopyText { subject: "Worktree path", text }
+                if *text == super::super::path_text_for_copy(&workdir)
+        ));
     }
 
     #[test]

@@ -223,7 +223,7 @@ fn merge_commit_confirm_runs_the_merge_mode_it_was_opened_for(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
-fn special_remote_banner_confirms_or_removes_a_remote_someone_else_configured(
+fn special_remote_prompt_confirms_or_removes_a_remote_someone_else_configured(
     cx: &mut gpui::TestAppContext,
 ) {
     use gitcomet_core::domain::RepoSpec;
@@ -292,7 +292,7 @@ fn special_remote_banner_confirms_or_removes_a_remote_someone_else_configured(
     );
     assert!(
         cx.debug_bounds("annex_remote_check_remove").is_none(),
-        "the banner returns to its first question"
+        "the prompt returns to its first question"
     );
     click(cx, "annex_remote_check_later");
     assert!(

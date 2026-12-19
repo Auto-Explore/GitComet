@@ -151,6 +151,8 @@ pub(in crate::view) enum RootRequest {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     InstallLinuxDesktopIntegration,
     Toast(components::ToastKind, String),
+    /// A button on a toast that asks the user something.
+    PromptToast(super::toast_host::PromptToastAction),
     RefreshActiveRepo,
     CopyCommitSha(CommitId),
     ClearPendingTerminalShutdownPrompt,
@@ -335,6 +337,7 @@ impl GitCometView {
                 self.install_linux_desktop_integration(cx)
             }
             RootRequest::Toast(kind, message) => self.push_toast(kind, message, cx),
+            RootRequest::PromptToast(action) => self.handle_prompt_toast_action(action, cx),
             RootRequest::RefreshActiveRepo => {
                 self.refresh_active_repo(Instant::now(), REFRESH_CLICK_THROTTLE);
                 self.push_toast(
