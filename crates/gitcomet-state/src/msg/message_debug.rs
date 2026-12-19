@@ -683,6 +683,11 @@ impl std::fmt::Debug for InternalMsg {
                 .field("request", request)
                 .field("result", result)
                 .finish(),
+            InternalMsg::SubmoduleRecorded { repo_id, result } => f
+                .debug_struct("SubmoduleRecorded")
+                .field("repo_id", repo_id)
+                .field("result", result)
+                .finish(),
             InternalMsg::SafePushAfterCommitFinished {
                 repo_id,
                 context,
