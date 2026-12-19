@@ -1,8 +1,9 @@
-//! Settings > Sidebar: the switches that hide and restore sidebar sections.
+//! Settings > Sidebar: the switches that hide and restore sidebar sections,
+//! and the buttons that order the built-in ones.
 
 use super::*;
-use crate::view::branch_sidebar::SidebarSection;
-use crate::view::branch_sidebar::{self, BranchSidebarRow, EmptySection};
+use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
+use crate::view::branch_sidebar::{self, BranchSidebarRow, EmptySection, SidebarSection};
 use crate::view::panes::section_preferences;
 use crate::view::preferences::SidebarPreferences;
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
@@ -214,7 +215,6 @@ fn listed_sections(
 fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
     let (other_store, other_events) = AppStore::new_test(Arc::new(TestBackend));
     let other =
         cx.add_window(|window, cx| GitCometView::new(other_store, other_events, None, window, cx));
@@ -347,6 +347,127 @@ fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
             worktrees_key.to_owned(),
             branch_sidebar::local_section_storage_key().to_owned()
         ]
+    );
+}
+
+/// The sidebar preferences of `main_view` and of the open settings window,
+/// which must agree.
+fn sidebar_everywhere(
+    cx: &mut gpui::VisualTestContext,
+    main_view: &Entity<GitCometView>,
+    settings: gpui::WindowHandle<SettingsWindowView>,
+) -> SidebarPreferences {
+    cx.update(|_window, app| {
+        let main = main_view
+            .read(app)
+            .sidebar_pane
+            .read(app)
+            .sidebar_preferences()
+            .clone();
+        let shown = settings
+            .read_with(app, |view, _| view.sidebar_sections.clone())
+            .unwrap();
+        assert_eq!(main, shown, "Settings shows what the window has");
+        main
+    })
+}
+
+/// Settings opened on its Sidebar page, at a height that shows every row.
+fn sidebar_page(
+    cx: &mut gpui::VisualTestContext,
+) -> (
+    gpui::WindowHandle<SettingsWindowView>,
+    gpui::VisualTestContext,
+) {
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
+    settings
+        .update(&mut settings_cx, |view, _, cx| {
+            view.select_category(SettingsCategory::Sidebar, cx)
+        })
+        .unwrap();
+    (settings, settings_cx)
+}
+
+fn click_selector(settings_cx: &mut gpui::VisualTestContext, selector: String) {
+    crate::view::test_support::redraw(settings_cx);
+    let bounds = settings_cx
+        .debug_bounds(selector.clone().leak())
+        .unwrap_or_else(|| panic!("{selector}"));
+    settings_cx.simulate_click(bounds.center(), Modifiers::default());
+    settings_cx.run_until_parked();
+}
+
+#[gpui::test]
+fn hiding_a_section_from_its_menu_keeps_a_custom_order(cx: &mut gpui::TestAppContext) {
+    let (main_view, cx) = main_window(cx);
+    let (settings, mut settings_cx) = sidebar_page(cx);
+    click_selector(
+        &mut settings_cx,
+        format!(
+            "settings_window_sidebar_move_down_{}",
+            SidebarSection::Worktrees.storage_key()
+        ),
+    );
+    let custom = SectionOrder::default().moved(SidebarSection::Worktrees, SectionMove::Down);
+    assert_eq!(
+        sidebar_everywhere(cx, &main_view, settings).section_order,
+        custom
+    );
+
+    let stashes = branch_sidebar::stash_section_storage_key();
+    cx.update(|_window, app| {
+        let pane = main_view.read(app).sidebar_pane.clone();
+        pane.update(app, |pane, cx| pane.hide_section(stashes, cx));
+    });
+    cx.run_until_parked();
+    let sidebar = sidebar_everywhere(cx, &main_view, settings);
+    assert_eq!(
+        *sidebar.hidden_sections,
+        BTreeSet::from([stashes.to_owned()])
+    );
+    assert_eq!(sidebar.section_order, custom, "hiding keeps the order");
+}
+
+#[gpui::test]
+fn moving_and_resetting_sections_keep_hidden_ones_hidden(cx: &mut gpui::TestAppContext) {
+    let (main_view, cx) = main_window(cx);
+    let (settings, mut settings_cx) = sidebar_page(cx);
+    let hidden = BTreeSet::from([branch_sidebar::stash_section_storage_key().to_owned()]);
+    cx.update(|_window, app| {
+        section_preferences::publish_sidebar_preferences(
+            SidebarPreferences::hiding(hidden.clone()),
+            app,
+        )
+    });
+    cx.run_until_parked();
+
+    click_selector(
+        &mut settings_cx,
+        format!(
+            "settings_window_sidebar_move_down_{}",
+            SidebarSection::Worktrees.storage_key()
+        ),
+    );
+    let sidebar = sidebar_everywhere(cx, &main_view, settings);
+    assert!(!sidebar.section_order.is_default(), "the section moved");
+    assert_eq!(*sidebar.hidden_sections, hidden, "moving keeps it hidden");
+
+    click_selector(
+        &mut settings_cx,
+        "settings_window_sidebar_reset_order".to_owned(),
+    );
+    let sidebar = sidebar_everywhere(cx, &main_view, settings);
+    assert!(sidebar.section_order.is_default(), "the order is reset");
+    assert_eq!(
+        *sidebar.hidden_sections, hidden,
+        "resetting keeps it hidden"
     );
 }
 
