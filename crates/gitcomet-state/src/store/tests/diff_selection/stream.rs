@@ -873,6 +873,14 @@ fn open_section(
     state: &mut AppState,
     path: &str,
 ) -> (crate::diff_session::DiffViewId, Vec<Effect>) {
+    open_section_owned_by(state, path, crate::diff_session::StreamOwner::Selection)
+}
+
+fn open_section_owned_by(
+    state: &mut AppState,
+    path: &str,
+    owner: crate::diff_session::StreamOwner,
+) -> (crate::diff_session::DiffViewId, Vec<Effect>) {
     let view = crate::diff_session::DiffViewId::next();
     let lifetime = repo(state).lifetime();
     let effects = dispatch(
@@ -880,7 +888,7 @@ fn open_section(
         DiffStreamMsg::Window {
             repo_id: REPO,
             lifetime,
-            owner: crate::diff_session::StreamOwner::Selection,
+            owner,
             open: vec![(view, unstaged(path))],
             close: Vec::new(),
         },
@@ -1216,6 +1224,62 @@ fn a_hosted_pane_opening_the_selected_file_reads_with_its_defaults() {
 
     assert_eq!(session_encodings(&effects, pane), vec![None]);
     assert_eq!(repo(&state).diff_sessions[&pane].text_override, None);
+}
+
+#[test]
+fn a_hosted_panes_stream_section_keeps_its_text_override_apart_from_the_selections() {
+    use crate::diff_session::StreamOwner;
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("a.rs"));
+    dispatch(
+        &mut state,
+        Msg::SetTextOverride {
+            repo_id: REPO,
+            path: PathBuf::from("a.rs"),
+            value: koi8(),
+        },
+    );
+
+    let (hosted, effects) = open_section_owned_by(&mut state, "a.rs", StreamOwner::HostedPane);
+    assert_eq!(session_encodings(&effects, hosted), vec![None]);
+    assert_eq!(repo(&state).diff_sessions[&hosted].text_override, None);
+
+    let tabs = gitcomet_core::text_format::TextOverride {
+        tab_size: Some(8),
+        ..Default::default()
+    };
+    let effects = dispatch(
+        &mut state,
+        Msg::SetTextOverride {
+            repo_id: REPO,
+            path: PathBuf::from("a.rs"),
+            value: tabs,
+        },
+    );
+    assert_eq!(session_encodings(&effects, hosted), Vec::new());
+    assert_eq!(repo(&state).diff_sessions[&hosted].text_override, None);
+
+    let lifetime = repo(&state).lifetime();
+    let effects = dispatch(
+        &mut state,
+        Msg::DiffSession(crate::diff_session::DiffSessionMsg::SetTextOverride {
+            repo_id: REPO,
+            lifetime,
+            view: hosted,
+            path: PathBuf::from("a.rs"),
+            value: koi8(),
+        }),
+    );
+    assert_eq!(session_encodings(&effects, hosted), vec![koi8().encoding]);
+    assert_eq!(
+        repo(&state).diff_sessions[&hosted].text_override_for(Path::new("a.rs")),
+        Some(koi8())
+    );
+    assert_eq!(
+        repo(&state).diff_state.text_override_for(Path::new("a.rs")),
+        Some(tabs),
+        "the selection's override is not the hosted section's"
+    );
 }
 
 /// An index change can rewrite a diff while its status entry and line

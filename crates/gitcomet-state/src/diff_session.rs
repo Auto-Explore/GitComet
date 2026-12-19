@@ -165,6 +165,10 @@ impl DiffSession {
             )
     }
 
+    pub fn stream_owner(&self) -> Option<StreamOwner> {
+        self.stream_owner
+    }
+
     pub(crate) fn is_stream_section(&self) -> bool {
         self.stream_owner.is_some()
     }
@@ -385,6 +389,7 @@ impl Refreshable for ChangeListSession {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StreamOwner {
     Selection,
+    HostedPane,
 }
 
 #[derive(Debug)]
