@@ -148,11 +148,7 @@ impl Render for SettingsWindowView {
                         ),
                 );
             }
-            let surface = match anchor {
-                None => components::modal_surface(theme),
-                Some(_) => components::popover_surface(theme),
-            };
-            let dialog = surface
+            let dialog = components::popover_surface(theme)
                 .id("settings_hosted_dialog")
                 .debug_selector(|| "settings_hosted_dialog".to_string())
                 .tab_scope(&tab_scope)
@@ -349,23 +345,14 @@ impl SettingsWindowView {
                     .h_full()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .pr(components::Scrollbar::gutter(
-                        components::ScrollbarAxis::Vertical,
-                    ))
+                    .pr(components::Scrollbar::gutter())
                     .child(list),
             )
             .child(
-                {
-                    let scrollbar = components::Scrollbar::new(
-                        "settings_window_open_source_licenses_scrollbar",
-                        self.open_source_licenses_scroll.clone(),
-                    )
-                    .always_visible();
-                    #[cfg(test)]
-                    let scrollbar =
-                        scrollbar.debug_selector("settings_window_open_source_licenses_scrollbar");
-                    scrollbar
-                }
+                components::Scrollbar::new(
+                    "settings_window_open_source_licenses_scrollbar",
+                    self.open_source_licenses_scroll.clone(),
+                )
                 .render(theme),
             );
 
@@ -434,9 +421,7 @@ impl SettingsWindowView {
         let mut density = div()
             .debug_selector(|| "settings_window_density_controls".to_string())
             .w_full()
-            .px_2()
-            .pt_1()
-            .pb_3()
+            .p_2()
             .flex()
             .flex_wrap()
             .items_center()

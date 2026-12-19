@@ -32,9 +32,7 @@ impl ActionBarView {
                     theme.colors.accent.foreground,
                     icon_size,
                 ))
-                .style(components::ButtonStyle::Subtle)
                 .open(self.active_context_menu_invoker.as_deref() == Some(INVOKER))
-                .selected_bg(components::control_open_background(theme))
                 .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
                     this.open_popover_for_bounds(
                         PopoverKind::git_flow(repo_id, GitFlowPopoverKind::NextActionMenu)

@@ -233,6 +233,21 @@ fn unlinked_zoom_menu_keeps_its_pane_and_does_not_apply_to_another_file(
 }
 
 #[gpui::test]
+fn sampling_dismisses_the_previous_zoom_target_in_this_window(cx: &mut gpui::TestAppContext) {
+    let (_, group, cx) = comparison(cx, 2);
+    click(cx, "image_native");
+    click(cx, "image_link");
+    click(cx, "image_zoom_1");
+    click(cx, "image_sampling");
+    cx.update(|window, app| {
+        apply_menu_zoom(Zoom::Scale(4.0), window, app);
+        let group = group.read(app);
+        assert_eq!(group.zoom_label_for(0), "100%");
+        assert_eq!(group.zoom_label_for(1), "100%");
+    });
+}
+
+#[gpui::test]
 fn three_way_controls_stay_in_their_panes_at_narrow_widths(cx: &mut gpui::TestAppContext) {
     let (view, group, cx) = comparison(cx, 3);
     click(cx, "image_native");

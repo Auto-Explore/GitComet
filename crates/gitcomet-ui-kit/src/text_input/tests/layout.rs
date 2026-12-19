@@ -78,14 +78,13 @@ fn final_cr_display_prefix_is_borrowed_without_changing_source_ranges() {
 fn final_cr_without_lf_matches_crlf_selection_geometry(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
     for soft_wrap in [false, true] {
-        let (input, cx) = cx.add_window_view(|window, cx| {
+        let (input, cx) = cx.add_window_view(|_, cx| {
             TextInput::new(
                 TextInputOptions {
                     multiline: true,
                     soft_wrap,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -175,14 +174,13 @@ fn multiline_crlf_plain_layout_draws_without_painting_carriage_returns(
     cx: &mut gpui::TestAppContext,
 ) {
     let text = "[server]\r\nhost=local-api.internal\r\nport=8181\r\n";
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 soft_wrap: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -237,13 +235,12 @@ fn copying_mixed_script_text_keeps_its_original_order_and_bytes(
 #[gpui::test]
 fn cr_only_content_has_no_phantom_selection_rows(test_cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(test_cx);
-    let (input, cx) = test_cx.add_window_view(|window, cx| {
+    let (input, cx) = test_cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -292,14 +289,13 @@ fn multiline_crlf_drag_selection_paints_each_row(test_cx: &mut gpui::TestAppCont
     for soft_wrap in [false, true] {
         let text = "alpha\r\nbeta\té🙂 a\rb\r\n\r\ngamma\r\n";
         let end = text.find("gamma").unwrap() + 3;
-        let (input, cx) = test_cx.add_window_view(|window, cx| {
+        let (input, cx) = test_cx.add_window_view(|_, cx| {
             TextInput::new(
                 TextInputOptions {
                     multiline: true,
                     soft_wrap,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -354,7 +350,7 @@ pub(super) struct ScrolledPlainInputView {
 }
 
 impl ScrolledPlainInputView {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         let scroll_handle = ScrollHandle::new();
         let input = cx.new({
             let scroll_handle = scroll_handle.clone();
@@ -365,7 +361,6 @@ impl ScrolledPlainInputView {
                         soft_wrap: false,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 );
                 input.set_vertical_scroll_handle(Some(scroll_handle));
@@ -395,13 +390,12 @@ impl Render for ScrolledPlainInputView {
 
 #[gpui::test]
 fn mouse_drag_resolves_its_press_after_an_invalidated_layout(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -587,13 +581,12 @@ fn line_display_columns_expands_tabs_to_tab_stops() {
 
 #[gpui::test]
 fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -626,13 +619,12 @@ fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) 
 fn maintaining_the_content_width_cache_does_not_flatten_the_document(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -667,13 +659,12 @@ fn maintaining_the_content_width_cache_does_not_flatten_the_document(
 
 #[gpui::test]
 fn content_width_cache_tracks_line_splits_joins_and_undo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -808,14 +799,13 @@ fn text_input_hotspot_ranges() -> Vec<Range<usize>> {
 
 #[gpui::test]
 fn hotspot_hit_test_finds_range_at_pointer_position(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
                 chrome: TextInputChrome::None,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -838,14 +828,13 @@ fn hotspot_hit_test_finds_range_at_pointer_position(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn hotspot_hit_test_includes_right_side_of_final_glyph(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
                 chrome: TextInputChrome::None,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -893,14 +882,13 @@ fn hotspot_hit_test_includes_right_side_of_final_glyph(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 fn hotspot_hit_test_returns_none_outside_bounds(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
                 chrome: TextInputChrome::None,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -927,14 +915,13 @@ fn hotspot_hit_test_returns_none_outside_bounds(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn hotspot_hit_test_ignores_trailing_blank_space_after_link(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
                 chrome: TextInputChrome::None,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -969,14 +956,13 @@ fn hotspot_hit_test_ignores_trailing_blank_space_after_link(cx: &mut gpui::TestA
 
 #[gpui::test]
 fn hotspot_bounds_match_range_extent(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
                 chrome: TextInputChrome::None,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -1001,7 +987,7 @@ fn hotspot_bounds_match_range_extent(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn hotspot_bounds_report_only_the_first_line_of_a_range_that_wraps(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
@@ -1009,7 +995,6 @@ fn hotspot_bounds_report_only_the_first_line_of_a_range_that_wraps(cx: &mut gpui
                 chrome: TextInputChrome::None,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -1170,14 +1155,13 @@ fn focused_truncated_line_hit_testing_snaps_both_ellipsis_segments_to_hidden_bou
 
 #[gpui::test]
 fn replace_utf8_range_clears_shaped_row_caches(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 soft_wrap: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -1333,13 +1317,12 @@ fn windowed_and_whole_row_text_agree_including_an_unterminated_final_row() {
 
 #[gpui::test]
 fn inputs_restyle_when_their_window_theme_changes(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 placeholder: "theme".into(),
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -1362,7 +1345,7 @@ fn selection_capacity_painted(
 ) -> (usize, usize) {
     use crate::text_input::element::take_selection_quad_capacity_for_tests;
 
-    let (input, cx) = cx.add_window_view(|window, cx| TextInput::new(options, window, cx));
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(options, cx));
     cx.update(|_, app| {
         input.update(app, |input, cx| {
             input.set_text(text, cx);
@@ -1421,7 +1404,7 @@ fn caret_frame_reserves_no_selection_quads_in_a_truncated_line(cx: &mut gpui::Te
 
 #[gpui::test]
 fn a_new_placeholder_is_drawn_in_place_of_the_old(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 placeholder: "Ask the agent".into(),
@@ -1429,7 +1412,6 @@ fn a_new_placeholder_is_drawn_in_place_of_the_old(cx: &mut gpui::TestAppContext)
                 soft_wrap: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });

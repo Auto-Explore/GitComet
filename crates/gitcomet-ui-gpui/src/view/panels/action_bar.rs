@@ -647,9 +647,7 @@ impl ActionBarView {
         let is_active = self.active_context_menu_invoker.as_deref() == Some(invoker.as_ref());
         Some(
             components::Button::new("repository_mode_badge", "Git Bare")
-                .style(components::ButtonStyle::Subtle)
                 .open(is_active)
-                .selected_bg(components::control_open_background(theme))
                 .busy(busy)
                 .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
                     let kind = if this
@@ -802,7 +800,6 @@ impl BarItemOwner for ActionBarView {
 
         // Workspace, branch and historical badges all light up while their own
         // picker is open, so they need the active invoker before any of them.
-        let menu_selected_bg = components::control_open_background(theme);
         let active_invoker = self.active_context_menu_invoker.clone();
 
         // Keep the exit control visible throughout file browsing, including
@@ -820,7 +817,6 @@ impl BarItemOwner for ActionBarView {
                     .is_some_and(|id| id.as_ref() == invoker.as_ref());
                 components::Button::new("historical_browse_badge", label)
                     .start_slot(icon("icons/history.svg", purple))
-                    .style(components::ButtonStyle::Subtle)
                     .text_color(purple)
                     .bg(with_alpha(purple, 0.12))
                     .hover_bg(with_alpha(purple, if theme.is_dark { 0.22 } else { 0.18 }))
@@ -940,9 +936,7 @@ impl BarItemOwner for ActionBarView {
             components::Button::new("worktree_badge", label.clone())
                 .truncate_label()
                 .start_slot(icon("icons/git_worktree.svg", head_icon_color))
-                .style(components::ButtonStyle::Subtle)
                 .open(is_active)
-                .selected_bg(menu_selected_bg)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     this.open_popover_for_bounds(
                         (PopoverKind::worktree(repo_id, WorktreePopoverKind::BadgePicker))
@@ -967,9 +961,7 @@ impl BarItemOwner for ActionBarView {
                 components::Button::new("branch_badge", label)
                     .truncate_label()
                     .start_slot(icon("icons/git_branch.svg", head_icon_color))
-                    .style(components::ButtonStyle::Subtle)
                     .open(is_active)
-                    .selected_bg(menu_selected_bg)
                     .disabled_when(repo.is_bare(), tooltip.clone())
                     .tooltip(tooltip)
                     .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
@@ -1016,14 +1008,12 @@ impl BarItemOwner for ActionBarView {
                 components::Button::new("upstream_badge", label)
                     .truncate_label()
                     .start_slot(icon("icons/cloud.svg", badge_color))
-                    .style(components::ButtonStyle::Subtle)
                     .text_color(if has_upstream {
                         theme.colors.foreground.primary
                     } else {
                         theme.colors.foreground.secondary
                     })
                     .open(is_active)
-                    .selected_bg(menu_selected_bg)
                     .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                         this.open_popover_for_bounds(
                             (PopoverKind::UpstreamPicker {
@@ -1065,8 +1055,7 @@ impl BarItemOwner for ActionBarView {
                 spinner(("pull_spinner", active_repo_key), pull_color)
             } else {
                 icon("icons/arrow_down.svg", pull_color).into()
-            })
-            .style(components::ButtonStyle::Subtle);
+            });
         if pull_count > 0 {
             pull_main = pull_main.end_slot(count_badge(pull_count, pull_color));
         }
@@ -1087,14 +1076,12 @@ impl BarItemOwner for ActionBarView {
         let pull_tooltip = pull_tooltip_text(pull_count, tracking_branch_name.as_deref());
         let pull_menu = components::Button::new("pull_menu", "")
             .start_slot(icon("icons/chevron_down.svg", pull_menu_icon_color))
-            .style(components::ButtonStyle::Subtle)
             .tooltip(if pull_unavailable.is_some() {
                 SharedString::from("Pull options")
             } else {
                 pull_tooltip.clone()
             })
-            .open(pull_picker_active)
-            .selected_bg(menu_selected_bg);
+            .open(pull_picker_active);
 
         let pull = div()
             .id("pull")
@@ -1145,8 +1132,7 @@ impl BarItemOwner for ActionBarView {
                 spinner(("push_spinner", active_repo_key), push_color)
             } else {
                 icon("icons/arrow_up.svg", push_color).into()
-            })
-            .style(components::ButtonStyle::Subtle);
+            });
         if push_count > 0 {
             push_main = push_main.end_slot(count_badge(push_count, push_color));
         }
@@ -1166,14 +1152,12 @@ impl BarItemOwner for ActionBarView {
         let push_tooltip = push_tooltip_text(push_count, tracking_branch_name.as_deref());
         let push_menu = components::Button::new("push_menu", "")
             .start_slot(icon("icons/chevron_down.svg", push_menu_icon_color))
-            .style(components::ButtonStyle::Subtle)
             .tooltip(if push_unavailable.is_some() {
                 SharedString::from("Push options")
             } else {
                 push_tooltip.clone()
             })
-            .open(push_picker_active)
-            .selected_bg(menu_selected_bg);
+            .open(push_picker_active);
 
         let push = div()
             .id("push")
@@ -1228,9 +1212,7 @@ impl BarItemOwner for ActionBarView {
         let stash = div().debug_selector(|| "stash".to_string()).child(
             components::Button::new("stash", action_label("Stash"))
                 .start_slot(icon(crate::view::icons::STASH_ICON_PATH, icon_primary))
-                .style(components::ButtonStyle::Subtle)
                 .open(stash_prompt_active)
-                .selected_bg(menu_selected_bg)
                 .disabled_reason(stash_disabled_reason(self.active_repo()))
                 .tooltip("Create stash")
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
@@ -1251,9 +1233,7 @@ impl BarItemOwner for ActionBarView {
         let create_branch = div().debug_selector(|| "create_branch".to_string()).child(
             components::Button::new("create_branch", action_label("Branch"))
                 .start_slot(icon("icons/git_branch.svg", icon_primary))
-                .style(components::ButtonStyle::Subtle)
                 .open(create_branch_active)
-                .selected_bg(menu_selected_bg)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     if let Some(repo_id) = this.state.active_repo {
                         let target = this
@@ -1364,9 +1344,8 @@ impl BarItemOwner for ActionBarView {
         let terminal = div().debug_selector(|| "terminal".to_string()).child(
             components::Button::new("terminal", action_label("Terminal"))
                 .start_slot(icon("icons/terminal.svg", icon_primary))
-                .style(components::ButtonStyle::Subtle)
                 .selected(terminal_is_open)
-                .selected_bg(menu_selected_bg)
+                .selected_bg(components::control_open_background(theme))
                 .disabled_when(self.active_repo_id().is_none(), OPEN_REPO_REASON)
                 .tooltip(if terminal_opens_external {
                     "Open external terminal"

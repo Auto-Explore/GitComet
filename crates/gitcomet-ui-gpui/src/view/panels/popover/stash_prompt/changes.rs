@@ -325,8 +325,7 @@ impl PopoverHost {
                         })
                         .on_click(theme, cx, |host, _, window, cx| {
                             host.refresh_stash(window, cx)
-                        })
-                        .debug_selector(|| "stash_refresh".to_owned()),
+                        }),
                 ),
         )
     }

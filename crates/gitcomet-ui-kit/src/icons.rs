@@ -12,11 +12,14 @@ pub const GIT_STASH_NODE_ICON_PATH: &str = "icons/git_stash.svg";
 /// top-right. Mirrors the deleted upstream's cloud-off slash to stay distinct.
 pub const NO_UPSTREAM_ICON_PATH: &str = "icons/cloud_unlinked.svg";
 
-pub fn svg_icon(path: impl Into<gpui::SharedString>, color: gpui::Rgba, size: Pixels) -> gpui::Svg {
+pub fn svg_icon(
+    path: impl Into<gpui::SharedString>,
+    color: impl palette::IntoColor<gpui::Hsla>,
+    size: impl Into<gpui::AbsoluteLength>,
+) -> gpui::Svg {
     gpui::svg()
         .path(path)
-        .w(size)
-        .h(size)
+        .size(size.into())
         .text_color(color)
         .flex_shrink_0()
 }

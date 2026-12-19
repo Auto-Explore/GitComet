@@ -292,7 +292,6 @@ impl DiffRenderer {
                         .child(
                             components::Scrollbar::new("diff_scrollbar", self.diff_scroll.clone())
                                 .markers(markers)
-                                .always_visible()
                                 .render(theme),
                         )
                         .when(!self.diff_word_wrap, |d| {
@@ -301,7 +300,6 @@ impl DiffRenderer {
                                 "diff_hscrollbar",
                                 self.diff_scroll.clone(),
                                 scrollbar_gutter,
-                                "diff_hscrollbar",
                             ))
                         })
                         .into_any_element()
@@ -450,7 +448,6 @@ impl DiffRenderer {
                                                             self.diff_scroll.clone(),
                                                         )
                                                         .markers(markers.clone())
-                                                        .always_visible()
                                                         .render(theme),
                                                     )
                                                 })
@@ -460,7 +457,6 @@ impl DiffRenderer {
                                                         "diff_split_left_hscrollbar",
                                                         self.diff_scroll.clone(),
                                                         left_gutter,
-                                                        "diff_split_left_hscrollbar",
                                                     ))
                                                 })
                                                 .when_some(split_annotate_handle, |d, handle| {
@@ -493,7 +489,6 @@ impl DiffRenderer {
                                                             self.diff_split_right_scroll.clone(),
                                                         )
                                                         .markers(markers.clone())
-                                                        .always_visible()
                                                         .render(theme),
                                                     )
                                                 })
@@ -503,7 +498,6 @@ impl DiffRenderer {
                                                         "diff_split_right_hscrollbar",
                                                         self.diff_split_right_scroll.clone(),
                                                         right_gutter,
-                                                        "diff_split_right_hscrollbar",
                                                     ))
                                                 }),
                                         ),
@@ -515,7 +509,6 @@ impl DiffRenderer {
                                             self.diff_scroll.clone(),
                                         )
                                         .markers(markers)
-                                        .always_visible()
                                         .render(theme),
                                     )
                                 }),

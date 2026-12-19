@@ -134,7 +134,6 @@ fn field(
                 chrome,
                 ..Default::default()
             },
-            window,
             cx,
         );
         input.set_text(value.to_owned(), cx);

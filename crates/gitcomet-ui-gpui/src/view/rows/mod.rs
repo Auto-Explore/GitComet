@@ -1253,12 +1253,12 @@ fn head_marker(theme: AppTheme, scale: ui_scale::UiScale) -> gpui::Div {
 mod diff_canvas;
 mod file_list;
 pub(in crate::view) use file_list::{
-    ChangedFileRow, CollapsedDirs, DirectoryRowDetail, DirectoryRowProps, DirectoryToggle,
-    FileListId, FileListMultiSelection, FileListPlan, FileListPlanCache, FileListRow, FileOrdinal,
-    FileTree, FileTreeItem, GroupHeaderProps, PlanShape, RowIx, StickyGroupHeaders,
-    changed_file_directory_row, changed_file_row, directory_row, directory_row_detail_for_width,
-    file_list_folder_menu_invoker, file_list_projection_key, file_list_projection_key_scoped,
-    file_row_indent_px, group_header_row,
+    ChangedFileRow, ChangedFileRowId, CollapsedDirs, DirectoryRowDetail, DirectoryRowProps,
+    DirectoryToggle, FileListId, FileListMultiSelection, FileListPlan, FileListPlanCache,
+    FileListRow, FileOrdinal, FileTree, FileTreeItem, GroupHeaderProps, PlanShape, RowIx,
+    StickyGroupHeaders, changed_file_directory_row, changed_file_row, directory_row,
+    directory_row_detail_for_width, file_list_folder_menu_invoker, file_list_projection_key,
+    file_list_projection_key_scoped, file_row_indent_px, group_header_row,
 };
 mod diff_text;
 mod history;

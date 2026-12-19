@@ -33,15 +33,12 @@ pub(super) fn panel(
     let theme = AppTheme::current(cx);
     let prompt_id = prompt.prompt_id;
 
-    let destination = components::TruncatedText::new(
+    let destination = components::TruncatedText::path(
         SharedString::from(prompt.destination.display().to_string()),
         theme.ui_text(14.0),
     )
     .id("filesystem_conflict_destination_text")
-    // The file name is the part to keep when the path is long.
-    .profile(components::TextTruncationProfile::Path)
-    .text_color(theme.colors.foreground.secondary)
-    .path_leaf_color(theme.colors.foreground.primary)
+    .path_colors(theme)
     .full_text_tooltip(this.tooltip_host.clone());
 
     let mut note = String::from(
@@ -110,28 +107,24 @@ pub(super) fn panel(
             .child(
                 components::Button::new("filesystem_conflict_skip", "Skip")
                     .style(components::ButtonStyle::Outlined)
-                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Skip))
-                    .debug_selector(|| "filesystem_conflict_skip".to_string()),
+                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Skip)),
             )
             .when(prompt.can_merge, |buttons| {
                 buttons.child(
                     components::Button::new("filesystem_conflict_merge", "Merge")
                         .style(components::ButtonStyle::Outlined)
-                        .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Merge))
-                        .debug_selector(|| "filesystem_conflict_merge".to_string()),
+                        .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Merge)),
                 )
             })
             .child(
                 components::Button::new("filesystem_conflict_replace", "Replace")
                     .style(components::ButtonStyle::Danger)
-                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Replace))
-                    .debug_selector(|| "filesystem_conflict_replace".to_string()),
+                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Replace)),
             )
             .child(
                 components::Button::new("filesystem_conflict_keep_both", "Keep both")
                     .style(components::ButtonStyle::Filled)
-                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::KeepBoth))
-                    .debug_selector(|| "filesystem_conflict_keep_both".to_string()),
+                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::KeepBoth)),
             ),
         cx,
     )

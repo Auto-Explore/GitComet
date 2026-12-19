@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::view::components::{InteractiveRowExt as _, InteractiveRowStyle};
 use gitcomet_state::session::{Workspace, WorkspaceColor, WorkspaceId};
 
 /// Open workspaces first, then most recently used.
@@ -287,13 +288,14 @@ impl SettingsWindowView {
             |mode| mode.catalog_label(&themes).into(),
         );
         card = card.child(
-            self.summary_row_with_value_prefix(
+            components::settings_summary_row_with_value_prefix(
                 "settings_window_workspace_theme",
                 "Theme",
                 Some(orb.into_any_element()),
                 label,
                 theme_expanded,
                 theme,
+                self.row_scale(theme),
             )
             .on_activate(
                 false,
@@ -428,6 +430,8 @@ impl SettingsWindowView {
         }
         let names = repository_names::RepositoryNames::snapshot(cx);
         let mut list = self.detail_container("workspace_repository_list", theme);
+        let row_style =
+            InteractiveRowStyle::new(theme, components::settings_dropdown_background(theme)).flat();
         for (index, path) in paths.iter().enumerate() {
             let name = names
                 .alias(path)
@@ -503,8 +507,8 @@ impl SettingsWindowView {
                     .flex()
                     .gap_2()
                     .items_center()
-                    .control_interaction(
-                        controls::InteractionStyle::new(theme),
+                    .interactive_row(
+                        row_style,
                         controls::InteractionState::default().disabled(unavailable),
                     )
                     .on_activate(

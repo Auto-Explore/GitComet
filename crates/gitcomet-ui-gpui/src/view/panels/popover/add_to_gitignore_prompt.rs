@@ -29,23 +29,23 @@ fn scope_picker(
     selected: GitignoreScope,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
-    let scaled_px = super::popover_scaled_px_fn(cx);
-    let segments: Vec<_> = scopes
+    let scale = super::popover_ui_scale(cx);
+    let scaled_px = crate::ui_scale::scaler(scale);
+    let choices: Rc<[GitignoreScope]> = scopes.into();
+    let pill = scopes
         .iter()
-        .copied()
-        .map(|scope| {
-            super::segment_button(
-                scope_button_id(scope),
-                scope_label(scope),
-                scope == selected,
-                theme,
-            )
-            .on_click(theme, cx, move |this, _e, _w, cx| {
-                this.set_add_to_gitignore_scope(scope, cx);
-            })
-        })
-        .collect();
-    let pill = super::segmented_row("add_to_gitignore_scope", theme, segments);
+        .fold(
+            components::SegmentedControl::new("add_to_gitignore_scope"),
+            |control, &scope| {
+                control.segment(
+                    components::Segment::new(scope_button_id(scope), scope_label(scope))
+                        .selected(scope == selected),
+                )
+            },
+        )
+        .render(theme, scale, cx, move |this, index, _w, cx| {
+            this.set_add_to_gitignore_scope(choices[index], cx);
+        });
     div()
         .px_2()
         .py_1()

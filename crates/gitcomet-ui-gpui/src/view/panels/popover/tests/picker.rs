@@ -561,8 +561,8 @@ fn repo_picker_search_omits_workspaces_and_enter_targets_a_repository(
             let rows = repo_picker::cached(host, "");
             assert_eq!(rows.filtered_len(), 4);
             assert!(
-                rows.filtered_payloads()
-                    .contains(&repo_picker::RepoPickerEntry::Workspace(workspace_id))
+                rows.position(&repo_picker::RepoPickerEntry::Workspace(workspace_id))
+                    .is_some()
             );
             assert_eq!(
                 rows.payloads.get(rows.marked_index.unwrap()),
@@ -619,8 +619,8 @@ fn repo_picker_search_omits_workspaces_and_enter_targets_a_repository(
             let host = popover_host.read(app);
             assert!(
                 repo_picker::cached(host, query)
-                    .filtered_payloads()
-                    .contains(&repo_picker::RepoPickerEntry::Workspace(workspace_id))
+                    .position(&repo_picker::RepoPickerEntry::Workspace(workspace_id))
+                    .is_some()
             );
             assert_eq!(host.repo_picker_selected_index, None);
         });
@@ -905,8 +905,8 @@ fn repo_picker_finds_every_recent_repository_at_the_cap(cx: &mut gpui::TestAppCo
             let rows = repo_picker::cached(host, query);
             assert_eq!(rows.filtered_len(), matches, "matches for {query:?}");
             assert!(
-                rows.filtered_payloads()
-                    .contains(&repo_picker::RepoPickerEntry::Closed(oldest.clone())),
+                rows.position(&repo_picker::RepoPickerEntry::Closed(oldest.clone()))
+                    .is_some(),
                 "{query:?} has to find the oldest recent repository"
             );
             assert_eq!(host.repo_picker_selected_index, Some(0));
@@ -2423,10 +2423,9 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
                 "Apollo · zephyr - /work/zephyr"
             );
             for query in ["apollo", "zephyr", "/work/zephyr"] {
-                assert_eq!(
-                    repo_picker::cached(host, query).filtered_payloads(),
-                    std::slice::from_ref(&entry)
-                );
+                let filtered = repo_picker::cached(host, query);
+                assert_eq!(filtered.filtered_len(), 1);
+                assert_eq!(filtered.filtered_payload(0), Some(&entry));
             }
             let model = host.repo_picker_row_menu_model(&entry);
             assert!(model.items.iter().any(|item| {

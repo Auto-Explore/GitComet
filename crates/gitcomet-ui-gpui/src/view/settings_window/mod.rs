@@ -1301,7 +1301,6 @@ impl SettingsWindowView {
                     placeholder: "wezterm".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_text(terminal_preferences.external_terminal_program.clone(), cx);
@@ -1315,7 +1314,6 @@ impl SettingsWindowView {
                     multiline: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_line_height(Some(px(20.0)), cx);
@@ -1323,16 +1321,7 @@ impl SettingsWindowView {
             input
         });
 
-        let git_executable_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/git".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let git_executable_input = components::TextInput::single_line("/path/to/git", cx);
         git_executable_input.update(cx, |input, cx| {
             input.set_text(git_custom_path_draft.clone(), cx);
         });
@@ -1349,16 +1338,7 @@ impl SettingsWindowView {
                 }
             });
 
-        let workspace_name_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Automatic name".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let workspace_name_input = components::TextInput::single_line("Automatic name", cx);
         let workspace_name_input_subscription =
             cx.observe(&workspace_name_input, |this, input, cx| {
                 let enter_pressed = input.update(cx, |input, _| input.take_enter_pressed());
@@ -1377,13 +1357,11 @@ impl SettingsWindowView {
         let external_editor_custom_path_input = Self::tool_input(
             "/path/to/editor",
             external_editor_custom_path_draft.clone(),
-            window,
             cx,
         );
         let external_editor_custom_arguments_input = Self::tool_input(
             "--reuse-window {path}",
             external_editor_custom_arguments_draft.clone(),
-            window,
             cx,
         );
         let external_editor_custom_path_input_subscription =
@@ -1398,7 +1376,7 @@ impl SettingsWindowView {
                 }
                 cx.notify();
             });
-        let search_input = layout::search_input(window, cx);
+        let search_input = layout::search_input(cx);
         let search_input_subscription = cx.observe(&search_input, |this, input, cx| {
             let next = input.read(cx).text().to_string();
             if this.search_query == next {
@@ -1451,7 +1429,7 @@ impl SettingsWindowView {
         let font_size_inputs = FontRole::ALL.map(|role| {
             cx.new(|cx| {
                 let mut input =
-                    components::TextInput::new(components::TextInputOptions::default(), window, cx);
+                    components::TextInput::new(components::TextInputOptions::default(), cx);
                 input.set_text(appearance_metrics.size(role).to_string(), cx);
                 input
             })
@@ -1471,8 +1449,7 @@ impl SettingsWindowView {
             .collect();
 
         let auto_fetch_interval_input = cx.new(|cx| {
-            let mut input =
-                components::TextInput::new(components::TextInputOptions::default(), window, cx);
+            let mut input = components::TextInput::new(components::TextInputOptions::default(), cx);
             input.set_submit_on_enter(true);
             input.set_text(auto_fetch.interval.minutes().to_string(), cx);
             input
@@ -1484,7 +1461,6 @@ impl SettingsWindowView {
                     placeholder: "refs/review".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_submit_on_enter(true);
@@ -1657,8 +1633,8 @@ impl SettingsWindowView {
             git_executable_input,
             external_editor_setting,
             external_editor_draft: Default::default(),
-            external_diff: Self::external_tool_input(ExternalTool::Diff, window, cx),
-            external_merge: Self::external_tool_input(ExternalTool::Merge, window, cx),
+            external_diff: Self::external_tool_input(ExternalTool::Diff, cx),
+            external_merge: Self::external_tool_input(ExternalTool::Merge, cx),
             external_editor_custom_path_draft,
             external_editor_custom_arguments_draft,
             external_editor_custom_path_input,

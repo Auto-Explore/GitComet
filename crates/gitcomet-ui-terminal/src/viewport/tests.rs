@@ -503,7 +503,7 @@ fn the_grid_stops_short_of_the_scrollbar_gutter(cx: &mut gpui::TestAppContext) {
     let (window_size, viewport) =
         cx.update(|window, app| (window.viewport_size(), view.read(app).viewport_bounds));
     let viewport = viewport.expect("the canvas records its bounds during prepaint");
-    let gutter = Scrollbar::gutter(ScrollbarAxis::Vertical);
+    let gutter = Scrollbar::gutter();
     // The always-visible scrollbar blocks mouse events across its whole
     // gutter, so text must never be laid out underneath it: a press there
     // could not start a selection, and the thumb would cover the glyphs.

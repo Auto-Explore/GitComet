@@ -340,11 +340,20 @@ impl DiffRenderer {
         ]
     }
 
-    pub(super) fn conflict_preview_scroll_handles(&self) -> [ScrollHandle; 4] {
+    pub(in crate::view) fn conflict_source_scrolls(&self) -> [&UniformListScrollHandle; 3] {
         [
-            uniform_list_base_handle(&self.conflict_resolver_diff_scroll),
-            uniform_list_base_handle(&self.conflict_preview_ours_scroll),
-            uniform_list_base_handle(&self.conflict_preview_theirs_scroll),
+            &self.conflict_resolver_diff_scroll,
+            &self.conflict_preview_ours_scroll,
+            &self.conflict_preview_theirs_scroll,
+        ]
+    }
+
+    pub(super) fn conflict_preview_scroll_handles(&self) -> [ScrollHandle; 4] {
+        let [first, middle, last] = self.conflict_source_scrolls().map(uniform_list_base_handle);
+        [
+            first,
+            middle,
+            last,
             self.conflict_resolved_output_editor_scroll.clone(),
         ]
     }

@@ -177,10 +177,10 @@ fn app_menu_hides_desktop_integration_on_unsupported_platforms(cx: &mut gpui::Te
 fn app_menu_shortcuts_use_command_palette_keycaps(cx: &mut gpui::TestAppContext) {
     let (_view, cx) = open_app_menu(cx);
 
-    assert!(
-        cx.debug_bounds("shortcut_keycaps").is_some(),
-        "App-menu shortcuts should use the shared Command Palette keycap badges"
-    );
+    let keys = cx
+        .debug_bounds("shortcut_keycaps")
+        .expect("app menu shortcut");
+    assert_eq!(keys.size.height, gpui::px(16.));
 }
 
 #[gpui::test]

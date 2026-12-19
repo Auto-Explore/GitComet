@@ -819,11 +819,9 @@ fn hosted_extension_dialog_keeps_tab_inside(cx: &mut gpui::TestAppContext) {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
     });
-    let form = cx.update(|window, app| {
+    let form = cx.update(|_, app| {
         let mut input = || {
-            app.new(|cx| {
-                components::TextInput::new(components::TextInputOptions::default(), window, cx)
-            })
+            app.new(|cx| components::TextInput::new(components::TextInputOptions::default(), cx))
         };
         let (first, second) = (input(), input());
         app.new(|_| HostedForm { first, second })

@@ -667,7 +667,6 @@ impl DetailsPaneView {
             "stage_all",
             status_action_all_label(v.unstaged.labels, "Stage all changes"),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled_reason(v.action_disabled_reason())
         .tooltip("Stage all changes")
         .on_click(theme, cx, |this, _e, _w, cx| {
@@ -695,7 +694,6 @@ impl DetailsPaneView {
             id,
             status_action_count_label(state.labels, "Stage", selected),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled_reason(v.action_disabled_reason())
         .tooltip(format!(
             "Stage {selected} selected {}",
@@ -743,7 +741,6 @@ impl DetailsPaneView {
             id,
             status_action_count_label(state.labels, "Discard", selected),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled_reason(v.action_disabled_reason())
         .tooltip(format!(
             "Discard changes in {selected} selected {}",
@@ -780,7 +777,6 @@ impl DetailsPaneView {
             "stage_all_untracked",
             status_action_all_label(v.untracked.labels, "Stage all"),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled_reason(
             v.stage_section_disabled_reason(v.untracked, "There are no untracked files to stage."),
         )
@@ -816,7 +812,6 @@ impl DetailsPaneView {
             "stage_all_split_unstaged",
             status_action_all_label(v.split_unstaged.labels, "Stage all"),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled_reason(v.stage_section_disabled_reason(
             v.split_unstaged,
             "There are no unstaged changes to stage.",
@@ -850,7 +845,6 @@ impl DetailsPaneView {
             "unstage_all",
             status_action_all_label(v.staged.labels, "Unstage all changes"),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled_reason(v.action_disabled_reason())
         .tooltip("Unstage all changes")
         .on_click(theme, cx, |this, _e, _w, cx| {
@@ -879,7 +873,6 @@ impl DetailsPaneView {
             "unstage_selected",
             status_action_count_label(v.staged.labels, "Unstage", selected_staged),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled_reason(v.action_disabled_reason())
         .tooltip(format!(
             "Unstage {selected_staged} selected {}",

@@ -31,7 +31,6 @@ pub(in crate::view) fn more_actions_button(
     };
     components::Button::new(id, "")
         .borderless()
-        .style(components::ButtonStyle::Subtle)
         .open(open)
         .selected_bg(with_alpha(
             theme.colors.sidebar.accent,
@@ -381,7 +380,12 @@ impl SidebarRowContext {
         })
     }
 
-    fn svg_icon(&self, path: &'static str, color: gpui::Rgba, size_px: f32) -> gpui::Svg {
+    fn svg_icon(
+        &self,
+        path: impl Into<SharedString>,
+        color: gpui::Rgba,
+        size_px: f32,
+    ) -> gpui::Svg {
         crate::view::icons::svg_icon(path, color, self.px(size_px))
     }
 
@@ -547,7 +551,12 @@ impl SidebarRowContext {
             .child(icon)
     }
 
-    fn tree_icon_slot(&self, path: &'static str, color: gpui::Rgba, size_px: f32) -> gpui::Div {
+    fn tree_icon_slot(
+        &self,
+        path: impl Into<SharedString>,
+        color: gpui::Rgba,
+        size_px: f32,
+    ) -> gpui::Div {
         self.icon_slot(self.svg_icon(path, color, size_px))
     }
 
@@ -863,12 +872,7 @@ impl SidebarRowContext {
                         controls::InteractionState::default(),
                     )
                     .gitcomet_tooltip(theme, tooltip.clone())
-                    .child(
-                        gpui::svg()
-                            .path(icon.clone())
-                            .size(ctx.px(12.0))
-                            .text_color(theme.colors.sidebar.secondary),
-                    )
+                    .child(ctx.svg_icon(icon.clone(), theme.colors.sidebar.secondary, 12.0))
                     // Its own click, never the row's.
                     .on_activate(
                         false,
@@ -900,13 +904,7 @@ impl SidebarRowContext {
         path: SharedString,
         color: gpui::Rgba,
     ) -> gpui::Div {
-        // `svg()` is a mask in the text colour; without one it paints nothing.
-        self.icon_slot(
-            gpui::svg()
-                .path(path)
-                .size(self.px(BRANCH_TREE_ICON_PX))
-                .text_color(color),
-        )
+        self.tree_icon_slot(path, color, BRANCH_TREE_ICON_PX)
     }
 
     /// Whether item row `ix` has its details open under it.

@@ -25,8 +25,9 @@ mod render;
 mod tests;
 
 pub(in crate::view) use build::{FileTree, FileTreeItem};
+pub(super) use changed_rows::changed_file_path;
 pub(in crate::view) use changed_rows::{
-    ChangedFileRow, DirectoryToggle, changed_file_directory_row, changed_file_row,
+    ChangedFileRow, ChangedFileRowId, DirectoryToggle, changed_file_directory_row, changed_file_row,
 };
 pub(in crate::view) use render::{
     DirectoryRowDetail, DirectoryRowProps, GroupHeaderProps, StickyGroupHeaders, directory_row,

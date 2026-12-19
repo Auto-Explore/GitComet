@@ -187,7 +187,6 @@ impl FileHistoryPaneView {
                     tab: components::TextInputTab::Report,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -579,11 +578,7 @@ impl FileHistoryPaneView {
 
     /// Position of the selected commit among the rows the filter keeps.
     fn display_index(&self, rows: &CachedRows<CommitId>) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
-        rows.layout
-            .item_indices
-            .iter()
-            .position(|&ix| rows.payloads.get(ix) == Some(selected))
+        rows.position(self.selected.as_ref()?)
     }
 
     fn scroll_to_selected(&self, cx: &mut gpui::Context<Self>) {

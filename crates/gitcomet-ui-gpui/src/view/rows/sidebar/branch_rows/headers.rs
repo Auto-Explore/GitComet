@@ -388,7 +388,6 @@ impl SidebarPaneView {
                         ui_scale::UiScale::current(cx),
                     ))
                     .borderless()
-                    .style(components::ButtonStyle::Subtle)
                     .start_slot(ctx.svg_icon(
                         "icons/plus.svg",
                         theme.colors.sidebar.secondary,
@@ -407,7 +406,6 @@ impl SidebarPaneView {
                             );
                         },
                     )
-                    .debug_selector(|| "sidebar_add_worktree".to_string())
                     .gitcomet_tooltip(theme, "Add worktree".into()),
             )
             .gitcomet_tooltip(theme, "Worktrees (Add / Refresh / Open / Remove)".into())

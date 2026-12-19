@@ -835,7 +835,6 @@ impl MainPaneView {
                     theme.colors.foreground.secondary,
                     scaled_px(12.0),
                 ))
-                .style(components::ButtonStyle::Subtle)
                 .no_focus()
         };
         let up_btn = move_button("up", "icons/arrow_up.svg")
@@ -1267,7 +1266,7 @@ impl MainPaneView {
                 .size_full();
 
                 let scrollbar_gutter = components::Scrollbar::visible_gutter(
-                    scroll.clone(),
+                    &scroll,
                     components::ScrollbarAxis::Vertical,
                 );
 

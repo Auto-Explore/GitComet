@@ -358,6 +358,7 @@ fn home_selected_row_shows_the_enter_hint(cx: &mut gpui::TestAppContext) {
     let hint = cx
         .debug_bounds("home_enter_hint")
         .expect("Enter hint on the selection");
+    assert_eq!(hint.size.height, gpui::px(16.));
     let row = cx.debug_bounds(alpha_row).expect("first row");
     assert!(
         row.contains(&hint.center()),

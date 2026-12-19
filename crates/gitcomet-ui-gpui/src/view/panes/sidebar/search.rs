@@ -172,12 +172,10 @@ impl SidebarPaneView {
             ))
             .borderless()
             .square(tool_size)
-            .style(components::ButtonStyle::Subtle)
             .on_click(theme, cx, |this, _, window, cx| {
                 this.toggle_search(window, cx)
             })
             .gitcomet_tooltip_keyed(theme, tooltip, keys)
-            .debug_selector(move || id.to_owned())
             .into_any_element()
     }
 
@@ -658,11 +656,6 @@ impl SidebarPaneView {
         } else {
             input.into_any_element()
         };
-        let step = move |forward: bool| {
-            move |this: &mut Self, window: &mut Window, cx: &mut gpui::Context<Self>| {
-                this.sidebar_search_step(files, forward, window, cx);
-            }
-        };
         let bar = QuickSearchBar::new(
             if files {
                 "file_search"
@@ -674,29 +667,27 @@ impl SidebarPaneView {
         )
         .sidebar(input_focus)
         .input(input)
-        .options(
-            components::search_toggles(options),
-            move |this: &mut Self, toggles, _, cx| {
-                let options = components::search_options(toggles);
-                if files {
-                    this.file_search_options = options;
-                    this.file_search_folds = Default::default();
-                    this.file_browser_scroll
-                        .scroll_to_item(0, gpui::ScrollStrategy::Top);
-                } else {
-                    this.branch_search_options = options;
-                    this.branch_search_cursor = None;
-                    this.sticky_context = None;
-                    this.pending_sidebar_navigation = None;
-                    this.sidebar_scroll_animation = None;
-                    this.branches_scroll
-                        .scroll_to_item(0, gpui::ScrollStrategy::Top);
-                    this.sync_popover_branch_filter(cx);
-                }
-                cx.notify();
-            },
-        )
-        .navigation(total > 0, step(false), step(true))
+        .options(options, move |this: &mut Self, options, _, cx| {
+            if files {
+                this.file_search_options = options;
+                this.file_search_folds = Default::default();
+                this.file_browser_scroll
+                    .scroll_to_item(0, gpui::ScrollStrategy::Top);
+            } else {
+                this.branch_search_options = options;
+                this.branch_search_cursor = None;
+                this.sticky_context = None;
+                this.pending_sidebar_navigation = None;
+                this.sidebar_scroll_animation = None;
+                this.branches_scroll
+                    .scroll_to_item(0, gpui::ScrollStrategy::Top);
+                this.sync_popover_branch_filter(cx);
+            }
+            cx.notify();
+        })
+        .navigation(total > 0, move |this, forward, window, cx| {
+            this.sidebar_search_step(files, forward, window, cx);
+        })
         .on_close(move |this, window, cx| this.close_sidebar_search(files, window, cx))
         .render(theme, scale, cx);
         let id = if files {
@@ -880,7 +871,6 @@ impl SidebarPaneView {
         };
         components::Button::new("collapsed_popover_locator", "")
             .borderless()
-            .style(components::ButtonStyle::Subtle)
             .disabled_when(
                 !available,
                 match &section {
@@ -918,7 +908,6 @@ impl SidebarPaneView {
             })
             .w(components::control_height(scale))
             .h(components::control_height(scale))
-            .debug_selector(|| "collapsed_popover_locator".to_owned())
             .into_any_element()
     }
 

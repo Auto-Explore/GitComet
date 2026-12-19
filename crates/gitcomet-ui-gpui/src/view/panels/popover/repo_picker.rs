@@ -1,4 +1,5 @@
 use super::super::super::path_display;
+use super::picker_nav::NavRows;
 use super::*;
 use crate::kit::interaction as controls;
 use crate::view::repository_names::{self, RepositoryNames};
@@ -555,9 +556,7 @@ pub(super) fn names_changed(this: &mut PopoverHost, cx: &mut gpui::Context<Popov
         this.repository_names = names;
         let rows = cached(this, query);
         this.repo_picker_selected_index = selection
-            .and_then(|entry| {
-                (0..rows.filtered_len()).find(|ix| rows.filtered_payload(*ix) == Some(&entry))
-            })
+            .and_then(|entry| rows.position(&entry))
             .or_else(|| (!query.is_empty() && rows.filtered_len() > 0).then_some(0));
         this.repo_picker_selected_index
     };
@@ -576,8 +575,10 @@ pub(super) fn filtered_layout(
     this: &PopoverHost,
     query: &str,
 ) -> (Vec<RepoPickerEntry>, components::PickerPromptLayout) {
+    use super::picker_nav::PickerNavRows as _;
+
     let rows = cached(this, query);
-    (rows.filtered_payloads(), (*rows.layout).clone())
+    (rows.to_vec(), (*rows.layout).clone())
 }
 
 /// Open a workspace row from this picker's window: an empty window adopts it,
@@ -608,48 +609,17 @@ pub(super) enum RepoPickerNavTarget {
     RowAction(usize),
 }
 
-pub(super) enum NavRows {
-    Entries(std::rc::Rc<super::rows_cache::CachedRows<RepoPickerEntry>>),
-    Sort,
-    RowMenu(usize),
-}
-
-impl super::picker_nav::PickerNavRows for NavRows {
-    type Item = RepoPickerNavTarget;
-
-    fn len(&self) -> usize {
-        match self {
-            Self::Entries(rows) => rows.len(),
-            Self::Sort => RepoPickerSort::ALL.len(),
-            Self::RowMenu(count) => *count,
-        }
-    }
-
-    fn get(&self, index: usize) -> Option<Self::Item> {
-        match self {
-            Self::Entries(rows) => rows.get(index).map(RepoPickerNavTarget::Entry),
-            Self::Sort => RepoPickerSort::ALL
-                .get(index)
-                .copied()
-                .map(RepoPickerNavTarget::Sort),
-            Self::RowMenu(count) => {
-                (index < *count).then_some(RepoPickerNavTarget::RowAction(index))
-            }
-        }
-    }
-}
-
 pub(super) fn nav_targets(
     this: &PopoverHost,
     query: &str,
     cx: &gpui::Context<PopoverHost>,
-) -> NavRows {
+) -> NavRows<RepoPickerNavTarget> {
     if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
-        NavRows::RowMenu(nav_len)
+        NavRows::row_menu(nav_len, RepoPickerNavTarget::RowAction)
     } else if this.repo_picker_sort_menu_open {
-        NavRows::Sort
+        NavRows::fixed(&RepoPickerSort::ALL, RepoPickerNavTarget::Sort)
     } else {
-        NavRows::Entries(cached(this, query))
+        NavRows::rows(cached(this, query), RepoPickerNavTarget::Entry)
     }
 }
 
@@ -994,9 +964,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                     if is_path {
                         components::ContextMenuText::path_single_line(label)
                     } else {
-                        components::ContextMenuText::new(label)
-                            .max_lines(1)
-                            .tooltip_mode(components::TruncatedTextTooltipMode::FullTextIfTruncated)
+                        components::ContextMenuText::single_line_with_tooltip(label)
                     },
                 )
                 .tooltip_host(this.tooltip_host.clone())

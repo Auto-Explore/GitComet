@@ -82,20 +82,15 @@ impl DiffRenderer {
         id: &'static str,
         handle: UniformListScrollHandle,
         right_inset: Pixels,
-        _debug_selector: &'static str,
     ) -> AnyElement {
-        let scrollbar = components::Scrollbar::horizontal(id, handle).always_visible();
-        #[cfg(test)]
-        let scrollbar = scrollbar.debug_selector(_debug_selector);
+        let scrollbar = components::Scrollbar::horizontal(id, handle);
 
         div()
             .absolute()
             .left_0()
             .right(right_inset.max(px(0.0)))
             .bottom_0()
-            .h(components::Scrollbar::gutter(
-                components::ScrollbarAxis::Horizontal,
-            ))
+            .h(components::Scrollbar::gutter())
             .child(scrollbar.render(theme))
             .into_any_element()
     }
@@ -711,7 +706,7 @@ impl DiffRenderer {
             return (stream.clone(), px(0.0));
         }
         let gutter =
-            components::Scrollbar::visible_gutter(own.clone(), components::ScrollbarAxis::Vertical);
+            components::Scrollbar::visible_gutter(own, components::ScrollbarAxis::Vertical);
         (own.0.borrow().base_handle.clone(), gutter)
     }
 
@@ -761,7 +756,6 @@ impl DiffRenderer {
                 self.markdown_diff_scrollbar_markers(&preview, &scroll_handle, window, cx);
             components::Scrollbar::new("diff_markdown_preview_scrollbar", scroll_handle.clone())
                 .markers(markers)
-                .always_visible()
                 .render(theme)
         });
         let editor_font_family: SharedString =

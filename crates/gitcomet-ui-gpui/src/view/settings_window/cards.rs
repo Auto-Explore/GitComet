@@ -648,9 +648,7 @@ impl SettingsWindowView {
             )
             .child(
                 div()
-                    .px_2()
-                    .pt_1()
-                    .pb_3()
+                    .p_2()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child(
@@ -677,9 +675,7 @@ impl SettingsWindowView {
         security_privacy_card = security_privacy_card
             .child(
                 div()
-                    .px_2()
-                    .pt_1()
-                    .pb_3()
+                    .p_2()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child(

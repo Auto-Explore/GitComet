@@ -1105,7 +1105,7 @@ mod badges {
                     .expect("a menu should be open")
                     .clone();
                 let row = worktree_badge_picker::cached(host, repo_id, "")
-                    .filtered_payloads()
+                    .to_vec()
                     .into_iter()
                     .find_map(|row| match row {
                         worktree_badge_picker::WorktreeBadgeRow::Worktree(path) => Some(path),

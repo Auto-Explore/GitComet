@@ -1327,7 +1327,6 @@ impl HistoryView {
                         interaction: self.scroll_interaction.clone(),
                     },
                 )
-                .always_visible()
                 .focus_on_press(self.history_panel_focus_handle.clone())
                 .render(AppTheme::current(cx)),
             )

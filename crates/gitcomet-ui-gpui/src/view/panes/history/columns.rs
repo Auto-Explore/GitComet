@@ -11,7 +11,7 @@ use super::{
 };
 
 pub(in super::super::super) fn history_scrollbar_gutter() -> Pixels {
-    crate::view::components::Scrollbar::gutter(crate::view::components::ScrollbarAxis::Vertical)
+    crate::view::components::Scrollbar::gutter()
 }
 
 pub(super) fn history_columns_available_width(content_width: Pixels) -> Pixels {

@@ -1,5 +1,27 @@
 use super::*;
+use gitcomet_ui_terminal::{TerminalBackendEvent, TerminalViewportView};
 use std::time::Duration;
+
+pub(in crate::view) fn terminal_instance(
+    session_seq: u64,
+    events_rx: Option<smol::channel::Receiver<TerminalBackendEvent>>,
+    cx: &mut gpui::Context<GitCometView>,
+) -> TerminalInstance {
+    let focus_handle = cx.focus_handle().tab_index(0).tab_stop(false);
+    let viewport =
+        cx.new(|cx| TerminalViewportView::with_backend(focus_handle.clone(), None, None, cx));
+    TerminalInstance {
+        focus_handle,
+        pty_sender: None,
+        child_pid: None,
+        events_rx,
+        connected: true,
+        viewport,
+        session_seq,
+        title: format!("terminal-{session_seq}"),
+        pending_input: None,
+    }
+}
 
 pub(in crate::view) fn stash_target(
     index: usize,

@@ -1,5 +1,6 @@
 //! Picker opened by the action bar's upstream badge for the checked-out branch.
 
+use super::picker_nav::NavRows;
 use super::*;
 use gitcomet_core::domain::Upstream;
 use std::rc::Rc;
@@ -151,35 +152,12 @@ pub(super) fn cached(
 }
 
 /// The fixed action leads the filtered list but lives outside the scroll area.
-pub(super) struct NavRows {
-    leading: Option<UpstreamNavTarget>,
-    branches: Rc<super::rows_cache::CachedRows<UpstreamTarget>>,
-}
-
-impl super::picker_nav::PickerNavRows for NavRows {
-    type Item = UpstreamNavTarget;
-
-    fn len(&self) -> usize {
-        usize::from(self.leading.is_some()) + self.branches.filtered_len()
-    }
-
-    fn get(&self, index: usize) -> Option<Self::Item> {
-        let Some(row) = index.checked_sub(usize::from(self.leading.is_some())) else {
-            return self.leading.clone();
-        };
-        self.branches
-            .filtered_payload(row)
-            .cloned()
-            .map(UpstreamNavTarget::Branch)
-    }
-}
-
 pub(super) fn nav_targets(
     this: &PopoverHost,
     repo_id: RepoId,
     branch: &str,
     query: &str,
-) -> NavRows {
+) -> NavRows<UpstreamNavTarget> {
     let leading = repo_for(this, repo_id)
         .and_then(|repo| repo.local_branch(branch))
         .map(|local| {
@@ -189,10 +167,11 @@ pub(super) fn nav_targets(
                 UpstreamNavTarget::CreateNew
             }
         });
-    NavRows {
-        leading,
-        branches: cached(this, repo_id, branch, query),
-    }
+    NavRows::rows(
+        cached(this, repo_id, branch, query),
+        UpstreamNavTarget::Branch,
+    )
+    .with_leading(leading)
 }
 
 /// A disappearing branch selection must never clamp onto a fixed action.
@@ -221,15 +200,7 @@ pub(super) fn initial_selected_index(
     branch: &str,
 ) -> Option<usize> {
     let leading_actions = leading_action_count(this, repo_id, branch);
-    if !cached(this, repo_id, branch, "")
-        .layout
-        .item_indices
-        .is_empty()
-    {
-        Some(leading_actions)
-    } else {
-        None
-    }
+    (cached(this, repo_id, branch, "").filtered_len() > 0).then_some(leading_actions)
 }
 
 /// Whether the local branch the picker names still exists, so its upstream
@@ -391,25 +362,23 @@ pub(super) fn panel(
     if query.is_empty()
         && this.upstream_picker_selected_index.is_none()
         && let Some(marked_index) = built.marked_index
-        && built.layout.item_indices.contains(&marked_index)
+        && let Some(display_index) = built.layout.display_index(marked_index)
     {
         // The picker can open before remote rows arrive. Keep the destructive
         // Unlink action neutral while loading, then select the current upstream
         // as soon as its row is available.
-        this.upstream_picker_selected_index = Some(leading_action_count + marked_index);
+        this.upstream_picker_selected_index = Some(leading_action_count + display_index);
     }
     let targets = Rc::clone(&built.payloads);
-    let branch_count = built.layout.item_indices.len();
+    let branch_count = built.filtered_len();
     let nav_count = branch_count + leading_action_count;
     clear_missing_branch_selection(
         &mut this.upstream_picker_selected_index,
         branch_count,
         leading_action_count,
     );
-    let selected_index = this
-        .upstream_picker_selected_index
-        .filter(|_| nav_count > 0)
-        .map(|selected| selected.min(nav_count - 1));
+    let selected_index =
+        components::PickerPrompt::clamp_selection(this.upstream_picker_selected_index, nav_count);
     let branch_selected_index = selected_index
         .and_then(|selected| selected.checked_sub(leading_action_count))
         .filter(|selected| *selected < branch_count);

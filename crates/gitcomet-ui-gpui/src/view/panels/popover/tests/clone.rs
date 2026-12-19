@@ -53,10 +53,10 @@ fn clone_repo_popover_renders_shortcut_hints_and_separators(cx: &mut gpui::TestA
         let _ = window.draw(app);
     });
 
-    cx.debug_bounds("clone_repo_cancel_hint")
-        .expect("expected clone Cancel shortcut hint");
-    cx.debug_bounds("clone_repo_go_hint")
-        .expect("expected clone shortcut hint");
+    for selector in ["clone_repo_cancel_hint", "clone_repo_go_hint"] {
+        let keys = cx.debug_bounds(selector).expect("clone shortcut hint");
+        assert_eq!(keys.size.height, gpui::px(16.), "{selector}");
+    }
     cx.debug_bounds("clone_repo_cancel_end_slot_separator")
         .expect("expected clone Cancel shortcut separator");
     cx.debug_bounds("clone_repo_go_end_slot_separator")

@@ -41,7 +41,7 @@ You may use AI tools for your contribution. The [AI policy](AI_POLICY.md) sets w
 See [Architecture](docs/architecture.md) for dependency boundaries, state flow,
 repository lifetimes, and document ownership.
 
-- `crates/gitcomet-base`: product identity (`identity`), per-user directories (`platform::dirs`), platform detection, file utilities, panic containment (`panic`), operation traces and work counters. No Git domain types; core re-exports these modules at their `gitcomet_core::` paths.
+- `crates/gitcomet-base`: product identity (`identity`), per-user directories (`platform::dirs`), platform detection, file utilities, text search options, panic containment (`panic`), operation traces and work counters. No Git domain types; core re-exports these modules at their `gitcomet_core::` paths.
 - `crates/gitcomet-text`: text foundations without GPUI itself: rope and text model, tab expansion, instrumented LRU caches, syntax token kinds, date and time formatting, and cached path display. The UI kit re-exports `rope` and `text_model`.
 - `crates/gitcomet-syntax`: tree-sitter syntax highlighting without GPUI: language detection, the bundled grammars and queries, prepared documents parsed off the UI thread, live documents for editors, injections, occurrences and pairs. Renderers style its token kinds through a `SyntaxPalette`.
 - `crates/gitcomet-conflict-resolver`: the conflict resolver's model without GPUI: marker parsing, two- and three-way row projections, navigation, provenance, resolution and autosolve summaries, and word highlights. Rendering and styled-text caches stay in the UI host.
@@ -122,6 +122,13 @@ cargo run --locked -p gitcomet --bin gitcomet -- /path/to/repo
 ```
 
 ### Testing
+
+Run the [component gallery and usage audit](docs/component-gallery.md) to
+compare live controls across themes and trace overrides to their callers.
+
+```bash
+cargo run --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery
+```
 
 The [CI runner](scripts/ci/run.py) separates package feature contexts and runs
 GPUI suites in their libtest process. Use the Python and `cargo-nextest` versions

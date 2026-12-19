@@ -147,16 +147,7 @@ fn search_input(
     if let Some(input) = &this.keyboard_shortcuts.search_input {
         return input.clone();
     }
-    let input = cx.new(|cx| {
-        components::TextInput::new(
-            components::TextInputOptions {
-                placeholder: "Search actions or keys…".into(),
-                ..Default::default()
-            },
-            window,
-            cx,
-        )
-    });
+    let input = components::TextInput::single_line("Search actions or keys…", cx);
     let subscription = cx.observe_in(&input, window, |this, input, window, cx| {
         if this.popover != Some(PopoverKind::KeyboardShortcuts) {
             return;
@@ -360,7 +351,8 @@ fn row(
                 .into_any_element()
         });
         separator.into_iter().chain(std::iter::once(
-            components::shortcut_keys(key, theme, scale).into_any_element(),
+            components::shortcut_keys_compact(key, theme.colors.foreground.secondary, scale)
+                .into_any_element(),
         ))
     });
     let row = div()
@@ -525,7 +517,6 @@ pub(super) fn panel(
                     help.rebuild_rows();
                     cx.notify();
                 })
-                .debug_selector(move || format!("shortcut_help_category_{index}"))
                 .w_full()
                 .flex_shrink_0()
                 .justify_start()
@@ -595,10 +586,7 @@ pub(super) fn panel(
                         .flex()
                         .flex_col()
                         .size_full()
-                        .pr(Scrollbar::visible_gutter(
-                            scroll.clone(),
-                            ScrollbarAxis::Vertical,
-                        ))
+                        .pr(Scrollbar::visible_gutter(&scroll, ScrollbarAxis::Vertical))
                         .child(rows(this, theme, scale, cx))
                         .child(estimate_unmeasured_rows),
                 )

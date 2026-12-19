@@ -67,7 +67,7 @@ fn text(
         .entry(key.clone())
         .or_insert_with(|| {
             let input = cx.new(|cx| {
-                let mut input = components::TextInput::new_inert(
+                let mut input = components::TextInput::new(
                     components::TextInputOptions {
                         read_only: true,
                         chrome: components::TextInputChrome::None,
@@ -378,9 +378,7 @@ pub(super) fn visible_scroll_surface(
     scroll: ScrollHandle,
     child: impl IntoElement,
 ) -> AnyElement {
-    let scrollbar = components::Scrollbar::new(scrollbar_id, scroll.clone()).always_visible();
-    #[cfg(test)]
-    let scrollbar = scrollbar.debug_selector(scrollbar_id);
+    let scrollbar = components::Scrollbar::new(scrollbar_id, scroll.clone());
 
     let surface = restrict_scroll_to_vertical_axis(
         div()
@@ -391,7 +389,7 @@ pub(super) fn visible_scroll_surface(
             .min_w(px(0.0))
             .min_h(px(0.0))
             .pr(components::Scrollbar::visible_gutter(
-                scroll.clone(),
+                &scroll,
                 components::ScrollbarAxis::Vertical,
             ))
             .overflow_y_scroll()
@@ -722,8 +720,7 @@ fn operation_detail(
                 .style(components::ButtonStyle::Outlined)
                 .on_click(theme, cx, move |this, _e, _window, cx| {
                     this.copy_text(command.to_string(), CopySource::HookActivity, "Command", cx);
-                })
-                .debug_selector(move || format!("hook_activity_copy_command_{}", operation_id.0)),
+                }),
             )
         })
         .when(active, |actions| {
@@ -739,8 +736,7 @@ fn operation_detail(
                         repo_id,
                         operation_id,
                     });
-                })
-                .debug_selector(move || format!("hook_activity_stop_{}", operation_id.0)),
+                }),
             )
         });
 
@@ -950,7 +946,6 @@ pub(super) fn panel(
         .on_click(theme, cx, |this, _e, _window, cx| {
             this.minimize_hook_activity(cx)
         })
-        .debug_selector(|| "hook_activity_minimize".to_string())
         .on_mouse_move(
             cx.listener(move |_this, event: &MouseMoveEvent, _window, cx| {
                 let _ = minimize_tooltip_host_for_move.update(cx, |host, cx| {
@@ -990,7 +985,6 @@ pub(super) fn panel(
         .on_click(theme, cx, |this, _e, _window, cx| {
             this.close_hook_activity(cx)
         })
-        .debug_selector(|| "hook_activity_close".to_string())
         .on_mouse_move(
             cx.listener(move |_this, event: &MouseMoveEvent, _window, cx| {
                 let _ = close_tooltip_host_for_move.update(cx, |host, cx| {

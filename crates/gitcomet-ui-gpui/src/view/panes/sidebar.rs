@@ -734,7 +734,7 @@ impl SidebarPaneView {
             |theme: AppTheme| (theme.colors.sidebar.foreground, theme.colors.sidebar.muted);
         let file_search_scroll = ScrollHandle::new();
         let file_browser_search_input = cx.new(|cx| {
-            let mut input = TextInput::new_inert(
+            let mut input = TextInput::new(
                 TextInputOptions {
                     placeholder: "Search files".into(),
                     chrome: TextInputChrome::None,
@@ -777,7 +777,7 @@ impl SidebarPaneView {
         );
 
         let branch_filter_input = cx.new(|cx| {
-            TextInput::new_inert(
+            TextInput::new(
                 TextInputOptions {
                     placeholder: "Search branches".into(),
                     chrome: TextInputChrome::None,
@@ -812,7 +812,7 @@ impl SidebarPaneView {
             explorer_focus: cx.focus_handle(),
             explorer_pending_focus: None,
             explorer_name_input: cx.new(|cx| {
-                TextInput::new_inert(
+                TextInput::new(
                     TextInputOptions {
                         placeholder: "Name".into(),
                         chrome: TextInputChrome::None,
@@ -2243,7 +2243,6 @@ impl SidebarPaneView {
                     .child(
                         components::Button::new("branch_sidebar_focus_banner_stop", "Stop focus")
                             .borderless()
-                            .style(components::ButtonStyle::Subtle)
                             .on_click(theme, cx, move |_this, _e, _w, _cx| {
                                 store.dispatch(HistoryFilterMsg::SetFocus {
                                     repo_id,
@@ -2785,10 +2784,7 @@ fn unsaved_file_row(
         )
         .child(
             div().flex_1().min_w(px(0.0)).child(
-                components::TruncatedText::new(label, theme.ui_text(14.0))
-                    // Path elision keeps the file name, which identifies the
-                    // row, and drops the folders in the middle.
-                    .profile(components::TextTruncationProfile::Path)
+                components::TruncatedText::path(label, theme.ui_text(14.0))
                     .id(("file_browser_unsaved_path", ix))
                     // The folders recede; the file name keeps the row's colour.
                     .text_color(theme.colors.foreground.secondary)
@@ -2800,7 +2796,6 @@ fn unsaved_file_row(
         .child(
             components::Button::new(SharedString::from(format!("unsaved_discard_{ix}")), "")
                 .borderless()
-                .style(components::ButtonStyle::Subtle)
                 .start_slot(super::super::icons::svg_icon(
                     "icons/undo.svg",
                     theme.colors.foreground.secondary,

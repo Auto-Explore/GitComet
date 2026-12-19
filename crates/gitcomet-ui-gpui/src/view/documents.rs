@@ -10,6 +10,7 @@ use super::panes::diff::read_worktree_file_version_for_editing;
 use super::*;
 use crate::kit::{TextInput, TextInputChrome, TextInputOptions, TextInputTab, WrapProjection};
 use buffers::{BufferId, BufferSave, DocumentBuffer, DocumentOwner, SaveOrigin};
+use editor::EditorViewport;
 use gitcomet_core::filesystem::{DiskVersion, DocumentIdentity, Operation, OperationId, Request};
 use gitcomet_core::text_format::{SideKind, SideTextFormat};
 use gitcomet_state::model::SidebarMode;
@@ -20,7 +21,7 @@ pub(crate) mod buffers;
 #[cfg(test)]
 mod diagram_tests;
 pub(in crate::view) mod disk;
-pub(in crate::view) mod gutter;
+pub(in crate::view) mod editor;
 mod image_preview;
 mod picker;
 mod presenters;
@@ -453,7 +454,7 @@ impl StandaloneBuffer {
         let theme = AppTheme::current(cx);
         let scroll = gpui::ScrollHandle::new();
         let input = cx.new(|cx| {
-            let mut input = TextInput::new_inert(
+            let mut input = TextInput::new(
                 TextInputOptions {
                     multiline: true,
                     read_only: initial.is_none(),
@@ -468,7 +469,7 @@ impl StandaloneBuffer {
             input
         });
         let path_input = cx.new(|cx| {
-            let mut input = TextInput::new_inert(TextInputOptions::selectable(), cx);
+            let mut input = TextInput::new(TextInputOptions::selectable(), cx);
             // Inherits the header's muted label style.
             input.set_display_text(cx);
             input.set_text(path.display().to_string(), cx);
@@ -1041,7 +1042,6 @@ impl StandaloneBuffer {
             .when(!self.image && !self.loading(), |controls| {
                 controls.child(
                     components::Button::new("document_wrap", "Wrap")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
                         .selected(self.wrap)
                         .on_click(theme, cx, |this, _, _, cx| {
@@ -1060,7 +1060,6 @@ impl StandaloneBuffer {
             })
             .child(
                 components::Button::new("document_edit", if unsaved { "Edit •" } else { "Edit" })
-                    .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .selected(self.editing)
                     .disabled_reason(self.edit_toggle_disabled_reason(&save_shortcut))
@@ -1097,7 +1096,6 @@ impl StandaloneBuffer {
             controls = controls
                 .child(
                     components::Button::new("document_discard", "Discard")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
                         .disabled_reason(if self.saving().is_some() {
                             Some("Wait for the current save to finish.")
@@ -1111,14 +1109,13 @@ impl StandaloneBuffer {
                     components::Button::new("document_save", "Save")
                         .style(components::ButtonStyle::Outlined)
                         .disabled_reason(self.save_disabled_reason(false))
-                        .tooltip(format!("Save ({save_shortcut})"))
+                        .tooltip_keyed("Save", vec![save_shortcut.into()])
                         .on_click(theme, cx, |this, _, _, cx| this.save(None, false, cx)),
                 );
         }
         controls = controls
             .child(
                 components::Button::new("document_save_as", "Save As")
-                    .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .disabled_reason(save_copy_blocker)
                     .tooltip("Save a copy under another name")
@@ -1277,142 +1274,29 @@ impl StandaloneBuffer {
             WrapProjection::unwrapped(line_count)
         };
         let gutter_rows = self.wrap_projection.total_rows();
-        let gutter_width = gutter::width(
+        let gutter_width = editor::gutter_width(
             line_count,
             true,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
         );
-        let editor_scroll = self.scroll.clone();
-        let gutter_scroll = self.gutter_scroll.clone();
-        let scrollbar_gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
-        let horizontal_gutter = if wrap {
-            px(0.0)
-        } else {
-            components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
-        };
-        // The editor is the master: its offset is copied into the virtualized
-        // gutter before layout, and again after prepaint for caret autoscroll.
-        {
-            let target_y = editor_scroll.offset().y;
-            let base = gutter_scroll.0.borrow().base_handle.clone();
-            if base.offset().y != target_y {
-                base.set_offset(point(px(0.0), target_y));
-            }
-        }
         let gutter = uniform_list(
             "document_gutter_list",
             gutter_rows,
             cx.processor(Self::render_gutter_rows),
-        )
-        .h_full()
-        .min_h(px(0.0))
-        .track_scroll(&self.gutter_scroll);
-
-        div()
-            .on_children_prepainted({
-                let editor_scroll = editor_scroll.clone();
-                let gutter_scroll = gutter_scroll.clone();
-                move |_bounds, _window, _cx| {
-                    let target_y = editor_scroll.offset().y;
-                    let base = gutter_scroll.0.borrow().base_handle.clone();
-                    if base.offset().y != target_y {
-                        base.set_offset(point(px(0.0), target_y));
-                    }
-                }
-            })
-            .id("document_text")
-            .relative()
-            .flex()
-            .size_full()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
-            .bg(theme.colors.editor.background)
-            .font_family(crate::font_preferences::current_editor_font_family(cx))
-            .child(
-                div()
-                    .id("document_gutter")
-                    .debug_selector(|| "document_gutter".into())
-                    .w(gutter_width)
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .flex_shrink_0()
-                    .bg(theme.colors.editor.gutter_background)
-                    .border_r_1()
-                    .border_color(theme.colors.editor.indent_guide)
-                    .on_scroll_wheel(gutter::scroll_editor(&editor_scroll, cx))
-                    .child(gutter),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .child(
-                        div()
-                            .id("document_editor_scroll")
-                            .debug_selector(|| "document_editor_scroll".into())
-                            // A column, so a content-width input overflows to
-                            // the right and gives the container a horizontal range.
-                            .flex()
-                            .flex_col()
-                            .when(wrap, |d| d.items_stretch())
-                            .when(!wrap, |d| d.items_start())
-                            .w_full()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .min_h(px(0.0))
-                            .pl_2()
-                            .pr(scrollbar_gutter)
-                            .when(wrap, |d| {
-                                restrict_scroll_to_vertical_axis(
-                                    d.overflow_hidden().overflow_y_scroll(),
-                                )
-                            })
-                            .when(!wrap, |d| d.overflow_scroll())
-                            .track_scroll(&self.scroll)
-                            .child(self.input.clone()),
-                    )
-                    // Outside the moving surface, or the offset moves the track too.
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .bottom(horizontal_gutter)
-                            .w(scrollbar_gutter)
-                            .child(
-                                components::Scrollbar::new(
-                                    "document_editor_scrollbar",
-                                    editor_scroll.clone(),
-                                )
-                                .render(theme),
-                            ),
-                    )
-                    .when(!wrap, |container| {
-                        container.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right(scrollbar_gutter)
-                                .bottom_0()
-                                .h(horizontal_gutter)
-                                .child(
-                                    components::Scrollbar::horizontal(
-                                        "document_editor_hscrollbar",
-                                        editor_scroll.clone(),
-                                    )
-                                    .render(theme),
-                                ),
-                        )
-                    }),
-            )
-            .into_any_element()
+        );
+        EditorViewport {
+            id: "document_text",
+            gutter_id: "document_gutter",
+            scroll_id: "document_editor_scroll",
+            vertical_id: "document_editor_scrollbar",
+            horizontal_id: "document_editor_hscrollbar",
+            input: &self.input,
+            scroll: &self.scroll,
+            gutter_scroll: &self.gutter_scroll,
+            wrap,
+        }
+        .render(div().size_full(), Some((gutter_width, gutter)), theme, cx)
+        .into_any_element()
     }
 }
 

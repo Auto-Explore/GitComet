@@ -822,11 +822,8 @@ impl PopoverHost {
         let panel = self.prompt_scope(panel, cx);
         let popover_is_prompt = self.popover_is_prompt();
 
-        // Centered prompts are modal dialogs; anchored popovers (menus,
-        // pickers) float just above the content and take the lighter lift.
-        let popover_surface = if is_centered {
-            components::modal_surface(theme)
-        } else if is_context_menu {
+        // Context menus take the menu shell; every other popover the shared one.
+        let popover_surface = if is_context_menu {
             components::context_menu_surface(theme, ui_scale)
         } else {
             components::popover_surface(theme)

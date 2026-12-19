@@ -99,7 +99,7 @@ impl DocumentPicker {
     ) -> Self {
         let recents = shared_recents(cx);
         let search = cx.new(|cx| {
-            TextInput::new_inert(
+            TextInput::new(
                 TextInputOptions {
                     placeholder: "Search recent files or type a path…".into(),
                     leading_icon: Some("icons/zoom.svg"),
@@ -262,7 +262,7 @@ impl DocumentPicker {
         let entries = self.entries(cx);
         let items = self.items(&entries);
         let layout = components::picker_prompt_layout(&items, &self.query);
-        let len = layout.item_indices.len();
+        let len = layout.row_count();
         if up || shift_tab {
             self.selected = match (self.selected, len) {
                 (_, 0) => None,
@@ -277,12 +277,11 @@ impl DocumentPicker {
             };
         } else if enter {
             // Without arrowing, Enter takes the first row the query left.
-            let ix = self.selected.unwrap_or(0).min(len.saturating_sub(1));
-            if let Some(entry) = layout
-                .item_indices
-                .get(ix)
-                .and_then(|original| entries.get(*original))
-                .cloned()
+            if let Some(entry) =
+                components::PickerPrompt::clamp_selection(self.selected.or(Some(0)), len)
+                    .and_then(|ix| layout.original_index(ix))
+                    .and_then(|original| entries.get(original))
+                    .cloned()
             {
                 self.activate(entry, window, cx);
             }
@@ -334,7 +333,6 @@ impl DocumentPicker {
                         theme.colors.foreground.secondary,
                         scaled_px(14.0),
                     ))
-                    .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .on_click(theme, cx, |this, _, window, cx| this.browse(window, cx))
                     .gitcomet_tooltip(theme, "Choose any file to view or edit".into()),
@@ -342,7 +340,6 @@ impl DocumentPicker {
             .when(has_unsaved, |footer| {
                 footer.child(
                     components::Button::new("documents_save_all", "Save All")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
                         .on_click(theme, cx, |this, _, _, cx| {
                             let _ = this.root.update(cx, |root, cx| {

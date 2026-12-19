@@ -169,18 +169,18 @@ fn option_row(
         .flex_none()
         .pl_2()
         // Keep text clear of the scrollbar without cutting off the row fill.
-        .pr(scale.px(8.0) + crate::Scrollbar::gutter(crate::ScrollbarAxis::Vertical))
+        .pr(scale.px(8.0) + crate::Scrollbar::gutter())
         .flex()
         .items_start()
         .gap_2()
-        .control_interaction(
+        .control_interaction_with_help(
+            theme,
             InteractionStyle::new(theme).selection_outline(false),
-            InteractionState::default()
-                .selected(selected, selected_bg)
-                .disabled(disabled),
+            InteractionState::default().selected(selected, selected_bg),
+            disabled_reason,
+            None,
         )
         // Center the mark on the label, even with a second line.
-        .gitcomet_control_tooltip(theme, disabled_reason, None)
         .child(marker.mt((line_height - scale.px(16.0)) * 0.5))
         .child(
             div()
@@ -262,9 +262,7 @@ fn row_shell(id: &SharedString, theme: AppTheme) -> Stateful<Div> {
         .id(id.clone())
         .debug_selector(move || debug.clone())
         .w_full()
-        .px_2()
-        .pt_1()
-        .pb_3()
+        .p_2()
         .flex()
         .items_center()
         .gap_2()
@@ -629,20 +627,10 @@ pub fn settings_link_row(
     ui_scale: UiScale,
 ) -> Stateful<Div> {
     let id = id.into();
-    let debug = id.to_string();
-    div()
-        .id(id.clone())
-        .debug_selector(move || debug.clone())
-        .w_full()
-        .px_2()
-        .pt_1()
-        .pb_3()
-        .flex()
+    row_shell(&id, theme)
         .flex_col()
         .items_stretch()
         .gap_0p5()
-        .border_b_1()
-        .border_color(settings_row_separator_color(theme))
         .control_interaction(InteractionStyle::new(theme), InteractionState::default())
         .child(
             div()
@@ -657,16 +645,19 @@ pub fn settings_link_row(
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
-                .items_start()
+                .items_center()
                 .gap_2()
                 .text_size(theme.ui_text(14.0))
                 .text_color(theme.colors.accent.foreground)
                 .child(div().flex_1().min_w(px(0.0)).child(value.into()))
-                .child(div().flex_shrink_0().child(svg_icon(
-                    "icons/open_external.svg",
-                    theme.colors.accent.foreground,
-                    ui_scale.px(13.0),
-                ))),
+                .child(
+                    svg_icon(
+                        "icons/open_external.svg",
+                        theme.colors.accent.foreground,
+                        ui_scale.px(13.0),
+                    )
+                    .debug_selector(selector(&id, "icon")),
+                ),
         )
 }
 

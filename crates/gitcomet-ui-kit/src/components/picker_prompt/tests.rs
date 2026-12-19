@@ -529,6 +529,31 @@ fn picker_prompt_item_search_skips_non_searchable_separators() {
     assert!(matches.is_empty());
 }
 #[test]
+fn a_shorter_picker_clamps_an_existing_selection_without_creating_one() {
+    assert_eq!(PickerPrompt::clamp_selection(None, 3), None);
+    assert_eq!(PickerPrompt::clamp_selection(Some(1), 0), None);
+    assert_eq!(PickerPrompt::clamp_selection(Some(5), 3), Some(2));
+    assert_eq!(PickerPrompt::clamp_selection(Some(1), 3), Some(1));
+}
+
+#[test]
+fn display_rows_round_trip_through_filtered_and_ranked_items() {
+    let items = [
+        PickerPromptItem::plain("irrelevant"),
+        PickerPromptItem::plain("long matching summary"),
+        PickerPromptItem::plain("summary"),
+    ];
+    let layout = picker_prompt_layout(&items, "summary");
+    assert_eq!(layout.row_count(), 2);
+    for (row, item) in [(0, 2), (1, 1)] {
+        assert_eq!(layout.original_index(row), Some(item));
+        assert_eq!(layout.display_index(item), Some(row));
+    }
+    assert_eq!(layout.display_index(0), None);
+    assert_eq!(layout.original_index(2), None);
+}
+
+#[test]
 fn source_order_keeps_matches_in_declaration_order() {
     let items = vec![
         PickerPromptItem::plain("long matching summary"),

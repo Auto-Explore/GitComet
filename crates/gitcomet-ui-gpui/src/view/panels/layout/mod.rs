@@ -75,10 +75,8 @@ impl DetailsPaneView {
                 scrollbar = scrollbar.debug_selector("review_list_scrollbar");
             }
         }
-        let scrollbar_gutter = components::Scrollbar::visible_gutter(
-            scroll.clone(),
-            components::ScrollbarAxis::Vertical,
-        );
+        let scrollbar_gutter =
+            components::Scrollbar::visible_gutter(scroll, components::ScrollbarAxis::Vertical);
         div()
             .id(container_id)
             .relative()

@@ -131,7 +131,6 @@ impl RevealCommitView {
                     chrome: components::TextInputChrome::None,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

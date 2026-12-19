@@ -196,7 +196,7 @@ impl RepositoryWindow {
             crate::window_focus::reset_on_deactivation(window, cx);
         })
         .detach();
-        let search_input = layout::search_input(window, cx);
+        let search_input = layout::search_input(cx);
         cx.observe_in(&search_input, window, |view, input, window, cx| {
             let query = input.read(cx).text().trim().to_lowercase();
             if view.search_query != query {
@@ -218,7 +218,6 @@ impl RepositoryWindow {
                     placeholder: "Automatic name".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_text(target.custom_name.clone().unwrap_or_default(), cx);

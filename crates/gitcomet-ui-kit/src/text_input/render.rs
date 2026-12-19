@@ -54,7 +54,6 @@ impl TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Bind on first render so inputs created with `new_inert` participate too.
         if self.interaction.focus_subscriptions.is_none() {
             self.interaction.focus_subscriptions = Some(crate::window_focus::observe_blur(
                 &self.focus_handle,
@@ -227,7 +226,7 @@ impl Render for TextInput {
                     d.min_h(line_height * self.min_lines as f32 + pad_y * 2.0 - border)
                 })
                 .max_h((scaled_px(*max_height) - border).max(px(0.0)))
-                .pr(crate::Scrollbar::gutter(crate::ScrollbarAxis::Vertical))
+                .pr(crate::Scrollbar::gutter())
                 .overflow_hidden()
                 .overflow_y_scroll()
                 .track_scroll(scroll)
@@ -353,12 +352,11 @@ impl Render for TextInput {
                         // beside the first line as a multiline field grows.
                         .h(self.effective_line_height(window))
                         .when(multiline, |d| d.mt(pad_y))
-                        .child(
-                            gpui::svg()
-                                .path(icon_path)
-                                .size(scaled_px(14.0))
-                                .text_color(style.placeholder),
-                        ),
+                        .child(crate::icons::svg_icon(
+                            icon_path,
+                            style.placeholder,
+                            scaled_px(14.0),
+                        )),
                 )
             })
             .when(internal_scroll.is_some(), |d| {

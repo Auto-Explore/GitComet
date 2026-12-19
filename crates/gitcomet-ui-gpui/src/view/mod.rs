@@ -78,6 +78,13 @@ impl From<PopoverKind> for PopoverRequest {
 }
 
 impl PopoverRequest {
+    fn image_menu(menu: image_preview::ImageMenu, invoker: SharedString) -> Self {
+        PopoverKind::TextFormatMenu {
+            section: mod_helpers::TextFormatMenuSection::Image(menu),
+        }
+        .invoked_by(invoker)
+    }
+
     pub(in crate::view) fn returning_focus_to(mut self, focus: FocusHandle) -> Self {
         self.focus_return = Some(focus);
         self
@@ -97,12 +104,9 @@ impl PopoverRequest {
 impl PopoverKind {
     pub(in crate::view) fn invoked_by(self, invoker: SharedString) -> PopoverRequest {
         PopoverRequest {
-            kind: self,
             invoker: Some(invoker),
-            focus_return: None,
             new_source: true,
-            markdown_image_approval: None,
-            extension_items: Vec::new(),
+            ..self.into()
         }
     }
 }

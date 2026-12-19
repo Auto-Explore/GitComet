@@ -757,14 +757,7 @@ impl DiffRenderer {
                     this.file_editor_search_rev = this.file_editor_search_rev.wrapping_add(1);
                     this.diff_search_finalize_matches(finalize);
                     let step = std::mem::take(&mut this.diff_search_pending_navigation);
-                    let len = this.diff_search_matches.len();
-                    if len > 0 && step != 0 {
-                        let current = this.diff_search_match_ix.unwrap_or(0).min(len - 1);
-                        let offset = step.rem_euclid(len as isize) as usize;
-                        let ix = (current + offset) % len;
-                        this.diff_search_match_ix = Some(ix);
-                        this.diff_search_scroll_to_visible_ix(this.diff_search_matches[ix]);
-                    }
+                    this.advance_diff_match(step);
                     cx.notify();
                 } else if this.diff_search_active && this.diff_search_debounce_seq == sequence {
                     // A resize/projection change can happen while the worker

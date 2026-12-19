@@ -221,9 +221,12 @@ impl DetailsPaneView {
             .h_full()
             .font_family(crate::view::UI_MONOSPACE_FONT_FAMILY)
             .text_size(theme.ui_text(12.0))
-            .control_interaction(
+            .control_interaction_with_help(
+                theme,
                 components::InteractionStyle::new(theme),
-                components::InteractionState::default().disabled(!body_enabled),
+                components::InteractionState::default(),
+                (!body_enabled).then(|| PREVIOUS_COMMIT_REASON.into()),
+                Some((chip.tooltip(), Vec::new())),
             )
             .child(crate::view::caches::short_commit_sha(commit_id.as_ref()).to_owned())
             .when_some(chip.icon(), |d, icon| {
@@ -250,11 +253,6 @@ impl DetailsPaneView {
                         }
                     }
                 }),
-            )
-            .gitcomet_control_tooltip(
-                theme,
-                (!body_enabled).then(|| PREVIOUS_COMMIT_REASON.into()),
-                Some((chip.tooltip(), Vec::new())),
             );
 
         let menu = ChipMenu {
@@ -309,11 +307,12 @@ impl DetailsPaneView {
             .justify_center()
             .px(CHIP_CHEVRON_PAD_X)
             .h_full()
-            .control_interaction(
+            .control_interaction_with_help(
+                theme,
                 components::InteractionStyle::new(theme),
-                components::InteractionState::default()
-                    .open(open)
-                    .disabled(!enabled),
+                components::InteractionState::default().open(open),
+                (!enabled).then(|| PREVIOUS_COMMIT_REASON.into()),
+                Some((tooltip.into(), Vec::new())),
             )
             .child(svg_icon(
                 "icons/chevron_down.svg",
@@ -341,11 +340,6 @@ impl DetailsPaneView {
                         );
                     }
                 }),
-            )
-            .gitcomet_control_tooltip(
-                theme,
-                (!enabled).then(|| PREVIOUS_COMMIT_REASON.into()),
-                Some((tooltip.into(), Vec::new())),
             );
 
         div()

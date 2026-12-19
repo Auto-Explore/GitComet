@@ -1117,7 +1117,7 @@ impl DiffStreamView {
         // A new file splits where the others do; only a drag differs.
         let split_ratio = self.split_ratio;
         Some(cx.new(|cx| {
-            let mut pane = DiffRenderer::new(input, preferences, services, init, window, cx);
+            let mut pane = DiffRenderer::new(input, preferences, services, init, cx);
             pane.set_hosted_decor(
                 view.0,
                 options,
@@ -1610,7 +1610,6 @@ impl DiffStreamView {
         let commands = self.environment.services.commands.clone();
         let button = components::Button::new(button_id, label)
             .borderless()
-            .style(components::ButtonStyle::Subtle)
             .render(self.theme, scale);
         Some(
             controls::heading_button(button, scale)
@@ -1933,13 +1932,10 @@ impl Render for DiffStreamView {
         .restrict_scroll_to_axis()
         .size_full();
         let gutter = components::Scrollbar::visible_gutter(
-            self.scroll.clone(),
+            &self.scroll,
             components::ScrollbarAxis::Vertical,
         );
-        let scrollbar = components::Scrollbar::new("diff_stream_scrollbar", self.scroll.clone())
-            .always_visible();
-        #[cfg(test)]
-        let scrollbar = scrollbar.debug_selector("diff_stream_scrollbar");
+        let scrollbar = components::Scrollbar::new("diff_stream_scrollbar", self.scroll.clone());
         div()
             .id("diff_stream")
             .debug_selector(|| "diff_stream".to_string())

@@ -368,7 +368,6 @@ impl PopoverHost {
                         preferences,
                         draft.engine_override,
                         tooltip,
-                        window,
                         cx,
                     )),
                     Err(error) => Loadable::Error(format!(
@@ -455,7 +454,6 @@ impl Preview {
         preferences: UiPreferences,
         engine_override: Option<DiffEngineOverride>,
         tooltip: WeakEntity<TooltipHost>,
-        window: &mut Window,
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Self {
         let Source {
@@ -482,7 +480,6 @@ impl Preview {
                     focused_mergetool_labels: None,
                     focused_mergetool_exit_code: None,
                 },
-                window,
                 cx,
             );
             pane.diff_engine_override = engine_override;

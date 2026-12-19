@@ -23,7 +23,6 @@ mod hosted_views;
 pub(in crate::view) mod input;
 mod markdown_state;
 mod media;
-pub(in crate::view) use media::image_menu_request;
 mod preview;
 mod review_navigation;
 mod row_selection;

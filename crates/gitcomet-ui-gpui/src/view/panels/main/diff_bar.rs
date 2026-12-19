@@ -326,7 +326,6 @@ impl DiffRenderer {
                             cx.notify();
                         }
                     })
-                    .debug_selector(move || id.to_string())
             };
             let position = nav.position.map(|(index, count)| {
                 div()

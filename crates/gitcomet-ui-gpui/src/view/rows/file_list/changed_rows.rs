@@ -5,18 +5,22 @@
 
 use super::FileListRow;
 use crate::theme::AppTheme;
-use crate::view::components;
+use crate::view::{GitCometTooltipExt as _, components};
 use gitcomet_core::domain::CommitFileChange;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ElementId, SharedString, Stateful, div, px};
 use std::path::Path;
 use std::sync::Arc;
 
-/// A file row's inputs. `selector` names the row in debug builds only.
+pub(in crate::view) struct ChangedFileRowId<S> {
+    pub element_id: ElementId,
+    pub row_group: SharedString,
+    pub selector: S,
+}
+
 pub(in crate::view) struct ChangedFileRow<'a, S> {
-    pub(in crate::view) element_id: ElementId,
-    pub(in crate::view) row_group: SharedString,
-    pub(in crate::view) selector: S,
+    pub(in crate::view) id: ChangedFileRowId<S>,
+    pub(in crate::view) tooltip_detail: Option<&'a str>,
     pub(in crate::view) file: &'a CommitFileChange,
     pub(in crate::view) presentation: &'a crate::view::rows::CommitFileRowPresentation,
     pub(in crate::view) is_tree: bool,
@@ -29,18 +33,33 @@ pub(in crate::view) struct ChangedFileRow<'a, S> {
     pub(in crate::view) leading: Option<AnyElement>,
 }
 
-/// A file row's body; the caller adds its click action and tooltip (the
-/// returned label).
+pub(in crate::view::rows) fn changed_file_path(
+    label: SharedString,
+    group: Option<components::PathTruncationAlignmentGroup>,
+    theme: AppTheme,
+) -> components::TruncatedText {
+    let size = theme.ui_text(14.0);
+    match group {
+        Some(group) => components::TruncatedText::aligned_path(label, size, group),
+        None => components::TruncatedText::new(label, size),
+    }
+    .path_colors(theme)
+}
+
 pub(in crate::view) fn changed_file_row<V: 'static, S: FnOnce() -> String + 'static>(
     row: ChangedFileRow<'_, S>,
     theme: AppTheme,
     ui_scale_percent: u32,
     cx: &gpui::Context<V>,
-) -> (Stateful<Div>, SharedString) {
+) -> Stateful<Div> {
     let ChangedFileRow {
-        element_id,
-        row_group,
-        selector,
+        id:
+            ChangedFileRowId {
+                element_id,
+                row_group,
+                selector,
+            },
+        tooltip_detail,
         file: f,
         presentation,
         is_tree,
@@ -77,9 +96,12 @@ pub(in crate::view) fn changed_file_row<V: 'static, S: FnOnce() -> String + 'sta
         crate::view::rows::FileRowInteraction::new(theme, tint, selected, context_menu_active);
     let badge_disc = interaction.badge_disc(row_group.clone());
     // The whole path, even where a tree row shows only the file name.
-    let tooltip = presentation.label.clone();
+    let tooltip = match tooltip_detail {
+        Some(detail) => format!("{} · {detail}", presentation.label).into(),
+        None => presentation.label.clone(),
+    };
 
-    let element = div()
+    div()
         .id(element_id)
         // Only so the badge disc can follow the row's hover fill.
         .group(row_group)
@@ -118,23 +140,7 @@ pub(in crate::view) fn changed_file_row<V: 'static, S: FnOnce() -> String + 'sta
                 .line_height(theme.ui_text(18.0))
                 .line_clamp(1)
                 .whitespace_nowrap()
-                .child(
-                    match path_alignment_group {
-                        Some(group) => components::TruncatedText::aligned_path(
-                            path_label,
-                            theme.ui_text(14.0),
-                            group,
-                        ),
-                        // A tree row's label is a bare file name, so there is
-                        // no path to align against.
-                        None => components::TruncatedText::new(path_label, theme.ui_text(14.0)),
-                    }
-                    // The folders recede; the file name keeps full contrast.
-                    // The caller's row tooltip names the whole path.
-                    .text_color(theme.colors.foreground.secondary)
-                    .path_leaf_color(theme.colors.foreground.primary)
-                    .render(cx),
-                ),
+                .child(changed_file_path(path_label, path_alignment_group, theme).render(cx)),
         )
         .when_some(f.large_file.as_ref(), |row, state| {
             row.child(components::large_file_chip(
@@ -154,8 +160,8 @@ pub(in crate::view) fn changed_file_row<V: 'static, S: FnOnce() -> String + 'sta
                     f.line_stats.deletions.unwrap_or(0) as usize,
                 )))
             },
-        );
-    (element, tooltip)
+        )
+        .gitcomet_tooltip(theme, tooltip)
 }
 
 /// What clicking a directory row toggles.

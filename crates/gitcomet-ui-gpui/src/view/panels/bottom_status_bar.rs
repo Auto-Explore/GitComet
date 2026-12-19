@@ -290,11 +290,8 @@ impl BarItemOwner for BottomStatusBarView {
                         scaled_px(14.0),
                     ))
             }))
-            .style(components::ButtonStyle::Subtle)
             .borderless()
-            .no_hover_border()
             .open(zoom_picker_active)
-            .selected_bg(components::control_open_background(theme))
             .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                 this.open_popover_for_bounds(
                     PopoverKind::UiScalePicker.invoked_by(zoom_picker_invoker.clone()),
@@ -411,7 +408,6 @@ impl BarItemOwner for BottomStatusBarView {
         let hook_activity_button = components::Button::new("bottom_hook_activity", "")
             .selected(keep_minimized)
             .start_slot(activity_icon)
-            .style(components::ButtonStyle::Subtle)
             .borderless()
             .disabled_when(active_repo_id.is_none(), OPEN_REPO_REASON)
             .tooltip(if keep_minimized {
@@ -431,8 +427,7 @@ impl BarItemOwner for BottomStatusBarView {
                     window,
                     cx,
                 );
-            })
-            .debug_selector(|| "bottom_hook_activity".to_string());
+            });
 
         // Branding strip: the edition badge moved down here from the title bar,
         // where it crowded the repository tabs.
@@ -445,15 +440,14 @@ impl BarItemOwner for BottomStatusBarView {
                 theme,
             )
             .child(
-                gpui::svg()
-                    .path("icons/discord.svg")
-                    .w(scaled_px(12.0))
-                    .h(scaled_px(12.0))
-                    .flex_shrink_0()
-                    .text_color(theme.colors.foreground.secondary)
-                    .group_hover_style("bottom_status_bar_discord", move |s| {
-                        s.text_color(theme.colors.accent.foreground)
-                    }),
+                svg_icon(
+                    "icons/discord.svg",
+                    theme.colors.foreground.secondary,
+                    scaled_px(12.0),
+                )
+                .group_hover_style("bottom_status_bar_discord", move |s| {
+                    s.text_color(theme.colors.accent.foreground)
+                }),
             )
             .on_activate(
                 false,
@@ -608,7 +602,6 @@ impl BarItemOwner for BottomStatusBarView {
                         .unwrap_or_else(|| "Files: waiting · Cancel".into()),
                 )
                 .borderless()
-                .style(components::ButtonStyle::Subtle)
                 .on_click(theme, cx, |this, _, _, cx| {
                     let _ =
                         this.root_view
@@ -636,7 +629,6 @@ impl BarItemOwner for BottomStatusBarView {
                 ))
                 .selected(documents_shown)
                 .open(picker_open)
-                .style(components::ButtonStyle::Subtle)
                 .borderless()
                 .on_click_with_bounds(theme, cx, |this, _, bounds, window, cx| {
                     let _ = this.root_view.request(
@@ -657,15 +649,13 @@ impl BarItemOwner for BottomStatusBarView {
                     theme.colors.foreground.secondary,
                     scaled_px(16.0),
                 ))
-                .style(components::ButtonStyle::Subtle)
                 .borderless()
                 .on_click(theme, cx, |this, _, window, cx| {
                     let _ =
                         this.root_view
                             .request(RootRequest::ToggleShortcutHelp, Some(window), cx);
                 })
-                .gitcomet_tooltip(theme, "Keyboard shortcuts".into())
-                .debug_selector(|| "bottom_keyboard_shortcuts".into()),
+                .gitcomet_tooltip(theme, "Keyboard shortcuts".into()),
         );
         items.push(BuiltinBarItem::Zoom, zoom_button);
         let branding = div()

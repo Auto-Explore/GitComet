@@ -1,6 +1,7 @@
 use super::super::*;
 use super::support::*;
 use crate::test_support::refresh_and_draw;
+use crate::view::test_support::terminal_instance;
 use alacritty_terminal::event_loop::Msg as PtyMsg;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point as GridPoint;
@@ -33,7 +34,7 @@ fn recording_instance(
         events,
     );
     let (sender, messages) = PtySender::recording();
-    let mut instance = test_terminal_instance(session_seq, None, cx);
+    let mut instance = terminal_instance(session_seq, None, cx);
     instance.pty_sender = Some(sender.clone());
     instance.viewport.update(cx, |viewport, _| {
         viewport.term_lock = Some(term.clone());

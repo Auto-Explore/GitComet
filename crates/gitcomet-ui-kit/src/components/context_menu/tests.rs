@@ -85,20 +85,26 @@ impl gpui::Render for RowKinds {
                     .debug_selector(|| "row_plain".to_string()),
             )
             .child(
-                ContextMenuEntry::new("text", SharedString::from("Text shortcut"))
+                ContextMenuEntry::new("single", SharedString::from("Single key"))
                     .icon(ContextMenuIconSlot::Reserved)
                     .shortcut(Some("A".into()))
                     .render(theme, scale, cx)
-                    .debug_selector(|| "row_text_shortcut".to_string()),
+                    .debug_selector(|| "row_single_key".to_string()),
             )
             .child(
                 ContextMenuEntry::new("keycap", SharedString::from("Keycap shortcut"))
                     .icon(ContextMenuIconSlot::Reserved)
                     .shortcut(Some("Ctrl+W".into()))
-                    .shortcut_keycaps(true)
                     .render(theme, scale, cx)
                     .role(gpui::Role::MenuItem)
                     .debug_selector(|| "row_keycap".to_string()),
+            )
+            .child(
+                ContextMenuEntry::new("alternatives", "Alternatives")
+                    .icon(ContextMenuIconSlot::Reserved)
+                    .shortcut(Some("A / Ctrl+/".into()))
+                    .render(theme, scale, cx)
+                    .debug_selector(|| "row_alternatives".to_string()),
             )
             .child(
                 ContextMenuEntry::new("branch", "Local branch")
@@ -242,8 +248,28 @@ fn review_collapse_commands_do_not_inherit_group_header_background(cx: &mut gpui
     );
 }
 
-/// Every kind of menu row is one height, at both densities. Keycaps and
-/// headings each used to reserve a taller box than a plain entry.
+#[gpui::test]
+fn menu_keycaps_distinguish_the_slash_key_from_an_alternative_separator(
+    cx: &mut gpui::TestAppContext,
+) {
+    let theme = crate::theme::AppTheme::gitcomet_dark();
+    let (_view, cx) = cx.add_window_view(|_, _| RowKinds { theme });
+    crate::test_support::redraw(cx);
+    let plate = crate::theme::with_alpha(theme.colors.foreground.secondary, 0.14);
+    for (row, count) in [
+        ("row_plain", 0),
+        ("row_single_key", 1),
+        ("row_keycap", 2),
+        ("row_alternatives", 3),
+    ] {
+        let painted = crate::test_support::painted_fills_inside(cx, row)
+            .into_iter()
+            .filter(|fill| crate::test_support::color_close(*fill, plate))
+            .count();
+        assert_eq!(painted, count, "{row}");
+    }
+}
+
 #[gpui::test]
 fn every_menu_row_kind_shares_one_height(cx: &mut gpui::TestAppContext) {
     for density in crate::appearance::UiDensity::ALL {
@@ -264,9 +290,12 @@ fn every_menu_row_kind_shares_one_height(cx: &mut gpui::TestAppContext) {
             .expect("expected a plain entry to render")
             .size
             .height;
+        let keys = cx.debug_bounds("shortcut_keycaps").expect("menu shortcut");
+        assert_eq!(keys.size.height, px(16.), "keycaps at {density:?} density");
         for selector in [
-            "row_text_shortcut",
+            "row_single_key",
             "row_keycap",
+            "row_alternatives",
             "row_header",
             "row_closed_group",
             "row_open_group",

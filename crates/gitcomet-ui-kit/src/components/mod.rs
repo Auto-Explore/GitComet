@@ -66,9 +66,9 @@ pub use diff_stat::{diff_stat, diff_stat_optional};
 pub use folding::{FoldPlace, Folded};
 pub use interactive_row::{InteractiveRowExt, InteractiveRowState, InteractiveRowStyle};
 pub use interstitial::{INTERSTITIAL_CARD_MAX_WIDTH_PX, interstitial, interstitial_cta_button};
-pub use list_layout::{ListLayout, list_layout_button};
-pub use modal::{modal_scrim, modal_surface, popover_surface};
-pub use navigation::{BarTab, selectable_field};
+pub use list_layout::{ListLayout, ListLayoutButton, list_layout_button};
+pub use modal::{modal_scrim, popover_surface, popover_surface as modal_surface};
+pub use navigation::BarTab;
 pub use painted_when::{
     PaintedWhen, painted_when, painted_when_at_least, painted_when_bounds, painted_when_in_view,
 };
@@ -113,9 +113,10 @@ pub use settings_table::{
     SettingsTable, SettingsTableColumn, SettingsTableLayout, settings_table_add_button,
     settings_table_mark,
 };
+pub(crate) use shortcut_keys::shortcut_alternatives;
 pub use shortcut_keys::{
     Shortcut, alt_shortcut, keystrokes_display, keystrokes_label_for, ordered_shortcut_label,
-    secondary_shortcut, shortcut_keys, shortcut_keys_compact,
+    secondary_shortcut, shortcut_keys_compact,
 };
 pub use skeleton::skeleton;
 pub use split_button::{SplitButton, SplitButtonStyle, filled_action_frame};

@@ -2508,71 +2508,38 @@ impl DiffRenderer {
         self.diff_search_scroll_to_visible_ix(target);
     }
 
-    pub(in super::super::super) fn diff_search_prev_match(&mut self) {
+    pub(in crate::view) fn diff_search_step(&mut self, forward: bool) {
         if !self.diff_search_active {
             return;
         }
-        // The stream steps over all of its files; the pane hands it on.
         if self.stream_body().is_some() {
-            self.stream.search_step = Some(false);
+            self.stream.search_step = Some(forward);
             return;
         }
 
+        let step = if forward { 1 } else { -1 };
         if self.diff_search_result_pending() {
             self.diff_search_pending_navigation =
-                self.diff_search_pending_navigation.saturating_sub(1);
+                self.diff_search_pending_navigation.saturating_add(step);
             return;
         }
 
         if self.diff_search_matches.is_empty() {
             self.diff_search_recompute_matches();
         }
-        let len = self.diff_search_matches.len();
-        if len == 0 {
-            return;
-        }
-
-        let current = self
-            .diff_search_match_ix
-            .unwrap_or(0)
-            .min(len.saturating_sub(1));
-        let next_ix = if current == 0 { len - 1 } else { current - 1 };
-        self.diff_search_match_ix = Some(next_ix);
-        let target = self.diff_search_matches[next_ix];
-        self.diff_search_scroll_to_visible_ix(target);
+        self.advance_diff_match(step);
     }
 
-    pub(in super::super::super) fn diff_search_next_match(&mut self) {
-        if !self.diff_search_active {
-            return;
-        }
-        if self.stream_body().is_some() {
-            self.stream.search_step = Some(true);
-            return;
-        }
-
-        if self.diff_search_result_pending() {
-            self.diff_search_pending_navigation =
-                self.diff_search_pending_navigation.saturating_add(1);
-            return;
-        }
-
-        if self.diff_search_matches.is_empty() {
-            self.diff_search_recompute_matches();
-        }
+    fn advance_diff_match(&mut self, step: isize) {
         let len = self.diff_search_matches.len();
-        if len == 0 {
+        if len == 0 || step == 0 {
             return;
         }
-
-        let current = self
-            .diff_search_match_ix
-            .unwrap_or(0)
-            .min(len.saturating_sub(1));
-        let next_ix = (current + 1) % len;
-        self.diff_search_match_ix = Some(next_ix);
-        let target = self.diff_search_matches[next_ix];
-        self.diff_search_scroll_to_visible_ix(target);
+        let current = self.diff_search_match_ix.unwrap_or(0).min(len - 1);
+        let offset = step.rem_euclid(len as isize) as usize;
+        let ix = (current + offset) % len;
+        self.diff_search_match_ix = Some(ix);
+        self.diff_search_scroll_to_visible_ix(self.diff_search_matches[ix]);
     }
 
     fn diff_search_scroll_to_visible_ix(&mut self, visible_ix: usize) {

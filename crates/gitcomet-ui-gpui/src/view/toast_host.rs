@@ -90,26 +90,29 @@ pub(super) struct ToastHost {
     pub(in crate::view) render_count: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ToastViewportCorner {
-    BottomLeft,
-}
-
 #[derive(Debug, Eq, PartialEq)]
 struct CloneProgressSyncAction {
     progress_changed: bool,
     notice: Option<(components::ToastKind, String)>,
 }
 
-fn clone_progress_shell_border_color(theme: AppTheme) -> gpui::Rgba {
+fn progress_border_color(theme: AppTheme) -> gpui::Rgba {
     with_alpha(
         theme.colors.accent.foreground,
         if theme.is_dark { 0.36 } else { 0.28 },
     )
 }
 
-fn toast_viewport_corner() -> ToastViewportCorner {
-    ToastViewportCorner::BottomLeft
+fn progress_surface(theme: AppTheme) -> gpui::Div {
+    div()
+        .bg(with_alpha(
+            theme.colors.surface.raised,
+            if theme.is_dark { 0.96 } else { 0.98 },
+        ))
+        .border_1()
+        .border_color(progress_border_color(theme))
+        .rounded(px(theme.radii.popover))
+        .text_color(theme.colors.foreground.primary)
 }
 
 fn looks_like_code_message(message: &str) -> bool {
@@ -293,17 +296,16 @@ impl ToastHost {
 
     pub(super) fn layer(ui_scale_percent: u32) -> gpui::Stateful<gpui::Div> {
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let root = div()
+        div()
             .id("toast_layer")
             .absolute()
             .inset_0()
             .p(scaled_px(16.0))
             .flex()
             .flex_col()
-            .gap(scaled_px(12.0));
-        match toast_viewport_corner() {
-            ToastViewportCorner::BottomLeft => root.justify_end().items_start(),
-        }
+            .gap(scaled_px(12.0))
+            .justify_end()
+            .items_start()
     }
 
     fn new(root_view: Option<WeakEntity<GitCometView>>) -> Self {
@@ -644,7 +646,7 @@ impl ToastHost {
             message
         };
         let input = cx.new(|cx| {
-            components::TextInput::new_inert(
+            components::TextInput::new(
                 components::TextInputOptions {
                     multiline: true,
                     read_only: true,
@@ -1013,22 +1015,9 @@ impl ToastHost {
         ui_scale: crate::ui_scale::UiScale,
         content: impl IntoElement,
     ) -> AnyElement {
-        let shell_bg = with_alpha(
-            theme.colors.surface.raised,
-            if theme.is_dark { 0.96 } else { 0.98 },
-        );
-        let shell_border = clone_progress_shell_border_color(theme);
-
-        // No edge stripe: the rounded card would clip it. The spinner carries
-        // the accent.
-        div()
+        progress_surface(theme)
             .w(ui_scale.px(components::TOAST_WIDTH_PX))
-            .bg(shell_bg)
-            .border_1()
-            .border_color(shell_border)
-            .rounded(px(theme.radii.popover))
             .text_size(theme.ui_text(14.0))
-            .text_color(theme.colors.foreground.primary)
             .px(ui_scale.px(14.0))
             .py(ui_scale.px(12.0))
             .child(content)
@@ -1218,8 +1207,7 @@ impl ToastHost {
                 theme,
                 cx,
                 dispatch(|repo_id| Msg::StartRepoMaintenance { repo_id }),
-            )
-            .debug_selector(move || format!("maintenance_start_{}", repo_id.0));
+            );
         let later = components::Button::new(
             format!("maintenance_later_{}", repo_id.0),
             "Remind me later",
@@ -1230,8 +1218,7 @@ impl ToastHost {
             theme,
             cx,
             dispatch(|repo_id| Msg::SnoozeRepoMaintenance { repo_id }),
-        )
-        .debug_selector(move || format!("maintenance_later_{}", repo_id.0));
+        );
 
         let content = div()
             .debug_selector(move || format!("maintenance_recommendation_{}", repo_id.0))
@@ -1516,8 +1503,7 @@ impl ToastHost {
                     );
                 });
             });
-        })
-        .debug_selector(move || format!("operation_progress_details_{}", operation_id.0));
+        });
 
         let root_view = self.root_view.clone();
         let stop_button = components::Button::new(
@@ -1540,8 +1526,7 @@ impl ToastHost {
                 None,
                 cx,
             );
-        })
-        .debug_selector(move || format!("operation_progress_stop_{}", operation_id.0));
+        });
 
         div()
             .flex_none()
@@ -1662,11 +1647,7 @@ impl ToastHost {
                 })
                 .debug_selector(|| "hook_progress_open".to_string());
 
-        let shell_bg = with_alpha(
-            theme.colors.surface.raised,
-            if theme.is_dark { 0.96 } else { 0.98 },
-        );
-        div()
+        progress_surface(theme)
             .debug_selector(|| "hook_progress_toast".to_string())
             .w(scaled_px(300.0))
             .min_w(scaled_px(300.0))
@@ -1676,12 +1657,7 @@ impl ToastHost {
             .gap(scaled_px(10.0))
             .px(scaled_px(12.0))
             .py(scaled_px(10.0))
-            .bg(shell_bg)
-            .border_1()
-            .border_color(clone_progress_shell_border_color(theme))
-            .rounded(px(theme.radii.popover))
             .overflow_hidden()
-            .text_color(theme.colors.foreground.primary)
             .child(svg_spinner(
                 ("hook_progress_spinner", operation_id.0),
                 theme.colors.accent.foreground,
@@ -1840,8 +1816,7 @@ impl ToastHost {
             .style(components::ButtonStyle::Outlined)
             .on_click(theme, cx, move |this, _e, window, cx| {
                 this.open_error_details(id, window, cx);
-            })
-            .debug_selector(move || format!("toast_error_show_{id}"));
+            });
         let review = notice
             .actions
             .iter()
@@ -1865,7 +1840,6 @@ impl ToastHost {
                             });
                         });
                     })
-                    .debug_selector(move || format!("toast_error_review_{id}"))
             });
         let retry_push = notice
             .actions
@@ -2036,8 +2010,7 @@ impl Render for ToastHost {
                         .style(components::ButtonStyle::Transparent)
                         .on_click(theme, cx, move |this, _e, window, cx| {
                             this.open_error_details(first_hidden, window, cx);
-                        })
-                        .debug_selector(|| "toast_more_errors".to_string()),
+                        }),
                 )
                 .into_any_element()
         });
@@ -2058,7 +2031,6 @@ impl Render for ToastHost {
                     .on_click(theme, cx, move |this, _e: &ClickEvent, _w, cx| {
                         this.dismiss_toast(toast_id, dismiss_behavior.clone(), cx);
                     })
-                    .debug_selector(move || format!("toast_close_{toast_id}"))
                     .gitcomet_tooltip(theme, "Dismiss notification".into());
 
                 let body = match &t.body {

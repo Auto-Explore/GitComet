@@ -158,7 +158,6 @@ impl DetailsPaneView {
             .active_context_menu_invoker
             .as_ref()
             .is_some_and(|id| id.as_ref() == previous_messages_invoker.as_ref());
-        let menu_selected_bg = components::control_open_background(theme);
         let previous_messages_icon_color = if previous_messages_active {
             theme.colors.accent.foreground
         } else {
@@ -181,7 +180,6 @@ impl DetailsPaneView {
             };
         let commit = components::Button::new("commit", commit_label)
             .start_slot(start_slot("commit_spinner", "commit_button_icon"))
-            .style(components::ButtonStyle::Subtle)
             .disabled_reason(disabled_reason)
             .tooltip_keyed(
                 commit_tooltip,
@@ -196,7 +194,6 @@ impl DetailsPaneView {
                 "commit_push_spinner",
                 "commit_and_push_button_icon",
             ))
-            .style(components::ButtonStyle::Subtle)
             .disabled_reason(disabled_reason)
             .tooltip_keyed(
                 push_tooltip,
@@ -301,9 +298,7 @@ impl DetailsPaneView {
                 )
                 .debug_selector(|| "previous_commit_messages_icon".to_string()),
             )
-            .style(components::ButtonStyle::Subtle)
             .open(previous_messages_active)
-            .selected_bg(menu_selected_bg)
             .disabled_when(self.active_repo_id().is_none(), OPEN_REPO_REASON)
             .tooltip("Previous commit messages")
             .on_click(theme, cx, move |this, e, window, cx| {
