@@ -74,6 +74,7 @@ The test names and ignore flags matched. Keep the trial manual until repeated bu
 - [x] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
 - [x] Remove the Windows CMD smoke context, an owner decision on December 19. See the measurement below.
 - [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
+- [ ] Trial Windows test fixtures beside the checkout with the manual `runner-temp` experiment. Compare a single Windows lane against its baseline before changing normal CI.
 
 On Linux, tracing successful Git launches in the two seeded history tests gave 2,305 before and 1,214 after.
 All 360 Git log snapshots matched and all 91 branch updates remained. The interrupted release test dropped from 1,278 to 1,166 launches.
@@ -97,6 +98,10 @@ Three alternating local runs took a median 47.9 seconds before and 34.1 seconds 
 The Windows CMD smoke step compiled a third application configuration to run one test, `help_flag_exits_zero`, from CMD.
 On the hosted Windows x64 lane that compile took 229 seconds and the test 0.1 seconds.
 The workspace and GUI application steps still run the same test from Bash on both Windows lanes.
+
+Hosted Windows keeps `%TEMP%` on the system disk, `C:`, while the checkout is on `D:`, so every Git fixture repository is created on the system disk.
+On the hosted Windows x64 lane the 1,066 Git integration tests averaged 2.0 seconds each, against 0.35 seconds on Ubuntu.
+The `runner-temp` experiment points `TMP`, `TEMP` and `TMPDIR` at a directory under `RUNNER_TEMP` for test execution only. Its effect is unmeasured.
 
 The four grammar audits each compile the same grammar queries in their own nextest process.
 Three local runs used a median 9.06 CPU seconds as four processes and 2.27 in one. Wall time stayed at 2.28 seconds either way, because nextest runs the four in parallel.
