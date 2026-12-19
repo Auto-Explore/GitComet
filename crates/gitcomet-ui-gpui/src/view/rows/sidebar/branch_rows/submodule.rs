@@ -206,22 +206,7 @@ impl SidebarPaneView {
         } else {
             theme.colors.sidebar.foreground
         };
-        let name_text = div()
-            .debug_selector(move || format!("submodule_label_{ix}"))
-            .min_w(px(0.0))
-            .overflow_hidden()
-            .child(
-                components::TruncatedText::new(name.clone(), theme.ui_text(13.5))
-                    .id(("submodule_name_text", ix))
-                    .highlights(search_label_highlights(
-                        &ctx.filter_query,
-                        &name,
-                        theme.colors.sidebar.accent,
-                    ))
-                    // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                    .text_color(name_color)
-                    .render(cx),
-            );
+        let name_text = submodule_name_text(ctx, ix, &name, name_color, cx);
         // The word under a warning glyph says what it warns of, so it stays.
         let name_and_notes = match state {
             Some(state) if appearance.warns => {
@@ -332,6 +317,33 @@ impl SidebarPaneView {
             )
             .into_any_element()
     }
+}
+
+/// The row's name, with the filter's matches highlighted.
+fn submodule_name_text(
+    ctx: &SidebarRowContext,
+    ix: usize,
+    name: &SharedString,
+    color: gpui::Rgba,
+    cx: &mut gpui::Context<SidebarPaneView>,
+) -> gpui::Div {
+    let theme = ctx.theme;
+    div()
+        .debug_selector(move || format!("submodule_label_{ix}"))
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .child(
+            components::TruncatedText::new(name.clone(), theme.ui_text(13.5))
+                .id(("submodule_name_text", ix))
+                .highlights(search_label_highlights(
+                    &ctx.filter_query,
+                    name,
+                    theme.colors.sidebar.accent,
+                ))
+                // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                .text_color(color)
+                .render(cx),
+        )
 }
 
 /// A submodule row's tooltip: its folder in bold over its whole path, what its

@@ -142,6 +142,21 @@ fn status_badge(
     }
 }
 
+/// The summary's own status, else its submodule row's, and the row's drift.
+fn listed_state(
+    repo: &RepoState,
+    summary: &SubmoduleDiffSummary,
+) -> (Option<SubmoduleStatus>, Option<SubmoduleSync>) {
+    let listed = repo
+        .submodules
+        .ready()
+        .and_then(|submodules| submodules.iter().find(|entry| entry.path == summary.path));
+    (
+        summary.status.or(listed.map(|entry| entry.status)),
+        listed.and_then(|entry| entry.sync),
+    )
+}
+
 fn submodule_open_disabled_reason(
     summary: &SubmoduleDiffSummary,
     status: Option<SubmoduleStatus>,
@@ -232,15 +247,7 @@ impl DiffRenderer {
                     && Arc::ptr_eq(&cache.presentation.summary, &summary)
             })
             .map(|cache| (cache.status, cache.sync))
-            .unwrap_or_else(|| {
-                let listed = repo.submodules.ready().and_then(|submodules| {
-                    submodules.iter().find(|entry| entry.path == summary.path)
-                });
-                (
-                    summary.status.or(listed.map(|entry| entry.status)),
-                    listed.and_then(|entry| entry.sync),
-                )
-            });
+            .unwrap_or_else(|| listed_state(repo, &summary));
         let scale = crate::ui_scale::UiScale::current(cx);
         let row_height = summary_change_row_height(scale);
         let same_target = self
