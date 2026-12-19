@@ -13,8 +13,8 @@ Resume at the first open item with its prerequisites available. Each completed i
 
 The local commits include single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
 The stash-picker test is synchronized with a real store load, and the long syntax-cache test draws two fewer frames per view.
-Batching the grammar audits was measured and declined. Typed resizing landed, which made the image crate split unnecessary.
-The next local task is the UI click registration trial, then final verification.
+Batching the grammar audits was measured and declined. Typed resizing and the type-erased click handler landed, and the image crate split proved unnecessary.
+The next local task is final verification.
 Hosted comparisons require a reviewed revision and the appropriate runner. No changes have been pushed.
 
 Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
@@ -99,7 +99,7 @@ Saving under seven CPU seconds does not justify exact-name selectors in the runn
 
 ### Reduce production code generation
 
-- [ ] Trial one concrete UI click registration path. Check pointer and keyboard behavior, event order, allocation cost and frame time.
+- [x] Trial one concrete UI click registration path. Check pointer and keyboard behavior, event order, allocation cost and frame time.
 - [x] Trial typed `F32x4` resizing. Verify all filters, alpha handling, edges and tiles against the original implementation.
 - [x] Decided against extracting GPUI-independent raster processing into an internal `gitcomet-image` crate. After typed resizing the media library builds in about two seconds, leaving no phase a split could cut by 10%.
 
@@ -107,6 +107,13 @@ The image resampler called the untyped `Resizer::resize`, which dispatches on pi
 That compiled `fast_image_resize`'s generic resizing for every pixel type into `gitcomet-ui-media`, although the resampler only passes `F32x4`. It now builds typed views and calls `resize_typed`.
 With dependencies fresh, the media library's `ci-test` build fell from 16.5 to 1.9 seconds and from 51 to 7.7 CPU seconds. Its test target fell from 15.7 to 4.1 seconds and from 63 to 20 CPU seconds.
 A digest of 144 tiles produced identical pixels before and after. It covered all three smooth filters, eight output sizes, edge, interior and single-pixel tiles, varied alpha and the split path for large regions. That probe also ran in 0.35 seconds instead of 0.40, and all 76 media tests pass.
+
+`on_click` was generic over its handler, so each call site compiled its own copy of the six listeners it registers and their bookkeeping.
+The handler is now unsized into the `Rc` the listeners already shared, and the listeners compile once per element type. The handler stays inside the one `Rc` allocation it had before, the listeners register in the same order, and a click adds one indirect call.
+In the GPUI test binary, click code fell from 61,765 functions and 6.37 MiB to 3,239 functions and 0.52 MiB, and the binary shrank from 148.9 to 143.2 MiB.
+Three alternating local builds of the GPUI test target took 68.1–70.2 seconds and 116.6–125.4 CPU seconds before, and 65.2–69.8 seconds and 107.3–125.5 CPU seconds after.
+The ranges overlap, so the build-time gain is within local noise. The smaller binary is the measured result. Frame time was not measured.
+All 697 UI kit tests and all 5,677 active GPUI tests pass, with the same 28 ignored.
 
 ### Verify and promote
 
