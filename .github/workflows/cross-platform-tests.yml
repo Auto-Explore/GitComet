@@ -235,14 +235,6 @@ jobs:
         run: |
           python3 scripts/ci/run.py command --name linux-runtime-deps-build -- cargo build --locked --profile ci-test -p gitcomet --bin gitcomet
           scripts/check-linux-runtime-deps.sh target/ci-test/gitcomet
-      - name: Compile original Windows CMD smoke context
-        if: success() && runner.os == 'Windows'
-        shell: pwsh
-        run: python3 scripts/ci/run.py compile --context app --test-target standalone_tool_mode_integration
-      - name: Standalone smoke test in CMD
-        if: success() && runner.os == 'Windows'
-        shell: cmd
-        run: python3 scripts/ci/run.py cmd-smoke
       - uses: ./.github/actions/ci-finish
         if: always()
         with:

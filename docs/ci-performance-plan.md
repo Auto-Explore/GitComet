@@ -72,6 +72,7 @@ The test names and ignore flags matched. Keep the trial manual until repeated bu
 - [x] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
 - [x] Decided against batching the four syntax grammar audits by exact name. The measurements below show no wall-time gain.
 - [x] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
+- [x] Remove the Windows CMD smoke context, an owner decision on December 19. See the measurement below.
 - [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
 
 On Linux, tracing successful Git launches in the two seeded history tests gave 2,305 before and 1,214 after.
@@ -92,6 +93,10 @@ Each of the long syntax-cache test's 768 views rendered the whole window seven t
 Three renders come from the diff's own updates. The test added a settle poll's draw after the frame `show` had just drawn, and a separate draw right before the colour check's own draw.
 The test now drains that work first, falls back to the drawing poll only when it is not settled, and drops the extra draw. No view needed the fallback.
 Three alternating local runs took a median 47.9 seconds before and 34.1 seconds after. Removing the recolouring of rows cached before a syntax document arrived still fails the test at the first view.
+
+The Windows CMD smoke step compiled a third application configuration to run one test, `help_flag_exits_zero`, from CMD.
+On the hosted Windows x64 lane that compile took 229 seconds and the test 0.1 seconds.
+The workspace and GUI application steps still run the same test from Bash on both Windows lanes.
 
 The four grammar audits each compile the same grammar queries in their own nextest process.
 Three local runs used a median 9.06 CPU seconds as four processes and 2.27 in one. Wall time stayed at 2.28 seconds either way, because nextest runs the four in parallel.
@@ -121,7 +126,7 @@ All 697 UI kit tests and all 5,677 active GPUI tests pass, with the same 28 igno
 - [ ] Run workflow lint with `actionlint`.
 - [ ] Compare cold, source-only, prefix and exact restores on hosted runners. Record failures and incomplete runs separately. Validate both the cache allowance and repository-wide storage.
 - [ ] Follow the [runtime measurement policy](windows-test-runtime.md) for each scheduling change. Require six successful local samples in two sessions and five hosted samples across at least two jobs per affected lane. Require a 10% median execution improvement, at most 5% p95 regression, no peak-RSS regression and zero failures.
-- [ ] Compare full workflow wall time and total runner-minutes. Keep the existing platform, feature, benchmark, smoke, prerequisite and doctest coverage. Obtain human review before publishing or pushing changes under the [AI policy](../AI_POLICY.md).
+- [ ] Compare full workflow wall time and total runner-minutes. Keep the existing platform, feature, benchmark, Linux display smoke, prerequisite and doctest coverage. Obtain human review before publishing or pushing changes under the [AI policy](../AI_POLICY.md).
 
 On `79bde7bfe` all 155 CI helper tests passed, with one Windows-only test skipped. Formatting, the three Clippy contexts, dependency boundaries, grammar symbols and the licence check passed.
 The workspace inventory held 14,045 tests with 78 ignored, and all 13,967 active tests passed. All 576 GUI application tests and both doctest commands passed.
