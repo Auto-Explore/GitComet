@@ -6,9 +6,7 @@ use super::*;
 fn conflict_compare_does_not_show_the_text_diff_engine_notice(cx: &mut gpui::TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             let repo_id = gitcomet_state::model::RepoId(813);
@@ -65,9 +63,7 @@ fn large_conflict_bootstrap_trace_records_stage_counts(cx: &mut gpui::TestAppCon
 
     let _trace = mergetool_trace::capture();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(161);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -266,9 +262,7 @@ fn focused_mergetool_bootstrap_reuses_shared_text_arcs(cx: &mut gpui::TestAppCon
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(162);
     let workdir = std::env::temp_dir().join(format!(
@@ -448,9 +442,7 @@ fn assert_streamed_whole_file_three_way_state(pane: &DiffRenderer, line_count: u
 #[gpui::test]
 fn whole_file_conflict_switch_to_three_way_stays_fully_reviewable(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(171);
     let fixture = SyntheticWholeFileConflictFixture::new(
@@ -501,9 +493,7 @@ fn whole_file_conflict_streamed_three_way_syntax_survives_view_mode_switch(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(172);
     let fixture = SyntheticWholeFileConflictFixture::new(
@@ -670,9 +660,7 @@ fn whole_file_conflict_streamed_three_way_syntax_survives_view_mode_switch(
 #[gpui::test]
 fn three_way_view_survives_incomplete_line_syntax_fragments(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(173);
     let workdir = std::env::temp_dir().join(format!(
@@ -797,9 +785,7 @@ fn three_way_view_survives_incomplete_line_syntax_fragments(cx: &mut gpui::TestA
 #[gpui::test]
 fn large_conflict_bootstrap_stays_streamed_for_huge_files(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(162);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -963,9 +949,7 @@ fn large_conflict_bootstrap_uses_streamed_split_index_for_dense_huge_files(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(163);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -1065,9 +1049,7 @@ fn large_conflict_bootstrap_uses_streamed_split_index_for_dense_huge_files(
 #[gpui::test]
 fn large_conflict_three_way_sides_get_background_syntax_documents(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(165);
     let fixture_line_count = rows::MAX_LINES_FOR_SYNTAX_HIGHLIGHTING + 101;
@@ -1259,9 +1241,7 @@ fn large_conflict_three_way_sides_get_background_syntax_documents(cx: &mut gpui:
 #[gpui::test]
 fn large_conflict_two_way_views_upgrade_to_prepared_document_syntax(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(166);
     let fixture_line_count = rows::MAX_LINES_FOR_SYNTAX_HIGHLIGHTING + 101;
@@ -1578,9 +1558,7 @@ fn very_large_whole_file_conflict_bootstrap_manual_regression_stays_streamed(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(170);
     let fixture = SyntheticWholeFileConflictFixture::new(
@@ -1664,9 +1642,7 @@ fn very_large_whole_file_conflict_bootstrap_manual_regression_stays_streamed(
 #[gpui::test]
 fn very_large_conflict_bootstrap_manual_regression_stays_sparse(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(164);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -1762,9 +1738,7 @@ fn large_conflict_bootstrap_populates_resolved_outline_in_background(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(167);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -1867,9 +1841,7 @@ fn large_conflict_two_way_resolved_outline_uses_indexed_sources_in_streamed_mode
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(168);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -1970,9 +1942,7 @@ fn large_conflict_two_way_resolved_outline_uses_indexed_sources_in_streamed_mode
 #[gpui::test]
 fn giant_two_way_search_finds_text_in_middle_of_large_block(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(171);
     let fixture = SyntheticWholeFileConflictFixture::new(
@@ -2073,9 +2043,7 @@ fn giant_two_way_search_finds_text_in_middle_of_large_block(cx: &mut gpui::TestA
 fn superseded_conflict_syntax_worker_leaves_the_newer_marker(cx: &mut gpui::TestAppContext) {
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::deterministic(), || {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         let side = ThreeWayColumn::Ours;
         cx.update(|_window, app| {
             view.update(app, |this, cx| {

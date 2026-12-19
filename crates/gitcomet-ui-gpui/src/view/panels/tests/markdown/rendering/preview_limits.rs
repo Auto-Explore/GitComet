@@ -6,9 +6,7 @@ fn a_document_as_long_as_the_parser_allows_renders_as_a_preview(cx: &mut gpui::T
     // A frame builds the blocks near the viewport whatever the document's
     // length, so the preview's only limit is the parser's own.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(87);
     let workdir = std::env::temp_dir().join(format!(
@@ -90,9 +88,7 @@ fn markdown_file_preview_over_limit_shows_fallback_instead_of_rendering(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(51);
     let workdir = std::env::temp_dir().join(format!(
@@ -177,9 +173,7 @@ fn markdown_file_preview_uses_exact_source_length_for_over_limit_fallback(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(56);
     let workdir = std::env::temp_dir().join(format!(
@@ -279,9 +273,7 @@ fn markdown_diff_preview_over_limit_shows_fallback_instead_of_rendering(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(52);
     let workdir = std::env::temp_dir().join(format!(
@@ -354,9 +346,7 @@ fn markdown_diff_preview_row_limit_shows_fallback_instead_of_rendering(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(54);
     let workdir = std::env::temp_dir().join(format!(
@@ -475,9 +465,7 @@ fn inline_overflowing_markdown_diff() -> (String, String) {
 fn a_markdown_diff_too_big_to_lay_out_falls_back_to_the_text_diff(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(97);
     let workdir = std::env::temp_dir().join(format!(
@@ -568,9 +556,7 @@ fn a_markdown_diff_too_big_to_lay_out_falls_back_to_the_text_diff(cx: &mut gpui:
 fn the_budget_fallback_to_source_ends_with_the_file_that_needed_it(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(965);
     let workdir = std::env::temp_dir().join(format!(
@@ -655,9 +641,7 @@ fn the_budget_fallback_to_source_ends_when_another_repo_shows_the_same_path(
     // Two repositories' `README.md` are equal diff targets; the switch between
     // them is still a different file.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let root = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_markdown_budget_fallback_repo_switch",

@@ -8,9 +8,7 @@ fn worktree_markdown_preview_draws_task_items_as_editable_checkboxes(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -52,9 +50,7 @@ fn toggling_a_task_invalidates_the_file_preview(cx: &mut gpui::TestAppContext) {
     cx.background_executor.allow_parking();
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,
@@ -123,9 +119,7 @@ fn toggling_a_task_invalidates_the_file_preview(cx: &mut gpui::TestAppContext) {
 fn a_deleted_file_offers_no_editable_checkboxes(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open_with_status(
         cx,
         &view,
@@ -155,9 +149,7 @@ fn rapid_task_clicks_preserve_other_markers_and_in_flight_edits(cx: &mut gpui::T
     cx.background_executor.allow_parking();
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(8811);
     let fixture = RenderedPreviewFixture::open(
         cx,

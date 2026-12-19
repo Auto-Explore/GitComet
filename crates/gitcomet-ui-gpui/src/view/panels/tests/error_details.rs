@@ -10,8 +10,7 @@ fn open_view(
     cx: &mut gpui::TestAppContext,
 ) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         app.clear_key_bindings();
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));

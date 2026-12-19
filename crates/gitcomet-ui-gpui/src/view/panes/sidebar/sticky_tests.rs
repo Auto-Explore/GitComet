@@ -57,8 +57,7 @@ fn selector(ix: usize) -> &'static str {
 #[gpui::test]
 fn review_selected_pin_falls_back_to_tree_when_its_copy_disappears(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(10);
     Arc::make_mut(&mut state).repos[0]
         .history_state
@@ -140,8 +139,7 @@ fn review_selected_pin_falls_back_to_tree_when_its_copy_disappears(cx: &mut gpui
 #[gpui::test]
 fn review_rail_popovers_preserve_expanded_tree_scroll(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = fixture(1_000);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
@@ -233,8 +231,7 @@ fn review_rail_popovers_preserve_expanded_tree_scroll(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn review_rail_group_rows_use_the_popover_surface(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = fixture(4);
     let theme = AppTheme::from_key("sunset_veil").unwrap();
     cx.update(|_, app| {
@@ -270,8 +267,7 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(1_000);
     Arc::make_mut(&mut state).repos[0].worktrees =
         long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]
@@ -458,8 +454,7 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
 #[gpui::test]
 fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(1_000);
     Arc::make_mut(&mut state).repos[0].worktrees =
         long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]
@@ -621,8 +616,7 @@ fn sticky_sidebar_pins_share_scrolling_filtering_and_virtualized_overflow(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = fixture(10_000);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
@@ -739,8 +733,7 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
     use gitcomet_core::domain::{Commit, LogPage};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(4);
     let repo = &mut Arc::make_mut(&mut state).repos[0];
     repo.history_state.selected_commit = Some(CommitId("a".into()));
@@ -994,8 +987,7 @@ fn sticky_sidebar_double_click_keeps_the_scrolled_branch_under_the_pointer(
     use gitcomet_core::domain::{Commit, LogPage};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(1_000);
     let repo = &mut Arc::make_mut(&mut state).repos[0];
     repo.history_state.selected_commit = Some(CommitId("a".into()));
@@ -1108,8 +1100,7 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(1_000);
     Arc::make_mut(&mut state).repos[0]
         .history_state
@@ -1260,8 +1251,7 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(500);
     Arc::make_mut(&mut state).repos[0]
         .history_state
@@ -1510,8 +1500,7 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
 #[gpui::test]
 fn sticky_sidebar_selection_updates_without_rebuilding_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(100);
     Arc::make_mut(&mut state).repos[0]
         .history_state
@@ -1643,8 +1632,7 @@ fn inserting_a_tag_under_the_sticky_headers_keeps_the_visible_tags_in_place(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = long_list_tests::fixture(1, CollapsedSidebarSection::Stashes);
     let tag = |number| Tag {
         name: format!("v{number}"),
@@ -1714,8 +1702,7 @@ fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(1_000);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -2016,8 +2003,7 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
 ) {
     use crate::test_support::painted_control_quads as paint;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(100);
     Arc::make_mut(&mut state).repos[0]
         .history_state
@@ -2170,8 +2156,7 @@ fn sticky_sidebar_pinned_groups_expand_cache_and_unpin_as_single_roots(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = fixture(2_000);
     insert_branch(&mut state, "shared/nested/leaf");
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
@@ -2375,8 +2360,7 @@ fn sticky_group_stays_while_selection_moves_to_a_sibling_branch(cx: &mut gpui::T
     use gitcomet_core::domain::{Commit, LogPage};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     // The head is outside the group, so only the selection keeps it stuck.
     let mut state = long_list_tests::branch_fixture(200);
     let repo = &mut Arc::make_mut(&mut state).repos[0];
@@ -2540,8 +2524,7 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
         )
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     // The checked-out branch sits in no group, so only section headers stack.
     let mut state = long_list_tests::branch_fixture(1_000);
     Arc::make_mut(&mut state).repos[0].worktrees =
@@ -2752,8 +2735,7 @@ fn opening_a_folded_section_reveals_its_rows_when_they_arrive_unless_the_user_sc
     use gitcomet_core::domain::Tag;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     let key = branch_sidebar::tags_section_storage_key();
     let mut state = fixture(80);
@@ -2861,8 +2843,7 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
         )
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = long_list_tests::branch_fixture(1_000);
     Arc::make_mut(&mut state).repos[0].worktrees =
         long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]

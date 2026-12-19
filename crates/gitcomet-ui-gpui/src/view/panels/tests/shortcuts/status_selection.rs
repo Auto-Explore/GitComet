@@ -34,9 +34,7 @@ fn status_repo() -> RepoState {
 
 fn fixture(cx: &mut gpui::TestAppContext) -> (View, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     apply_state(cx, &view, app_state_with_active_repo(status_repo()));
     cx.update(|_window, app| {
         view.read(app).details_pane.clone().update(app, |pane, cx| {

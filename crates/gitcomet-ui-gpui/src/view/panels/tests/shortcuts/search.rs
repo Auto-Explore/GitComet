@@ -5,9 +5,7 @@ use super::*;
 #[gpui::test]
 fn active_search_switches_diagram_targets_to_source_on_f1_and_f4(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let paths = ["a.mmd", "b.rs", "c.mmd"].map(std::path::PathBuf::from);
     let repo = simple_worktree_repo(
@@ -181,9 +179,7 @@ fn history_author_filter_focuses_its_search_box_and_narrows_the_list(
 #[gpui::test]
 fn commit_message_text_input_f3_prefers_diff_search_matches(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(7053);
     let commit_id = CommitId("8899aabbccddeeff".into());
@@ -258,9 +254,7 @@ fn commit_message_text_input_f3_prefers_diff_search_matches(cx: &mut gpui::TestA
 #[gpui::test]
 fn commit_message_text_input_f2_prefers_previous_diff_search_match(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70531);
     let commit_id = CommitId("8899aabbccddef00".into());
@@ -318,9 +312,7 @@ fn commit_message_text_input_f2_prefers_previous_diff_search_match(cx: &mut gpui
 #[gpui::test]
 fn diff_search_secondary_f_selects_existing_query(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70540);
     let commit_id = CommitId("1122334455667740".into());
@@ -477,9 +469,7 @@ fn diff_search_close_clears_query_and_input(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn diff_search_document_survives_synchronous_recompute_until_close(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70548);
     let commit_id = CommitId("1122334455667748".into());
@@ -583,9 +573,7 @@ fn diff_search_document_survives_synchronous_recompute_until_close(cx: &mut gpui
 #[gpui::test]
 fn split_file_diff_search_captures_only_file_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70549);
     let commit_id = CommitId("1122334455667749".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -650,9 +638,7 @@ fn whitespace_only_diff_search_query_recomputes_on_whitespace_mode_change(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -684,9 +670,7 @@ fn whitespace_only_diff_search_query_recomputes_on_whitespace_mode_change(
 #[gpui::test]
 fn diff_search_overlay_does_not_reflow_action_bar_or_content(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70545);
     let commit_id = CommitId("1122334455667745".into());
@@ -969,9 +953,7 @@ fn diff_search_match_state(
 #[gpui::test]
 fn diff_search_arrow_buttons_step_through_matches(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     open_diff_search_on_two_hunk_diff(cx, &view, RepoId(70941), "diff_search_arrow_buttons");
 
     let prev = cx
@@ -1031,9 +1013,7 @@ fn diff_search_arrow_buttons_step_through_matches(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn diff_search_arrow_buttons_are_disabled_without_matches(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     open_diff_search_on_two_hunk_diff(cx, &view, RepoId(70942), "diff_search_arrow_disabled");
 
     set_diff_search_text(cx, &view, "new");
@@ -1116,9 +1096,7 @@ fn diff_search_shift_enter_inserts_a_newline(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn diff_search_input_slot_grows_for_multiline_query(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70548);
     let commit_id = CommitId("1122334455667748".into());
@@ -1184,9 +1162,7 @@ fn diff_search_input_slot_grows_for_multiline_query(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn diff_search_input_slot_caps_tall_multiline_query(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70549);
     let commit_id = CommitId("1122334455667749".into());
@@ -1248,9 +1224,7 @@ fn diff_search_input_slot_caps_tall_multiline_query(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn diff_search_query_edit_selects_first_match_and_updates_count(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70541);
     let commit_id = CommitId("1122334455667741".into());
@@ -1321,9 +1295,7 @@ fn diff_search_query_edit_selects_first_match_and_updates_count(cx: &mut gpui::T
 #[gpui::test]
 fn diff_search_navigation_keys_follow_background_results(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70543);
     let commit_id = CommitId("1122334455667743".into());
@@ -1428,9 +1400,7 @@ fn diff_search_navigation_keys_follow_background_results(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn diff_search_preserve_current_scrolls_when_matches_first_appear(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70542);
     let commit_id = CommitId("1122334455667742".into());
@@ -1500,9 +1470,7 @@ fn diff_search_preserve_current_scrolls_when_matches_first_appear(cx: &mut gpui:
 #[gpui::test]
 fn diff_search_passive_visible_refresh_preserves_scroll_and_match(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70544);
     let commit_id = CommitId("1122334455667744".into());
@@ -1614,9 +1582,7 @@ fn diff_search_text_input_file_navigation_preserves_focus_and_last_file_boundary
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70542);
     let commit_id = CommitId("1122334455667700".into());
@@ -1674,9 +1640,7 @@ fn diff_search_text_input_file_navigation_preserves_focus_and_last_file_boundary
 #[gpui::test]
 fn conflict_diff_search_input_change_navigation_preserves_focus(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70543);
     let commit_id = CommitId("1122334455667711".into());
@@ -1796,9 +1760,7 @@ fn commit_message_text_input_secondary_f_opens_the_details_file_filter(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(7055);
     let commit_id = CommitId("1111222233334444".into());
@@ -1865,9 +1827,7 @@ fn commit_message_text_input_secondary_f_without_visible_diff_filters_details_fi
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70551);
     let commit_id = CommitId("1111222233334445".into());
@@ -1931,9 +1891,7 @@ fn commit_message_text_input_secondary_f_without_visible_diff_filters_details_fi
 #[gpui::test]
 fn non_text_context_menu_focus_f2_f3_use_diff_search_matches(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70562);
     let commit_id = CommitId("abcdef0011223366".into());
@@ -1994,9 +1952,7 @@ fn non_text_context_menu_focus_f2_f3_use_diff_search_matches(cx: &mut gpui::Test
 #[gpui::test]
 fn background_search_keeps_latest_query_and_queued_navigation(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70541);
     let commit_id = CommitId("1122334455667741".into());
@@ -2058,9 +2014,7 @@ fn background_search_keeps_latest_query_and_queued_navigation(cx: &mut gpui::Tes
 #[gpui::test]
 fn diff_search_navigation_after_synchronous_recompute_is_not_lost(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70547);
     let commit_id = CommitId("1122334455667747".into());
@@ -2121,9 +2075,7 @@ fn diff_search_query_edit_keeps_previous_matches_until_the_worker_publishes(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70549);
     let commit_id = CommitId("1122334455667749".into());

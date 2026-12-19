@@ -3,8 +3,7 @@ use super::*;
 #[gpui::test]
 fn status_file_menu_uses_multi_selection_for_stage(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(3);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_status_menu",
@@ -122,8 +121,7 @@ fn status_file_menu_uses_multi_selection_for_stage(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn status_file_menu_uses_multi_selection_for_unstage(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(4);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_status_menu_staged",
@@ -236,8 +234,7 @@ fn status_file_menu_uses_multi_selection_for_unstage(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn status_file_menu_offers_resolve_actions_for_conflicts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(5);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_status_menu_conflict",
@@ -355,8 +352,7 @@ fn status_file_menu_offers_resolve_actions_for_conflicts(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn status_file_menu_hides_external_mergetool_for_staged_conflicts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(7);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_status_menu_staged_conflict",
@@ -429,8 +425,7 @@ fn status_file_menu_hides_external_mergetool_for_staged_conflicts(cx: &mut gpui:
 #[gpui::test]
 fn status_file_menu_hides_permalink_for_local_only_branch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(8);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_status_menu_local_only_permalink",
@@ -511,8 +506,7 @@ fn status_file_menu_hides_permalink_for_local_only_branch(cx: &mut gpui::TestApp
 #[gpui::test]
 fn status_file_menu_offers_permalink_for_pushed_branch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(9);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_status_menu_pushed_permalink",
@@ -609,8 +603,7 @@ fn status_file_menu_open_from_details_pane_does_not_double_lease_panic(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(6);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_status_menu_reentrant",
@@ -704,8 +697,7 @@ fn status_menu_kind_for(
     kind: impl FnOnce(RepoId, std::path::PathBuf, &std::path::Path) -> PopoverKind,
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(7);
     let dir = tempfile::tempdir().unwrap();
     let workdir = dir.path().to_path_buf();
@@ -1078,8 +1070,7 @@ fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAp
     );
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
         crate::app::bind_text_input_keys_for_test(app);

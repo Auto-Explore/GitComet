@@ -24,8 +24,7 @@ fn assert_razor_editor_styles_survive_edits(cx: &mut gpui::TestAppContext, filen
     let path = std::path::Path::new(filename);
     std::fs::write(workdir.join(path), contents).unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             push_test_state(
@@ -330,9 +329,7 @@ async fn editing_markdown_highlights_and_leaves_the_rendered_preview(
     // Blame. The highlight assertions pin the other half: the editor really is
     // running the markdown grammar, injections included.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(949);
     let workdir = unique_workdir("file_editor_markdown");
@@ -389,9 +386,7 @@ async fn editing_markdown_highlights_and_leaves_the_rendered_preview(
 #[gpui::test]
 async fn file_editor_click_highlights_names_in_the_actual_syntax_rs(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(965);
     let workdir = unique_workdir("file_editor_actual_syntax_rs_click");
@@ -567,9 +562,7 @@ fn the_editor_renders_shell_highlights_as_the_engine_produced_them(cx: &mut gpui
 #[gpui::test]
 async fn a_second_file_opened_in_the_same_pane_is_still_highlighted(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(965);
     let workdir = unique_workdir("file_editor_second_file");
@@ -651,8 +644,7 @@ fn syntax_builds_coalesce_edits_and_file_switch_discards_obsolete_completion(
 ) {
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir = directory.path().canonicalize().unwrap();
     let repo_id = gitcomet_state::model::RepoId(998);
@@ -857,9 +849,7 @@ fn assert_editor_renders_the_engines_highlights(
     contents: &str,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let workdir = unique_workdir(label);
     let file_rel = std::path::PathBuf::from(file_rel);

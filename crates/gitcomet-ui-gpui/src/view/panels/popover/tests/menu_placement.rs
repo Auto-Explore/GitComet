@@ -46,8 +46,7 @@ fn window_with_commit_menu_repo(
     branches: usize,
 ) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo = repo_with_branches(branches);
     let state = Arc::new(AppState {
         active_repo: Some(repo.id),

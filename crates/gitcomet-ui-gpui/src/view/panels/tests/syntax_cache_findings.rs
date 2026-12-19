@@ -59,9 +59,7 @@ fn file_of(state: &AppState) -> Arc<FileDiffText> {
 
 pub(super) fn new_view(cx: &mut gpui::TestAppContext) -> (View, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, _| {

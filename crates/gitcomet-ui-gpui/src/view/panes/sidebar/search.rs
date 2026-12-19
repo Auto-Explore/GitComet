@@ -1386,8 +1386,7 @@ mod tests {
     #[gpui::test]
     fn tag_search_match_rows_include_tag_rows(cx: &mut gpui::TestAppContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
         let mut state = (*super::super::long_list_tests::branch_fixture(3)).clone();
         state.repos[0].tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
@@ -1427,8 +1426,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
         let state = super::super::long_list_tests::branch_fixture(10);
         cx.update(|_, app| {
@@ -1529,8 +1527,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
         let mut state = super::super::long_list_tests::branch_fixture(100);
         let repo = &mut Arc::make_mut(&mut state).repos[0];

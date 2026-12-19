@@ -9,6 +9,17 @@ Use `git worktree list`, `git status -sb` and `git log --oneline ce6f4d6c6..HEAD
 Leave the original checkout and its separate dependency changes alone.
 Resume at the first open item with its prerequisites available. Each completed item needs a verified change or a recorded decision based on measurements.
 
+### Reboot checkpoint, December 19
+
+The local commits include single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
+The next local task is the stash-picker test in `crates/gitcomet-ui-gpui/src/view/panels/popover/tests/section_menus.rs`.
+Then measure the long syntax test, batch the grammar audits, trial the production changes and run final verification.
+Hosted comparisons require a reviewed revision and the appropriate runner. No changes have been pushed.
+
+The picker test currently replaces a snapshot that can contain an in-flight load. The store barrier can process its completion before restoring the old snapshot, leaving the next request pending.
+Reproduce that ordering before changing the test. Hide the sidebar section, dispatch a real `LoadStashes` and wait for a new revision with an empty ready list and no request in flight.
+Sync the store snapshot to the test view. After the external change, open the picker and verify the next revision, saved entry and displayed picker row. Preserve the three-second deadline and check that removing the refresh request fails the test.
+
 Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
 Keep baseline reports under `target/profiling/ci-baseline` and candidate reports in separate directories set by `GITCOMET_CI_REPORT_DIR`.
 These are local build outputs. Regenerate missing baselines from the base revision in a clean checkout with the same toolchain.
@@ -60,7 +71,7 @@ The test names and ignore flags matched. Keep the trial manual until repeated bu
 ### Remove repeated test work
 
 - [x] Reuse one Git history snapshot per checkpoint, batch unobserved fixture writes and group compatible revision queries. Set identity and signing defaults directly in fresh fixture configs. Preserve independent worktrees, mutation checkpoints, hooks, failure cases and seeded histories.
-- [ ] Extract repeated GPUI test window construction into a concrete helper. Keep independent application state and the single GPUI harness.
+- [x] Extract repeated GPUI test window construction into a concrete helper. Keep independent application state and the single GPUI harness.
 - [ ] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
 - [ ] Batch the four syntax grammar audits by exact name with inventory accounting. Retain every existing test and ignore flag.
 - [ ] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
@@ -70,6 +81,10 @@ On Linux, tracing successful Git launches in the two seeded history tests gave 2
 All 360 Git log snapshots matched and all 91 branch updates remained. The interrupted release test dropped from 1,278 to 1,166 launches.
 Across the 238 status tests, launches fell from 4,341 to 3,745. The full backend integration run passed all 1,154 active tests with five previously ignored.
 Three alternating, single-threaded runs of those 241 tests without tracing had a median of 20.4 seconds before and 16.9 seconds after.
+
+The shared test window constructor replaced 1,487 matching calls. With dependencies built, one Linux rebuild of the GPUI harness took 70.0 seconds after the change and 75.9 seconds before.
+Code attributed to `add_window_view` fell from 13.28 to 2.95 MiB. All 5,705 test names and ignore flags matched. All 100 focused tests passed.
+Full-suite candidate measurements are still pending.
 
 ### Reduce production code generation
 

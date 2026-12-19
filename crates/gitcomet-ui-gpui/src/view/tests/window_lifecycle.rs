@@ -23,8 +23,7 @@ fn folder_drag_marks_repository_bar_available_and_tracks_hover_emphasis(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_state = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     install_repo_tab_test_state_with_count(&store_for_state, &view, cx, RepoId(1), 1);
 
     let folder = tempfile::tempdir().expect("create dropped folder");
@@ -274,8 +273,7 @@ fn repository_bar_folder_drop_clears_highlight_before_and_after_classification(
 #[gpui::test]
 fn home_folder_drag_exit_ignores_late_classification(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
     let folder = tempfile::tempdir().unwrap();
     let position = cx.debug_bounds("repository_entry_screen").unwrap().center();
@@ -309,8 +307,7 @@ fn dropping_one_folder_on_repository_bar_dispatches_external_repo_open(
     });
     let (store, events) = AppStore::new_test(backend);
     let store_for_state = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     install_repo_tab_test_state_with_count(&store_for_state, &view, cx, RepoId(1), 1);
 
     let folder = tempfile::tempdir().expect("create dropped folder");
@@ -430,8 +427,7 @@ fn review_regression_followup_window_bounds_do_not_schedule_global_settings_pers
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let before = cx.update(|_window, app| view.read(app).ui_settings_persist_requests_for_test);
 
     cx.simulate_resize(gpui::size(gpui::px(913.0), gpui::px(677.0)));
@@ -483,8 +479,7 @@ fn repository_bar_ignores_files_and_drops_outside_the_bar(cx: &mut gpui::TestApp
     });
     let (store, events) = AppStore::new_test(backend);
     let store_for_state = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     install_repo_tab_test_state_with_count(&store_for_state, &view, cx, RepoId(1), 1);
 
     let folder = tempfile::tempdir().expect("create dropped folder");
@@ -584,8 +579,7 @@ fn dropping_multiple_folders_on_repository_bar_opens_each(cx: &mut gpui::TestApp
         )),
     );
     let store_for_state = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
 
     let folder_a = tempfile::tempdir().expect("create first dropped folder");
@@ -691,8 +685,7 @@ fn restored_active_repository_is_not_reopened_before_view_snapshot_arrives(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_state = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.run_until_parked();
     // Startup messages still on the store's worker would publish over the restore.
     let settle_worker = |store: &AppStore| {
@@ -907,8 +900,7 @@ fn repository_entry_interstitial_helpers_distinguish_loading_and_splash() {
 #[gpui::test]
 fn home_screen_renders_when_no_repositories_are_open(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -956,8 +948,7 @@ fn home_screen_renders_when_no_repositories_are_open(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn git_unavailable_splash_renders_open_settings_call_to_action(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let next = Arc::new(AppState {
         git_runtime: unavailable_git_runtime_state(),
@@ -993,8 +984,7 @@ fn git_unavailable_splash_renders_open_settings_call_to_action(cx: &mut gpui::Te
 #[gpui::test]
 fn review_regression_deferred_restore_shows_git_unavailable_screen(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let next = Arc::new(AppState {
         git_runtime: unavailable_git_runtime_state(),
         ..AppState::test_default()
@@ -1022,8 +1012,7 @@ fn review_regression_deferred_restore_shows_git_unavailable_screen(cx: &mut gpui
 #[gpui::test]
 fn git_unavailable_overlay_blocks_open_repositories(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let mut next = AppState {
         git_runtime: unavailable_git_runtime_state(),
@@ -1054,8 +1043,7 @@ fn git_unavailable_overlay_blocks_open_repositories(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn git_unavailable_overlay_clears_after_runtime_recovery(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let mut unavailable = AppState {
         git_runtime: unavailable_git_runtime_state(),
@@ -1105,8 +1093,7 @@ fn git_unavailable_overlay_clears_after_runtime_recovery(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn splash_backdrop_renders_native_layers_and_tracks_theme(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let initial = view.read(app);
@@ -1166,8 +1153,7 @@ fn splash_backdrop_renders_native_layers_and_tracks_theme(cx: &mut gpui::TestApp
 fn closing_last_repository_tab_returns_to_splash_screen(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -1242,8 +1228,7 @@ fn closing_last_repository_tab_returns_to_splash_screen(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn request_quit_or_warn_queues_terminal_shutdown_prompt(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -1262,8 +1247,7 @@ fn request_quit_or_warn_queues_terminal_shutdown_prompt(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn confirm_terminal_shutdown_close_window_removes_the_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     assert_eq!(cx.update(|_window, app| app.windows().len()), 1);
 
@@ -1295,8 +1279,7 @@ fn confirm_terminal_shutdown_delete_workspace_keeps_the_last_window(cx: &mut gpu
     workspace.custom_name = Some("Alpha".into());
     let workspace_id = workspace.id;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![workspace.clone()]);
         let _ = window.draw(app);
@@ -1332,8 +1315,7 @@ fn confirm_terminal_shutdown_delete_workspace_keeps_the_last_window(cx: &mut gpu
 #[gpui::test]
 fn cancel_pending_terminal_shutdown_clears_prompt(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -1348,8 +1330,7 @@ fn cancel_pending_terminal_shutdown_clears_prompt(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn request_close_window_or_warn_returns_false_without_terminals(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let window_id = window.window_handle().window_id();
@@ -1362,8 +1343,7 @@ fn request_close_window_or_warn_returns_false_without_terminals(cx: &mut gpui::T
 #[gpui::test]
 fn request_quit_or_warn_returns_false_when_no_running_commands(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -1376,8 +1356,7 @@ fn request_quit_or_warn_returns_false_when_no_running_commands(cx: &mut gpui::Te
 #[gpui::test]
 fn quit_or_warn_stores_other_window_views(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let fake_views: Vec<gpui::WeakEntity<GitCometView>> = vec![
         gpui::WeakEntity::new_invalid(),
@@ -1395,8 +1374,7 @@ fn quit_or_warn_stores_other_window_views(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn confirm_quit_app_terminates_other_window_terminals(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let fake_views: Vec<gpui::WeakEntity<GitCometView>> = vec![gpui::WeakEntity::new_invalid()];
 
@@ -1432,8 +1410,7 @@ fn refreshes_shorter_than_the_spinner_delay_leave_the_chrome_alone(cx: &mut gpui
     use std::rc::Rc;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     let mut repo = RepoState::new_opening(
         repo_id,
@@ -1536,8 +1513,7 @@ fn refreshes_shorter_than_the_spinner_delay_leave_the_chrome_alone(cx: &mut gpui
 fn loading_repo_tab_close_button_closes_repo(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(1);
     let mut state = AppState {
@@ -2079,8 +2055,7 @@ fn opening_a_workspace_from_home_adopts_it_into_this_window(cx: &mut gpui::TestA
     let id = workspace.id;
     let row: &'static str = format!("home_workspace_{id}").leak();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_view, cx) = GitCometView::open_test_window(cx, store, events);
     let window_id = cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         let _ = window.draw(app);
@@ -2111,8 +2086,7 @@ fn opening_a_workspace_from_home_adopts_it_into_this_window(cx: &mut gpui::TestA
 #[gpui::test]
 fn linked_worktree_scans_do_not_keep_the_active_tab_spinner_busy(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repos = [1, 2].map(|id| {
         let mut repo = RepoState::new_opening(
             RepoId(id),
@@ -2261,8 +2235,7 @@ fn a_saved_workspace_opens_with_its_history_split(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn adopting_a_workspace_takes_its_history_split(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     assert_eq!(
         shown_split(&view, cx),
         (DiffPlacement::FullScreen, None),
@@ -2302,8 +2275,7 @@ fn adopting_a_workspace_takes_its_history_split(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn choosing_a_placement_saves_it_in_the_workspace_layout(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let requests = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_window, app| view.read(app).ui_settings_persist_requests_for_test)
     };
@@ -2327,8 +2299,7 @@ fn choosing_a_placement_saves_it_in_the_workspace_layout(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn zooming_keeps_the_saved_split_height(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.main_pane.update(cx, |pane, cx| {

@@ -10,8 +10,7 @@ fn long_file(
     blame: bool,
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let path = "workspace.js";
     let paths = std::iter::once(path.into())
         .chain((0..10).map(|ix| format!("z{ix}.rs")))

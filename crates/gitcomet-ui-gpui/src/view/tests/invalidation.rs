@@ -6,8 +6,7 @@ use super::*;
 fn store_publications_apply_the_latest_snapshot_once_per_frame(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let source = Arc::new(store.clone());
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let (send, receive) = smol::channel::bounded(1);
     let applications = std::rc::Rc::new(std::cell::Cell::new(0));
     let (_poller, _subscription) = cx.update(|window, app| {
@@ -179,8 +178,7 @@ fn replacing_a_tab_between_snapshots_releases_its_lane_colors(cx: &mut gpui::Tes
 fn matching_selected_commit_details_end_the_idle_batch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let source = Arc::new(store.clone());
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let (send, receive) = smol::channel::bounded(1);
     let _poller = cx.update(|window, app| {
         let model = view.read(app).ui_model.downgrade();
@@ -266,8 +264,7 @@ fn matching_selected_commit_details_end_the_idle_batch(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn sidebar_expand_after_collapse_does_not_reenter_root_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         view.update(app, |this, cx| this.set_sidebar_collapsed(true, cx));
@@ -369,8 +366,7 @@ fn rail_has_annex_icon(cx: &mut gpui::VisualTestContext) -> bool {
 #[gpui::test]
 fn details_expand_after_collapse_does_not_reenter_root_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -560,8 +556,7 @@ fn review_regression_unchanged_snapshots_do_not_notify_workspace_observers(
 
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(51);
     let state = AppState {
         repos: vec![RepoState::new_opening(

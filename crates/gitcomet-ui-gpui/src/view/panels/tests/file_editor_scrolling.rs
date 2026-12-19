@@ -6,9 +6,7 @@ use std::path::PathBuf;
 #[gpui::test]
 fn markdown_inline_colors_stay_stable_through_held_key_frames(test_cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = test_cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(test_cx, store, events);
     let workdir = unique_workdir("markdown_inline_typing");
     let file_rel = PathBuf::from("notes.md");
     let text = "Words around `inline_code` and **bold** text.\n\n".repeat(300);
@@ -81,9 +79,7 @@ fn file_editor_horizontal_scrollbar_works_for_all_text_file_types(
 ) {
     for (case, filename) in ["notes.md", "main.rs", "notes.txt"].into_iter().enumerate() {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = test_cx.add_window_view(|window, cx| {
-            crate::view::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = crate::view::GitCometView::open_test_window(test_cx, store, events);
         let repo_id = gitcomet_state::model::RepoId(1100 + case as u64);
         let workdir = unique_workdir("file_editor_horizontal_scrollbar");
         let file_rel = PathBuf::from(filename);
@@ -235,9 +231,7 @@ fn file_editor_wrapped_typing_keeps_the_viewport_stable(test_cx: &mut gpui::Test
     gitcomet_ui_kit::test_support::use_real_text_backend(test_cx);
     for filename in ["notes.md", "main.rs", "notes.txt"] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = test_cx.add_window_view(|window, cx| {
-            crate::view::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = crate::view::GitCometView::open_test_window(test_cx, store, events);
         let workdir = unique_workdir("file_editor_wrapped_typing");
         let file_rel = PathBuf::from(filename);
         let paragraph = format!("{}end\n", "words with room for an edit ".repeat(70));

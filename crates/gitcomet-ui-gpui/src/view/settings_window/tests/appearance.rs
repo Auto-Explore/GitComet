@@ -127,8 +127,7 @@ fn appearance_card_puts_ligatures_between_the_font_pickers_and_the_sizes(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -210,8 +209,7 @@ fn appearance_card_puts_ligatures_between_the_font_pickers_and_the_sizes(
 #[gpui::test]
 fn appearance_page_renders_theme_utilities_and_opens_theme_guide(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -284,8 +282,7 @@ fn appearance_page_renders_theme_utilities_and_opens_theme_guide(cx: &mut gpui::
 #[gpui::test]
 fn settings_window_links_card_includes_theme_guide_row(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -332,8 +329,7 @@ fn settings_window_links_card_includes_theme_guide_row(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn ui_font_dropdown_wheel_scrolls_inner_list_before_outer_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -816,8 +812,7 @@ fn appearance_page_does_not_count_an_override_whose_theme_is_gone(cx: &mut gpui:
         gitcomet_state::session::Workspace::new(vec![PathBuf::from("/tmp/appearance-tiles-c")]);
     workspace.theme_mode = Some("deleted_custom_theme".to_string());
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         let _ = window.draw(app);
@@ -864,8 +859,7 @@ fn theme_pages_read_the_themes_folder_once_per_draw(cx: &mut gpui::TestAppContex
     });
     let id = workspaces[0].id;
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, workspaces.to_vec());
         let _ = window.draw(app);

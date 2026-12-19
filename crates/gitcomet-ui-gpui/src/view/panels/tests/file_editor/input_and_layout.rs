@@ -5,9 +5,7 @@ async fn word_wrap_reaches_the_buffer(cx: &mut gpui::TestAppContext) {
     // The editor was built at content width, so long lines ran off to the right
     // whatever the word-wrap preference said.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(951);
     let workdir = unique_workdir("file_editor_wrap");
@@ -66,9 +64,7 @@ async fn word_wrap_reaches_the_buffer(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 async fn file_editor_mounts_a_vertical_scrollbar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(975);
     let workdir = unique_workdir("file_editor_scrollbar");
@@ -114,9 +110,7 @@ async fn an_svg_opened_from_the_explorer_can_show_its_code_and_be_edited(
     // Rendered is still the picture; Code is the source, and the source is
     // editable text like any other file.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(952);
     let workdir = unique_workdir("file_editor_svg");
@@ -185,9 +179,7 @@ async fn the_gutter_projects_through_wrap_so_numbers_track_their_lines(
     // laid out one per *visual* row, so from the first wrap onward the numbers
     // labelled the wrong lines.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(953);
     let workdir = unique_workdir("file_editor_wrap_gutter");
@@ -251,9 +243,7 @@ fn short_file_editor_uses_the_space_below_eof_for_caret_drag_and_menu(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let contents = "alpha\nbeta";
     let workdir = seed_editor(&view, cx, 998, "file_editor_below_eof_selection", contents);
 
@@ -322,9 +312,7 @@ async fn file_editor_search_counts_every_occurrence_in_the_live_buffer(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let contents = "let needle = needle.needle();\nfn other() {}\nlast needle\n";
     let workdir = seed_editor(&view, cx, 981, "file_editor_search_count", contents);
@@ -360,9 +348,7 @@ async fn file_editor_search_counts_every_occurrence_in_the_live_buffer(
 #[gpui::test]
 async fn file_editor_search_reads_the_buffer_not_the_stale_preview(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let workdir = seed_editor(
         &view,
@@ -399,9 +385,7 @@ async fn file_editor_search_selects_the_current_match_and_washes_the_rest(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let contents = "alpha needle beta\nneedle gamma\n";
     let workdir = seed_editor(&view, cx, 983, "file_editor_search_paint", contents);
@@ -454,9 +438,7 @@ async fn file_editor_search_selects_the_current_match_and_washes_the_rest(
 #[gpui::test]
 async fn file_editor_search_next_match_steps_within_a_line(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let workdir = seed_editor(
         &view,
@@ -501,9 +483,7 @@ async fn file_editor_search_keeps_navigation_relative_to_the_match_before_edits(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let contents = "needle\nneedle\nneedle\n";
     let workdir = seed_editor(
         &view,
@@ -562,9 +542,7 @@ async fn file_editor_search_keeps_navigation_relative_to_the_match_before_edits(
 #[gpui::test]
 async fn file_editor_search_scrolls_a_distant_match_into_view(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let mut lines: Vec<String> = (0..400)
         .map(|line| format!("fn line_{line}() {{}}"))
@@ -631,9 +609,7 @@ async fn file_editor_search_scrolls_sideways_to_a_match_far_along_a_line(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let mut lines: Vec<String> = (0..20)
         .map(|line| format!("fn line_{line}() {{}}"))
@@ -792,9 +768,7 @@ async fn ctrl_f_and_escape_walk_in_and_out_of_the_editor(cx: &mut gpui::TestAppC
 #[gpui::test]
 async fn recent_repository_shortcut_does_not_select_the_file_editor(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let contents = "alpha beta gamma\n";
     let workdir = seed_editor(&view, cx, 987, "file_editor_recent_repo_shortcut", contents);
@@ -847,9 +821,7 @@ async fn file_editor_occurrences_do_not_depend_on_the_direction_of_approach(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(966);
     let workdir = unique_workdir("file_editor_abutting_names");

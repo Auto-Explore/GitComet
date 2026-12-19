@@ -1054,8 +1054,7 @@ fn changing_tabs_dismisses_branch_pickers_before_enter_can_target_another_reposi
 ) {
     let (store, events, repo, _) = create_tracking_store("branch-tab-switch");
     let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let initial = cx.update(|_, app| view.read(app).state.clone());
     for prompt in [
         PopoverKind::BranchPicker {
@@ -1413,8 +1412,7 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn rename_branch_prompt_cancel_button_and_escape_close(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -3273,8 +3271,7 @@ fn branch_group_entry_action(model: &ContextMenuModel, starts_with: &str) -> Con
 #[gpui::test]
 fn review_ancestor_collapse_during_search_preserves_saved_collapse(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(529);
     let mut repo = RepoState::new_opening(
         repo_id,
@@ -3365,8 +3362,7 @@ fn branch_group_menu_model_filtered(
     configure: impl FnOnce(&mut RepoState),
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(81);
     let branch = |name: &str| Branch {
@@ -3467,8 +3463,7 @@ fn branch_group_delete_confirm_names_with_head(
     configure: impl FnOnce(&mut RepoState),
 ) -> Vec<String> {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(85);
     let branch = |name: &str| Branch {
@@ -3760,8 +3755,7 @@ fn branch_section_menu_model(
     pins: &[(BranchSection, &str)],
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(82);
     let workdir = std::env::temp_dir().join(format!(
@@ -3896,8 +3890,7 @@ fn activate_sidebar_action_with(
     pick: impl FnOnce(&mut PopoverHost, &mut gpui::Context<PopoverHost>) -> ContextMenuAction,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(83);
     let workdir = std::env::temp_dir().join(format!(

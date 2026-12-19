@@ -325,8 +325,7 @@ fn open_window_with_extensions(
         ..AppState::test_default()
     }));
     test_support::install_working_tree_repositories(&store);
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| extension_host::window_opened(&view, app));
     settle(&view, cx);
     (view, cx)

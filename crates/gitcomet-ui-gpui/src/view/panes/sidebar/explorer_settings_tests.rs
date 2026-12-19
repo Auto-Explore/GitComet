@@ -35,8 +35,7 @@ fn sidebar_window(
     state: Arc<AppState>,
 ) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |view, cx| {
             view.store.replace_snapshot_for_test(Arc::clone(&state));

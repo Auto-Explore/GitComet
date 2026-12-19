@@ -81,8 +81,7 @@ fn row_selector(section: &CollapsedSidebarSection, index: usize) -> &'static str
 #[gpui::test]
 fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
     for count in [1_000, 10_000, 50_000] {
         for section in [
@@ -221,8 +220,7 @@ pub(super) fn branch_fixture(count: usize) -> Arc<AppState> {
 #[gpui::test]
 fn scoped_popover_rows_share_density_and_keep_search_fixed(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     let state = branch_fixture(400);
     cx.update(|_, app| {
@@ -300,8 +298,7 @@ fn an_open_popover_reuses_its_rows_without_copying_the_persisted_sets(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
     let state = branch_fixture(400);
     let workdir = state.repos[0].spec.workdir.clone();
@@ -398,8 +395,7 @@ pub(super) fn file_fixture(count: usize) -> Arc<AppState> {
 #[gpui::test]
 fn collapsed_files_popover_renders_a_bounded_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
 
     for count in [1_000, 50_000] {

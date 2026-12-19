@@ -13,8 +13,7 @@ fn menu_model(
     kind: PopoverKind,
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             let mut repo = RepoState::new_opening(
@@ -439,8 +438,7 @@ fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn copying_a_sha_names_the_object_and_writes_the_full_id(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     for (i, (kind, subject, sha)) in [
         (
             ShaKind::Commit,
@@ -547,8 +545,7 @@ fn the_branch_prompt_follows_the_chosen_copy_of_a_stash_when_a_new_stash_arrives
     let (store, events, repo, _workdir) =
         super::branch::create_tracking_store("stash-branch-reindex");
     let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut newest = stash(0, "bbbb", "On main: first");
     let mut chosen = stash(1, "bbbb", "On main: second");
     replace_stashes(&view, cx, vec![newest.clone(), chosen.clone()]);
@@ -619,8 +616,7 @@ fn the_stash_picker_does_not_transfer_a_keyboard_choice_to_a_new_occupant(
 ) {
     let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker-slot");
     let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let entries = vec![stash(0, "aa", "first"), stash(1, "bb", "chosen")];
     *repo.stashes.lock().unwrap() = entries.clone();
     replace_stashes(&view, cx, entries);
@@ -698,8 +694,7 @@ fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::
     let (store, events, backend, _dir) =
         super::branch::create_tracking_store("stash-branch-loading");
     let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let chosen = stash(0, "aa", "chosen");
     replace_stashes(&view, cx, vec![chosen.clone()]);
     open_stash_branch(&view, cx, repo_id, &chosen);
@@ -740,8 +735,7 @@ fn removing_one_indistinguishable_stash_cancels_the_branch_prompt(cx: &mut gpui:
     let (store, events, _, _workdir) =
         super::branch::create_tracking_store("stash-branch-ambiguous");
     let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let first = stash(0, "bbbb", "same");
     let other = stash(1, "aaaa", "other");
     let older = StashEntry {
@@ -760,8 +754,7 @@ fn renumbering_stashes_dismisses_an_open_menu_or_drop_confirmation_for_the_old_s
 ) {
     let (store, events, _, _workdir) = super::branch::create_tracking_store("stash-stale-menu");
     let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let saved = stash(0, "aaaa", "save");
     let target = StashTarget::at(std::slice::from_ref(&saved), 0).unwrap();
     for kind in [
@@ -815,8 +808,7 @@ fn submodule(status: SubmoduleStatus) -> Submodule {
 #[gpui::test]
 fn submodule_pickers_show_the_folder_initials_in_a_badge(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = RepoState::new_opening(
         REPO,
         RepoSpec {
@@ -1049,8 +1041,7 @@ fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn the_hide_entry_hides_its_section_from_the_list_and_the_rail(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             let mut repo = RepoState::new_opening(
@@ -1165,8 +1156,7 @@ fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::Test
         )
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = RepoState::new_opening(
         REPO,
         RepoSpec {

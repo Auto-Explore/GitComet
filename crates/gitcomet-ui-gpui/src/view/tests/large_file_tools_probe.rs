@@ -34,8 +34,7 @@ fn unpresented_fixture(
     store.dispatch(Msg::OpenRepo(
         std::env::temp_dir().join("tool-probe-lifecycle"),
     ));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::drain_store_worker(&view, cx);
     view.update(cx, |view, cx| {
         view.large_file_tools_detector_for_test = Some(HeldLargeFileToolsDetector {

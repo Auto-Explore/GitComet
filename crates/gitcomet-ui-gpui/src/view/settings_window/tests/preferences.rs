@@ -5,11 +5,9 @@ fn the_first_layout_change_in_a_second_window_keeps_an_independent_sidebar_choic
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (a, _) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (a, _) = GitCometView::open_test_window(cx, store, events);
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (b, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (b, cx) = GitCometView::open_test_window(cx, store, events);
     let (collapsed, patches) = cx.update(|_, app| {
         take_queued(app);
         let collapsed = a.update(app, |view, cx| {
@@ -42,8 +40,7 @@ fn interleaved_layout_and_settings_writes_preserve_an_independent_diff_engine(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| open_settings_window(app));
     cx.run_until_parked();
     let settings = cx.update(|_, app| {
@@ -244,8 +241,7 @@ fn external_diff_reset_clears_the_override_and_the_input(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         open_settings_window(app);
@@ -329,8 +325,7 @@ fn settings_dropdown_background_is_darker_than_card_surface() {
 #[gpui::test]
 fn expanded_settings_sections_render_scrollable_list_containers(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -586,8 +581,7 @@ fn protocol_checkboxes_toggle_independently_from_either_the_box_or_row(
 #[gpui::test]
 fn settings_dropdowns_fit_without_inner_scroll(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -649,8 +643,7 @@ fn non_macos_settings_window_renders_custom_chrome_controls(cx: &mut gpui::TestA
         return;
     }
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -690,8 +683,7 @@ fn hidden_window_controls_keep_only_close_in_settings_chrome(cx: &mut gpui::Test
         return;
     }
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -727,8 +719,7 @@ fn linux_settings_window_close_button_closes_only_the_settings_window(
         return;
     }
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -784,8 +775,7 @@ fn linux_settings_window_close_button_closes_only_the_settings_window(
 #[gpui::test]
 fn show_timezone_toggle_defers_main_window_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -841,8 +831,7 @@ fn repo_tab_close_button_toggle_hides_the_hovered_tab_close_button(cx: &mut gpui
     use gitcomet_state::model::{AppState, Loadable, RepoId, RepoState};
 
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
     let repos = [1, 2].map(|id| {
         let mut repo = RepoState::new_opening(
             RepoId(id),
@@ -934,8 +923,7 @@ fn repo_tab_close_button_toggle_hides_the_hovered_tab_close_button(cx: &mut gpui
 #[gpui::test]
 fn change_tracking_setting_defers_main_window_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -993,8 +981,7 @@ fn change_tracking_setting_defers_main_window_update(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn diff_scroll_sync_setting_defers_main_window_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1054,8 +1041,7 @@ fn diff_scroll_sync_setting_defers_main_window_update(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn diff_content_mode_setting_defers_main_window_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1113,8 +1099,7 @@ fn diff_content_mode_setting_defers_main_window_update(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn diff_whitespace_mode_setting_defers_main_window_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1169,8 +1154,7 @@ fn diff_whitespace_mode_setting_defers_main_window_update(cx: &mut gpui::TestApp
 #[gpui::test]
 fn diff_case_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1226,8 +1210,7 @@ fn diff_case_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn auto_save_file_edits_toggle_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1291,8 +1274,7 @@ fn auto_save_file_edits_toggle_reaches_the_main_window(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn open_next_file_toggle_reaches_the_diff_pane(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         open_settings_window(app);
@@ -1364,8 +1346,7 @@ fn changed_file_list_options_cover_every_layout_and_sort() {
 fn changed_file_list_defaults_reach_the_main_window(cx: &mut gpui::TestAppContext) {
     use crate::view::rows::CommitFileSort;
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         open_settings_window(app);
@@ -1627,8 +1608,7 @@ fn files_follow_toggle_reaches_the_global_store_setting(cx: &mut gpui::TestAppCo
 fn allowed_remote_protocol_toggle_reaches_the_main_window_and_store(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let observed_store = store.clone();
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1693,8 +1673,7 @@ fn allowed_remote_protocol_toggle_reaches_the_main_window_and_store(cx: &mut gpu
 #[gpui::test]
 fn diff_render_settings_update_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1771,8 +1750,7 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
         assert!(SettingsCategory::GitLog.matches_query(query));
     }
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (first, first_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (first, first_cx) = GitCometView::open_test_window(cx, store, events);
     first_cx.update(|_, app| open_settings_window(app));
     first_cx.run_until_parked();
     let settings_window = first_cx.update(|_, app| {
@@ -1782,8 +1760,7 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
             .unwrap()
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (second, second_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
     second_cx.update(|_, app| {
         for (view, opacity) in [(&first, 0.35), (&second, 0.0)] {
             view.update(app, |view, cx| {
@@ -1851,8 +1828,7 @@ fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppConte
         );
     }
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (first, first_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (first, first_cx) = GitCometView::open_test_window(cx, store, events);
     first_cx.update(|_, app| open_settings_window(app));
     first_cx.run_until_parked();
     let settings_window = first_cx.update(|_, app| {
@@ -1862,8 +1838,7 @@ fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppConte
             .unwrap()
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (second, second_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
     let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
     settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
     settings_window
@@ -1955,8 +1930,7 @@ fn group_worktree_tabs_switch_updates_each_open_window(cx: &mut gpui::TestAppCon
             .unwrap();
         if !grouped {
             let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-            let (third, _) =
-                cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+            let (third, _) = GitCometView::open_test_window(cx, store, events);
             windows.push(third);
         }
         for view in &windows {
@@ -1982,8 +1956,7 @@ fn git_activity_auto_open_options_update_every_main_window(cx: &mut gpui::TestAp
     use gitcomet_state::model::GitActivityAutoOpen;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (first, first_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (first, first_cx) = GitCometView::open_test_window(cx, store, events);
     first_cx.update(|_, app| open_settings_window(app));
     first_cx.run_until_parked();
     let settings_window = first_cx.update(|_, app| {
@@ -1993,8 +1966,7 @@ fn git_activity_auto_open_options_update_every_main_window(cx: &mut gpui::TestAp
             .unwrap()
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (second, second_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
     let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
     settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
     settings_window
@@ -2054,8 +2026,7 @@ fn git_activity_auto_open_options_update_every_main_window(cx: &mut gpui::TestAp
 #[gpui::test]
 fn history_branch_names_options_update_every_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (first, first_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (first, first_cx) = GitCometView::open_test_window(cx, store, events);
     first_cx.update(|_, app| open_settings_window(app));
     first_cx.run_until_parked();
     let settings_window = first_cx.update(|_, app| {
@@ -2065,8 +2036,7 @@ fn history_branch_names_options_update_every_main_window(cx: &mut gpui::TestAppC
             .unwrap()
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (second, second_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (second, second_cx) = GitCometView::open_test_window(cx, store, events);
     let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
     settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
     settings_window
@@ -2133,8 +2103,7 @@ fn repository_wrap_survives_a_stale_settings_window_and_a_merge_menu_change(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| open_settings_window(app));
     cx.run_until_parked();
     let renderer = crate::view::test_support::diff_renderer(cx, &main);

@@ -36,8 +36,7 @@ fn image_preview_regression_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::T
     expected_center.swap(0, 2);
     assert!(expected_center[0] < 128 && expected_center[3] == 255);
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     // Let the encoded asset finish loading before checking the handoff to
     // the image viewport, so a missing fallback fails deterministically.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);

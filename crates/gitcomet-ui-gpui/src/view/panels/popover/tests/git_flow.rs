@@ -52,8 +52,7 @@ pub(super) fn window_with(
     tracking: Arc<super::branch::TrackingRepo>,
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     apply_repo(&view, repo, cx);
     cx.update(|window, app| {

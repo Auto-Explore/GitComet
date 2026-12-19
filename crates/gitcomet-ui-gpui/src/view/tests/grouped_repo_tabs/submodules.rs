@@ -113,8 +113,7 @@ fn first_frame_with_motion(
 #[gpui::test]
 fn newly_attached_submodule_has_its_own_space_in_the_first_frame(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     let mut attached = with_submodules();
     for (already_open, active) in [(false, 4), (true, 4), (true, 1)] {
@@ -208,8 +207,7 @@ fn attached_tabs_fit_their_labels_and_share_edges_even_when_inactive(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend_with_startup_font(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     activate_with_reduced_motion(cx);
     let mut state = with_submodules();
@@ -253,8 +251,7 @@ fn attached_tabs_fit_their_labels_and_share_edges_even_when_inactive(
 #[gpui::test]
 fn short_attached_tab_keeps_its_badge_clear_of_the_close_action(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     let mut state = with_submodules();
     state.repos[0].head_branch = Loadable::Ready("a".into());
@@ -277,8 +274,7 @@ fn short_attached_tab_keeps_its_badge_clear_of_the_close_action(cx: &mut gpui::T
 #[gpui::test]
 fn submodule_connections_start_and_stop_at_the_owning_worktree(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     let mut state = with_submodules();
     for (id, selected) in [
@@ -330,8 +326,7 @@ fn hiding_a_sibling_keeps_the_active_submodule_inside_the_outline_on_the_first_f
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     activate_with_reduced_motion(cx);
     let mut state = with_submodules();
@@ -372,8 +367,7 @@ fn shared_tab_fits_the_selected_name_and_resizes_all_members_together(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1980.), px(840.)));
     activate_with_reduced_motion(cx);
     let mut state = with_submodules();
@@ -434,8 +428,7 @@ fn dragging_a_child_keeps_the_shared_outline_in_place_and_dragging_its_parent_mo
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     activate_with_reduced_motion(cx);
     let mut state = with_submodules();
@@ -467,8 +460,7 @@ fn submodule_selection_stays_with_its_offscreen_parent_during_a_drag(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(crate::app::main_window_min_size_for_percent(100));
     activate_with_reduced_motion(cx);
     let mut state = with_submodules();
@@ -507,8 +499,7 @@ fn collapse_preserves_the_path_to_the_active_submodule_and_hides_siblings(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     let mut state = with_submodules();
     state.active_repo = Some(RepoId(7));
@@ -557,8 +548,7 @@ fn restored_parent_marks_follow_the_worktree_palette_when_only_a_child_is_active
 ) {
     use crate::view::lane_colors::BranchLaneColors;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     let mut state = with_submodules();
     state.active_repo = Some(RepoId(5));
@@ -626,8 +616,7 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
     };
     use gitcomet_ui_kit::test_support::{color_close, painted_fills_inside};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     let mut state = with_submodules();
     state.repos[2].worktrees = Loadable::Ready(Arc::new(vec![

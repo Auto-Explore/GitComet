@@ -120,8 +120,7 @@ fn submodule_row(
 #[gpui::test]
 fn worktree_menu_groups_the_attached_branch_actions_under_its_name(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -187,8 +186,7 @@ fn worktree_menu_groups_the_attached_branch_actions_under_its_name(cx: &mut gpui
 #[gpui::test]
 fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = state();
     cx.update(|_, app| {
         view.update(app, |view, cx| {

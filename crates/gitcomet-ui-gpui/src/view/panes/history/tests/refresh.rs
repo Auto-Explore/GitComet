@@ -16,8 +16,7 @@ pub(in super::super) fn mount(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_test = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = RepoState::new_opening(
         RepoId(1),
         RepoSpec {

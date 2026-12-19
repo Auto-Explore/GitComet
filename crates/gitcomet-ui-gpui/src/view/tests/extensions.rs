@@ -189,8 +189,7 @@ fn the_examples_chrome_rows_and_gate_reach_a_main_window(cx: &mut gpui::TestAppC
     cx.update(install_example);
     let workdir = tempfile::tempdir().unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(this, state_with_repo(RepoId(1), workdir.path()), cx)
@@ -230,8 +229,7 @@ fn the_examples_sidebar_row_shows_its_count_as_a_note_on_one_line(cx: &mut gpui:
     cx.update(install_example);
     let workdir = tempfile::tempdir().unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(this, state_with_repo(RepoId(1), workdir.path()), cx);
@@ -288,8 +286,7 @@ fn hosts_open_urls_and_paths_after_the_update(cx: &mut gpui::TestAppContext) {
     use crate::view::platform_open::{Launch, take_recorded_launches};
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.run_until_parked();
     take_recorded_launches();
     let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
@@ -328,8 +325,7 @@ fn hosts_open_urls_and_paths_after_the_update(cx: &mut gpui::TestAppContext) {
 fn status_bar_links_open_after_the_click(cx: &mut gpui::TestAppContext) {
     use crate::view::platform_open::{Launch, take_recorded_launches};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(this, state_with_repo(RepoId(1), Path::new("/tmp/x")), cx)
@@ -458,8 +454,7 @@ fn saved_workspace_state_is_restored_when_a_window_opens(cx: &mut gpui::TestAppC
 fn view_and_details_tabs_show_their_icons(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(
@@ -487,8 +482,7 @@ fn view_and_details_tabs_show_their_icons(cx: &mut gpui::TestAppContext) {
 fn extension_menus_draw_the_extensions_icons(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(
@@ -522,8 +516,7 @@ fn extension_menus_draw_the_extensions_icons(cx: &mut gpui::TestAppContext) {
 fn repository_views_switch_with_history_and_are_kept(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(
@@ -587,8 +580,7 @@ fn repository_views_switch_with_history_and_are_kept(cx: &mut gpui::TestAppConte
 fn commands_reach_the_palette_key_bindings_and_menus(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo = PathBuf::from("/tmp/extension-review-commands");
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -740,8 +732,7 @@ fn different_close_requests_replace_pending_and_visible_confirmations(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = (*state_with_repo(RepoId(1), Path::new("/tmp/busy"))).clone();
     state.repos[0].push_in_flight = 1;
     cx.update(|_, app| {
@@ -797,8 +788,7 @@ fn different_close_requests_replace_pending_and_visible_confirmations(
 fn extension_bottom_panels_share_the_strip_with_the_reflog(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -878,8 +868,7 @@ fn extension_bottom_panels_share_the_strip_with_the_reflog(cx: &mut gpui::TestAp
 fn details_tabs_and_sidebar_rows_sit_beside_the_built_ins(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(
@@ -931,8 +920,7 @@ fn details_tabs_and_sidebar_rows_sit_beside_the_built_ins(cx: &mut gpui::TestApp
 fn hosted_dialogs_open_in_the_popover_host_and_close(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -954,8 +942,7 @@ fn hosted_dialogs_open_in_the_popover_host_and_close(cx: &mut gpui::TestAppConte
 fn an_anchored_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1040.0), px(720.0)));
     let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
     test_support::assert_hosted_menu_over_copy_notice(cx, host, "context_menu_copy_path");
@@ -966,8 +953,7 @@ fn hosted_menu_entries_show_their_tooltips_on_hover(cx: &mut gpui::TestAppContex
     use gitcomet_extension_api::{HostedAction, HostedMenuItem};
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     cx.update(|_window, app| {
@@ -1020,8 +1006,7 @@ fn a_hosted_menu_tells_its_extension_once_it_closes(cx: &mut gpui::TestAppContex
     use std::rc::Rc;
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let closed = Rc::new(Cell::new(0));
@@ -1143,8 +1128,7 @@ fn opening_a_submodule_tab_passes_the_entry_gates(cx: &mut gpui::TestAppContext)
     std::fs::create_dir_all(&submodule).unwrap();
     std::fs::write(submodule.join(review::DENY_MARKER), "").unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(this, state_with_repo(RepoId(1), parent.path()), cx);
@@ -1179,8 +1163,7 @@ fn opening_a_submodule_tab_passes_the_entry_gates(cx: &mut gpui::TestAppContext)
 fn close_guards_ask_once_after_the_host_guards(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo = PathBuf::from("/tmp/extension-review-close");
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -1230,8 +1213,7 @@ fn close_guards_ask_once_after_the_host_guards(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn running_git_operations_ask_before_the_window_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = (*state_with_repo(RepoId(1), Path::new("/tmp/pushing-repo"))).clone();
     state.repos[0].push_in_flight = 1;
     cx.update(|_window, app| {
@@ -1259,8 +1241,7 @@ fn running_git_operations_ask_before_the_window_closes(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn a_running_submodule_clone_asks_before_its_repository_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = (*state_with_repo(RepoId(1), Path::new("/tmp/parent-repo"))).clone();
     state.repos[0].submodule_add_in_flight =
         Some(gitcomet_state::model::SubmoduleAddProgressState {
@@ -1291,8 +1272,7 @@ fn a_running_submodule_clone_asks_before_its_repository_closes(cx: &mut gpui::Te
 fn state_observers_are_notified_once_per_update_cycle(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -1336,8 +1316,7 @@ fn state_observers_are_notified_once_per_update_cycle(cx: &mut gpui::TestAppCont
 fn selective_observers_hear_only_changes_to_their_selection(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -1371,8 +1350,7 @@ fn selective_observers_hear_only_changes_to_their_selection(cx: &mut gpui::TestA
 fn the_syntax_service_highlights_known_languages_only(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     cx.update(|_window, app| {
@@ -1393,8 +1371,7 @@ fn repository_watches_lease_the_watcher_until_dropped(cx: &mut gpui::TestAppCont
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     store_for_assert.dispatch(Msg::OpenRepo(PathBuf::from("/tmp/extension-watched-repo")));
     wait_until("the repository to open", || {
         !store_for_assert.snapshot().repos.is_empty()

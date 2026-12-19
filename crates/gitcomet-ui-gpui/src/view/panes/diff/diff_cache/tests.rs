@@ -742,9 +742,7 @@ fn with_syntax_cache_renderer(
 ) {
     let (store, events) =
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |view, cx| {
             view.diff_renderer.update(cx, |pane, cx| test(pane, cx));

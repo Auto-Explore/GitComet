@@ -39,8 +39,7 @@ fn choose(
 #[gpui::test]
 fn stash_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
     let (_dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
@@ -61,8 +60,7 @@ fn stash_diff_actions_are_local_to_the_draft_and_follow_the_file_selection(
     cx: &mut gpui::TestAppContext,
 ) {
     let (_dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
@@ -332,8 +330,7 @@ fn stash_mode_menu_keeps_full_on_other_files_and_search_and_actions_on_additions
     cx: &mut gpui::TestAppContext,
 ) {
     let (_dir, store, events, _) = stash_store();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
@@ -373,8 +370,7 @@ fn switching_diff_engines_keeps_the_stash_selection_bound_to_git_lines(
     git(root, &["add", "0.rs"]);
     git(root, &["commit", "-qm", "base", "--", "0.rs"]);
     fs::write(&path, "pub fn a() -> i32 {\n    let two = 2;\n    1\n}\n").unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_select_all");
     click_debug_selector(cx, "stash_file_0");

@@ -360,8 +360,7 @@ fn restored_repo_tab_marks_use_the_active_log_palette_before_activation(
 ) {
     use crate::view::lane_colors::BranchLaneColors;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = interleaved();
     state
         .repos
@@ -431,8 +430,7 @@ fn restored_repo_tab_marks_use_the_active_log_palette_before_activation(
 #[gpui::test]
 fn inactive_repo_tab_marks_outside_the_selected_group_stay_grey(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = interleaved();
     publish_tabs(&view, state.clone(), cx);
     assert_inactive_mark(cx, "repo_tab_initials_2", None);
@@ -451,8 +449,7 @@ fn repo_tab_groups_match_the_inactive_sidebar_tabs(cx: &mut gpui::TestAppContext
     use gitcomet_ui_kit::test_support::{color_close, painted_fills_inside};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut theme = AppTheme::gitcomet_dark();
     let mut sidebar = *theme.colors.sidebar;
     sidebar.background.alpha = 0.5;
@@ -490,8 +487,7 @@ fn repo_tab_layout_changes_immediately_when_inactive_or_motion_is_reduced(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.deactivate_window();
     cx.update(|window, app| {
         assert!(!window.is_window_active());
@@ -526,8 +522,7 @@ fn grouped_repo_tabs_fold_around_the_active_checkout_and_split_on_close(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = interleaved();
     publish_tabs(&view, state.clone(), cx);
     let bounds = |cx: &mut gpui::VisualTestContext, id: &'static str| {
@@ -598,8 +593,7 @@ fn drag_tab(
 #[gpui::test]
 fn reduced_motion_keeps_a_dragged_repo_tab_group_under_the_pointer(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     activate_with_reduced_motion(cx);
     publish_tabs(&view, interleaved(), cx);
     let header = "repo_tab_group_1";
@@ -653,8 +647,7 @@ fn grouped_repo_tabs_leave_room_for_the_whole_branch_before_ellipsizing(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = interleaved();
     let branch = "feature/align-tail-under-window-controls-02";
     state.repos[0].head_branch = Loadable::Ready(branch.into());
@@ -678,8 +671,7 @@ fn oversized_repo_tab_group_keeps_its_header_and_reveals_the_active_checkout(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = AppState::test_default();
     for ix in 1..=24 {
         state.repos.push(checkout(
@@ -774,8 +766,7 @@ fn folding_a_distant_repo_tab_group_keeps_the_manual_scroll_position(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = AppState::test_default();
     for ix in 1..=16 {
         let path = format!("/work/project-{ix}");

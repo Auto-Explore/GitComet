@@ -56,8 +56,7 @@ fn repo_tab_incoming_updates_inactive_tabs_and_survives_selection_until_caught_u
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = tab_state();
     publish(&view, state.clone(), cx);
     assert!(cx.debug_bounds("repo_tab_incoming_2").is_none());
@@ -108,8 +107,7 @@ fn repo_tab_incoming_takes_the_status_slot_without_narrowing_the_name(
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = tab_state();
     state.repos[1].incoming = incoming_state(12345);
     // Same-length name without a count: the reference for the name's room.
@@ -187,8 +185,7 @@ fn repo_tab_incoming_takes_the_status_slot_without_narrowing_the_name(
 #[gpui::test]
 fn repo_tab_missing_warning_outranks_the_incoming_count(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = tab_state();
     state.repos[1].incoming = incoming_state(3);
     publish(&view, state.clone(), cx);

@@ -24,8 +24,7 @@ fn image_preview_lifecycle_document_keeps_legacy_decoders_for_mislabeled_files(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("qoi.png");
     let pixels = image::RgbaImage::from_pixel(16, 12, image::Rgba([200, 100, 50, 255]));
@@ -159,8 +158,7 @@ fn wait_for_load(buffer: &Entity<StandaloneBuffer>, cx: &mut gpui::VisualTestCon
 #[gpui::test]
 fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("reload.png");
     let pixels = image::RgbaImage::from_pixel(32, 32, image::Rgba([200, 100, 50, 255]));
@@ -244,8 +242,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn standalone_image_preview_has_sampling_zoom_and_pause_controls(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     // A mismatched extension must preserve animation and pause controls.
     let path = directory.path().join("animated.png");
@@ -312,8 +309,7 @@ fn animated_gif() -> Vec<u8> {
 #[gpui::test]
 fn frozen_animation_gets_detail_tiles(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| app.set_reduce_motion(true));
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("animated.gif");
@@ -343,8 +339,7 @@ fn frozen_animation_gets_detail_tiles(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn window_zoom_reaches_an_image_covered_by_a_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("covered.png");
     image::RgbaImage::from_pixel(32, 32, image::Rgba([200, 100, 50, 255]))
