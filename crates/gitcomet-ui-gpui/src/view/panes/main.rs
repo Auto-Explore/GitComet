@@ -110,9 +110,12 @@ impl MainPaneView {
         let diff_stream = cx.new(|cx| {
             super::diff::stream::DiffStreamView::new(
                 cx.weak_entity(),
-                store.clone(),
+                super::diff::stream::source::StreamSource::selection(
+                    store.clone(),
+                    &diff_environment,
+                    state.clone(),
+                ),
                 diff_environment,
-                state.clone(),
                 theme,
                 view_mode,
             )

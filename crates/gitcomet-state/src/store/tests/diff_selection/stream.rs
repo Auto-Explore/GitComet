@@ -880,6 +880,7 @@ fn open_section(
         DiffStreamMsg::Window {
             repo_id: REPO,
             lifetime,
+            owner: crate::diff_session::StreamOwner::Selection,
             open: vec![(view, unstaged(path))],
             close: Vec::new(),
         },
@@ -1052,6 +1053,7 @@ fn a_bound_sections_tab_size_survives_unloading_and_can_be_cleared() {
     let close = |view| DiffStreamMsg::Window {
         repo_id: REPO,
         lifetime,
+        owner: crate::diff_session::StreamOwner::Selection,
         open: Vec::new(),
         close: vec![view],
     };
@@ -1097,6 +1099,7 @@ fn overrides_follow_the_file_across_unloading_and_end_with_the_stream() {
         DiffStreamMsg::Window {
             repo_id: REPO,
             lifetime,
+            owner: crate::diff_session::StreamOwner::Selection,
             open: Vec::new(),
             close: vec![a],
         },

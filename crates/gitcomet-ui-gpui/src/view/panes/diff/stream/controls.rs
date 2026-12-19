@@ -1,8 +1,8 @@
-use super::{DiffStreamView, StreamList, StreamSection};
+use super::{DiffStreamView, StreamSection};
 use crate::clipboard::{CopySource, copy_text};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::ui_scale::UiScale;
-use crate::view::panes::diff::services::{DiffCommand, DiffPopoverAnchor};
+use crate::view::panes::diff::services::DiffCommand;
 use crate::view::{
     DiffContentMode, DiffViewMode, GitCometTooltipExt, RenderedPreviewKind, RenderedPreviewMode,
     RenderedPreviewModes, components, preview_path_rendered_kind,
@@ -370,30 +370,11 @@ impl DiffStreamView {
         window: &Window,
         cx: &mut App,
     ) {
-        let (Some(key), Some(section)) = (&self.key, self.sections.get(ix)) else {
+        let Some(section) = self.sections.get(ix) else {
             return;
         };
-        let entry = &section.entry;
-        let request = match key.list {
-            StreamList::Status(section) => {
-                crate::view::rows::status::status_file_menu(key.repo_id, section, &entry.key)
-            }
-            StreamList::Files { .. } => crate::view::rows::sidebar::change_file_menu(
-                key.repo_id,
-                &entry.target,
-                entry.kind,
-                entry.is_submodule,
-            ),
-        };
-        self.environment.services.commands.defer(
-            DiffCommand::OpenPopover {
-                request: Box::new(request),
-                anchor: DiffPopoverAnchor::Point(anchor),
-                pane: None,
-                window: window.window_handle(),
-            },
-            cx,
-        );
+        self.source
+            .open_file_menu(&section.entry, anchor, window, cx);
     }
 
     pub(super) fn section_controls(

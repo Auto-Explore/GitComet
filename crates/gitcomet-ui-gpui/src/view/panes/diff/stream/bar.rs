@@ -2,7 +2,8 @@
 //! finishes searching. Scrolling and painting a section also notify the
 //! stream, so the pane only subscribes to changes in these values.
 
-use super::{DiffStreamView, StreamList};
+use super::DiffStreamView;
+use super::source::WalkedList;
 use crate::view::components::QuickSearchStatus;
 use gitcomet_core::text_format::SideTextFormat;
 use gpui::{App, Context, EntityId, EventEmitter, SharedString};
@@ -13,7 +14,7 @@ impl EventEmitter<StreamBarChanged> for DiffStreamView {}
 
 #[derive(PartialEq)]
 pub(super) struct StreamBarState {
-    list: Option<StreamList>,
+    list: Option<WalkedList>,
     position: Option<(usize, usize)>,
     search: QuickSearchStatus,
     format: Option<FormatChips>,
@@ -41,7 +42,7 @@ impl DiffStreamView {
             })
         });
         StreamBarState {
-            list: self.key.as_ref().map(|key| key.list),
+            list: self.source.walked_list(),
             position: self.file_position(),
             search: self.search_status(cx),
             format,

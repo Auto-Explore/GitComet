@@ -100,7 +100,7 @@ impl DiffRenderer {
         let stream = self.stream.view.as_ref()?;
         self.input
             .repository_state()
-            .is_some_and(|state| stream::DiffStreamView::shows(state))
+            .is_some_and(|state| stream::source::StreamSource::shows(state))
             .then_some(stream)
     }
 

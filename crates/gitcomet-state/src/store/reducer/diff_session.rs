@@ -5,7 +5,7 @@
 use super::*;
 use crate::diff_session::{
     ChangeListSession, DiffSession, DiffSessionContent, DiffSessionEffect, DiffSessionLoads,
-    DiffSessionMsg as Event, DiffSessionWork, DiffStreamMsg, DiffViewId, Refreshable,
+    DiffSessionMsg as Event, DiffSessionWork, DiffStreamMsg, DiffViewId, Refreshable, StreamOwner,
 };
 use crate::model::RepoState;
 use gitcomet_core::domain::{Diff, DiffTarget, FileDiffImage};
@@ -20,6 +20,7 @@ fn reduce_window(
     state: &mut AppState,
     repo_id: RepoId,
     lifetime: u64,
+    owner: StreamOwner,
     open: Vec<(DiffViewId, DiffTarget)>,
     close: Vec<DiffViewId>,
 ) -> Vec<Effect> {
@@ -36,9 +37,9 @@ fn reduce_window(
         request: None,
     });
     closes
-        .map(|event| (event, false))
-        .chain(opens.map(|event| (event, true)))
-        .flat_map(|(event, in_stream)| reduce_from(inputs, repos, state, event, in_stream))
+        .map(|event| (event, None))
+        .chain(opens.map(|event| (event, Some(owner))))
+        .flat_map(|(event, stream_owner)| reduce_from(inputs, repos, state, event, stream_owner))
         .collect()
 }
 
@@ -49,7 +50,7 @@ pub(super) fn reduce(
     event: Event,
 ) -> Vec<Effect> {
     let Event::Stream(command) = event else {
-        return reduce_from(inputs, repos, state, event, false);
+        return reduce_from(inputs, repos, state, event, None);
     };
     match command {
         DiffStreamMsg::SetMode { mode } => {
@@ -58,9 +59,10 @@ pub(super) fn reduce(
         DiffStreamMsg::Window {
             repo_id,
             lifetime,
+            owner,
             open,
             close,
-        } => reduce_window(inputs, repos, state, repo_id, lifetime, open, close),
+        } => reduce_window(inputs, repos, state, repo_id, lifetime, owner, open, close),
         DiffStreamMsg::Viewed {
             repo_id,
             lifetime,
@@ -100,13 +102,12 @@ pub(super) fn reduce(
     }
 }
 
-/// `in_stream`: an `Open` comes from the diff stream's window.
 fn reduce_from(
     inputs: &ReducerInputs,
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     event: Event,
-    in_stream: bool,
+    stream_owner: Option<StreamOwner>,
 ) -> Vec<Effect> {
     let explicit = match &event {
         Event::Open {
@@ -167,7 +168,7 @@ fn reduce_from(
         | Event::Loaded { .. }
         | Event::ChangesLoaded { .. } => None,
     };
-    let mut effects = reduce_event(state, event, in_stream);
+    let mut effects = reduce_event(state, event, stream_owner);
     if let Some((repo_id, lifetime, view, list)) = explicit
         && let Some(repo) = state.repos.iter_mut().find(|repo| {
             repo.id == repo_id
@@ -288,7 +289,7 @@ pub(super) fn settle_awaiting_backend(
     }
     replies
         .into_iter()
-        .flat_map(|reply| reduce_event(state, reply, false))
+        .flat_map(|reply| reduce_event(state, reply, None))
         .collect()
 }
 
@@ -315,7 +316,11 @@ fn pending_failures(pending: &DiffSessionLoads, error: &Error) -> Vec<DiffSessio
     contents
 }
 
-fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effect> {
+fn reduce_event(
+    state: &mut AppState,
+    event: Event,
+    stream_owner: Option<StreamOwner>,
+) -> Vec<Effect> {
     let requires_worktree = match &event {
         Event::Open {
             target:
@@ -387,7 +392,8 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
             // Opening clears content preview, so the side is known up front
             // and the first load already reads it.
             let side = session_side(repo, &target, false);
-            let selected_override = stream_file_override(repo, &target).filter(|_| in_stream);
+            let selected_override = stream_file_override(repo, &target)
+                .filter(|_| stream_owner == Some(StreamOwner::Selection));
             let sessions = Arc::make_mut(&mut repo.diff_sessions);
             let session = sessions
                 .entry(view)
@@ -406,11 +412,11 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
                     session.diff_state.diff_target_rev =
                         session.diff_state.diff_target_rev.wrapping_add(1);
                     session.blame = Loadable::NotLoaded;
-                    session.in_stream = in_stream;
+                    session.stream_owner = stream_owner;
                 })
                 .or_insert_with(|| {
                     let mut session = DiffSession::new(target);
-                    session.in_stream = in_stream;
+                    session.stream_owner = stream_owner;
                     if let Some(open) = selected_override {
                         session.encoding = open.value.encoding;
                         session.diff_state.text_override = Some(open);
@@ -659,7 +665,7 @@ fn set_session_text_override(
     {
         return Vec::new();
     }
-    if session.in_stream {
+    if session.shares_selection_stream_override() {
         if repo.diff_state.stream_scope.is_none()
             || repo.stream_scope(&session.target) != repo.diff_state.stream_scope
         {
@@ -717,7 +723,7 @@ pub(super) fn set_stream_text_override(
         .diff_sessions
         .iter()
         .filter(|(_, session)| {
-            session.in_stream
+            session.shares_selection_stream_override()
                 && session.target.file_path() == Some(path)
                 && repo.stream_scope(&session.target).as_ref() == Some(scope)
         })
@@ -1141,8 +1147,8 @@ fn load(
     let cancellation = session.next_generation();
     let preview = util::diff_target_preview_flags(&session.target);
     let has_file = session.target.file_path().is_some();
-    let image =
-        preview.wants_image || (session.in_stream && util::probes_image_content(&session.target));
+    let image = preview.wants_image
+        || (session.is_stream_section() && util::probes_image_content(&session.target));
     let file_text = has_file && preview.reads_text();
     let preview_text_side = session.diff_state.one_sided_side.filter(|_| file_text);
     session.diff_state_rev = session.rev;

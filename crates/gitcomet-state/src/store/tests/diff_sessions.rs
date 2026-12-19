@@ -1478,6 +1478,7 @@ fn a_window_closes_its_dropped_sessions_and_opens_the_rest_in_order() {
         crate::diff_session::DiffStreamMsg::Window {
             repo_id,
             lifetime,
+            owner: crate::diff_session::StreamOwner::Selection,
             open: vec![
                 (first, worktree("first.rs")),
                 (second, worktree("second.rs")),
@@ -1519,6 +1520,7 @@ fn a_stream_probes_extensionless_files_without_showing_text_as_an_image() {
             crate::diff_session::DiffStreamMsg::Window {
                 repo_id,
                 lifetime,
+                owner: crate::diff_session::StreamOwner::Selection,
                 open: vec![(view, worktree(name))],
                 close: vec![],
             }
