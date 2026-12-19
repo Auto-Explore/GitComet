@@ -428,6 +428,29 @@ fn a_failed_checkout_still_reports_what_the_other_submodules_did() {
 }
 
 #[test]
+fn the_plain_discard_fails_when_a_submodule_checkout_fails() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    // The recorded commit tracks extra.txt, untracked in the checkout.
+    let child = fixture.child();
+    commit_in(&child, "extra.txt", "theirs\n");
+    commit_all(&fixture.parent, "record extra");
+    run_git(&child, &["rm", "-q", "extra.txt"]);
+    let moved = commit_in(&child, "other.txt", "other\n");
+    fs::write(child.join("extra.txt"), "mine\n").unwrap();
+
+    let error = fixture
+        .open_parent()
+        .discard_worktree_changes(&[Path::new("mods/child")])
+        .expect_err("a checkout that fails fails the discard");
+    assert!(
+        error.to_string().contains("Could not check out mods/child"),
+        "{error}"
+    );
+    assert_eq!(head_of(&child), moved);
+}
+
+#[test]
 fn a_restored_pointer_of_an_unloaded_submodule_waits_for_its_source_approval() {
     let _guard = setup_submodule_test();
     let fixture = fixture();

@@ -2525,7 +2525,7 @@ impl GitRepository for GixRepo {
             SubmoduleCheckoutPolicy::Guarded,
             RemoteUrlPolicy::default(),
         )
-        .map(drop)
+        .and_then(|report| report.failure().map_or(Ok(()), Err))
     }
 
     fn update_submodule_to_recorded(
