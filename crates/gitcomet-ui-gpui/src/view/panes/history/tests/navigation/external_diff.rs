@@ -559,3 +559,63 @@ fn going_to_the_graph_keeps_the_external_diff(cx: &mut gpui::TestAppContext) {
     assert!(fixture.shown_diff().is_some(), "the diff stays open");
     assert_eq!(fixture.external_window(cx), Some(window));
 }
+
+/// File history from the diff's own menu opens in the main window's sidebar,
+/// which takes the keys there.
+#[gpui::test]
+fn file_history_from_the_external_diff_menu_opens_in_the_main_window(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let handle = fixture.open_external(cx, 0);
+    let mut external = drawn(handle, cx);
+    external.update(|window, app| {
+        fixture.diff.update(app, |pane, cx| {
+            pane.open_popover_at(
+                PopoverKind::DiffEditorMenu {
+                    context_actions: Vec::new(),
+                    repo_id: Some(RepoId(1)),
+                    area: DiffArea::Unstaged,
+                    path: Some(PathBuf::from("a.rs")),
+                    hunk_patch: None,
+                    hunks_count: 0,
+                    lines_patch: None,
+                    discard_lines_patch: None,
+                    lines_count: 0,
+                    copy_text: None,
+                    copy_target: None,
+                },
+                gpui::point(px(60.0), px(60.0)),
+                window,
+                cx,
+            )
+        });
+    });
+    let mut external = drawn(handle, cx);
+    let item = external
+        .debug_bounds("context_menu_file_history")
+        .expect("File history entry");
+    external.simulate_click(item.center(), gpui::Modifiers::default());
+    external.run_until_parked();
+    cx.run_until_parked();
+
+    let pane = cx.update(|_, app| {
+        let sidebar = fixture.root.read(app).sidebar_pane.read(app);
+        assert!(sidebar.file_history_selected, "History tab selected");
+        sidebar.file_history_pane().expect("file history").clone()
+    });
+    let (target, filter) = cx.update(|_, app| {
+        let pane = pane.read(app);
+        (
+            pane.target.clone(),
+            pane.filter_input().read(app).focus_handle(),
+        )
+    });
+    assert_eq!(target, Some((RepoId(1), PathBuf::from("a.rs"))));
+    cx.update(|window, _| {
+        assert!(
+            filter.is_focused(window),
+            "the main window's filter has the keys"
+        )
+    });
+}

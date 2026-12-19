@@ -1576,7 +1576,16 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
             },
         )
     });
-    assert_declared_shortcuts(&diff_editor_unstaged_model, &["S", "U", "C"]);
+    assert_declared_shortcuts(
+        &diff_editor_unstaged_model,
+        &["S".to_string(), "U".into(), sec("H"), "C".into()],
+    );
+    assert_shortcut_action!(
+        diff_editor_unstaged_model,
+        &sec("H"),
+        ContextMenuAction::OpenFileHistory { repo_id: rid, path }
+            if *rid == repo_id && path == &unstaged_path
+    );
     assert_shortcut_action!(
         diff_editor_unstaged_model,
         "S",
@@ -1620,7 +1629,16 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
             },
         )
     });
-    assert_declared_shortcuts(&diff_editor_staged_model, &["U", "C"]);
+    assert_declared_shortcuts(
+        &diff_editor_staged_model,
+        &["U".to_string(), sec("H"), "C".into()],
+    );
+    assert_shortcut_action!(
+        diff_editor_staged_model,
+        &sec("H"),
+        ContextMenuAction::OpenFileHistory { repo_id: rid, path }
+            if *rid == repo_id && path == &staged_path
+    );
     assert_shortcut_action!(
         diff_editor_staged_model,
         "U",

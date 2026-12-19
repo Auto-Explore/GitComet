@@ -59,6 +59,16 @@ fn push_file_entries(
             }),
         });
     }
+    items.push(ContextMenuItem::Entry {
+        label: "File history".into(),
+        icon: Some("icons/history.svg".into()),
+        shortcut: Some(secondary_shortcut("H").into()),
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::OpenFileHistory {
+            repo_id,
+            path: path.to_path_buf(),
+        }),
+    });
     items.push(ContextMenuItem::Separator);
 }
 

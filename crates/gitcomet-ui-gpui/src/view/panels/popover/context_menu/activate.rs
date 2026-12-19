@@ -1224,9 +1224,10 @@ impl PopoverHost {
             ContextMenuAction::OpenFileHistory { repo_id, path } => {
                 // The tab's filter takes the focus; the invoker must not take it back.
                 restore_invoker_focus_after_action = false;
-                let _ = self.root_view.request(
-                    RootRequest::OpenFileHistory { repo_id, path },
-                    Some(window),
+                crate::view::GitCometView::defer_open_file_history(
+                    &self.root_view,
+                    repo_id,
+                    path,
                     cx,
                 );
             }

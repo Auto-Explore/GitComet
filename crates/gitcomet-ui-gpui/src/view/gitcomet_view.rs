@@ -1760,6 +1760,26 @@ impl GitCometView {
         self.select_routed_view(repository_views::RoutedArea::Main, None, window, cx);
     }
 
+    /// Opens the file history tab from any window: the sidebar lives in the main one.
+    pub(in crate::view) fn defer_open_file_history(
+        root: &WeakEntity<Self>,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        cx: &mut App,
+    ) {
+        let root = root.clone();
+        cx.defer(move |cx| {
+            let Ok(main) = root.read_with(cx, |root, _| root.window_handle) else {
+                return;
+            };
+            let _ = main.update(cx, |_, window, cx| {
+                root.update(cx, |root, cx| {
+                    root.open_file_history(repo_id, path, window, cx)
+                })
+            });
+        });
+    }
+
     /// Opens the file history tab for `path`; does nothing for an inactive repository.
     pub(in crate::view) fn open_file_history(
         &mut self,
