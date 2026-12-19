@@ -75,8 +75,7 @@ pub(super) fn model(
             repo_id,
             area,
             path,
-            use_selection,
-            super::discard_changes_confirm::discard_takes_selection(area, &paths, path),
+            (&paths, use_selection),
             selected_count,
             is_conflicted,
             submodule_menu_state,
@@ -558,12 +557,15 @@ fn submodule_status_model(
     repo_id: RepoId,
     area: DiffArea,
     path: &std::path::Path,
-    use_selection: bool,
-    discard_selection: bool,
+    // The action's paths and whether they are the selection, as
+    // `status_paths_for_action` gives them.
+    (paths, use_selection): (&[std::path::PathBuf], bool),
     selected_count: usize,
     is_conflicted: bool,
     submodule_menu_state: submodule::SubmoduleMenuState,
 ) -> ContextMenuModel {
+    let discard_selection =
+        super::discard_changes_confirm::discard_takes_selection(area, paths, path);
     let mut items = vec![ContextMenuItem::Header("Submodule".into())];
     items.push(ContextMenuItem::Label(path.display().to_string().into()));
     if let Some(status_label) = submodule::status_label(&submodule_menu_state) {

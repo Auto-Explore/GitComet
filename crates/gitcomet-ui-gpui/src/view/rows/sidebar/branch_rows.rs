@@ -1872,22 +1872,19 @@ impl SidebarPaneView {
                 recorded_head,
                 checked_out_head,
                 branch,
-                nested: _,
                 sync,
-            } => Self::sidebar_submodule_item_row(
-                this,
-                ctx,
-                slot,
-                submodule::SubmoduleRowData {
+                ..
+            } => {
+                let submodule = submodule::SubmoduleRowData {
                     path,
                     status,
                     recorded_head,
                     checked_out_head,
                     branch,
                     sync,
-                },
-                cx,
-            ),
+                };
+                Self::sidebar_submodule_item_row(this, ctx, slot, submodule, cx)
+            }
             BranchSidebarRow::RemoteHeader {
                 name,
                 count,
