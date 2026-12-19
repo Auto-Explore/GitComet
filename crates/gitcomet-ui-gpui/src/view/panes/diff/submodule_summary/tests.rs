@@ -623,3 +623,41 @@ fn a_commit_range_target_draws_no_submodule_summary(cx: &mut gpui::TestAppContex
         );
     });
 }
+
+#[test]
+fn the_header_badge_words_the_state_as_the_sidebar_row_does() {
+    use gitcomet_core::domain::{SubmoduleDrift, SubmoduleSync};
+    let sync = |behind, has_inner_changes| {
+        Some(SubmoduleSync {
+            drift: Some(SubmoduleDrift { ahead: 0, behind }),
+            has_inner_changes,
+        })
+    };
+    let badge = |status, sync| {
+        let (label, tone) = status_badge(status, sync);
+        (label.to_string(), tone)
+    };
+    assert_eq!(
+        badge(SubmoduleStatus::HeadMismatch, sync(1, true)),
+        (
+            "1 behind, changes".into(),
+            Some(SubmoduleStateTone::Warning)
+        )
+    );
+    assert_eq!(
+        badge(SubmoduleStatus::UpToDate, sync(0, true)),
+        ("Changes".into(), Some(SubmoduleStateTone::Warning))
+    );
+    assert_eq!(
+        badge(SubmoduleStatus::UpToDate, sync(0, false)),
+        ("In sync".into(), None)
+    );
+    assert_eq!(
+        badge(SubmoduleStatus::NotInitialized, None),
+        ("Not loaded".into(), Some(SubmoduleStateTone::Plain))
+    );
+    assert_eq!(
+        badge(SubmoduleStatus::MergeConflict, None),
+        ("Conflict".into(), Some(SubmoduleStateTone::Danger))
+    );
+}
