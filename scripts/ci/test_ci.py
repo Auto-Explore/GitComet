@@ -935,10 +935,48 @@ class CacheTests(unittest.TestCase):
                         setup = re.search(r"actions/setup-python@|\./\.github/actions/ci-setup", job)
                         self.assertTrue(setup and setup.start() < helper.start())
 
+    def test_dispatch_isolates_a_lane_and_required_ci_keeps_all_hosts(self):
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        workflow = (workflows / "cross-platform-tests.yml").read_text(encoding="utf-8")
+        reusable, manual = workflow.split("  workflow_dispatch:\n")
+        self.assertNotIn("      lane:", reusable)
+        choices = re.search(r"lane:.*?options: \[(.*?)\]", manual, re.DOTALL)[1].split(", ")
+        expected = {
+            "ubuntu22-x64": ("ubuntu-22.04", "x86_64-unknown-linux-gnu"),
+            "ubuntu22-arm64": ("ubuntu-22.04-arm", "aarch64-unknown-linux-gnu"),
+            "macos15-arm64": ("macos-15", "aarch64-apple-darwin"),
+            "macos26-arm64": ("macos-26", "aarch64-apple-darwin"),
+            "macos15-x64": ("macos-15-intel", "x86_64-apple-darwin"),
+            "windows-x64": ("windows-latest", "x86_64-pc-windows-msvc"),
+            "windows-arm64": ("windows-11-arm", "aarch64-pc-windows-msvc"),
+        }
+        self.assertCountEqual(choices, ["all", "fedora45-x64", *expected])
+        self.assertIn("if: inputs.lane != 'fedora45-x64'", manual)
+        self.assertIn("if: inputs.lane == '' || inputs.lane == 'all' || inputs.lane == 'fedora45-x64'", manual)
+        self.assertIn("inputs.lane && inputs.lane != 'all' && format('[{0}]', toJSON(inputs.lane))", manual)
+        lanes = json.loads(re.search(r"\|\| '(\[.*?\])'", manual)[1])
+        self.assertCountEqual(lanes, expected)
+        mappings = re.findall(r"fromJSON\('(\{[^']*\})'\)\[matrix.name\]", manual)
+        self.assertEqual(len(mappings), 2)
+        runners, hosts = map(json.loads, mappings)
+        self.assertEqual({name: (runners[name], hosts[name]) for name in runners.keys() | hosts.keys()}, expected)
+
+    def test_manual_experiments_cannot_save_or_prune_shared_caches(self):
+        github = Path(__file__).resolve().parents[2] / ".github"
+        for path, count in [("actions/ci-finish/action.yml", 2), ("workflows/ci.yml", 1), ("workflows/rust.yml", 1)]:
+            workflow = (github / path).read_text(encoding="utf-8")
+            gates = [line for line in workflow.splitlines() if "github.event.repository.default_branch" in line]
+            self.assertEqual(len(gates), count, path)
+            for gate in gates:
+                self.assertIn("github.event_name == 'push'", gate)
+                self.assertNotIn("workflow_dispatch", gate)
+        ci = (github / "workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event_name == 'workflow_dispatch' && github.run_id || github.ref", ci)
+
     def test_compiled_lanes_exist_and_fit_the_cache_allowance(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
         self.assertIn("context: ${{ matrix.name }}-workspace-ci-test", workflow)
-        lanes = set(re.findall(r"^\s+- name: ([\w-]+)$", workflow, re.MULTILINE))
+        lanes = json.loads(re.search(r"\|\| '(\[.*?\])'", workflow)[1])
         for context in cache.COMPILED_BUDGETS_MIB:
             self.assertIn(context.removesuffix("-workspace-ci-test"), lanes)
         # GitHub evicts beyond 10 GB per repository. The audit binary is the only other owned cache (7 MB).

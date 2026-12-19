@@ -35,8 +35,11 @@ diagnostic or a captured output string cannot corrupt result accounting.
 six longest watcher tests first. All CI timeouts, leak checks, retries, ignored
 tests and prerequisite requirements remain inherited from `ci`. Normal CI keeps
 the serial schedule and `ci` profile until repeated platform measurements pass
-the promotion gates below. Manual workflow inputs expose all four profiles and
-the batching and thread controls.
+the promotion gates below. In [Cross-Platform Tests](../.github/workflows/cross-platform-tests.yml)
+choose a single `lane` such as `macos15-x64` to measure a candidate. The
+default `all` and every required CI call run all seven native platforms and
+Fedora. Manual measurements can restore shared caches. Only successful
+default-branch push jobs publish them.
 
 ```sh
 python scripts/ci/runtime.py target/profiling/throughput --samples 3 --session first \

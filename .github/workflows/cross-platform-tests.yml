@@ -47,6 +47,11 @@ on:
         default: false
   workflow_dispatch:
     inputs:
+      lane:
+        description: Run every lane or isolate a single platform for measurement
+        type: choice
+        options: [all, ubuntu22-x64, ubuntu22-arm64, macos15-arm64, macos26-arm64, macos15-x64, windows-x64, windows-arm64, fedora45-x64]
+        default: all
       watcher-stress:
         description: Repeat native watcher and worktree cleanup tests ten times
         type: boolean
@@ -113,36 +118,23 @@ env:
 
 jobs:
   native:
+    if: inputs.lane != 'fedora45-x64'
     name: Native Tests (${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ fromJSON('{
+        "ubuntu22-x64":"ubuntu-22.04", "ubuntu22-arm64":"ubuntu-22.04-arm",
+        "macos15-arm64":"macos-15", "macos26-arm64":"macos-26", "macos15-x64":"macos-15-intel",
+        "windows-x64":"windows-latest", "windows-arm64":"windows-11-arm"
+      }')[matrix.name] }}
     # The lanes with a compiled dependency bundle are the longest. A miss costs them a cold compile
     # and, on the default branch, packing the bundle as well.
     timeout-minutes: ${{ inputs.execution-samples > 1 && 180 || (matrix.name == 'macos15-x64' || matrix.name == 'windows-x64' || matrix.name == 'windows-arm64') && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: ubuntu22-x64
-            runner: ubuntu-22.04
-            host: x86_64-unknown-linux-gnu
-          - name: ubuntu22-arm64
-            runner: ubuntu-22.04-arm
-            host: aarch64-unknown-linux-gnu
-          - name: macos15-arm64
-            runner: macos-15
-            host: aarch64-apple-darwin
-          - name: macos26-arm64
-            runner: macos-26
-            host: aarch64-apple-darwin
-          - name: macos15-x64
-            runner: macos-15-intel
-            host: x86_64-apple-darwin
-          - name: windows-x64
-            runner: windows-latest
-            host: x86_64-pc-windows-msvc
-          - name: windows-arm64
-            runner: windows-11-arm
-            host: aarch64-pc-windows-msvc
+        name: >-
+          ${{ fromJSON(inputs.lane && inputs.lane != 'all' && format('[{0}]', toJSON(inputs.lane))
+          || '["ubuntu22-x64","ubuntu22-arm64","macos15-arm64","macos26-arm64","macos15-x64","windows-x64","windows-arm64"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +158,13 @@ jobs:
         shell: bash
         timeout-minutes: 2
         env:
-          EXPECTED_HOST: ${{ matrix.host }}
+          EXPECTED_HOST: >-
+            ${{ fromJSON('{
+              "ubuntu22-x64":"x86_64-unknown-linux-gnu", "ubuntu22-arm64":"aarch64-unknown-linux-gnu",
+              "macos15-arm64":"aarch64-apple-darwin", "macos26-arm64":"aarch64-apple-darwin",
+              "macos15-x64":"x86_64-apple-darwin", "windows-x64":"x86_64-pc-windows-msvc",
+              "windows-arm64":"aarch64-pc-windows-msvc"
+            }')[matrix.name] }}
         run: |
           git --version
           git lfs version
@@ -246,6 +244,7 @@ jobs:
           source-writer: ${{ matrix.name == 'ubuntu22-x64' || matrix.name == 'macos15-arm64' || matrix.name == 'windows-x64' }}
 
   fedora:
+    if: inputs.lane == '' || inputs.lane == 'all' || inputs.lane == 'fedora45-x64'
     name: Linux Headless Suite (Fedora container)
     runs-on: ubuntu-22.04
     timeout-minutes: ${{ inputs.execution-samples > 1 && 180 || 60 }}

@@ -54,7 +54,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -102,7 +102,7 @@ jobs:
         run: |
           python3 -c 'import json, os; results = json.loads(os.environ["CI_RESULTS"]); assert set(results) == {"rust", "platforms", "benchmarks"}; failed = {k:v["result"] for k,v in results.items() if v["result"] != "success"}; assert not failed, failed'
       - name: Retire obsolete validation caches
-        if: always() && inputs.cold-cache != true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: always() && inputs.cold-cache != true && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/report.py caches --prune

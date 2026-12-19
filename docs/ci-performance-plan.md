@@ -31,7 +31,7 @@ Keep the [reporting tool's](../scripts/ci/report.py) 30-minute Intel target as t
 
 ### Measure and reuse builds
 
-- [ ] Allow manual single-lane runs of [Cross-Platform Tests](../.github/workflows/cross-platform-tests.yml). Preserve the full required matrix. Keep experiments read-only on shared caches.
+- [x] Allow manual single-lane runs of [Cross-Platform Tests](../.github/workflows/cross-platform-tests.yml). Preserve the full required matrix. Keep experiments read-only on shared caches.
 - [ ] Include auxiliary executables in inventory fingerprints and reject changed binaries before reuse. Separate download, extraction, compilation, inventory, execution, packing and upload timings.
 - [ ] Split the cache into shared OS sources and compatible compiled dependencies. Use Zstandard, preserve Git hardlinks and timestamps, validate manifests and archive paths, and support either layer missing. Align Fedora's restore path and compression with Ubuntu.
 - [ ] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,856 MiB per Windows architecture, 640 MiB per OS source layer and 64 MiB for audit. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility.
