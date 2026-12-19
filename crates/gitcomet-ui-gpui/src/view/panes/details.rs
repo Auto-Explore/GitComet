@@ -137,6 +137,13 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_scroll: ScrollHandle,
 
     pub(in super::super) commit_message_input: Entity<components::TextInput>,
+    /// The message of the parent's recording commit in a submodule tab. Left
+    /// empty it is the default the placeholder shows.
+    pub(in super::super) parent_message_input: Entity<components::TextInput>,
+    /// Parent messages typed in the other submodule tabs.
+    pub(in super::super) parent_message_drafts: FxHashMap<RepoId, SharedString>,
+    /// Submodule tabs whose commits stay out of their parent.
+    pub(in super::super) record_in_parent_off: FxHashSet<RepoId>,
     pub(in super::super) commit_details_message_input: Entity<components::TextInput>,
     /// The editable message while [`Self::commit_reword`] is set.
     pub(in super::super) commit_reword_input: Entity<components::TextInput>,
@@ -329,6 +336,16 @@ impl DetailsPaneView {
             repo.repository_mode.hash(&mut hasher);
             repo.staged_status_cache_rev().hash(&mut hasher);
             repo.submodules_rev.hash(&mut hasher);
+            // A submodule tab's commit form shows what its parent records and
+            // the parent's other staged files, and whether a linked commit runs.
+            if let Some(tab) = state.submodule_parent_tab(repo.id) {
+                tab.hash(&mut hasher);
+                if let Some(parent) = state.repos.iter().find(|r| r.id == tab.parent) {
+                    parent.staged_status_cache_rev().hash(&mut hasher);
+                    parent.submodules_rev.hash(&mut hasher);
+                }
+                state.linked_commit.is_some().hash(&mut hasher);
+            }
             // Counts arrive after the list is drawn; without these the pane
             // never repaints for them.
             repo.staged_line_stats_rev.hash(&mut hasher);
@@ -473,6 +490,17 @@ impl DetailsPaneView {
                 cx,
             );
             input
+        });
+
+        let parent_message_input = cx.new(|cx| {
+            components::TextInput::new(
+                components::TextInputOptions {
+                    chrome: components::TextInputChrome::None,
+                    ..Default::default()
+                },
+                window,
+                cx,
+            )
         });
 
         let commit_details_message_input = cx.new(|cx| {
@@ -635,6 +663,9 @@ impl DetailsPaneView {
             commit_message_scroll,
             commit_scroll,
             commit_message_input,
+            parent_message_input,
+            parent_message_drafts: FxHashMap::default(),
+            record_in_parent_off: FxHashSet::default(),
             commit_details_message_input,
             commit_reword_input,
             commit_reword_scroll,
@@ -1050,6 +1081,14 @@ impl DetailsPaneView {
             }
             let result = pending.advance(next);
             if result == Some(true) {
+                // A parent message is kept until the commit that sent it
+                // succeeds, so a failed one can be tried again with it.
+                let sent_parent_message = |text: &str| {
+                    pending
+                        .parent_message
+                        .as_ref()
+                        .is_some_and(|sent| text.trim() == sent.as_ref())
+                };
                 if self.state.active_repo == Some(*repo_id) {
                     let unchanged = self.commit_message_input.read(cx).text().trim()
                         == pending.message.as_ref();
@@ -1057,16 +1096,30 @@ impl DetailsPaneView {
                         self.set_commit_message_programmatically(String::new(), cx);
                         changed = true;
                     }
+                    if sent_parent_message(self.parent_message_input.read(cx).text()) {
+                        self.parent_message_input
+                            .update(cx, |input, cx| input.set_text("", cx));
+                        changed = true;
+                    }
                     if pending.amend && self.commit_amend_enabled {
                         self.commit_amend_enabled = false;
                         changed = true;
                     }
-                } else if self
-                    .commit_message_drafts
-                    .get(repo_id)
-                    .is_some_and(|draft| draft.trim() == pending.message.as_ref())
-                {
-                    self.commit_message_drafts.remove(repo_id);
+                } else {
+                    if self
+                        .commit_message_drafts
+                        .get(repo_id)
+                        .is_some_and(|draft| draft.trim() == pending.message.as_ref())
+                    {
+                        self.commit_message_drafts.remove(repo_id);
+                    }
+                    if self
+                        .parent_message_drafts
+                        .get(repo_id)
+                        .is_some_and(|draft| sent_parent_message(draft))
+                    {
+                        self.parent_message_drafts.remove(repo_id);
+                    }
                 }
             }
             !(result.is_some() && pending.settled())
@@ -1224,6 +1277,10 @@ impl DetailsPaneView {
         self.advance_commit_reword_submission(cx);
         self.commit_message_drafts
             .retain(|repo_id, _| self.state.repos.iter().any(|repo| repo.id == *repo_id));
+        self.parent_message_drafts
+            .retain(|repo_id, _| self.state.repos.iter().any(|repo| repo.id == *repo_id));
+        self.record_in_parent_off
+            .retain(|repo_id| self.state.repos.iter().any(|repo| repo.id == *repo_id));
 
         // Nothing renders a worktree's file list once its row is deselected, and
         // the derived inputs are one entry per changed file -- worth releasing
@@ -1314,7 +1371,19 @@ impl DetailsPaneView {
                 } else {
                     self.commit_message_drafts.insert(prev_repo_id, current);
                 }
+                let parent: SharedString =
+                    self.parent_message_input.read(cx).text().to_string().into();
+                if parent.is_empty() {
+                    self.parent_message_drafts.remove(&prev_repo_id);
+                } else {
+                    self.parent_message_drafts.insert(prev_repo_id, parent);
+                }
             }
+            let parent_draft = next_repo_id
+                .and_then(|repo_id| self.parent_message_drafts.get(&repo_id).cloned())
+                .unwrap_or_default();
+            self.parent_message_input
+                .update(cx, |input, cx| input.set_text(parent_draft, cx));
 
             self.unstaged_scroll
                 .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);

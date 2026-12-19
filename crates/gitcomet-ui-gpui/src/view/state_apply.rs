@@ -697,6 +697,9 @@ impl GitCometView {
         if previous.unpushed_submodules_prompt != self.state.unpushed_submodules_prompt {
             self.pending_unpushed_submodules_prompt = self.state.unpushed_submodules_prompt.clone();
         }
+        if previous.linked_push_prompt != self.state.linked_push_prompt {
+            self.pending_linked_push_prompt = self.state.linked_push_prompt.clone();
+        }
         if previous.submodule_checkout_prompt != self.state.submodule_checkout_prompt {
             self.pending_submodule_checkout_prompt = self.state.submodule_checkout_prompt.clone();
         }
@@ -932,6 +935,7 @@ impl GitCometView {
             || previous.force_delete_branch_prompt != self.state.force_delete_branch_prompt
             || previous.force_remove_worktree_prompt != self.state.force_remove_worktree_prompt
             || previous.unpushed_submodules_prompt != self.state.unpushed_submodules_prompt
+            || previous.linked_push_prompt != self.state.linked_push_prompt
             || previous.submodule_checkout_prompt != self.state.submodule_checkout_prompt
     }
 }
