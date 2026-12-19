@@ -23,6 +23,15 @@ fn recorded() -> CommitId {
     CommitId("a1b2c3d".repeat(6).into())
 }
 
+fn stash_entry() -> StashEntry {
+    StashEntry {
+        index: 0,
+        id: CommitId("5".repeat(40).into()),
+        message: "On main: wip".into(),
+        created_at: None,
+    }
+}
+
 fn risk() -> SubmoduleCheckoutRisk {
     SubmoduleCheckoutRisk {
         path: child(),
@@ -116,8 +125,24 @@ impl GitRepository for SubmoduleCheckoutRepo {
     fn diff_unified(&self, target: &DiffTarget) -> Result<String> {
         self.inner.diff_unified(target)
     }
-    fn create_branch(&self, name: &str, target: &CommitId) -> Result<()> {
-        self.inner.create_branch(name, target)
+    fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
+        Ok(())
+    }
+    fn create_branch_force_and_checkout(&self, name: &str, _target: &CommitId) -> Result<()> {
+        self.record(format!("reset and checkout {name}"));
+        Ok(())
+    }
+    fn merge_ref_with_output(
+        &self,
+        reference: &str,
+        _options: &gitcomet_core::services::MergeOptions,
+    ) -> Result<CommandOutput> {
+        self.record(format!("merge {reference}"));
+        Ok(CommandOutput::empty_success("git merge"))
+    }
+    fn stash_apply_on_new_branch(&self, name: &str, _commit: &CommitId) -> Result<()> {
+        self.record(format!("stash branch {name}"));
+        Ok(())
     }
     fn delete_branch(&self, name: &str) -> Result<()> {
         self.inner.delete_branch(name)
@@ -134,15 +159,15 @@ impl GitRepository for SubmoduleCheckoutRepo {
     }
     fn stash_list(
         &self,
-        cancellation: &gitcomet_core::services::CancellationToken,
+        _cancellation: &gitcomet_core::services::CancellationToken,
     ) -> Result<Vec<StashEntry>> {
-        self.inner.stash_list(cancellation)
+        Ok(vec![stash_entry()])
     }
     fn stash_apply(&self, commit: &CommitId) -> Result<()> {
         self.inner.stash_apply(commit)
     }
-    fn stash_drop(&self, index: usize) -> Result<()> {
-        self.inner.stash_drop(index)
+    fn stash_drop(&self, _index: usize) -> Result<()> {
+        Ok(())
     }
     fn stage(&self, paths: &[&Path]) -> Result<()> {
         self.inner.stage(paths)
@@ -274,6 +299,8 @@ impl Fixture {
                 Effect::DiscardWorktreeChangesPaths { .. }
                     | Effect::UpdateSubmoduleToRecorded { .. }
                     | Effect::CheckoutBranch { .. }
+                    | Effect::CreateBranchAndCheckout { .. }
+                    | Effect::StashBranch { .. }
                     | Effect::RepoCommand(_)
             )
         }) {
@@ -489,6 +516,48 @@ fn a_checkout_moves_in_sync_submodules_unless_the_setting_is_off() {
         name: "main".into(),
     });
     assert_eq!(fixture.calls(), vec!["checkout main"]);
+}
+
+#[test]
+fn branching_merging_and_stash_branches_move_in_sync_submodules() {
+    let mut fixture = fixture();
+    let target = "a".repeat(40);
+    fixture.run_msg(Msg::CreateBranchAndCheckout {
+        repo_id: REPO,
+        name: "topic".into(),
+        target: target.clone(),
+        force: false,
+    });
+    assert_eq!(
+        fixture.calls(),
+        vec!["snapshot", "checkout topic", "follow"]
+    );
+    fixture.run_msg(Msg::CreateBranchAndCheckout {
+        repo_id: REPO,
+        name: "topic".into(),
+        target,
+        force: true,
+    });
+    assert_eq!(
+        fixture.calls(),
+        vec!["snapshot", "reset and checkout topic", "follow"]
+    );
+    fixture.run_msg(Msg::MergeRef {
+        repo_id: REPO,
+        reference: "side".into(),
+        fast_forward: gitcomet_core::services::MergeFastForward::Allow,
+    });
+    assert_eq!(fixture.calls(), vec!["snapshot", "merge side", "follow"]);
+    let stash = crate::model::StashTarget::at(&[stash_entry()], 0).unwrap();
+    fixture.run_msg(Msg::StashBranch {
+        repo_id: REPO,
+        name: "fix".into(),
+        stash,
+    });
+    assert_eq!(
+        fixture.calls(),
+        vec!["snapshot", "stash branch fix", "follow"]
+    );
 }
 
 #[test]
