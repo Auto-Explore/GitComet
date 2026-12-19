@@ -668,3 +668,29 @@ fn the_fallback_ignores_an_anchor_the_filter_rejects() {
         Some(1),
     );
 }
+
+#[test]
+fn a_reopened_plan_delta_has_a_display_index_without_a_region() {
+    let mut session = session_with_automatic_deltas_between_conflicts();
+    let plan = session.merge_plan.as_ref().unwrap();
+    let delta = plan.blocks.iter().find(|block| block.is_delta).unwrap().id;
+    assert!(session.toggle_plan_block_source(delta, MergeSource::B));
+    let plan = session.merge_plan.as_ref().unwrap();
+    let indices = &plan.unresolved_blocks;
+    let segments = vec![ConflictSegment::Block(ConflictBlock::unresolved("a", "b")); 3];
+    let targets = build_conflict_nav_targets_with_plan_indices(
+        Some(&session),
+        &[],
+        &[session.regions.len() + indices[0], 0, 1],
+        indices,
+        &[],
+        &segments,
+    );
+    assert_eq!(targets[0].id, ConflictNavTargetId::PlanBlock(delta));
+    assert_eq!(targets[0].region_index, None);
+    assert_eq!(targets[0].display_conflict_index, Some(0));
+    assert!(targets[0].unresolved);
+    assert_eq!(targets[1].display_conflict_index, Some(1));
+    assert_eq!(targets[2].display_conflict_index, None);
+    assert_eq!(targets[3].display_conflict_index, Some(2));
+}

@@ -267,14 +267,14 @@ impl DiffStreamView {
             }
         }
         self.active = Some(section.entry.key.clone());
-        self.selection_held = false;
+        self.selection = super::Selection::FollowViewport;
         self.focus_step = self.active.clone();
         if !changed {
             cx.notify();
             return true;
         }
-        section.measured = None;
-        section.bottom_gutter = px(0.0);
+        section.forget_measurement();
+        self.dimensions = None;
         if let Some(search) = &mut self.search {
             search.forget(&section.entry.key);
         }

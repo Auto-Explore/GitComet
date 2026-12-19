@@ -319,9 +319,6 @@ pub(crate) struct ConflictResolverUiState {
     /// Aligned row space: maps visual rows to per-side lines. Identity
     /// (row == line) when alignment is unavailable.
     pub(crate) three_way_aligned: conflict_resolver::ThreeWayAlignedMap,
-    /// kdiff3-style minimap column bands, in visible-row space. Empty when no
-    /// alignment is available, which hides the column.
-    pub(crate) minimap_bands: Arc<[gitcomet_core::merge::MinimapRowKind]>,
     /// Exact merge-plan row ranges for the currently visible marker blocks.
     ///
     /// `None` is the legacy/current-only fallback where ranges must be
@@ -427,7 +424,6 @@ impl Default for ConflictResolverUiState {
             three_way_line_starts: ThreeWaySides::default(),
             three_way_len: 0,
             three_way_aligned: conflict_resolver::ThreeWayAlignedMap::default(),
-            minimap_bands: Arc::from([]),
             merge_plan_aligned_conflict_ranges: None,
             three_way_visible_state_ready: false,
             three_way_conflict_ranges: ThreeWaySides::default(),
@@ -1719,32 +1715,6 @@ impl ConflictResolverUiState {
         self.visible_projection_rev = self.visible_projection_rev.wrapping_add(1);
         self.three_way_visible_state_ready = true;
         self.refresh_three_way_horizontal_measure_rows();
-        self.rebuild_minimap_bands();
-    }
-
-    /// Recompute the minimap column's bands for the current projection.
-    ///
-    /// Runs from `rebuild_three_way_visible_state`, after the aligned conflict
-    /// ranges are in place, so a pick recolors the band it settles.
-    pub(crate) fn rebuild_minimap_bands(&mut self) {
-        let projection = match &self.mode_state {
-            ConflictModeState::Streamed(s) => &s.three_way_visible_projection,
-        };
-        let resolved =
-            conflict_resolver::resolved_conflict_flags_from_segments(&self.marker_segments);
-        self.minimap_bands = conflict_resolver::build_minimap_bands(
-            &self.three_way_aligned,
-            projection,
-            &self.three_way_conflict_ranges[ThreeWayColumn::Ours],
-            &resolved,
-            conflict_resolver::CONFLICT_BOTTOM_OVERSCROLL_ROWS,
-        )
-        .into();
-    }
-
-    /// Whether the minimap column has anything to show.
-    pub(crate) fn has_minimap(&self) -> bool {
-        !self.minimap_bands.is_empty()
     }
 
     /// Rebuild two-way visible state from current marker segments.

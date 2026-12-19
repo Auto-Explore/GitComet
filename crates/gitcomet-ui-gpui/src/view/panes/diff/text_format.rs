@@ -381,9 +381,8 @@ impl DiffRenderer {
         self.clear_worktree_preview_segments_cache();
         self.worktree_preview_style_cache_epoch =
             self.worktree_preview_style_cache_epoch.wrapping_add(1);
-        // Plain markers depend only on source rows. Wrapped markers are
-        // rebuilt with the new width before the next frame is painted.
         self.invalidate_diff_wrap_visible_cache();
+        self.clear_marker_map();
         self.diff_search_inline_patch_trigram_index = None;
         if self.diff_search_active && !self.diff_search_query.is_empty() {
             self.diff_search_recompute_matches_preserving_current();

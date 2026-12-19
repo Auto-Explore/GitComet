@@ -41,6 +41,21 @@ pub(in crate::view) fn diff_selection_mode(on: bool) -> gitcomet_state::model::D
     }
 }
 
+pub(in crate::view) fn set_show_marker_map(enabled: bool, cx: &mut App) {
+    if crate::session_ui::show_marker_map(cx) == enabled {
+        return;
+    }
+    cx.set_global(crate::session_ui::ShowMarkerMap(enabled));
+    preferences::patch::enqueue(
+        session::UiSettings {
+            show_marker_map: Some(enabled),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.refresh_windows();
+}
+
 pub(in crate::view) fn update_italic_comments(
     cx: &mut App,
     change: impl FnOnce(bool) -> bool + 'static,

@@ -113,6 +113,49 @@ impl DiffRenderer {
         }
     }
 
+    pub(in crate::view::panes::diff) fn visit_change_markers(
+        &self,
+        mut emit: impl FnMut(Range<usize>, DiffChangeSides),
+    ) {
+        let file = self.lists_file_diff_rows();
+        if !file && self.is_stream_section() {
+            return;
+        }
+        let sides_of = self.diff_block_sides_lookup();
+        let flags = &self.patch_line_kinds.changes.split_visible_flags;
+        for rows in self.change_ranges().iter() {
+            let sides = if file {
+                sides_of(rows.clone())
+            } else if let Some(flags) = flags.get(rows.clone()) {
+                let flag = flags.iter().fold(0, |acc, &flag| acc | flag);
+                DiffChangeSides {
+                    removed: flag & 2 != 0,
+                    added: flag & 1 != 0,
+                }
+            } else {
+                let Some(first) = self.diff_source_mapped_ix_for_visible_ix(rows.start) else {
+                    continue;
+                };
+                let source = match self.diff_view {
+                    DiffViewMode::Inline => Some(first),
+                    DiffViewMode::Split => match self.patch_diff_split_row(first) {
+                        Some(PatchSplitRow::Aligned {
+                            old_src_ix,
+                            new_src_ix,
+                            ..
+                        }) => old_src_ix.or(new_src_ix),
+                        _ => None,
+                    },
+                };
+                if source.is_some_and(|ix| self.one_sided_patch_row(ix)) {
+                    continue;
+                }
+                sides_of(rows.clone())
+            };
+            emit(rows.clone(), sides);
+        }
+    }
+
     fn patch_row_change_sides(&self, mapped_ix: usize) -> DiffChangeSides {
         use gitcomet_core::domain::DiffLineKind as DK;
         match self.diff_view {
@@ -162,15 +205,23 @@ impl DiffRenderer {
 
     /// Everything a block of source-visible rows removes and adds.
     pub(in crate::view) fn diff_block_change_sides(&self, rows: Range<usize>) -> DiffChangeSides {
+        self.diff_block_sides_lookup()(rows)
+    }
+
+    pub(in crate::view::panes::diff) fn diff_block_sides_lookup(
+        &self,
+    ) -> impl Fn(Range<usize>) -> DiffChangeSides + '_ {
         let sides_of = self.diff_row_change_sides_lookup();
-        let mut sides = DiffChangeSides::default();
-        for source_visible_ix in rows {
-            sides = sides.union(sides_of(source_visible_ix));
-            if sides.removed && sides.added {
-                break;
+        move |rows| {
+            let mut sides = DiffChangeSides::default();
+            for ix in rows {
+                sides = sides.union(sides_of(ix));
+                if sides.removed && sides.added {
+                    break;
+                }
             }
+            sides
         }
-        sides
     }
 
     /// The change block navigation outlined, while the selection and row

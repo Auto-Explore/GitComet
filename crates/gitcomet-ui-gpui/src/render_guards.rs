@@ -274,18 +274,17 @@ mod tests {
     #[test]
     fn diff_list_scroll_handles_stay_on_their_allowlist() {
         let mut allowed: Vec<(String, usize)> = [
-            ("view/panes/diff/scroll.rs", 10),
+            ("view/panes/diff/scroll.rs", 8),
             // Fields, construction and doc comments.
             ("view/panes/diff/helpers/state.rs", 3),
             ("view/panes/diff/core_impl/init.rs", 2),
             ("view/panes/diff/core_impl/mod.rs", 1),
             // Lists, scrollbars and gutters built on the handles, and reads
             // of their width or pitch.
-            ("view/panels/main/diff.rs", 1),
             // The bottom gutter checks horizontal overflow on the inline
             // list and on both split columns.
-            ("view/panels/main/diff_text.rs", 17),
-            ("view/panels/main/diff_view.rs", 4),
+            ("view/panels/main/diff_text.rs", 12),
+            ("view/panels/main/diff_view.rs", 2),
             // Pinned headers read the column width and cancel horizontal scroll.
             ("view/rows/diff/headers.rs", 2),
             ("view/panes/diff/hosted_views.rs", 3),
@@ -293,10 +292,9 @@ mod tests {
             // The place kept across edit mode and a preview re-read: reads of
             // the list's column, and a split's other column set to it.
             ("view/panes/diff/file_place.rs", 3),
-            // Vertical writes outside scroll.rs: split columns kept in sync,
-            // drag-select autoscroll, and the hosted projection's anchor
+            // Vertical writes outside scroll.rs: drag-select autoscroll
+            // and the hosted projection's anchor
             // (only with insets or views).
-            ("view/panes/diff/core_impl/scroll_sync.rs", 3),
             ("view/panes/diff/diff_text.rs", 3),
             ("view/panes/diff/hosted_binding.rs", 3),
         ]

@@ -355,7 +355,6 @@ impl DiffRenderer {
                 || !self.diff_wrap_visible_rows.is_empty()
             {
                 self.diff_wrap_visible_rows = Arc::from([]);
-                self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
                 if self.diff_search_has_query() {
                     self.diff_search_recompute_matches_for_current_view_preserving_current();
                 }
@@ -414,10 +413,12 @@ impl DiffRenderer {
                 });
             }
         }
+        if let Some(decor) = &mut self.hosted_decor {
+            decor.key = None;
+        }
         self.diff_wrap_visible_rows = wrapped_rows.into();
         self.diff_wrap_visible_cache_key = Some(key);
         self.remap_focused_change_after_wrap();
-        self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
         if self.diff_search_result_pending() {
             self.diff_search_start_background(cx);
         } else if self.diff_search_has_query() {

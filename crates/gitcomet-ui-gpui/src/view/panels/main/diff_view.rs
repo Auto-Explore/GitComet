@@ -1804,6 +1804,7 @@ impl DiffRenderer {
 
     fn prepare_diff_frame(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         self.diff_text_layout_cache_epoch = self.diff_text_layout_cache_epoch.wrapping_add(1);
+        self.finish_marker_frame();
         self.prune_diff_text_layout_cache();
         // Last chance to read the geometry the previous frame painted: a search
         // jump can only be measured sideways once its row has been laid out at
@@ -1968,330 +1969,69 @@ impl DiffRenderer {
         (header, height)
     }
 
-    pub(in crate::view) fn diff_view(
-        &mut self,
-        window: &mut gpui::Window,
+    fn diff_change_navigation(
+        &self,
+        stream: bool,
+        scale: ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = self.theme;
+        // The stream steps on into the next file.
+        let (can_nav_prev, can_nav_next) = self.change_arrow_states(stream);
+
+        // The same arrows as the bottom bar's, stepping changes.
+        let prev_hunk_btn = components::nav_arrow_button(
+            "diff_prev_hunk",
+            "icons/arrow_up.svg",
+            theme,
+            scale,
+            (!can_nav_prev).then_some("There is no previous change in this file."),
+        )
+        .tooltip_keyed(
+            "Previous change",
+            crate::view::shortcut_labels::previous_change_shortcuts(),
+        )
+        .on_click(theme, cx, |this, _e, _w, cx| {
+            this.navigate_prev_diff_change(cx);
+            cx.notify();
+        });
+
+        let next_hunk_btn = components::nav_arrow_button(
+            "diff_next_hunk",
+            "icons/arrow_down.svg",
+            theme,
+            scale,
+            (!can_nav_next).then_some("There is no next change in this file."),
+        )
+        .tooltip_keyed(
+            "Next change",
+            crate::view::shortcut_labels::next_change_shortcuts(),
+        )
+        .on_click(theme, cx, |this, _e, _w, cx| {
+            this.navigate_next_diff_change(cx);
+            cx.notify();
+        });
+
+        div()
+            .id("diff_change_navigation")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .child(prev_hunk_btn)
+            .child(next_hunk_btn)
+    }
+
+    fn diff_window_controls(
+        &self,
+        mut controls: gpui::Div,
+        is_conflict_resolver: bool,
+        show_window_actions: bool,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
         let theme = self.theme;
-        let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
-        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let repo_id = self.active_repo_id();
-        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
-        self.sync_display_tab_width(cx);
-        let show_window_actions = self.hosted_decor.is_none() || self.commands.dispatch.is_some();
-        let tab_width = self.display_tab_width;
-
-        // Intentionally no outer panel header; keep diff controls in the inner header.
-
-        self.begin_image_preview_frame(cx);
-        self.ensure_diagram_search_source(cx);
-        // What the pane shows, as every other question about it answers it.
-        let surface = self.diff_surface();
-        self.settle_held_place();
-        let stream = (surface.body == DiffBody::Stream)
-            .then(|| self.stream_body().cloned())
-            .flatten();
-        let stream_search = stream
-            .as_ref()
-            .map(|stream| self.prepare_stream(stream, theme, cx));
-        let title = match &stream {
-            Some(stream) => stream_panel_title(stream.read(cx).title(), theme),
-            None => self.diff_panel_title(theme, cx),
-        };
-        let inline_submodule_diff_active = surface.inline_submodule_diff;
-        let has_submodule_summary = surface.submodule_summary;
-        let untracked_directory_notice = surface
-            .directory_notice
-            .then(|| self.untracked_directory_notice())
-            .flatten();
-        let is_file_preview = surface.file_preview;
-        let supports_diff_content_toggle = surface.supports_diff_content_toggle;
-
-        // Browsing a historical commit: tint the header and the content surface
-        // instead of framing the pane, and only while the content on screen is
-        // the browsed commit's.
-        let historical_browse = is_file_preview && self.historical_browse_content_active();
-        let content_bg = if historical_browse {
-            crate::theme::historical_surface_bg(theme, theme.colors.surface.canvas)
-        } else {
-            theme.colors.surface.canvas
-        };
-
-        // Deliberately not gated on `is_file_preview`: that predicate also asks
-        // whether the path is *previewable*, and a file the preview declines
-        // (an unknown extension, say) is still a file the editor can open — it
-        // does its own UTF-8 check and reports the failure in place.
-        let is_file_editor = surface.file_editor;
-        if is_file_editor {
-            self.ensure_file_editor_loaded(cx);
-        } else if is_file_preview {
-            self.ensure_selected_file_preview_loaded(cx);
-        } else if (has_submodule_summary
-            || inline_submodule_diff_active
-            || untracked_directory_notice.is_some())
-            && matches!(self.worktree_preview, Loadable::Loading)
-        {
-            self.worktree_preview_path = None;
-            self.worktree_preview = Loadable::NotLoaded;
-            self.reset_worktree_preview_source_state();
-            self.reset_diff_horizontal_scroll_state();
-        }
-        let wants_file_diff = surface.wants_file_diff;
-        let wants_collapsed_diff = surface.wants_collapsed_diff;
-
-        if self.is_conflict_rendered_markdown_preview_active() {
-            self.ensure_conflict_markdown_preview_cache(cx);
-        }
-        let repo = self.active_repo();
-        let conflict_target = self.active_conflict_target();
-        let (conflict_target_path, conflict_kind) = conflict_target
-            .map(|(path, kind)| (Some(path), kind))
-            .unwrap_or((None, None));
-        let conflict_file_state = match (repo, conflict_target_path.as_deref()) {
-            (Some(repo), Some(path)) => Some(renderable_conflict_file(
-                repo,
-                &self.conflict_resolver,
-                path,
-            )),
-            _ => None,
-        };
-        // Detect binary from the renderable conflict file, including the
-        // same-target cached snapshot we keep during transient reloads.
-        let is_binary_conflict = conflict_file_state
-            .and_then(|state| match state {
-                RenderableConflictFile::File(file) => Some(conflict_file_is_binary(&file)),
-                _ => None,
-            })
-            .unwrap_or(false);
-        let conflict_strategy = Self::conflict_resolver_strategy(conflict_kind, is_binary_conflict);
-        let is_conflict_resolver = conflict_strategy.is_some();
-        let is_conflict_compare = conflict_target_path.is_some() && conflict_strategy.is_none();
-        let conflict_rendered_preview_active = self.is_conflict_rendered_preview_active();
-        let rendered_preview_kind =
-            super::super::diff_target_rendered_preview_kind(self.rendered_diff_target());
-        let rendered_view_toggle_kind = surface.toggle_kind;
-        let is_markdown_preview_view = rendered_view_toggle_kind
-            == Some(RenderedPreviewKind::Markdown)
-            && self
-                .rendered_preview_modes
-                .get(RenderedPreviewKind::Markdown)
-                == RenderedPreviewMode::Rendered;
-        let is_diagram_preview_view = rendered_view_toggle_kind
-            == Some(RenderedPreviewKind::Diagram)
-            && self
-                .rendered_preview_modes
-                .get(RenderedPreviewKind::Diagram)
-                == RenderedPreviewMode::Rendered
-            && !is_conflict_resolver
-            && !is_conflict_compare;
-        let is_image_diff_loaded = (wants_file_diff || wants_collapsed_diff)
-            && self
-                .rendered_file_image_diff_loadable()
-                .is_some_and(|file| !matches!(file, Loadable::NotLoaded));
-        let is_image_diff_view = is_image_diff_loaded
-            && (!matches!(rendered_preview_kind, Some(RenderedPreviewKind::Svg))
-                || self.rendered_preview_modes.get(RenderedPreviewKind::Svg)
-                    == RenderedPreviewMode::Rendered);
-
-        let engine_text = self.diff_engine_notice();
-        // A stream section is its body alone; the stream draws its header.
-        let section = self.is_stream_section();
-        let engine_notice = if !section
-            && matches!(surface.body, DiffBody::FileDiff | DiffBody::Patch)
-            && !inline_submodule_diff_active
-            && !surface.markdown_preview
-            && !is_image_diff_view
-            && !is_diagram_preview_view
-            && self.effective_diff_engine() == DiffEngine::Difftastic
-            && !self.collapsed_difftastic_has_only_text_changes()
-            && (self.store.policy.engine_label || matches!(engine_text, EngineNotice::Explained(_)))
-        {
-            let mut notice = div()
-                .debug_selector(|| "diff_engine_notice".to_string())
-                .w_full()
-                .flex_none()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .when(self.store.policy.header_divider, |notice| {
-                    notice.border_b_1().border_color(theme.colors.stroke.subtle)
-                })
-                .child(
-                    div()
-                        .debug_selector(|| "diff_engine_notice_label".to_string())
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .whitespace_normal()
-                        .text_xs()
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(engine_text.text()),
-                );
-            if matches!(
-                self.diff_engine_status,
-                DiffEngineStatus::Difftastic {
-                    syntactic_changes: false,
-                    text_differs: true
-                }
-            ) {
-                if self.effective_diff_content_mode() == DiffContentMode::Collapsed {
-                    notice = notice.child(
-                        components::Button::new("difftastic_show_full", "Show full text").on_click(
-                            theme,
-                            cx,
-                            |this, _, _, cx| this.set_diff_content_mode(DiffContentMode::Full, cx),
-                        ),
-                    );
-                }
-                notice = notice.child(
-                    components::Button::new("difftastic_show_line_changes", "Show line changes")
-                        .on_click(theme, cx, |this, _, _, cx| this.show_line_changes(cx)),
-                );
-            }
-            Some(notice)
-        } else {
-            None
-        };
-        let scale =
-            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics);
-        let narrow = |width| self.main_pane_content_width() < scale.px(width);
-        let compact = narrow(620.);
-        let mut controls = div().flex().items_center().gap_1();
-        let mut change_navigation = None;
-        if is_conflict_resolver && self.conflict_resolver_is_simple_strategy() {
-            controls = self.conflict_toolbar_simple_controls(controls, theme);
-        } else if is_conflict_resolver {
-            controls = self.conflict_toolbar_full_controls(
-                controls,
-                conflict_rendered_preview_active,
-                theme,
-                cx,
-            );
-        } else if !is_file_preview && !is_file_editor && !self.one_sided_layout() {
-            if supports_diff_content_toggle && show_window_actions {
-                controls = controls.child(self.diff_content_mode_menu(scale, cx));
-            }
-
-            if !is_image_diff_view && !is_diagram_preview_view {
-                // The stream steps on into the next file.
-                let (can_nav_prev, can_nav_next) = self.change_arrow_states(stream.is_some());
-
-                // The same arrows as the bottom bar's, stepping changes.
-                let prev_hunk_btn = components::nav_arrow_button(
-                    "diff_prev_hunk",
-                    "icons/arrow_up.svg",
-                    theme,
-                    scale,
-                    (!can_nav_prev).then_some("There is no previous change in this file."),
-                )
-                .tooltip_keyed(
-                    "Previous change",
-                    crate::view::shortcut_labels::previous_change_shortcuts(),
-                )
-                .on_click(theme, cx, |this, _e, _w, cx| {
-                    this.navigate_prev_diff_change(cx);
-                    cx.notify();
-                });
-
-                let next_hunk_btn = components::nav_arrow_button(
-                    "diff_next_hunk",
-                    "icons/arrow_down.svg",
-                    theme,
-                    scale,
-                    (!can_nav_next).then_some("There is no next change in this file."),
-                )
-                .tooltip_keyed(
-                    "Next change",
-                    crate::view::shortcut_labels::next_change_shortcuts(),
-                )
-                .on_click(theme, cx, |this, _e, _w, cx| {
-                    this.navigate_next_diff_change(cx);
-                    cx.notify();
-                });
-
-                change_navigation = Some(
-                    div()
-                        .id("diff_change_navigation")
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .child(prev_hunk_btn)
-                        .child(next_hunk_btn),
-                );
-
-                if stream.is_none() {
-                    let view_toggle = self
-                        .diff_view_toggle(scale, cx)
-                        .when(compact, |toggle| toggle.ml_auto());
-
-                    controls = controls
-                        .when(show_window_actions && !surface.markdown_preview, |row| {
-                            self.diff_file_controls(row, is_file_editor, cx)
-                        })
-                        // Keep the view mode near the action menu so it stays
-                        // reachable when the header clips its leading controls.
-                        .child(view_toggle);
-                }
-            }
-        } else if !surface.markdown_preview {
-            // Reached by the file-content view *and* by the editor, including
-            // for a file the preview declines: an editable buffer must never sit
-            // under Inline/Split and hunk arrows that navigate a diff which is
-            // not on screen.
-            //
-            // Keep the stream toggle in the mode menu for single-file previews.
-            if self.preview_has_diff_controls() {
-                controls = controls.child(self.diff_content_mode_menu(scale, cx));
-            }
-            controls = self.diff_file_controls(controls, is_file_editor, cx);
-        }
-
-        if !is_conflict_resolver && let Some(preview_kind) = rendered_view_toggle_kind {
-            let preview_mode = self.rendered_preview_modes.get(preview_kind);
-            controls = controls.child(crate::view::rendered_preview::mode_toggle(
-                preview_kind,
-                if is_file_editor {
-                    RenderedPreviewMode::Source
-                } else {
-                    preview_mode
-                },
-                is_file_editor.then_some(crate::view::rendered_preview::EDITING_REASON),
-                theme,
-                cx,
-                move |this, mode, window, cx| {
-                    this.rendered_preview_modes.set(preview_kind, mode);
-                    // Rendered rows and source lines occupy different row spaces.
-                    this.diff_search_recompute_matches();
-                    this.restore_diff_panel_focus_after_toolbar_action(window, cx);
-                    cx.notify();
-                },
-            ));
-        }
-
-        if self.has_blocked_remote_markdown_images() {
-            controls = controls.child(
-                components::Button::new(
-                    "markdown_preview_load_all_remote_images",
-                    "Load all images",
-                )
-                .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, |this, _e, window, cx| {
-                    this.approve_all_remote_markdown_images(cx);
-                    this.restore_diff_panel_focus_after_toolbar_action(window, cx);
-                })
-                .debug_selector(|| "markdown_preview_load_all_remote_images".to_string()),
-            );
-        }
-
-        let (modes, mut controls) = if compact && change_navigation.is_some() {
-            (Some(controls), div().flex().items_center())
-        } else {
-            (None, controls)
-        };
+        let scaled_px = crate::ui_scale::scaler(crate::ui_scale::UiScale::current(cx).percent());
         if self.diff_search_available() {
             let open = self.diff_search_active;
             let (tooltip, keys) = components::quick_search_toggle_tooltip("Search diff", open);
@@ -2354,7 +2094,7 @@ impl DiffRenderer {
                     .gitcomet_tooltip(theme, cog_tooltip.into()),
             );
         }
-        if let Some(repo_id) = repo_id {
+        if let Some(repo_id) = self.active_repo_id() {
             controls = controls.when(self.show_diff_close_button(window), |controls| {
                 controls.child(
                     components::Button::new("diff_close", "")
@@ -2376,7 +2116,7 @@ impl DiffRenderer {
                         .gitcomet_tooltip_keyed(
                             theme,
                             "Close diff".into(),
-                            if inline_submodule_diff_active
+                            if self.diff_surface().inline_submodule_diff
                                 || (self.store.policy.escape_clears_target
                                     && !self.escape_returns_to_files(window, cx))
                             {
@@ -2388,9 +2128,316 @@ impl DiffRenderer {
                 )
             });
         }
+        controls
+    }
 
-        let (header, header_height) =
-            self.diff_file_header(title, controls, change_navigation, modes, scale);
+    fn diff_panel_header(
+        &self,
+        title: AnyElement,
+        stream: bool,
+        is_conflict_resolver: bool,
+        can_show_changes: bool,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> (gpui::Div, Pixels) {
+        let theme = self.theme;
+        let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
+        let show_window_actions = self.hosted_decor.is_none() || self.commands.dispatch.is_some();
+        let surface = self.diff_surface();
+        let is_file_editor = surface.file_editor;
+        let scale =
+            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics);
+        let compact = self.main_pane_content_width() < scale.px(620.);
+        let mut controls = div().flex().items_center().gap_1();
+        let mut change_navigation = None;
+        if is_conflict_resolver && self.conflict_resolver_is_simple_strategy() {
+            controls = self.conflict_toolbar_simple_controls(controls, theme);
+        } else if is_conflict_resolver {
+            controls = self.conflict_toolbar_full_controls(
+                controls,
+                self.is_conflict_rendered_preview_active(),
+                theme,
+                cx,
+            );
+        } else if !surface.file_preview && !is_file_editor && !self.one_sided_layout() {
+            if surface.supports_diff_content_toggle && show_window_actions {
+                controls = controls.child(self.diff_content_mode_menu(scale, cx));
+            }
+
+            if can_show_changes {
+                change_navigation = Some(self.diff_change_navigation(stream, scale, cx));
+
+                if !stream {
+                    let view_toggle = self
+                        .diff_view_toggle(scale, cx)
+                        .when(compact, |toggle| toggle.ml_auto());
+
+                    controls = controls
+                        .when(show_window_actions && !surface.markdown_preview, |row| {
+                            self.diff_file_controls(row, is_file_editor, cx)
+                        })
+                        // Keep the view mode near the action menu so it stays
+                        // reachable when the header clips its leading controls.
+                        .child(view_toggle);
+                }
+            }
+        } else if !surface.markdown_preview {
+            // Reached by the file-content view *and* by the editor, including
+            // for a file the preview declines: an editable buffer must never sit
+            // under Inline/Split and hunk arrows that navigate a diff which is
+            // not on screen.
+            //
+            // Keep the stream toggle in the mode menu for single-file previews.
+            if self.preview_has_diff_controls() {
+                controls = controls.child(self.diff_content_mode_menu(scale, cx));
+            }
+            controls = self.diff_file_controls(controls, is_file_editor, cx);
+        }
+
+        if !is_conflict_resolver && let Some(preview_kind) = surface.toggle_kind {
+            let preview_mode = self.rendered_preview_modes.get(preview_kind);
+            controls = controls.child(crate::view::rendered_preview::mode_toggle(
+                preview_kind,
+                if is_file_editor {
+                    RenderedPreviewMode::Source
+                } else {
+                    preview_mode
+                },
+                is_file_editor.then_some(crate::view::rendered_preview::EDITING_REASON),
+                theme,
+                cx,
+                move |this, mode, window, cx| {
+                    this.rendered_preview_modes.set(preview_kind, mode);
+                    // Rendered rows and source lines occupy different row spaces.
+                    this.diff_search_recompute_matches();
+                    this.restore_diff_panel_focus_after_toolbar_action(window, cx);
+                    cx.notify();
+                },
+            ));
+        }
+
+        if self.has_blocked_remote_markdown_images() {
+            controls = controls.child(
+                components::Button::new(
+                    "markdown_preview_load_all_remote_images",
+                    "Load all images",
+                )
+                .style(components::ButtonStyle::Outlined)
+                .on_click(theme, cx, |this, _e, window, cx| {
+                    this.approve_all_remote_markdown_images(cx);
+                    this.restore_diff_panel_focus_after_toolbar_action(window, cx);
+                })
+                .debug_selector(|| "markdown_preview_load_all_remote_images".to_string()),
+            );
+        }
+
+        let (modes, controls) = if compact && change_navigation.is_some() {
+            (Some(controls), div().flex().items_center())
+        } else {
+            (None, controls)
+        };
+        let controls = self.diff_window_controls(
+            controls,
+            is_conflict_resolver,
+            show_window_actions,
+            window,
+            cx,
+        );
+        self.diff_file_header(title, controls, change_navigation, modes, scale)
+    }
+
+    pub(in crate::view) fn diff_view(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
+        let repo_id = self.active_repo_id();
+        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
+        self.sync_display_tab_width(cx);
+        let tab_width = self.display_tab_width;
+
+        // Intentionally no outer panel header; keep diff controls in the inner header.
+
+        self.begin_image_preview_frame(cx);
+        self.ensure_diagram_search_source(cx);
+        // What the pane shows, as every other question about it answers it.
+        let surface = self.diff_surface();
+        self.settle_held_place();
+        let stream = (surface.body == DiffBody::Stream)
+            .then(|| self.stream_body().cloned())
+            .flatten();
+        let stream_search = stream
+            .as_ref()
+            .map(|stream| self.prepare_stream(stream, theme, cx));
+        let section = self.is_stream_section();
+        let title = (!section).then(|| match &stream {
+            Some(stream) => stream_panel_title(stream.read(cx).title(), theme),
+            None => self.diff_panel_title(theme, cx),
+        });
+        let inline_submodule_diff_active = surface.inline_submodule_diff;
+        let has_submodule_summary = surface.submodule_summary;
+        let untracked_directory_notice = surface
+            .directory_notice
+            .then(|| self.untracked_directory_notice())
+            .flatten();
+        let is_file_preview = surface.file_preview;
+
+        // Browsing a historical commit: tint the header and the content surface
+        // instead of framing the pane, and only while the content on screen is
+        // the browsed commit's.
+        let historical_browse = is_file_preview && self.historical_browse_content_active();
+        let content_bg = if historical_browse {
+            crate::theme::historical_surface_bg(theme, theme.colors.surface.canvas)
+        } else {
+            theme.colors.surface.canvas
+        };
+
+        // Deliberately not gated on `is_file_preview`: that predicate also asks
+        // whether the path is *previewable*, and a file the preview declines
+        // (an unknown extension, say) is still a file the editor can open — it
+        // does its own UTF-8 check and reports the failure in place.
+        let is_file_editor = surface.file_editor;
+        if is_file_editor {
+            self.ensure_file_editor_loaded(cx);
+        } else if is_file_preview {
+            self.ensure_selected_file_preview_loaded(cx);
+        } else if (has_submodule_summary
+            || inline_submodule_diff_active
+            || untracked_directory_notice.is_some())
+            && matches!(self.worktree_preview, Loadable::Loading)
+        {
+            self.worktree_preview_path = None;
+            self.worktree_preview = Loadable::NotLoaded;
+            self.reset_worktree_preview_source_state();
+            self.reset_diff_horizontal_scroll_state();
+        }
+        let wants_file_diff = surface.wants_file_diff;
+        let wants_collapsed_diff = surface.wants_collapsed_diff;
+
+        if self.is_conflict_rendered_markdown_preview_active() {
+            self.ensure_conflict_markdown_preview_cache(cx);
+        }
+        let repo = self.active_repo();
+        let conflict_target = self.active_conflict_target();
+        let (conflict_target_path, conflict_kind) = conflict_target
+            .map(|(path, kind)| (Some(path), kind))
+            .unwrap_or((None, None));
+        let conflict_file_state = match (repo, conflict_target_path.as_deref()) {
+            (Some(repo), Some(path)) => Some(renderable_conflict_file(
+                repo,
+                &self.conflict_resolver,
+                path,
+            )),
+            _ => None,
+        };
+        // Detect binary from the renderable conflict file, including the
+        // same-target cached snapshot we keep during transient reloads.
+        let is_binary_conflict = conflict_file_state
+            .and_then(|state| match state {
+                RenderableConflictFile::File(file) => Some(conflict_file_is_binary(&file)),
+                _ => None,
+            })
+            .unwrap_or(false);
+        let conflict_strategy = Self::conflict_resolver_strategy(conflict_kind, is_binary_conflict);
+        let is_conflict_resolver = conflict_strategy.is_some();
+        let is_conflict_compare = conflict_target_path.is_some() && conflict_strategy.is_none();
+        let rendered_preview_kind =
+            super::super::diff_target_rendered_preview_kind(self.rendered_diff_target());
+        let rendered_view_toggle_kind = surface.toggle_kind;
+        let is_markdown_preview_view = rendered_view_toggle_kind
+            == Some(RenderedPreviewKind::Markdown)
+            && self
+                .rendered_preview_modes
+                .get(RenderedPreviewKind::Markdown)
+                == RenderedPreviewMode::Rendered;
+        let is_diagram_preview_view = rendered_view_toggle_kind
+            == Some(RenderedPreviewKind::Diagram)
+            && self
+                .rendered_preview_modes
+                .get(RenderedPreviewKind::Diagram)
+                == RenderedPreviewMode::Rendered
+            && !is_conflict_resolver
+            && !is_conflict_compare;
+        let is_image_diff_loaded = (wants_file_diff || wants_collapsed_diff)
+            && self
+                .rendered_file_image_diff_loadable()
+                .is_some_and(|file| !matches!(file, Loadable::NotLoaded));
+        let is_image_diff_view = is_image_diff_loaded
+            && (!matches!(rendered_preview_kind, Some(RenderedPreviewKind::Svg))
+                || self.rendered_preview_modes.get(RenderedPreviewKind::Svg)
+                    == RenderedPreviewMode::Rendered);
+
+        let engine_text = self.diff_engine_notice();
+        let engine_notice = if !section
+            && matches!(surface.body, DiffBody::FileDiff | DiffBody::Patch)
+            && !inline_submodule_diff_active
+            && !surface.markdown_preview
+            && !is_image_diff_view
+            && !is_diagram_preview_view
+            && self.effective_diff_engine() == DiffEngine::Difftastic
+            && !self.collapsed_difftastic_has_only_text_changes()
+            && (self.store.policy.engine_label || matches!(engine_text, EngineNotice::Explained(_)))
+        {
+            let mut notice = div()
+                .debug_selector(|| "diff_engine_notice".to_string())
+                .w_full()
+                .flex_none()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .when(self.store.policy.header_divider, |notice| {
+                    notice.border_b_1().border_color(theme.colors.stroke.subtle)
+                })
+                .child(
+                    div()
+                        .debug_selector(|| "diff_engine_notice_label".to_string())
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .whitespace_normal()
+                        .text_xs()
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(engine_text.text()),
+                );
+            if matches!(
+                self.diff_engine_status,
+                DiffEngineStatus::Difftastic {
+                    syntactic_changes: false,
+                    text_differs: true
+                }
+            ) {
+                if self.effective_diff_content_mode() == DiffContentMode::Collapsed {
+                    notice = notice.child(
+                        components::Button::new("difftastic_show_full", "Show full text").on_click(
+                            theme,
+                            cx,
+                            |this, _, _, cx| this.set_diff_content_mode(DiffContentMode::Full, cx),
+                        ),
+                    );
+                }
+                notice = notice.child(
+                    components::Button::new("difftastic_show_line_changes", "Show line changes")
+                        .on_click(theme, cx, |this, _, _, cx| this.show_line_changes(cx)),
+                );
+            }
+            Some(notice)
+        } else {
+            None
+        };
+        let header = title.map(|title| {
+            self.diff_panel_header(
+                title,
+                stream.is_some(),
+                is_conflict_resolver,
+                !is_image_diff_view && !is_diagram_preview_view,
+                window,
+                cx,
+            )
+        });
 
         let (old_large, new_large) = if !is_file_editor
             && !is_conflict_resolver
@@ -2512,7 +2559,6 @@ impl DiffRenderer {
                                                 .markdown_interaction
                                                 .hovered_link
                                                 .clone(),
-                                            change_extents: None,
                                             tasks_editable: self.markdown_preview_tasks_editable(),
                                             disclosures: Some(self.worktree_markdown.disclosures.clone()),
                                             flush_left: false,
@@ -2727,10 +2773,10 @@ impl DiffRenderer {
                             // The body reserves this gutter for its vertical scrollbar; the
                             // header has to reserve it too or the two halves split a wider
                             // box than the rows do and the labels drift off their columns.
-                            let compare_scrollbar_gutter = components::Scrollbar::visible_gutter(
-                                self.diff_scroll.clone(),
-                                components::ScrollbarAxis::Vertical,
-                            );
+                            let two_sided =
+                                file.ours.is_some() && file.theirs.is_some() && !is_binary_conflict;
+                            let (compare_scrollbar, compare_scrollbar_gutter) =
+                                self.conflict_compare_scrollbar(two_sided, window, cx);
                             let columns_header = components::split_columns_header(
                                 theme,
                                 ui_scale_percent,
@@ -2745,7 +2791,6 @@ impl DiffRenderer {
                                 components::empty_state(theme, "Diff", "No conflict diff to show.")
                                     .into_any_element()
                             } else {
-                                let scroll_handle = self.diff_scroll.0.borrow().base_handle.clone();
                                 self.note_diff_list_built(diff_len, window, cx);
                                 let list = uniform_list(
                                     "conflict_compare_diff",
@@ -2782,22 +2827,14 @@ impl DiffRenderer {
                                                     .pr(compare_scrollbar_gutter)
                                                     .child(list),
                                             )
-                                            .child(
-                                                components::Scrollbar::new(
-                                                    "conflict_compare_scrollbar",
-                                                    self.diff_scroll.clone(),
-                                                )
-                                                .always_visible()
-                                                .render(theme),
-                                            )
-                                            .child(
-                                                components::Scrollbar::horizontal(
-                                                    "conflict_compare_hscrollbar",
-                                                    scroll_handle,
-                                                )
-                                                .always_visible()
-                                                .render(theme),
-                                            ),
+                                            .child(compare_scrollbar.render(theme))
+                                            .child(Self::render_diff_horizontal_scrollbar(
+                                                theme,
+                                                "conflict_compare_hscrollbar",
+                                                self.diff_scroll.clone(),
+                                                compare_scrollbar_gutter,
+                                                "conflict_compare_hscrollbar",
+                                            )),
                                     )
                                     .into_any_element()
                             };
@@ -2857,17 +2894,9 @@ impl DiffRenderer {
             .active_context_menu_invoker
             .as_ref()
             .is_some_and(|id| id.as_ref() == "diff_editor_menu");
-        let diff_search_overlay = (!section)
-            .then(|| {
-                self.render_diff_search_overlay(
-                    theme,
-                    ui_scale_percent,
-                    header_height,
-                    stream_search,
-                    cx,
-                )
-            })
-            .flatten();
+        let diff_search_overlay = header.as_ref().and_then(|(_, height)| {
+            self.render_diff_search_overlay(theme, ui_scale_percent, *height, stream_search, cx)
+        });
         let diff_bar = self.diff_bar(repo_id, window, cx);
         let flowing = section && surface.markdown_preview;
         diff_body_frame(flowing)
@@ -2959,7 +2988,7 @@ impl DiffRenderer {
                     cx.notify();
                 }
             }))
-            .when(!section, |d| {
+            .when_some(header, |d, (header, _)| {
                 d.child(
                     header
                         .px_2()

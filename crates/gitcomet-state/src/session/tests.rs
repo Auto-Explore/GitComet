@@ -2401,6 +2401,28 @@ fn persist_ui_settings_round_trips_italic_comments_and_keeps_it_when_unset() {
 }
 
 #[test]
+fn show_marker_map_is_optional_and_survives_unrelated_settings_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    assert_eq!(load_from_path(&path).show_marker_map, None);
+    for enabled in [false, true] {
+        for settings in [
+            UiSettings {
+                show_marker_map: Some(enabled),
+                ..Default::default()
+            },
+            UiSettings {
+                diff_show_line_numbers: Some(!enabled),
+                ..Default::default()
+            },
+        ] {
+            persist_ui_settings_to_path(settings, &path).unwrap();
+            assert_eq!(load_from_path(&path).show_marker_map, Some(enabled));
+        }
+    }
+}
+
+#[test]
 fn persist_ui_settings_round_trips_change_tracking_view() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();

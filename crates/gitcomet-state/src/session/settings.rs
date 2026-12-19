@@ -53,6 +53,7 @@ pub struct UiSettings {
     pub diff_word_wrap: Option<bool>,
     pub diff_tab_size: Option<u8>,
     pub diff_show_line_numbers: Option<bool>,
+    pub show_marker_map: Option<bool>,
     pub remote_markdown_image_policy: Option<String>,
     pub allowed_remote_protocols: Option<BTreeSet<String>>,
     pub check_for_updates_on_startup: Option<bool>,
@@ -256,6 +257,7 @@ pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) 
     apply_setting!(auto_save_file_edits);
     apply_setting!(open_next_file_after_last_change);
     apply_setting!(diff_show_line_numbers);
+    apply_setting!(show_marker_map);
     apply_setting!(change_tracking_height);
     apply_setting!(untracked_height);
     apply_setting!(history_branch_names);

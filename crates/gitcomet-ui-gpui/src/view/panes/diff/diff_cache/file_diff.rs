@@ -2,7 +2,6 @@
 
 use super::paged_rows::{PageCursor, PageLoader, cached_page};
 use super::*;
-use crate::view::diff_utils::scrollbar_markers_from_visible_ranges;
 use gitcomet_core::file_diff::{LineToRowMap, build_file_diff_plan_from_patch};
 use std::io::Read;
 
@@ -422,15 +421,6 @@ pub(in crate::view) struct InlineFileDiffRowRenderData {
     pub(in crate::view) old_line: Option<u32>,
     pub(in crate::view) new_line: Option<u32>,
     pub(in crate::view) text: gitcomet_core::file_diff::FileDiffLineText,
-}
-
-fn file_diff_row_flag(kind: gitcomet_core::file_diff::FileDiffRowKind) -> u8 {
-    match kind {
-        gitcomet_core::file_diff::FileDiffRowKind::Context => 0,
-        gitcomet_core::file_diff::FileDiffRowKind::Add => 1,
-        gitcomet_core::file_diff::FileDiffRowKind::Remove => 2,
-        gitcomet_core::file_diff::FileDiffRowKind::Modify => 3,
-    }
 }
 
 #[derive(Debug)]
@@ -1125,69 +1115,63 @@ impl StreamedFileDiffSource {
 
     // Grouped by visual kind, not by plan run: ignore-whitespace turns whole
     // runs back into context.
-    fn split_change_blocks(&self) -> Arc<[Range<usize>]> {
+    fn change_blocks(&self, layout: DiffViewMode) -> Arc<[Range<usize>]> {
+        use gitcomet_core::domain::DiffLineKind;
+        use gitcomet_core::file_diff::FileDiffRowKind;
         if let Some(structural) = &self.structural {
-            return structural.split_blocks.clone();
+            return match layout {
+                DiffViewMode::Split => structural.split_blocks.clone(),
+                DiffViewMode::Inline => structural.inline_blocks.clone(),
+            };
         }
-        self.split_blocks
+
+        let blocks = match layout {
+            DiffViewMode::Split => &self.split_blocks,
+            DiffViewMode::Inline => &self.inline_blocks,
+        };
+        blocks
             .get_or_init(|| {
                 #[cfg(test)]
                 super::super::change_index::record_source_build();
-                let kinds = &self.split_visual_kinds;
-                crate::view::diff_navigation::change_block_ranges(kinds.len(), |row_ix| {
-                    !matches!(
-                        kinds[row_ix],
-                        gitcomet_core::file_diff::FileDiffRowKind::Context
-                    )
-                })
-                .into()
+                let mut changes = Vec::new();
+                let mut start = None;
+                let mut offset = 0;
+                for run in &self.plan.runs {
+                    let len = match layout {
+                        DiffViewMode::Split => run.row_len(),
+                        DiffViewMode::Inline => run.inline_row_len(),
+                    };
+                    if run.kind() == FileDiffRowKind::Context {
+                        if let Some(first) = start.take() {
+                            changes.push(first..offset);
+                        }
+                        offset += len;
+                        continue;
+                    }
+                    for ix in offset..offset + len {
+                        let changed = match layout {
+                            DiffViewMode::Split => {
+                                self.split_visual_kinds[ix] != FileDiffRowKind::Context
+                            }
+                            DiffViewMode::Inline => matches!(
+                                self.inline_visual_kinds[ix],
+                                DiffLineKind::Add | DiffLineKind::Remove
+                            ),
+                        };
+                        if changed {
+                            start.get_or_insert(ix);
+                        } else if let Some(first) = start.take() {
+                            changes.push(first..ix);
+                        }
+                    }
+                    offset += len;
+                }
+                if let Some(first) = start {
+                    changes.push(first..offset);
+                }
+                changes.into()
             })
             .clone()
-    }
-
-    fn inline_change_blocks(&self) -> Arc<[Range<usize>]> {
-        if let Some(structural) = &self.structural {
-            return structural.inline_blocks.clone();
-        }
-        self.inline_blocks
-            .get_or_init(|| {
-                #[cfg(test)]
-                super::super::change_index::record_source_build();
-                let kinds = &self.inline_visual_kinds;
-                crate::view::diff_navigation::change_block_ranges(kinds.len(), |inline_ix| {
-                    matches!(
-                        kinds[inline_ix],
-                        gitcomet_core::domain::DiffLineKind::Add
-                            | gitcomet_core::domain::DiffLineKind::Remove
-                    )
-                })
-                .into()
-            })
-            .clone()
-    }
-
-    fn split_scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
-        let mut ranges = Vec::new();
-        let mut start = 0usize;
-        while start < self.plan.row_count {
-            let flag = self
-                .split_visual_kind(start)
-                .map(file_diff_row_flag)
-                .unwrap_or(0);
-            let mut end = start.saturating_add(1);
-            while end < self.plan.row_count
-                && self
-                    .split_visual_kind(end)
-                    .map(file_diff_row_flag)
-                    .unwrap_or(0)
-                    == flag
-            {
-                end = end.saturating_add(1);
-            }
-            ranges.push((start, end, flag));
-            start = end;
-        }
-        scrollbar_markers_from_visible_ranges(self.plan.row_count, ranges)
     }
 
     #[cfg(test)]
@@ -1248,11 +1232,7 @@ impl PagedFileDiffRows {
     }
 
     pub(in crate::view) fn change_blocks(&self) -> Arc<[Range<usize>]> {
-        self.source.split_change_blocks()
-    }
-
-    pub(in crate::view) fn scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
-        self.source.split_scrollbar_markers()
+        self.source.change_blocks(DiffViewMode::Split)
     }
 
     pub(in crate::view) fn visual_kind(
@@ -1369,24 +1349,7 @@ impl PagedFileDiffInlineRows {
     }
 
     pub(in crate::view) fn change_blocks(&self) -> Arc<[Range<usize>]> {
-        self.source.inline_change_blocks()
-    }
-
-    pub(in crate::view) fn scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
-        use gitcomet_core::domain::DiffLineKind;
-        let ranges = self
-            .full_visible_map
-            .visible_source_indices()
-            .enumerate()
-            .filter_map(|(ix, src_ix)| {
-                let flag = match self.source.inline_visual_kind(src_ix)? {
-                    DiffLineKind::Add => 1,
-                    DiffLineKind::Remove => 2,
-                    _ => return None,
-                };
-                Some((ix, ix + 1, flag))
-            });
-        scrollbar_markers_from_visible_ranges(self.full_visible_map.visible_len(), ranges)
+        self.source.change_blocks(DiffViewMode::Inline)
     }
 
     pub(in crate::view) fn visual_kind(

@@ -175,6 +175,58 @@ fn spaced_query_edits(edits: &[(usize, &'static str, &'static str)]) -> (String,
 }
 
 #[gpui::test]
+fn collapsed_case_toggle_and_menu_follow_horizontal_scroll(cx: &mut gpui::TestAppContext) {
+    let (patch, old, new) = spaced_query_edits(&[
+        (5, "SELECT name", "select name"),
+        (16, "FROM users", "FROM accounts"),
+    ]);
+    let wide = "long line ".repeat(80);
+    let (view, renderer, cx) = open_diff(
+        cx,
+        "ignore_case_scroll",
+        DiffViewMode::Inline,
+        DiffArea::Unstaged,
+        (
+            patch.replace("line 15", &wide),
+            old.replace("line 15", &wide),
+            new.replace("line 15", &wide),
+        ),
+    );
+    set_diff_content_mode_for_test(cx, &view, DiffContentMode::Collapsed);
+    let toggle = "diff_case_show_4";
+    let before = cx.debug_bounds(toggle).unwrap();
+    let handle = cx.update(|_, app| {
+        renderer
+            .read(app)
+            .diff_scroll
+            .0
+            .borrow()
+            .base_handle
+            .clone()
+    });
+    handle.set_offset(gpui::point(gpui::px(-64.), gpui::px(0.)));
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.debug_bounds(toggle).unwrap().left(),
+        before.left() - gpui::px(64.)
+    );
+    click_control(cx, toggle, gpui::MouseButton::Right);
+    cx.update(|_, app| {
+        assert!(matches!(
+            view.read(app)
+                .popover_host
+                .read(app)
+                .popover_kind_for_tests(),
+            Some(PopoverKind::DiffHunkMenu { src_ix: 4, .. })
+        ));
+    });
+    cx.simulate_keystrokes("escape");
+    draw_and_drain_test_window(cx);
+    click_control(cx, toggle, gpui::MouseButton::Left);
+    assert!(cx.debug_bounds("diff_case_hide_4").is_some());
+}
+
+#[gpui::test]
 fn collapsed_case_hunks_can_be_shown_independently_across_context_and_layout_changes(
     cx: &mut gpui::TestAppContext,
 ) {

@@ -14,6 +14,7 @@
 //! handing the flowing renderer the same indices the row grid used keeps every
 //! one of them working without a second code path.
 
+mod change_offsets;
 use super::history::{
     MARKDOWN_PREVIEW_BASE_FONT_PX, MARKDOWN_PREVIEW_BLOCKQUOTE_BAR_WIDTH_PX,
     MARKDOWN_PREVIEW_CONTENT_PAD_X_PX, MARKDOWN_PREVIEW_INDENT_STEP_PX,
@@ -30,6 +31,7 @@ use crate::view::markdown_preview::{
     MarkdownTableCellPart, MarkdownTaskMarker, MarkdownTextAlign, markdown_document_blocks,
 };
 use crate::view::perf::{self, ViewPerfRenderLane};
+use change_offsets::ChangeOffsets;
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -76,8 +78,6 @@ pub(in crate::view) struct MarkdownDocumentContext {
     pub(in crate::view) diagram_heights: crate::view::diagram_preview::block::DiagramHeights,
     /// The link under the pointer.
     pub(in crate::view) hovered_link: Option<crate::view::rows::MarkdownPreviewHoveredLink>,
-    /// Where changed blocks were laid out, for the diff's scrollbar markers.
-    pub(in crate::view) change_extents: Option<MarkdownChangeExtents>,
     /// Whether a task checkbox click writes to the file: only a document parsed
     /// from the working-tree file itself, so its byte offsets are the disk's.
     pub(in crate::view) tasks_editable: bool,
@@ -87,22 +87,62 @@ pub(in crate::view) struct MarkdownDocumentContext {
     pub(in crate::view) flush_left: bool,
 }
 
-/// Vertical extents of changed blocks in scroll-content coordinates, placed
-/// from the heights the windowed column keeps, so scrollbar markers sit where
-/// the changes are drawn — or will be — rather than where a row count guesses.
-#[derive(Clone, Default)]
-pub(in crate::view) struct MarkdownChangeExtents(
-    std::rc::Rc<std::cell::RefCell<Vec<(f32, f32, u8)>>>,
-);
+struct ChangeRecorder<'a> {
+    offsets: &'a mut ChangeOffsets,
+    record: &'a mut dyn FnMut(Pixels, Pixels, usize, u8),
+}
 
-impl MarkdownChangeExtents {
-    /// The extents the last frame recorded, leaving the list empty for this one.
-    pub(in crate::view) fn take(&self) -> Vec<(f32, f32, u8)> {
-        std::mem::take(&mut self.0.borrow_mut())
-    }
-
-    fn record(&self, top: f32, bottom: f32, flag: u8) {
-        self.0.borrow_mut().push((top, bottom, flag));
+impl ChangeRecorder<'_> {
+    fn block(
+        &mut self,
+        item: usize,
+        top: Pixels,
+        bottom: Pixels,
+        gap: Pixels,
+        rows: Range<usize>,
+        documents: &[&MarkdownPreviewDocument],
+    ) {
+        let mut flags = 0;
+        let top = top + gap;
+        let mut first = rows.start;
+        for ix in rows.start..=rows.end {
+            let mut change = 0;
+            if ix < rows.end {
+                for doc in documents {
+                    if let Some(row) = doc.rows.get(ix) {
+                        if row.diagram.is_some() {
+                            self.offsets.record_diagram(item);
+                        }
+                        if !matches!(row.kind, MarkdownPreviewRowKind::Spacer) {
+                            change |= crate::view::markdown_preview::scrollbar_flag_for_change_hint(
+                                row.change_hint,
+                            );
+                        }
+                    }
+                }
+            }
+            if change != 0 {
+                if flags == 0 {
+                    first = ix;
+                }
+                flags |= change;
+            } else if flags != 0 {
+                let fraction = |row: usize| (row - rows.start) as f32 / rows.len() as f32;
+                let start = fraction(first);
+                let end = fraction(ix);
+                if first != rows.start || ix != rows.end {
+                    self.offsets.record_rows(first..ix, gap);
+                }
+                self.offsets.record(item, start..end);
+                (self.record)(
+                    top + (bottom - top) * start,
+                    top + (bottom - top) * end,
+                    first,
+                    flags,
+                );
+                flags = 0;
+            }
+        }
     }
 }
 
@@ -138,12 +178,15 @@ pub(in crate::view) struct MarkdownDocumentLayoutCache(Rc<std::cell::RefCell<Mar
 
 #[derive(Default)]
 struct MarkdownItemHeights {
+    revision: u64,
     /// The items the heights describe: the document's address and how many.
     key: (usize, usize),
     fonts: crate::bundled_fonts::FontGeneration,
     /// The width they were measured at; text re-flows at another.
     width: Option<Pixels>,
-    measured: Vec<Option<Pixels>>,
+    split: Option<(Pixels, f32)>,
+    items: Vec<ItemHeight>,
+    change_offsets: Option<Box<ChangeOffsets>>,
     /// Where the column began in the scroll content, as last drawn.
     top: Pixels,
     /// The window's height, which sets how far past the viewport text keeps
@@ -153,13 +196,68 @@ struct MarkdownItemHeights {
     anchor: Option<(usize, Pixels)>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct ItemHeight {
+    height: Pixels,
+    measured: bool,
+}
+
+fn total_height(items: &[ItemHeight]) -> Pixels {
+    items.iter().map(|item| item.height).sum()
+}
+
+impl MarkdownItemHeights {
+    fn reset_measurements(&mut self, width: Option<Pixels>) {
+        self.width = width;
+        self.items.fill(ItemHeight::default());
+        self.change_offsets = None;
+    }
+
+    fn refresh_estimates(&mut self, estimate: impl Fn(usize, Option<Pixels>) -> Pixels) {
+        if let Some(offsets) = &mut self.change_offsets {
+            for n in 0..offsets.diagrams.len() {
+                let ix = offsets.diagrams[n];
+                let item = &mut self.items[ix];
+                if !item.measured {
+                    let height = estimate(ix, self.width);
+                    if height != item.height {
+                        offsets.shift(ix, height - item.height);
+                        item.height = height;
+                        self.revision = self.revision.wrapping_add(1);
+                    }
+                }
+            }
+        } else {
+            for (ix, item) in self.items.iter_mut().enumerate() {
+                if !item.measured {
+                    item.height = estimate(ix, self.width);
+                }
+            }
+        }
+    }
+
+    fn record_height(&mut self, ix: usize, height: Pixels) -> bool {
+        let Some(item) = self.items.get_mut(ix) else {
+            return false;
+        };
+        let delta = height - item.height;
+        if item.measured && delta.abs() <= px(0.5) {
+            return false;
+        }
+        if let Some(offsets) = &mut self.change_offsets {
+            offsets.shift(ix, delta);
+        }
+        *item = ItemHeight {
+            height,
+            measured: true,
+        };
+        true
+    }
+}
+
 /// One frame's plan for a windowed column.
 struct MarkdownWindow {
-    heights: Vec<Pixels>,
-    /// Where the column began in the scroll content, as last drawn.
-    top: Pixels,
-    /// Items laid out in the column: those around the viewport whose place
-    /// is known exactly.
+    key: (usize, usize),
     flow: Range<usize>,
     /// Items above the viewport that have never been drawn, laid out out of
     /// sight to learn their height without moving what is in view.
@@ -167,6 +265,78 @@ struct MarkdownWindow {
 }
 
 impl MarkdownDocumentLayoutCache {
+    fn record(
+        &self,
+        key: (usize, usize),
+        items: impl Iterator<Item = (usize, Bounds<Pixels>)>,
+        view: Option<&crate::view::markdown_interaction::MarkdownInteraction>,
+        window: &mut Window,
+    ) {
+        let mut layout = self.0.borrow_mut();
+        if layout.key != key {
+            return;
+        }
+        let mut changed = false;
+        for (ix, bounds) in items {
+            if layout
+                .width
+                .is_none_or(|known| (known - bounds.size.width).abs() > px(0.5))
+            {
+                // Text re-flows at a new width, so every height taken at the
+                // old one is stale.
+                layout.reset_measurements(Some(bounds.size.width));
+                changed = true;
+            }
+            changed |= layout.record_height(ix, bounds.size.height);
+        }
+        if changed {
+            layout.revision = layout.revision.wrapping_add(1);
+            drop(layout);
+            // `refresh` is a no-op mid-draw; the corrected spacers show next
+            // frame.
+            match view.cloned() {
+                Some(view) => window.on_next_frame(move |_, cx| view.notify(cx)),
+                None => window.request_animation_frame(),
+            }
+        }
+    }
+
+    pub(in crate::view) fn forget_width(&self) {
+        let mut layout = self.0.borrow_mut();
+        if layout.width.is_some() {
+            layout.reset_measurements(None);
+            layout.revision = layout.revision.wrapping_add(1);
+        }
+    }
+
+    pub(in crate::view) fn clear_change_offsets(&self) {
+        self.0.borrow_mut().change_offsets = None;
+    }
+
+    pub(in crate::view) fn apply_change_offsets(
+        &self,
+        shift: impl FnMut(usize, Pixels, Pixels),
+    ) -> bool {
+        let mut layout = self.0.borrow_mut();
+        let Some(offsets) = &mut layout.change_offsets else {
+            return false;
+        };
+        offsets.apply(shift);
+        true
+    }
+
+    #[cfg(test)]
+    pub(in crate::view) fn record_block_height(&self, ix: usize, height: Pixels) {
+        let mut layout = self.0.borrow_mut();
+        if layout.record_height(ix, height) {
+            layout.revision = layout.revision.wrapping_add(1);
+        }
+    }
+
+    pub(in crate::view) fn revision(&self) -> u64 {
+        self.0.borrow().revision
+    }
+
     pub(in crate::view) fn clear_anchor(&self) {
         self.0.borrow_mut().anchor = None;
     }
@@ -182,36 +352,34 @@ impl MarkdownDocumentLayoutCache {
     fn plan(
         &self,
         key: (usize, usize),
-        count: usize,
+        split: Option<(Pixels, f32)>,
         scroll: Option<&gpui::ScrollHandle>,
         target: Option<usize>,
         estimate: impl Fn(usize, Option<Pixels>) -> Pixels,
     ) -> MarkdownWindow {
         let mut inner = self.0.borrow_mut();
-        if inner.key != key || inner.measured.len() != count {
+        let count = key.1;
+        if inner.key != key {
             *inner = MarkdownItemHeights {
+                revision: inner.revision.wrapping_add(1),
                 key,
-                measured: vec![None; count],
+                items: vec![ItemHeight::default(); count],
                 window_height: inner.window_height,
                 ..MarkdownItemHeights::default()
             };
         }
         let fonts = crate::bundled_fonts::FontGeneration::current();
-        if inner.fonts != fonts {
+        if inner.fonts != fonts || inner.split != split {
             inner.fonts = fonts;
-            inner.measured.fill(None);
+            inner.split = split;
+            inner.revision = inner.revision.wrapping_add(1);
+            let width = inner.width;
+            inner.reset_measurements(width);
         }
-        let width = inner.width;
-        let heights: Vec<Pixels> = inner
-            .measured
-            .iter()
-            .enumerate()
-            .map(|(ix, measured)| measured.unwrap_or_else(|| estimate(ix, width)))
-            .collect();
+        inner.refresh_estimates(estimate);
         let Some(scroll) = scroll else {
             return MarkdownWindow {
-                heights,
-                top: inner.top,
+                key,
                 flow: 0..count,
                 measure: Vec::new(),
             };
@@ -221,7 +389,7 @@ impl MarkdownDocumentLayoutCache {
         if let Some((anchor, anchor_top)) = inner.anchor
             && anchor < count
         {
-            let now: Pixels = heights[..anchor].iter().copied().sum();
+            let now = total_height(&inner.items[..anchor]);
             let moved = now - anchor_top;
             if moved != px(0.0) {
                 let offset = scroll.offset();
@@ -247,11 +415,11 @@ impl MarkdownDocumentLayoutCache {
         let mut first = None;
         let mut anchor = None;
         let mut end = 0;
-        for (ix, height) in heights.iter().enumerate() {
+        for (ix, item) in inner.items.iter().enumerate() {
             if y >= to {
                 break;
             }
-            let bottom = y + *height;
+            let bottom = y + item.height;
             if bottom > from && first.is_none() {
                 first = Some(ix);
             }
@@ -275,20 +443,19 @@ impl MarkdownDocumentLayoutCache {
             first = target.saturating_sub(1);
             end = (target + 2).min(count);
         }
-        inner.anchor = Some((anchor, heights[..anchor].iter().copied().sum()));
+        inner.anchor = Some((anchor, total_height(&inner.items[..anchor])));
         // Items above the viewport whose height is known lay out exactly where
         // the spacer would have put them, so the run of them just above it
         // joins the column; the rest are measured out of sight.
         let mut start = anchor;
-        while start > first && inner.measured[start - 1].is_some() {
+        while start > first && inner.items[start - 1].measured {
             start -= 1;
         }
         let measure = (first..start)
-            .filter(|ix| inner.measured[*ix].is_none())
+            .filter(|ix| !inner.items[*ix].measured)
             .collect();
         MarkdownWindow {
-            heights,
-            top: inner.top,
+            key,
             flow: start..end,
             measure,
         }
@@ -300,14 +467,18 @@ impl MarkdownDocumentLayoutCache {
 /// while laying them out are recorded, and drawn from the next frame.
 fn windowed_column(
     context: &MarkdownDocumentContext,
-    key: (usize, usize),
-    window: &MarkdownWindow,
+    window: MarkdownWindow,
     mut render_item: impl FnMut(usize) -> AnyElement,
 ) -> gpui::Div {
-    let heights = &window.heights;
-    let flow = window.flow.clone();
-    let leading: Pixels = heights[..flow.start].iter().copied().sum();
-    let trailing: Pixels = heights[flow.end..].iter().copied().sum();
+    let key = window.key;
+    let flow = window.flow;
+    let (leading, trailing) = {
+        let layout = context.layout.0.borrow();
+        (
+            total_height(&layout.items[..flow.start]),
+            total_height(&layout.items[flow.end..]),
+        )
+    };
     let mut column = div()
         .relative()
         .flex()
@@ -322,43 +493,6 @@ fn windowed_column(
     column = column.child(div().flex_none().w_full().h(trailing));
 
     let cache = context.layout.clone();
-    let view = context.view.clone();
-    let record = move |cache: &MarkdownDocumentLayoutCache,
-                       items: &[(usize, Bounds<Pixels>)],
-                       window: &mut Window| {
-        let mut layout = cache.0.borrow_mut();
-        if layout.key != key {
-            return;
-        }
-        let mut changed = false;
-        for (ix, bounds) in items {
-            if layout
-                .width
-                .is_none_or(|known| (known - bounds.size.width).abs() > px(0.5))
-            {
-                // Text re-flows at a new width, so every height taken at the
-                // old one is stale.
-                layout.width = Some(bounds.size.width);
-                layout.measured.fill(None);
-                changed = true;
-            }
-            if let Some(slot) = layout.measured.get_mut(*ix)
-                && slot.is_none_or(|known| (known - bounds.size.height).abs() > px(0.5))
-            {
-                *slot = Some(bounds.size.height);
-                changed = true;
-            }
-        }
-        drop(layout);
-        if changed {
-            // `refresh` is a no-op mid-draw; the corrected spacers show next
-            // frame.
-            match view.clone() {
-                Some(view) => window.on_next_frame(move |_, cx| view.notify(cx)),
-                None => window.request_animation_frame(),
-            }
-        }
-    };
 
     if !window.measure.is_empty() {
         let mut layer = div()
@@ -374,12 +508,16 @@ fn windowed_column(
             layer = layer.child(render_item(*ix));
         }
         context.row_boxes.0.paused.set(false);
-        let measured = window.measure.clone();
+        let measured = window.measure;
         let cache = cache.clone();
-        let record = record.clone();
+        let view = context.view.clone();
         column = column.child(layer.on_children_prepainted(move |bounds, window, _cx| {
-            let items: Vec<_> = measured.iter().copied().zip(bounds).collect();
-            record(&cache, &items, window);
+            cache.record(
+                key,
+                measured.iter().copied().zip(bounds),
+                view.as_ref(),
+                window,
+            );
         }));
     }
 
@@ -387,6 +525,7 @@ fn windowed_column(
     let planned_offset = scroll.as_ref().map(gpui::ScrollHandle::offset);
     let viewport_view = context.view.clone();
     let revealing = context.reveal.pending().is_some();
+    let row_boxes = context.row_boxes.clone();
     column.on_children_prepainted(move |bounds, window, _cx| {
         let Some((spacer, rest)) = bounds.split_first() else {
             return;
@@ -411,8 +550,21 @@ fn windowed_column(
             }
             layout.window_height = window.viewport_size().height;
         }
-        let items: Vec<_> = flow.clone().zip(rest.iter().copied()).collect();
-        record(&cache, &items, window);
+        cache.record(
+            key,
+            flow.clone().zip(rest.iter().copied()),
+            viewport_view.as_ref(),
+            window,
+        );
+        {
+            let mut layout = cache.0.borrow_mut();
+            if let Some(offsets) = &mut layout.change_offsets
+                && offsets.measure_rows(flow.clone(), rest, &row_boxes)
+            {
+                layout.revision = layout.revision.wrapping_add(1);
+                repositioned = true;
+            }
+        }
         if repositioned
             || scroll
                 .as_ref()
@@ -537,7 +689,6 @@ impl MarkdownDocumentContext {
             scroll: None,
             diagram_heights: Default::default(),
             hovered_link: None,
-            change_extents: None,
             tasks_editable: false,
             disclosures: None,
             flush_left: false,
@@ -555,18 +706,113 @@ impl MarkdownDocumentContext {
         self.estimated_blocks_height(document, &blocks, Some(width))
     }
 
-    pub(in crate::view) fn estimated_diff_height(
+    pub(in crate::view) fn measure_diff(
         &self,
         diff: &MarkdownPreviewDiff,
         width: Pixels,
-        split: bool,
+        split: Option<(Pixels, f32)>,
+        origin: Pixels,
+        record: Option<&mut dyn FnMut(Pixels, Pixels, usize, u8)>,
     ) -> Pixels {
-        if !split {
-            return self.estimated_blocks_height(&diff.inline, &diff.inline_blocks, Some(width));
+        self.layout.clear_change_offsets();
+        if let Some(columns) = split {
+            self.plan_bands(diff, columns);
+        } else {
+            self.plan_blocks(&diff.inline, &diff.inline_blocks, Some(width));
         }
-        (0..diff.bands.len())
-            .map(|ix| self.estimated_band_height(diff, ix, Some(width)))
-            .sum()
+        if let Some(record) = record {
+            self.record_changes(diff, split.is_some(), origin, record);
+        }
+        total_height(&self.layout.0.borrow().items)
+    }
+
+    pub(in crate::view) fn record_changes(
+        &self,
+        diff: &MarkdownPreviewDiff,
+        split: bool,
+        mut top: Pixels,
+        record: &mut dyn FnMut(Pixels, Pixels, usize, u8),
+    ) {
+        let mut layout = self.layout.0.borrow_mut();
+        let mut offsets = Box::<ChangeOffsets>::default();
+        let mut changes = ChangeRecorder {
+            offsets: &mut offsets,
+            record,
+        };
+        if split {
+            for (ix, (band, item)) in diff.bands.iter().zip(&layout.items).enumerate() {
+                changes.block(
+                    ix,
+                    top,
+                    top + item.height,
+                    self.band_gap(diff, ix),
+                    band.rows.clone(),
+                    &[&diff.old, &diff.new],
+                );
+                top += item.height;
+            }
+        } else {
+            for (ix, (block, item)) in diff.inline_blocks.iter().zip(&layout.items).enumerate() {
+                changes.block(
+                    ix,
+                    top,
+                    top + item.height,
+                    if ix == 0 {
+                        px(0.)
+                    } else {
+                        gap_above(block, self)
+                    },
+                    block.row_range(),
+                    &[&diff.inline],
+                );
+                top += item.height;
+            }
+        }
+        layout.change_offsets = Some(offsets);
+    }
+
+    fn plan_bands(&self, diff: &MarkdownPreviewDiff, split: (Pixels, f32)) -> MarkdownWindow {
+        // Bands are what a split frame builds or skips: a band never cuts a block
+        // on either side, and its taller side sets its height.
+        let key = (std::ptr::from_ref(diff) as usize, diff.bands.len());
+
+        let target = self
+            .reveal
+            .pending()
+            .and_then(|row| diff.bands.iter().position(|band| band.rows.contains(&row)));
+        self.layout
+            .plan(key, Some(split), self.scroll.as_ref(), target, |ix, _| {
+                self.estimated_band_height(diff, ix, split)
+            })
+    }
+
+    fn plan_blocks(
+        &self,
+        document: &MarkdownPreviewDocument,
+        blocks: &[MarkdownBlock],
+        estimate_width: Option<Pixels>,
+    ) -> MarkdownWindow {
+        let key = (std::ptr::from_ref(document) as usize, blocks.len());
+        let gap = |ix: usize| {
+            if ix > 0 {
+                gap_above(&blocks[ix], self)
+            } else {
+                px(0.0)
+            }
+        };
+        // A reveal waits on the block holding its row — or, for alignment padding,
+        // the block after it.
+        let target = self.reveal.pending().map(|row| {
+            blocks
+                .iter()
+                .position(|block| row < block.row_range().end)
+                .unwrap_or(blocks.len().saturating_sub(1))
+        });
+        self.layout
+            .plan(key, None, self.scroll.as_ref(), target, |ix, width| {
+                gap(ix)
+                    + estimated_block_height(document, &blocks[ix], self, width.or(estimate_width))
+            })
     }
 
     fn estimated_blocks_height(
@@ -589,26 +835,32 @@ impl MarkdownDocumentContext {
             .sum()
     }
 
+    fn band_gap(&self, diff: &MarkdownPreviewDiff, ix: usize) -> Pixels {
+        if ix == 0 {
+            return px(0.);
+        }
+        let band = &diff.bands[ix];
+        diff.old_blocks[band.old_blocks.clone()]
+            .first()
+            .or_else(|| diff.new_blocks[band.new_blocks.clone()].first())
+            .map_or(px(0.), |block| gap_above(block, self))
+    }
+
     fn estimated_band_height(
         &self,
         diff: &MarkdownPreviewDiff,
         ix: usize,
-        width: Option<Pixels>,
+        (width, ratio): (Pixels, f32),
     ) -> Pixels {
         let band = &diff.bands[ix];
         let old = &diff.old_blocks[band.old_blocks.clone()];
         let new = &diff.new_blocks[band.new_blocks.clone()];
-        let gap = if ix == 0 {
-            px(0.0)
-        } else {
-            old.first()
-                .or_else(|| new.first())
-                .map_or(px(0.0), |block| gap_above(block, self))
-        };
-        let width = width.map(|w| w / 2.0);
+        let gap = self.band_gap(diff, ix);
+        let left = Some(width * ratio);
+        let right = Some(width * (1. - ratio));
         gap + self
-            .estimated_blocks_height(&diff.old, old, width)
-            .max(self.estimated_blocks_height(&diff.new, new, width))
+            .estimated_blocks_height(&diff.old, old, left)
+            .max(self.estimated_blocks_height(&diff.new, new, right))
     }
 }
 
@@ -981,56 +1233,17 @@ pub(in crate::view) fn render_markdown_document_with_blocks(
 }
 
 /// The split markdown diff: each band's old and new blocks side by side, so
-/// the shorter side of a band is left blank and the two stay lined up. The old
-/// side takes `split_ratio` of the width.
+/// the shorter side of a band is left blank and the two stay lined up.
 pub(in crate::view) fn render_markdown_diff_split(
     tab_width: usize,
     diff: &MarkdownPreviewDiff,
     left: &MarkdownDocumentContext,
     right: &MarkdownDocumentContext,
-    split_ratio: f32,
+    split: (Pixels, f32),
 ) -> AnyElement {
     let divider = left.theme.colors.stroke.default;
-
-    // Bands are what a split frame builds or skips: a band never cuts a block
-    // on either side, and its taller side sets its height.
-    let key = (std::ptr::from_ref(diff) as usize, diff.bands.len());
-
-    let target = left
-        .reveal
-        .pending()
-        .and_then(|row| diff.bands.iter().position(|band| band.rows.contains(&row)));
-    let window = left.layout.plan(
-        key,
-        diff.bands.len(),
-        left.scroll.as_ref(),
-        target,
-        |ix, width| left.estimated_band_height(diff, ix, width),
-    );
-    if let Some(extents) = left.change_extents.as_ref() {
-        let mut top = window.top;
-        for (band, height) in diff.bands.iter().zip(&window.heights) {
-            let flag = [
-                (&diff.old, &diff.old_blocks[band.old_blocks.clone()]),
-                (&diff.new, &diff.new_blocks[band.new_blocks.clone()]),
-            ]
-            .into_iter()
-            .flat_map(|(document, blocks)| {
-                blocks.iter().flat_map(move |block| {
-                    document.rows.get(block.row_range()).into_iter().flatten()
-                })
-            })
-            .fold(0u8, |flag, row| {
-                flag | crate::view::markdown_preview::scrollbar_flag_for_change_hint(
-                    row.change_hint,
-                )
-            });
-            if flag != 0 {
-                extents.record(f32::from(top), f32::from(top + *height), flag);
-            }
-            top += *height;
-        }
-    }
+    let split_ratio = split.1;
+    let window = left.plan_bands(diff, split);
     perf::record_row_batch(
         ViewPerfRenderLane::MarkdownPreview,
         diff.old.rows.len().max(diff.new.rows.len()),
@@ -1119,7 +1332,7 @@ pub(in crate::view) fn render_markdown_diff_split(
         .into_any_element()
     };
     let column = document_pointer_listeners(
-        windowed_column(left, key, &window, render_band)
+        windowed_column(left, window, render_band)
             .text_size(scaled(MARKDOWN_PREVIEW_BASE_FONT_PX, left))
             .text_color(left.theme.colors.foreground.primary),
         left,
@@ -1213,49 +1426,7 @@ fn render_windowed_block_column(
     blocks: &[MarkdownBlock],
     context: &MarkdownDocumentContext,
 ) -> gpui::Div {
-    let key = (std::ptr::from_ref(document) as usize, blocks.len());
-    let gap = |ix: usize| {
-        if ix > 0 {
-            gap_above(&blocks[ix], context)
-        } else {
-            px(0.0)
-        }
-    };
-    // A reveal waits on the block holding its row — or, for alignment padding,
-    // the block after it.
-    let target = context.reveal.pending().map(|row| {
-        blocks
-            .iter()
-            .position(|block| row < block.row_range().end)
-            .unwrap_or(blocks.len().saturating_sub(1))
-    });
-    let window = context.layout.plan(
-        key,
-        blocks.len(),
-        context.scroll.as_ref(),
-        target,
-        |ix, width| gap(ix) + estimated_block_height(document, &blocks[ix], context, width),
-    );
-
-    // Scrollbar markers need every changed block, drawn or not, so they are
-    // placed from the heights rather than from layout.
-    if let Some(extents) = context.change_extents.as_ref() {
-        let mut top = window.top;
-        for (ix, (block, height)) in blocks.iter().zip(&window.heights).enumerate() {
-            let flag =
-                RowRun::new(document, block.row_range())
-                    .iter()
-                    .fold(0u8, |flag, (_, row)| {
-                        flag | crate::view::markdown_preview::scrollbar_flag_for_change_hint(
-                            row.change_hint,
-                        )
-                    });
-            if flag != 0 {
-                extents.record(f32::from(top + gap(ix)), f32::from(top + *height), flag);
-            }
-            top += *height;
-        }
-    }
+    let window = context.plan_blocks(document, blocks, None);
     perf::record_row_batch(
         ViewPerfRenderLane::MarkdownPreview,
         document.rows.len(),
@@ -1265,7 +1436,7 @@ fn render_windowed_block_column(
             .sum(),
     );
 
-    windowed_column(context, key, &window, |ix| {
+    windowed_column(context, window, |ix| {
         let rows_from = ix
             .checked_sub(1)
             .map_or(0, |previous| blocks[previous].row_range().end);
@@ -2924,6 +3095,71 @@ fn content_inset(context: &MarkdownDocumentContext) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_map_keeps_change_types_and_distinct_locations() {
+        for (old, new, expected) in [
+            ("", "# New\n", vec![(0, 1)]),
+            ("# Gone\n", "", vec![(0, 2)]),
+            ("old\n", "new\n", vec![(0, 3)]),
+            (
+                "- old one\n- keep two\n- keep three\n- keep four\n- old five\n",
+                "- new one\n- keep two\n- keep three\n- keep four\n- new five\n",
+                vec![(0, 3), (4, 3)],
+            ),
+        ] {
+            let preview =
+                crate::view::markdown_preview::build_markdown_diff_preview(old, new).unwrap();
+            let context = MarkdownDocumentContext::detached(AppTheme::gitcomet_dark(), 100);
+            let mut markers = Vec::new();
+            let height = context.measure_diff(
+                &preview,
+                px(800.),
+                Some((px(800.), 0.5)),
+                px(10.),
+                Some(&mut |top, bottom, row, flags| {
+                    assert!(bottom > top && top >= px(10.));
+                    markers.push((row, flags));
+                }),
+            );
+            assert!(height > px(0.));
+            assert_eq!(markers, expected);
+        }
+    }
+
+    #[test]
+    fn markdown_map_uses_measured_heights_and_the_document_origin() {
+        let preview = crate::view::markdown_preview::build_markdown_diff_preview(
+            "One\n\nThree\n",
+            "One\n\nModified\n\nThree\n",
+        )
+        .unwrap();
+        let context = MarkdownDocumentContext::detached(AppTheme::gitcomet_dark(), 100);
+        context.plan_bands(&preview, (px(800.), 0.5));
+        let gap = context.band_gap(&preview, 1);
+        assert!(gap > px(0.));
+        context.layout.record_block_height(0, px(790.) - gap);
+        context.layout.record_block_height(1, px(50.) + gap);
+        let mut spans = Vec::new();
+        context.record_changes(&preview, true, px(10.), &mut |top, bottom, _, _| {
+            spans.push(top..bottom)
+        });
+        assert_eq!(spans, [px(800.)..px(850.)]);
+    }
+
+    #[test]
+    fn a_warm_stream_reuses_unmeasured_block_estimates() {
+        let layout = MarkdownDocumentLayoutCache::default();
+        let count = 10_000;
+        let key = (18, count);
+        layout.plan(key, None, None, None, |_, _| px(41.));
+        layout.0.borrow_mut().change_offsets = Some(Box::default());
+        layout.record_block_height(0, px(34.));
+        let window = layout.plan(key, None, None, None, |_, _| {
+            panic!("the width is unchanged")
+        });
+        assert_eq!(window.flow, 0..count);
+    }
 
     fn image_search_query(
         text: &str,

@@ -202,11 +202,7 @@ fn single_side_file_rows_hide_markers_but_an_existing_empty_file_keeps_them(
         );
         cx.update(|_, app| {
             let pane = renderer.read(app);
-            assert_eq!(
-                pane.diff_scrollbar_markers_cache.is_empty(),
-                single,
-                "{rev}"
-            );
+            assert_eq!(pane.marker_spans().is_none(), single, "{rev}");
             assert_eq!(pane.diff_view == DiffViewMode::Inline, single, "{rev}");
         });
         assert_eq!(

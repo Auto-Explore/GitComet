@@ -312,7 +312,7 @@ impl DiffRenderer {
             diff_visible_is_file_view: false,
             diff_visible_projection_rev: 0,
             diff_visible_cache_projection_rev: u64::MAX,
-            diff_scrollbar_markers_cache: Vec::new(),
+            marker_maps: None,
             diff_word_highlights: Vec::new(),
             diff_word_highlights_inflight: None,
             diff_file_stats: Vec::new(),

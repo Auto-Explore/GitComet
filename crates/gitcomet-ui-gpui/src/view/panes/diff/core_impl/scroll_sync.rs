@@ -334,10 +334,7 @@ pub(super) fn maybe_sync_synced_scroll_offsets_with_master<const N: usize>(
 
 impl DiffRenderer {
     pub(super) fn diff_split_scroll_handles(&self) -> [ScrollHandle; 2] {
-        [
-            uniform_list_base_handle(&self.diff_scroll),
-            uniform_list_base_handle(&self.diff_split_right_scroll),
-        ]
+        self.diff_list_handles().map(uniform_list_base_handle)
     }
 
     pub(super) fn conflict_preview_scroll_handles(&self) -> [ScrollHandle; 4] {
@@ -529,10 +526,8 @@ impl DiffRenderer {
     /// The columns the diff lays out in `mode`.
     pub(in crate::view) fn diff_columns_for(&self, mode: DiffViewMode) -> DiffColumns {
         let width = self.main_pane_content_width();
-        let gutter = self.diff_vertical_scrollbar_gutter_for_column(
-            DiffHorizontalScrollColumn::Primary,
-            self.diff_scroll.clone(),
-        );
+        let gutter =
+            self.diff_vertical_scrollbar_gutter_for_column(DiffHorizontalScrollColumn::Primary);
         match mode {
             DiffViewMode::Inline => DiffColumns {
                 split: width,
@@ -551,7 +546,16 @@ impl DiffRenderer {
                 DiffColumns {
                     split,
                     widths: [left, right],
-                    gutters: if synced { [px(0.0); 2] } else { [gutter; 2] },
+                    gutters: if synced {
+                        [px(0.0); 2]
+                    } else {
+                        [
+                            gutter,
+                            self.diff_vertical_scrollbar_gutter_for_column(
+                                DiffHorizontalScrollColumn::SplitRight,
+                            ),
+                        ]
+                    },
                     shared_gutter,
                 }
             }

@@ -25,6 +25,21 @@ use gitcomet_state::msg::FetchMsg;
 /// differs locally is reported, never moved.
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
 
+impl ContextMenuAction {
+    fn keeps_diff_menu_open(&self) -> bool {
+        matches!(
+            self,
+            Self::SetDiffWhitespaceMode { .. }
+                | Self::SetDiffCaseMode { .. }
+                | Self::SetDiffRevealWhitespaceChars { .. }
+                | Self::SetDiffWordWrap { .. }
+                | Self::SetDiffShowLineNumbers { .. }
+                | Self::SetShowMarkerMap { .. }
+                | Self::SetItalicComments { .. }
+        )
+    }
+}
+
 impl PopoverHost {
     /// Previews leaving bare mode and asks to confirm it.
     fn preview_disable_bare_mode(
@@ -146,8 +161,8 @@ impl PopoverHost {
             self.explain_unavailable(reason, cx);
             return;
         }
-        let mut close_after_action = true;
-        let mut restore_diff_panel_focus_after_action = false;
+        let mut restore_diff_panel_focus_after_action = action.keeps_diff_menu_open();
+        let mut close_after_action = !restore_diff_panel_focus_after_action;
         let mut restore_invoker_focus_after_action = true;
         match action {
             ContextMenuAction::PreviewDisableBareMode { repo_id } => {
@@ -836,15 +851,11 @@ impl PopoverHost {
                 commands.defer(DiffCommand::SetPlacement(placement), cx);
             }
             ContextMenuAction::SetDiffWhitespaceMode { mode } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_whitespace_mode_and_persist(mode, cx);
                 });
             }
             ContextMenuAction::SetDiffCaseMode { mode } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_case_mode_and_persist(mode, cx);
                 });
@@ -856,29 +867,24 @@ impl PopoverHost {
                 });
             }
             ContextMenuAction::SetDiffRevealWhitespaceChars { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
                 });
             }
             ContextMenuAction::SetDiffWordWrap { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_word_wrap_and_persist(enabled, cx);
                 });
             }
             ContextMenuAction::SetDiffShowLineNumbers { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_show_line_numbers_and_persist(enabled, cx);
                 });
             }
+            ContextMenuAction::SetShowMarkerMap { enabled } => {
+                crate::view::preference_sync::set_show_marker_map(enabled, cx);
+            }
             ContextMenuAction::SetItalicComments { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
                 crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
             }
             ContextMenuAction::SetExplorerVisibility {

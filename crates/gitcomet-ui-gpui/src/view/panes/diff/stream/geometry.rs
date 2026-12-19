@@ -1,11 +1,73 @@
 //! Row counts for a stream file that has not loaded, so the stream's length
 //! and its scrollbar hold still while files load.
 
-use super::{MeasuredBody, StreamSection};
+use super::{DiffPreferences, DiffStreamView, DiffViewMode, MeasuredBody, StreamSection};
+use crate::bundled_fonts::FontGeneration;
+use crate::ui_scale::UiScale;
 use crate::view::DiffContentMode;
 use gitcomet_core::domain::LineStats;
 use gpui::{App, Pixels, px};
 use std::path::PathBuf;
+
+#[derive(PartialEq)]
+pub(super) struct MeasurementSettings {
+    diff: DiffPreferences,
+    width: Pixels,
+    split_ratio: f32,
+    scale: UiScale,
+    fonts: FontGeneration,
+}
+
+impl DiffStreamView {
+    pub(super) fn follow_layout(&mut self, diff: &DiffPreferences, scale: UiScale) {
+        let current = MeasurementSettings {
+            diff: diff.clone(),
+            width: self.scroll.handle().bounds().size.width,
+            split_ratio: self.split_ratio,
+            scale,
+            fonts: FontGeneration::current(),
+        };
+        let Some(old) = &self.measured_under else {
+            self.measured_under = Some(current);
+            return;
+        };
+        if *old == current {
+            return;
+        }
+        let previous = &old.diff;
+        if previous.content_mode != diff.content_mode {
+            self.dimensions = None;
+        }
+        let text_changed = previous.engine != diff.engine
+            || previous.whitespace_mode != diff.whitespace_mode
+            || previous.case_mode != diff.case_mode;
+        let reflow = current.width != old.width
+            || current.scale != old.scale
+            || current.fonts != old.fonts
+            || previous.show_line_numbers != diff.show_line_numbers
+            || previous.reveal_whitespace_chars != diff.reveal_whitespace_chars
+            || previous.tab_size != diff.tab_size;
+        for section in &mut self.sections {
+            let layout = section.display.layout;
+            let comparison_changed = text_changed
+                || (layout.is_none() && previous.view_mode != diff.view_mode)
+                || (section.display.content.is_none()
+                    && previous.content_mode != diff.content_mode);
+            let split_resized = layout.unwrap_or(diff.view_mode) == DiffViewMode::Split
+                && current.split_ratio != old.split_ratio;
+            let flows =
+                diff.word_wrap || matches!(section.measured, Some(MeasuredBody::Document(_)));
+            if previous.word_wrap != diff.word_wrap
+                || (comparison_changed && !section.one_sided())
+                || (flows && (reflow || split_resized))
+            {
+                section.forget_measurement();
+                self.dimensions = None;
+            }
+        }
+        self.measured_under = Some(current);
+    }
+}
 
 pub(super) struct Anchor {
     pub(super) key: PathBuf,
@@ -28,17 +90,23 @@ impl Anchor {
         }
     }
 
-    pub(super) fn at(section: &StreamSection, offset: Pixels, pitch: Pixels, cx: &App) -> Self {
+    pub(super) fn at(
+        previous: Option<Self>,
+        section: &StreamSection,
+        offset: Pixels,
+        pitch: Pixels,
+        cx: &App,
+    ) -> Self {
         let line = (|| {
-            if offset <= px(0.0)
-                || pitch <= px(0.0)
-                || !matches!(section.measured, Some(MeasuredBody::Rows(_)))
-            {
+            let Some(MeasuredBody::Rows(rows)) = section.measured else {
+                return None;
+            };
+            if offset <= px(0.0) || pitch <= px(0.0) {
                 return None;
             }
             let pane = section.renderer()?.read(cx);
             let visual = (offset / pitch).floor() as usize;
-            if visual >= pane.diff_visible_len() || pane.is_markdown_preview_active() {
+            if visual >= rows || pane.is_markdown_preview_active() {
                 return None;
             }
             let source = pane.diff_source_visible_ix_for_visible_ix(visual)?;
@@ -49,27 +117,34 @@ impl Anchor {
                 within: offset - pitch * visual as f32,
             })
         })();
-        Self {
-            key: section.entry.key.clone(),
-            offset,
-            line,
+        let mut key = previous.map(|anchor| anchor.key).unwrap_or_default();
+        if key != section.entry.key {
+            key.clone_from(&section.entry.key);
         }
+        Self { key, offset, line }
     }
 
     pub(super) fn offset(&self, section: &StreamSection, pitch: Pixels, cx: &App) -> Pixels {
-        let (Some(line), Some(renderer), Some(MeasuredBody::Rows(_))) =
+        let (Some(line), Some(renderer), Some(MeasuredBody::Rows(rows))) =
             (&self.line, section.renderer(), section.measured)
         else {
             return self.offset;
         };
         let pane = renderer.read(cx);
-        if line.source >= pane.diff_source_visible_len() || pane.is_markdown_preview_active() {
+        let source_len = if pane.diff_wrap_projection_active() {
+            pane.diff_wrap_visible_rows
+                .last()
+                .map_or(0, |row| row.source_visible_ix + 1)
+        } else {
+            rows
+        };
+        if line.source >= source_len || pane.is_markdown_preview_active() {
             return self.offset;
         }
         let first = pane.diff_visual_ix_for_source_visible_ix(line.source);
         let visual = if line.segment > 0 && pane.diff_wrap_projection_active() {
-            let next = if line.source + 1 == pane.diff_source_visible_len() {
-                pane.diff_visible_len()
+            let next = if line.source + 1 == source_len {
+                rows
             } else {
                 pane.diff_visual_ix_for_source_visible_ix(line.source + 1)
             };

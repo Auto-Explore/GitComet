@@ -2,8 +2,9 @@
 //! `diff_split_right_scroll`), so a host that owns the vertical scroll can take
 //! them over. `render_guards` lists every other use of the two handles and why.
 
+use super::helpers::state::DiffHorizontalScrollColumn;
 use super::{DiffRenderer, DiffViewMode};
-use gpui::{Pixels, Point, ScrollHandle, point, px};
+use gpui::{Pixels, Point, ScrollHandle, UniformListScrollHandle, point, px};
 
 /// The share of the list's height that PageUp and PageDown move.
 const PAGE_FRACTION: f32 = 0.9;
@@ -30,6 +31,17 @@ pub(in crate::view) enum StreamScrollRequest {
 }
 
 impl DiffRenderer {
+    pub(super) fn diff_list_handles(&self) -> [&UniformListScrollHandle; 2] {
+        [&self.diff_scroll, &self.diff_split_right_scroll]
+    }
+
+    pub(super) fn diff_column_scroll(
+        &self,
+        column: DiffHorizontalScrollColumn,
+    ) -> &UniformListScrollHandle {
+        self.diff_list_handles()[column.index()]
+    }
+
     /// The move this section asked its stream for since the stream last took one.
     pub(in crate::view) fn take_stream_scroll_request(&mut self) -> Option<StreamScrollRequest> {
         self.stream.scroll_request.take()
@@ -64,7 +76,7 @@ impl DiffRenderer {
         if self.is_stream_section() {
             return;
         }
-        for handle in [&self.diff_scroll, &self.diff_split_right_scroll] {
+        for handle in self.diff_list_handles() {
             handle.0.borrow().base_handle.set_offset(offset);
         }
     }
@@ -77,7 +89,7 @@ impl DiffRenderer {
         }
         let primary = self.diff_scroll.0.borrow().base_handle.clone();
         let y = paged_offset_y(&primary, up);
-        for handle in [&self.diff_scroll, &self.diff_split_right_scroll] {
+        for handle in self.diff_list_handles() {
             let scroll = handle.0.borrow().base_handle.clone();
             scroll.set_offset(point(scroll.offset().x, y));
         }

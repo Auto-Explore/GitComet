@@ -6,7 +6,7 @@ clock-calls gitcomet-core 10 -
 clock-calls gitcomet-git-gix 57 -
 clock-calls gitcomet-state 56 -
 clock-calls gitcomet-ui-gpui 89 a Refresh click joins the refresh its window activation started
-diff-renderer-refs gitcomet-ui-gpui 1633 -
+diff-renderer-refs gitcomet-ui-gpui 1632 -
 enum-variants gitcomet-state::Effect 74 -
 enum-variants gitcomet-state::InternalMsg 80 -
 enum-variants gitcomet-state::Msg 235 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request.
@@ -84,19 +84,19 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/comparison.rs::range_com
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/worktree_uncommitted.rs::worktree_uncommitted_view 195 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/binary_conflict.rs::render_binary_conflict_resolver 336 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::conflict_toolbar_full_controls 223 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::render_conflict_markdown_preview_column 152 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::render_conflict_resolver_pane 1509 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::render_conflict_markdown_preview_column 151 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::render_conflict_resolver_pane 1244 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/decision_conflict.rs::render_decision_conflict_resolver 187 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_markdown_diff_preview 187 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_markdown_diff_preview 186 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_selected_file_diff 347 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_bar.rs::diff_bar 166 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_diff 322 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1023 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_diff 317 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 774 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 649 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 170 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/branch_picker.rs::panel 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_model 317 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/activate.rs::context_menu_activate_action 1395 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/activate.rs::context_menu_activate_action 1386 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/annex.rs::section_model 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/commit.rs::model_with_header 339 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/commit_file.rs::model 175 -
@@ -114,7 +114,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/keyboard_shortcuts.rs::
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popover_view 834 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/push_set_upstream_prompt.rs::panel 193 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repo_picker.rs::panel 174 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::bare_action_reason 181 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::bare_action_reason 179 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/squash_prompt.rs::panel 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/submodule_trust_confirm.rs::panel 216 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/upstream_picker.rs::panel 175 -
@@ -122,7 +122,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/worktree_add_prompt.rs:
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::apply_state_snapshot 225 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 259 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::resync_conflict_resolver_from_state 291 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 395 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 394 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/diff_wrap.rs::diff_wrap_ranges_for_source_visible_ix 212 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 545 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/live_syntax.rs::refresh_conflict_resolved_output_syntax 226 -
@@ -179,7 +179,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/rows/history/worktree_preview.rs::rend
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_canvas.rs::history_commit_row_canvas 1158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_canvas.rs::layout_history_ref_chips 280 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_graph_paint.rs::paint_history_graph 260 -
-fn-lines crates/gitcomet-ui-gpui/src/view/rows/markdown_document.rs::render_markdown_diff_split 180 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows.rs::render_sidebar_row 234 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/branch.rs::sidebar_branch_row 345 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/headers.rs::sidebar_group_header_row 245 -
@@ -205,7 +204,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_hea
 fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 152 -
 fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 187 -
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 270 -
-fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 404 -
+fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 366 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::paint 224 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::prepaint 486 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/render.rs::render 361 -
@@ -230,7 +229,7 @@ notify-fingerprint-fns gitcomet-ui-gpui 8 -
 real-time-waits gitcomet-state 220 -
 root-view-updates gitcomet-ui-gpui 23 -
 set-theme-fns gitcomet-ui-gpui 4 -
-store-snapshot-syncs gitcomet-ui-gpui 144 -
+store-snapshot-syncs gitcomet-ui-gpui 141 -
 struct-fields gitcomet-ui-gpui::DiffRenderer 335 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
 struct-fields gitcomet-ui-gpui::GitCometView 170 -
 upward-refs gitcomet-ui-gpui::panes->panels 4 -

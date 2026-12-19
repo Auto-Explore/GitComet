@@ -93,7 +93,11 @@ impl PatchLines {
                 let size = crate::ui_scale::UiScale::current(cx).px(22.);
                 let mut lane = div().flex().items_center();
                 let header = matches!(target, PatchControlTarget::Hunk(_));
-                if !header {
+                if header {
+                    lane = lane
+                        .bg(theme.colors.surface.canvas)
+                        .block_mouse_except_scroll();
+                } else {
                     lane = lane.justify_end();
                 }
                 if let Some(ix) = extra_hunk

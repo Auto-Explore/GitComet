@@ -498,7 +498,7 @@ fn file_headings_keep_fading_when_pinned_and_settle_immediately_with_reduced_mot
     });
 }
 
-fn choose_heading_action(cx: &mut gpui::VisualTestContext, id: &'static str) {
+pub(super) fn choose_heading_action(cx: &mut gpui::VisualTestContext, id: &'static str) {
     let button = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
     cx.simulate_click(button.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
@@ -901,6 +901,76 @@ fn a_changed_rename_source_retargets_the_live_session(cx: &mut gpui::TestAppCont
     wait_until(cx, "the session to read the rename's old side", |cx| {
         old_side(cx) == Some(Some("old.rs".into()))
     });
+}
+
+#[gpui::test]
+fn collapsed_hunks_scroll_within_the_file_under_a_fixed_stream_heading(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{Diff, FileDiffText};
+    use gpui::{point, px};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let path = "src/lib.rs";
+    apply_state(
+        cx,
+        &view,
+        stream_state(&[path.into(), "z.txt".into()], path),
+    );
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_content_mode(DiffContentMode::Collapsed, cx);
+            root.set_diff_view_mode(DiffViewMode::Split, cx);
+            root.set_diff_scroll_sync(DiffScrollSync::Both, cx);
+            root.set_diff_word_wrap(false, cx);
+        });
+    });
+    let (patch, old, new) =
+        super::super::file_diff::build_collapsed_diff_horizontal_scroll_fixture_texts();
+    previews::load_section(cx, &view, path, |diff| {
+        let target = diff.diff_target.clone().unwrap();
+        diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(target, &patch)));
+        diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+            path.into(),
+            Some(old),
+            Some(new),
+        ))));
+    });
+    let scroll = cx.update(|_, app| {
+        renderers_of(&view, app)[0]
+            .read(app)
+            .diff_scroll
+            .0
+            .borrow()
+            .base_handle
+            .clone()
+    });
+    wait_until(cx, "horizontal overflow in the first file", |_| {
+        scroll.max_offset().x > px(100.)
+    });
+    let heading = cx.debug_bounds("diff_stream_selected_heading").unwrap();
+    let positions = |cx: &mut gpui::VisualTestContext| {
+        [
+            "collapsed_diff_split_left_hunk_shell",
+            "collapsed_diff_split_right_hunk_shell",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap().left())
+    };
+    let before = positions(cx);
+    scroll.set_offset(point(px(-100.), px(0.)));
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.debug_bounds("diff_stream_selected_heading").unwrap(),
+        heading
+    );
+    assert_eq!(positions(cx), before.map(|x| x - px(100.)));
+    cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(true, cx)));
+    draw_and_drain_test_window(cx);
+    assert_eq!(positions(cx), before);
+    assert!(cx.debug_bounds("diff_split_left_hscrollbar").is_none());
+    assert!(cx.debug_bounds("diff_split_right_hscrollbar").is_none());
 }
 
 #[gpui::test]

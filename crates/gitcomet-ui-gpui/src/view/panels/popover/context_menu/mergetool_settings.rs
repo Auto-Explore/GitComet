@@ -14,6 +14,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         collapse_context,
         output_scroll_sync,
         show_line_numbers,
+        crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
         pane.diff_whitespace_mode,
         pane.reveal_whitespace_chars,
@@ -27,6 +28,7 @@ fn model_for_mergetool_settings(
     collapse_context: bool,
     output_scroll_sync: bool,
     show_line_numbers: bool,
+    show_marker_map: bool,
     italic_comments: bool,
     whitespace_mode: DiffWhitespaceMode,
     reveal_whitespace_chars: bool,
@@ -92,6 +94,7 @@ fn model_for_mergetool_settings(
                 enabled: !show_line_numbers,
             }),
         },
+        diff_actions::marker_map_entry(show_marker_map),
         ContextMenuItem::Entry {
             label: "Render comments as italic".into(),
             icon: italic_comments.then_some("icons/check.svg".into()),
@@ -135,6 +138,7 @@ mod tests {
             three_way_view,
             true,
             false,
+            true,
             true,
             true,
             false,
@@ -191,6 +195,7 @@ mod tests {
             true,
             true,
             false,
+            true,
             true,
             true,
             false,
@@ -275,15 +280,13 @@ mod tests {
     }
 
     #[test]
-    fn the_minimap_has_no_settings_row() {
-        // The minimap always shows the merge itself; kdiff3's pairwise
-        // overview modes are not offered.
+    fn the_marker_map_has_no_pairwise_selector() {
         let model = model(true);
 
         assert!(!model.items.iter().any(|item| matches!(
             item,
             ContextMenuItem::Segmented { label, .. }
-                if label.as_ref() == "Overview" || label.as_ref() == "Minimap"
+                if matches!(label.as_ref(), "Overview" | "Minimap" | "Marker map" | "Show marker map")
         )));
     }
 }
