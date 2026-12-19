@@ -12,13 +12,9 @@ Resume at the first open item with its prerequisites available. Each completed i
 ### Reboot checkpoint, December 19
 
 The local commits include single-lane dispatch, binary verification, the two cache layers, manual build experiments, Git test fixtures and the shared GPUI window constructor.
-The next local task is the stash-picker test in `crates/gitcomet-ui-gpui/src/view/panels/popover/tests/section_menus.rs`.
-Then measure the long syntax test, batch the grammar audits, trial the production changes and run final verification.
+The stash-picker test is synchronized with a real store load.
+The next local task is the long syntax-cache test. Then batch the grammar audits, trial the production changes and run final verification.
 Hosted comparisons require a reviewed revision and the appropriate runner. No changes have been pushed.
-
-The picker test currently replaces a snapshot that can contain an in-flight load. The store barrier can process its completion before restoring the old snapshot, leaving the next request pending.
-Reproduce that ordering before changing the test. Hide the sidebar section, dispatch a real `LoadStashes` and wait for a new revision with an empty ready list and no request in flight.
-Sync the store snapshot to the test view. After the external change, open the picker and verify the next revision, saved entry and displayed picker row. Preserve the three-second deadline and check that removing the refresh request fails the test.
 
 Start with [the local test prerequisites](../CONTRIBUTING.md#testing).
 Keep baseline reports under `target/profiling/ci-baseline` and candidate reports in separate directories set by `GITCOMET_CI_REPORT_DIR`.
@@ -74,7 +70,7 @@ The test names and ignore flags matched. Keep the trial manual until repeated bu
 - [x] Extract repeated GPUI test window construction into a concrete helper. Keep independent application state and the single GPUI harness.
 - [ ] Remove redundant draws in the long syntax-cache test while checking all 768 transitions, both rendered sides and cache bounds.
 - [ ] Batch the four syntax grammar audits by exact name with inventory accounting. Retain every existing test and ignore flag.
-- [ ] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
+- [x] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
 - [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
 
 On Linux, tracing successful Git launches in the two seeded history tests gave 2,305 before and 1,214 after.
@@ -85,6 +81,11 @@ Three alternating, single-threaded runs of those 241 tests without tracing had a
 The shared test window constructor replaced 1,487 matching calls. With dependencies built, one Linux rebuild of the GPUI harness took 70.0 seconds after the change and 75.9 seconds before.
 Code attributed to `add_window_view` fell from 13.28 to 2.95 MiB. All 5,705 test names and ignore flags matched. All 100 focused tests passed.
 Full-suite candidate measurements are still pending.
+
+The stash-picker test replaced a snapshot copied while the startup stash load could still be in flight.
+When the store barrier reduced that load's completion first, the copy restored the in-flight flag and the picker's refresh stayed pending.
+Forcing that ordering locally on Linux reproduced the same timeout three times out of three.
+The test now waits for a real empty load and checks the refreshed revision, entry and drawn picker row. Removing the picker's refresh request makes it time out.
 
 ### Reduce production code generation
 

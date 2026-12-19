@@ -266,13 +266,28 @@ fn the_stash_picker_retries_a_cancelled_load_with_the_section_hidden(
 #[gpui::test]
 fn the_stash_picker_refreshes_an_empty_list_after_an_external_stash(cx: &mut gpui::TestAppContext) {
     use crate::view::test_support;
+    use gitcomet_state::model::LoadKind;
     let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker-empty");
     let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
     hide_stashes(&view, cx);
-    replace_stashes(&view, cx, vec![]);
-    *repo.stashes.lock().unwrap() = vec![stash(0, "abcd", "On main: saved")];
+    // A real load, not a replaced snapshot: a replacement copied while the
+    // startup load is in flight restores its flag after the barrier reduces
+    // the completion, and the picker's request then never runs.
+    let stashes_rev = |store: &AppStore| store.snapshot().repos[0].stashes_rev;
+    let before_empty_load = stashes_rev(&store);
+    store.dispatch(Msg::LoadStashes { repo_id });
+    super::branch::wait_until("the empty stash list to load", || {
+        let snapshot = store.snapshot();
+        let repo = &snapshot.repos[0];
+        repo.stashes_rev != before_empty_load
+            && repo.stashes.ready().is_some_and(|rows| rows.is_empty())
+            && !repo.loads_in_flight.is_in_flight(LoadKind::Stashes)
+    });
+    super::drain_and_sync_store(&view, cx);
+    let before_refresh = stashes_rev(&store);
+    let saved = stash(0, "abcd", "On main: saved");
+    *repo.stashes.lock().unwrap() = vec![saved.clone()];
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.open_popover_centered(
@@ -287,11 +302,26 @@ fn the_stash_picker_refreshes_an_empty_list_after_an_external_stash(cx: &mut gpu
     });
     test_support::drain_store_worker(&view, cx);
     super::branch::wait_until("picker refresh", || {
-        store.snapshot().repos[0]
-            .stashes
-            .ready()
-            .is_some_and(|rows| rows.len() == 1 && rows[0].id.as_ref() == "abcd")
+        let snapshot = store.snapshot();
+        let repo = &snapshot.repos[0];
+        repo.stashes_rev != before_refresh
+            && repo
+                .stashes
+                .ready()
+                .is_some_and(|rows| rows.as_slice() == std::slice::from_ref(&saved))
     });
+    test_support::redraw_from_store(&view, cx);
+    let rows = cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert!(host.is_open(), "the picker stays open across its refresh");
+        super::super::stash_picker_prompt::cached(host, "")
+            .payloads
+            .iter()
+            .map(|row| row.key.message.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(rows, ["On main: saved"]);
+    assert!(cx.debug_bounds("picker_prompt_item_0").is_some());
 }
 
 #[gpui::test]
