@@ -52,6 +52,11 @@ on:
         type: choice
         options: [all, ubuntu22-x64, ubuntu22-arm64, macos15-arm64, macos26-arm64, macos15-x64, windows-x64, windows-arm64, fedora45-x64]
         default: all
+      build-experiment:
+        description: Measure compiler settings, Cargo rebuilds or cache sizes
+        type: choice
+        options: [baseline, reduced-optimization, fingerprints, cache-packing]
+        default: baseline
       watcher-stress:
         description: Repeat native watcher and worktree cleanup tests ten times
         type: boolean
@@ -106,6 +111,7 @@ env:
   CARGO_TERM_COLOR: always
   GITCOMET_REQUIRE_SYNTAX_CORPUS: "1"
   GITCOMET_REQUIRE_GIT_LFS: "1"
+  CI_BUILD_EXPERIMENT: ${{ inputs.build-experiment || 'baseline' }}
   CI_EXECUTION_SAMPLES: ${{ inputs.execution-samples || 1 }}
   CI_NEXTEST_THREADS: ${{ inputs.nextest-threads || '' }}
   CI_NEXTEST_PROFILE: ${{ inputs.nextest-profile || 'ci' }}
@@ -241,6 +247,7 @@ jobs:
         if: always()
         with:
           name: ${{ matrix.name }}
+          measure-cache: ${{ inputs.build-experiment == 'cache-packing' }}
           source-writer: ${{ matrix.name == 'ubuntu22-x64' || matrix.name == 'macos15-arm64' || matrix.name == 'windows-x64' }}
 
   fedora:
@@ -304,3 +311,4 @@ jobs:
         if: always()
         with:
           name: fedora45-x64
+          measure-cache: ${{ inputs.build-experiment == 'cache-packing' }}

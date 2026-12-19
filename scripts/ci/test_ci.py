@@ -1150,6 +1150,39 @@ class CacheTests(unittest.TestCase):
         ci = (github / "workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("github.event_name == 'workflow_dispatch' && github.run_id || github.ref", ci)
 
+    def test_build_experiments_are_manual_and_packing_stays_local(self):
+        github = Path(__file__).resolve().parents[2] / ".github"
+        workflow = (github / "workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
+        reusable, manual = workflow.split("  workflow_dispatch:\n")
+        self.assertNotIn("build-experiment", reusable)
+        self.assertIn("options: [baseline, reduced-optimization, fingerprints, cache-packing]", manual)
+        self.assertIn("CI_BUILD_EXPERIMENT: ${{ inputs.build-experiment || 'baseline' }}", manual)
+        finish = (github / "actions/ci-finish/action.yml").read_text(encoding="utf-8")
+        self.assertEqual(manual.count("measure-cache: ${{ inputs.build-experiment == 'cache-packing' }}"), 2)
+        probe, = (step for step in finish.split("    - name: ") if "inputs.measure-cache" in step)
+        self.assertIn("github.event_name == 'workflow_dispatch'", probe)
+        self.assertIn("inputs.measure-cache == 'true'", probe)
+        self.assertIn("job.status == 'success'", probe)
+        self.assertIn("pack-sources", probe)
+        self.assertIn("CI_CACHE_COMPILED", probe)
+        self.assertIn("pack-compiled", probe)
+        self.assertNotIn("uses:", probe)
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX shell fixtures")
+    def test_size_probe_checks_both_layers_and_propagates_either_failure(self):
+        finish = (Path(__file__).resolve().parents[2] / ".github/actions/ci-finish/action.yml").read_text(encoding="utf-8")
+        probe, = (step for step in finish.split("    - name: ") if "inputs.measure-cache" in step)
+        script = probe.split("run: |\n")[1]
+        for fail in ("pack-sources", "pack-compiled", ""):
+            with self.subTest(fail=fail):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c",
+                     'python3() { echo "$2"; [[ "$2" != "$FAIL" ]]; }\n' + script],
+                    env=dict(os.environ, CI_CACHE_COMPILED="true", CI_CACHE_CONTEXT="fixture", FAIL=fail),
+                    capture_output=True, text=True)
+                self.assertEqual(result.stdout.splitlines(), ["pack-sources", "pack-compiled"])
+                self.assertEqual(result.returncode, int(bool(fail)), result.stderr)
+
     def test_compiled_lanes_exist_and_fit_the_cache_allowance(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
         self.assertIn("context: ${{ matrix.name }}-workspace-ci-test", workflow)
@@ -1224,6 +1257,40 @@ class CacheTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_build_experiments_are_recorded_and_limited_to_compile_steps(self):
+        suite = {"package-id": "app", "testcases": {"example": {"ignored": False}}}
+        overrides = [f"profile.ci-test.package.gitcomet-{package}.opt-level=0"
+                     for package in ("state", "git-gix", "ui-media")]
+        for experiment in ("baseline", "reduced-optimization", "fingerprints", "cache-packing"):
+            with self.subTest(experiment=experiment), tempfile.TemporaryDirectory() as directory, \
+                    patch.dict(os.environ, {"CI_BUILD_EXPERIMENT": experiment}), \
+                    patch.object(runner, "REPORTS", Path(directory)), \
+                    patch.object(runner, "run", side_effect=nextest_compile_output) as run_mock, \
+                    patch.object(runner, "windows_linker_environment", return_value={"LINK": "retained"}), \
+                    patch.object(runner, "prepare_runtime_binaries"), \
+                    patch.object(runner, "package_names", return_value={"app": "gitcomet"}), \
+                    patch.object(runner, "inventory", return_value={"rust-suites": {"bin": suite}}), \
+                    patch.object(runner.subprocess, "check_output", return_value="rust"), redirect_stdout(io.StringIO()):
+                for args in (["compile"], ["doc"], ["command", "--", "cargo", "build", "--profile", "ci-test"],
+                             ["command", "--", "cargo", "build", "--profile", "ci-bench"]):
+                    with patch.object(sys, "argv", ["run.py", *args]):
+                        runner.main()
+                coverage = json.loads((Path(directory) / "workspace/coverage.json").read_text())
+                self.assertEqual(coverage["build_experiment"], experiment)
+                self.assertEqual(len(run_mock.call_args_list), 7)
+                for call in run_mock.call_args_list:
+                    name, command = call.args
+                    builds = name in ("workspace-compile", "workspace-doctests") or "ci-test" in command
+                    configs = [command[i + 1] for i, arg in enumerate(command) if arg == "--config"]
+                    self.assertEqual(configs, overrides if builds and experiment == "reduced-optimization" else [])
+                    env = call.kwargs.get("env") or {}
+                    if name == "workspace-compile":
+                        self.assertEqual(env["LINK"], "retained")
+                    if name == "workspace-compile" and experiment == "fingerprints":
+                        self.assertEqual(env["CARGO_LOG"], "cargo::compiler::fingerprint=info")
+                    else:
+                        self.assertNotIn("CARGO_LOG", env)
+
     def watcher_stress_results(self, outcomes, *, fail_inventory=False):
         selected = {"state": {"package-id": "state", "testcases": {
             "required": {"ignored": False, "filter-match": {"status": "matches"}},
@@ -2740,13 +2807,13 @@ class ReportTests(unittest.TestCase):
                 (root / name).mkdir()
                 (root / name / "runtime.json").write_text(json.dumps(record))
             self.assertEqual(report.runtime_statistics(root)[0]["samples"], 3)
-            for field in ("os_version", "runner_image", "git", "rust", "profile", "selection"):
+            for field in ("os_version", "runner_image", "git", "rust", "profile", "selection", "build_experiment"):
                 changed = dict(record, measurement_id=field, job="102/1/native/runner")
                 changed[field] = ["-p", "core"] if field == "selection" else "different"
                 (root / field).mkdir()
                 (root / field / "runtime.json").write_text(json.dumps(changed))
             rows = report.runtime_statistics(root)
-            self.assertEqual(len(rows), 7)
+            self.assertEqual(len(rows), 8)
             self.assertTrue(all(row["samples"] == 3 and not row["enough_samples"] for row in rows))
 
     def test_fixture_metrics_keep_nested_setup_and_subprocess_costs_separate(self):

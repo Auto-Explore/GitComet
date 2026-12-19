@@ -168,6 +168,7 @@ def runtime_statistics(directory):
                 continue
             seen[identity] = record
         environment = {field: record.get(field) for field in environment_fields}
+        environment["build_experiment"] = record.get("build_experiment", "baseline")
         environment["dirty"] = record.get("dirty", False)
         # Hosted runners get a new hostname per job; their image identifies the machine.
         environment["runner_environment"] = record.get("runner_environment")

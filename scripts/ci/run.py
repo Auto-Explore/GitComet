@@ -482,6 +482,13 @@ def split_binary_list(messages):
     (messages.parent / "binaries.json").write_text(listing[0] + "\n", encoding="utf-8")
 
 
+def compiler_options(profile):
+    if profile != "ci-test" or os.environ.get("CI_BUILD_EXPERIMENT") != "reduced-optimization":
+        return []
+    return [arg for package in ("gitcomet-state", "gitcomet-git-gix", "gitcomet-ui-media")
+            for arg in ("--config", f"profile.ci-test.package.{package}.opt-level=0")]
+
+
 def compile_tests(context, profile, test_targets=()):
     directory = paths(context)
     selection = CONTEXTS[context]
@@ -494,11 +501,15 @@ def compile_tests(context, profile, test_targets=()):
         "--edges", "normal,build,dev", "--prefix", "none", "--format", "{p}|{f}"],
         output=directory / "features.txt")
     messages = directory / "cargo-messages.jsonl"
+    experiment = os.environ.get("CI_BUILD_EXPERIMENT", "baseline")
+    env = windows_linker_environment()
+    if experiment == "fingerprints":
+        env = dict(os.environ if env is None else env, CARGO_LOG="cargo::compiler::fingerprint=info")
     run(f"{context}-compile", ["cargo", "nextest", "list", *selection, *targets,
-        "--locked", "--cargo-profile", profile, "--timings",
+        "--locked", "--cargo-profile", profile, *compiler_options(profile), "--timings",
         "--list-type", "binaries-only", "--message-format", "json",
         "--cargo-message-format", "json-render-diagnostics"],
-        output=messages, env=windows_linker_environment())
+        output=messages, env=env)
     split_binary_list(messages)
     prepare_runtime_binaries(context)
     run(f"{context}-inventory", ["cargo", "nextest", "list", *reuse_args(context),
@@ -517,7 +528,7 @@ def compile_tests(context, profile, test_targets=()):
         raise RuntimeError(f"No tests discovered for {context}")
     (directory / "coverage.json").write_text(json.dumps({
         **compiled_fingerprints(context, suites), "selection": [*selection, *targets], "profile": profile,
-        "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
+        "build_experiment": experiment, "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
         "tests": entries,
     }, indent=2) + "\n", encoding="utf-8")
     print(f"Inventoried {len(entries)} tests ({sum(t['ignored'] for t in entries)} ignored)")
@@ -1045,7 +1056,8 @@ def main():
             # Cargo adds native library paths to rustdoc's Windows PATH, which
             # can exceed CMD's limit. Resolve LLD before entering that environment.
             run(f"{args.context}-doctests", ["cargo", "test", *CONTEXTS[args.context],
-                "--doc", "--locked", "--profile", args.cargo_profile, "--no-fail-fast"],
+                "--doc", "--locked", "--profile", args.cargo_profile, *compiler_options(args.cargo_profile),
+                "--no-fail-fast"],
                 env=windows_linker_environment())
     elif args.phase == "display":
         for name, values in DISPLAY_PROFILES.items():
@@ -1062,6 +1074,8 @@ def main():
         command = extra[1:] if extra[:1] == ["--"] else extra
         if not command:
             parser.error("command requires an executable after --")
+        if command[:2] == ["cargo", "build"] and "--profile" in command[:-1]:
+            command.extend(compiler_options(command[command.index("--profile") + 1]))
         run(args.name, command)
 
 

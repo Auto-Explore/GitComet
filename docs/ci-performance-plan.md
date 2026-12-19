@@ -46,8 +46,12 @@ Keep the [reporting tool's](../scripts/ci/report.py) 30-minute Intel target as t
 
 The Linux cache round trip used empty directories at the original absolute paths.
 The source and compiled layers were 573 and 826 MiB respectively, rounded up. Together they unpacked in 15.6 seconds.
-Cargo reported all 1,114 external workspace artifacts fresh. Moving Cargo home invalidated them, so the compiled key includes the build and Cargo home paths.
+Cargo reported all 1,114 external workspace artifacts and all 1,079 GUI application artifacts fresh.
+Both inventories matched the baseline. Moving Cargo home invalidated the external artifacts, so the compiled key includes the build and Cargo home paths.
 The proposed maximum with both Intel images and the audit reserve is 7,744 MiB. Check the [cache diagnostics](windows-test-runtime.md) and repository storage to verify retention during image rollouts.
+
+Use the manual `build-experiment` options `fingerprints`, `reduced-optimization` and `cache-packing` on a single lane.
+Record the image, SHA, cache hit types and phase timings. Keep `vendor/block` out of the bundle until an exact Intel hit confirms the reason for rebuilding.
 
 ### Remove repeated test work
 

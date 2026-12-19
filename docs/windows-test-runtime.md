@@ -46,6 +46,25 @@ default `all` and every required CI call run all seven native platforms and
 Fedora. Manual measurements can restore shared caches. Only successful
 default-branch push jobs publish them.
 
+Use the manual `build-experiment` choice to isolate one change. The same
+setting is available locally as `CI_BUILD_EXPERIMENT` for the runner.
+
+| Choice | What to compare with the baseline |
+| --- | --- |
+| `baseline` | Normal Cargo profiles and cache restore |
+| `reduced-optimization` | Compile and test times with `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test` only |
+| `fingerprints` | Cargo rebuild reasons in `workspace-compile.log` and `app-gui-compile.log` |
+| `cache-packing` | Manual workflow only. Pack each applicable layer and check the size limits without uploading a cache |
+
+For the Intel investigation, first confirm a successful default-branch
+push saved the new cache format on the same runner image. Select
+`macos15-x64` and `fingerprints`. Check for an exact compiled hit in
+`cache-restore.json`, then look for `fingerprint dirty` and `stale:`
+entries for `gpui-ce`. A path dependency such as `block` can report
+`fingerprint error` or `failed to read` on its first build.
+Use an uninstrumented run for timing. To measure a cold build, enable
+`cold-cache`. To test packing independently, select `cache-packing` instead.
+
 The [cache helper](../scripts/ci/cache.py) writes two independent Zstandard
 archives. The shared OS layer contains downloads, the registry index and
 the locked Git checkouts with their object databases. Intel macOS and both

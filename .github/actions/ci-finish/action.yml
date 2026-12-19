@@ -7,6 +7,9 @@ inputs:
   source-writer:
     description: Designated native writer for this OS family
     default: "false"
+  measure-cache:
+    description: Pack both applicable layers locally on manual runs
+    default: "false"
 # Cache state comes from the job environment ci-setup exported (CI_CACHE_*, CI_SOURCE_*, CI_COLD_CACHE).
 # Status functions here only see this action's own steps. Packing needs the whole job to have
 # succeeded (a skipped compile would leave units out), so those steps read job.status.
@@ -19,6 +22,16 @@ runs:
       if: ${{ !cancelled() && job.status == 'success' && env.CI_CACHE_COMPILED == 'true' }}
       shell: bash
       run: python3 scripts/ci/cache.py check-compiled
+    - name: Measure cache sizes without saving
+      if: ${{ !cancelled() && job.status == 'success' && github.event_name == 'workflow_dispatch' && inputs.measure-cache == 'true' }}
+      shell: bash
+      run: |
+        result=0
+        python3 scripts/ci/cache.py pack-sources --bundle target/ci-cache/probe-sources.tar.zst || result=1
+        if [[ "$CI_CACHE_COMPILED" == true ]]; then
+          python3 scripts/ci/cache.py pack-compiled --context "$CI_CACHE_CONTEXT" --bundle target/ci-cache/probe-compiled.tar.zst || result=1
+        fi
+        exit "$result"
     - name: Pack compiled dependency cache
       id: compiled
       if: ${{ !cancelled() && job.status == 'success' && env.CI_COLD_CACHE != 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_CACHE_COMPILED == 'true' && env.CI_CACHE_HIT != 'true' }}
