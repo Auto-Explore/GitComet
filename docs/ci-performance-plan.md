@@ -88,6 +88,7 @@ The test names and ignore flags matched. Keep the trial manual until repeated bu
 - [x] Decided against batching the four syntax grammar audits by exact name. The measurements below show no wall-time gain.
 - [x] Synchronize the stash-picker test with the actual store revision and rendered result. Preserve the existing failure deadline.
 - [x] Remove the Windows CMD smoke context, an owner decision on December 19. See the measurement below.
+- [x] Give the full GPUI test process the 900 seconds Windows already had on every host. See the Intel failures below.
 - [ ] Measure `ci-throughput` with eight nextest threads and four Git-heavy slots, keeping GPUI separate. Compare Intel and both Windows architectures independently.
 - [ ] Trial Windows test fixtures beside the checkout with the manual `runner-temp` experiment. Compare a single Windows lane against its baseline before changing normal CI.
 
@@ -117,6 +118,10 @@ The workspace and GUI application steps still run the same test from Bash on bot
 Hosted Windows keeps `%TEMP%` on the system disk, `C:`, while the checkout is on `D:`, so every Git fixture repository is created on the system disk.
 On the hosted Windows x64 lane the 1,066 Git integration tests averaged 2.0 seconds each, against 0.35 seconds on Ubuntu.
 The `runner-temp` experiment points `TMP`, `TEMP` and `TMPDIR` at a directory under `RUNNER_TEMP` for test execution only. Its effect is unmeasured.
+
+The runner's limit for the single GPUI test process was 600 seconds on macOS and Linux. On Intel that process took 474 seconds in two default-branch runs on December 18.
+It hit the limit in a third default-branch run that day, and again on December 19 in a pull request run. There, 5,101 of 5,694 tests had passed, none had failed and the long syntax-cache test had finished.
+The job's own time limit still bounds a hang.
 
 The four grammar audits each compile the same grammar queries in their own nextest process.
 Three local runs used a median 9.06 CPU seconds as four processes and 2.27 in one. Wall time stayed at 2.28 seconds either way, because nextest runs the four in parallel.
