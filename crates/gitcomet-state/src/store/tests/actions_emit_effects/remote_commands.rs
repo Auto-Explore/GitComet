@@ -1005,6 +1005,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "ship".to_string(),
                 amend: false,
@@ -1047,6 +1048,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "ship".to_string(),
                 amend: false,
@@ -1110,6 +1112,7 @@ fn a_finished_commit_pushes_by_its_own_request_not_the_latest_one() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             repo_id,
             request: first,
             result: Ok(gitcomet_core::services::CommitOperationOutcome {
@@ -1198,6 +1201,7 @@ fn skipped_hooks_follow_the_commit_to_the_push_after_it() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 amend: false,
                 message: "wip".to_string(),

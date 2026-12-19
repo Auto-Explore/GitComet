@@ -526,6 +526,7 @@ pub enum AuthRetryOperation {
     Commit {
         repo_id: RepoId,
         request: CommitRequest,
+        shelve: Option<crate::model::SubmoduleShelve>,
     },
     Clone {
         url: String,

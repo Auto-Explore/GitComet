@@ -1953,6 +1953,8 @@ pub enum InternalMsg {
     CommitFinished {
         repo_id: RepoId,
         request: CommitRequest,
+        /// What the commit shelved first; a sign-in retry shelves it again.
+        shelve: Option<SubmoduleShelve>,
         result: Result<CommitOperationOutcome, Error>,
     },
     /// A linked commit's parent recorded, or recorded again, its submodule.

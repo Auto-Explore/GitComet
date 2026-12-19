@@ -51,9 +51,17 @@ fn auth_prompt_for_safe_push_after_commit(
 fn auth_prompt_for_commit(
     repo_id: RepoId,
     request: CommitRequest,
+    shelve: Option<crate::model::SubmoduleShelve>,
     error: &gitcomet_core::error::Error,
 ) -> Option<AuthPromptState> {
-    auth_prompt_for_error(error, AuthRetryOperation::Commit { repo_id, request })
+    auth_prompt_for_error(
+        error,
+        AuthRetryOperation::Commit {
+            repo_id,
+            request,
+            shelve,
+        },
+    )
 }
 
 fn auth_prompt_for_clone(
@@ -189,7 +197,20 @@ fn retry_msg_for_auth_operation(operation: AuthRetryOperation) -> Option<Msg> {
         AuthRetryOperation::SafePushAfterCommit { repo_id, context } => {
             Some(Msg::SafePushAfterCommit { repo_id, context })
         }
-        AuthRetryOperation::Commit { repo_id, request } => Some(Msg::Commit { repo_id, request }),
+        AuthRetryOperation::Commit {
+            repo_id,
+            request,
+            shelve: None,
+        } => Some(Msg::Commit { repo_id, request }),
+        AuthRetryOperation::Commit {
+            repo_id,
+            request,
+            shelve: Some(shelve),
+        } => Some(Msg::CommitShelvingSubmodules {
+            repo_id,
+            request,
+            shelve,
+        }),
         AuthRetryOperation::Clone { url, dest } => Some(Msg::CloneRepo { url, dest }),
     }
 }
@@ -822,6 +843,7 @@ pub(super) fn commit_finished(
     state: &mut AppState,
     repo_id: RepoId,
     request: CommitRequest,
+    shelve: Option<crate::model::SubmoduleShelve>,
     result: Result<CommitOperationOutcome, Error>,
 ) -> Vec<Effect> {
     let outcome = result.as_ref().ok().cloned();
@@ -829,7 +851,7 @@ pub(super) fn commit_finished(
     let auth_prompt = result
         .as_ref()
         .err()
-        .and_then(|error| auth_prompt_for_commit(repo_id, request.clone(), error))
+        .and_then(|error| auth_prompt_for_commit(repo_id, request.clone(), shelve, error))
         .filter(|prompt| may_install_auth_prompt(state, prompt));
     let mut effects = actions_emit_effects::commit_finished(
         inputs,

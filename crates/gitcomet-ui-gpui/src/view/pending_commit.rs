@@ -58,7 +58,7 @@ impl PendingCommit {
         let prompt_retries = state.auth_prompt.as_ref().is_some_and(|prompt| {
             matches!(
                 &prompt.operation,
-                AuthRetryOperation::Commit { repo_id, request }
+                AuthRetryOperation::Commit { repo_id, request, .. }
                     if *repo_id == self.repo_id && request.amend == self.amend
             )
         });
@@ -141,6 +141,7 @@ mod tests {
             kind: AuthPromptKind::Passphrase,
             output: Some("auth required".into()),
             operation: AuthRetryOperation::Commit {
+                shelve: None,
                 repo_id: RepoId(1),
                 request: gitcomet_state::model::CommitRequest {
                     message: "message".into(),
