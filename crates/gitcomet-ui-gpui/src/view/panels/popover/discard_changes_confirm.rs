@@ -18,6 +18,18 @@ pub(super) fn conflict_discard_note<'a>(
         .then_some("Conflicted files keep your version (ours); the incoming change is dropped.")
 }
 
+/// Whether discarding the clicked row acts on the selection: only when the
+/// row is part of a larger one, and never in the staged list, which offers
+/// Discard for a submodule pointer alone. There the plain discard would
+/// delete a new staged file.
+pub(super) fn discard_takes_selection(
+    area: DiffArea,
+    selection: &[std::path::PathBuf],
+    clicked: &std::path::Path,
+) -> bool {
+    area == DiffArea::Unstaged && selection.len() > 1 && selection.iter().any(|p| p == clicked)
+}
+
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
@@ -33,11 +45,8 @@ pub(super) fn panel(
         .map(|sel| sel.selected_paths_for_area(area))
         .unwrap_or(&[]);
 
-    // The clicked row counts on its own unless it is part of a larger selection.
     let targets: &[std::path::PathBuf] = match path.as_ref() {
-        Some(clicked_path)
-            if !(selection.len() > 1 && selection.iter().any(|p| p == clicked_path)) =>
-        {
+        Some(clicked_path) if !discard_takes_selection(area, selection, clicked_path) => {
             std::slice::from_ref(clicked_path)
         }
         _ => selection,
