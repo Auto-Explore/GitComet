@@ -44,20 +44,37 @@ struct PromptCopy {
 
 fn copy(prompt: &SubmoduleCheckoutPrompt) -> PromptCopy {
     let at_risk = AtRisk::of(&prompt.risks);
+    let update = matches!(
+        prompt.operation,
+        SubmoduleCheckoutOperation::UpdateToRecorded { .. }
+    );
     let (title, body, keep_work_note) = match prompt.risks.as_slice() {
         [risk] => {
             let (name, target) = (name(risk), short(&risk.target));
+            let (moving, sentence_start) = if update {
+                (
+                    format!("updating to {target}"),
+                    format!("Updating to {target}"),
+                )
+            } else {
+                (
+                    format!("checking out {target}"),
+                    format!("Checking out {target}"),
+                )
+            };
             let lost = match at_risk {
-                AtRisk::Changes => format!(
-                    "{name} has uncommitted changes that checking out {target} would overwrite."
-                ),
+                AtRisk::Changes => {
+                    format!("{name} has uncommitted changes that {moving} would overwrite.")
+                }
                 AtRisk::Unreferenced => format!(
-                    "{name} is on {}, a commit no branch holds. Checking out {target} would leave it reachable only from the reflog.",
-                    short(&risk.checked_out)
+                    "{name} is on {}, a commit no branch holds. {} would leave it reachable only from the reflog.",
+                    short(&risk.checked_out),
+                    sentence_start
                 ),
                 AtRisk::Both => format!(
-                    "{name} has uncommitted changes and is on {}, a commit no branch holds. Checking out {target} would lose both.",
-                    short(&risk.checked_out)
+                    "{name} has uncommitted changes and is on {}, a commit no branch holds. {} would lose both.",
+                    short(&risk.checked_out),
+                    sentence_start
                 ),
             };
             let note = match at_risk {
@@ -69,7 +86,12 @@ fn copy(prompt: &SubmoduleCheckoutPrompt) -> PromptCopy {
                     "the changes in {name} are stashed and a new branch keeps the commit first."
                 ),
             };
-            (format!("Check out {name} at {target}?"), lost, note)
+            let title = if update {
+                format!("Update {name} to the recorded commit?")
+            } else {
+                format!("Check out {name} at {target}?")
+            };
+            (title, lost, note)
         }
         risks => {
             let lost = match at_risk {
@@ -97,14 +119,16 @@ fn copy(prompt: &SubmoduleCheckoutPrompt) -> PromptCopy {
             )
         }
     };
-    let keep_work = match at_risk {
-        AtRisk::Changes => "Stash and check out",
-        AtRisk::Unreferenced => "Branch and check out",
-        AtRisk::Both => "Keep work and check out",
+    let keep = match at_risk {
+        AtRisk::Changes => "Stash",
+        AtRisk::Unreferenced => "Branch",
+        AtRisk::Both => "Keep work",
     };
-    let keep_checkout = match (&prompt.operation, prompt.risks.as_slice()) {
-        (SubmoduleCheckoutOperation::UpdateToRecorded { .. }, _) => None,
-        (SubmoduleCheckoutOperation::Discard { .. }, [risk]) => Some((
+    let verb = if update { "update" } else { "check out" };
+    let keep_work = format!("{keep} and {verb}");
+    let keep_checkout = match (update, prompt.risks.as_slice()) {
+        (true, _) => None,
+        (false, [risk]) => Some((
             "Leave checkout as is".to_string(),
             format!(
                 "Leave checkout as is: the other changes are discarded and {} stays at {}.",
@@ -112,7 +136,7 @@ fn copy(prompt: &SubmoduleCheckoutPrompt) -> PromptCopy {
                 short(&risk.checked_out)
             ),
         )),
-        (SubmoduleCheckoutOperation::Discard { .. }, _) => Some((
+        (false, _) => Some((
             "Leave checkouts as is".to_string(),
             "Leave checkouts as is: the other changes are discarded and the submodules stay where they are."
                 .to_string(),
@@ -122,7 +146,7 @@ fn copy(prompt: &SubmoduleCheckoutPrompt) -> PromptCopy {
         title,
         body,
         keep_work_note: format!("{keep_work}: {keep_work_note}"),
-        keep_work: keep_work.to_string(),
+        keep_work,
         keep_checkout,
     }
 }
@@ -285,7 +309,12 @@ mod tests {
             path: PathBuf::from("fixtures/syntax_test"),
         };
         let copy = copy(&update);
-        assert_eq!(copy.keep_work, "Keep work and check out");
+        assert_eq!(copy.title, "Update syntax_test to the recorded commit?");
+        assert_eq!(
+            copy.body,
+            "syntax_test has uncommitted changes and is on c41f9e2, a commit no branch holds. Updating to a1b2c3d would lose both."
+        );
+        assert_eq!(copy.keep_work, "Keep work and update");
         assert!(copy.keep_checkout.is_none());
     }
 }
