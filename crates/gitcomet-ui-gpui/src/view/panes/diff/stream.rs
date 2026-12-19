@@ -316,6 +316,107 @@ impl DiffStreamView {
         true
     }
 
+    pub(in crate::view) fn shown_when(&self) -> source::ShownWhen {
+        self.source.shown_when()
+    }
+
+    pub(in crate::view) fn shows(&self) -> bool {
+        self.source.shows()
+    }
+
+    pub(in crate::view) fn selected_target(&self) -> Option<&DiffTarget> {
+        self.source.selected()
+    }
+
+    pub(in crate::view) fn update_source(
+        &mut self,
+        change: impl FnOnce(&mut StreamSource),
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.source);
+        self.refresh_list(cx);
+    }
+
+    pub(in crate::view) fn set_hosted_policy(
+        &mut self,
+        policy: gitcomet_extension_api::DiffPanePolicy,
+        cx: &mut Context<Self>,
+    ) {
+        self.source.set_hosted_policy(policy);
+        let policy = self.source.section_policy();
+        for renderer in self.live_renderers() {
+            renderer.update(cx, |pane, cx| {
+                if let Some(decor) = pane.hosted_decor.as_mut() {
+                    decor.options.policy = policy;
+                }
+                pane.store.set_policy(policy);
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    fn section_showing(&self, target: &DiffTarget) -> Option<(usize, &StreamSection)> {
+        let ix = self.section_ix(target.file_path()?)?;
+        let section = &self.sections[ix];
+        (section.entry.target == *target).then_some((ix, section))
+    }
+
+    pub(in crate::view) fn file_renderer(
+        &self,
+        target: &DiffTarget,
+    ) -> Option<&Entity<DiffRenderer>> {
+        self.section_showing(target)?.1.renderer()
+    }
+
+    pub(in crate::view) fn file_is_loaded(&self, target: &DiffTarget, cx: &App) -> bool {
+        let Some((_, section)) = self.section_showing(target) else {
+            return false;
+        };
+        self.placeholder(section).is_some()
+            || section.renderer().is_some_and(|renderer| {
+                let pane = renderer.read(cx);
+                pane.stream_file_loaded() && pane.rendered_diff_target() == Some(target)
+            })
+    }
+
+    pub(in crate::view) fn reveal_line_in_file(
+        &mut self,
+        target: &DiffTarget,
+        anchor: gitcomet_extension_api::DiffScrollAnchor,
+        at_the_top: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.reveal.is_some() || !self.file_is_loaded(target, cx) {
+            return false;
+        }
+        let Some(renderer) = self.file_renderer(target).cloned() else {
+            return false;
+        };
+        let revealed = renderer.update(cx, |pane, _| {
+            pane.hosted_reveal_at(anchor.side, anchor.line, at_the_top)
+        });
+        if revealed {
+            cx.notify();
+        }
+        revealed
+    }
+
+    pub(in crate::view) fn scroll_anchor_in_file(
+        &self,
+        target: &DiffTarget,
+        cx: &App,
+    ) -> Option<gitcomet_extension_api::DiffScrollAnchor> {
+        let (ix, section) = self.section_showing(target)?;
+        let (pitch, ..) = self.dimensions?;
+        let top = *self.tops.get(ix)?;
+        let first_row_under_the_heading = ((self.placed - top) / pitch).floor().max(0.0) as usize;
+        section
+            .renderer()?
+            .read(cx)
+            .diff_line_anchor(first_row_under_the_heading)
+    }
+
     /// The header's title: the list the stream walks and how many files it has.
     pub(in crate::view) fn title(&self) -> SharedString {
         self.source.title(self.sections.len())
@@ -880,7 +981,7 @@ impl DiffStreamView {
         if self.selection != Selection::FollowViewport || self.reported.as_ref() == Some(target) {
             return;
         }
-        if !self.source.viewed(target) {
+        if !self.source.viewed(target, cx) {
             return;
         }
         self.follow_in_file_list(viewed, cx);
@@ -948,7 +1049,7 @@ impl DiffStreamView {
             search.landing = None;
         }
         if let Some(target) = entry.selection_target() {
-            self.source.select(target);
+            self.source.step_to(target, cx);
         } else {
             // Selecting a card directly opens its resolver or summary.
             // Scroll to it and let the viewed-file report clear selection.
@@ -1715,7 +1816,7 @@ impl DiffStreamView {
                 .bg(theme.colors.surface.canvas)
                 .into_any_element(),
             (Some(placeholder), _) => {
-                let (message, label, act): (&'static str, &'static str, SectionAction) =
+                let (message, label, act): (&'static str, &'static str, Option<SectionAction>) =
                     match placeholder {
                         Placeholder::Conflict => (
                             "This file has conflicts.",
@@ -1732,13 +1833,13 @@ impl DiffStreamView {
                             (
                                 "This diff is long, so it was not loaded.",
                                 "Show diff",
-                                Rc::new(move |cx: &mut App| {
+                                Some(Rc::new(move |cx: &mut App| {
                                     let _ = this.update(cx, |this, cx| {
                                         this.shown.insert(file.clone());
                                         this.dimensions = None;
                                         cx.notify();
                                     });
-                                }),
+                                })),
                             )
                         }
                     };
@@ -1756,12 +1857,12 @@ impl DiffStreamView {
                     .bg(theme.colors.surface.canvas)
                     .text_color(theme.colors.foreground.secondary)
                     .child(message)
-                    .child(
+                    .children(act.map(|act| {
                         components::Button::new(format!("diff_stream_card_{ix}"), label)
                             .style(components::ButtonStyle::Outlined)
                             .on_click_handler(theme, scale, move |_, _, cx| act(cx))
-                            .debug_selector(|| "diff_stream_card_action".to_string()),
-                    )
+                            .debug_selector(|| "diff_stream_card_action".to_string())
+                    }))
                     .into_any_element()
             }
         };

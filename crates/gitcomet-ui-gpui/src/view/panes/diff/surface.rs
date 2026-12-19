@@ -97,11 +97,37 @@ impl DiffRenderer {
 
     /// The stream, while it stands in for this pane's body.
     pub(in crate::view) fn stream_body(&self) -> Option<&Entity<stream::DiffStreamView>> {
-        let stream = self.stream.view.as_ref()?;
+        let stream = self.stream.attached.as_ref()?;
         self.input
             .repository_state()
-            .is_some_and(|state| stream::source::StreamSource::shows(state))
-            .then_some(stream)
+            .is_some_and(|state| stream.stands_in_for_the_body.holds_in(state))
+            .then_some(&stream.view)
+    }
+
+    pub(in crate::view) fn attach_stream(
+        &mut self,
+        view: Entity<stream::DiffStreamView>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let _bar_changes = cx.subscribe(&view, |pane, _, _: &stream::StreamBarChanged, cx| {
+            if pane.stream_body().is_some() {
+                cx.notify();
+            }
+        });
+        self.stream.attached = Some(AttachedStream {
+            stands_in_for_the_body: view.read(cx).shown_when(),
+            view,
+            _bar_changes,
+        });
+        self.invalidate_diff_surface();
+        cx.notify();
+    }
+
+    pub(in crate::view) fn detach_stream(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.stream.attached.take().is_some() {
+            self.invalidate_diff_surface();
+            cx.notify();
+        }
     }
 
     fn resolve_diff_surface(&self) -> DiffSurface {

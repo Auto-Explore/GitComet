@@ -69,7 +69,16 @@ pub(crate) struct DiffPaneView {
     search: SharedString,
     pending_reveal: Option<(DiffLineSide, u32)>,
     pending_scroll_top: bool,
+    stream: Option<FollowedList>,
     _state: Option<StateSubscription>,
+}
+
+struct FollowedList {
+    stream: Entity<crate::view::panes::diff::stream::DiffStreamView>,
+    list: gpui::WeakEntity<super::file_list::FileListView>,
+    was_shown: bool,
+    owes_loaded_for: Option<DiffTarget>,
+    _subscriptions: [gpui::Subscription; 4],
 }
 
 impl DiffPaneView {
@@ -128,6 +137,7 @@ impl DiffPaneView {
             search: SharedString::default(),
             pending_reveal: None,
             pending_scroll_top: false,
+            stream: None,
             _state: None,
         }
     }
@@ -292,6 +302,10 @@ impl DiffPaneView {
                     this.revision = this.revision.wrapping_add(1);
                     this.set_file_cache(cache, cx);
                 }
+                if this.shown_stream(cx).is_some() {
+                    cx.notify();
+                    return;
+                }
                 let selection = renderer.read(cx).hosted_selection();
                 if this.selection != selection {
                     this.selection = selection;
@@ -316,6 +330,10 @@ impl DiffPaneView {
                         renderer.update(cx, |pane, cx| pane.set_diff_engine_default(engine, cx));
                     }
                 }));
+            }
+            if let Some(followed) = &self.stream {
+                let stream = followed.stream.clone();
+                renderer.update(cx, |pane, cx| pane.attach_stream(stream, cx));
             }
             self.renderer = Some(renderer);
             self.set_search(self.search.clone(), cx);
@@ -356,7 +374,11 @@ impl DiffPaneView {
     }
 
     fn notify_loaded(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.loading || self.raw_task.is_some() || self.loaded_revision == Some(self.revision) {
+        if self.loading
+            || self.raw_task.is_some()
+            || self.loaded_revision == Some(self.revision)
+            || self.shown_stream(cx).is_some()
+        {
             return;
         }
         let Some(renderer) = &self.renderer else {
@@ -493,6 +515,11 @@ impl DiffPaneView {
         let Ok(state) = self.host.state(cx) else {
             return;
         };
+        if let Some(followed) = &self.stream {
+            let stream = followed.stream.clone();
+            stream.update(cx, |stream, cx| stream.set_state(state.clone(), cx));
+            self.follow_stream(cx);
+        }
         let Some(session) = self.session(&state) else {
             return;
         };
@@ -577,6 +604,198 @@ impl DiffPaneView {
         cx.notify();
     }
 
+    fn shown_stream(
+        &self,
+        cx: &App,
+    ) -> Option<&Entity<crate::view::panes::diff::stream::DiffStreamView>> {
+        let followed = self.stream.as_ref()?;
+        followed.stream.read(cx).shows().then_some(&followed.stream)
+    }
+
+    fn file_viewed_in_the_stream(&self, cx: &App) -> Option<DiffTarget> {
+        self.shown_stream(cx)?.read(cx).selected_target().cloned()
+    }
+
+    fn renderer_of_the_file_shown(&self, cx: &App) -> Option<Entity<DiffRenderer>> {
+        match self.shown_stream(cx) {
+            Some(stream) => {
+                let stream = stream.read(cx);
+                stream.file_renderer(stream.selected_target()?).cloned()
+            }
+            None => self.renderer.clone(),
+        }
+    }
+
+    pub(crate) fn set_file_list(
+        &mut self,
+        list: Option<Entity<super::file_list::FileListView>>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let PaneSource::Session { store, repository } = &self.source else {
+            return;
+        };
+        let Some(list) = list.filter(|list| list.read(cx).lists_changes_of(repository)) else {
+            if let Some(followed) = &self.stream {
+                let stream = followed.stream.clone();
+                self.leave_the_stream(cx);
+                stream.update(cx, close_the_sessions_of);
+                self.stream = None;
+                if let Some(renderer) = &self.renderer {
+                    renderer.update(cx, |pane, cx| pane.detach_stream(cx));
+                }
+                cx.notify();
+            }
+            return;
+        };
+        if self
+            .stream
+            .as_ref()
+            .is_some_and(|followed| followed.list == list.downgrade())
+        {
+            return;
+        }
+        let Ok(state) = self.host.state(cx) else {
+            return;
+        };
+        let (stream, was_shown) = match self.stream.take() {
+            Some(followed) => (followed.stream, followed.was_shown),
+            None => {
+                let pane = cx.weak_entity();
+                let file_viewed = Rc::new(move |target: &DiffTarget, cx: &mut App| {
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.emit(DiffPaneEvent::FileViewed(target.clone()), cx);
+                        pane.follow_stream(cx);
+                    });
+                });
+                let source = crate::view::panes::diff::stream::source::StreamSource::hosted_pane(
+                    store.clone(),
+                    &self.environment,
+                    state,
+                    repository.clone(),
+                    self.options.policy,
+                    file_viewed,
+                );
+                let (environment, theme) = (self.environment.clone(), self.host.theme(cx));
+                let stream = cx.new(|cx| {
+                    crate::view::panes::diff::stream::DiffStreamView::new(
+                        cx.weak_entity(),
+                        source,
+                        environment,
+                        theme,
+                        GitCometViewMode::Normal,
+                    )
+                });
+                if let Some(renderer) = &self.renderer {
+                    renderer.update(cx, |pane, cx| pane.attach_stream(stream.clone(), cx));
+                }
+                (stream, false)
+            }
+        };
+        let followed_list = stream.clone();
+        let _subscriptions = [
+            cx.observe(&stream, |pane, _, cx| pane.follow_stream(cx)),
+            cx.observe(&list, move |_, _, cx| {
+                followed_list.update(cx, |stream, cx| stream.refresh_list(cx));
+            }),
+            cx.observe_release(&list, |pane, _, cx| pane.set_file_list(None, cx)),
+            cx.on_release({
+                let stream = stream.clone();
+                move |_, cx| stream.update(cx, close_the_sessions_of)
+            }),
+        ];
+        self.stream = Some(FollowedList {
+            list: list.downgrade(),
+            was_shown,
+            owes_loaded_for: None,
+            _subscriptions,
+            stream: stream.clone(),
+        });
+        let followed = list.downgrade();
+        stream.update(cx, |stream, cx| {
+            stream.update_source(|source| source.follow_hosted_list(Some(followed)), cx)
+        });
+        self.follow_stream(cx);
+        cx.notify();
+    }
+
+    fn leave_the_stream(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(followed) = &mut self.stream else {
+            return;
+        };
+        if !std::mem::take(&mut followed.was_shown) {
+            return;
+        }
+        let viewed = followed.stream.read(cx).selected_target().cloned();
+        self.pending_reveal = None;
+        if let Some(viewed) = viewed
+            && !self.target_alone(cx).is_some_and(|shown| {
+                shown == viewed && shown.old_file_path() == viewed.old_file_path()
+            })
+        {
+            self.open(viewed.clone(), cx);
+            if let Some(renderer) = &self.renderer {
+                renderer.update(cx, |pane, cx| pane.set_pending_target(viewed, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn follow_stream(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(followed) = &self.stream else {
+            return;
+        };
+        let stream = followed.stream.clone();
+        if !stream.read(cx).shows() {
+            self.leave_the_stream(cx);
+            return;
+        }
+        if !followed.was_shown {
+            let shown_alone = self.target_alone(cx);
+            if let Some(followed) = &mut self.stream {
+                followed.was_shown = true;
+                followed.owes_loaded_for = shown_alone.clone();
+            }
+            if let Some(target) = shown_alone
+                && stream.read(cx).selected_target() != Some(&target)
+            {
+                stream.update(cx, |stream, cx| {
+                    stream.update_source(|source| source.select(&target), cx)
+                });
+            }
+            cx.notify();
+        }
+        let Some(viewed) = stream.read(cx).selected_target().cloned() else {
+            return;
+        };
+        if let Some((side, line)) = self.pending_reveal
+            && stream.update(cx, |stream, cx| {
+                stream.reveal_line_in_file(
+                    &viewed,
+                    DiffScrollAnchor { side, line },
+                    self.pending_scroll_top,
+                    cx,
+                )
+            })
+        {
+            self.pending_reveal = None;
+        }
+        let selection = stream
+            .read(cx)
+            .file_renderer(&viewed)
+            .and_then(|renderer| renderer.read(cx).hosted_selection());
+        if self.selection != selection {
+            self.selection = selection;
+            self.emit(DiffPaneEvent::SelectionChanged(selection), cx);
+        }
+        if let Some(followed) = &mut self.stream
+            && let Some(named) = &followed.owes_loaded_for
+            && stream.read(cx).file_is_loaded(named, cx)
+        {
+            followed.owes_loaded_for = None;
+            self.emit(DiffPaneEvent::Loaded, cx);
+        }
+    }
+
     pub(crate) fn set_target(&mut self, target: DiffTarget, cx: &mut gpui::Context<Self>) {
         // `==` ignores the rename source, which the old side loads from.
         if !matches!(self.source, PaneSource::Session { .. })
@@ -584,6 +803,18 @@ impl DiffPaneView {
                 shown == target && shown.old_file_path() == target.old_file_path()
             })
         {
+            return;
+        }
+        if let Some(stream) = self.shown_stream(cx).cloned() {
+            self.pending_reveal = None;
+            if let Some(followed) = &mut self.stream {
+                followed.owes_loaded_for = Some(target.clone());
+            }
+            stream.update(cx, |stream, cx| {
+                stream.update_source(|source| source.select(&target), cx)
+            });
+            self.emit(DiffPaneEvent::TargetChanged(Some(target)), cx);
+            cx.notify();
             return;
         }
         self.open(target.clone(), cx);
@@ -603,6 +834,10 @@ impl DiffPaneView {
     ) {
         self.pending_scroll_top = top;
         self.pending_reveal = Some((side, line));
+        if self.shown_stream(cx).is_some() {
+            self.follow_stream(cx);
+            return;
+        }
         if let Some(renderer) = &self.renderer
             && renderer.update(cx, |pane, cx| {
                 pane.diff_autoscroll_pending = false;
@@ -775,8 +1010,15 @@ impl DiffPaneView {
             })
     }
 
-    /// The target on its way, else the one shown; `None` once closed.
     fn target(&self, cx: &App) -> Option<DiffTarget> {
+        if self.shown_stream(cx).is_some() {
+            return self.file_viewed_in_the_stream(cx);
+        }
+        self.target_alone(cx)
+    }
+
+    /// The target on its way, else the one shown; `None` once closed.
+    fn target_alone(&self, cx: &App) -> Option<DiffTarget> {
         if let Some(target) = &self.pending_target {
             return Some(target.clone());
         }
@@ -805,6 +1047,12 @@ impl DiffPaneView {
         self.renderer
             .as_ref()
             .map(|renderer| renderer.read(cx).diff_view)
+    }
+    #[cfg(test)]
+    pub(in crate::view) fn stream_for_test(
+        &self,
+    ) -> Option<Entity<crate::view::panes::diff::stream::DiffStreamView>> {
+        self.stream.as_ref().map(|followed| followed.stream.clone())
     }
     #[cfg(test)]
     pub(crate) fn view_id(&self) -> u64 {
@@ -1063,6 +1311,13 @@ impl Drop for DiffPaneView {
     }
 }
 
+fn close_the_sessions_of(
+    stream: &mut crate::view::panes::diff::stream::DiffStreamView,
+    cx: &mut gpui::Context<crate::view::panes::diff::stream::DiffStreamView>,
+) {
+    stream.update_source(|source| source.follow_hosted_list(None), cx);
+}
+
 fn diff_view_mode(layout: DiffLayout, preferred: DiffViewMode) -> DiffViewMode {
     match layout {
         DiffLayout::Split => DiffViewMode::Split,
@@ -1105,8 +1360,24 @@ impl DiffPaneImpl for HostedDiffPane {
             .update(cx, |pane, _| pane.set_encoding(encoding));
     }
 
+    fn set_file_list(&self, list: Option<&gitcomet_extension_api::FileList>, cx: &mut App) {
+        let list = list.and_then(|list| {
+            list.view()
+                .downcast::<super::file_list::FileListView>()
+                .ok()
+        });
+        self.entity
+            .update(cx, |pane, cx| pane.set_file_list(list, cx));
+    }
+
     fn is_loading(&self, cx: &App) -> bool {
         let pane = self.entity.read(cx);
+        if let Some(stream) = pane.shown_stream(cx) {
+            let stream = stream.read(cx);
+            return !stream
+                .selected_target()
+                .is_some_and(|viewed| stream.file_is_loaded(viewed, cx));
+        }
         pane.loading
             || pane.raw_task.is_some()
             || pane
@@ -1117,8 +1388,7 @@ impl DiffPaneImpl for HostedDiffPane {
 
     fn selection(&self, cx: &App) -> Option<DiffLineRange> {
         let pane = self.entity.read(cx);
-        pane.renderer
-            .as_ref()
+        pane.renderer_of_the_file_shown(cx)
             .and_then(|renderer| renderer.read(cx).hosted_selection())
             .or(pane.selection)
     }
@@ -1202,15 +1472,18 @@ impl DiffPaneImpl for HostedDiffPane {
     fn selected_text(&self, cx: &App) -> Option<String> {
         let pane = self.entity.read(cx);
         let range = self.selection(cx)?;
-        Some(pane.renderer.as_ref()?.read(cx).hosted_selected_text(range))
+        Some(
+            pane.renderer_of_the_file_shown(cx)?
+                .read(cx)
+                .hosted_selected_text(range),
+        )
     }
     fn text_for_range(&self, range: DiffLineRange, cx: &App) -> Option<String> {
         if range.start == 0 || range.end < range.start {
             return None;
         }
         let pane = self.entity.read(cx);
-        pane.renderer
-            .as_ref()?
+        pane.renderer_of_the_file_shown(cx)?
             .read(cx)
             .hosted_text_for_range(range)
     }
@@ -1226,8 +1499,11 @@ impl DiffPaneImpl for HostedDiffPane {
         });
     }
     fn selected_bytes(&self, cx: &App) -> Option<Arc<[u8]>> {
-        let range = self.selection(cx)?;
         let pane = self.entity.read(cx);
+        if pane.shown_stream(cx).is_some() {
+            return None;
+        }
+        let range = self.selection(cx)?;
         pane.raw[match range.side {
             DiffLineSide::Old => 0,
             DiffLineSide::New => 1,
@@ -1246,6 +1522,10 @@ impl DiffPaneImpl for HostedDiffPane {
                 policy.file_navigation = false;
             }
             pane.options.policy = policy;
+            if let Some(followed) = &pane.stream {
+                let stream = followed.stream.clone();
+                stream.update(cx, |stream, cx| stream.set_hosted_policy(policy, cx));
+            }
             if let Some(renderer) = &pane.renderer {
                 renderer.update(cx, |renderer, cx| {
                     renderer.annotate_enabled = policy.blame;
@@ -1337,10 +1617,11 @@ impl DiffPaneImpl for HostedDiffPane {
     }
     fn scroll_anchor(&self, cx: &App) -> Option<DiffScrollAnchor> {
         let pane = self.entity.read(cx);
-        if let Some(renderer) = &pane.renderer {
-            return renderer.read(cx).hosted_scroll_anchor();
+        if let Some(stream) = pane.shown_stream(cx) {
+            let stream = stream.read(cx);
+            return stream.scroll_anchor_in_file(stream.selected_target()?, cx);
         }
-        None
+        pane.renderer.as_ref()?.read(cx).hosted_scroll_anchor()
     }
 }
 

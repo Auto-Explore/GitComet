@@ -9,6 +9,34 @@
 //! blame, and gutter actions) require a single-file target or a snapshot.
 //! Whole-commit and whole-comparison patches display and search all files;
 //! their repeated line numbers cannot be addressed by the side/line API.
+//!
+//! A repository pane given a file list ([`DiffPane::set_file_list`]) shows
+//! every file of that list in one scroller while the user's "Scroll through
+//! all files" setting is on, the one setting History's diff follows too. The
+//! stack follows the list as the user sees it: its sort, layout, groups,
+//! filter and chips, with the files inside collapsed groups and directories.
+//! While it does, the pane's target is the viewed file:
+//!
+//! - [`DiffPane::target`] is the viewed file. Scrolling or stepping into
+//!   another file sends [`DiffPaneEvent::FileViewed`] and moves the list's
+//!   selection without running its [`FileSelected`] callback.
+//! - [`DiffPane::set_target`] scrolls to the named file and echoes
+//!   [`DiffPaneEvent::TargetChanged`]; naming the viewed file does neither.
+//!   [`DiffPaneEvent::Loaded`] follows once that file has loaded.
+//! - [`DiffPane::reveal`] and [`DiffPane::restore_scroll_anchor`] land in the
+//!   viewed file once it has loaded, and [`DiffPane::selection`],
+//!   [`DiffPane::selected_text`], [`DiffPane::text_for_range`] and
+//!   [`DiffPane::scroll_anchor`] read it. A selection made in another file
+//!   makes that file the viewed one before
+//!   [`DiffPaneEvent::SelectionChanged`] reports it.
+//! - Annotations, insets, hosted views, context actions, change stops,
+//!   [`DiffPane::selected_bytes`] and [`DiffPane::search_matches`] belong to
+//!   the pane's single file and are not shown or sent for the stacked files.
+//!   Staging follows the pane's [`DiffPanePolicy`]; no stacked file offers
+//!   Edit.
+//!
+//! Turning the setting off, or taking the list away, shows the viewed file
+//! alone again.
 
 use gitcomet_core::domain::{CommitFileChange, DiffTarget};
 use gitcomet_core::text_format::TextEncoding;
@@ -478,7 +506,13 @@ pub struct DiffScrollAnchor {
 #[non_exhaustive]
 pub enum DiffPaneEvent {
     SelectionChanged(Option<DiffLineRange>),
+    /// The echo of [`DiffPane::set_target`], or `None` once the pane's own
+    /// file is closed.
     TargetChanged(Option<DiffTarget>),
+    /// The user scrolled or stepped to another file of the list the pane
+    /// follows ([`DiffPane::set_file_list`]). Never sent for
+    /// [`DiffPane::set_target`].
+    FileViewed(DiffTarget),
     Loaded,
     Error(SharedString),
     /// The shown target's change stops, once its rows are built, and again
@@ -697,6 +731,10 @@ pub trait DiffPaneImpl {
     fn set_views(&self, views: Vec<DiffHostedView>, cx: &mut App) {
         let _ = (views, cx);
     }
+    /// Follows `list`, or none.
+    fn set_file_list(&self, list: Option<&FileList>, cx: &mut App) {
+        let _ = (list, cx);
+    }
 }
 
 /// An owning handle to a hosted diff pane. Mount [`DiffPane::view`] in a view
@@ -711,6 +749,15 @@ impl DiffPane {
     }
     pub fn text_for_range(&self, range: DiffLineRange, cx: &App) -> Option<String> {
         self.0.text_for_range(range, cx)
+    }
+
+    /// Has the pane follow `list`: while the user's "Scroll through all
+    /// files" setting is on, the pane stacks every file of the list in one
+    /// scroller, as the module documentation describes. `None` lets go of
+    /// the list, and so does a list of another host or repository. A
+    /// snapshot pane follows no list.
+    pub fn set_file_list(&self, list: Option<&FileList>, cx: &mut App) {
+        self.0.set_file_list(list, cx)
     }
 
     pub fn set_context_actions(&self, actions: Vec<DiffSelectionAction>, cx: &mut App) {

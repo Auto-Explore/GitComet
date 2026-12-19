@@ -128,7 +128,7 @@ Selections the user asks for bump `selection_request_rev`; the stream's reports 
 
 Staging or discarding the selected file clears the selection and keeps the scope. Everything else that closes the diff drops it: a dismissal, a commit, a reset or another command that clears the selection, and a reopen. A tab switch drops a commit's scope with the details that held its file list, and the retained diff loads in the single-file view.
 
-The stream remembers encoding, line ending and tab size overrides by path for the lifetime of the list. Selecting a file restores its settings, even if its section unloaded. An encoding change reloads the sections showing that file. Hosted panes keep their own settings.
+The stream remembers encoding, line ending and tab size overrides by path for the lifetime of the list. Selecting a file restores its settings, even if its section unloaded. An encoding change reloads the sections showing that file. Hosted panes keep their own settings, and so do the sections of a hosted pane's stream: a stream session records its owner (`StreamOwner`), and only the selection's sections share these overrides. Every stream section probes an extensionless file for image content.
 
 `DiffStreamMsg::Window` closes sessions and then opens or retargets the requested files in one reduction. The viewport queues visible files first, followed by nearby files. Each session has its own generation and cancellation token. Closing a section stops its pending reads and suppresses replies for that generation.
 
@@ -401,6 +401,14 @@ A regular expression that does not compile is reported once by the stream and re
 A count stands for the content and display it was taken under. The counts are dropped for another stream (even over the same paths), another layout, content mode, wrap, whitespace comparison or engine, a file whose listing changed, and the working-tree paths the watcher reports changed. A change that names no paths (an index or git-state change, the app's own write, a worktree change too broad to list) drops them all.
 
 **Cards.** Three kinds of file show a card in place of a diff and open no session: a conflicted file, whose Resolve selects it for the merge tool (`Msg::SelectConflictDiff` ends the stream's scope); a submodule the loaded state knows, whose Show summary selects it for the single-file view; and a diff past `STREAM_DEFERRED_CHANGED_LINES`, until its Show diff is pressed. Change steps pass over cards. A loaded file whose body is not rows (a notice) gets a fixed height.
+
+**Hosted panes.** The stream asks its [source](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/source.rs) where it lives: History's selection, or a hosted pane that follows a hosted file list (`DiffPane::set_file_list`). A [hosted pane](../crates/gitcomet-ui-gpui/src/view/hosted/diff_pane.rs) owns its own stream and attaches it to its renderer while it follows a list. The stream is the pane's body while the window's stream setting is on, the same setting History follows. The mode menu offers the setting only in a pane with a stream attached.
+
+A hosted stream walks the list's shown files in the list's order: its sort, layout, groups, filter and chips, with the files inside collapsed groups and directories. Its sections are rebuilt when the change list's revision, the list's projection, its mode or its grouping changes. Its sessions open through `DiffStreamMsg::Window` under `StreamOwner::HostedPane`, and dropping the pane closes them.
+
+The viewed file is the pane's own state. A scroll or a step into another file sends `DiffPaneEvent::FileViewed` and selects the file in the list without running the list's pick callback. `DiffPane::set_target` scrolls to the named file and opens no session of the pane's own. The pane's file-line calls read the viewed file's section. Turning the setting off, or taking the list away, opens the viewed file in the pane's own session.
+
+A hosted stream has no title, file menu or card actions, and no heading offers Edit: only History's stream gives way to an editor and returns from it. Stage follows the pane's policy. The stacked files carry none of the owner's annotations, insets or views.
 
 **Edit.** The file heading and Alt+E use the viewed file's [editing rules](../crates/gitcomet-ui-gpui/src/view/panes/diff/file_editor.rs). The editor opens the working-tree copy. Bare repositories, deleted working-tree files, pictures and cards have no Edit action. Switching an SVG to Code makes its source editable. The main heading omits Edit while the stream is visible.
 

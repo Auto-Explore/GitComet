@@ -360,6 +360,9 @@ mod tests {
         "OpenPopover",
         "status_file_menu",
         "change_file_menu",
+        "FileListView",
+        "ChangeSource",
+        "RepositoryHandle",
     ];
     const WHETHER_A_PANE_SHOWS_ITS_STREAM: &[&str] = &["stream_scope", "diff_selection_mode"];
     const STREAM_SOURCE_FILES: &[&str] = &["stream/source.rs", "stream/targets.rs"];

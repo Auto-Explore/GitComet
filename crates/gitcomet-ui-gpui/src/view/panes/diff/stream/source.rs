@@ -3,37 +3,95 @@ use super::targets::{
     ListInputs, StreamEntry, StreamList, default_stream_list, stream_entries, stream_list,
 };
 use crate::view::hosted::environment::DiffPaneEnvironment;
+use crate::view::hosted::file_list::{FileListView, StreamedListRevision};
 use crate::view::pane_store::DiffBinding;
 use crate::view::panes::diff::file_editor::editable_path;
 use crate::view::panes::diff::input::DiffPaneInput;
 use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPopoverAnchor};
 use crate::view::{StatusSection, StatusSectionEntries};
-use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
-use gitcomet_extension_api::DiffPanePolicy;
+use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatusKind};
+use gitcomet_extension_api::{ChangeSource, DiffPanePolicy, RepositoryHandle};
 use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId, StreamOwner};
 use gitcomet_state::model::{
     AppState, DiffSelectionMode, Loadable, RepoId, RepoState, StreamScope,
 };
 use gitcomet_state::msg::{ChangedPaths, Msg};
 use gitcomet_state::store::AppStore;
-use gpui::{App, Pixels, Point, SharedString, Window};
+use gpui::{App, Pixels, Point, SharedString, WeakEntity, Window};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Hash, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct StreamKey {
     repo_id: RepoId,
     lifetime: u64,
-    scope: StreamScope,
-    list: StreamList,
+    walk: Walk,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Walk {
+    Selection {
+        scope: StreamScope,
+        list: StreamList,
+    },
+    HostedList {
+        list: DiffViewId,
+        source: ChangeSource,
+        base: Option<CommitId>,
+    },
+}
+
+impl Hash for StreamKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.repo_id.hash(state);
+        self.lifetime.hash(state);
+        match &self.walk {
+            Walk::Selection { scope, list } => {
+                scope.hash(state);
+                list.hash(state);
+            }
+            Walk::HostedList { list, base, .. } => {
+                list.hash(state);
+                base.hash(state);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct WalkedList(StreamList);
+pub(super) enum WalkedList {
+    Selection(StreamList),
+    HostedList(DiffViewId),
+}
 
 #[derive(Clone, PartialEq)]
-pub(super) struct ListMemo(ListInputs);
+pub(super) enum ListMemo {
+    Selection(ListInputs),
+    HostedList(StreamedListRevision),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::view) enum ShownWhen {
+    TheSelectionHasAStreamScope,
+    TheStreamModeIsOn,
+}
+
+impl ShownWhen {
+    pub(in crate::view) fn holds_in(self, state: &AppState) -> bool {
+        if state.diff_selection_mode != DiffSelectionMode::Stream {
+            return false;
+        }
+        match self {
+            Self::TheStreamModeIsOn => true,
+            Self::TheSelectionHasAStreamScope => state
+                .active_repo
+                .and_then(|id| state.repos.iter().find(|repo| repo.id == id))
+                .is_some_and(|repo| repo.diff_state.stream_scope.is_some()),
+        }
+    }
+}
 
 pub(super) struct ChangedList {
     pub memo: ListMemo,
@@ -47,6 +105,26 @@ pub(super) struct WorktreeRevisions {
     diff_base: u64,
 }
 
+pub(in crate::view) type FileViewed = Rc<dyn Fn(&DiffTarget, &mut App)>;
+
+struct HostedPane {
+    store: std::sync::Weak<AppStore>,
+    repository: RepositoryHandle,
+    policy: DiffPanePolicy,
+    list: Option<WeakEntity<FileListView>>,
+    selected: Option<DiffTarget>,
+    request: u64,
+    file_viewed: FileViewed,
+}
+
+enum Home {
+    Selection {
+        store: Arc<AppStore>,
+        store_policy: DiffPanePolicy,
+    },
+    HostedPane(HostedPane),
+}
+
 type ToggleStageAt = Rc<dyn Fn(Point<Pixels>, &mut App)>;
 
 pub(super) struct StageToggle {
@@ -57,9 +135,8 @@ pub(super) struct StageToggle {
 }
 
 pub(in crate::view) struct StreamSource {
-    store: Arc<AppStore>,
+    home: Home,
     commands: DiffCommands,
-    store_policy: DiffPanePolicy,
     state: Arc<AppState>,
     key: Option<StreamKey>,
 }
@@ -71,20 +148,65 @@ impl StreamSource {
         state: Arc<AppState>,
     ) -> Self {
         Self {
-            store,
+            home: Home::Selection {
+                store,
+                store_policy: environment.services.store.policy,
+            },
             commands: environment.services.commands.clone(),
-            store_policy: environment.services.store.policy,
             state,
             key: None,
         }
     }
 
-    pub(in crate::view) fn shows(state: &AppState) -> bool {
-        state.diff_selection_mode == DiffSelectionMode::Stream
-            && state
-                .active_repo
-                .and_then(|id| state.repos.iter().find(|repo| repo.id == id))
-                .is_some_and(|repo| repo.diff_state.stream_scope.is_some())
+    pub(in crate::view) fn hosted_pane(
+        store: std::sync::Weak<AppStore>,
+        environment: &DiffPaneEnvironment,
+        state: Arc<AppState>,
+        repository: RepositoryHandle,
+        policy: DiffPanePolicy,
+        file_viewed: FileViewed,
+    ) -> Self {
+        Self {
+            home: Home::HostedPane(HostedPane {
+                store,
+                repository,
+                policy,
+                list: None,
+                selected: None,
+                request: 0,
+                file_viewed,
+            }),
+            commands: environment.services.commands.clone(),
+            state,
+            key: None,
+        }
+    }
+
+    pub(in crate::view) fn shown_when(&self) -> ShownWhen {
+        match &self.home {
+            Home::Selection { .. } => ShownWhen::TheSelectionHasAStreamScope,
+            Home::HostedPane(_) => ShownWhen::TheStreamModeIsOn,
+        }
+    }
+
+    pub(in crate::view) fn shows(&self) -> bool {
+        self.shown_when().holds_in(&self.state)
+            && match &self.home {
+                Home::Selection { .. } => true,
+                Home::HostedPane(pane) => pane.list.is_some(),
+            }
+    }
+
+    pub(in crate::view) fn follow_hosted_list(&mut self, list: Option<WeakEntity<FileListView>>) {
+        if let Home::HostedPane(pane) = &mut self.home {
+            pane.list = list;
+        }
+    }
+
+    pub(in crate::view) fn set_hosted_policy(&mut self, policy: DiffPanePolicy) {
+        if let Home::HostedPane(pane) = &mut self.home {
+            pane.policy = policy;
+        }
     }
 
     pub(super) fn set_state(&mut self, state: Arc<AppState>) {
@@ -96,8 +218,18 @@ impl StreamSource {
     }
 
     pub(super) fn current_key(&self, cx: &App) -> Option<StreamKey> {
-        if !Self::shows(&self.state) {
+        if !self.shows() {
             return None;
+        }
+        if let Home::HostedPane(pane) = &self.home {
+            let repo = crate::view::extension_host::repo_for(&self.state, &pane.repository)?;
+            let list = pane.list.as_ref()?.upgrade()?;
+            let (list, source, base) = list.read(cx).streamed_walk();
+            return Some(StreamKey {
+                repo_id: repo.id,
+                lifetime: repo.lifetime(),
+                walk: Walk::HostedList { list, source, base },
+            });
         }
         let repo = self
             .state
@@ -113,10 +245,14 @@ impl StreamSource {
         let list_already_walked_in_this_scope = self
             .key
             .as_ref()
-            .filter(|key| {
-                key.repo_id == repo.id && key.lifetime == repo.lifetime() && key.scope == scope
-            })
-            .map(|key| key.list);
+            .filter(|key| key.repo_id == repo.id && key.lifetime == repo.lifetime())
+            .and_then(|key| match &key.walk {
+                Walk::Selection {
+                    scope: walked,
+                    list,
+                } if *walked == scope => Some(*list),
+                Walk::Selection { .. } | Walk::HostedList { .. } => None,
+            });
         let list = repo
             .diff_state
             .diff_target
@@ -127,9 +263,23 @@ impl StreamSource {
         Some(StreamKey {
             repo_id: repo.id,
             lifetime: repo.lifetime(),
-            scope,
-            list,
+            walk: Walk::Selection { scope, list },
         })
+    }
+
+    fn selection_walk(&self) -> Option<(&StreamKey, &StreamScope, StreamList)> {
+        let key = self.key.as_ref()?;
+        match &key.walk {
+            Walk::Selection { scope, list } => Some((key, scope, *list)),
+            Walk::HostedList { .. } => None,
+        }
+    }
+
+    fn hosted_list<'a>(&self, cx: &'a App) -> Option<&'a FileListView> {
+        let Home::HostedPane(pane) = &self.home else {
+            return None;
+        };
+        Some(pane.list.as_ref()?.upgrade()?.read(cx))
     }
 
     pub(super) fn switch_to(
@@ -160,7 +310,7 @@ impl StreamSource {
     }
 
     pub(super) fn suspended_for_editor(&self) -> bool {
-        let Some(key) = &self.key else {
+        let Some((key, ..)) = self.selection_walk() else {
             return false;
         };
         self.state.diff_selection_mode == DiffSelectionMode::Stream
@@ -171,6 +321,7 @@ impl StreamSource {
     }
 
     pub(super) fn file_the_editor_returns_to(&self) -> Option<PathBuf> {
+        self.selection_walk()?;
         self.repo()
             .and_then(|repo| repo.diff_state.edit_return_view.as_ref())
             .and_then(|view| view.target.file_path())
@@ -178,7 +329,10 @@ impl StreamSource {
     }
 
     pub(super) fn title(&self, file_count: usize) -> SharedString {
-        let list = match self.key.as_ref().map(|key| key.list) {
+        if matches!(self.home, Home::HostedPane(_)) {
+            return SharedString::default();
+        }
+        let list = match self.selection_walk().map(|(_, _, list)| list) {
             Some(StreamList::Status(StatusSection::Staged)) => "Staged",
             Some(StreamList::Status(StatusSection::Untracked)) => "Untracked",
             Some(StreamList::Status(StatusSection::Unstaged | StatusSection::CombinedUnstaged)) => {
@@ -196,21 +350,49 @@ impl StreamSource {
     }
 
     pub(super) fn walked_list(&self) -> Option<WalkedList> {
-        self.key.as_ref().map(|key| WalkedList(key.list))
+        self.key.as_ref().map(|key| match &key.walk {
+            Walk::Selection { list, .. } => WalkedList::Selection(*list),
+            Walk::HostedList { list, .. } => WalkedList::HostedList(*list),
+        })
     }
 
     pub(super) fn worktree_revisions(&self) -> Option<WorktreeRevisions> {
         let key = self.key.as_ref()?;
         let repo = self.repo()?;
-        matches!(
-            key.scope,
-            StreamScope::Worktree { .. } | StreamScope::Range { to: None, .. }
-        )
-        .then_some(WorktreeRevisions {
+        let the_repositorys_own = WorktreeRevisions {
             worktree_change: repo.worktree_change_rev,
             local_write: repo.local_worktree_write_rev,
             diff_base: repo.diff_base_rev,
-        })
+        };
+        match &key.walk {
+            Walk::Selection {
+                scope: StreamScope::Worktree { .. } | StreamScope::Range { to: None, .. },
+                ..
+            }
+            | Walk::HostedList {
+                source: ChangeSource::Worktree { .. } | ChangeSource::Comparison { to: None, .. },
+                ..
+            } => Some(the_repositorys_own),
+            Walk::HostedList {
+                source: ChangeSource::LinkedWorktree { .. },
+                ..
+            } => Some(WorktreeRevisions {
+                worktree_change: repo.worktree_dirty_rev,
+                local_write: 0,
+                diff_base: 0,
+            }),
+            Walk::Selection { .. } | Walk::HostedList { .. } => None,
+        }
+    }
+
+    fn walks_a_linked_worktree(&self) -> bool {
+        matches!(
+            self.key.as_ref().map(|key| &key.walk),
+            Some(Walk::HostedList {
+                source: ChangeSource::LinkedWorktree { .. },
+                ..
+            })
+        )
     }
 
     pub(super) fn worktree_paths_changed(
@@ -220,7 +402,7 @@ impl StreamSource {
     ) -> ChangedPaths {
         let own_write_or_index_change_names_no_path =
             (seen.local_write, seen.diff_base) != (now.local_write, now.diff_base);
-        if own_write_or_index_change_names_no_path {
+        if own_write_or_index_change_names_no_path || self.walks_a_linked_worktree() {
             return ChangedPaths::Unknown;
         }
         let Some(repo) = self.repo() else {
@@ -240,10 +422,12 @@ impl StreamSource {
         listed: Option<&ListMemo>,
         cx: &App,
     ) -> Option<ChangedList> {
-        let key = self.key.as_ref()?;
         let repo = self.repo()?;
+        let Some((key, scope, list)) = self.selection_walk() else {
+            return self.hosted_list_changed_since(listed, cx);
+        };
         let status_is_refreshing =
-            matches!(key.list, StreamList::Status(_)) && !matches!(repo.status, Loadable::Ready(_));
+            matches!(list, StreamList::Status(_)) && !matches!(repo.status, Loadable::Ready(_));
         if status_is_refreshing {
             return None;
         }
@@ -251,55 +435,114 @@ impl StreamSource {
             .commands
             .navigation
             .as_ref()
-            .and_then(|navigation| match key.list {
+            .and_then(|navigation| match list {
                 StreamList::Status(section) => navigation.status_order(key.repo_id, section, cx),
                 StreamList::Files { range } => navigation.file_order(key.repo_id, range, cx),
             });
-        let memo = ListMemo(ListInputs::read(repo, &key.scope, order.clone()));
+        let memo = ListMemo::Selection(ListInputs::read(repo, scope, order.clone()));
         if listed == Some(&memo) {
             return None;
         }
-        let entries = stream_entries(repo, &key.scope, key.list, order)?;
+        let entries = stream_entries(repo, scope, list, order)?;
+        Some(ChangedList { memo, entries })
+    }
+
+    fn hosted_list_changed_since(
+        &self,
+        listed: Option<&ListMemo>,
+        cx: &App,
+    ) -> Option<ChangedList> {
+        let list = self.hosted_list(cx)?;
+        let memo = ListMemo::HostedList(list.streamed_revision()?);
+        if listed == Some(&memo) {
+            return None;
+        }
+        let entries = list
+            .streamed_files()
+            .into_iter()
+            .map(|(change, target)| StreamEntry::of_change(&change, target, false))
+            .collect();
         Some(ChangedList { memo, entries })
     }
 
     pub(super) fn selected(&self) -> Option<&DiffTarget> {
-        self.repo()?.diff_state.diff_target.as_ref()
+        match &self.home {
+            Home::Selection { .. } => self.repo()?.diff_state.diff_target.as_ref(),
+            Home::HostedPane(pane) => pane.selected.as_ref(),
+        }
     }
 
     pub(super) fn request(&self) -> Option<u64> {
-        self.repo()
-            .map(|repo| repo.diff_state.selection_request_rev)
+        match &self.home {
+            Home::Selection { .. } => self
+                .repo()
+                .map(|repo| repo.diff_state.selection_request_rev),
+            Home::HostedPane(pane) => self.key.as_ref().map(|_| pane.request),
+        }
     }
 
-    pub(super) fn select(&self, target: &DiffTarget) {
-        let Some(key) = &self.key else {
-            return;
-        };
-        self.store.dispatch(Msg::SelectDiff {
-            repo_id: key.repo_id,
-            target: target.clone(),
-        });
+    pub(in crate::view) fn select(&mut self, target: &DiffTarget) {
+        match &mut self.home {
+            Home::Selection { store, .. } => {
+                if let Some(key) = &self.key {
+                    store.dispatch(Msg::SelectDiff {
+                        repo_id: key.repo_id,
+                        target: target.clone(),
+                    });
+                }
+            }
+            Home::HostedPane(pane) => {
+                pane.selected = Some(target.clone());
+                pane.request = pane.request.wrapping_add(1);
+            }
+        }
     }
 
-    pub(super) fn viewed(&self, target: &DiffTarget) -> bool {
+    pub(super) fn step_to(&mut self, target: &DiffTarget, cx: &mut App) {
+        self.select(target);
+        self.tell_the_hosted_panes_owner(target, cx);
+    }
+
+    fn tell_the_hosted_panes_owner(&self, target: &DiffTarget, cx: &mut App) {
+        if let Home::HostedPane(pane) = &self.home {
+            let (file_viewed, target) = (pane.file_viewed.clone(), target.clone());
+            cx.defer(move |cx| file_viewed(&target, cx));
+        }
+    }
+
+    pub(super) fn viewed(&mut self, target: &DiffTarget, cx: &mut App) -> bool {
         let (Some(key), Some(request)) = (&self.key, self.request()) else {
             return false;
         };
-        self.store.dispatch(DiffStreamMsg::Viewed {
-            repo_id: key.repo_id,
-            lifetime: key.lifetime,
-            target: target.clone(),
-            request,
-        });
+        match &mut self.home {
+            Home::Selection { store, .. } => store.dispatch(DiffStreamMsg::Viewed {
+                repo_id: key.repo_id,
+                lifetime: key.lifetime,
+                target: target.clone(),
+                request,
+            }),
+            Home::HostedPane(pane) => {
+                pane.selected = Some(target.clone());
+                self.tell_the_hosted_panes_owner(target, cx);
+            }
+        }
         true
     }
 
     pub(super) fn follow_in_list(&self, position_in_drawn_order: usize, file: &Path, cx: &mut App) {
-        let Some(key) = &self.key else {
+        if let Home::HostedPane(pane) = &self.home {
+            if let Some(list) = pane.list.clone() {
+                let file = file.to_path_buf();
+                cx.defer(move |cx| {
+                    let _ = list.update(cx, |list, cx| list.follow_streamed_file(&file, cx));
+                });
+            }
+            return;
+        }
+        let Some((key, _, list)) = self.selection_walk() else {
             return;
         };
-        let command = match key.list {
+        let command = match list {
             StreamList::Status(section) => DiffCommand::FollowStreamFile {
                 repo: key.repo_id,
                 section,
@@ -320,24 +563,34 @@ impl StreamSource {
         if open.is_empty() && close.is_empty() {
             return;
         }
-        self.store.dispatch(DiffStreamMsg::Window {
+        let (store, owner) = match &self.home {
+            Home::Selection { store, .. } => (Some(store.clone()), StreamOwner::Selection),
+            Home::HostedPane(pane) => (pane.store.upgrade(), StreamOwner::HostedPane),
+        };
+        let Some(store) = store else {
+            return;
+        };
+        store.dispatch(DiffStreamMsg::Window {
             repo_id: key.repo_id,
             lifetime: key.lifetime,
-            owner: StreamOwner::Selection,
+            owner,
             open,
             close,
         });
     }
 
     pub(super) fn emptied(&self) {
-        let Some(key) = &self.key else {
+        let Home::Selection { store, .. } = &self.home else {
             return;
         };
-        if let StreamList::Status(section) = key.list
+        let Some((key, _, list)) = self.selection_walk() else {
+            return;
+        };
+        if let StreamList::Status(section) = list
             && let Some(repo) = self.repo()
             && StatusSectionEntries::from_repo(repo, section).is_some_and(|files| files.len() == 0)
         {
-            self.store.dispatch(DiffStreamMsg::Empty {
+            store.dispatch(DiffStreamMsg::Empty {
                 repo_id: key.repo_id,
                 lifetime: key.lifetime,
                 request: repo.diff_state.selection_request_rev,
@@ -346,8 +599,25 @@ impl StreamSource {
         }
     }
 
+    fn owner_policy(&self) -> DiffPanePolicy {
+        match &self.home {
+            Home::Selection { store_policy, .. } => *store_policy,
+            Home::HostedPane(pane) => {
+                let mut policy = pane.policy;
+                if self.walks_a_linked_worktree() {
+                    policy.allow_stage = false;
+                    policy.allow_edit = false;
+                }
+                policy
+            }
+        }
+    }
+
     pub(super) fn section_policy(&self) -> DiffPanePolicy {
-        let mut policy = DiffPanePolicy::default();
+        let mut policy = match &self.home {
+            Home::Selection { .. } => DiffPanePolicy::default(),
+            Home::HostedPane(_) => self.owner_policy(),
+        };
         policy.close_button = false;
         policy.escape_clears_target = false;
         policy.search = false;
@@ -360,9 +630,12 @@ impl StreamSource {
         entry: &StreamEntry,
         shows_as_picture: impl FnOnce(&Path) -> bool,
     ) -> bool {
+        let Home::Selection { store_policy, .. } = &self.home else {
+            return false;
+        };
         self.repo().is_some_and(|repo| {
             editable_path(
-                self.store_policy.allow_edit,
+                store_policy.allow_edit,
                 repo,
                 &entry.target,
                 entry.kind == FileStatusKind::Deleted,
@@ -373,8 +646,11 @@ impl StreamSource {
     }
 
     pub(super) fn edit_action(&self, entry: &StreamEntry) -> Option<SectionAction> {
+        let Home::Selection { store, .. } = &self.home else {
+            return None;
+        };
         let repo_id = self.key.as_ref()?.repo_id;
-        let store = self.store.clone();
+        let store = store.clone();
         let (target, file) = (entry.target.clone(), entry.key.clone());
         Some(Rc::new(move |_: &mut App| {
             store.dispatch(Msg::SelectDiff {
@@ -399,7 +675,8 @@ impl StreamSource {
             return None;
         };
         let repo = self.repo()?;
-        if !self.store_policy.allow_stage || repo.is_bare() || entry.selection_target().is_none() {
+        if !self.owner_policy().allow_stage || repo.is_bare() || entry.selection_target().is_none()
+        {
             return None;
         }
         let (repo_id, area) = (repo.id, *area);
@@ -423,32 +700,34 @@ impl StreamSource {
         })
     }
 
-    pub(super) fn conflict_card_action(&self, file: &Path) -> SectionAction {
-        let store = self.store.clone();
-        let repo_id = self.key.as_ref().map(|key| key.repo_id);
+    pub(super) fn conflict_card_action(&self, file: &Path) -> Option<SectionAction> {
+        let Home::Selection { store, .. } = &self.home else {
+            return None;
+        };
+        let store = store.clone();
+        let repo_id = self.key.as_ref()?.repo_id;
         let file = file.to_path_buf();
-        Rc::new(move |_: &mut App| {
-            if let Some(repo_id) = repo_id {
-                store.dispatch(Msg::SelectConflictDiff {
-                    repo_id,
-                    path: file.clone(),
-                });
-            }
-        })
+        Some(Rc::new(move |_: &mut App| {
+            store.dispatch(Msg::SelectConflictDiff {
+                repo_id,
+                path: file.clone(),
+            });
+        }))
     }
 
-    pub(super) fn submodule_card_action(&self, target: &DiffTarget) -> SectionAction {
-        let store = self.store.clone();
-        let repo_id = self.key.as_ref().map(|key| key.repo_id);
+    pub(super) fn submodule_card_action(&self, target: &DiffTarget) -> Option<SectionAction> {
+        let Home::Selection { store, .. } = &self.home else {
+            return None;
+        };
+        let store = store.clone();
+        let repo_id = self.key.as_ref()?.repo_id;
         let target = target.clone();
-        Rc::new(move |_: &mut App| {
-            if let Some(repo_id) = repo_id {
-                store.dispatch(Msg::SelectDiff {
-                    repo_id,
-                    target: target.clone(),
-                });
-            }
-        })
+        Some(Rc::new(move |_: &mut App| {
+            store.dispatch(Msg::SelectDiff {
+                repo_id,
+                target: target.clone(),
+            });
+        }))
     }
 
     pub(super) fn open_file_menu(
@@ -458,10 +737,10 @@ impl StreamSource {
         window: &Window,
         cx: &mut App,
     ) {
-        let Some(key) = &self.key else {
+        let Some((key, _, list)) = self.selection_walk() else {
             return;
         };
-        let request = match key.list {
+        let request = match list {
             StreamList::Status(section) => {
                 crate::view::rows::status::status_file_menu(key.repo_id, section, &entry.key)
             }

@@ -480,7 +480,8 @@ impl DiffMenu {
             Self::Actions => diff_actions::model(host, cx),
             Self::ContentMode => {
                 let pane = host.diff_menu_renderer().read(cx);
-                let pane_can_stream = pane.stream.view.is_some() && !host.showing_stash_prompt();
+                let pane_can_stream =
+                    pane.stream.attached.is_some() && !host.showing_stash_prompt();
                 diff_content_mode_settings::model(
                     pane.diff_content_mode,
                     pane_can_stream.then_some(

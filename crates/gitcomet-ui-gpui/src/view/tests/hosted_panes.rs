@@ -4,6 +4,7 @@
 use super::*;
 
 mod annotations;
+mod list_stream;
 mod side_panels;
 mod stream_search;
 mod worktrees;

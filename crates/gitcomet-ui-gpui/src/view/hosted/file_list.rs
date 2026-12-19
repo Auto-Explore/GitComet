@@ -8,7 +8,7 @@ use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::rows::{CommitFileFilter, CommitFileSort, FileListRow, RowIx};
-use gitcomet_core::domain::{CommitFileChange, CommitId};
+use gitcomet_core::domain::{CommitFileChange, CommitId, DiffTarget};
 use gitcomet_extension_api::{
     ChangeSource, FileListMode, FileSelected, RepositoryHandle, StateSubscription, WindowHost,
     panes::FileListImpl,
@@ -45,6 +45,14 @@ pub(crate) struct FileListView {
     /// Lines up the visible paths' ellipses, as the status lists do.
     path_alignment_group: components::PathTruncationAlignmentGroup,
     _state: Option<StateSubscription>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::view) struct StreamedListRevision {
+    change_list: Option<(u64, Option<u64>)>,
+    projection_key: u64,
+    mode: FileListMode,
+    grouping_key: u64,
 }
 
 /// Marks an extension published, with what the rows need of them all.
@@ -309,6 +317,10 @@ impl FileListView {
             .toggle_dir(path.clone(), &[path], false);
     }
     #[cfg(test)]
+    pub(crate) fn test_apply_chip(&mut self, chip: usize) {
+        apply_chip(&mut self.controller.borrow_mut(), &self.chips[chip], true);
+    }
+    #[cfg(test)]
     pub(crate) fn test_collapse_group(&mut self, group: usize) {
         self.controller.borrow_mut().toggle_group(group);
     }
@@ -411,6 +423,56 @@ impl FileListView {
             .child(layout_button)
             .child(sort_button)
             .into_any_element()
+    }
+
+    pub(in crate::view) fn lists_changes_of(&self, repository: &RepositoryHandle) -> bool {
+        self.repository.repo_id() == repository.repo_id()
+            && self.repository.lifetime() == repository.lifetime()
+    }
+
+    pub(in crate::view) fn streamed_walk(&self) -> (DiffViewId, ChangeSource, Option<CommitId>) {
+        (self.view_id, self.source.clone(), self.base.clone())
+    }
+
+    pub(in crate::view) fn streamed_revision(&self) -> Option<StreamedListRevision> {
+        if self.loading {
+            return None;
+        }
+        let controller = self.controller.borrow();
+        Some(StreamedListRevision {
+            change_list: self.list_rev,
+            projection_key: controller.projection_key(),
+            mode: controller.mode,
+            grouping_key: controller.grouping_key(),
+        })
+    }
+
+    pub(in crate::view) fn streamed_files(&self) -> Vec<(CommitFileChange, DiffTarget)> {
+        self.controller
+            .borrow_mut()
+            .shown_changes()
+            .into_iter()
+            .map(|change| {
+                let target = self.source.target_for(&change, self.base.as_ref());
+                (change, target)
+            })
+            .collect()
+    }
+
+    pub(in crate::view) fn follow_streamed_file(
+        &mut self,
+        path: &Path,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.controller.borrow().selected.as_deref() == Some(path) {
+            return;
+        }
+        let revealed = self.controller.borrow_mut().select_revealed(path);
+        if let Some((_, row)) = revealed {
+            self.scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+            cx.notify();
+        }
     }
 
     fn pick(&mut self, change: CommitFileChange, cx: &mut gpui::Context<Self>) {
