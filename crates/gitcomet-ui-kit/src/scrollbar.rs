@@ -194,6 +194,8 @@ pub struct Scrollbar {
     axis: ScrollbarAxis,
     markers: Vec<ScrollbarMarker>,
     minimap: Option<(Pixels, Rc<dyn ScrollbarMinimap>)>,
+    /// Zero when the minimap stands in for the track and thumb.
+    track_width: Pixels,
     always_visible: bool,
     max_thumb_length: Option<Pixels>,
     /// Focused by a press on the bar, which consumes the press before the
@@ -371,6 +373,7 @@ impl Scrollbar {
             axis: ScrollbarAxis::Vertical,
             markers: Vec::new(),
             minimap: None,
+            track_width: px(SCROLLBAR_GUTTER_PX),
             always_visible: true,
             max_thumb_length: None,
             focus_on_press: None,
@@ -386,6 +389,7 @@ impl Scrollbar {
             axis: ScrollbarAxis::Horizontal,
             markers: Vec::new(),
             minimap: None,
+            track_width: px(SCROLLBAR_GUTTER_PX),
             always_visible: true,
             max_thumb_length: None,
             focus_on_press: None,
@@ -403,6 +407,14 @@ impl Scrollbar {
         assert_eq!(self.axis, ScrollbarAxis::Vertical);
         self.minimap = Some((width, map));
         self
+    }
+
+    /// The minimap alone, with no track or thumb beside it.
+    pub fn minimap_instead_of_track(self, width: Pixels, map: Rc<dyn ScrollbarMinimap>) -> Self {
+        Self {
+            track_width: px(0.0),
+            ..self.minimap(width, map)
+        }
     }
 
     pub fn always_visible(mut self) -> Self {
@@ -497,7 +509,7 @@ impl Scrollbar {
                     map.paint(map_bounds, window, cx);
                 }
                 let margin = px(4.0);
-                if axis == ScrollbarAxis::Vertical {
+                if self.track_width > px(0.0) && axis == ScrollbarAxis::Vertical {
                     let track_h = prepaint.track_bounds.size.height.max(px(0.0));
 
                     let thumb_x = prepaint.thumb_bounds.origin.x;
@@ -600,7 +612,7 @@ impl Scrollbar {
                     theme.colors.scrollbar.thumb
                 };
 
-                if show {
+                if self.track_width > px(0.0) && show {
                     window.paint_quad(
                         PaintQuad::new(prepaint.thumb_bounds)
                             .background(thumb_color)
@@ -782,7 +794,7 @@ impl Scrollbar {
                 .top_0()
                 .right_0()
                 .bottom_0()
-                .w(px(SCROLLBAR_GUTTER_PX) + map_width)
+                .w(self.track_width + map_width)
                 .child(paint),
             ScrollbarAxis::Horizontal => div()
                 .id(self.id)

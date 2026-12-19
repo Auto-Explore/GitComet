@@ -37,7 +37,7 @@ pub(in crate::view) fn marker_tick_centers(
             .filter(|quad| {
                 let x = quad.bounds.left().0 / scale;
                 x >= f32::from(bar.left())
-                    && x < f32::from(bar.right()) - 16.
+                    && x < f32::from(bar.left()) + crate::kit::MINIMAP_COLUMN_WIDTH_PX
                     && ((quad.bounds.size.width.0 == 6. * scale
                         && quad.bounds.size.height.0 == 2. * scale)
                         || (quad.bounds.size.width.0 == 14. * scale

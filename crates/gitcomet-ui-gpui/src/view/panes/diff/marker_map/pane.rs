@@ -162,17 +162,13 @@ impl DiffRenderer {
         self.prepare_pane_maps(Surface::Markdown(self.diff_view, scale), true, cx);
         let scroll = self.map_handle(Lane::Source(DiffHorizontalScrollColumn::Primary));
         let gutter = Scrollbar::visible_gutter(scroll.clone(), ScrollbarAxis::Vertical);
-        let width = if self.marker_maps.is_some() && gutter > px(0.) {
-            px(MINIMAP_COLUMN_WIDTH_PX)
-        } else {
-            px(0.)
-        };
+        let shown = self.marker_maps.is_some() && gutter > px(0.);
         let id = "diff_markdown_preview_scrollbar";
         let bar = Scrollbar::new(id, scroll.clone()).always_visible();
         (
             scroll,
-            gutter + width,
-            Some(self.attach_marker_map(bar, id, 0, width)),
+            self.lane_gutter(0, shown, gutter),
+            Some(self.attach_marker_map(bar, id, 0, shown)),
         )
     }
 
@@ -217,21 +213,24 @@ impl DiffRenderer {
         }
     }
 
-    pub(in crate::view::panes::diff) fn text_map_width(
-        &self,
-        handle: &UniformListScrollHandle,
-    ) -> Pixels {
-        if self
-            .marker_maps
+    fn text_map_shown(&self, handle: &UniformListScrollHandle) -> bool {
+        self.marker_maps
             .as_ref()
             .is_some_and(|maps| matches!(maps.surface, Surface::Text(..)))
             && handle.0.borrow().last_item_size.is_some()
             && handle.0.borrow().base_handle.max_offset().y > px(0.)
-        {
-            px(MINIMAP_COLUMN_WIDTH_PX)
-        } else {
-            px(0.)
-        }
+    }
+
+    pub(in crate::view) fn diff_vertical_scrollbar_gutter_for_column(
+        &self,
+        column: DiffHorizontalScrollColumn,
+    ) -> Pixels {
+        let shown = self.text_map_shown(self.diff_column_scroll(column));
+        self.lane_gutter(
+            column.index(),
+            shown,
+            Scrollbar::gutter(ScrollbarAxis::Vertical),
+        )
     }
 
     pub(in crate::view) fn text_scrollbar(
@@ -240,9 +239,25 @@ impl DiffRenderer {
         column: DiffHorizontalScrollColumn,
     ) -> Scrollbar {
         let handle = self.diff_column_scroll(column);
-        let width = self.text_map_width(handle);
         let bar = Scrollbar::new(id, handle.clone()).always_visible();
-        self.attach_marker_map(bar, id, column.index(), width)
+        self.attach_marker_map(bar, id, column.index(), self.text_map_shown(handle))
+    }
+
+    /// Lane `slot`'s map when `shown`; outside the stream it takes the
+    /// scrollbar's place.
+    fn lane_map(&self, slot: usize, shown: bool) -> Option<&Rc<MarkerMap<DiffRenderer>>> {
+        self.marker_maps
+            .as_ref()
+            .filter(|_| shown)
+            .and_then(|maps| maps.drivers[slot].as_ref())
+    }
+
+    fn lane_gutter(&self, slot: usize, shown: bool, scrollbar: Pixels) -> Pixels {
+        if self.lane_map(slot, shown).is_some() {
+            px(MINIMAP_COLUMN_WIDTH_PX)
+        } else {
+            scrollbar
+        }
     }
 
     fn attach_marker_map(
@@ -250,14 +265,11 @@ impl DiffRenderer {
         mut bar: Scrollbar,
         _id: &'static str,
         slot: usize,
-        width: Pixels,
+        shown: bool,
     ) -> Scrollbar {
-        if width > px(0.)
-            && let Some(maps) = &self.marker_maps
-            && let Some(map) = &maps.drivers[slot]
-        {
+        if let Some(map) = self.lane_map(slot, shown) {
             bar = bar
-                .minimap(width, map.clone())
+                .minimap_instead_of_track(px(MINIMAP_COLUMN_WIDTH_PX), map.clone())
                 .focus_on_press(self.diff_panel_focus_handle.clone());
         }
         #[cfg(test)]

@@ -65,7 +65,7 @@ fn independent_maps_scroll_one_pane_and_reveal_changes_in_both(cx: &mut TestAppC
     let pane = diff_renderer(cx, &view);
     let left = debug_selector_bounds(cx, LEFT);
     let right = debug_selector_bounds(cx, RIGHT);
-    assert_eq!((left.size.width, right.size.width), (px(36.), px(36.)));
+    assert_eq!((left.size.width, right.size.width), (px(20.), px(20.)));
     assert!(cx.debug_bounds(SHARED).is_none());
     let ticks = marker_tick_centers(cx, LEFT);
     assert_eq!(ticks.len(), 2);
@@ -104,7 +104,7 @@ fn independent_maps_scroll_one_pane_and_reveal_changes_in_both(cx: &mut TestAppC
     assert!(cx.debug_bounds(LEFT).is_none());
     assert!(cx.debug_bounds(RIGHT).is_none());
     let bar = debug_selector_bounds(cx, SHARED);
-    assert_eq!(bar.size.width, px(36.));
+    assert_eq!(bar.size.width, px(20.));
     assert_eq!(bar.right(), right.right());
     cx.simulate_click(
         point(bar.left() + px(15.), bar.top() + px(6.)),
@@ -191,6 +191,6 @@ fn hiding_the_map_stops_an_independent_drag_and_returns_its_width(cx: &mut TestA
     });
     draw_and_drain_test_window(cx);
     draw_and_drain_test_window(cx);
-    assert_eq!(debug_selector_bounds(cx, SHARED).size.width, px(36.));
+    assert_eq!(debug_selector_bounds(cx, SHARED).size.width, px(20.));
     assert!(!marker_tick_centers(cx, SHARED).is_empty());
 }

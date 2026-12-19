@@ -130,7 +130,7 @@ fn independent_merge_scrolls_and_conflict_navigation_reach_the_correct_panes(
     let (_dir, view, cx) = sparse_merge(cx);
     let pane = diff_renderer(cx, &view);
     for id in [BASE, LOCAL, REMOTE] {
-        assert_eq!(cx.debug_bounds(id).unwrap().size.width, px(36.));
+        assert_eq!(cx.debug_bounds(id).unwrap().size.width, px(20.));
         assert_eq!(marker_tick_centers(cx, id).len(), 3, "{id}");
     }
     assert!(cx.debug_bounds(SHARED).is_none());
@@ -248,7 +248,7 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
         assert!(cx.debug_bounds(id).is_none());
     }
     let shared = cx.debug_bounds(SHARED).unwrap();
-    assert_eq!(shared.size.width, px(36.));
+    assert_eq!(shared.size.width, px(20.));
     assert_eq!(shared.right(), right);
     let start = point(shared.left() + px(10.), shared.top() + px(24.));
     let bottom = point(start.x, shared.bottom());
@@ -271,13 +271,13 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
         pane.conflict_resolver_set_view_mode(ConflictResolverViewMode::TwoWayDiff, cx)
     });
     draw_and_drain_test_window(cx);
-    assert_eq!(cx.debug_bounds(SHARED).unwrap().size.width, px(36.));
+    assert_eq!(cx.debug_bounds(SHARED).unwrap().size.width, px(20.));
     assert_source_headers_aligned(cx, &view, false);
     set_diff_scroll_sync_for_test(cx, &view, DiffScrollSync::Horizontal);
     assert_source_headers_aligned(cx, &view, false);
     assert!(cx.debug_bounds(SHARED).is_none());
     for id in [LEFT, RIGHT] {
-        assert_eq!(cx.debug_bounds(id).unwrap().size.width, px(36.));
+        assert_eq!(cx.debug_bounds(id).unwrap().size.width, px(20.));
     }
     let with_map = cx.update(|_, app| {
         pane.read(app)
@@ -306,7 +306,8 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
             .bounds()
             .size
             .width;
-        assert_eq!(plain, with_map + px(20.));
+        // The 16px scrollbar takes the 20px map's place.
+        assert_eq!(plain, with_map + px(20.) - px(16.));
     });
 }
 
@@ -408,7 +409,7 @@ fn read_only_conflict_comparisons_use_the_split_row_projection(cx: &mut TestAppC
     draw_and_drain_test_window(cx);
     let id = "conflict_compare_scrollbar";
     let bar = cx.debug_bounds(id).unwrap();
-    assert_eq!(bar.size.width, px(36.));
+    assert_eq!(bar.size.width, px(20.));
     let pane = diff_renderer(cx, &view);
     let last = cx.update(|_, app| {
         let pane = pane.read(app);

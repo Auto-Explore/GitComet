@@ -2202,7 +2202,7 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
     let id = "diff_markdown_preview_scrollbar";
     let check = |cx: &mut gpui::VisualTestContext| {
         let bar = cx.debug_bounds(id).unwrap();
-        assert_eq!(bar.size.width, px(36.));
+        assert_eq!(bar.size.width, px(20.));
         let ticks = crate::view::test_support::marker_tick_centers(cx, id);
         assert_eq!(ticks.len(), 1);
         cx.update(|_, app| {
@@ -2343,7 +2343,7 @@ fn the_shared_markdown_map_reveals_the_rendered_row_on_tick_and_dot_clicks(
         let id = "diff_markdown_preview_scrollbar";
         assert!(cx.debug_bounds("diff_split_left_scrollbar").is_none());
         let bar = cx.debug_bounds(id).unwrap();
-        assert_eq!(bar.size.width, px(36.));
+        assert_eq!(bar.size.width, px(20.));
         let ticks = crate::view::test_support::marker_tick_centers(cx, id);
         assert_eq!(ticks.len(), 2, "{mode:?}");
         let edge = point(bar.left() + px(15.), bar.bottom() - px(6.));

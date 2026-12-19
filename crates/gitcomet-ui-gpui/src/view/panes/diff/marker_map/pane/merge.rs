@@ -2,7 +2,7 @@ use super::super::EditTarget;
 use super::{
     DiffHorizontalScrollColumn, DiffRenderer, EditSpan, Layout, PaneMaps, Surface, ThreeWayColumn,
 };
-use crate::kit::{MINIMAP_COLUMN_WIDTH_PX, Scrollbar, ScrollbarAxis};
+use crate::kit::{Scrollbar, ScrollbarAxis};
 use crate::view::conflict_resolver::{
     self, ConflictResolverViewMode, MergeMarker, MergeMarkerKind,
 };
@@ -91,23 +91,20 @@ impl DiffRenderer {
         }
     }
 
-    fn merge_map_width(&self, handle: &UniformListScrollHandle) -> Pixels {
-        if self
-            .marker_maps
+    fn merge_map_shown(&self, handle: &UniformListScrollHandle) -> bool {
+        self.marker_maps
             .as_ref()
             .is_some_and(|maps| matches!(maps.surface, Surface::Merge(..) | Surface::Compare))
             && handle.0.borrow().base_handle.max_offset().y > px(0.)
-        {
-            px(MINIMAP_COLUMN_WIDTH_PX)
-        } else {
-            px(0.)
-        }
     }
 
     pub(in crate::view) fn merge_scrollbar_gutter(&self, column: ThreeWayColumn) -> Pixels {
         let handle = self.merge_map_scroll(column);
-        Scrollbar::visible_gutter(handle.clone(), ScrollbarAxis::Vertical)
-            + self.merge_map_width(handle)
+        self.lane_gutter(
+            column.side_index(),
+            self.merge_map_shown(handle),
+            Scrollbar::visible_gutter(handle.clone(), ScrollbarAxis::Vertical),
+        )
     }
 
     pub(in crate::view) fn merge_scrollbar(
@@ -117,7 +114,7 @@ impl DiffRenderer {
     ) -> Scrollbar {
         let handle = self.merge_map_scroll(column);
         let bar = Scrollbar::new(id, handle.clone()).always_visible();
-        self.attach_marker_map(bar, id, column.side_index(), self.merge_map_width(handle))
+        self.attach_marker_map(bar, id, column.side_index(), self.merge_map_shown(handle))
     }
 
     pub(in crate::view) fn conflict_compare_scrollbar(
@@ -130,11 +127,15 @@ impl DiffRenderer {
         self.prepare_pane_maps(Surface::Compare, two_sided && rows != 0, cx);
         self.measure_merge_maps(rows, window, cx);
         let handle = self.diff_column_scroll(DiffHorizontalScrollColumn::Primary);
-        let width = self.merge_map_width(handle);
-        let gutter = Scrollbar::visible_gutter(handle.clone(), ScrollbarAxis::Vertical) + width;
+        let shown = self.merge_map_shown(handle);
+        let gutter = self.lane_gutter(
+            0,
+            shown,
+            Scrollbar::visible_gutter(handle.clone(), ScrollbarAxis::Vertical),
+        );
         let id = "conflict_compare_scrollbar";
         let bar = Scrollbar::new(id, handle.clone()).always_visible();
-        (self.attach_marker_map(bar, id, 0, width), gutter)
+        (self.attach_marker_map(bar, id, 0, shown), gutter)
     }
 
     pub(super) fn jump_merge_marker(&mut self, edit: EditSpan, cx: &mut Context<Self>) {
