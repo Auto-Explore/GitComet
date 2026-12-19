@@ -1481,8 +1481,20 @@ impl PopoverHost {
             }
         };
 
-        if paths.len() > 1 {
-            self.dispatch_open_file_change(Msg::DiscardWorktreeChangesPaths { repo_id, paths }, cx);
+        // The staged list's discard drops a staged submodule pointer too.
+        if paths.len() > 1 || area == DiffArea::Staged {
+            let target = match area {
+                DiffArea::Staged => gitcomet_core::submodule_checkout::DiscardTarget::Head,
+                DiffArea::Unstaged => gitcomet_core::submodule_checkout::DiscardTarget::Index,
+            };
+            self.dispatch_open_file_change(
+                Msg::DiscardWorktreeChangesPaths {
+                    repo_id,
+                    paths,
+                    target,
+                },
+                cx,
+            );
             return;
         }
 

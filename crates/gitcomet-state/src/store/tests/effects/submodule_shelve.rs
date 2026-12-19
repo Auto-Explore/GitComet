@@ -259,6 +259,7 @@ fn a_discard_that_stashes_in_a_submodule_waits_for_its_stash_actions() {
         repo_id: REPO,
         paths: vec![PathBuf::from("mods/child")],
         submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::KeepWorkAndCheckOut,
+        target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
     };
 
     run_holding_child_gate(&parent, effect, || {
@@ -369,10 +370,10 @@ impl GitRepository for SignInFails {
         &self,
         paths: &[&Path],
         policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-        remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         self.inner
-            .discard_worktree_changes_with_submodules(paths, policy, remote_url_policy)
+            .discard_worktree_changes_with_submodules(paths, policy, target)
     }
 }
 

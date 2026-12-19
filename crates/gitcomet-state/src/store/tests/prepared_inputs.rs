@@ -171,10 +171,10 @@ impl GitRepository for RecordedGitlinkRepository {
         &self,
         _paths: &[&Path],
         policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-        remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         self.inner
-            .discard_worktree_changes_with_submodules(_paths, policy, remote_url_policy)
+            .discard_worktree_changes_with_submodules(_paths, policy, target)
     }
 }
 

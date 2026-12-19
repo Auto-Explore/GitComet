@@ -34,14 +34,14 @@ fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 427 one arm per s
 fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 310 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
-fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 971 one arm per submodule sync message or effect
+fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 972 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 243 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 178 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 643 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
-fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 550 one arm per submodule sync message or effect
+fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 552 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 387 -
-fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1505 one arm per submodule sync message or effect
+fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1510 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 259 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 302 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 329 -

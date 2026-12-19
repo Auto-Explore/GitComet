@@ -15,13 +15,11 @@ use gitcomet_core::domain::{
     SubmoduleStatus, SubmoduleSync, short_commit_id,
 };
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, CommitOperationOutcome, GitHooks, Result,
-    SubmoduleTrustDecision,
 };
 use gitcomet_core::submodule_checkout::{
-    SubmoduleCheckoutBlocked, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport,
+    DiscardTarget, SubmoduleCheckoutBlocked, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport,
     SubmoduleCheckoutRisk, SubmoduleFollowReport, SubmodulePointerSnapshot,
 };
 use rustc_hash::FxHashSet;
@@ -218,14 +216,16 @@ struct GitlinkRestore {
     row: Submodule,
 }
 
-/// Decides what discarding a gitlink does, as `git checkout -- <file>` would
-/// for a file: a change in the checkout goes back to the index pointer and
-/// keeps what is staged; only a staged change alone takes the index back to
-/// HEAD's pointer.
+/// Decides what discarding a gitlink does. For `DiscardTarget::Index`, as
+/// `git checkout -- <file>` would for a file: a change in the checkout goes
+/// back to the index pointer and keeps what is staged; only a staged change
+/// alone takes the index back to HEAD's pointer. `DiscardTarget::Head` takes
+/// a staged pointer back to HEAD's whatever the checkout.
 fn route_gitlink_discard(
     row: &Submodule,
     staged: Option<FileStatusKind>,
     unstaged: Option<FileStatusKind>,
+    target: DiscardTarget,
     head_pointer: impl FnOnce() -> Result<Option<CommitId>>,
 ) -> Result<GitlinkDiscard> {
     if row.status == SubmoduleStatus::MergeConflict
@@ -239,7 +239,11 @@ fn route_gitlink_discard(
     // A staged removal leaves an untracked checkout, with no index pointer
     // to go back to.
     let checkout_changed = unstaged.is_some_and(|kind| kind != FileStatusKind::Untracked);
-    let to_index = checkout_changed || staged.is_none() && unstaged.is_some();
+    // The staged list's discard drops a staged pointer, whatever the checkout.
+    let staged_pointer_to_head =
+        target == DiscardTarget::Head && staged.is_some_and(|kind| kind != FileStatusKind::Added);
+    let to_index =
+        !staged_pointer_to_head && (checkout_changed || staged.is_none() && unstaged.is_some());
     Ok(match staged {
         None if unstaged.is_none() => GitlinkDiscard::Unchanged,
         Some(FileStatusKind::Added) if !checkout_changed => GitlinkDiscard::Plain,
@@ -292,7 +296,7 @@ impl GixRepo {
         &self,
         paths: &[&Path],
         policy: SubmoduleCheckoutPolicy,
-        remote_url_policy: RemoteUrlPolicy,
+        target: DiscardTarget,
     ) -> Result<SubmoduleCheckoutReport> {
         if paths.is_empty() {
             return Ok(SubmoduleCheckoutReport::default());
@@ -304,7 +308,7 @@ impl GixRepo {
                 .discard_worktree_changes_impl(paths)
                 .map(|()| SubmoduleCheckoutReport::default());
         }
-        let (restores, plain) = self.route_discard(paths, first_level)?;
+        let (restores, plain) = self.route_discard(paths, first_level, target)?;
         let risks = if policy == SubmoduleCheckoutPolicy::KeepCheckout {
             Vec::new()
         } else {
@@ -325,9 +329,7 @@ impl GixRepo {
         let mut report = SubmoduleCheckoutReport::default();
         for restore in restores {
             let path = restore.row.path.clone();
-            if let Err(error) =
-                self.restore_gitlink(restore, policy, &risks, remote_url_policy, &mut report)
-            {
+            if let Err(error) = self.restore_gitlink(restore, policy, &risks, &mut report) {
                 report.failed.push((path, error.to_string()));
             }
         }
@@ -343,7 +345,6 @@ impl GixRepo {
         }: GitlinkRestore,
         policy: SubmoduleCheckoutPolicy,
         risks: &[SubmoduleCheckoutRisk],
-        remote_url_policy: RemoteUrlPolicy,
         report: &mut SubmoduleCheckoutReport,
     ) -> Result<()> {
         if unstage {
@@ -355,15 +356,12 @@ impl GixRepo {
         if policy == SubmoduleCheckoutPolicy::KeepCheckout {
             return Ok(());
         }
+        // A submodule that is not loaded keeps only its restored pointer:
+        // loading it can clone over the network.
         if row.checked_out_head.is_some() {
             let risk = risks.iter().find(|risk| risk.path == row.path);
             let done = self.check_out_submodule_at(&row, &target, risk)?;
             add_to_report(report, &row.path, &target, done);
-        } else if row.status == SubmoduleStatus::NotInitialized {
-            match self.load_restored_submodule(&row.path, remote_url_policy)? {
-                Some(pointer) => report.checked_out.push(pointer),
-                None => report.not_loaded.push(row.path),
-            }
         }
         Ok(())
     }
@@ -374,6 +372,7 @@ impl GixRepo {
         &self,
         paths: &[&'a Path],
         first_level: impl Fn(&Path) -> Option<&'a Submodule>,
+        target: DiscardTarget,
     ) -> Result<(Vec<GitlinkRestore>, Vec<&'a Path>)>
     where
         Submodule: 'a,
@@ -397,6 +396,7 @@ impl GixRepo {
                 row,
                 kind_in(&status.staged, path),
                 kind_in(&status.unstaged, path),
+                target,
                 || super::submodules::head_gitlink_commit_id(&repo, path),
             )? {
                 GitlinkDiscard::Restore(restore) => restores.push(restore),
@@ -405,29 +405,6 @@ impl GixRepo {
             }
         }
         Ok((restores, plain))
-    }
-
-    /// Loads a submodule whose pointer a discard restored when its source
-    /// needs no approval; `None` when it does.
-    fn load_restored_submodule(
-        &self,
-        path: &Path,
-        remote_url_policy: RemoteUrlPolicy,
-    ) -> Result<Option<SubmodulePointer>> {
-        match self.check_submodule_load_trust_impl(path, remote_url_policy)? {
-            SubmoduleTrustDecision::Prompt { .. } => Ok(None),
-            SubmoduleTrustDecision::Proceed => {
-                self.load_submodule_with_output_impl(path, &[], remote_url_policy)?;
-                Ok(self
-                    .submodule_rows_impl()?
-                    .into_iter()
-                    .find(|row| !row.nested && row.path == path)
-                    .map(|row| SubmodulePointer {
-                        path: row.path,
-                        commit: row.recorded_head,
-                    }))
-            }
-        }
     }
 
     pub(super) fn update_submodule_to_recorded_impl(

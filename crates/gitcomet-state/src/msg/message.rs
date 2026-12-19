@@ -89,7 +89,8 @@ pub enum RepoActionKind {
     UnstagePath,
     UnstagePaths,
     DiscardWorktreeChangesPath,
-    DiscardWorktreeChangesPaths,
+    /// The pointer a submodule among the paths goes back to.
+    DiscardWorktreeChangesPaths(gitcomet_core::submodule_checkout::DiscardTarget),
     UpdateSubmoduleToRecorded,
     Stash,
     ApplyStash,
@@ -147,7 +148,7 @@ impl RepoActionKind {
             | Self::UnstagePath
             | Self::UnstagePaths
             | Self::DiscardWorktreeChangesPath
-            | Self::DiscardWorktreeChangesPaths
+            | Self::DiscardWorktreeChangesPaths(_)
             | Self::UpdateSubmoduleToRecorded
             | Self::Stash
             | Self::ApplyStash
@@ -175,7 +176,7 @@ impl RepoActionKind {
             | Self::CherryPickCommit
             | Self::CreateBranchAndCheckout
             | Self::DiscardWorktreeChangesPath
-            | Self::DiscardWorktreeChangesPaths
+            | Self::DiscardWorktreeChangesPaths(_)
             | Self::UpdateSubmoduleToRecorded
             | Self::Stash
             | Self::ApplyStash
@@ -204,7 +205,7 @@ impl RepoActionKind {
             Self::DeleteBranch | Self::ForceDeleteBranch | Self::DeleteBranches => "Delete branch",
             Self::StagePath | Self::StagePaths => "Stage",
             Self::UnstagePath | Self::UnstagePaths => "Unstage",
-            Self::DiscardWorktreeChangesPath | Self::DiscardWorktreeChangesPaths => {
+            Self::DiscardWorktreeChangesPath | Self::DiscardWorktreeChangesPaths(_) => {
                 "Discard changes"
             }
             Self::UpdateSubmoduleToRecorded => "Update submodule",
@@ -1094,6 +1095,8 @@ pub enum Msg {
     DiscardWorktreeChangesPaths {
         repo_id: RepoId,
         paths: Vec<PathBuf>,
+        /// The pointer a submodule among `paths` goes back to.
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
     },
     SaveWorktreeFile {
         repo_id: RepoId,

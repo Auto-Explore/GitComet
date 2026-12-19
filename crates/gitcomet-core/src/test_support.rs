@@ -191,7 +191,7 @@ impl GitRepository for UnconfiguredRepository {
         &self,
         _paths: &[&Path],
         _policy: crate::submodule_checkout::SubmoduleCheckoutPolicy,
-        _remote_url_policy: crate::remote_url::RemoteUrlPolicy,
+        _target: crate::submodule_checkout::DiscardTarget,
     ) -> Result<crate::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported()
     }

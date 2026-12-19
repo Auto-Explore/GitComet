@@ -6,6 +6,19 @@ use crate::domain::{CommitId, SubmodulePointer};
 use std::fmt;
 use std::path::PathBuf;
 
+/// The pointer a discard puts a first-level gitlink back to.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum DiscardTarget {
+    /// As `git checkout -- <file>`: a moved checkout goes back to the staged
+    /// pointer, and a staged pointer alone goes back to HEAD's. The discard of
+    /// the unstaged list.
+    #[default]
+    Index,
+    /// The pointer and the checkout go back to HEAD's, a staged pointer
+    /// included. The discard of the staged list.
+    Head,
+}
+
 /// What a discard or update does to a submodule's checkout when moving it
 /// could lose work there.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -61,9 +74,6 @@ pub struct SubmoduleCheckoutReport {
     pub stashed: Vec<PathBuf>,
     /// Submodules whose checked-out commit a new branch keeps, with its name.
     pub kept_on_branch: Vec<(PathBuf, String)>,
-    /// Restored pointers of submodules that are not loaded, because loading
-    /// them needs their source approved first.
-    pub not_loaded: Vec<PathBuf>,
     /// Submodules whose restore failed part way, with Git's reason; the
     /// others still moved.
     pub failed: Vec<(PathBuf, String)>,
@@ -74,7 +84,6 @@ impl SubmoduleCheckoutReport {
         self.checked_out.is_empty()
             && self.stashed.is_empty()
             && self.kept_on_branch.is_empty()
-            && self.not_loaded.is_empty()
             && self.failed.is_empty()
     }
 

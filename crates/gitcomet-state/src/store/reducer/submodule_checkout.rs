@@ -12,7 +12,7 @@ use crate::msg::{Effect, RepoActionKind, RepoPathList};
 use gitcomet_core::domain::{SubmodulePointer, short_commit_id};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::submodule_checkout::{
-    SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleFollowReport,
+    DiscardTarget, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleFollowReport,
 };
 use std::path::{Path, PathBuf};
 
@@ -54,11 +54,14 @@ fn run(
 ) -> Vec<Effect> {
     super::begin_local_action(state, repo_id);
     vec![match operation {
-        SubmoduleCheckoutOperation::Discard { paths } => Effect::DiscardWorktreeChangesPaths {
-            repo_id,
-            paths,
-            submodules: policy,
-        },
+        SubmoduleCheckoutOperation::Discard { paths, target } => {
+            Effect::DiscardWorktreeChangesPaths {
+                repo_id,
+                paths,
+                submodules: policy,
+                target,
+            }
+        }
         SubmoduleCheckoutOperation::UpdateToRecorded { path } => {
             Effect::UpdateSubmoduleToRecorded {
                 repo_id,
@@ -91,13 +94,18 @@ pub(super) fn open_prompt_if_blocked(
         return false;
     };
     let operation = match (action, paths.as_slice()) {
-        (
-            RepoActionKind::DiscardWorktreeChangesPath
-            | RepoActionKind::DiscardWorktreeChangesPaths,
-            paths,
-        ) => SubmoduleCheckoutOperation::Discard {
-            paths: paths.to_vec(),
-        },
+        (RepoActionKind::DiscardWorktreeChangesPath, paths) => {
+            SubmoduleCheckoutOperation::Discard {
+                paths: paths.to_vec(),
+                target: DiscardTarget::Index,
+            }
+        }
+        (RepoActionKind::DiscardWorktreeChangesPaths(target), paths) => {
+            SubmoduleCheckoutOperation::Discard {
+                paths: paths.to_vec(),
+                target,
+            }
+        }
         (RepoActionKind::UpdateSubmoduleToRecorded, [path]) => {
             SubmoduleCheckoutOperation::UpdateToRecorded { path: path.clone() }
         }
@@ -243,12 +251,6 @@ fn report_notices(report: &SubmoduleCheckoutReport) -> Vec<String> {
     }
     if !report.checked_out.is_empty() {
         notices.push(checked_out_notice(&report.checked_out));
-    }
-    for path in &report.not_loaded {
-        notices.push(format!(
-            "{} is not loaded. Load it to check out the restored commit.",
-            name(path)
-        ));
     }
     notices
 }

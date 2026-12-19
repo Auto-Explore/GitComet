@@ -306,7 +306,7 @@ impl GitRepository for UnsupportedRepo {
         &self,
         _paths: &[&Path],
         _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
@@ -549,7 +549,7 @@ impl GitRepository for MetadataSchedulingRepo {
         &self,
         _paths: &[&Path],
         _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
@@ -760,7 +760,7 @@ impl GitRepository for SelectedDiffSchedulingRepo {
         &self,
         _paths: &[&Path],
         _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
@@ -1000,7 +1000,7 @@ impl GitRepository for RecordingLogRepo {
         &self,
         _paths: &[&Path],
         _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
@@ -1306,7 +1306,7 @@ impl GitRepository for RecordingCheckoutRepo {
         &self,
         _paths: &[&Path],
         _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }

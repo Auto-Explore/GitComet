@@ -540,7 +540,7 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -769,7 +769,7 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -1018,7 +1018,7 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -1279,7 +1279,7 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -1534,7 +1534,7 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -2710,6 +2710,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 repo_id,
                 paths: vec![PathBuf::from("b.txt"), PathBuf::from("a.txt")],
                 submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+                target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
             },
             1,
         ),

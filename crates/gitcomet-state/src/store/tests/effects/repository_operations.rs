@@ -978,7 +978,7 @@ fn save_worktree_file_effect_writes_and_can_stage() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -1252,7 +1252,7 @@ fn append_gitignore_patterns_effect_creates_appends_and_dedupes() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -1485,7 +1485,7 @@ fn checkout_conflict_base_effect_calls_repo_and_emits_finished() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -1683,7 +1683,7 @@ fn accept_conflict_deletion_effect_calls_repo_and_emits_finished() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -1887,7 +1887,7 @@ fn load_stashes_effect_truncates_results_to_limit() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -2086,7 +2086,7 @@ fn stash_effect_requests_stash_reload_on_success() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -2667,7 +2667,7 @@ fn run_pop_with_stash_change(replace_on_apply: bool) -> (Result<()>, Vec<String>
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -2858,7 +2858,7 @@ fn pop_stash_effect_propagates_apply_error_without_drop_or_reload() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -3059,7 +3059,7 @@ fn drop_stash_effect_requests_stash_reload_on_success() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -3258,7 +3258,7 @@ fn drop_stash_effect_requests_stash_reload_on_error() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
@@ -4434,7 +4434,7 @@ fn pull_releases_the_object_store_before_its_refresh() {
             &self,
             _paths: &[&Path],
             _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }

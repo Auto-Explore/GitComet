@@ -342,6 +342,7 @@ pub enum Effect {
         repo_id: RepoId,
         paths: Vec<PathBuf>,
         submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
     },
     UpdateSubmoduleToRecorded {
         repo_id: RepoId,

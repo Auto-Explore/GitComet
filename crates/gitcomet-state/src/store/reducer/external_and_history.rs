@@ -990,7 +990,7 @@ pub(super) fn repo_paths_action_finished(
         if matches!(
             action,
             RepoActionKind::DiscardWorktreeChangesPath
-                | RepoActionKind::DiscardWorktreeChangesPaths
+                | RepoActionKind::DiscardWorktreeChangesPaths(_)
         ) {
             diff_selection::clear_diff_selection_after_discard(state, repo_id, paths.as_slice());
         } else if let Some(area) = action.status_diff_area() {

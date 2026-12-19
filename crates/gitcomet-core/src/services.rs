@@ -2635,7 +2635,7 @@ pub trait GitRepository: Send + Sync {
         &self,
         paths: &[&Path],
         policy: crate::submodule_checkout::SubmoduleCheckoutPolicy,
-        remote_url_policy: crate::remote_url::RemoteUrlPolicy,
+        target: crate::submodule_checkout::DiscardTarget,
     ) -> Result<crate::submodule_checkout::SubmoduleCheckoutReport>;
 
     /// The guarded discard, for callers that show no prompt.
@@ -2643,7 +2643,7 @@ pub trait GitRepository: Send + Sync {
         self.discard_worktree_changes_with_submodules(
             paths,
             crate::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
-            crate::remote_url::RemoteUrlPolicy::default(),
+            crate::submodule_checkout::DiscardTarget::Index,
         )
         .and_then(|report| report.failure().map_or(Ok(()), Err))
     }

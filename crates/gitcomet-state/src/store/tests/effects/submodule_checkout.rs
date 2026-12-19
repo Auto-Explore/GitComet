@@ -202,9 +202,13 @@ impl GitRepository for SubmoduleCheckoutRepo {
         &self,
         paths: &[&Path],
         policy: SubmoduleCheckoutPolicy,
-        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<SubmoduleCheckoutReport> {
-        self.record(format!("discard {} {policy:?}", paths.len()));
+        let to_head = match target {
+            gitcomet_core::submodule_checkout::DiscardTarget::Head => " to HEAD",
+            gitcomet_core::submodule_checkout::DiscardTarget::Index => "",
+        };
+        self.record(format!("discard {} {policy:?}{to_head}", paths.len()));
         self.checkout(policy)
     }
     fn update_submodule_to_recorded(
@@ -351,6 +355,7 @@ fn discard_child_and_readme() -> Msg {
     Msg::DiscardWorktreeChangesPaths {
         repo_id: REPO,
         paths: vec![child(), PathBuf::from("README.md")],
+        target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
     }
 }
 
@@ -367,6 +372,7 @@ fn a_guarded_discard_opens_the_prompt_instead_of_an_error() {
         prompt.operation,
         SubmoduleCheckoutOperation::Discard {
             paths: vec![child(), PathBuf::from("README.md")],
+            target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
         }
     );
     assert_eq!(fixture.repo().local_actions_in_flight, 0);
@@ -378,6 +384,27 @@ fn a_guarded_discard_opens_the_prompt_instead_of_an_error() {
         fixture.prompt().generation,
         prompt.generation,
         "each stop is a new prompt"
+    );
+}
+
+#[test]
+fn a_stopped_staged_list_discard_goes_to_head_when_answered() {
+    let mut fixture = fixture();
+    fixture.run_msg(Msg::DiscardWorktreeChangesPaths {
+        repo_id: REPO,
+        paths: vec![child()],
+        target: gitcomet_core::submodule_checkout::DiscardTarget::Head,
+    });
+    assert_eq!(fixture.calls(), vec!["discard 1 Guarded to HEAD"]);
+
+    let prompt = fixture.prompt();
+    fixture.run_msg(Msg::AnswerSubmoduleCheckoutPrompt {
+        prompt,
+        policy: SubmoduleCheckoutPolicy::KeepWorkAndCheckOut,
+    });
+    assert_eq!(
+        fixture.calls(),
+        vec!["discard 1 KeepWorkAndCheckOut to HEAD"]
     );
 }
 

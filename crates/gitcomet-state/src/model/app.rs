@@ -496,8 +496,12 @@ pub struct SubmoduleCheckoutPrompt {
 /// What moves a first-level submodule's checkout to its pointer.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum SubmoduleCheckoutOperation {
-    /// Discarding these paths in the parent restores a submodule pointer.
-    Discard { paths: Vec<PathBuf> },
+    /// Discarding these paths in the parent restores a submodule pointer to
+    /// `target`.
+    Discard {
+        paths: Vec<PathBuf>,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    },
     /// Checking a submodule out at the commit its parent records.
     UpdateToRecorded { path: PathBuf },
 }

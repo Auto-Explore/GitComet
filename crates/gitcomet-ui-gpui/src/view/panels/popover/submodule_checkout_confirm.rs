@@ -251,6 +251,7 @@ mod tests {
             repo_id: RepoId(1),
             operation: SubmoduleCheckoutOperation::Discard {
                 paths: vec![PathBuf::from("fixtures/syntax_test")],
+                target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
             },
             risks,
         }

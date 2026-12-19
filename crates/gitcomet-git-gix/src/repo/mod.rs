@@ -19,7 +19,7 @@ use gitcomet_core::services::{
     SubmoduleTrustTarget, WorktreeCheckout,
 };
 use gitcomet_core::submodule_checkout::{
-    SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleFollowReport,
+    DiscardTarget, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleFollowReport,
     SubmodulePointerSnapshot,
 };
 use std::path::{Path, PathBuf};
@@ -2510,11 +2510,11 @@ impl GitRepository for GixRepo {
         &self,
         paths: &[&Path],
         policy: SubmoduleCheckoutPolicy,
-        remote_url_policy: RemoteUrlPolicy,
+        target: DiscardTarget,
     ) -> Result<SubmoduleCheckoutReport> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.discard_worktree_changes_with_submodules_impl(paths, policy, remote_url_policy)
+        self.discard_worktree_changes_with_submodules_impl(paths, policy, target)
     }
 
     fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
@@ -2523,7 +2523,7 @@ impl GitRepository for GixRepo {
         self.discard_worktree_changes_with_submodules_impl(
             paths,
             SubmoduleCheckoutPolicy::Guarded,
-            RemoteUrlPolicy::default(),
+            DiscardTarget::Index,
         )
         .and_then(|report| report.failure().map_or(Ok(()), Err))
     }

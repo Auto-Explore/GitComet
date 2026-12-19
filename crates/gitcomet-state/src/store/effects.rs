@@ -90,13 +90,6 @@ fn follow_submodule_pointers(thread_state: &Arc<RwLock<Arc<AppState>>>) -> bool 
     state.submodule_settings.follow_pointers
 }
 
-fn remote_url_policy(
-    thread_state: &Arc<RwLock<Arc<AppState>>>,
-) -> gitcomet_core::remote_url::RemoteUrlPolicy {
-    let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
-    state.remote_url_policy
-}
-
 fn selected_diff_target(
     thread_state: &Arc<RwLock<Arc<AppState>>>,
     repo_id: RepoId,
@@ -1036,23 +1029,24 @@ pub(super) fn schedule_effect(
                 crate::msg::RepoActionKind::DiscardWorktreeChangesPath,
                 vec![path],
                 gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
-                remote_url_policy(thread_state),
+                gitcomet_core::submodule_checkout::DiscardTarget::Index,
             );
         }
         Effect::DiscardWorktreeChangesPaths {
             repo_id,
             paths,
             submodules,
+            target,
         } => repo_actions::schedule_discard_worktree_changes(
             executor,
             repos,
             backend.clone(),
             msg_tx,
             repo_id,
-            crate::msg::RepoActionKind::DiscardWorktreeChangesPaths,
+            crate::msg::RepoActionKind::DiscardWorktreeChangesPaths(target),
             paths,
             submodules,
-            remote_url_policy(thread_state),
+            target,
         ),
         Effect::UpdateSubmoduleToRecorded {
             repo_id,

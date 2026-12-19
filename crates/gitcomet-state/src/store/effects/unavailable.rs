@@ -541,9 +541,11 @@ pub(super) fn send_unavailable_git_effect_result(
             runtime,
             &send,
         ),
-        Effect::DiscardWorktreeChangesPaths { repo_id, .. } => send_repo_action_unavailable(
+        Effect::DiscardWorktreeChangesPaths {
+            repo_id, target, ..
+        } => send_repo_action_unavailable(
             repo_id,
-            RepoActionKind::DiscardWorktreeChangesPaths,
+            RepoActionKind::DiscardWorktreeChangesPaths(target),
             runtime,
             &send,
         ),

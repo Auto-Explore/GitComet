@@ -1013,7 +1013,7 @@ impl GitRepository for CutOff {
             &self,
             paths: &[&Path],
             policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy
+            target: gitcomet_core::submodule_checkout::DiscardTarget
         ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport>;
     }
 }

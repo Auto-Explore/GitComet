@@ -298,7 +298,7 @@ impl GitRepository for RepoActivationRecordingRepo {
         &self,
         _paths: &[&Path],
         _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
     ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         Ok(Default::default())
     }

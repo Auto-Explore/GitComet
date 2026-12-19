@@ -1676,12 +1676,17 @@ fn reduce_inner(
             begin_local_action(state, repo_id);
             vec![Effect::DiscardWorktreeChangesPath { repo_id, path }]
         }
-        Msg::DiscardWorktreeChangesPaths { repo_id, paths } => {
+        Msg::DiscardWorktreeChangesPaths {
+            repo_id,
+            paths,
+            target,
+        } => {
             begin_local_action(state, repo_id);
             vec![Effect::DiscardWorktreeChangesPaths {
                 repo_id,
                 paths,
                 submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+                target,
             }]
         }
         Msg::SaveWorktreeFile {

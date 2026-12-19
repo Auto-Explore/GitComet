@@ -8,9 +8,11 @@ use gitcomet_core::domain::{SubmoduleChanges, SubmoduleDrift, SubmoduleStatus, S
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
-use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
+use gitcomet_core::services::{
+    CancellationToken, GitBackend, GitRepository, SubmoduleTrustDecision,
+};
 use gitcomet_core::submodule_checkout::{
-    SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleCheckoutRisk,
+    DiscardTarget, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleCheckoutRisk,
 };
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -100,11 +102,15 @@ fn discard(
     repo: &Arc<dyn GitRepository>,
     policy: SubmoduleCheckoutPolicy,
 ) -> Result<SubmoduleCheckoutReport, Error> {
-    repo.discard_worktree_changes_with_submodules(
-        &[Path::new("mods/child")],
-        policy,
-        RemoteUrlPolicy::default(),
-    )
+    discard_to(repo, policy, DiscardTarget::Index)
+}
+
+fn discard_to(
+    repo: &Arc<dyn GitRepository>,
+    policy: SubmoduleCheckoutPolicy,
+    target: DiscardTarget,
+) -> Result<SubmoduleCheckoutReport, Error> {
+    repo.discard_worktree_changes_with_submodules(&[Path::new("mods/child")], policy, target)
 }
 
 fn blocked_risks(error: Error) -> Vec<SubmoduleCheckoutRisk> {
@@ -278,6 +284,31 @@ fn discarding_a_moved_checkout_keeps_the_staged_pointer() {
 }
 
 #[test]
+fn the_staged_lists_discard_takes_a_staged_pointer_and_a_moved_checkout_to_head() {
+    let _guard = setup_submodule_test();
+    let fixture = fixture();
+    let recorded = head_of(&fixture.child());
+    commit_in(&fixture.child(), "a.txt", "a\n");
+    run_git(&fixture.parent, &["add", "mods/child"]);
+    commit_in(&fixture.child(), "b.txt", "b\n");
+    let parent = fixture.open_parent();
+
+    discard_to(
+        &parent,
+        SubmoduleCheckoutPolicy::Guarded,
+        DiscardTarget::Head,
+    )
+    .expect("both commits stay on master");
+    assert_eq!(recorded_in_index(&fixture.parent, "mods/child"), recorded);
+    assert_eq!(head_of(&fixture.child()), recorded);
+    let status = parent.status(&CancellationToken::new()).expect("status");
+    assert!(
+        status.staged.is_empty() && status.unstaged.is_empty(),
+        "the staged row is gone too: {status:?}"
+    );
+}
+
+#[test]
 fn a_dirty_submodule_blocks_the_discard_until_the_user_picks_how() {
     let _guard = setup_submodule_test();
     let fixture = fixture();
@@ -411,7 +442,7 @@ fn a_failed_checkout_still_reports_what_the_other_submodules_did() {
         .discard_worktree_changes_with_submodules(
             &[Path::new("mods/other"), Path::new("mods/child")],
             SubmoduleCheckoutPolicy::KeepWorkAndCheckOut,
-            RemoteUrlPolicy::default(),
+            gitcomet_core::submodule_checkout::DiscardTarget::Index,
         )
         .expect("the discard reports what each submodule did");
 
@@ -451,9 +482,29 @@ fn the_plain_discard_fails_when_a_submodule_checkout_fails() {
 }
 
 #[test]
-fn a_restored_pointer_of_an_unloaded_submodule_waits_for_its_source_approval() {
+fn discarding_an_unloaded_submodules_pointer_restores_only_the_pointer() {
     let _guard = setup_submodule_test();
     let fixture = fixture();
+    let parent = fixture.open_parent();
+    // Its source is approved, so loading it would need no question.
+    let approved = match parent
+        .check_submodule_load_trust(Path::new("mods/child"), RemoteUrlPolicy::default())
+        .expect("trust check")
+    {
+        SubmoduleTrustDecision::Prompt { sources } => sources,
+        SubmoduleTrustDecision::Proceed => Vec::new(),
+    };
+    run_git(
+        &fixture.parent,
+        &["submodule", "deinit", "-q", "-f", "mods/child"],
+    );
+    parent
+        .load_submodule_with_output(
+            Path::new("mods/child"),
+            &approved,
+            RemoteUrlPolicy::default(),
+        )
+        .expect("approve the source by loading once");
     let recorded = head_of(&fixture.child());
     let other = commit_in(&fixture.child(), "a.txt", "a\n");
     run_git(
@@ -469,13 +520,14 @@ fn a_restored_pointer_of_an_unloaded_submodule_waits_for_its_source_approval() {
         ],
     );
 
-    // A local source needs the user's approval before it is cloned.
     let report =
         discard(&fixture.open_parent(), SubmoduleCheckoutPolicy::Guarded).expect("discard");
-    assert_eq!(report.not_loaded, vec![PathBuf::from("mods/child")]);
-    assert!(report.checked_out.is_empty());
+    assert!(report.is_empty(), "{report:?}");
     assert_eq!(recorded_in_index(&fixture.parent, "mods/child"), recorded);
-    assert!(!fixture.child().join(".git").exists(), "still not loaded");
+    assert!(
+        !fixture.child().join(".git").exists(),
+        "a discard never loads a submodule"
+    );
 }
 
 #[test]
@@ -665,7 +717,7 @@ fn a_new_submodule_with_a_moved_checkout_goes_back_to_its_staged_pointer() {
         .discard_worktree_changes_with_submodules(
             &[Path::new("libs/again")],
             SubmoduleCheckoutPolicy::Guarded,
-            RemoteUrlPolicy::default(),
+            gitcomet_core::submodule_checkout::DiscardTarget::Index,
         )
         .expect("the moved commit stays on master");
     assert_eq!(report.checked_out.len(), 1);

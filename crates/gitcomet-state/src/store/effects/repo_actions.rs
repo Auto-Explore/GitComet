@@ -7,7 +7,6 @@ use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
 use gitcomet_core::git_flow::branch_keys::{clear_branch_keys, move_branch_keys};
-use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     CancellationToken, CheckoutRemoteBranchMode, GitBackend, GitHooks, GitRepository,
 };
@@ -991,7 +990,7 @@ pub(super) fn schedule_discard_worktree_changes(
     action: RepoActionKind,
     paths: Vec<PathBuf>,
     policy: SubmoduleCheckoutPolicy,
-    remote_url_policy: RemoteUrlPolicy,
+    target: gitcomet_core::submodule_checkout::DiscardTarget,
 ) {
     let context = match paths.as_slice() {
         [path] => path_context(path),
@@ -1009,7 +1008,7 @@ pub(super) fn schedule_discard_worktree_changes(
         move |repo| {
             let unique = dedup_paths(paths);
             let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
-            repo.discard_worktree_changes_with_submodules(&refs, policy, remote_url_policy)
+            repo.discard_worktree_changes_with_submodules(&refs, policy, target)
         },
     );
 }

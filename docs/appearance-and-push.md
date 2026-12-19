@@ -683,16 +683,19 @@ submodules are left to Git.
 
 ### Discarding a submodule change
 
-Discard a submodule's row and GitComet restores its pointer as
-`git checkout -- <file>` restores a file. A moved checkout goes back to the
-staged pointer, keeping what is staged. A staged pointer change alone goes
-back to HEAD's pointer, so the staged list also offers **Discard changes**
-for a submodule. Either way, the submodule is checked out at the restored
-commit.
+Discard a submodule's row in the unstaged list and GitComet restores its
+pointer as `git checkout -- <file>` restores a file. A moved checkout goes
+back to the staged pointer, keeping what is staged. A staged pointer change
+alone goes back to HEAD's pointer.
 
-A submodule that is not loaded is loaded only if its source needs no
-approval; otherwise a notice asks you to load it. Conflicted submodules
-cannot be discarded.
+The staged list also offers **Discard changes** for a submodule. There it
+drops the staged pointer too: the pointer goes back to HEAD's, even when the
+checkout has moved again since.
+
+Either way, the submodule is checked out at the restored commit. A submodule
+that is not loaded only gets its pointer back and stays unloaded; use
+**Load submodule** to check it out. Conflicted submodules cannot be
+discarded.
 
 If the checkout could lose work, the discard stops before anything changes
 and a prompt names the submodules. Work at risk is uncommitted changes to

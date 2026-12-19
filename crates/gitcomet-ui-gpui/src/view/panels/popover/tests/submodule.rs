@@ -422,6 +422,7 @@ fn a_discard_stopped_by_the_submodule_guard_opens_its_prompt(cx: &mut gpui::Test
         repo_id,
         operation: SubmoduleCheckoutOperation::Discard {
             paths: vec!["fixtures/syntax_test".into()],
+            target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
         },
         risks: vec![SubmoduleCheckoutRisk {
             path: "fixtures/syntax_test".into(),
@@ -485,6 +486,7 @@ fn the_checkout_prompt_buttons_fit_its_dialog_at_double_zoom(cx: &mut gpui::Test
     };
     let discard = SubmoduleCheckoutOperation::Discard {
         paths: vec!["fixtures/syntax_test".into()],
+        target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
     };
     let variants = [
         // "Leave checkout as is" and "Stash and check out".

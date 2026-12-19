@@ -1621,8 +1621,7 @@ impl GitRepository for IndexedFindRepo {
             &self,
             paths: &[&Path],
             policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy
-        ) -> gitcomet_core::submodule_checkout::SubmoduleCheckoutReport;
+            target: gitcomet_core::submodule_checkout::DiscardTarget) -> gitcomet_core::submodule_checkout::SubmoduleCheckoutReport;
     }
 }
 
