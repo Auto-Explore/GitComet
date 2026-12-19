@@ -676,11 +676,13 @@ impl std::fmt::Debug for InternalMsg {
             InternalMsg::CommitFinished {
                 repo_id,
                 request,
+                shelve,
                 result,
             } => f
                 .debug_struct("CommitFinished")
                 .field("repo_id", repo_id)
                 .field("request", request)
+                .field("shelve", shelve)
                 .field("result", result)
                 .finish(),
             InternalMsg::SubmoduleRecorded { repo_id, result } => f

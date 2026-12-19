@@ -324,6 +324,7 @@ fn commit_finished_clears_commit_state_and_requests_primary_refreshes() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: String::new(),
                 amend: false,
@@ -393,6 +394,7 @@ fn commit_finished_invalidates_loaded_blame() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: String::new(),
                 amend: false,
@@ -620,6 +622,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: String::new(),
                 amend: false,
@@ -657,6 +660,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: String::new(),
                 amend: false,
@@ -683,6 +687,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: String::new(),
                 amend: true,
@@ -708,6 +713,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: String::new(),
                 amend: true,
@@ -732,6 +738,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: String::new(),
                 amend: false,
@@ -748,6 +755,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: String::new(),
                 amend: true,

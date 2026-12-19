@@ -46,6 +46,7 @@ fn commit_to_checked_push_keeps_its_backend_through_both_handoffs() {
             &ids,
             &mut state,
             Msg::Internal(InternalMsg::CommitFinished {
+                shelve: None,
                 request: crate::model::CommitRequest {
                     amend: false,
                     message: "message".into(),
