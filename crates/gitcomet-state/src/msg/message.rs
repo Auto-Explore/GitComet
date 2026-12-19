@@ -3,7 +3,7 @@ use crate::model::{
     BranchExistsPromptState, CommitRequest, ConflictFileLoadMode, DefaultTagType,
     FileBrowserSettings, ForceDeleteBranchPrompt, ForceRemoveWorktreePrompt,
     GitOperationOuterOutcome, MaintenanceSettings, RemoteSettings, RepoId, SidebarDataRequest,
-    SidebarMode, UnpushedSubmodulesAnswer, UnpushedSubmodulesPrompt,
+    SidebarMode, SubmoduleShelve, UnpushedSubmodulesAnswer, UnpushedSubmodulesPrompt,
 };
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::conflict_session::ConflictSession;
@@ -1136,6 +1136,13 @@ pub enum Msg {
     Commit {
         repo_id: RepoId,
         request: CommitRequest,
+    },
+    /// `Commit`, after stashing the changes in the submodules `shelve` names
+    /// in the commit's own step; a failed stash commits nothing.
+    CommitShelvingSubmodules {
+        repo_id: RepoId,
+        request: CommitRequest,
+        shelve: SubmoduleShelve,
     },
     SafePushAfterCommit {
         repo_id: RepoId,

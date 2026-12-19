@@ -2718,6 +2718,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 repo_id,
                 identity: None,
                 auth: None,
+                shelve: None,
                 request: crate::model::CommitRequest {
                     amend: false,
                     message: "msg".to_string(),
@@ -2732,6 +2733,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 repo_id,
                 identity: None,
                 auth: None,
+                shelve: None,
                 request: crate::model::CommitRequest {
                     amend: true,
                     message: "msg".to_string(),
