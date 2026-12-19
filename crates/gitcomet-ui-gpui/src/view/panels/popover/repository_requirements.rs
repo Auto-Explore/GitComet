@@ -95,6 +95,7 @@ impl PopoverKind {
             | Self::ForceRemoveWorktreeConfirm(_)
             | Self::UnpushedSubmodulesConfirm(_)
             | Self::SubmoduleCheckoutConfirm(_)
+            | Self::SubmoduleLeaveBehindConfirm(_)
             | Self::PullPicker
             | Self::PushPicker
             | Self::CommitFileSortMenu { .. }

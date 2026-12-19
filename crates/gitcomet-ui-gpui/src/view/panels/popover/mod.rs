@@ -75,6 +75,7 @@ mod submenus;
 mod submodule_add_prompt;
 mod submodule_change_pointer_prompt;
 mod submodule_checkout_confirm;
+mod submodule_leave_behind_confirm;
 mod submodule_picker;
 mod submodule_remove_confirm;
 mod submodule_trust_confirm;
@@ -802,6 +803,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::ForceRemoveWorktreeConfirm(_)
             | PopoverKind::UnpushedSubmodulesConfirm(_)
             | PopoverKind::SubmoduleCheckoutConfirm(_)
+            | PopoverKind::SubmoduleLeaveBehindConfirm(_)
             | PopoverKind::DiscardChangesConfirm { .. }
             | PopoverKind::DiscardFolderChangesConfirm { .. }
             | PopoverKind::AddToGitignorePrompt { .. }
@@ -1192,6 +1194,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::ForceRemoveWorktreeConfirm(_)
         | PopoverKind::UnpushedSubmodulesConfirm(_)
         | PopoverKind::SubmoduleCheckoutConfirm(_)
+        | PopoverKind::SubmoduleLeaveBehindConfirm(_)
         | PopoverKind::PullReconcilePrompt { .. }
         | PopoverKind::RebaseOntoConfirm { .. }
         | PopoverKind::RebaseReword { .. }
@@ -1311,7 +1314,9 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         }
         PopoverKind::MergeAbortConfirm { .. } => Some(DIALOG_360_WIDTH),
         PopoverKind::ForceRemoveWorktreeConfirm(_) => Some(DIALOG_460_WIDTH),
-        PopoverKind::SubmoduleCheckoutConfirm(_) => Some(DIALOG_540_WIDTH),
+        PopoverKind::SubmoduleCheckoutConfirm(_) | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {
+            Some(DIALOG_540_WIDTH)
+        }
         PopoverKind::PullReconcilePrompt { .. }
         | PopoverKind::AddToGitignorePrompt { .. }
         | PopoverKind::UnpushedSubmodulesConfirm(_) => Some(DIALOG_440_WIDTH),
