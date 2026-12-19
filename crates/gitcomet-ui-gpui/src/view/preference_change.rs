@@ -63,6 +63,7 @@ pub(in crate::view) enum PreferenceChange {
     PullFetchScope(gitcomet_core::services::PullFetchScope),
     AutoFetch(gitcomet_state::model::AutoFetchSettings),
     MaintenanceRecommendations(bool),
+    SubmoduleSettings(gitcomet_state::model::SubmoduleSettings),
     /// The sidebar sections hidden in every repository.
     SidebarHiddenSections,
     GitActivityAutoOpen(gitcomet_state::model::GitActivityAutoOpen),

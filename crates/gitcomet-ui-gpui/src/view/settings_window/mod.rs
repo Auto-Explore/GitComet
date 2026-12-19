@@ -518,7 +518,8 @@ impl SettingsCategory {
                  remote branches submodules git-annex stashes tags"
             }
             Self::ChangeTracking => {
-                "change tracking untracked files open next file automatically stage unstage discard last change"
+                "change tracking untracked files open next file automatically stage unstage discard last change \
+                 submodules submodule pointer checkout follow move"
             }
             Self::Diff => {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case reveal whitespace characters \
@@ -734,6 +735,7 @@ pub(crate) struct SettingsWindowView {
     hidden_ref_prefix_error: Option<gitcomet_state::model::HiddenRefPrefixError>,
     _hidden_ref_prefix_subscriptions: Vec<gpui::Subscription>,
     recommend_repo_maintenance: bool,
+    follow_submodule_pointers: bool,
     /// Sidebar section keys hidden in every repository.
     sidebar_hidden_sections: Arc<std::collections::BTreeSet<String>>,
     current_view: SettingsView,
@@ -1252,6 +1254,7 @@ impl SettingsWindowView {
         let large_file_settings = ui_preferences.large_files;
         let hidden_ref_settings = ui_preferences.history.hidden_ref_settings.clone();
         let recommend_repo_maintenance = ui_preferences.maintenance.recommend;
+        let follow_submodule_pointers = ui_preferences.submodules.follow_pointers;
         let sidebar_hidden_sections = Arc::clone(&ui_preferences.sidebar.hidden_sections);
         let external_editor_setting = initial_external_editor_setting(&ui_session);
         // Only the saved editor's entry is needed to render the summary row;
@@ -1634,6 +1637,7 @@ impl SettingsWindowView {
             hidden_ref_prefix_error: None,
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
             recommend_repo_maintenance,
+            follow_submodule_pointers,
             sidebar_hidden_sections,
             current_view: SettingsView::Root,
             selected_category: SettingsCategory::General,

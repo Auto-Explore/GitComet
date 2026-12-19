@@ -539,7 +539,8 @@ fn discard_changes_entry(
             "Discard changes".into()
         },
         icon: Some("icons/refresh.svg".into()),
-        shortcut: Some(secondary_shortcut("U").into()),
+        // In the staged list, Ctrl/Cmd+U is Unstage.
+        shortcut: (area == DiffArea::Unstaged).then(|| secondary_shortcut("U").into()),
         disabled_reason: conflicted_submodule
             .then_some("Resolve the submodule conflict before discarding changes.".into()),
         action: Box::new(ContextMenuAction::DiscardWorktreeChangesSelectionOrPath {
@@ -666,17 +667,16 @@ fn submodule_status_model(
         }
     }
 
-    // Unstaged list only, as in the file menu: Ctrl/Cmd+U is Unstage there.
-    if area == DiffArea::Unstaged {
-        items.push(discard_changes_entry(
-            repo_id,
-            area,
-            path,
-            use_selection,
-            selected_count,
-            is_conflicted,
-        ));
-    }
+    // Unlike a file's, a staged submodule pointer discards too: the pointer
+    // goes back to HEAD's and the submodule is checked out there.
+    items.push(discard_changes_entry(
+        repo_id,
+        area,
+        path,
+        use_selection,
+        selected_count,
+        is_conflicted,
+    ));
 
     items.push(ContextMenuItem::Separator);
     push_copy_path_entries(
