@@ -91,13 +91,7 @@ fn fixture() -> Fixture {
         parent.join("mods/child"),
         parent.join("mods/child/nested/grand"),
     ] {
-        for (key, value) in [
-            ("user.email", "you@example.com"),
-            ("user.name", "You"),
-            ("commit.gpgsign", "false"),
-        ] {
-            run_git(&checkout, &["config", key, value]);
-        }
+        crate::git_cli::configure_submodule_test_commits(&checkout);
     }
     Fixture { _dir: dir, parent }
 }
@@ -645,13 +639,7 @@ fn a_new_submodule_with_a_moved_checkout_goes_back_to_its_staged_pointer() {
     let source = fixture.parent.parent().unwrap().join("child");
     add_submodule_raw(&fixture.parent, &source, Path::new("libs/again"), None);
     let again = fixture.parent.join("libs/again");
-    for (key, value) in [
-        ("user.email", "you@example.com"),
-        ("user.name", "You"),
-        ("commit.gpgsign", "false"),
-    ] {
-        run_git(&again, &["config", key, value]);
-    }
+    crate::git_cli::configure_submodule_test_commits(&again);
     let staged = recorded_in_index(&fixture.parent, "libs/again");
     commit_in(&again, "a.txt", "a\n");
 
