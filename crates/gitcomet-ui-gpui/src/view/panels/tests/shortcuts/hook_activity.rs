@@ -1346,7 +1346,13 @@ fn operation_progress_card_shows_git_meter_and_stops_the_operation(cx: &mut gpui
         )
     });
     assert_eq!(lane.0.len(), 1);
-    assert_eq!(lane.0[0].percent_label().as_deref(), Some("45%"));
+    assert_eq!(
+        lane.0[0]
+            .face(std::time::SystemTime::UNIX_EPOCH)
+            .percent_label()
+            .as_deref(),
+        Some("45%")
+    );
     assert!(!lane.1, "no ticker outside the live runtime");
 
     let stop = cx
@@ -1533,7 +1539,12 @@ fn pull_keeps_a_direct_stop_control_when_another_repository_starts_hooks(
         "other-hook-monitor · upstream/release → release"
     );
     assert_eq!(monitors[0].phase(), "Running pre-commit hook");
-    assert_eq!(monitors[0].percent_label(), None);
+    assert_eq!(
+        monitors[0]
+            .face(std::time::SystemTime::UNIX_EPOCH)
+            .percent_label(),
+        None
+    );
     let stop = cx
         .debug_bounds("operation_progress_stop_753")
         .expect("each Pull retains its own Stop");
@@ -1657,7 +1668,13 @@ fn maintenance_progress_card_explains_the_wait() {
     };
     assert_eq!(progress.title(), "Optimizing repository…");
     assert!(progress.explanation().is_some());
-    assert_eq!(progress.percent_label().as_deref(), Some("~46%"));
+    assert_eq!(
+        progress
+            .face(std::time::SystemTime::UNIX_EPOCH)
+            .percent_label()
+            .as_deref(),
+        Some("~46%")
+    );
 }
 
 #[gpui::test]

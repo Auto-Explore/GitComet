@@ -407,6 +407,13 @@ impl WindowHostImpl for SettingsHost {
         });
         Ok(())
     }
+    fn progress(
+        &self,
+        _spec: gitcomet_extension_api::ProgressCardSpec,
+        _cx: &mut App,
+    ) -> Result<gitcomet_extension_api::ProgressCard, HostError> {
+        Err(HostError::Unsupported)
+    }
     fn open_window(
         &self,
         title: SharedString,

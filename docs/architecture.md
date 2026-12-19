@@ -74,9 +74,19 @@ PlaceHandler::new(move |context, place, restore, _, cx| {
 
 The example product's Review view keeps the latest marked revision per repository handle and saves a snapshot with each visit. It can show either while offline. It declines a cache miss and signals when marking a revision reviewed makes it available. Pro will migrate separately. [Example place handler](../crates/gitcomet-extension-example/src/review/places.rs)
 
+### Progress cards
+
+An extension shows its own long work in the card the host draws for fetch and pull. [Progress card API](../crates/gitcomet-extension-api/src/progress.rs)
+
+- **Open:** `WindowHost::progress(ProgressCardSpec { title, subtitle, stop })`. `stop` is the card's one button; the extension stops its work and closes the card. A Settings window answers `HostError::Unsupported`.
+- **Update:** `ProgressCard::set(ProgressUpdate { phase, percent, detail })`. For `ProgressDetail::Transfer { done, total }` the host writes both byte counts as sizes and works out the speed.
+- **End:** closing or dropping the handle removes the card. Report the outcome with an ordinary `toast`.
+
 ### Testing with FakeWindowHost
 
 The extension API's `test-support` feature provides `FakeWindowHost`. Register the descriptor with `register_repository_view` and use a GPUI test window's ID to exercise preparation. After running pending GPUI tasks, `requests()` reports actual selections, declines and cancellations. Register canvas overlays with `register_canvas_overlay` to receive visibility callbacks, including `Dropped` when an overlay is forgotten or its repository closes. [Fake host](../crates/gitcomet-extension-api/src/fake_host.rs)
+
+A progress card records `Progress`, each `ProgressSet` and one `ProgressClosed`, under the card's number.
 
 Register History visit handlers with `register_history_visit_handler` before calling `update_history_visit`, which `requests()` then records. The fake keeps one History visit per repository. `history_visit_data` returns what a contribution last kept there, to hand to its handler's restore, until the repository closes.
 

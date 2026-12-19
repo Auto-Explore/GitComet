@@ -540,6 +540,14 @@ pub trait WindowHostImpl {
         cx: &mut App,
     ) -> Result<(), HostError>;
 
+    /// Shows a progress card until its handle closes or drops. A window
+    /// with no place for one answers [`HostError::Unsupported`].
+    fn progress(
+        &self,
+        spec: crate::ProgressCardSpec,
+        cx: &mut App,
+    ) -> Result<crate::ProgressCard, HostError>;
+
     /// Opens a window of its own showing `content`, titled `title`.
     fn open_window(
         &self,
@@ -1255,6 +1263,18 @@ impl WindowHost {
         cx: &mut App,
     ) -> Result<(), HostError> {
         self.toast(crate::NotificationKind::Error, message, actions, cx)
+    }
+
+    /// Shows a progress card for the extension's own long work, drawn as
+    /// the host draws fetch and pull. Update it through the handle; closing or
+    /// dropping the handle removes the card. A Settings window has no place
+    /// for one and answers [`HostError::Unsupported`].
+    pub fn progress(
+        &self,
+        spec: crate::ProgressCardSpec,
+        cx: &mut App,
+    ) -> Result<crate::ProgressCard, HostError> {
+        self.0.progress(spec, cx)
     }
 
     /// Opens a window of its own showing `content`, such as a pane's view

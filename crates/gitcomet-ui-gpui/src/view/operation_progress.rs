@@ -14,6 +14,12 @@ pub(super) enum OperationProgressDetail<'a> {
         transferred: Option<&'a str>,
         throughput: Option<&'a str>,
     },
+    /// Sizes already written out, as an extension's card reports them.
+    Bytes {
+        done: &'a str,
+        total: &'a str,
+        throughput: Option<&'a str>,
+    },
     Raw(&'a str),
 }
 
@@ -24,6 +30,34 @@ const SHOW_AFTER: Duration = Duration::from_secs(2);
 pub(super) struct MaintenanceRecommendation {
     pub(super) repo_id: RepoId,
     pub(super) repo_name: String,
+}
+
+/// What one progress card shows, whoever's work it is. `selector` and `id`
+/// name its elements for tests.
+pub(super) struct ProgressCardFace<'a> {
+    pub(super) selector: &'static str,
+    pub(super) spinner: &'static str,
+    pub(super) id: u64,
+    pub(super) title: gpui::SharedString,
+    pub(super) subtitle: &'a str,
+    pub(super) elapsed: String,
+    pub(super) explanation: Option<&'static str>,
+    pub(super) phase: &'a str,
+    pub(super) percent: Option<u8>,
+    pub(super) estimated: bool,
+    pub(super) detail: Option<OperationProgressDetail<'a>>,
+}
+
+impl ProgressCardFace<'_> {
+    /// `46%`, or `~46%` for a GitComet estimate.
+    pub(super) fn percent_label(&self) -> Option<String> {
+        let percent = self.percent?;
+        Some(if self.estimated {
+            format!("~{percent}%")
+        } else {
+            format!("{percent}%")
+        })
+    }
 }
 
 pub(super) const MAINTENANCE_RECOMMENDATION_TEXT: &str = "This repository would benefit from \
@@ -116,15 +150,21 @@ impl OperationProgress {
             .map_or("Starting…", |progress| &progress.title)
     }
 
-    /// `46%`, or `~46%` for a GitComet estimate.
-    pub(super) fn percent_label(&self) -> Option<String> {
-        let progress = self.progress.as_ref()?;
-        let percent = progress.percent?;
-        Some(if progress.estimated {
-            format!("~{percent}%")
-        } else {
-            format!("{percent}%")
-        })
+    /// The card's face at `now`.
+    pub(super) fn face(&self, now: SystemTime) -> ProgressCardFace<'_> {
+        ProgressCardFace {
+            selector: "operation_progress",
+            spinner: "operation_progress_spinner",
+            id: self.operation_id.0,
+            title: self.title().into(),
+            subtitle: &self.subtitle,
+            elapsed: self.elapsed(now),
+            explanation: self.explanation(),
+            phase: self.phase(),
+            percent: self.progress.as_ref().and_then(|meter| meter.percent),
+            estimated: self.is_estimated(),
+            detail: self.detail(),
+        }
     }
 
     pub(super) fn is_estimated(&self) -> bool {
@@ -215,7 +255,7 @@ mod tests {
     fn silent_pull_shows_immediately_without_an_invented_percentage() {
         let pull = progress("Pull", None);
         assert!(pull.is_visible(SystemTime::UNIX_EPOCH));
-        assert_eq!(pull.percent_label(), None);
+        assert_eq!(pull.face(SystemTime::UNIX_EPOCH).percent_label(), None);
         assert_eq!(pull.elapsed(SystemTime::UNIX_EPOCH), "0s");
     }
 
@@ -235,10 +275,21 @@ mod tests {
     #[test]
     fn estimates_are_marked_and_titles_follow_the_operation() {
         let measured = progress("Fetch", Some(GitProgressMeter::estimated("Writing", 46)));
-        assert_eq!(measured.percent_label().as_deref(), Some("~46%"));
+        assert_eq!(
+            measured
+                .face(SystemTime::UNIX_EPOCH)
+                .percent_label()
+                .as_deref(),
+            Some("~46%")
+        );
         assert_eq!(measured.title(), "Fetching…");
         assert_eq!(progress("Pull", None).phase(), "Starting…");
-        assert_eq!(progress("Pull", None).percent_label(), None);
+        assert_eq!(
+            progress("Pull", None)
+                .face(SystemTime::UNIX_EPOCH)
+                .percent_label(),
+            None
+        );
         let mut stopping = progress("Pull", None);
         stopping.cancelling = true;
         assert_eq!(stopping.title(), "Stopping…");

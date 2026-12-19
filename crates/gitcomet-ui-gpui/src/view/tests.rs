@@ -368,6 +368,7 @@ mod focused_diff_host;
 mod grouped_repo_tabs;
 mod hosted_file_lists;
 mod hosted_panes;
+mod hosted_progress;
 mod invalidation;
 mod modal_hovers;
 mod nav_timeline;

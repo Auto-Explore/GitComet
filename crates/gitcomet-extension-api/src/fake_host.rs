@@ -125,6 +125,19 @@ pub enum HostRequest {
         kind: NotificationKind,
         message: SharedString,
     },
+    /// `card` counts this host's progress cards from 1, and names the card
+    /// in its updates and its removal.
+    Progress {
+        card: u64,
+        spec: crate::ProgressCardSpec,
+    },
+    ProgressSet {
+        card: u64,
+        update: crate::ProgressUpdate,
+    },
+    ProgressClosed {
+        card: u64,
+    },
     Window {
         title: SharedString,
     },
@@ -170,6 +183,7 @@ pub struct FakeWindowHost {
     observers: RefCell<Vec<(u64, StateObserver)>>,
     next_observer: Cell<u64>,
     next_repo: Cell<u64>,
+    next_progress: Cell<u64>,
     /// What each menu still open runs once closed.
     menus_open: RefCell<Vec<crate::OnMenuClosed>>,
 }
@@ -201,6 +215,7 @@ impl FakeWindowHost {
             observers: RefCell::default(),
             next_observer: Cell::new(1),
             next_repo: Cell::new(1),
+            next_progress: Cell::new(0),
             menus_open: RefCell::default(),
         })
     }
@@ -390,6 +405,35 @@ impl PopOutImpl for FakePopOut {
 
     fn is_open(&self, _cx: &App) -> bool {
         self.0.get()
+    }
+}
+
+/// A recorded card: each update and its one removal reach the host's
+/// requests under the card's number.
+struct FakeProgress {
+    host: std::rc::Weak<FakeWindowHost>,
+    card: u64,
+    open: Cell<bool>,
+}
+
+impl crate::progress::ProgressCardImpl for FakeProgress {
+    fn set(&self, update: crate::ProgressUpdate, _cx: &mut App) {
+        if let Some(host) = self.host.upgrade().filter(|_| self.open.get()) {
+            host.record(HostRequest::ProgressSet {
+                card: self.card,
+                update,
+            });
+        }
+    }
+
+    fn close(&self, _cx: &mut App) {
+        self.release();
+    }
+
+    fn release(&self) {
+        if let Some(host) = self.host.upgrade().filter(|_| self.open.replace(false)) {
+            host.record(HostRequest::ProgressClosed { card: self.card });
+        }
     }
 }
 
@@ -851,6 +895,21 @@ impl WindowHostImpl for FakeWindowHost {
         Ok(())
     }
 
+    fn progress(
+        &self,
+        spec: crate::ProgressCardSpec,
+        _cx: &mut App,
+    ) -> Result<crate::ProgressCard, HostError> {
+        let card = self.next_progress.get() + 1;
+        self.next_progress.set(card);
+        self.record(HostRequest::Progress { card, spec });
+        Ok(crate::ProgressCard::new(Rc::new(FakeProgress {
+            host: self.weak.clone(),
+            card,
+            open: Cell::new(true),
+        })))
+    }
+
     fn open_window(
         &self,
         title: SharedString,
@@ -1129,6 +1188,41 @@ mod tests {
                     repository: next,
                     overlay: first,
                 },
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn a_progress_card_records_its_updates_and_its_one_removal(cx: &mut gpui::TestAppContext) {
+        let fake = FakeWindowHost::new(WindowId::from(3));
+        let host = fake.host();
+        let spec = crate::ProgressCardSpec {
+            title: "Downloading update…".into(),
+            subtitle: "Example 1.2.3".into(),
+            stop: None,
+        };
+        let update = crate::ProgressUpdate {
+            phase: "Receiving".into(),
+            percent: Some(40),
+            detail: Some(crate::ProgressDetail::Transfer { done: 4, total: 10 }),
+        };
+        cx.update(|cx| {
+            let card = host.progress(spec.clone(), cx).unwrap();
+            card.set(update.clone(), cx);
+            card.close(cx);
+            drop(host.progress(spec.clone(), cx).unwrap());
+        });
+        assert_eq!(
+            fake.requests(),
+            [
+                HostRequest::Progress {
+                    card: 1,
+                    spec: spec.clone(),
+                },
+                HostRequest::ProgressSet { card: 1, update },
+                HostRequest::ProgressClosed { card: 1 },
+                HostRequest::Progress { card: 2, spec },
+                HostRequest::ProgressClosed { card: 2 },
             ]
         );
     }
