@@ -187,7 +187,10 @@ fn remote_locator_broadcasts_expansions_and_keeps_them_after_later_updates(
         view.update(app, |view, cx| {
             test_support::sync_store_snapshot(view, cx);
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Remote, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Remote),
+                cx,
+            );
         });
     });
     test_support::redraw(cx);
@@ -223,7 +226,7 @@ fn remote_locator_broadcasts_expansions_and_keeps_them_after_later_updates(
         let pane = root.sidebar_pane.read(app);
         assert_eq!(
             pane.collapsed_popover_section,
-            Some(CollapsedSidebarSection::Remote)
+            Some(CollapsedSidebarSection::Builtin(SidebarSection::Remote))
         );
         for repo in &pane.state.repos {
             let collapsed =
@@ -646,9 +649,11 @@ fn section_folds_are_restored_saved_and_gate_lazy_loads(cx: &mut gpui::TestAppCo
     let mut state = long_list_tests::branch_fixture(3);
     {
         let repo = &mut Arc::make_mut(&mut state).repos[0];
-        repo.stashes = long_list_tests::fixture(4, CollapsedSidebarSection::Stashes).repos[0]
-            .stashes
-            .clone();
+        repo.stashes =
+            long_list_tests::fixture(4, CollapsedSidebarSection::Builtin(SidebarSection::Stashes))
+                .repos[0]
+                .stashes
+                .clone();
         repo.tags = Loadable::NotLoaded;
     }
     let repo_id = state.repos[0].id;
@@ -805,7 +810,10 @@ fn locating_an_item_unfolds_the_section_that_hides_it(cx: &mut gpui::TestAppCont
         view.update(app, |view, cx| {
             test_support::sync_store_snapshot(view, cx);
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Remote, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Remote),
+                cx,
+            );
         });
     });
     test_support::redraw(cx);

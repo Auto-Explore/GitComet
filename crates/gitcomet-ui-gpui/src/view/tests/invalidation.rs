@@ -324,7 +324,10 @@ fn collapsed_rail_offers_git_annex_only_in_annex_repos(cx: &mut gpui::TestAppCon
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Annex, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Annex),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);

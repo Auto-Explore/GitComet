@@ -611,7 +611,10 @@ fn a_branch_in_the_rail_selects_its_tip_without_opening_details(cx: &mut gpui::T
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         })
     });
     test_support::redraw(cx);

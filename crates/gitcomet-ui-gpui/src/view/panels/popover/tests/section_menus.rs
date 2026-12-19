@@ -161,8 +161,8 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
 fn hide_stashes(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
     cx.update(|_, app| {
         view.read(app).sidebar_pane.clone().update(app, |pane, cx| {
-            pane.set_hidden_sections(
-                Arc::new(BTreeSet::from([
+            pane.set_sidebar_preferences(
+                crate::view::preferences::SidebarPreferences::hiding(BTreeSet::from([
                     crate::view::branch_sidebar::stash_section_storage_key().to_string(),
                 ])),
                 cx,
@@ -950,7 +950,7 @@ fn section_menus() -> Vec<(PopoverKind, &'static str, &'static str)> {
     vec![
         (
             PopoverKind::worktree(REPO, WorktreePopoverKind::SectionMenu),
-            keys::worktrees_section_storage_key(),
+            keys::SidebarSection::Worktrees.storage_key(),
             "Worktrees",
         ),
         (
@@ -976,7 +976,7 @@ fn section_menus() -> Vec<(PopoverKind, &'static str, &'static str)> {
         ),
         (
             PopoverKind::annex(REPO, AnnexPopoverKind::SectionMenu),
-            keys::annex_section_storage_key(),
+            keys::SidebarSection::Annex.storage_key(),
             "git-annex",
         ),
         (
@@ -1104,9 +1104,9 @@ fn the_hide_entry_hides_its_section_from_the_list_and_the_rail(cx: &mut gpui::Te
                         .rows
                         .iter()
                         .any(|row| matches!(row, BranchSidebarRow::StashItem { .. })),
-                    pane.collapsed_sidebar_items()
-                        .iter()
-                        .any(|item| item.section == CollapsedSidebarSection::Stashes),
+                    pane.collapsed_sidebar_items().iter().any(|item| {
+                        item.section == CollapsedSidebarSection::Builtin(SidebarSection::Stashes)
+                    }),
                 )
             })
         })
@@ -1244,8 +1244,11 @@ fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::Test
             None
         );
         assert_eq!(
-            pane.section_header_menu(&CollapsedSidebarSection::Stashes, REPO)
-                .map(|(_, kind)| kind),
+            pane.section_header_menu(
+                &CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+                REPO
+            )
+            .map(|(_, kind)| kind),
             Some(PopoverKind::StashSectionMenu { repo_id: REPO })
         );
     });

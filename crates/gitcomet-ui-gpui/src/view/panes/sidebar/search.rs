@@ -535,30 +535,29 @@ impl SidebarPaneView {
         let Some(repo) = self.active_repo() else {
             return false;
         };
-        use CollapsedSidebarSection as Section;
-        let ready = |section: &Section| match section {
-            Section::Local => loaded(&repo.branches),
-            Section::Remote => loaded(&repo.remote_branches),
-            Section::Worktrees => loaded(&repo.worktrees),
-            Section::Submodules => loaded(&repo.submodules),
-            Section::Stashes => loaded(&repo.stashes),
-            Section::Tags => loaded(&repo.tags),
-            Section::Annex => loaded(&repo.large_file_support),
-            Section::Contributed(_) | Section::Files => true,
+        let builtin_ready = |section: SidebarSection| match section {
+            SidebarSection::Local => loaded(&repo.branches),
+            SidebarSection::Remote => loaded(&repo.remote_branches),
+            SidebarSection::Worktrees => loaded(&repo.worktrees),
+            SidebarSection::Submodules => loaded(&repo.submodules),
+            SidebarSection::Stashes => loaded(&repo.stashes),
+            SidebarSection::Tags => loaded(&repo.tags),
+            SidebarSection::Annex => loaded(&repo.large_file_support),
         };
         if let Some(section) = &self.collapsed_popover_section {
-            return ready(section);
+            return match section {
+                CollapsedSidebarSection::Builtin(builtin) => builtin_ready(*builtin),
+                CollapsedSidebarSection::Contributed(_) | CollapsedSidebarSection::Files => true,
+            };
         }
-        Section::ALL.iter().all(|section| {
+        SidebarSection::DEFAULT_ORDER.into_iter().all(|section| {
             // Pinned branches remain searchable even when their section is hidden.
-            let pinned_source = matches!(section, Section::Local | Section::Remote);
-            ready(section)
+            let pinned_source = matches!(section, SidebarSection::Local | SidebarSection::Remote);
+            builtin_ready(section)
                 || !section.is_available(Some(repo))
                 || (!pinned_source
-                    && (self.section_is_hidden(section)
-                        || section
-                            .builtin_section()
-                            .is_some_and(|builtin| self.section_overridden(builtin))))
+                    && (self.section_is_hidden(&CollapsedSidebarSection::Builtin(section))
+                        || self.section_overridden(section.builtin())))
         })
     }
 
@@ -795,11 +794,11 @@ impl SidebarPaneView {
             Some(sticky::NavigationTarget::Branch(target))
         };
         match section {
-            CollapsedSidebarSection::Local => {
+            CollapsedSidebarSection::Builtin(SidebarSection::Local) => {
                 let (name, _) = active_local_branch_target(repo)?;
                 branch_target(BranchMenuTarget::local(name))
             }
-            CollapsedSidebarSection::Remote => {
+            CollapsedSidebarSection::Builtin(SidebarSection::Remote) => {
                 let upstream = repo.current_local_branch()?.upstream.as_ref()?;
                 let Loadable::Ready(remotes) = &repo.remote_branches else {
                     return None;
@@ -809,7 +808,7 @@ impl SidebarPaneView {
                 })?;
                 branch_target(BranchMenuTarget::remote(&upstream.remote, &upstream.branch))
             }
-            CollapsedSidebarSection::Worktrees => {
+            CollapsedSidebarSection::Builtin(SidebarSection::Worktrees) => {
                 let Loadable::Ready(worktrees) = &repo.worktrees else {
                     return None;
                 };
@@ -823,7 +822,7 @@ impl SidebarPaneView {
                         )
                     })
             }
-            CollapsedSidebarSection::Submodules => {
+            CollapsedSidebarSection::Builtin(SidebarSection::Submodules) => {
                 let path = repo
                     .diff_state
                     .inline_submodule_diff
@@ -844,7 +843,7 @@ impl SidebarPaneView {
                     )
                 })
             }
-            CollapsedSidebarSection::Stashes => {
+            CollapsedSidebarSection::Builtin(SidebarSection::Stashes) => {
                 let selected = repo.history_state.selected_commit.as_ref()?;
                 let key = repo
                     .stash_targets()
@@ -858,8 +857,8 @@ impl SidebarPaneView {
                     format!("tree:{key}").into(),
                 ))
             }
-            CollapsedSidebarSection::Annex
-            | CollapsedSidebarSection::Tags
+            CollapsedSidebarSection::Builtin(SidebarSection::Annex)
+            | CollapsedSidebarSection::Builtin(SidebarSection::Tags)
             | CollapsedSidebarSection::Files
             | CollapsedSidebarSection::Contributed(_) => None,
         }
@@ -886,21 +885,23 @@ impl SidebarPaneView {
                 !available,
                 match &section {
                     CollapsedSidebarSection::Files => "Open a file to locate it here.",
-                    CollapsedSidebarSection::Local => {
+                    CollapsedSidebarSection::Builtin(SidebarSection::Local) => {
                         "There is no current local branch in this list."
                     }
-                    CollapsedSidebarSection::Remote => {
+                    CollapsedSidebarSection::Builtin(SidebarSection::Remote) => {
                         "The current branch has no visible upstream in this list."
                     }
-                    CollapsedSidebarSection::Worktrees => {
+                    CollapsedSidebarSection::Builtin(SidebarSection::Worktrees) => {
                         "There is no active worktree in this list."
                     }
-                    CollapsedSidebarSection::Submodules => {
+                    CollapsedSidebarSection::Builtin(SidebarSection::Submodules) => {
                         "There is no active submodule in this list."
                     }
-                    CollapsedSidebarSection::Stashes => "There is no current stash in this list.",
-                    CollapsedSidebarSection::Tags
-                    | CollapsedSidebarSection::Annex
+                    CollapsedSidebarSection::Builtin(SidebarSection::Stashes) => {
+                        "There is no current stash in this list."
+                    }
+                    CollapsedSidebarSection::Builtin(SidebarSection::Tags)
+                    | CollapsedSidebarSection::Builtin(SidebarSection::Annex)
                     | CollapsedSidebarSection::Contributed(_) => {
                         "This section does not support locating a current item."
                     }
@@ -926,7 +927,7 @@ impl SidebarPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let section = CollapsedSidebarSection::Worktrees;
+        let section = CollapsedSidebarSection::Builtin(SidebarSection::Worktrees);
         let Some(target) = self.section_locator_target(section.clone()) else {
             return;
         };
@@ -968,7 +969,7 @@ impl SidebarPaneView {
             return;
         }
         if let Some(target) = self.section_locator_target(section.clone()) {
-            if section == CollapsedSidebarSection::Local {
+            if section == CollapsedSidebarSection::Builtin(SidebarSection::Local) {
                 self.locate_active_local_branch(cx);
             } else {
                 self.reveal_locator_target(section, target, cx);
@@ -1113,7 +1114,7 @@ mod tests {
                     branch_sidebar::stash_section_storage_key().to_owned(),
                     branch_sidebar::submodules_section_storage_key().to_owned(),
                 ]);
-                pane.set_hidden_sections(Arc::new(hidden.clone()), cx);
+                pane.set_sidebar_preferences(SidebarPreferences::hiding(hidden.clone()), cx);
                 pane.set_extension_branch_search("nothing-here".into(), Default::default(), cx);
                 assert_eq!(
                     pane.sidebar_search_status(false, cx),
@@ -1125,7 +1126,7 @@ mod tests {
                     (QuickSearchStatus::Position { complete: true, .. }, 2)
                 ));
                 hidden.remove(branch_sidebar::tags_section_storage_key());
-                pane.set_hidden_sections(Arc::new(hidden), cx);
+                pane.set_sidebar_preferences(SidebarPreferences::hiding(hidden), cx);
                 assert!(matches!(
                     pane.sidebar_search_status(false, cx),
                     (
@@ -1323,14 +1324,17 @@ mod tests {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 view.set_sidebar_collapsed(true, cx);
-                view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+                view.open_sidebar_collapsed_popover(
+                    CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                    cx,
+                );
             })
         });
         test_support::redraw(cx);
         for section in [
-            CollapsedSidebarSection::Local,
-            CollapsedSidebarSection::Remote,
-            CollapsedSidebarSection::Worktrees,
+            CollapsedSidebarSection::Builtin(SidebarSection::Local),
+            CollapsedSidebarSection::Builtin(SidebarSection::Remote),
+            CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
         ] {
             cx.update(|_, app| {
                 view.update(app, |view, cx| {
@@ -1355,7 +1359,9 @@ mod tests {
                         .count();
                     assert_eq!(
                         count,
-                        usize::from(section != CollapsedSidebarSection::Worktrees)
+                        usize::from(
+                            section != CollapsedSidebarSection::Builtin(SidebarSection::Worktrees)
+                        )
                     );
                 })
             });
@@ -1543,7 +1549,10 @@ mod tests {
                 view.store.replace_snapshot_for_test(state.clone());
                 test_support::push_test_state(view, state, cx);
                 view.set_sidebar_collapsed(true, cx);
-                view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Remote, cx);
+                view.open_sidebar_collapsed_popover(
+                    CollapsedSidebarSection::Builtin(SidebarSection::Remote),
+                    cx,
+                );
                 view.sidebar_pane.update(cx, |pane, cx| {
                     pane.branch_filter_query = "hidden".into();
                     pane.set_collapsed_keys_for_test(&[
@@ -1562,7 +1571,7 @@ mod tests {
             pane.update(app, |pane, _| {
                 assert_eq!(
                     pane.collapsed_popover_section,
-                    Some(CollapsedSidebarSection::Remote)
+                    Some(CollapsedSidebarSection::Builtin(SidebarSection::Remote))
                 );
                 assert!(pane.branch_filter_query.is_empty());
                 assert!(
@@ -1572,12 +1581,16 @@ mod tests {
                 );
                 assert!(pane.branches_scroll.0.borrow().base_handle.offset().y < px(0.0));
                 assert!(
-                    pane.section_locator_target(CollapsedSidebarSection::Stashes)
-                        .is_none()
+                    pane.section_locator_target(CollapsedSidebarSection::Builtin(
+                        SidebarSection::Stashes
+                    ))
+                    .is_none()
                 );
                 assert!(
-                    pane.section_locator_target(CollapsedSidebarSection::Submodules)
-                        .is_none()
+                    pane.section_locator_target(CollapsedSidebarSection::Builtin(
+                        SidebarSection::Submodules
+                    ))
+                    .is_none()
                 );
             })
         });
@@ -2045,7 +2058,10 @@ mod tests {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 view.set_sidebar_collapsed(true, cx);
-                view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+                view.open_sidebar_collapsed_popover(
+                    CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+                    cx,
+                );
             })
         });
         test_support::redraw(cx);

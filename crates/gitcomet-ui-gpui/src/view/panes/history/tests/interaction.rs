@@ -1770,7 +1770,9 @@ fn history_rows_ignore_overlay_clicks(cx: &mut gpui::TestAppContext, cached: boo
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
             this.open_sidebar_collapsed_popover(
-                crate::view::panes::sidebar::CollapsedSidebarSection::Local,
+                crate::view::panes::sidebar::CollapsedSidebarSection::Builtin(
+                    SidebarSection::Local,
+                ),
                 cx,
             );
         });

@@ -38,6 +38,9 @@ pub struct UiSettings {
     pub repo_picker_collapsed_sections: Option<BTreeSet<String>>,
     /// Whole replacement set of the sidebar sections hidden in every repository.
     pub sidebar_hidden_sections: Option<BTreeSet<String>>,
+    /// Whole replacement order of the sidebar's built-in sections, by their
+    /// keys; empty follows the default order.
+    pub sidebar_section_order: Option<Vec<String>>,
     pub diff_scroll_sync: Option<String>,
     pub diff_content_mode: Option<String>,
     pub diff_stream: Option<bool>,
@@ -230,6 +233,7 @@ pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) 
     // Owned by the repository picker (`repo_picker::persist_collapsed_sections`).
     apply_setting!(repo_picker_collapsed_sections);
     apply_setting!(sidebar_hidden_sections);
+    apply_setting!(sidebar_section_order);
     apply_setting!(diff_scroll_sync);
     apply_setting!(diff_content_mode);
     apply_setting!(diff_stream);
