@@ -37,16 +37,7 @@ impl SmokeView {
                 view.clipboard_notices.push((kind, message));
             },
         );
-        let input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Enter".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let input = components::TextInput::single_line("Enter", cx);
 
         Self {
             theme: AppTheme::gitcomet_dark(),
@@ -909,8 +900,6 @@ impl gpui::Render for PanelLayoutTestView {
             .child({
                 let scrollbar =
                     components::Scrollbar::new("diff_scrollbar_test", self.handle.clone());
-                #[cfg(test)]
-                let scrollbar = scrollbar.debug_selector("diff_scrollbar_test");
 
                 div()
                     .flex_1()

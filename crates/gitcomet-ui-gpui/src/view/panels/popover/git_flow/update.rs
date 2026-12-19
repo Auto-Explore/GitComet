@@ -4,7 +4,7 @@
 
 use super::super::{
     ConfirmDialog, DIALOG_540_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
-    input_label, popover_detail, segment_button, segmented_row,
+    input_label, popover_detail, popover_ui_scale,
 };
 use super::availability::{flow_config, topic_target, updatable_topic};
 use super::dialog_parts::{note, planned_sections, published_branches, runnable_plan};
@@ -150,23 +150,19 @@ fn method_pills(
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
-    let pills: Vec<_> = METHODS
+    let pills = METHODS
         .into_iter()
-        .map(|(method, id, label)| {
-            segment_button(id, label, method == selected, theme).on_click(
-                theme,
-                cx,
-                move |this, _e, _w, cx| {
-                    this.edit_git_flow_update(cx, |options| options.method = method);
-                },
-            )
-        })
-        .collect();
-    div()
-        .px_2()
-        .pb_1()
-        .flex()
-        .child(segmented_row("git_flow_update_method", theme, pills))
+        .fold(
+            components::SegmentedControl::new("git_flow_update_method"),
+            |control, (method, id, label)| {
+                control.segment(components::Segment::new(id, label).selected(method == selected))
+            },
+        )
+        .render(theme, popover_ui_scale(cx), cx, |this, index, _w, cx| {
+            let (method, ..) = METHODS[index];
+            this.edit_git_flow_update(cx, |options| options.method = method);
+        });
+    div().px_2().pb_1().flex().child(pills)
 }
 
 /// Where the branch updates from, the method, the force-push warning and

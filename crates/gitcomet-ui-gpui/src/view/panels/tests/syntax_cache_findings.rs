@@ -215,13 +215,9 @@ fn long_sessions_keep_both_file_diff_sides_coloured(cx: &mut gpui::TestAppContex
             // `show` already drew this state, so drain its work before
             // drawing again: a frame costs most of each of the 768 views.
             cx.run_until_parked();
-            let settled = cx.update(|_window, app| {
-                is_settled(
-                    view.read(app).diff_renderer.read(app),
-                    rev,
-                    Path::new(&path),
-                )
-            });
+            let pane = crate::view::test_support::diff_renderer(cx, &view);
+            let settled =
+                cx.update(|_window, app| is_settled(pane.read(app), rev, Path::new(&path)));
             if !settled {
                 wait_settled(cx, &view, rev, &path);
             }

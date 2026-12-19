@@ -253,9 +253,7 @@ pub(super) fn model_with_update_checks_disabled(
         AppMenuAction::Quit,
     );
 
-    ContextMenuModel::new(items)
-        .with_shortcut_keycaps()
-        .with_entry_debug_selectors(debug_selectors)
+    ContextMenuModel::new(items).with_entry_debug_selectors(debug_selectors)
 }
 
 pub(super) fn activate(

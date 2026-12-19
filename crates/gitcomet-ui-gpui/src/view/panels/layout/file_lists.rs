@@ -2,7 +2,6 @@
 //! and the committed-files section.
 
 use super::*;
-use crate::kit::click::PointerClickExt as _;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CommitFileFilterLabels {
@@ -184,18 +183,19 @@ impl DetailsPaneView {
                     state,
                 ))
                 .tab_index(0)
-                .control_interaction(interaction, state)
+                .control_interaction_with_help(
+                    theme,
+                    interaction,
+                    state,
+                    disabled_reason,
+                    Some((filter.tooltip_in(scope, count).into(), Vec::new())),
+                )
                 .child(svg_icon(
                     filter.icon(),
                     icon_color,
                     ui_scale.px(COMMIT_FILE_FILTER_ICON_WIDTH_PX),
                 ))
-                .child(display_label)
-                .gitcomet_control_tooltip(
-                    theme,
-                    disabled_reason,
-                    Some((filter.tooltip_in(scope, count).into(), Vec::new())),
-                );
+                .child(display_label);
 
             let tab = tab.on_activate(
                 disabled,
@@ -228,43 +228,27 @@ impl DetailsPaneView {
         let layout = self.file_list_layout_for(repo_id, list);
         let icon_color = theme.colors.foreground.secondary;
 
-        // One icon in the layout's shape: a click steps to the next layout,
-        // a right click offers them all.
         let layout_invoker: SharedString = format!("{id_prefix}_layout_button").into();
         let layout_open = self.active_context_menu_invoker.as_ref() == Some(&layout_invoker);
-        let layout_button = components::list_layout_button(
-            format!("{id_prefix}_layout_button"),
-            layout,
-            theme,
-            ui_scale,
-        )
-        .disabled_reason(disabled_reason)
-        .tooltip(layout.tooltip())
-        .open(layout_open)
-        .on_click(theme, cx, move |this, event, _window, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            this.toggle_file_list_layout(repo_id, list, cx);
-        })
-        .on_pointer_click(
-            MouseButton::Right,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                if disabled_reason.is_some() {
-                    return;
-                }
-                this.open_popover_at(
-                    PopoverKind::FileListLayoutMenu { repo_id, list }
-                        .invoked_by(layout_invoker.clone()),
-                    e.position,
-                    window,
-                    cx,
-                );
-                cx.notify();
-            }),
-        )
-        .debug_selector(move || format!("{id_prefix}_layout_button"));
+        let layout_button = components::ListLayoutButton::new(layout_invoker.clone(), layout)
+            .disabled_reason(disabled_reason)
+            .open(layout_open)
+            .render(
+                theme,
+                ui_scale,
+                cx,
+                move |this, cx| this.toggle_file_list_layout(repo_id, list, cx),
+                move |this, position, window, cx| {
+                    this.open_popover_at(
+                        PopoverKind::FileListLayoutMenu { repo_id, list }
+                            .invoked_by(layout_invoker.clone()),
+                        position,
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                },
+            );
 
         let sort_button = components::Button::new(format!("{id_prefix}_sort_button"), "")
             .style(components::ButtonStyle::Transparent)
@@ -298,8 +282,7 @@ impl DetailsPaneView {
         .tooltip_keyed(search_tooltip, search_keys)
         .on_click(theme, cx, move |this, _, window, cx| {
             this.toggle_review_search(list, window, cx);
-        })
-        .debug_selector(move || format!("{id_prefix}_search_button"));
+        });
 
         div()
             .flex()

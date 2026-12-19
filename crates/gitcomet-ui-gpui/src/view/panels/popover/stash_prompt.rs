@@ -65,22 +65,6 @@ struct Draft {
     preview_queue: preview::PreviewQueue,
 }
 
-pub(super) fn name_input(
-    window: &mut Window,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> Entity<components::TextInput> {
-    cx.new(|cx| {
-        components::TextInput::new(
-            components::TextInputOptions {
-                placeholder: "Stash name".into(),
-                ..Default::default()
-            },
-            window,
-            cx,
-        )
-    })
-}
-
 impl PopoverHost {
     pub(super) fn open_stash_prompt(
         &mut self,
@@ -413,8 +397,7 @@ pub(super) fn panel(
                         .tooltip("Close")
                         .on_click(theme, cx, |this, _, window, cx| {
                             this.dismiss_prompt_popover(window, cx);
-                        })
-                        .debug_selector(|| "stash_close".to_string()),
+                        }),
                 ),
         )
         .child(super::popover_rule(theme))

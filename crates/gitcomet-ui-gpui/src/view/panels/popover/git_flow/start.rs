@@ -1,7 +1,6 @@
 //! The Start dialog: the branch type, its name and start point, what stops
 //! it, and the steps it will take, rendered from the plan that runs.
 
-use super::super::host::single_line_input;
 use super::super::{
     ConfirmDialog, DIALOG_540_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
     input_label,
@@ -217,9 +216,9 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let name_input = single_line_input("name", window, cx);
+        let name_input = components::TextInput::single_line("name", cx);
         name_input.update(cx, |input, cx| input.set_text(name, cx));
-        let start_input = single_line_input("branch, tag or commit", window, cx);
+        let start_input = components::TextInput::single_line("branch, tag or commit", cx);
         start_input.update(cx, |input, cx| input.set_text(start_point, cx));
         let name_subscription = cx.observe_in(&name_input, window, |this, input, window, cx| {
             if input.update(cx, |input, _| input.take_enter_pressed()) {

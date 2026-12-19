@@ -251,7 +251,6 @@ impl DiffPaneView {
                         focused_mergetool_labels: None,
                         focused_mergetool_exit_code: None,
                     },
-                    window,
                     cx,
                 );
                 pane.set_hosted_decor(

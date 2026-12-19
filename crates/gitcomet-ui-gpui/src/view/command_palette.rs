@@ -1413,7 +1413,6 @@ impl CommandPaletteView {
                     tab: components::TextInputTab::Report,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -1816,9 +1815,9 @@ impl CommandPaletteView {
                             Some(_) => {}
                             None => {
                                 if let Some(shortcut_text) = command.shortcut.label() {
-                                    content = content.child(components::shortcut_keys(
+                                    content = content.child(components::shortcut_keys_compact(
                                         &shortcut_text,
-                                        theme,
+                                        theme.colors.foreground.secondary,
                                         ui_scale,
                                     ));
                                 }
@@ -1890,7 +1889,7 @@ impl Render for CommandPaletteView {
                 .into_any_element()
         } else {
             let scrollbar_gutter =
-                Scrollbar::visible_gutter(self.scroll_handle.clone(), ScrollbarAxis::Vertical);
+                Scrollbar::visible_gutter(&self.scroll_handle, ScrollbarAxis::Vertical);
             let list = uniform_list(
                 "command_palette_list",
                 self.rows.len(),

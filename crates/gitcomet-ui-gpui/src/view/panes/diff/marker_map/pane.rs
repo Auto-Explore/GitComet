@@ -161,14 +161,14 @@ impl DiffRenderer {
         }
         self.prepare_pane_maps(Surface::Markdown(self.diff_view, scale), true, cx);
         let scroll = self.map_handle(Lane::Source(DiffHorizontalScrollColumn::Primary));
-        let gutter = Scrollbar::visible_gutter(scroll.clone(), ScrollbarAxis::Vertical);
+        let gutter = Scrollbar::visible_gutter(&scroll, ScrollbarAxis::Vertical);
         let shown = self.marker_maps.is_some() && gutter > px(0.);
         let id = "diff_markdown_preview_scrollbar";
-        let bar = Scrollbar::new(id, scroll.clone()).always_visible();
+        let bar = Scrollbar::new(id, scroll.clone());
         (
             scroll,
             self.lane_gutter(0, shown, gutter),
-            Some(self.attach_marker_map(bar, id, 0, shown)),
+            Some(self.attach_marker_map(bar, 0, shown)),
         )
     }
 
@@ -226,11 +226,7 @@ impl DiffRenderer {
         column: DiffHorizontalScrollColumn,
     ) -> Pixels {
         let shown = self.text_map_shown(self.diff_column_scroll(column));
-        self.lane_gutter(
-            column.index(),
-            shown,
-            Scrollbar::gutter(ScrollbarAxis::Vertical),
-        )
+        self.lane_gutter(column.index(), shown, Scrollbar::gutter())
     }
 
     pub(in crate::view) fn text_scrollbar(
@@ -239,8 +235,8 @@ impl DiffRenderer {
         column: DiffHorizontalScrollColumn,
     ) -> Scrollbar {
         let handle = self.diff_column_scroll(column);
-        let bar = Scrollbar::new(id, handle.clone()).always_visible();
-        self.attach_marker_map(bar, id, column.index(), self.text_map_shown(handle))
+        let bar = Scrollbar::new(id, handle.clone());
+        self.attach_marker_map(bar, column.index(), self.text_map_shown(handle))
     }
 
     /// Lane `slot`'s map when `shown`; outside the stream it takes the
@@ -260,20 +256,12 @@ impl DiffRenderer {
         }
     }
 
-    fn attach_marker_map(
-        &self,
-        mut bar: Scrollbar,
-        _id: &'static str,
-        slot: usize,
-        shown: bool,
-    ) -> Scrollbar {
+    fn attach_marker_map(&self, mut bar: Scrollbar, slot: usize, shown: bool) -> Scrollbar {
         if let Some(map) = self.lane_map(slot, shown) {
             bar = bar
                 .minimap_instead_of_track(px(MINIMAP_COLUMN_WIDTH_PX), map.clone())
                 .focus_on_press(self.diff_panel_focus_handle.clone());
         }
-        #[cfg(test)]
-        let bar = bar.debug_selector(_id);
         bar
     }
 

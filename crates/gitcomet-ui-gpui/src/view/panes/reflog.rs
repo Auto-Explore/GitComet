@@ -283,15 +283,7 @@ impl ReflogPaneView {
         if self.panels.contains_key(&repo_id) {
             return;
         }
-        let query_input = cx.new(|cx| {
-            components::TextInput::new_inert(
-                components::TextInputOptions {
-                    placeholder: "Filter reflog entries".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let query_input = components::TextInput::single_line("Filter reflog entries", cx);
         // The table is filtered by this input's text, which the row builder reads
         // from `ReflogPanelState::query`. The input owns its text (uncontrolled);
         // we mirror it here and never write back, which would reset the cursor.
@@ -734,7 +726,7 @@ impl ReflogPaneView {
                     .h_full()
                     .min_h(px(0.0))
                     .pr(components::Scrollbar::visible_gutter(
-                        scroll.clone(),
+                        &scroll,
                         components::ScrollbarAxis::Vertical,
                     ))
                     .child(list),
@@ -816,8 +808,7 @@ fn selectable_reflog_text(
         SharedString::from(entry.selector.as_ref()),
     );
     let input = window.use_keyed_state(key, cx, |_window, cx| {
-        let mut input =
-            components::TextInput::new_inert(components::TextInputOptions::selectable(), cx);
+        let mut input = components::TextInput::new(components::TextInputOptions::selectable(), cx);
         input.set_display_text(cx);
         input.set_display_truncation(Some(components::TextTruncationProfile::End), cx);
         input.set_suppress_right_click(true);

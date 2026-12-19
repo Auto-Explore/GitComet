@@ -26,7 +26,7 @@ mod viewport;
 use cache::{Cache, TileKey};
 pub use controls::{OpenMenu, apply_menu_zoom, toolbar, viewport};
 pub use filter::{ImageSamplingMode, ImageSmoothFilter};
-pub use preferences::Preferences;
+pub use preferences::{Preferences, SamplingChoice};
 pub use source::Source;
 pub use source::{limit_decoder, raster_format};
 use viewport::Camera;
@@ -39,7 +39,7 @@ pub struct Input {
 }
 
 /// A toolbar menu the host opens on the chip's behalf.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum ImageMenu {
     Sampling,
     Zoom,

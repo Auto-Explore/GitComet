@@ -125,11 +125,7 @@ impl SettingsWindowView {
             .flex_none()
             .relative()
             .child(restrict_scroll_to_vertical_axis(list))
-            .child(
-                components::Scrollbar::new(scrollbar_id, scroll.clone())
-                    .always_visible()
-                    .render(theme),
-            )
+            .child(components::Scrollbar::new(scrollbar_id, scroll.clone()).render(theme))
     }
 
     pub(super) fn detail_container(
@@ -148,28 +144,7 @@ impl SettingsWindowView {
         expanded: bool,
         theme: AppTheme,
     ) -> Stateful<gpui::Div> {
-        self.summary_row_with_value_prefix(id, label, None, value, expanded, theme)
-    }
-
-    /// A summary row whose value leads with a small visual, such as a theme orb.
-    pub(super) fn summary_row_with_value_prefix(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        prefix: Option<AnyElement>,
-        value: SharedString,
-        expanded: bool,
-        theme: AppTheme,
-    ) -> Stateful<gpui::Div> {
-        components::settings_summary_row_with_value_prefix(
-            id,
-            label,
-            prefix,
-            value,
-            expanded,
-            theme,
-            self.row_scale(theme),
-        )
+        components::settings_summary_row(id, label, value, expanded, theme, self.row_scale(theme))
     }
 
     pub(super) fn toggle_row(
@@ -293,7 +268,7 @@ impl SettingsWindowView {
             .entry(id)
             .or_insert_with(|| {
                 cx.new(|cx| {
-                    let mut input = components::TextInput::new_inert(
+                    let mut input = components::TextInput::new(
                         components::TextInputOptions {
                             read_only: true,
                             chrome: components::TextInputChrome::None,
@@ -349,9 +324,7 @@ impl SettingsWindowView {
                     .debug_selector(move || format!("settings_window_theme_rejected_{ix}"))
                     .w_full()
                     .min_w(px(0.0))
-                    .px_2()
-                    .pt_1()
-                    .pb_3()
+                    .p_2()
                     .flex()
                     .flex_col()
                     .items_stretch()
@@ -489,9 +462,7 @@ impl SettingsWindowView {
             .id(id)
             .debug_selector(move || id.to_string())
             .w_full()
-            .px_2()
-            .pt_1()
-            .pb_3()
+            .p_2()
             .flex()
             .flex_col()
             .gap_1()

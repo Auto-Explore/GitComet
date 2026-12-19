@@ -940,7 +940,6 @@ impl GitCometView {
                     focused_mergetool_labels,
                     focused_mergetool_exit_code: focused_mergetool_exit_code.clone(),
                 },
-                window,
                 cx,
             )
         });
@@ -1139,27 +1138,9 @@ impl GitCometView {
             })
         };
 
-        let open_repo_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/repo".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let open_repo_input = components::TextInput::single_line("/path/to/repo", cx);
 
-        let auth_prompt_username_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Username".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let auth_prompt_username_input = components::TextInput::single_line("Username", cx);
 
         let auth_prompt_secret_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
@@ -1167,7 +1148,6 @@ impl GitCometView {
                     placeholder: "Password / passphrase / confirmation".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_masked(true, cx);
@@ -1180,7 +1160,6 @@ impl GitCometView {
                 tooltip_host.downgrade(),
                 ui_session.pinned_repos.clone(),
                 ui_session.recent_repos.clone(),
-                window,
                 cx,
             );
             home.set_workspace_id(workspace_id);

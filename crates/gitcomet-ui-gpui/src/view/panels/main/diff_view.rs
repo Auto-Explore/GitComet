@@ -537,11 +537,7 @@ impl DiffRenderer {
             && !mods.platform
             && !mods.function
         {
-            if key == "f2" {
-                self.diff_search_prev_match();
-            } else {
-                self.diff_search_next_match();
-            }
+            self.diff_search_step(key == "f3");
             handled = true;
         }
 
@@ -1190,7 +1186,6 @@ impl DiffRenderer {
                         cx,
                     );
                 })
-                .debug_selector(|| "diff_placement".to_string())
                 .gitcomet_tooltip(theme, format!("Diff panel: {}", placement.label()).into()),
         )
     }
@@ -1244,7 +1239,6 @@ impl DiffRenderer {
         };
         components::Button::new(id, "Blame")
             .borderless()
-            .style(components::ButtonStyle::Subtle)
             .disabled_when(unavailable, tooltip.clone())
             .tooltip_keyed(tooltip, shortcuts)
             .selected(self.annotate_enabled && !unavailable)
@@ -1318,7 +1312,6 @@ impl DiffRenderer {
         let dirty = editing && self.file_editor_is_dirty();
         let button = components::Button::new("diff_edit", if dirty { "Edit •" } else { "Edit" })
             .borderless()
-            .style(components::ButtonStyle::Subtle)
             .disabled_reason(self.file_edit_disabled_reason(cx));
         let button = if dirty {
             button.tooltip(format!(
@@ -1331,13 +1324,13 @@ impl DiffRenderer {
                 vec![crate::kit::components::alt_shortcut("E").into()],
             )
         };
-        button
-            .selected(editing)
-            .selected_bg(selected_bg)
-            .on_click(theme, cx, move |this, _e, window, cx| {
+        button.selected(editing).selected_bg(selected_bg).on_click(
+            theme,
+            cx,
+            move |this, _e, window, cx| {
                 this.toggle_file_editor(window, cx);
-            })
-            .debug_selector(|| "diff_edit".to_string())
+            },
+        )
     }
 
     /// The header's Diff mode menu: Full or Collapsed, and the stream's toggle.
@@ -1561,8 +1554,7 @@ impl DiffRenderer {
             })
             .on_click(theme, cx, |this, _e, _window, cx| {
                 this.reload_file_from_disk_notice(cx);
-            })
-            .debug_selector(|| "file_disk_notice_reload".to_string());
+            });
         let dismiss_button = components::Button::new(
             "file_disk_notice_dismiss",
             if discards_edits {
@@ -1574,8 +1566,7 @@ impl DiffRenderer {
         .style(components::ButtonStyle::Outlined)
         .on_click(theme, cx, |this, _e, _window, cx| {
             this.dismiss_file_disk_notice(cx);
-        })
-        .debug_selector(|| "file_disk_notice_dismiss".to_string());
+        });
 
         Some(
             div()
@@ -1728,7 +1719,7 @@ impl DiffRenderer {
                 .h(search_input_height)
                 .py(pad_y)
                 .pr(components::Scrollbar::visible_gutter(
-                    self.diff_search_scroll.clone(),
+                    &self.diff_search_scroll,
                     components::ScrollbarAxis::Vertical,
                 ))
                 .overflow_y_scroll()
@@ -1745,31 +1736,21 @@ impl DiffRenderer {
                 .render(theme),
             )
         }))
-        .newline(|this, window, cx| this.insert_diff_search_line_break(window, cx))
-        .options(
-            components::search_toggles(self.diff_search_options),
-            |this, next, window, cx| {
-                this.set_diff_search_options(components::search_options(next), window, cx);
-            },
-        )
+        .newline(Self::insert_diff_search_line_break)
+        .options(self.diff_search_options, Self::set_diff_search_options)
         .navigation(
             // The stream's matches are its sections', not this renderer's.
             match self.stream_body() {
                 Some(stream) => stream.read(cx).search_can_step(),
                 None => !self.diff_search_matches.is_empty(),
             },
-            |this, window, cx| {
-                this.diff_search_prev_match();
-                this.focus_diff_search_input(window, cx);
-                cx.notify();
-            },
-            |this, window, cx| {
-                this.diff_search_next_match();
+            |this, forward, window, cx| {
+                this.diff_search_step(forward);
                 this.focus_diff_search_input(window, cx);
                 cx.notify();
             },
         )
-        .on_close(|this, window, cx| this.close_diff_search(window, cx))
+        .on_close(Self::close_diff_search)
         .render(theme, ui_scale, cx)
         .with_animation(
             "diff_search_overlay_mount",
@@ -2041,7 +2022,6 @@ impl DiffRenderer {
                     .on_click(theme, cx, |this, _e, window, cx| {
                         this.toggle_diff_search(window, cx)
                     })
-                    .debug_selector(|| "diff_search_toggle".to_string())
                     .gitcomet_tooltip_keyed(theme, tooltip, keys),
             );
         }
@@ -2090,7 +2070,6 @@ impl DiffRenderer {
                             cx,
                         );
                     })
-                    .debug_selector(move || cog_id.to_string())
                     .gitcomet_tooltip(theme, cog_tooltip.into()),
             );
         }
@@ -2112,7 +2091,6 @@ impl DiffRenderer {
                             this.close_diff_or_cancel(repo_id, window, cx);
                             cx.notify();
                         })
-                        .debug_selector(|| "diff_close".to_string())
                         .gitcomet_tooltip_keyed(
                             theme,
                             "Close diff".into(),
@@ -2226,8 +2204,7 @@ impl DiffRenderer {
                 .on_click(theme, cx, |this, _e, window, cx| {
                     this.approve_all_remote_markdown_images(cx);
                     this.restore_diff_panel_focus_after_toolbar_action(window, cx);
-                })
-                .debug_selector(|| "markdown_preview_load_all_remote_images".to_string()),
+                }),
             );
         }
 
@@ -2676,7 +2653,7 @@ impl DiffRenderer {
                             let scroll_handle =
                                 self.worktree_preview_scroll.0.borrow().base_handle.clone();
                             let scrollbar_gutter = components::Scrollbar::visible_gutter(
-                                scroll_handle.clone(),
+                                &scroll_handle,
                                 components::ScrollbarAxis::Vertical,
                             );
                             let annotate_handle = self
@@ -2712,7 +2689,6 @@ impl DiffRenderer {
                                             "worktree_preview_hscrollbar",
                                             scroll_handle,
                                         )
-                                        .always_visible()
                                         .render(theme),
                                     )
                                 })
@@ -2833,7 +2809,6 @@ impl DiffRenderer {
                                                 "conflict_compare_hscrollbar",
                                                 self.diff_scroll.clone(),
                                                 compare_scrollbar_gutter,
-                                                "conflict_compare_hscrollbar",
                                             )),
                                     )
                                     .into_any_element()

@@ -302,7 +302,6 @@ impl DiffRenderer {
                                 "diff_hscrollbar",
                                 self.diff_scroll.clone(),
                                 scrollbar_gutter,
-                                "diff_hscrollbar",
                             ))
                         })
                         .into_any_element()
@@ -459,7 +458,6 @@ impl DiffRenderer {
                                                         "diff_split_left_hscrollbar",
                                                         self.diff_scroll.clone(),
                                                         left_gutter,
-                                                        "diff_split_left_hscrollbar",
                                                     ))
                                                 })
                                                 .when_some(split_annotate_handle, |d, handle| {
@@ -500,7 +498,6 @@ impl DiffRenderer {
                                                         "diff_split_right_hscrollbar",
                                                         self.diff_split_right_scroll.clone(),
                                                         right_gutter,
-                                                        "diff_split_right_hscrollbar",
                                                     ))
                                                 }),
                                         ),

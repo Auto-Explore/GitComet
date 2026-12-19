@@ -28,16 +28,7 @@ pub(super) struct FontPickers {
 
 impl FontPickers {
     pub(super) fn new(window: &mut Window, cx: &mut gpui::Context<SettingsWindowView>) -> Self {
-        let fallback_search = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Search fonts to add".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let fallback_search = components::TextInput::single_line("Search fonts to add", cx);
         let fallback_search_subscription = cx.subscribe(
             &fallback_search,
             |view, _, _: &crate::kit::TextInputChanged, cx| {

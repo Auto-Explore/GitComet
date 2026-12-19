@@ -370,16 +370,14 @@ impl Extension for KeyboardViews {
     }
     fn register(&self, registrar: &mut Registrar) {
         for (id, more) in [("first", false), ("second", true)] {
-            let descriptor =
-                RepositoryViewDescriptor::new(id, "icons/history.svg", |_, window, app| {
-                    app.new(|cx| KeyboardView {
-                        focus: cx.focus_handle(),
-                        input: cx
-                            .new(|cx| components::TextInput::new(Default::default(), window, cx)),
-                    })
-                    .into()
+            let descriptor = RepositoryViewDescriptor::new(id, "icons/history.svg", |_, _, app| {
+                app.new(|cx| KeyboardView {
+                    focus: cx.focus_handle(),
+                    input: cx.new(|cx| components::TextInput::new(Default::default(), cx)),
                 })
-                .with_focus::<KeyboardView>();
+                .into()
+            })
+            .with_focus::<KeyboardView>();
             registrar.repository_view(
                 id,
                 if more {
@@ -518,11 +516,11 @@ impl Extension for SearchingViews {
         let probe = self.0.clone();
         registrar.details_tab(
             "searching",
-            DetailsTabDescriptor::new("Searching", move |_, window, app| {
+            DetailsTabDescriptor::new("Searching", move |_, _, app| {
                 let probe = probe.clone();
                 app.new(|cx| SearchingView {
                     focus: cx.focus_handle(),
-                    input: cx.new(|cx| components::TextInput::new(Default::default(), window, cx)),
+                    input: cx.new(|cx| components::TextInput::new(Default::default(), cx)),
                     probe,
                 })
                 .into()

@@ -26,17 +26,17 @@ pub(crate) fn appearance(session: &UiSession) -> Appearance {
 
 pub(crate) fn initialize_view_preferences(session: &UiSession, cx: &mut App) {
     appearance::initialize(appearance_preferences(session), cx);
-    if !cx.has_global::<ShowMarkerMap>() {
-        cx.set_global(ShowMarkerMap(session.show_marker_map.unwrap_or(true)));
+    if cx.try_read_global::<ShowMarkerMap>().is_none() {
+        gitcomet_ui_kit::globals::set(cx, ShowMarkerMap(session.show_marker_map.unwrap_or(true)));
     }
 }
 
 pub(crate) struct ShowMarkerMap(pub bool);
 
-impl gpui::Global for ShowMarkerMap {}
+gitcomet_ui_kit::global_state!(ShowMarkerMap);
 
 pub(crate) fn show_marker_map(cx: &App) -> bool {
-    cx.try_global::<ShowMarkerMap>()
+    cx.try_read_global::<ShowMarkerMap>()
         .is_none_or(|setting| setting.0)
 }
 
@@ -85,7 +85,7 @@ mod tests {
             assert!(!show_marker_map(cx));
             initialize_view_preferences(&UiSession::default(), cx);
             assert!(!show_marker_map(cx));
-            cx.set_global(ShowMarkerMap(true));
+            gitcomet_ui_kit::globals::set(cx, ShowMarkerMap(true));
             initialize_view_preferences(
                 &UiSession {
                     show_marker_map: Some(false),

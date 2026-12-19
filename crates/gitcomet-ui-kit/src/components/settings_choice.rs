@@ -3,7 +3,7 @@
 //! title row.
 
 use super::{
-    Button, ButtonStyle, ContextMenuEntry, SettingsNoteTone, context_menu, context_menu_separator,
+    Button, ContextMenuEntry, SettingsNoteTone, context_menu, context_menu_separator,
     popover_surface, settings_note,
 };
 use crate::icons::svg_icon;
@@ -131,7 +131,6 @@ impl SettingsChoice {
         );
         let trigger = match trigger {
             Trigger::Button(label) => Button::new(id.clone(), label)
-                .style(ButtonStyle::Subtle)
                 .open(open)
                 .end_slot(chevron)
                 .on_click_handler(theme, scale, toggle),

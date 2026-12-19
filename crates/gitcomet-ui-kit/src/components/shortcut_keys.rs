@@ -1,41 +1,31 @@
-use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{Div, Rgba, div};
 
-/// Keycap chips for a shortcut label such as `Ctrl+Shift+W`. The label is split
-/// on `+` so each key gets its own chip, keeping menu rows and command-palette
-/// rows visually identical.
-/// Keycap plate. Sized to fit inside a context-menu row's content box at every
-/// density, so a shortcut never deepens the row.
-const KEYCAP_HEIGHT_PX: f32 = 20.0;
-const KEYCAP_COMFORTABLE_HEIGHT_PX: f32 = 24.0;
-
-pub fn shortcut_keys(label: &str, theme: AppTheme, scale: impl Into<UiScale>) -> Div {
-    let scale = scale.into();
-    let chip_height = scale.row_height(KEYCAP_HEIGHT_PX, KEYCAP_COMFORTABLE_HEIGHT_PX);
-    keycaps(
-        label,
-        scale,
-        chip_height,
-        Keycap {
-            pad: 6.0,
-            text: 12.0,
-            line: 14.0,
-            fg: theme.colors.foreground.secondary,
-            bg: theme.hover_overlay(),
-        },
-    )
-}
-
-/// Compact keycap plate, for a shortcut beside a button's label or in a
-/// tooltip, where a menu-sized keycap would crowd the line.
 const COMPACT_KEYCAP_HEIGHT_PX: f32 = 16.0;
 
-/// [`shortcut_keys`] at a compact size, in `fg` on a faint plate of `fg`:
-/// legible on a toolbar and inside a tooltip bubble alike.
 pub fn shortcut_keys_compact(label: &str, fg: Rgba, scale: impl Into<UiScale>) -> Div {
     compact_keycaps(label, fg, compact_keycap_plate(fg), scale.into())
+}
+
+pub(crate) fn shortcut_alternatives<'a>(
+    labels: impl IntoIterator<Item = &'a str>,
+    fg: Rgba,
+    scale: UiScale,
+) -> impl Iterator<Item = Div> {
+    labels
+        .into_iter()
+        .enumerate()
+        .flat_map(move |(index, label)| {
+            let separator = (index > 0).then(|| {
+                div()
+                    .text_color(crate::theme::with_alpha(fg, 0.6))
+                    .child("/")
+            });
+            separator
+                .into_iter()
+                .chain(std::iter::once(shortcut_keys_compact(label, fg, scale)))
+        })
 }
 
 pub(crate) fn compact_keycap_plate(fg: Rgba) -> Rgba {
@@ -43,36 +33,7 @@ pub(crate) fn compact_keycap_plate(fg: Rgba) -> Rgba {
 }
 
 pub(crate) fn compact_keycaps(label: &str, fg: Rgba, bg: Rgba, scale: UiScale) -> Div {
-    keycaps(
-        label,
-        scale,
-        scale.px(COMPACT_KEYCAP_HEIGHT_PX),
-        Keycap {
-            pad: 4.0,
-            text: 11.0,
-            line: 12.0,
-            fg,
-            bg,
-        },
-    )
-}
-
-struct Keycap {
-    pad: f32,
-    text: f32,
-    line: f32,
-    fg: Rgba,
-    bg: Rgba,
-}
-
-fn keycaps(label: &str, scale: UiScale, chip_height: gpui::Pixels, style: Keycap) -> Div {
-    let Keycap {
-        pad,
-        text,
-        line,
-        fg,
-        bg,
-    } = style;
+    let chip_height = scale.px(COMPACT_KEYCAP_HEIGHT_PX);
     div()
         .debug_selector(|| "shortcut_keycaps".to_string())
         .flex()
@@ -88,15 +49,15 @@ fn keycaps(label: &str, scale: UiScale, chip_height: gpui::Pixels, style: Keycap
                     div()
                         .min_w(chip_height)
                         .h(chip_height)
-                        .px(scale.px(pad))
+                        .px(scale.px(4.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded(scale.px(4.0))
                         .bg(bg)
                         .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-                        .text_size(scale.ui_text(text))
-                        .line_height(scale.px(line))
+                        .text_size(scale.ui_text(11.0))
+                        .line_height(scale.px(12.0))
                         .text_color(fg)
                         .child(key)
                 }))

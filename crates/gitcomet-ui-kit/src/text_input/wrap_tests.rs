@@ -26,7 +26,7 @@ fn deferred_editor_face_reshapes_visible_input_and_rewraps_at_its_actual_width(
     }
 
     crate::test_support::use_real_text_backend_with_startup_font(cx);
-    let (view, cx) = cx.add_window_view(|window, app| {
+    let (view, cx) = cx.add_window_view(|_, app| {
         Editors([false, true].map(|soft_wrap| {
             app.new(|cx| {
                 let mut input = TextInput::new(
@@ -37,7 +37,6 @@ fn deferred_editor_face_reshapes_visible_input_and_rewraps_at_its_actual_width(
                         text_size: Some(16.0),
                         ..Default::default()
                     },
-                    window,
                     cx,
                 );
                 input.set_text("i".repeat(120), cx);
@@ -136,7 +135,6 @@ impl WrappedInputView {
                     soft_wrap: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_vertical_scroll_handle(Some(scroll.clone()));
@@ -1188,7 +1186,6 @@ fn mount_cached_gutter(
                     soft_wrap: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

@@ -384,17 +384,8 @@ impl Scrollbar {
 
     pub fn horizontal(id: impl Into<ElementId>, driver: impl ScrollbarDriver) -> Self {
         Self {
-            id: id.into(),
-            driver: Arc::new(driver),
             axis: ScrollbarAxis::Horizontal,
-            markers: Vec::new(),
-            minimap: None,
-            track_width: px(SCROLLBAR_GUTTER_PX),
-            always_visible: true,
-            max_thumb_length: None,
-            focus_on_press: None,
-            #[cfg(any(test, feature = "test-support"))]
-            debug_selector: None,
+            ..Self::new(id, driver)
         }
     }
 
@@ -415,11 +406,6 @@ impl Scrollbar {
             track_width: px(0.0),
             ..self.minimap(width, map)
         }
-    }
-
-    pub fn always_visible(mut self) -> Self {
-        self.always_visible = true;
-        self
     }
 
     /// Cap a provisional thumb without changing the scroll range it controls.
@@ -787,41 +773,27 @@ impl Scrollbar {
         .left_0()
         .size_full();
 
-        let base = match axis {
-            ScrollbarAxis::Vertical => div()
-                .id(self.id)
-                .absolute()
-                .top_0()
-                .right_0()
-                .bottom_0()
-                .w(self.track_width + map_width)
-                .child(paint),
-            ScrollbarAxis::Horizontal => div()
-                .id(self.id)
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(SCROLLBAR_GUTTER_PX))
-                .child(paint),
-        };
-
+        let base = div().absolute().right_0().bottom_0().child(paint);
         #[cfg(any(test, feature = "test-support"))]
-        let base = match self.debug_selector {
-            Some(selector) => base.debug_selector(|| selector.to_string()),
-            None => base,
+        let base = match (self.debug_selector, &self.id) {
+            (Some(selector), _) => base.debug_selector(|| selector.to_string()),
+            (None, ElementId::Name(name)) => base.debug_selector(|| name.to_string()),
+            _ => base,
         };
-
-        base
+        let base = base.id(self.id);
+        match axis {
+            ScrollbarAxis::Vertical => base.top_0().w(self.track_width + map_width),
+            ScrollbarAxis::Horizontal => base.left_0().h(Self::gutter()),
+        }
     }
 
-    pub fn gutter(_axis: ScrollbarAxis) -> Pixels {
+    pub fn gutter() -> Pixels {
         px(SCROLLBAR_GUTTER_PX)
     }
 
-    pub fn visible_gutter(driver: impl ScrollbarDriver, axis: ScrollbarAxis) -> Pixels {
+    pub fn visible_gutter(driver: &impl ScrollbarDriver, axis: ScrollbarAxis) -> Pixels {
         if driver.max_offset(axis) > px(0.0) {
-            Self::gutter(axis)
+            Self::gutter()
         } else {
             px(0.0)
         }
@@ -982,6 +954,27 @@ pub fn thumb_metrics(viewport: Pixels, max_offset: Pixels, scroll: Pixels) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gutter_follows_overflow_on_each_axis() {
+        let list = UniformListScrollHandle::default();
+        let viewport = size(px(120.0), px(60.0));
+        let gutter = px(SCROLLBAR_GUTTER_PX);
+        for (contents, horizontal, vertical) in [
+            (viewport, px(0.0), px(0.0)),
+            (size(px(121.0), px(60.0)), gutter, px(0.0)),
+            (size(px(120.0), px(61.0)), px(0.0), gutter),
+            (size(px(121.0), px(61.0)), gutter, gutter),
+        ] {
+            list.0.borrow_mut().last_item_size = Some(gpui::ItemSize {
+                item: viewport,
+                contents,
+            });
+            let visible = |axis| Scrollbar::visible_gutter(&list, axis);
+            assert_eq!(visible(ScrollbarAxis::Horizontal), horizontal);
+            assert_eq!(visible(ScrollbarAxis::Vertical), vertical);
+        }
+    }
 
     #[test]
     fn capped_history_thumb_preserves_drag_mapping_and_endpoints() {

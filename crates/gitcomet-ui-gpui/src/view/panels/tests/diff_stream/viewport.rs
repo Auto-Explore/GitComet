@@ -89,7 +89,7 @@ fn hiding_the_map_preserves_markdown_height_and_clears_it_on_missing_content(
     let path = "notes.md";
     apply_state(cx, &view, stream_state(&[path.into()], path));
     cx.update(|_, app| {
-        app.set_global(crate::session_ui::ShowMarkerMap(false));
+        gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(false));
         view.update(app, |root, cx| {
             root.set_diff_content_mode(DiffContentMode::Full, cx)
         });

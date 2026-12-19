@@ -237,8 +237,7 @@ impl DiffStreamView {
         view_mode: GitCometViewMode,
     ) -> Self {
         let scroll = scrollbars::StreamScroll::new();
-        let scrollbar =
-            components::Scrollbar::new("diff_stream_scrollbar", scroll.clone()).always_visible();
+        let scrollbar = components::Scrollbar::new("diff_stream_scrollbar", scroll.clone());
         Self {
             store,
             environment,
@@ -1358,7 +1357,7 @@ impl DiffStreamView {
         // A new file splits where the others do; only a drag differs.
         let split_ratio = self.split_ratio;
         Some(cx.new(|cx| {
-            let mut pane = DiffRenderer::new(input, preferences, services, init, window, cx);
+            let mut pane = DiffRenderer::new(input, preferences, services, init, cx);
             pane.set_hosted_decor(
                 view.0,
                 options,
@@ -1903,7 +1902,6 @@ impl DiffStreamView {
         } else {
             let button = components::Button::new(button_id, label)
                 .borderless()
-                .style(components::ButtonStyle::Subtle)
                 .render(self.theme, layout.scale);
             controls::heading_button(button, layout.scale)
         };
@@ -2239,7 +2237,7 @@ impl Render for DiffStreamView {
         .restrict_scroll_to_axis()
         .size_full();
         let mut gutter = components::Scrollbar::visible_gutter(
-            self.scroll.clone(),
+            &self.scroll,
             components::ScrollbarAxis::Vertical,
         );
         let mut scrollbar = self.scrollbar.clone();
@@ -2250,8 +2248,6 @@ impl Render for DiffStreamView {
         } else {
             self.minimap.reset();
         }
-        #[cfg(test)]
-        let scrollbar = scrollbar.debug_selector("diff_stream_scrollbar");
         div()
             .id("diff_stream")
             .debug_selector(|| "diff_stream".to_string())

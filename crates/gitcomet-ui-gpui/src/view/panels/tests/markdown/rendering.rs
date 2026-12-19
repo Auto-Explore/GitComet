@@ -2175,7 +2175,7 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
     };
     check(cx);
     cx.update(|_, app| {
-        app.set_global(crate::session_ui::ShowMarkerMap(false));
+        gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(false));
         app.refresh_windows();
     });
     for width in [820., 1000., 910.] {
@@ -2191,7 +2191,7 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
                 .markdown_diff_layout()
                 .apply_change_offsets(|_, _, _| panic!())
         );
-        app.set_global(crate::session_ui::ShowMarkerMap(true));
+        gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(true));
         app.refresh_windows();
     });
     draw_and_drain_test_window(cx);

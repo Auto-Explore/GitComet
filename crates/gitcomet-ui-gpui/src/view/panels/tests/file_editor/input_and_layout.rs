@@ -458,7 +458,7 @@ async fn file_editor_search_next_match_steps_within_a_line(cx: &mut gpui::TestAp
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer
-                    .update(cx, |pane, _cx| pane.diff_search_next_match());
+                    .update(cx, |pane, _cx| pane.diff_search_step(true));
             });
         });
         draw_and_drain_test_window(cx);
@@ -516,11 +516,7 @@ async fn file_editor_search_keeps_navigation_relative_to_the_match_before_edits(
                 }
                 assert!(pane.diff_search_worker_running);
                 assert!(pane.diff_search_matches.is_empty());
-                if next {
-                    pane.diff_search_next_match();
-                } else {
-                    pane.diff_search_prev_match();
-                }
+                pane.diff_search_step(next);
             });
         });
         draw_and_drain_test_window(cx);

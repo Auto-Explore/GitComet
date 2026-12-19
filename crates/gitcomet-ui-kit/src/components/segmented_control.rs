@@ -5,7 +5,6 @@
 use super::{ControlActivation, ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::icons::svg_icon;
 use crate::theme::AppTheme;
-use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{ClickEvent, Div, SharedString, Stateful, Window, div, px};
@@ -343,11 +342,12 @@ impl SegmentedControl {
                 })
                 .text_size(theme.ui_text(FONT_SIZE_PX))
                 .text_color(text)
-                .control_interaction(
+                .control_interaction_with_help(
+                    theme,
                     style,
-                    InteractionState::default()
-                        .selected(selected, raised)
-                        .disabled(disabled),
+                    InteractionState::default().selected(selected, raised),
+                    disabled_reason,
+                    tooltip,
                 )
                 .on_activate(
                     disabled,
@@ -375,7 +375,7 @@ impl SegmentedControl {
                         .child(label),
                 );
             }
-            track = track.child(button.gitcomet_control_tooltip(theme, disabled_reason, tooltip));
+            track = track.child(button);
         }
         track
     }

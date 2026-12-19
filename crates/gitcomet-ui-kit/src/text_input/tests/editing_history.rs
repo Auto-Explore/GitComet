@@ -63,13 +63,12 @@ fn multiline_submit_on_enter_keeps_shift_enter_as_line_break(cx: &mut gpui::Test
 
 #[gpui::test]
 fn single_line_shift_enter_is_a_noop(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -118,13 +117,12 @@ fn undo_history_keeps_no_whole_document_caches(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn redo_restores_text_after_undo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -148,13 +146,12 @@ fn redo_restores_text_after_undo(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn edit_delta_queue_retains_multiple_edits_and_undo_redo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -183,13 +180,12 @@ fn edit_delta_queue_retains_multiple_edits_and_undo_redo(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn redo_is_cleared_by_a_new_edit_after_undo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -218,13 +214,12 @@ fn redo_is_cleared_by_a_new_edit_after_undo(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn redo_is_noop_when_input_is_read_only(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });

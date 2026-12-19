@@ -284,7 +284,6 @@ impl SettingsWindowView {
     pub(super) fn tool_input(
         placeholder: &'static str,
         value: String,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Entity<components::TextInput> {
         cx.new(|cx| {
@@ -293,7 +292,6 @@ impl SettingsWindowView {
                     placeholder: placeholder.into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_text(value, cx);
@@ -303,11 +301,10 @@ impl SettingsWindowView {
 
     pub(super) fn external_tool_input(
         kind: ExternalTool,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> ExternalToolInput {
         let command = kind.current(cx).unwrap_or_default().to_owned();
-        let input = Self::tool_input("Git default", command, window, cx);
+        let input = Self::tool_input("Git default", command, cx);
         let subscription = cx.observe(&input, move |this, input, cx| {
             let command = input.read(cx).text().trim();
             let command = (!command.is_empty()).then_some(command);

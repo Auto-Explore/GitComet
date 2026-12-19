@@ -857,15 +857,11 @@ pub(super) fn hotkey_hint(
     debug_selector: &'static str,
     label: impl Into<SharedString>,
 ) -> components::ButtonSlot {
-    let label = label.into();
-    components::ButtonSlot::custom(move |disabled| {
-        div()
-            .debug_selector(move || debug_selector.to_string())
-            .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.disabled_color_if(disabled, theme.colors.foreground.secondary))
-            .child(label)
-    })
+    components::ButtonSlot::keys(
+        label,
+        theme.colors.foreground.secondary,
+        Some(debug_selector),
+    )
 }
 
 /// Shared Cancel button for confirm dialogs and prompt popovers: consistent
@@ -1034,14 +1030,13 @@ impl ConfirmDialog {
                 .w_full()
                 .min_h(px(0.0))
                 .pr(components::Scrollbar::visible_gutter(
-                    scroll.clone(),
+                    &scroll,
                     components::ScrollbarAxis::Vertical,
                 ))
                 .overflow_y_scroll()
                 .track_scroll(&scroll),
         );
-        let scrollbar =
-            components::Scrollbar::new("confirm_dialog_scrollbar", scroll).always_visible();
+        let scrollbar = components::Scrollbar::new("confirm_dialog_scrollbar", scroll);
         self.section(
             div()
                 .relative()
@@ -1115,46 +1110,6 @@ pub(super) fn popover_detail(theme: AppTheme, text: impl Into<SharedString>) -> 
         .text_size(theme.ui_text(14.0))
         .text_color(theme.colors.foreground.secondary)
         .child(text.into())
-}
-
-/// One choice of a [`segmented_row`], filled like an open control when it is
-/// the selected one.
-pub(super) fn segment_button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    theme: AppTheme,
-) -> components::Button {
-    components::Button::new(id, label)
-        .borderless()
-        .style(components::ButtonStyle::Subtle)
-        .selected(selected)
-        .selected_bg(components::control_open_background(theme))
-}
-
-/// A bordered row of [`segment_button`]s with a 1px divider between each, the
-/// pill choice the prompts share.
-pub(super) fn segmented_row(
-    id: &'static str,
-    theme: AppTheme,
-    segments: impl IntoIterator<Item = impl IntoElement>,
-) -> gpui::Stateful<gpui::Div> {
-    let mut row = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .rounded(px(theme.radii.row))
-        .border_1()
-        .border_color(theme.colors.stroke.default)
-        .overflow_hidden()
-        .p(px(1.0));
-    for (ix, segment) in segments.into_iter().enumerate() {
-        if ix > 0 {
-            row = row.child(div().h_full().w(px(1.0)).bg(theme.colors.stroke.default));
-        }
-        row = row.child(segment);
-    }
-    row
 }
 
 pub(super) fn input_label(theme: AppTheme, label: &'static str) -> gpui::Div {

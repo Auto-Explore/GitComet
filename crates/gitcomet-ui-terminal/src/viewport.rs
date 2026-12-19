@@ -1781,39 +1781,33 @@ impl Render for TerminalViewportView {
                         // full-height gutter once there is scrollback, so text under
                         // it could neither be clicked to start a selection nor be
                         // read with the thumb drawn over it.
-                        div()
+                        div().w_full().h_full().pr(Scrollbar::gutter()).child({
+                            let focus_handle = self.focus_handle.clone();
+                            let pty_sender = self.pty_sender.clone();
+                            let view = view.clone();
+                            gpui::canvas(
+                                move |bounds, window, cx| {
+                                    view.update(cx, |this, cx| {
+                                        this.build_terminal_canvas_paint_state(bounds, window, cx)
+                                    })
+                                },
+                                move |_bounds, paint_state, window, cx| {
+                                    if gitcomet_ui_kit::window_focus::is_active(
+                                        &focus_handle,
+                                        window,
+                                    ) {
+                                        let ime_handler = TerminalTextInputHandler::new(
+                                            focus_handle.clone(),
+                                            pty_sender.clone(),
+                                        );
+                                        window.handle_input(&focus_handle, ime_handler, cx);
+                                    }
+                                    paint_terminal_canvas_state(paint_state, theme, window, cx);
+                                },
+                            )
                             .w_full()
                             .h_full()
-                            .pr(Scrollbar::gutter(ScrollbarAxis::Vertical))
-                            .child({
-                                let focus_handle = self.focus_handle.clone();
-                                let pty_sender = self.pty_sender.clone();
-                                let view = view.clone();
-                                gpui::canvas(
-                                    move |bounds, window, cx| {
-                                        view.update(cx, |this, cx| {
-                                            this.build_terminal_canvas_paint_state(
-                                                bounds, window, cx,
-                                            )
-                                        })
-                                    },
-                                    move |_bounds, paint_state, window, cx| {
-                                        if gitcomet_ui_kit::window_focus::is_active(
-                                            &focus_handle,
-                                            window,
-                                        ) {
-                                            let ime_handler = TerminalTextInputHandler::new(
-                                                focus_handle.clone(),
-                                                pty_sender.clone(),
-                                            );
-                                            window.handle_input(&focus_handle, ime_handler, cx);
-                                        }
-                                        paint_terminal_canvas_state(paint_state, theme, window, cx);
-                                    },
-                                )
-                                .w_full()
-                                .h_full()
-                            }),
+                        }),
                     )
                     .child({
                         let line_height = self
@@ -1835,7 +1829,6 @@ impl Render for TerminalViewportView {
                                     .map_or(0, |c| c.display_offset),
                             },
                         )
-                        .always_visible()
                         .render(theme)
                     }),
             )

@@ -109,16 +109,19 @@ impl<V: 'static> Controls<V> {
                 ControlActivation::Action,
                 cx.listener(move |this, event: &ClickEvent, window, cx| match action {
                     Control::Menu(section) => {
-                        let zoom_target = ZoomMenuTarget {
+                        let window_id = window.window_handle().window_id();
+                        let target = (section == ImageMenu::Zoom).then(|| ZoomMenuTarget {
                             group: group.downgrade(),
                             side,
                             target: group.read(cx).target.clone(),
-                        };
-                        gitcomet_ui_kit::globals::update_default::<MenuTarget, _>(cx, |target| {
-                            target.0.retain(|_, target| target.group.is_upgradable());
-                            target
-                                .0
-                                .insert(window.window_handle().window_id(), zoom_target);
+                        });
+                        gitcomet_ui_kit::globals::update_default::<MenuTarget, _>(cx, |targets| {
+                            targets.0.retain(|id, entry| {
+                                *id != window_id && entry.group.is_upgradable()
+                            });
+                            if let Some(target) = target {
+                                targets.0.insert(window_id, target);
+                            }
                         });
                         open_menu(this, section, id.clone(), event.position(), window, cx);
                     }
@@ -284,7 +287,7 @@ pub fn toolbar<V: 'static>(
         strip = strip.child(controls.chip(
             "image_sampling",
             Preferences::current(cx).label(),
-            "Image sampling · Saved for all files and windows",
+            "Image sampling · Applies to all files and windows",
             Control::Menu(ImageMenu::Sampling),
             cx,
         ));

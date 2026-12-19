@@ -243,15 +243,7 @@ fn hosted_views_visual_capture() {
                         let theme = host.theme(app);
                         let thread = app.new(|cx| ThreadPreview {
                             theme,
-                            reply: cx.new(|cx| {
-                                components::TextInput::new_inert(
-                                    components::TextInputOptions {
-                                        placeholder: "Write a reply".into(),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                )
-                            }),
+                            reply: components::TextInput::single_line("Write a reply", cx),
                         });
                         let hint = app.new(|_| LineHintPreview { theme });
                         let suggestion = app.new(|_| SuggestionPreview { theme });

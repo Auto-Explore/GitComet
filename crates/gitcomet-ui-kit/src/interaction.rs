@@ -1,8 +1,12 @@
 //! Interaction policy for discrete controls. Geometry and content belong to
 //! their component; pointer feedback, persistent state and focus cues live here.
 use crate::theme::{AppTheme, composite_over, with_alpha};
+use crate::tooltip::GitCometTooltipExt as _;
 use gpui::prelude::*;
-use gpui::{BoxShadow, CursorStyle, Div, Refineable, Rgba, Stateful, StyleRefinement, point, px};
+use gpui::{
+    BoxShadow, CursorStyle, Div, Refineable, Rgba, SharedString, Stateful, StyleRefinement, point,
+    px,
+};
 use palette::IntoColor;
 
 pub const REMOVE_BUTTON_HOVER_ALPHA: f32 = 0.18;
@@ -401,6 +405,16 @@ impl InteractionStyle {
 
 pub trait ControlInteractionExt: Sized {
     fn control_interaction(self, style: InteractionStyle, state: InteractionState) -> Self;
+    /// [`Self::control_interaction`] for a control with hover help. A reason
+    /// disables the control and replaces its tooltip, so the two cannot disagree.
+    fn control_interaction_with_help(
+        self,
+        theme: AppTheme,
+        style: InteractionStyle,
+        state: InteractionState,
+        disabled_reason: Option<SharedString>,
+        tooltip: Option<(SharedString, Vec<SharedString>)>,
+    ) -> Self;
     fn on_activate(
         self,
         disabled: bool,
@@ -419,6 +433,19 @@ pub trait ControlInteractionExt: Sized {
 impl ControlInteractionExt for Stateful<Div> {
     fn control_interaction(self, style: InteractionStyle, state: InteractionState) -> Self {
         style.apply(self, state)
+    }
+
+    fn control_interaction_with_help(
+        self,
+        theme: AppTheme,
+        style: InteractionStyle,
+        state: InteractionState,
+        disabled_reason: Option<SharedString>,
+        tooltip: Option<(SharedString, Vec<SharedString>)>,
+    ) -> Self {
+        style
+            .apply(self, state.disabled(disabled_reason.is_some()))
+            .gitcomet_control_tooltip(theme, disabled_reason, tooltip)
     }
 
     fn on_menu_activate(

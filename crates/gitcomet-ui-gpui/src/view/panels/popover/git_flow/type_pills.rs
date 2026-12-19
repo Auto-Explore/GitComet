@@ -1,7 +1,7 @@
 //! The row of branch type buttons the Start dialog and the Create branch
 //! dialog share.
 
-use super::super::{PopoverHost, segment_button, segmented_row};
+use super::super::{PopoverHost, components, popover_ui_scale};
 use crate::theme::AppTheme;
 use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::next_action::type_label;
@@ -15,30 +15,25 @@ pub(super) fn type_pills(
     is_bare: bool,
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
-    on_pick: impl Fn(&mut PopoverHost, String, &mut Window, &mut gpui::Context<PopoverHost>)
-    + Clone
-    + 'static,
+    on_pick: impl Fn(&mut PopoverHost, String, &mut Window, &mut gpui::Context<PopoverHost>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    let buttons: Vec<_> = config
-        .topics
+    let type_ids: Vec<String> = config.topics.iter().map(|topic| topic.id.clone()).collect();
+    let disabled_reason = is_bare.then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+    type_ids
         .iter()
-        .map(|topic| {
-            let type_id = topic.id.clone();
-            let on_pick = on_pick.clone();
-            segment_button(
-                format!("{id}_{}", topic.id),
-                type_label(&topic.id),
-                selected == Some(topic.id.as_str()),
-                theme,
+        .fold(components::SegmentedControl::new(id), |control, type_id| {
+            control.segment(
+                components::Segment::new(format!("{id}_{type_id}"), type_label(type_id))
+                    .selected(selected == Some(type_id.as_str()))
+                    .disabled_reason(disabled_reason),
             )
-            .disabled_when(
-                is_bare,
-                gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE,
-            )
-            .on_click(theme, cx, move |this, _e, window, cx| {
-                on_pick(this, type_id.clone(), window, cx);
-            })
         })
-        .collect();
-    segmented_row(id, theme, buttons)
+        .render(
+            theme,
+            popover_ui_scale(cx),
+            cx,
+            move |this, index, window, cx| {
+                on_pick(this, type_ids[index].clone(), window, cx);
+            },
+        )
 }

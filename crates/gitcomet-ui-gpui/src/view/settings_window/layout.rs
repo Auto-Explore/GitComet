@@ -8,7 +8,7 @@ use gpui::{
     App, Div, Entity, MouseDownEvent, ScrollHandle, SharedString, Stateful, Window, div, px,
 };
 
-pub(super) fn search_input(window: &mut Window, cx: &mut App) -> Entity<components::TextInput> {
+pub(super) fn search_input(cx: &mut App) -> Entity<components::TextInput> {
     cx.new(|cx| {
         components::TextInput::new(
             components::TextInputOptions {
@@ -16,7 +16,6 @@ pub(super) fn search_input(window: &mut Window, cx: &mut App) -> Entity<componen
                 leading_icon: Some("icons/zoom.svg"),
                 ..Default::default()
             },
-            window,
             cx,
         )
     })
@@ -29,7 +28,7 @@ pub(super) fn navigation(
     theme: AppTheme,
     scale: UiScale,
 ) -> Stateful<Div> {
-    let gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+    let gutter = components::Scrollbar::gutter();
     let list = div()
         .id("settings_window_nav_list")
         .debug_selector(|| "settings_window_nav_list".to_string())
@@ -88,7 +87,6 @@ pub(super) fn navigation(
                 .child(restrict_scroll_to_vertical_axis(list))
                 .child(
                     components::Scrollbar::new("settings_window_nav_scrollbar", scroll.clone())
-                        .always_visible()
                         .render(theme),
                 ),
         )
@@ -105,7 +103,7 @@ pub(super) fn card_width(window: &Window, ui_scale_percent: u32) -> gpui::Pixels
     let pane = super::settings_window_content_width(window, ui_scale_percent)
         - UiScale::from_percent(ui_scale_percent).px(components::SETTINGS_NAV_COLUMN_WIDTH_PX)
         - window.rem_size() * PAGE_PADDING_REMS * 2.0
-        - components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+        - components::Scrollbar::gutter();
     pane.min(window.rem_size() * PAGE_MAX_WIDTH_REMS)
 }
 
@@ -155,21 +153,11 @@ pub(super) fn page(
                 .h_full()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .pr(components::Scrollbar::gutter(
-                    components::ScrollbarAxis::Vertical,
-                ))
+                .pr(components::Scrollbar::gutter())
                 .child(scroll_surface),
         )
         .child(
-            {
-                let scrollbar =
-                    components::Scrollbar::new("settings_window_scrollbar", scroll.clone())
-                        .always_visible();
-                #[cfg(test)]
-                let scrollbar = scrollbar.debug_selector("settings_window_scrollbar");
-                scrollbar
-            }
-            .render(theme),
+            components::Scrollbar::new("settings_window_scrollbar", scroll.clone()).render(theme),
         );
 
     div()

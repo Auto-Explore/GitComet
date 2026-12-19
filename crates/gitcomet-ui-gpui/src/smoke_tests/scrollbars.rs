@@ -288,17 +288,8 @@ struct PickerPromptScrollbarTestView {
 }
 
 impl PickerPromptScrollbarTestView {
-    fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
-        let input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Filter commits".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+    fn new(_window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
+        let input = components::TextInput::single_line("Filter commits", cx);
 
         Self {
             theme: AppTheme::gitcomet_dark(),
@@ -387,9 +378,7 @@ impl gpui::Render for ScrollbarTestView {
                 .track_scroll(&self.handle)
                 .child(div().flex().flex_col().children(rows))
                 .child(
-                    components::Scrollbar::new("test_scrollbar", self.handle.clone())
-                        .debug_selector("test_scrollbar")
-                        .render(theme),
+                    components::Scrollbar::new("test_scrollbar", self.handle.clone()).render(theme),
                 ),
         )
     }
@@ -449,7 +438,6 @@ impl gpui::Render for ScrollbarMismatchedBoundsView {
                 )
                 .child(
                     components::Scrollbar::new("outer_scrollbar", self.handle.clone())
-                        .debug_selector("outer_scrollbar")
                         .render(theme),
                 ),
         )

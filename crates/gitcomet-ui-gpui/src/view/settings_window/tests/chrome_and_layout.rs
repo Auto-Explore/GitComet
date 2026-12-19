@@ -606,10 +606,7 @@ fn short_settings_windows_scroll_the_navigation_without_squeezing_rows(
         let row = cx.debug_bounds("settings_window_nav_general").unwrap();
         assert_eq!(*row_size.get_or_insert(row.size), row.size);
         let nav = cx.debug_bounds("settings_window_nav").unwrap();
-        assert_eq!(
-            nav.right() - row.right(),
-            components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
-        );
+        assert_eq!(nav.right() - row.right(), components::Scrollbar::gutter());
         assert_eq!(
             cx.update(|_, app| settings.read(app).nav_scroll.max_offset().y > px(0.)),
             scrollable
@@ -645,7 +642,7 @@ fn settings_content_keeps_its_width_when_sections_start_and_stop_scrolling(
             );
             assert_eq!(
                 pane.right() - content.right(),
-                components::Scrollbar::gutter(components::ScrollbarAxis::Vertical),
+                components::Scrollbar::gutter(),
             );
         }
     }
@@ -810,6 +807,14 @@ fn settings_window_rows_clamp_under_lilex_at_minimum_width(cx: &mut gpui::TestAp
         assert_debug_bounds_within(&mut settings_cx, row_selector, label_selector);
         assert_debug_bounds_within(&mut settings_cx, row_selector, value_selector);
     }
+
+    let value = settings_cx
+        .debug_bounds("settings_window_overflow_link_value")
+        .unwrap();
+    let icon = settings_cx
+        .debug_bounds("settings_window_overflow_link_icon")
+        .unwrap();
+    assert!((value.center().y - icon.center().y).abs() <= px(1.));
 
     // Executables stack the version under the program name, so a long version
     // never competes with the name and status for one line on narrow windows.

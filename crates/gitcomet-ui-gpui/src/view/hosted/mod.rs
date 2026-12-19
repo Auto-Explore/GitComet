@@ -19,11 +19,8 @@ pub(in crate::view) fn row_glyph(
     icon_size: Pixels,
 ) -> AnyElement {
     match glyph {
-        gitcomet_extension_api::RowGlyph::Icon(path) => gpui::svg()
-            .path(path.clone())
+        gitcomet_extension_api::RowGlyph::Icon(path) => svg_icon(path.clone(), color, icon_size)
             .flex_none()
-            .size(icon_size)
-            .text_color(color)
             .into_any_element(),
         gitcomet_extension_api::RowGlyph::Text(text) => div()
             .text_color(color)

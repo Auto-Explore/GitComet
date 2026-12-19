@@ -3007,7 +3007,7 @@ fn file_preview_search_marks_the_current_match_differently_from_the_rest(
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer
-                .update(cx, |pane, _cx| pane.diff_search_next_match());
+                .update(cx, |pane, _cx| pane.diff_search_step(true));
         });
     });
     let records = draw(cx);

@@ -102,7 +102,7 @@ pub(super) fn panel(
         .min_h_0()
         .max_h(scale.px(200.0))
         .pr(components::Scrollbar::visible_gutter(
-            scroll.clone(),
+            &scroll,
             components::ScrollbarAxis::Vertical,
         ))
         .track_scroll(&scroll)

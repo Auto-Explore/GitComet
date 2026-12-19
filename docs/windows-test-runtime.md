@@ -55,13 +55,12 @@ setting is available locally as `CI_BUILD_EXPERIMENT` for the runner.
 | `reduced-optimization` | Compile and test times with `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test` only |
 | `fingerprints` | Cargo rebuild reasons in `workspace-compile.log` and `app-gui-compile.log` |
 | `cache-packing` | Manual workflow only. Pack each applicable layer and check the size limits without uploading a cache |
+| `runner-temp` | Manual workflow only. Test execution time with `TMP`, `TEMP` and `TMPDIR` under `RUNNER_TEMP`, beside the checkout |
 
-For the Intel investigation, first confirm a successful default-branch
-push saved the new cache format on the same runner image. Select
-`macos15-x64` and `fingerprints`. Check for an exact compiled hit in
-`cache-restore.json`, then look for `fingerprint dirty` and `stale:`
-entries for `gpui-ce`. A path dependency such as `block` can report
-`fingerprint error` or `failed to read` on its first build.
+To see why Cargo rebuilt a restored unit, first confirm a successful
+default-branch push saved a bundle on the same runner image. Select the
+lane and `fingerprints`. Check for a compiled hit in `cache-restore.json`,
+then look for `fingerprint dirty` and `stale:` entries in the compile logs.
 Use an uninstrumented run for timing. To measure a cold build, enable
 `cold-cache`. To test packing independently, select `cache-packing` instead.
 
@@ -69,11 +68,12 @@ The [cache helper](../scripts/ci/cache.py) writes two independent Zstandard
 archives. The shared OS layer contains downloads, the registry index and
 the locked Git checkouts with their object databases. Intel macOS and both
 Windows architectures also restore compiled external units with the unpacked
-registry sources they used. Cargo can refill either missing layer. A compatible
+registry sources they used, and the [pinned vendored units](#pinned-vendored-units).
+Cargo can refill either missing layer. A compatible
 prefix hit can reuse dependencies after a lockfile change. Changes to the
 toolchain, image, feature context, build paths, linker, flags or profiles
-require a new compiled bundle. Bump `ARCHIVE_VERSION` when changing the
-archive format or the set of inputs it contains.
+require a new compiled bundle. Bump `ARCHIVE_VERSION` when a change stops an
+earlier helper from reading the archive or from reusing its contents safely.
 
 Read `cache-restore.json` in the CI diagnostics for each layer's hit type,
 `download_seconds` and unpack `seconds`. The two `cache-{layer}.json` files
@@ -159,9 +159,7 @@ changing the process-wide panic hook. Deterministic pane tests pump to completed
 state; native watcher quiet windows and actual deadline coverage remain intact.
 
 The existing workflows expose these controls for manual experiments. Normal CI
-still runs one workspace sample. The Windows CMD smoke build targets only
-`standalone_tool_mode_integration`, which contains the smoke cases; rebuilding
-unrelated application tests there would add work without coverage.
+still runs one workspace sample.
 
 Use `scripts/ci/report.py --help` for aggregation commands. Compare successful
 repetitions within the same environment and report execution separately from
@@ -191,3 +189,18 @@ stress and is not timing acceptance evidence. These are validation samples,
 not the repeated local/hosted measurements required for promotion. Native
 Windows/macOS verification and hosted repetitions remain pending, so the normal
 CI schedule and profile remain serial and `ci`.
+
+## Pinned vendored units
+
+The compiled bundle also holds the units of the pinned sources: the vendored
+crates under `vendor/`, and `crates/gitcomet-fonts`, which one of them embeds.
+Cargo judges a path package by its files' modification times, and a checkout
+resets those. The unpack step therefore sets every file and directory under
+the pinned sources to one fixed time, on a cache miss as well.
+
+Cargo trusts a pinned unit by its time alone. A restore therefore reuses
+these units only when a digest of the pinned sources matches the one in the
+bundle's manifest. The rest of the workspace always rebuilds from the checkout.
+
+- `cache-restore.json` reports whether the pinned units were reused, as `compiled.pinned`.
+- New pinned content changes the exact compiled key, so the next default-branch build packs a fresh bundle.

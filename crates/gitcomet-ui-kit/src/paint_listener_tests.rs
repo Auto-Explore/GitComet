@@ -74,7 +74,7 @@ impl Render for Owner {
                             .track_scroll(&self.scroll)
                             .child(div().w(px(100.0)).h(px(1200.0)).flex_none()),
                     )
-                    .child(bar.always_visible().debug_selector("subject").render(theme))
+                    .child(bar.debug_selector("subject").render(theme))
                     .into_any_element()
             }
             Subject::Minimap => {

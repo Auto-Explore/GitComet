@@ -239,7 +239,6 @@ impl HistoryView {
                             interaction: self.scroll_interaction.clone(),
                         },
                     )
-                    .always_visible()
                     .focus_on_press(self.history_panel_focus_handle.clone());
                     if self
                         .history_cache
@@ -1165,10 +1164,8 @@ impl HistoryView {
         let scope_anchor_bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
         let scope_anchor_bounds_for_prepaint = Rc::clone(&scope_anchor_bounds);
         let scope_anchor_bounds_for_click = Rc::clone(&scope_anchor_bounds);
-        let scope_active = self
-            .active_context_menu_invoker
-            .as_ref()
-            .is_some_and(|id| id.as_ref() == scope_invoker.as_ref());
+        let scope_active =
+            self.active_context_menu_invoker.as_deref() == Some(scope_invoker.as_ref());
         let author_label: SharedString = self
             .active_repo()
             .and_then(|r| r.history_state.history_author_filter.clone())
@@ -1181,10 +1178,8 @@ impl HistoryView {
         let author_filter_active = self
             .active_repo()
             .is_some_and(|r| r.history_state.history_author_filter.is_some());
-        let author_active = self
-            .active_context_menu_invoker
-            .as_ref()
-            .is_some_and(|id| id.as_ref() == author_invoker.as_ref());
+        let author_active =
+            self.active_context_menu_invoker.as_deref() == Some(author_invoker.as_ref());
         let header_chip = InteractionStyle::header(theme).dim_when_disabled(true);
         let chip_state = InteractionState::default().disabled(scope_repo_id.is_none());
         let scope_chip_state = chip_state.open(scope_active);
@@ -1323,7 +1318,13 @@ impl HistoryView {
                         header_chip.color(theme.colors.foreground.secondary, scope_chip_state),
                     )
                     .tab_index(0)
-                    .control_interaction(header_chip.clone(), scope_chip_state)
+                    .control_interaction_with_help(
+                        theme,
+                        header_chip.clone(),
+                        scope_chip_state,
+                        chip_reason.clone(),
+                        Some((scope_tooltip, Vec::new())),
+                    )
                     .when(scope_label_visible, |d| {
                         d.child(
                             div()
@@ -1355,12 +1356,7 @@ impl HistoryView {
                                 }
                             }),
                         )
-                    })
-                    .gitcomet_control_tooltip(
-                        theme,
-                        chip_reason.clone(),
-                        Some((scope_tooltip, Vec::new())),
-                    ),
+                    }),
             );
         let (ref_control, graph_control, message_control) = if !inline_refs {
             (Some(scope_control), None, None)
@@ -1383,7 +1379,6 @@ impl HistoryView {
             theme,
         )
         .borderless()
-        .style(components::ButtonStyle::Subtle)
         .disabled_when(scope_repo_id.is_none(), OPEN_REPO_REASON)
         .tooltip_keyed(find_tooltip, find_keys)
         .on_click_handler(
@@ -1392,8 +1387,7 @@ impl HistoryView {
             cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_history_find(window, cx)),
         )
         .w(chip_height)
-        .h(chip_height)
-        .debug_selector(|| "history_find_toggle".to_string());
+        .h(chip_height);
 
         let mut header = div()
             .relative()
@@ -1495,9 +1489,12 @@ impl HistoryView {
                                         .line_height(scaled_px(HISTORY_HEADER_CHIP_HEIGHT_PX))
                                         .rounded(px(theme.radii.row))
                                         .tab_index(0)
-                                        .control_interaction(
+                                        .control_interaction_with_help(
+                                            theme,
                                             header_chip.clone(),
                                             author_chip_state,
+                                            chip_reason,
+                                            Some((author_tooltip, Vec::new())),
                                         )
                                         .child(
                                             div()
@@ -1548,7 +1545,7 @@ impl HistoryView {
                                                 },
                                             ))
                                         })
-                                        .gitcomet_control_tooltip(theme, chip_reason, Some((author_tooltip, Vec::new()))),
+
                                 ),
                         ),
                 )

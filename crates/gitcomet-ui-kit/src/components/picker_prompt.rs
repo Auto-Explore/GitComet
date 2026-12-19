@@ -17,14 +17,9 @@ use palette::IntoColor;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
-
-/// The "Enter" hint pill on a picker's selected row: follows the row's density
-/// ramp without filling it.
-const PICKER_HINT_PILL_HEIGHT_PX: f32 = 22.0;
-const PICKER_HINT_PILL_COMFORTABLE_HEIGHT_PX: f32 = 26.0;
 use std::sync::Arc;
 
-use super::{TextTruncationProfile, TruncatedText, TruncatedTextFlex};
+use super::{TextTruncationProfile, TruncatedText, TruncatedTextFlex, shortcut_keys_compact};
 
 pub struct PickerPrompt {
     query_input: Entity<TextInput>,
@@ -216,6 +211,20 @@ pub struct PickerPromptLayout {
     pub headers: Vec<(usize, PickerPromptHeader)>,
 }
 
+impl PickerPromptLayout {
+    pub fn row_count(&self) -> usize {
+        self.item_indices.len()
+    }
+
+    pub fn original_index(&self, display_index: usize) -> Option<usize> {
+        self.item_indices.get(display_index).copied()
+    }
+
+    pub fn display_index(&self, original_index: usize) -> Option<usize> {
+        self.item_indices.iter().position(|&i| i == original_index)
+    }
+}
+
 /// Resolve the display layout the same way [`PickerPrompt::render`] does, so
 /// keyboard navigation over a filtered list stays in lockstep with the rows the
 /// user sees.
@@ -274,7 +283,7 @@ pub fn picker_prompt_layout_ordered(
         {
             // A header is drawn before the row this loop has not pushed yet.
             layout.headers.push((
-                layout.item_indices.len(),
+                layout.row_count(),
                 PickerPromptHeader {
                     label,
                     collapsed: is_collapsed,
@@ -338,7 +347,7 @@ impl PickerPromptGeometry {
         ui_scale: impl Into<UiScale>,
     ) -> Self {
         let ui_scale = ui_scale.into();
-        let row_count = layout.item_indices.len();
+        let row_count = layout.row_count();
         let mut geometry = Self {
             ui_scale_percent: ui_scale.percent(),
             appearance: ui_scale.appearance,
@@ -628,6 +637,10 @@ impl PickerPrompt {
         self
     }
 
+    pub fn clamp_selection(selected: Option<usize>, row_count: usize) -> Option<usize> {
+        Some(selected?.min(row_count.checked_sub(1)?))
+    }
+
     pub fn selected_index(mut self, ix: Option<usize>) -> Self {
         self.selected_index = ix;
         self
@@ -752,17 +765,11 @@ impl PickerPrompt {
                 ))
             }
         };
-        let row_count = layout.item_indices.len();
+        let row_count = layout.row_count();
         let on_toggle_section = self.on_toggle_section;
         let on_context_menu = self.on_context_menu;
 
-        let selected_index = self.selected_index.and_then(|ix| {
-            if row_count == 0 {
-                None
-            } else {
-                Some(ix.min(row_count - 1))
-            }
-        });
+        let selected_index = Self::clamp_selection(self.selected_index, row_count);
 
         let body = div()
             .flex()
@@ -791,6 +798,7 @@ impl PickerPrompt {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
+                            .debug_selector(|| "picker_prompt_query".into())
                             .child(self.query_input.clone()),
                     )
                     .when_some(self.query_row_trailing, |query_row, trailing| {
@@ -964,17 +972,11 @@ impl PickerPrompt {
             }
         }
 
-        let scrollbar_gutter =
-            Scrollbar::visible_gutter(scroll_handle.clone(), ScrollbarAxis::Vertical);
+        let scrollbar_gutter = Scrollbar::visible_gutter(&scroll_handle, ScrollbarAxis::Vertical);
         // Mirrors the list's left padding so rows stay centred in the list, with
         // the scrollbar's own gutter added on top of it when one is showing.
         let list = list.pr(scrollbar_gutter + scaled_px(LIST_PAD_PX));
-        let scrollbar = {
-            let scrollbar = Scrollbar::new("picker_prompt_scrollbar", scroll_handle);
-            #[cfg(any(test, feature = "test-support"))]
-            let scrollbar = scrollbar.debug_selector("picker_prompt_scrollbar");
-            scrollbar.render(theme)
-        };
+        let scrollbar = Scrollbar::new("picker_prompt_scrollbar", scroll_handle).render(theme);
 
         body.child(
             div()
@@ -1793,34 +1795,9 @@ fn picker_item_line<V: 'static>(
     line
 }
 
-/// The trailing `x` on a removable row — drops the entry from the list the
-/// picker draws from, rather than activating it. Mirrors the repository tab's
-/// close affordance: hidden until the row is hovered (or carries the keyboard
-/// selection) and tinted with the danger colour.
-#[allow(clippy::too_many_arguments)]
 /// The keycap-style hint ("Enter") a list shows on its selected row.
 pub fn selected_hint_pill(theme: AppTheme, ui_scale: UiScale, hint: SharedString) -> gpui::Div {
-    let scaled_px = crate::ui_scale::scaler(ui_scale);
-    div()
-        .flex_shrink_0()
-        .min_w(scaled_px(34.0))
-        .h(ui_scale.row_height(
-            PICKER_HINT_PILL_HEIGHT_PX,
-            PICKER_HINT_PILL_COMFORTABLE_HEIGHT_PX,
-        ))
-        .px(scaled_px(6.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(scaled_px(4.0))
-        .bg(with_alpha(
-            theme.colors.foreground.primary,
-            if theme.is_dark { 0.06 } else { 0.035 },
-        ))
-        .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-        .text_size(theme.ui_text(12.0))
-        .text_color(theme.colors.foreground.secondary)
-        .child(hint)
+    shortcut_keys_compact(&hint, theme.colors.foreground.secondary, ui_scale)
 }
 
 use crate::theme::with_alpha;

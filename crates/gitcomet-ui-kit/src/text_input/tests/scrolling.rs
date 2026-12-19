@@ -27,7 +27,6 @@ fn fixture(
                     soft_wrap: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_scrollable(scroll.clone(), 140.0, cx);

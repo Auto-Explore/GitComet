@@ -6,7 +6,9 @@ use gpui::prelude::*;
 use gpui::{CursorStyle, Div, ElementId, Rgba, SharedString, Stateful, WeakEntity, div, px};
 
 use super::control_height_md;
-use super::{TextTruncationProfile, TruncatedText, TruncatedTextTooltipMode, shortcut_keys};
+use super::{
+    TextTruncationProfile, TruncatedText, TruncatedTextTooltipMode, shortcut_alternatives,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextMenuText {
@@ -26,11 +28,14 @@ impl ContextMenuText {
         }
     }
 
-    pub fn path_single_line(text: impl Into<SharedString>) -> Self {
+    pub fn single_line_with_tooltip(text: impl Into<SharedString>) -> Self {
         Self::new(text)
-            .profile(TextTruncationProfile::Path)
             .max_lines(1)
             .tooltip_mode(TruncatedTextTooltipMode::FullTextIfTruncated)
+    }
+
+    pub fn path_single_line(text: impl Into<SharedString>) -> Self {
+        Self::single_line_with_tooltip(text).profile(TextTruncationProfile::Path)
     }
 
     pub fn profile(mut self, profile: TextTruncationProfile) -> Self {
@@ -365,7 +370,6 @@ pub struct ContextMenuEntry {
     icon: ContextMenuIconSlot,
     tone: ContextMenuTone,
     shortcut: Option<SharedString>,
-    shortcut_keycaps: bool,
     submenu: Option<bool>,
     selected: bool,
     disabled_reason: Option<SharedString>,
@@ -381,7 +385,6 @@ impl ContextMenuEntry {
             icon: ContextMenuIconSlot::None,
             tone: ContextMenuTone::default(),
             shortcut: None,
-            shortcut_keycaps: false,
             submenu: None,
             selected: false,
             disabled_reason: None,
@@ -406,11 +409,6 @@ impl ContextMenuEntry {
 
     pub fn shortcut(mut self, shortcut: Option<SharedString>) -> Self {
         self.shortcut = shortcut;
-        self
-    }
-
-    pub fn shortcut_keycaps(mut self, shortcut_keycaps: bool) -> Self {
-        self.shortcut_keycaps = shortcut_keycaps;
         self
     }
 
@@ -472,7 +470,6 @@ fn context_menu_entry<V: 'static>(
         icon,
         tone,
         shortcut,
-        shortcut_keycaps,
         submenu,
         selected,
         disabled_reason,
@@ -572,20 +569,11 @@ fn context_menu_entry<V: 'static>(
                 .flex_shrink_0(),
         );
     } else if let Some(shortcut) = shortcut {
-        let end = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(scaled_px(8.0))
-            .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-            .text_size(theme.ui_text(12.0))
-            .line_height(ui_scale.ui_text(14.0))
-            .text_color(if disabled {
-                theme.colors.foreground.disabled
-            } else {
-                theme.colors.foreground.secondary
-            });
-
+        let fg = if disabled {
+            theme.colors.foreground.disabled
+        } else {
+            theme.colors.foreground.secondary
+        };
         if shortcut
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'+')
@@ -594,11 +582,15 @@ fn context_menu_entry<V: 'static>(
         } else {
             description = Some(shortcut.clone());
         }
-        row = row.child(if shortcut_keycaps {
-            end.child(shortcut_keys(shortcut.as_ref(), theme, ui_scale))
-        } else {
-            end.child(shortcut)
-        });
+        row = row.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(scaled_px(6.0))
+                .text_size(theme.ui_text(12.0))
+                .children(shortcut_alternatives(shortcut.split(" / "), fg, ui_scale)),
+        );
     }
 
     describe_menu_entry(row, theme, description, disabled_reason, has_tooltip_host)
@@ -674,7 +666,7 @@ fn context_menu_text_content<V: 'static>(
         truncated = if text.profile == TextTruncationProfile::Path
             && (text_color == primary || text_color == secondary)
         {
-            truncated.text_color(secondary).path_leaf_color(primary)
+            truncated.path_colors(theme)
         } else {
             truncated.text_color(text_color)
         };

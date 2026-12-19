@@ -461,7 +461,7 @@ impl DiffRenderer {
             .iter()
             .map(|handle| {
                 components::Scrollbar::visible_gutter(
-                    (*handle).clone(),
+                    *handle,
                     components::ScrollbarAxis::Horizontal,
                 )
             })

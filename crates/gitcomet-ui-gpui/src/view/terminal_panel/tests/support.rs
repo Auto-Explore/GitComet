@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::view::test_support::terminal_instance;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{GitBackend, GitRepository};
 
@@ -42,28 +43,6 @@ pub(super) fn test_root_view_with_active_repo(
     (view, repo_id, cx)
 }
 
-pub(super) fn test_terminal_instance(
-    session_seq: u64,
-    events_rx: Option<smol::channel::Receiver<TerminalBackendEvent>>,
-    cx: &mut gpui::Context<GitCometView>,
-) -> TerminalInstance {
-    let focus_handle = cx.focus_handle().tab_index(0).tab_stop(false);
-    let viewport_focus = focus_handle.clone();
-    let viewport =
-        cx.new(move |cx| TerminalViewportView::with_backend(viewport_focus, None, None, cx));
-    TerminalInstance {
-        focus_handle,
-        pty_sender: None,
-        child_pid: None,
-        events_rx,
-        connected: true,
-        viewport,
-        session_seq,
-        title: format!("terminal-{session_seq}"),
-        pending_input: None,
-    }
-}
-
 pub(super) fn test_terminal_session(
     tabs: Vec<(u64, Option<smol::channel::Receiver<TerminalBackendEvent>>)>,
     active_index: usize,
@@ -74,7 +53,7 @@ pub(super) fn test_terminal_session(
         repo_name: "terminal-exit-test".to_string(),
         instances: tabs
             .into_iter()
-            .map(|(session_seq, events_rx)| test_terminal_instance(session_seq, events_rx, cx))
+            .map(|(session_seq, events_rx)| terminal_instance(session_seq, events_rx, cx))
             .collect(),
         active_index,
     }

@@ -3,17 +3,8 @@ use super::*;
 #[gpui::test]
 fn text_input_constructs_without_panicking(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
-        cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| {
-                components::TextInput::new(
-                    components::TextInputOptions {
-                        placeholder: "Commit message".into(),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                )
-            })
+        cx.open_window(Default::default(), |_, cx| {
+            components::TextInput::single_line("Commit message", cx)
         })
         .unwrap();
     });
@@ -1187,7 +1178,6 @@ impl TextInputCursorScrollView {
                         soft_wrap: true,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 );
                 input.set_vertical_scroll_handle(Some(scroll_handle.clone()));
@@ -1244,16 +1234,7 @@ impl gpui::Render for TextInputCursorScrollView {
 impl TextInputHostView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
         window.activate();
-        let input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Enter".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let input = components::TextInput::single_line("Enter", cx);
 
         Self {
             theme: AppTheme::gitcomet_dark(),

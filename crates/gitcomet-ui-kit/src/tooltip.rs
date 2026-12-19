@@ -517,29 +517,11 @@ impl Render for TooltipBubbleView {
                     .items_center()
                     .gap(scaled_px(6.0))
                     .child(div().min_w_0().child(content.text.clone()))
-                    .children(
-                        content
-                            .shortcuts
-                            .iter()
-                            .enumerate()
-                            .flat_map(|(ix, shortcut)| {
-                                let fg = self.theme.colors.tooltip.foreground;
-                                let separator = (ix > 0).then(|| {
-                                    div()
-                                        .text_color(crate::theme::with_alpha(fg, 0.6))
-                                        .child("/")
-                                        .into_any_element()
-                                });
-                                separator.into_iter().chain(std::iter::once(
-                                    crate::components::shortcut_keys_compact(
-                                        shortcut,
-                                        fg,
-                                        crate::ui_scale::UiScale::current(cx),
-                                    )
-                                    .into_any_element(),
-                                ))
-                            }),
-                    ),
+                    .children(crate::components::shortcut_alternatives(
+                        content.shortcuts.iter().map(AsRef::as_ref),
+                        self.theme.colors.tooltip.foreground,
+                        crate::ui_scale::UiScale::current(cx),
+                    )),
             )
     }
 }

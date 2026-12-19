@@ -103,7 +103,7 @@ impl DiffRenderer {
         self.lane_gutter(
             column.side_index(),
             self.merge_map_shown(handle),
-            Scrollbar::visible_gutter(handle.clone(), ScrollbarAxis::Vertical),
+            Scrollbar::visible_gutter(handle, ScrollbarAxis::Vertical),
         )
     }
 
@@ -113,8 +113,8 @@ impl DiffRenderer {
         column: ThreeWayColumn,
     ) -> Scrollbar {
         let handle = self.merge_map_scroll(column);
-        let bar = Scrollbar::new(id, handle.clone()).always_visible();
-        self.attach_marker_map(bar, id, column.side_index(), self.merge_map_shown(handle))
+        let bar = Scrollbar::new(id, handle.clone());
+        self.attach_marker_map(bar, column.side_index(), self.merge_map_shown(handle))
     }
 
     pub(in crate::view) fn conflict_compare_scrollbar(
@@ -131,11 +131,11 @@ impl DiffRenderer {
         let gutter = self.lane_gutter(
             0,
             shown,
-            Scrollbar::visible_gutter(handle.clone(), ScrollbarAxis::Vertical),
+            Scrollbar::visible_gutter(handle, ScrollbarAxis::Vertical),
         );
         let id = "conflict_compare_scrollbar";
-        let bar = Scrollbar::new(id, handle.clone()).always_visible();
-        (self.attach_marker_map(bar, id, 0, shown), gutter)
+        let bar = Scrollbar::new(id, handle.clone());
+        (self.attach_marker_map(bar, 0, shown), gutter)
     }
 
     pub(super) fn jump_merge_marker(&mut self, edit: EditSpan, cx: &mut Context<Self>) {

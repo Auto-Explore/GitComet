@@ -40,7 +40,6 @@ fn cells(cx: &mut gpui::TestAppContext) -> (Entity<Cells>, &mut gpui::VisualTest
                         chrome,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 )
             })

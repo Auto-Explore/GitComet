@@ -72,7 +72,6 @@ pub(super) fn panel(
                 components::Button::new("submodule_trust_cve_link", "Read about CVE-2022-39253")
                     .style(components::ButtonStyle::Filled)
                     .borderless()
-                    .no_hover_border()
                     .end_slot(svg_icon(
                         "icons/open_external.svg",
                         theme.colors.accent.foreground,

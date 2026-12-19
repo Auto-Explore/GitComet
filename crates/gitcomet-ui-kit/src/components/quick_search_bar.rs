@@ -27,13 +27,7 @@ use gpui::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The bar's match case, whole word and regex toggles.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct SearchToggles {
-    pub match_case: bool,
-    pub whole_word: bool,
-    pub regex: bool,
-}
+pub use gitcomet_base::TextSearchOptions as SearchToggles;
 
 pub const QUICK_SEARCH_PREV_MATCH_TOOLTIP: &str = "Previous match";
 pub const QUICK_SEARCH_NEXT_MATCH_TOOLTIP: &str = "Next match";
@@ -90,6 +84,7 @@ fn close_tooltip() -> (SharedString, Vec<SharedString>) {
 }
 
 type BarCallback<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
+type StepCallback<V> = Rc<dyn Fn(&mut V, bool, &mut Window, &mut Context<V>)>;
 type OptionsCallback<V> = Rc<dyn Fn(&mut V, SearchToggles, &mut Window, &mut Context<V>)>;
 
 /// What the bar's match label reports.
@@ -406,9 +401,33 @@ impl QuickSearchState {
 
 struct Navigation<V> {
     disabled_reason: Option<&'static str>,
-    on_prev: BarCallback<V>,
-    on_next: BarCallback<V>,
+    on_step: StepCallback<V>,
 }
+
+struct MatchStep {
+    suffix: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    key: &'static str,
+    forward: bool,
+}
+
+const MATCH_STEPS: [MatchStep; 2] = [
+    MatchStep {
+        suffix: "prev",
+        icon: "icons/arrow_up.svg",
+        label: QUICK_SEARCH_PREV_MATCH_TOOLTIP,
+        key: "F2",
+        forward: false,
+    },
+    MatchStep {
+        suffix: "next",
+        icon: "icons/arrow_down.svg",
+        label: QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
+        key: "F3",
+        forward: true,
+    },
+];
 
 /// Builder for the quick search bar. Element ids and debug selectors are
 /// derived from `id_prefix`: `{prefix}_input_slot`, `{prefix}_icon`,
@@ -493,13 +512,11 @@ impl<V: 'static> QuickSearchBar<V> {
     pub fn navigation(
         mut self,
         can_step: bool,
-        on_prev: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-        on_next: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+        on_step: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
         self.navigation = Some(Navigation {
             disabled_reason: (!can_step).then_some(self.status.navigation_blocker()),
-            on_prev: Rc::new(on_prev),
-            on_next: Rc::new(on_next),
+            on_step: Rc::new(on_step),
         });
         self
     }
@@ -687,8 +704,7 @@ impl<V: 'static> QuickSearchBar<V> {
         else {
             return label.into_any_element();
         };
-        let prev = nav.on_prev.clone();
-        let next = nav.on_next.clone();
+        let on_step = Rc::clone(&nav.on_step);
         label
             .id(SharedString::from(format!("{}_step", self.id_prefix)))
             .cursor_pointer()
@@ -697,11 +713,7 @@ impl<V: 'static> QuickSearchBar<V> {
                 false,
                 ControlActivation::PreserveFocus,
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if event.modifiers().shift {
-                        prev(this, window, cx);
-                    } else {
-                        next(this, window, cx);
-                    }
+                    on_step(this, !event.modifiers().shift, window, cx);
                 }),
             )
             .into_any_element()
@@ -838,8 +850,7 @@ impl<V: 'static> QuickSearchBar<V> {
                             .h(w.icon_button)
                             .mt(((w.row - w.icon_button) / 2.0).max(px(0.0)))
                     })
-                    .gitcomet_tooltip_keyed(theme, close_tip, close_keys)
-                    .debug_selector(layout.selector("close")),
+                    .gitcomet_tooltip_keyed(theme, close_tip, close_keys),
             );
         }
 
@@ -885,7 +896,6 @@ impl BarLayout {
         Button::new(self.id(suffix), "")
             .start_slot(svg_icon(icon, color, self.ui_scale.px(14.0)))
             .borderless()
-            .style(ButtonStyle::Subtle)
     }
 
     fn option_selected_bg(&self) -> gpui::Rgba {
@@ -1026,8 +1036,7 @@ impl BarLayout {
                     theme,
                     "Insert a newline: search across several lines".into(),
                     vec!["Shift+Enter".into()],
-                )
-                .debug_selector(self.selector("newline")),
+                ),
             );
         }
         if let Some((options, on_toggle)) = options {
@@ -1036,7 +1045,6 @@ impl BarLayout {
                 bar = bar.child(
                     Button::new(self.id(toggle.suffix), toggle.label)
                         .borderless()
-                        .style(ButtonStyle::Subtle)
                         .selected((toggle.get)(options))
                         .selected_bg(self.option_selected_bg())
                         .selection_outline(!sidebar)
@@ -1062,8 +1070,7 @@ impl BarLayout {
                                     theme.colors.sidebar.secondary
                                 })
                         })
-                        .gitcomet_tooltip(theme, toggle.tooltip.into())
-                        .debug_selector(self.selector(toggle.suffix)),
+                        .gitcomet_tooltip(theme, toggle.tooltip.into()),
                 );
             }
         }
@@ -1096,33 +1103,18 @@ impl BarLayout {
                 .debug_selector(self.selector("match_label"))
                 .child(status.label()),
         );
-        for (suffix, icon, tooltip, key, on_step) in [
-            (
-                "prev",
-                "icons/arrow_up.svg",
-                QUICK_SEARCH_PREV_MATCH_TOOLTIP,
-                "F2",
-                nav.on_prev.clone(),
-            ),
-            (
-                "next",
-                "icons/arrow_down.svg",
-                QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
-                "F3",
-                nav.on_next.clone(),
-            ),
-        ] {
+        for step in MATCH_STEPS {
+            let on_step = Rc::clone(&nav.on_step);
             bar = bar.child(
-                self.icon_button(suffix, icon, theme.colors.foreground.primary)
+                self.icon_button(step.suffix, step.icon, theme.colors.foreground.primary)
                     .disabled_reason(nav.disabled_reason)
-                    .tooltip_keyed(tooltip, vec![key.into()])
+                    .tooltip_keyed(step.label, vec![step.key.into()])
                     .on_click(theme, cx, move |this, _e, window, cx| {
-                        on_step(this, window, cx);
+                        on_step(this, step.forward, window, cx);
                     })
                     .flex_none()
                     .w(w.icon_button)
-                    .h(w.row)
-                    .debug_selector(self.selector(suffix)),
+                    .h(w.row),
             );
         }
         bar
@@ -1244,29 +1236,15 @@ fn render_menu<V: 'static>(
         );
     }
     if let Some(nav) = navigation {
-        for (suffix, icon, label, key, on_step) in [
-            (
-                "prev",
-                "icons/arrow_up.svg",
-                QUICK_SEARCH_PREV_MATCH_TOOLTIP,
-                "F2",
-                nav.on_prev,
-            ),
-            (
-                "next",
-                "icons/arrow_down.svg",
-                QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
-                "F3",
-                nav.on_next,
-            ),
-        ] {
+        for step in MATCH_STEPS {
+            let on_step = Rc::clone(&nav.on_step);
             items.push(
-                ContextMenuEntry::new(id(suffix), label)
-                    .icon(ContextMenuIconSlot::Icon(icon.into()))
-                    .shortcut(Some(key.into()))
+                ContextMenuEntry::new(id(step.suffix), step.label)
+                    .icon(ContextMenuIconSlot::Icon(step.icon.into()))
+                    .shortcut(Some(step.key.into()))
                     .disabled_reason(nav.disabled_reason)
                     .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
-                        on_step(this, window, cx);
+                        on_step(this, step.forward, window, cx);
                     })
                     .role(gpui::Role::MenuItem)
                     .into_any_element(),
@@ -1354,6 +1332,89 @@ mod tests {
                 "{menu:?}"
             );
         }
+    }
+
+    struct Search {
+        wide: Rc<QuickSearchState>,
+        side: Rc<QuickSearchState>,
+        narrow: Rc<QuickSearchState>,
+        focus: gpui::FocusHandle,
+        steps: Vec<bool>,
+    }
+
+    impl Render for Search {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let theme = AppTheme::gitcomet_dark();
+            let scale = UiScale::from_percent(100);
+            let bar = |prefix: &'static str, state: &Rc<QuickSearchState>| {
+                QuickSearchBar::<Self>::new(
+                    prefix,
+                    state,
+                    QuickSearchStatus::Position {
+                        current: Some(0),
+                        total: 3,
+                        complete: true,
+                    },
+                )
+                .navigation(true, |this, forward, _, _| this.steps.push(forward))
+            };
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(bar("wide", &self.wide).render(theme, scale, cx))
+                .child(
+                    bar("side", &self.side)
+                        .sidebar(self.focus.clone())
+                        .render(theme, scale, cx),
+                )
+                .child(
+                    div()
+                        .w(px(130.0))
+                        .child(bar("narrow", &self.narrow).render(theme, scale, cx)),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn inline_buttons_sidebar_and_overflow_step_in_the_same_directions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, cx| Search {
+            wide: QuickSearchState::new(),
+            side: QuickSearchState::new(),
+            narrow: QuickSearchState::new(),
+            focus: cx.focus_handle(),
+            steps: vec![],
+        });
+        cx.simulate_resize(gpui::size(px(740.0), px(480.0)));
+        crate::test_support::refresh_and_draw(cx);
+        crate::test_support::refresh_and_draw(cx);
+        for (selector, shift) in [
+            ("wide_prev", false),
+            ("wide_next", false),
+            ("side_match_label", true),
+            ("side_match_label", false),
+            ("narrow_more", false),
+            ("context_menu_entry_icon_Previous match", false),
+            ("context_menu_entry_icon_Next match", false),
+        ] {
+            let target = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(
+                target.center(),
+                gpui::Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+            );
+            crate::test_support::refresh_and_draw(cx);
+        }
+        assert_eq!(
+            view.read_with(cx, |view, _| view.steps.clone()),
+            [false, true, false, true, false, true]
+        );
     }
 
     #[test]

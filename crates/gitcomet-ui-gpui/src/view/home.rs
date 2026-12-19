@@ -146,7 +146,6 @@ impl HomeView {
         tooltip_host: WeakEntity<TooltipHost>,
         pinned_repos: Vec<PathBuf>,
         recent_repos: Vec<PathBuf>,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         gitcomet_ui_kit::globals::subscribe::<repository_names::RepositoryNames, _>(
@@ -167,7 +166,6 @@ impl HomeView {
                     tab: components::TextInputTab::Report,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -746,7 +744,7 @@ impl HomeView {
                 gpui::AbsoluteLength::Pixels(row) => (row * visible).into(),
                 gpui::AbsoluteLength::Rems(row) => (row * visible).into(),
             };
-            let gutter = Scrollbar::visible_gutter(scroll.clone(), ScrollbarAxis::Vertical);
+            let gutter = Scrollbar::visible_gutter(&scroll, ScrollbarAxis::Vertical);
             let list = uniform_list(labels.list_id, count, cx.processor(rows))
                 .h(height)
                 .pr(gutter)

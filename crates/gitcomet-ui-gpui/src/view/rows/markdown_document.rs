@@ -3037,7 +3037,7 @@ fn scrolling_block(
         // Room for the bar, but only while there is one, so a block that fits
         // is not left with a strip of dead space under it.
         .pb(components::Scrollbar::visible_gutter(
-            handle.clone(),
+            &handle,
             components::ScrollbarAxis::Horizontal,
         ));
 

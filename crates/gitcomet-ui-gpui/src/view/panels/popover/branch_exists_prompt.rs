@@ -137,8 +137,7 @@ pub(super) fn panel(
                             BranchExistsChoice::CheckoutExisting,
                         );
                         this.close_popover(cx);
-                    })
-                    .debug_selector(|| "branch_exists_checkout_existing".to_string()),
+                    }),
             )
             .child(
                 components::Button::new("branch_exists_overwrite", overwrite_label)
@@ -148,8 +147,7 @@ pub(super) fn panel(
                             BranchExistsChoice::OverwriteAndCheckout,
                         );
                         this.close_popover(cx);
-                    })
-                    .debug_selector(|| "branch_exists_overwrite".to_string()),
+                    }),
             ),
         cx,
     )

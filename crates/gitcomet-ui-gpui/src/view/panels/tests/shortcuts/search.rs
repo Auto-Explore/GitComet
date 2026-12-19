@@ -1992,7 +1992,7 @@ fn background_search_keeps_latest_query_and_queued_navigation(cx: &mut gpui::Tes
                     "UI callback must not synchronously scan"
                 );
             }
-            pane.diff_search_next_match();
+            pane.diff_search_step(true);
             assert!(pane.diff_search_worker_running);
             assert_eq!(pane.diff_search_pending_navigation, 1);
         });
@@ -2049,7 +2049,7 @@ fn diff_search_navigation_after_synchronous_recompute_is_not_lost(cx: &mut gpui:
             pane.diff_search_recompute_matches();
             assert_eq!(pane.diff_search_matches.len(), 2);
             let before = pane.diff_search_match_ix;
-            pane.diff_search_next_match();
+            pane.diff_search_step(true);
             assert_ne!(
                 pane.diff_search_match_ix, before,
                 "F3 must step through the synchronously recomputed matches"

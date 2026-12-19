@@ -86,7 +86,6 @@ impl DetailsPaneView {
                     .on_click(theme, cx, move |this, _e, _window, cx| {
                         this.select_adjacent_commit(direction, cx);
                     })
-                    .debug_selector(move || id.to_string())
             };
         [
             step_button(

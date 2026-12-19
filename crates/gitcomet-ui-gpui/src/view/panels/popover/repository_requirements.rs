@@ -289,8 +289,7 @@ impl PopoverHost {
             ContextMenuAction::PreviewDisableBareMode { .. }
             | ContextMenuAction::NavigateTo { .. }
             | ContextMenuAction::Hosted(_)
-            | ContextMenuAction::SetImageSampling { .. }
-            | ContextMenuAction::SetImageSmoothFilter { .. }
+            | ContextMenuAction::SetImageSampling(_)
             | ContextMenuAction::ImageZoom { .. }
             | ContextMenuAction::SetTextEncoding { .. }
             | ContextMenuAction::ConvertLineEndings { .. }

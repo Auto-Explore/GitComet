@@ -1,4 +1,6 @@
-use super::picker_nav::{PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav};
+use super::picker_nav::{
+    NavRows, PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav,
+};
 use super::*;
 
 impl PopoverHost {
@@ -8,7 +10,6 @@ impl PopoverHost {
         created: &mut Vec<Entity<components::TextInput>>,
         slot: &mut Option<Entity<components::TextInput>>,
         placeholder: &'static str,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Entity<components::TextInput> {
         slot.get_or_insert_with(|| {
@@ -20,7 +21,6 @@ impl PopoverHost {
                         tab: components::TextInputTab::Report,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 )
             });
@@ -222,7 +222,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.repo_picker_search_input,
             "Filter repositories",
-            window,
             cx,
         );
         if self._repo_picker_search_input_subscription.is_none() {
@@ -397,7 +396,7 @@ impl PopoverHost {
         )) else {
             return;
         };
-        if branch_sel >= rows.layout.item_indices.len() {
+        if branch_sel >= rows.filtered_len() {
             return;
         }
         self.scroll_picker_prompt_to_row(
@@ -417,7 +416,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.branch_picker_search_input,
             "Filter branches",
-            window,
             cx,
         );
         input.update(cx, |input, cx| {
@@ -437,7 +435,10 @@ impl PopoverHost {
                     // about to be re-filtered out from under its highlight.
                     picker_row_menu::close_on_query_change(this, query, cx);
                     if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
-                        return Some(branch_picker::NavRows::RowMenu(nav_len));
+                        return Some(NavRows::row_menu(
+                            nav_len,
+                            branch_picker::BranchPickerNavTarget::RowAction,
+                        ));
                     }
                     // The checkout picker renders sectioned, multi-part rows, so
                     // its nav order must come from the picker's own layout over
@@ -449,8 +450,9 @@ impl PopoverHost {
                         return Some(branch_picker::nav_targets(this, query));
                     }
 
-                    Some(branch_picker::NavRows::Refs(
+                    Some(NavRows::rows(
                         branch_picker::ref_rows_cached(this, ref_rows_spec(this), query),
+                        branch_picker::BranchPickerNavTarget::Ref,
                     ))
                 },
                 |this, cx| {
@@ -523,7 +525,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.remote_picker_search_input,
             "Filter remote branches",
-            window,
             cx,
         );
         if self._upstream_picker_search_input_subscription.is_none() {
@@ -570,7 +571,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.worktree_picker_search_input,
             "Filter worktrees",
-            window,
             cx,
         );
         if self._worktree_picker_search_input_subscription.is_none() {
@@ -627,7 +627,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.worktree_badge_picker_search_input,
             "Select or type to create a worktree",
-            window,
             cx,
         );
         if self
@@ -720,7 +719,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.submodule_picker_search_input,
             "Filter submodules",
-            window,
             cx,
         );
         if self._submodule_picker_search_input_subscription.is_none() {
@@ -779,7 +777,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.stash_picker_search_input,
             "Filter stashes",
-            window,
             cx,
         );
         if self._stash_picker_search_input_subscription.is_none() {
@@ -831,7 +828,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.file_history_file_picker_search_input,
             "Filter files",
-            window,
             cx,
         );
         if self
@@ -903,7 +899,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.history_author_filter_search_input,
             "Filter authors",
-            window,
             cx,
         );
         if self

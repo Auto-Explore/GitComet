@@ -20,7 +20,7 @@ use crate::kit::text_model::TextModelSnapshot;
 use crate::kit::{HighlightProvider, HighlightProviderResult};
 use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit, save_outcome};
 use crate::view::documents::disk::DiskIdentity;
-use crate::view::documents::gutter;
+use crate::view::documents::editor::{EditorViewport, gutter_width};
 use crate::view::documents::text::{
     SaveEncodeError, encode_for_save, file_editor_text_fingerprint,
 };
@@ -2046,7 +2046,6 @@ impl DiffRenderer {
             input.set_content_width_layout(!soft_wrap);
         });
 
-        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         let line_count = self
             .file_editor_input
             .read_with(cx, |input, _| input.text_snapshot().line_count())
@@ -2069,7 +2068,7 @@ impl DiffRenderer {
         };
         self.file_editor_blame = blame_ctx;
         self.file_editor_blame_width = blame_width;
-        let gutter_width = gutter::width(
+        let gutter_width = gutter_width(
             line_count,
             show_line_numbers,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
@@ -2084,151 +2083,29 @@ impl DiffRenderer {
         let annotate_handle = (blame_width > px(0.0))
             .then(|| self.annotate_resize_handle(ui_scale_percent, theme, cx));
 
-        let gutter = uniform_list(
-            "file_editor_gutter_list",
-            gutter_rows,
-            cx.processor(Self::render_file_editor_gutter_rows),
-        )
-        .h_full()
-        .min_h(px(0.0))
-        .track_scroll(&self.file_editor_gutter_scroll);
+        let gutter = (show_line_numbers || show_blame).then(|| {
+            let list = uniform_list(
+                "file_editor_gutter_list",
+                gutter_rows,
+                cx.processor(Self::render_file_editor_gutter_rows),
+            );
+            (gutter_width, list)
+        });
 
-        let editor_scroll = self.file_editor_scroll.clone();
-        let gutter_scroll = self.file_editor_gutter_scroll.clone();
-        let scrollbar_gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
-        let horizontal_gutter = if soft_wrap {
-            px(0.0)
-        } else {
-            components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
-        };
-        let editor_scrollbar =
-            components::Scrollbar::new("file_editor_scrollbar", editor_scroll.clone());
-        #[cfg(test)]
-        let editor_scrollbar = editor_scrollbar.debug_selector("file_editor_scrollbar");
-
-        // Copy the editor's offset into the gutter *before* the list lays out,
-        // not only after its children prepaint. A wheel event updates the
-        // editor's handle before this render runs, so reading it here puts the
-        // gutter on the same offset in the same frame; the prepaint mirror below
-        // is left as the catch-up for offsets the layout itself moves (a caret
-        // autoscroll), which by definition are not known yet.
-        {
-            let target_y = editor_scroll.offset().y;
-            let base = gutter_scroll.0.borrow().base_handle.clone();
-            if base.offset().y != target_y {
-                base.set_offset(point(px(0.0), target_y));
-            }
+        EditorViewport {
+            id: "file_editor",
+            gutter_id: "file_editor_gutter",
+            scroll_id: "file_editor_scroll",
+            vertical_id: "file_editor_scrollbar",
+            horizontal_id: "file_editor_hscrollbar",
+            input: &self.file_editor_input,
+            scroll: &self.file_editor_scroll,
+            gutter_scroll: &self.file_editor_gutter_scroll,
+            wrap: soft_wrap,
         }
-
-        div()
-            // The gutter is virtualized, so it cannot simply share the editor's
-            // scroll container. Copy the editor's offset into it after layout
-            // instead: the editor is always the master, which is why there is no
-            // reverse sync and no last-synced bookkeeping.
-            .on_children_prepainted({
-                let editor_scroll = editor_scroll.clone();
-                let gutter_scroll = gutter_scroll.clone();
-                move |_bounds, _window, _cx| {
-                    let target_y = editor_scroll.offset().y;
-                    let base = gutter_scroll.0.borrow().base_handle.clone();
-                    if base.offset().y != target_y {
-                        base.set_offset(point(px(0.0), target_y));
-                    }
-                }
-            })
-            .id("file_editor")
-            .debug_selector(|| "file_editor".to_string())
-            .relative()
-            .flex()
-            .flex_1()
-            .h_full()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
-            .bg(theme.colors.editor.background)
-            .font_family(editor_font_family)
-            .when(show_line_numbers || show_blame, |row| {
-                row.child(
-                    div()
-                        .id("file_editor_gutter")
-                        .w(gutter_width)
-                        .h_full()
-                        .pb(horizontal_gutter)
-                        .min_h(px(0.0))
-                        .flex_shrink_0()
-                        .bg(theme.colors.editor.gutter_background)
-                        .border_r_1()
-                        .border_color(theme.colors.editor.indent_guide)
-                        .on_scroll_wheel(gutter::scroll_editor(&editor_scroll, cx))
-                        .child(gutter),
-                )
-            })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .child(
-                        div()
-                            .id("file_editor_scroll")
-                            .debug_selector(|| "file_editor_scroll".to_string())
-                            // flex-col so a content-width input overflows to the
-                            // right instead of being shrunk to the viewport,
-                            // which gives the container a horizontal range.
-                            .flex()
-                            .flex_col()
-                            .when(soft_wrap, |d| d.items_stretch())
-                            .when(!soft_wrap, |d| d.items_start())
-                            .w_full()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .min_h(px(0.0))
-                            .pl_2()
-                            .pr(scrollbar_gutter)
-                            .when(soft_wrap, |d| {
-                                restrict_scroll_to_vertical_axis(
-                                    d.overflow_hidden().overflow_y_scroll(),
-                                )
-                            })
-                            .when(!soft_wrap, |d| d.overflow_scroll())
-                            .track_scroll(&self.file_editor_scroll)
-                            .child(self.file_editor_input.clone()),
-                    )
-                    // The track must be outside the moving scroll surface or
-                    // GPUI applies the content offset to the scrollbar itself.
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .bottom(horizontal_gutter)
-                            .w(scrollbar_gutter)
-                            .child(editor_scrollbar.render(theme)),
-                    )
-                    .when(!soft_wrap, |container| {
-                        let scrollbar = components::Scrollbar::horizontal(
-                            "file_editor_hscrollbar",
-                            editor_scroll.clone(),
-                        );
-                        #[cfg(test)]
-                        let scrollbar = scrollbar.debug_selector("file_editor_hscrollbar");
-                        container.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right(scrollbar_gutter)
-                                .bottom_0()
-                                .h(horizontal_gutter)
-                                .child(scrollbar.render(theme)),
-                        )
-                    }),
-            )
-            .when_some(annotate_handle, |row, handle| row.child(handle))
-            .into_any_element()
+        .render(div().flex_1().h_full(), gutter, theme, cx)
+        .when_some(annotate_handle, |row, handle| row.child(handle))
+        .into_any_element()
     }
 
     fn render_file_editor_gutter_rows(

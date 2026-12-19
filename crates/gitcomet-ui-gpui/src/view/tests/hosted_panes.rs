@@ -3961,11 +3961,11 @@ fn a_pane_draws_its_owners_bar(cx: &mut gpui::TestAppContext) {
                     .with_position(0, 5)
                     .with_item(
                         item("note")
-                            .enabled_when(Option::is_some)
+                            .enabled_when(Option::is_some, "Select lines first.")
                             .with_shortcut("c"),
                     )
                     .with_item(item("done").primary())
-                    .with_item(item("disabled").enabled(false)),
+                    .with_item(item("disabled").disabled_reason(Some("Not available here."))),
                 layout: gitcomet_extension_api::DiffLayout::Inline,
                 ..DiffPaneOptions::default()
             },

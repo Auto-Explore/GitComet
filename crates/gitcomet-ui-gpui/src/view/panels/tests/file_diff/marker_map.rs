@@ -175,7 +175,7 @@ fn hiding_the_map_stops_an_independent_drag_and_returns_its_width(cx: &mut TestA
     let held = diff_split_right_scroll_offset_y(cx, &view);
     assert!(held < moved);
     assert_eq!(diff_scroll_offset_y(cx, &view), left);
-    cx.update(|_, app| app.set_global(crate::session_ui::ShowMarkerMap(false)));
+    cx.update(|_, app| gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(false)));
     draw_and_drain_test_window(cx);
     frame(cx);
     assert_eq!(diff_split_right_scroll_offset_y(cx, &view), held);
@@ -184,7 +184,7 @@ fn hiding_the_map_stops_an_independent_drag_and_returns_its_width(cx: &mut TestA
     cx.update(|_, app| assert!(pane.read(app).marker_spans().is_none()));
     cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::default());
     cx.update(|_, app| {
-        app.set_global(crate::session_ui::ShowMarkerMap(true));
+        gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(true));
         pane.update(app, |pane, cx| {
             pane.set_diff_view_mode(DiffViewMode::Inline, cx)
         });

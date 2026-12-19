@@ -208,7 +208,6 @@ impl VariableHeightListDecoration for HorizontalScrollbars {
                             id,
                             handle.clone(),
                             px(0.0),
-                            id,
                         )),
                 );
             }
@@ -241,7 +240,7 @@ fn visible_columns(
         .filter(move |_| unwrapped)
         .filter_map(|(id, handle)| {
             let height = components::Scrollbar::visible_gutter(
-                handle.clone(),
+                handle,
                 components::ScrollbarAxis::Horizontal,
             );
             (height > px(0.0)).then_some((id, handle, height))

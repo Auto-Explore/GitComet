@@ -337,8 +337,7 @@ impl DiffRenderer {
         .on_click(theme, cx, move |this, _e, _w, cx| {
             this.store.dispatch(Msg::ViewerNavBack { repo_id });
             cx.notify();
-        })
-        .debug_selector(|| "viewer_nav_back".to_string());
+        });
 
         let forward_btn = components::nav_arrow_button(
             "viewer_nav_forward",
@@ -351,8 +350,7 @@ impl DiffRenderer {
         .on_click(theme, cx, move |this, _e, _w, cx| {
             this.store.dispatch(Msg::ViewerNavForward { repo_id });
             cx.notify();
-        })
-        .debug_selector(|| "viewer_nav_forward".to_string());
+        });
 
         // Keep the revision badge and its history arrows together.
         Some(
@@ -366,19 +364,6 @@ impl DiffRenderer {
                 .child(forward_btn)
                 .into_any_element(),
         )
-    }
-
-    pub(super) fn diff_nav_hotkey_hint(
-        theme: AppTheme,
-        label: &'static str,
-    ) -> components::ButtonSlot {
-        components::ButtonSlot::custom(move |disabled| {
-            div()
-                .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.disabled_color_if(disabled, theme.colors.foreground.secondary))
-                .child(label)
-        })
     }
 
     pub(in crate::view) fn collapsed_diff_total_file_stat(&self) -> Option<(usize, usize)> {

@@ -395,6 +395,32 @@ fn context_menu_entry_tooltip(action: &ContextMenuAction) -> Option<SharedString
     }
 }
 
+/// Text these actions show in the shortcut column; it is not a key to press.
+fn menu_entry_annotation(
+    action: &ContextMenuAction,
+    shortcut: Option<&SharedString>,
+) -> Option<SharedString> {
+    match action {
+        ContextMenuAction::BrowseRepositoryAtCommit { .. }
+        | ContextMenuAction::ConflictResolverSplitSelection => shortcut.cloned(),
+        _ => None,
+    }
+}
+
+fn render_menu_annotation(
+    annotation: SharedString,
+    theme: AppTheme,
+    scale: ui_scale::UiScale,
+) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
+        .text_size(theme.ui_text(12.0))
+        .line_height(scale.ui_text(14.0))
+        .text_color(theme.colors.foreground.secondary)
+        .child(annotation)
+}
+
 pub(in super::super) fn context_menu_activate_entry_ix(
     model: &ContextMenuModel,
     selected_ix: Option<usize>,
@@ -502,7 +528,6 @@ impl PopoverHost {
                         let selected = this.context_menu_selected_ix == Some(ix);
                         components::Button::new(format!("pin_overflow_entry_{ix}"), label)
                             .borderless()
-                            .style(components::ButtonStyle::Subtle)
                             .selected(selected)
                             .on_click(theme, cx, move |this, _, window, cx| {
                                 this.sidebar_pane.update(cx, |pane, cx| {
@@ -1660,7 +1685,7 @@ impl PopoverHost {
         let generation = self.menu_generation;
         let picker_root = self.picker_row_menu.is_some() && depth == 0;
         let disabled = !item.is_selectable();
-        let (label, entry, default_tooltip) = match item {
+        let (label, entry, default_tooltip, annotation) = match item {
             ContextMenuItem::Submenu {
                 label, icon, tone, ..
             } => {
@@ -1668,7 +1693,7 @@ impl PopoverHost {
                     .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
                     .tone(*tone)
                     .submenu(self.submenus.expanded(depth, ix));
-                (*label, entry, None)
+                (*label, entry, None, None)
             }
             ContextMenuItem::Entry {
                 label,
@@ -1683,13 +1708,18 @@ impl PopoverHost {
                     action.as_ref(),
                     reserve_icon_column,
                 );
+                let annotation = menu_entry_annotation(action, shortcut.as_ref());
                 let entry =
                     components::ContextMenuEntry::new(("context_menu_entry", ix), label.clone())
                         .icon(icon_slot)
                         .tone(tone)
-                        .shortcut(shortcut.clone())
-                        .shortcut_keycaps(menu_model.shortcut_keycaps);
-                (label.as_ref(), entry, context_menu_entry_tooltip(action))
+                        .shortcut(shortcut.clone().filter(|_| annotation.is_none()));
+                (
+                    label.as_ref(),
+                    entry,
+                    context_menu_entry_tooltip(action),
+                    annotation,
+                )
             }
             _ => unreachable!(),
         };
@@ -1716,6 +1746,9 @@ impl PopoverHost {
             .disabled_reason(tooltip_text.clone().filter(|_| disabled))
             .tooltip_host(self.tooltip_host.clone())
             .render(theme, ui_scale, cx)
+            .when_some(annotation, |row, text| {
+                row.child(render_menu_annotation(text, theme, ui_scale))
+            })
             .role(gpui::Role::MenuItem)
             .when(selected && depth == self.submenus.active_depth(), |row| {
                 row.aria_active_descendant()

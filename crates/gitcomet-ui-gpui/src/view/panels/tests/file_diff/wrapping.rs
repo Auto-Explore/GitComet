@@ -1214,7 +1214,7 @@ async fn diff_word_wrap_column_count_consistency_with_available_width(
             pane.layout_side_panes_width,
         )
     });
-    let scrollbar_gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+    let scrollbar_gutter = components::Scrollbar::gutter();
     let available_width = (content_width - scrollbar_gutter).max(px(0.0));
     let pad = rows::diff_canvas_row_horizontal_padding(ui_scale_percent);
     let inline_text_start = if show_line_numbers {

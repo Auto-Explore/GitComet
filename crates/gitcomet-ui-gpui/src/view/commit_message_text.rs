@@ -1,11 +1,7 @@
 //! Shared styling for rendered commit messages.
-//!
-//! The details pane and the history hover card style the same text the same
-//! way; the details pane additionally attaches clickable link targets, which is
-//! why it keeps its own assembly of these pieces rather than calling
-//! [`commit_message_highlights`].
 
 use super::*;
+use crate::text_selection::{MessageLinkKind, MessageLinkRange, commit_message_link_ranges};
 use palette::IntoColor;
 
 pub(in crate::view) type TextHighlight = (std::ops::Range<usize>, gpui::HighlightStyle);
@@ -70,19 +66,51 @@ pub(in crate::view) fn commit_message_highlights(
     theme: AppTheme,
     max_id_len: usize,
 ) -> TextHighlights {
-    let link_style = commit_link_style(theme);
-    let links: TextHighlights =
-        crate::text_selection::commit_message_link_ranges(message, max_id_len)
-            .into_iter()
-            .map(|link| (link.range, link_style))
-            .collect();
+    let links = commit_message_link_ranges(message, max_id_len);
+    let mut highlights = style_message(message, theme, &links);
+    crate::text_runs::sanitize_highlights(message, &mut highlights);
+    highlights
+}
+
+fn style_message(message: &str, theme: AppTheme, found: &[MessageLinkRange]) -> TextHighlights {
+    let style = commit_link_style(theme);
+    let links: TextHighlights = found
+        .iter()
+        .map(|link| (link.range.clone(), style))
+        .collect();
 
     // Summary emphasis is computed against the links so the two never overlap.
     let mut highlights = commit_message_summary_highlights(message, theme, &links);
     highlights.extend(links);
     highlights.sort_by_key(|(range, _)| range.start);
-    crate::text_runs::sanitize_highlights(message, &mut highlights);
     highlights
+}
+
+pub fn interactive_commit_message(
+    message: &str,
+    theme: AppTheme,
+    max_id_len: usize,
+) -> (TextHighlights, Arc<[components::MessageLink]>) {
+    let found = commit_message_link_ranges(message, max_id_len);
+    let highlights = style_message(message, theme, &found);
+    let links = found
+        .into_iter()
+        .map(|link| {
+            let text = &message[link.range.clone()];
+            let target = match link.kind {
+                MessageLinkKind::CommitSha => components::LinkTarget::Commit {
+                    commit_id: CommitId(text.to_ascii_lowercase().into()),
+                },
+                MessageLinkKind::Url => components::LinkTarget::Url(text.to_owned().into()),
+            };
+            components::MessageLink {
+                range: link.range,
+                target,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    (highlights, Arc::from(links))
 }
 
 #[cfg(test)]
@@ -91,6 +119,27 @@ mod tests {
 
     fn theme() -> AppTheme {
         AppTheme::gitcomet_dark()
+    }
+
+    #[test]
+    fn interactive_message_uses_the_same_styles_and_preserves_link_offsets() {
+        let message = "Fix café at ABC1234\n\nSee https://example.org/fix";
+        let (styles, links) = interactive_commit_message(message, theme(), 40);
+        assert_eq!(styles, commit_message_highlights(message, theme(), 40));
+        assert_eq!(links.len(), 2);
+        assert_eq!(&message[links[0].range.clone()], "ABC1234");
+        assert_eq!(
+            links[0].target,
+            components::LinkTarget::Commit {
+                commit_id: CommitId("abc1234".into()),
+            }
+        );
+        let url = &message[links[1].range.clone()];
+        assert_eq!(url, "https://example.org/fix");
+        assert_eq!(
+            links[1].target,
+            components::LinkTarget::Url(url.to_owned().into())
+        );
     }
 
     #[test]

@@ -1,7 +1,6 @@
 use super::shortcut_keys::{compact_keycap_plate, compact_keycaps};
 use crate::icons::svg_spinner;
 use crate::theme::{AppTheme, composite_over, mix_rgba};
-use crate::tooltip::GitCometTooltipExt;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{
@@ -156,7 +155,7 @@ pub enum ButtonSlot {
         label: SharedString,
         fg: Rgba,
         bg: Rgba,
-        scale: UiScale,
+        selector: Option<&'static str>,
     },
     Custom(Box<dyn FnOnce(bool) -> AnyElement>),
 }
@@ -170,12 +169,12 @@ impl ButtonSlot {
         }
     }
 
-    pub fn keys(label: impl Into<SharedString>, fg: Rgba, scale: UiScale) -> Self {
+    pub fn keys(label: impl Into<SharedString>, fg: Rgba, selector: Option<&'static str>) -> Self {
         Self::Keys {
             label: label.into(),
             fg,
             bg: compact_keycap_plate(fg),
-            scale,
+            selector,
         }
     }
 
@@ -199,18 +198,23 @@ impl ButtonSlot {
                 label,
                 fg,
                 bg,
-                scale,
+                selector,
             } => Self::Keys {
                 label,
                 fg: dim(fg),
                 bg: dim(bg),
-                scale,
+                selector,
             },
             Self::Custom(build) => Self::Custom(build),
         }
     }
 
-    fn into_element(self, interaction: &InteractionStyle, state: InteractionState) -> AnyElement {
+    fn into_element(
+        self,
+        interaction: &InteractionStyle,
+        state: InteractionState,
+        scale: UiScale,
+    ) -> AnyElement {
         match self.dimmed(interaction, state) {
             Self::Icon(icon) => (*icon).into_any_element(),
             Self::Spinner { id, color, size } => svg_spinner(id, color, size).into_any_element(),
@@ -218,8 +222,12 @@ impl ButtonSlot {
                 label,
                 fg,
                 bg,
-                scale,
-            } => compact_keycaps(&label, fg, bg, scale).into_any_element(),
+                selector,
+            } => compact_keycaps(&label, fg, bg, scale)
+                .when_some(selector, |keys, id| {
+                    keys.debug_selector(move || id.to_string())
+                })
+                .into_any_element(),
             Self::Custom(build) => build(interaction.dims(state)),
         }
     }
@@ -580,8 +588,8 @@ impl Button {
             theme.colors.foreground.secondary,
             if theme.is_dark { 0.34 } else { 0.26 },
         ));
-        let start_slot = start_slot.map(|slot| slot.into_element(&interaction, state));
-        let end_slot = end_slot.map(|slot| slot.into_element(&interaction, state));
+        let start_slot = start_slot.map(|slot| slot.into_element(&interaction, state, ui_scale));
+        let end_slot = end_slot.map(|slot| slot.into_element(&interaction, state, ui_scale));
         let icon_only = looks_like_icon_button(label.as_ref());
         let control_height = control_height(ui_scale);
         let control_pad_x = control_pad_x(ui_scale);
@@ -635,9 +643,7 @@ impl Button {
         if !borderless {
             base = base.border_1().border_color(border);
         }
-        interaction
-            .apply(base, state)
-            .gitcomet_control_tooltip(theme, disabled_reason, tooltip)
+        base.control_interaction_with_help(theme, interaction, state, disabled_reason, tooltip)
     }
 }
 
@@ -832,10 +838,7 @@ mod tests {
                     vec![color],
                 ),
                 (ButtonSlot::spinner("spinner", color, px(14.0)), vec![color]),
-                (
-                    ButtonSlot::keys("Ctrl+S", color, scale()),
-                    vec![color, plate],
-                ),
+                (ButtonSlot::keys("Ctrl+S", color, None), vec![color, plate]),
             ]
         };
         for disabled in [false, true] {
@@ -865,7 +868,7 @@ mod tests {
                         custom_states.borrow_mut().push(disabled);
                         div()
                     }))
-                    .separated_end_slot(ButtonSlot::keys("Enter", self.color, scale()))
+                    .separated_end_slot(ButtonSlot::keys("Enter", self.color, None))
                     .disabled_when(disabled, "Enter a name first.")
                     .tooltip_keyed("Go", vec!["Enter".into()])
                     .render(self.theme, scale())

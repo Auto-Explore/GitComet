@@ -289,7 +289,7 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
             .size
             .width
     });
-    cx.update(|_, app| app.set_global(crate::session_ui::ShowMarkerMap(false)));
+    cx.update(|_, app| gitcomet_ui_kit::globals::set(app, crate::session_ui::ShowMarkerMap(false)));
     draw_and_drain_test_window(cx);
     assert_source_headers_aligned(cx, &view, false);
     for id in [LEFT, RIGHT] {

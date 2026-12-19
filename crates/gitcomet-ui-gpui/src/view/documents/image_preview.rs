@@ -1,5 +1,5 @@
 use super::*;
-use crate::view::image_preview::{Group, ImageViewport, Input, Source, raster_format};
+use crate::view::image_preview::{self, Group, Input, OpenMenu, Source, raster_format};
 
 pub(super) fn decode_image(path: &Path, bytes: &[u8]) -> Result<Input, String> {
     decode_image_with_limit(path, bytes, 512 * 1024 * 1024)
@@ -26,7 +26,7 @@ fn decode_image_with_limit(path: &Path, bytes: &[u8], detail_limit: u64) -> Resu
             if decoder.dimensions().0 == 0 || decoder.dimensions().1 == 0 {
                 return Err("Empty image".into());
             }
-        } else if let Err(error) = crate::view::image_preview::svg::parse(bytes) {
+        } else if let Err(error) = image_preview::svg::parse(bytes) {
             // gpui::img renders unrecognized bytes as SVG, but a broken raster
             // file reports its own codec's error rather than an SVG one.
             return Err(match format.and_then(raster_format).map(decoder) {
@@ -111,7 +111,7 @@ impl StandaloneBuffer {
                 &mut self.image_animation,
                 self.image_input.preview.as_ref(),
                 std::time::Instant::now(),
-                crate::view::image_preview::animates(window, cx),
+                image_preview::animates(window, cx),
             )
         };
         self.image_timer
@@ -127,24 +127,15 @@ impl StandaloneBuffer {
                 cx,
             )
         });
-        let controls = crate::view::image_preview::toolbar(
-            group.clone(),
-            self.theme,
-            cx,
-            |this, menu, invoker, position, window, cx| {
-                let request = crate::view::panes::diff::image_menu_request(menu, invoker);
-                let _ = this.root.update(cx, |root, cx| {
-                    root.open_popover_at(request, position, window, cx)
-                });
-            },
-        );
+        let open_menu: OpenMenu<Self> = |this, menu, invoker, position, window, cx| {
+            let request = PopoverRequest::image_menu(menu, invoker);
+            let _ = this.root.update(cx, |root, cx| {
+                root.open_popover_at(request, position, window, cx)
+            });
+        };
+        let controls = image_preview::toolbar(group.clone(), self.theme, cx, open_menu);
         (
-            ImageViewport {
-                group,
-                side: 0,
-                theme: self.theme,
-            }
-            .into_any_element(),
+            image_preview::viewport(group, 0, self.theme, cx, open_menu),
             Some(controls),
         )
     }

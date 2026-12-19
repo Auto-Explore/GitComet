@@ -45,8 +45,7 @@ pub(super) fn panel(
             .on_click(theme, cx, resolve(prompt_id, false)),
             components::Button::new("delete_permanently_confirm", "Delete permanently")
                 .style(components::ButtonStyle::Danger)
-                .on_click(theme, cx, resolve(prompt_id, true))
-                .debug_selector(|| "delete_permanently_confirm".to_string()),
+                .on_click(theme, cx, resolve(prompt_id, true)),
             cx,
         )
 }
