@@ -2241,8 +2241,7 @@ fn a_staged_submodule_discard_leaves_the_rest_of_the_selection(cx: &mut gpui::Te
     repo.staged_status = Loadable::Ready(status.staged.clone());
     repo.status = Loadable::Ready(Arc::new(status));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
     crate::view::test_support::drain_store_worker(&view, cx);
     super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);
