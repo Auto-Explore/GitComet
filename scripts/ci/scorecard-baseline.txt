@@ -64,7 +64,6 @@ fn-lines crates/gitcomet-syntax/src/language.rs::tree_sitter_grammar 471 -
 fn-lines crates/gitcomet-ui-gpui/src/app/bindings.rs::bind_text_input_keys 180 -
 fn-lines crates/gitcomet-ui-gpui/src/app/bindings.rs::install_app_actions 160 -
 fn-lines crates/gitcomet-ui-gpui/src/view/branch_sidebar.rs::build_pinned_branch_rows 195 -
-fn-lines crates/gitcomet-ui-gpui/src/view/branch_sidebar.rs::sidebar_rows 357 -
 fn-lines crates/gitcomet-ui-gpui/src/view/chrome.rs::render 334 -
 fn-lines crates/gitcomet-ui-gpui/src/view/command_palette.rs::render_rows 158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_header 196 -

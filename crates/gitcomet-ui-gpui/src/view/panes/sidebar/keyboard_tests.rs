@@ -95,8 +95,10 @@ fn a_hidden_or_replaced_worktree_has_no_locator_and_preserves_search(
     cx.update(|window, app| {
         pane.update(app, |pane, cx| {
             let enabled = |pane: &SidebarPaneView| {
-                pane.section_locator_target(CollapsedSidebarSection::Worktrees)
-                    .is_some()
+                pane.section_locator_target(CollapsedSidebarSection::Builtin(
+                    SidebarSection::Worktrees,
+                ))
+                .is_some()
             };
             assert!(enabled(pane));
             for rev in 1..=4 {
@@ -189,7 +191,10 @@ fn an_extension_replacing_an_annex_row_is_keyboard_accessible(cx: &mut gpui::Tes
 fn locate_active_worktree_reveals_a_filtered_detached_checkout_and_moves_keyboard_focus(
     cx: &mut gpui::TestAppContext,
 ) {
-    let mut state = long_list_tests::fixture(80, CollapsedSidebarSection::Worktrees);
+    let mut state = long_list_tests::fixture(
+        80,
+        CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+    );
     let repo = &mut Arc::make_mut(&mut state).repos[0];
     let mut trees = repo.worktrees.ready().unwrap().as_ref().clone();
     let path = trees[74].path.clone();
@@ -210,7 +215,7 @@ fn locate_active_worktree_reveals_a_filtered_detached_checkout_and_moves_keyboar
     }));
     repo.worktrees = Loadable::Ready(Arc::new(trees));
     let (store, view, pane, cx) = open_with_state(cx, state);
-    let worktrees = branch_sidebar::worktrees_section_storage_key();
+    let worktrees = branch_sidebar::SidebarSection::Worktrees.storage_key();
     let local = branch_sidebar::local_section_storage_key();
     cx.update(|_, app| {
         pane.update(app, |pane, _| {

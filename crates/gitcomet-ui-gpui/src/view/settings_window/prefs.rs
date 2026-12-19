@@ -1,4 +1,8 @@
 use super::*;
+use crate::view::branch_sidebar::SidebarSection;
+use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
+use crate::view::panes::section_preferences;
+use crate::view::preferences::SidebarPreferences;
 
 impl SettingsWindowView {
     pub(super) fn save_and_broadcast(
@@ -1238,6 +1242,23 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    /// The sidebar preferences a change starts from: the latest published
+    /// ones, which this window may not have applied yet.
+    fn latest_sidebar_sections(&self, cx: &gpui::App) -> SidebarPreferences {
+        section_preferences::current_sidebar_preferences(cx)
+            .unwrap_or_else(|| self.sidebar_sections.clone())
+    }
+
+    fn publish_sidebar_sections(
+        &mut self,
+        sidebar: SidebarPreferences,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.sidebar_sections = sidebar.clone();
+        section_preferences::publish_sidebar_preferences(sidebar, cx);
+        cx.notify();
+    }
+
     /// Shows or hides one sidebar section in every repository and window.
     pub(super) fn set_sidebar_section_shown(
         &mut self,
@@ -1245,20 +1266,41 @@ impl SettingsWindowView {
         shown: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut hidden = crate::view::panes::hidden_sections::current_hidden_sections(cx)
-            .unwrap_or_else(|| Arc::clone(&self.sidebar_hidden_sections));
-        let sections = Arc::make_mut(&mut hidden);
+        let mut sidebar = self.latest_sidebar_sections(cx);
+        let hidden = Arc::make_mut(&mut sidebar.hidden_sections);
         let changed = if shown {
-            sections.remove(key)
+            hidden.remove(key)
         } else {
-            sections.insert(key.to_owned())
+            hidden.insert(key.to_owned())
         };
-        if !changed {
-            return;
+        if changed {
+            self.publish_sidebar_sections(sidebar, cx);
         }
-        self.sidebar_hidden_sections = Arc::clone(&hidden);
-        crate::view::panes::hidden_sections::publish_hidden_sections(hidden, cx);
-        cx.notify();
+    }
+
+    /// Moves one built-in section up or down the sidebar in every repository
+    /// and window.
+    pub(super) fn move_sidebar_section(
+        &mut self,
+        section: SidebarSection,
+        way: SectionMove,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut sidebar = self.latest_sidebar_sections(cx);
+        let moved = sidebar.section_order.moved(section, way);
+        if moved != sidebar.section_order {
+            sidebar.section_order = moved;
+            self.publish_sidebar_sections(sidebar, cx);
+        }
+    }
+
+    /// Puts the built-in sections back in their default order.
+    pub(super) fn reset_sidebar_section_order(&mut self, cx: &mut gpui::Context<Self>) {
+        let mut sidebar = self.latest_sidebar_sections(cx);
+        if !sidebar.section_order.is_default() {
+            sidebar.section_order = SectionOrder::default();
+            self.publish_sidebar_sections(sidebar, cx);
+        }
     }
 
     /// Takes a change a main window can make as well as this window. Every
@@ -1268,11 +1310,11 @@ impl SettingsWindowView {
         change: &PreferenceChange,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let PreferenceChange::SidebarHiddenSections = change
-            && let Some(hidden) = crate::view::panes::hidden_sections::current_hidden_sections(cx)
-            && self.sidebar_hidden_sections != hidden
+        if let PreferenceChange::SidebarSections = change
+            && let Some(sidebar) = section_preferences::current_sidebar_preferences(cx)
+            && self.sidebar_sections != sidebar
         {
-            self.sidebar_hidden_sections = hidden;
+            self.sidebar_sections = sidebar;
             cx.notify();
         }
     }
