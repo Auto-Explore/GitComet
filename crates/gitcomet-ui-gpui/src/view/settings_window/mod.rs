@@ -780,8 +780,8 @@ pub(crate) struct SettingsWindowView {
     _activation_subscription: gpui::Subscription,
     _search_input_subscription: gpui::Subscription,
     _workspace_name_input_subscription: gpui::Subscription,
-    // Safe only because workspace reads no longer lease the global (a leasing
-    // read would notify this observer from every title-bar render).
+    // Safe only because workspace reads never emit (an emitting read would
+    // reach this subscriber from every title-bar render).
     _workspaces_observer: gpui::Subscription,
     #[cfg(test)]
     overflow_probe: bool,
@@ -1183,11 +1183,13 @@ impl SettingsWindowView {
 
     fn observe_environment(window: &mut Window, cx: &mut gpui::Context<Self>) {
         crate::environment::track_window(window, cx);
-        cx.observe_global::<crate::environment::Environment>(|this, cx| {
-            this.runtime_info.environment =
-                cx.global::<crate::environment::Environment>().0.clone();
-            cx.notify();
-        })
+        gitcomet_ui_kit::globals::subscribe::<crate::environment::Environment, _>(
+            cx,
+            |this, cx| {
+                this.runtime_info.environment = crate::environment::published(cx).clone();
+                cx.notify();
+            },
+        )
         .detach();
     }
 
@@ -1276,7 +1278,7 @@ impl SettingsWindowView {
             };
         let theme = theme_mode.resolve_theme(window.appearance());
         let mut runtime_info = SettingsRuntimeInfo::detect();
-        runtime_info.environment = cx.global::<crate::environment::Environment>().0.clone();
+        runtime_info.environment = crate::environment::published(cx).clone();
         let git_executable_mode =
             GitExecutableMode::from_preference(&runtime_info.git.runtime.preference);
         let git_custom_path_draft = match &runtime_info.git.runtime.preference {
@@ -1687,23 +1689,29 @@ impl SettingsWindowView {
     }
 
     fn observe_workspaces(cx: &mut gpui::Context<Self>) -> gpui::Subscription {
-        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
-            if this.selected_category == SettingsCategory::Workspaces {
-                cx.notify();
-            }
-        })
+        gitcomet_ui_kit::globals::subscribe::<repository_names::RepositoryNames, _>(
+            cx,
+            |this, cx| {
+                if this.selected_category == SettingsCategory::Workspaces {
+                    cx.notify();
+                }
+            },
+        )
         .detach();
-        cx.observe_global::<crate::workspaces::WorkspaceManager>(|this, cx| {
-            this.reconcile_selected_workspace(cx);
-            if this.selected_category == SettingsCategory::Workspaces
-                && let Some(workspace) = this
-                    .selected_workspace
-                    .and_then(|id| crate::workspaces::workspace(cx, id))
-            {
-                repository_names::request_unseen(workspace.repositories.iter(), cx);
-            }
-            cx.notify();
-        })
+        gitcomet_ui_kit::globals::subscribe::<crate::workspaces::WorkspaceManager, _>(
+            cx,
+            |this, cx| {
+                this.reconcile_selected_workspace(cx);
+                if this.selected_category == SettingsCategory::Workspaces
+                    && let Some(workspace) = this
+                        .selected_workspace
+                        .and_then(|id| crate::workspaces::workspace(cx, id))
+                {
+                    repository_names::request_unseen(workspace.repositories.iter(), cx);
+                }
+                cx.notify();
+            },
+        )
     }
 
     fn select_category(&mut self, category: SettingsCategory, cx: &mut gpui::Context<Self>) {

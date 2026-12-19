@@ -327,11 +327,14 @@ fn file_headings_copy_the_filename_even_when_the_path_is_clipped_or_pinned(
     cx.simulate_resize(gpui::size(px(920.0), px(900.0)));
     for ui_font_size_px in [14, 24] {
         cx.update(|_, app| {
-            app.set_global(crate::appearance::Appearance {
-                density: crate::appearance::UiDensity::Spacious,
-                ui_font_size_px,
-                ..Default::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                crate::appearance::Appearance {
+                    density: crate::appearance::UiDensity::Spacious,
+                    ui_font_size_px,
+                    ..Default::default()
+                },
+            );
             view.update(app, |this, cx| this.notify_font_preferences_changed(cx));
         });
         draw_and_drain_test_window(cx);

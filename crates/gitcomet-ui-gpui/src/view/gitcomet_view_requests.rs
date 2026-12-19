@@ -11,6 +11,7 @@ use super::{
 use gitcomet_core::domain::{CommitId, LogScope};
 use gitcomet_core::filesystem::{ConflictChoice, Operation, Request};
 use gitcomet_core::git_operation::GitOperationId;
+use gpui::AsEntityId as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 

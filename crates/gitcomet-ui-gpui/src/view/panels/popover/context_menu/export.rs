@@ -14,8 +14,7 @@ struct PendingCommitCopy {
     cancellation: CancellationToken,
     _on_close: gpui::Subscription,
 }
-
-impl gpui::Global for PendingCommitCopy {}
+gitcomet_ui_kit::global_state!(PendingCommitCopy);
 
 impl Drop for PendingCommitCopy {
     fn drop(&mut self) {
@@ -104,12 +103,15 @@ impl PopoverHost {
         let request = self.store.repository_read(repo_id, lifetime);
         let cancellation = CancellationToken::new();
         let on_close = cx.on_release(|_, cx| {
-            cx.remove_global::<PendingCommitCopy>();
+            gitcomet_ui_kit::globals::remove::<PendingCommitCopy>(cx);
         });
-        cx.set_global(PendingCommitCopy {
-            cancellation: cancellation.clone(),
-            _on_close: on_close,
-        });
+        gitcomet_ui_kit::globals::set(
+            cx,
+            PendingCommitCopy {
+                cancellation: cancellation.clone(),
+                _on_close: on_close,
+            },
+        );
         let clipboard_before = crate::clipboard::snapshot(cx);
         cx.spawn(async move |host, cx| {
             let Some(result) = request
@@ -125,7 +127,7 @@ impl PopoverHost {
                 if cancellation.is_cancelled() {
                     return;
                 }
-                cx.remove_global::<PendingCommitCopy>();
+                gitcomet_ui_kit::globals::remove::<PendingCommitCopy>(cx);
                 if !host
                     .state
                     .repos

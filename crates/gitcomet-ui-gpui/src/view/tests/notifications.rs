@@ -2011,7 +2011,9 @@ fn a_native_crash_report_action_is_available_without_an_issue_url_or_repository(
         b"private raw crash text",
         gitcomet_extension_api::StartupExitReason::X11EventLoopError,
     );
-    cx.update(|cx| cx.set_global(gitcomet_extension_api::host::RecoveredExit(snapshot)));
+    cx.update(|cx| {
+        gitcomet_ui_kit::globals::set(cx, gitcomet_extension_api::host::RecoveredExit(snapshot))
+    });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let mut config = GitCometViewConfig::normal(Some(StartupCrashReport {
         issue_url: String::new(),
@@ -2092,7 +2094,7 @@ fn explicit_crash_dismissal_retries_private_cleanup_before_acknowledging(
             Registry::build(vec![Box::new(Reporting(cleanup))]).unwrap(),
             app,
         );
-        app.set_global(gitcomet_extension_api::host::RecoveredExit(snapshot));
+        gitcomet_ui_kit::globals::set(app, gitcomet_extension_api::host::RecoveredExit(snapshot));
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let config = GitCometViewConfig::normal(Some(StartupCrashReport {

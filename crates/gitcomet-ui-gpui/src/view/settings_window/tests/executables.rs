@@ -735,9 +735,13 @@ fn open_environment_page(
     cx.run_until_parked();
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     cx.update(|_, app| {
-        let mut environment = app.global::<crate::environment::Environment>().0.clone();
+        let mut environment = app
+            .try_read_global::<crate::environment::Environment>()
+            .expect("Environment global")
+            .0
+            .clone();
         environment.system.cpu_model = Some("Recorded CPU 9000".into());
-        app.set_global(crate::environment::Environment(environment));
+        gitcomet_ui_kit::globals::set(app, crate::environment::Environment(environment));
     });
     view.update(cx, |settings, cx| {
         settings.select_category(SettingsCategory::Environment, cx)

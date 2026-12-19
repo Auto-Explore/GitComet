@@ -19,7 +19,7 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
         (CloseScope::Application, false),
         (CloseScope::Application, true),
     ] {
-        cx.update(|_, app| app.set_global(crate::app::PendingRestart(true)));
+        cx.update(|_, app| gitcomet_ui_kit::globals::set(app, crate::app::PendingRestart(true)));
         settings.update(cx, |view, cx| {
             view.confirm_close(scope, vec!["Running operation".into()], cx)
         });
@@ -35,7 +35,9 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
         cx.run_until_parked();
         cx.update(|_, app| {
             assert_eq!(
-                app.global::<crate::app::PendingRestart>().0,
+                app.try_read_global::<crate::app::PendingRestart>()
+                    .expect("PendingRestart global")
+                    .0,
                 scope == CloseScope::Window
             );
             assert!(settings.read(app).extension_dialog.is_none());

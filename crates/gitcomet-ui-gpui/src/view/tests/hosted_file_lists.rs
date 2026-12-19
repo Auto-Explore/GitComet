@@ -77,7 +77,7 @@ fn mount_changes(
     let entity = shell_cx.update(|_, app| {
         app.new(|cx| match defaults {
             Some(defaults) => {
-                cx.set_global(defaults);
+                gitcomet_ui_kit::globals::set(cx, defaults);
                 FileListView::snapshot(host, repository, files, cx)
             }
             None => FileListView::benchmark_snapshot(host, repository, files, cx),

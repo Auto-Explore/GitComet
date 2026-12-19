@@ -71,7 +71,9 @@ impl Host {
             input: child.stdin.take().expect("piped stdin"),
             output: child.stdout.take().expect("piped stdout"),
         };
-        cx.update(|cx| cx.global_mut::<Bridge>().child = Some(child));
+        cx.update(|cx| {
+            gitcomet_ui_kit::globals::update::<Bridge, _>(cx, |bridge| bridge.child = Some(child))
+        });
         // Wait for Windows to open the image before removing the temporary
         // file. The child exits on EOF even if the Linux app goes away.
         let ready = host.command(0, 0).await;
@@ -184,7 +186,11 @@ pub(super) async fn run(receiver: Receiver<Request>, cx: &mut AsyncApp) {
                 windows.remove(&id);
                 if host.is_some() && !windows.values().any(|binding| binding.is_diff) {
                     host = None;
-                    cx.update(|cx| cx.global_mut::<Bridge>().child = None);
+                    cx.update(|cx| {
+                        gitcomet_ui_kit::globals::update::<Bridge, _>(cx, |bridge| {
+                            bridge.child = None
+                        })
+                    });
                 }
                 continue;
             }
@@ -207,7 +213,9 @@ pub(super) async fn run(receiver: Receiver<Request>, cx: &mut AsyncApp) {
             .await;
             let Err(err) = result else { break };
             host = None;
-            cx.update(|cx| cx.global_mut::<Bridge>().child = None);
+            cx.update(|cx| {
+                gitcomet_ui_kit::globals::update::<Bridge, _>(cx, |bridge| bridge.child = None)
+            });
             if attempt == 0 {
                 smol::Timer::after(Duration::from_millis(150)).await;
             } else {

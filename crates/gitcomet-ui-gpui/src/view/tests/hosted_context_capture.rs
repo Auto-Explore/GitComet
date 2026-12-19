@@ -174,10 +174,13 @@ fn hosted_views_visual_capture() {
             .unwrap(),
             app,
         );
-        app.set_global(crate::appearance::Appearance {
-            density: crate::appearance::UiDensity::Comfortable,
-            ..Default::default()
-        });
+        gitcomet_ui_kit::globals::set(
+            app,
+            crate::appearance::Appearance {
+                density: crate::appearance::UiDensity::Comfortable,
+                ..Default::default()
+            },
+        );
     });
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hosted-view-previews");
     std::fs::create_dir_all(&directory).unwrap();

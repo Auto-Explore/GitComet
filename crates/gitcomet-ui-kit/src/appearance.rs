@@ -104,6 +104,7 @@ pub struct Appearance {
     pub markdown_preview_font_size_px: u32,
     pub italic_comments: bool,
 }
+crate::global_state!(Appearance);
 
 impl Default for Appearance {
     fn default() -> Self {
@@ -116,7 +117,6 @@ impl Default for Appearance {
         }
     }
 }
-impl gpui::Global for Appearance {}
 
 /// Stored appearance choices, as a settings store keeps them; `None` means
 /// the user never chose.
@@ -194,26 +194,27 @@ impl Appearance {
 }
 
 pub fn current(cx: &App) -> Appearance {
-    cx.try_global::<Appearance>().copied().unwrap_or_default()
+    cx.try_read_global::<Appearance>()
+        .copied()
+        .unwrap_or_default()
 }
 
-/// Tracks whether the preferences have been applied. The presence of the global
-/// cannot answer that: `UiScale::current` reads the appearance through
-/// `update_default_global`, which installs the Default when none is set.
+/// Tracks whether the preferences have been applied, apart from whether an
+/// `Appearance` global exists: test pins install one too.
 #[derive(Default)]
 struct AppearanceInitialized(bool);
-impl gpui::Global for AppearanceInitialized {}
+crate::global_state!(AppearanceInitialized);
 
 /// Applies the stored preferences once per app; later calls keep what is live.
 pub fn initialize(preferences: AppearancePreferences<'_>, cx: &mut App) {
     if cx
-        .try_global::<AppearanceInitialized>()
+        .try_read_global::<AppearanceInitialized>()
         .is_some_and(|initialized| initialized.0)
     {
         return;
     }
-    cx.set_global(Appearance::from_preferences(preferences));
-    cx.set_global(AppearanceInitialized(true));
+    crate::globals::set(cx, Appearance::from_preferences(preferences));
+    crate::globals::set(cx, AppearanceInitialized(true));
 }
 
 /// Tests that measure Compact layouts install it before building a view, so
@@ -225,11 +226,14 @@ pub fn pin_compact_for_test(cx: &mut App) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn pin_density_for_test(cx: &mut App, density: UiDensity) {
-    cx.set_global(Appearance {
-        density,
-        ..Appearance::default()
-    });
-    cx.set_global(AppearanceInitialized(true));
+    crate::globals::set(
+        cx,
+        Appearance {
+            density,
+            ..Appearance::default()
+        },
+    );
+    crate::globals::set(cx, AppearanceInitialized(true));
 }
 
 pub fn editor_size(window: &Window, cx: &App) -> Pixels {

@@ -8,7 +8,7 @@ use crate::view::preference_change::PreferenceChange;
 use crate::view::{GitCometView, PopoverKind};
 use gitcomet_state::model::{RepoId, RepoState};
 use gitcomet_state::session;
-use gpui::{App, AppContext as _, SharedString};
+use gpui::{App, SharedString, context::AppContextTask as _};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -90,15 +90,15 @@ fn hidden_sections_writer() -> &'static PreferenceWriter {
 /// Window updates and disk writes are asynchronous. New windows and edits
 /// made before either completes must see the latest selection.
 struct HiddenSections(Arc<BTreeSet<String>>);
-impl gpui::Global for HiddenSections {}
+gitcomet_ui_kit::global_state!(HiddenSections);
 
 pub(in crate::view) fn current_hidden_sections(cx: &App) -> Option<Arc<BTreeSet<String>>> {
-    cx.try_global::<HiddenSections>()
+    cx.try_read_global::<HiddenSections>()
         .map(|hidden| Arc::clone(&hidden.0))
 }
 
 pub(in crate::view) fn publish_hidden_sections(hidden: Arc<BTreeSet<String>>, cx: &mut App) {
-    cx.set_global(HiddenSections(Arc::clone(&hidden)));
+    gitcomet_ui_kit::globals::set(cx, HiddenSections(Arc::clone(&hidden)));
     let writer = hidden_sections_writer().clone();
     let sequence = writer.next();
     cx.background_spawn(async move {

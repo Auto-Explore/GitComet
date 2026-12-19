@@ -1454,10 +1454,13 @@ mod tests {
         ] {
             for percent in [100, 150] {
                 cx.update(|_, app| {
-                    app.set_global(crate::appearance::Appearance {
-                        density,
-                        ..Default::default()
-                    });
+                    gitcomet_ui_kit::globals::set(
+                        app,
+                        crate::appearance::Appearance {
+                            density,
+                            ..Default::default()
+                        },
+                    );
                     ui_scale::set_default(app, percent);
                     view.update(app, |view, cx| {
                         view.notify_font_preferences_changed(cx);
@@ -1702,10 +1705,13 @@ mod tests {
         for size in [14, 24] {
             for width in [200., 260., 319., 320., 360., 500.] {
                 cx.update(|_, app| {
-                    app.set_global(crate::appearance::Appearance {
-                        ui_font_size_px: size,
-                        ..Default::default()
-                    });
+                    gitcomet_ui_kit::globals::set(
+                        app,
+                        crate::appearance::Appearance {
+                            ui_font_size_px: size,
+                            ..Default::default()
+                        },
+                    );
                     view.update(app, |view, cx| {
                         view.notify_font_preferences_changed(cx);
                         test_support::set_sidebar_width_for_test(view, px(width), cx);

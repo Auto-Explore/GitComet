@@ -508,10 +508,13 @@ fn hook_activity_text_layout_and_selected_fill_across_appearances(cx: &mut gpui:
             crate::appearance::UiDensity::Comfortable,
         ] {
             cx.update(|_, app| {
-                app.set_global(crate::appearance::Appearance {
-                    density,
-                    ..Default::default()
-                });
+                gitcomet_ui_kit::globals::set(
+                    app,
+                    crate::appearance::Appearance {
+                        density,
+                        ..Default::default()
+                    },
+                );
                 view.update(app, |view, cx| view.set_theme(theme, cx));
             });
             draw_and_drain_test_window(cx);
@@ -1916,10 +1919,13 @@ fn operation_progress_card_keeps_percentage_and_counts_steady(cx: &mut gpui::Tes
     assert!(cx.debug_bounds("operation_progress_count_735").is_none());
 
     cx.update(|_, app| {
-        app.set_global(crate::appearance::Appearance {
-            ui_font_size_px: 24,
-            ..crate::appearance::Appearance::default()
-        });
+        gitcomet_ui_kit::globals::set(
+            app,
+            crate::appearance::Appearance {
+                ui_font_size_px: 24,
+                ..crate::appearance::Appearance::default()
+            },
+        );
         view.update(app, |this, cx| {
             this.notify_font_preferences_changed(cx);
         });

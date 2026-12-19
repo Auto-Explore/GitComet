@@ -248,10 +248,13 @@ fn review_collapse_commands_do_not_inherit_group_header_background(cx: &mut gpui
 fn every_menu_row_kind_shares_one_height(cx: &mut gpui::TestAppContext) {
     for density in crate::appearance::UiDensity::ALL {
         cx.update(|app| {
-            app.set_global(crate::appearance::Appearance {
-                density,
-                ..crate::appearance::Appearance::default()
-            });
+            crate::globals::set(
+                app,
+                crate::appearance::Appearance {
+                    density,
+                    ..crate::appearance::Appearance::default()
+                },
+            );
         });
         let theme = cx.update(|app| {
             crate::theme::AppTheme::gitcomet_dark().with_appearance(crate::appearance::current(app))

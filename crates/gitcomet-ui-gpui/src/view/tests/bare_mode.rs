@@ -148,10 +148,13 @@ fn bare_badge_and_confirmation_fit_minimum_width_at_every_density(cx: &mut gpui:
     for density in UiDensity::ALL {
         for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
             cx.update(|_, app| {
-                app.set_global(Appearance {
-                    density,
-                    ..Default::default()
-                });
+                gitcomet_ui_kit::globals::set(
+                    app,
+                    Appearance {
+                        density,
+                        ..Default::default()
+                    },
+                );
                 view.update(app, |view, cx| {
                     view.set_theme(theme, cx);
                     view.notify_font_preferences_changed(cx);
@@ -490,11 +493,14 @@ fn bare_mode_visual_capture() {
         ] {
             for font_size in [14, 20] {
                 cx.update(|app| {
-                    app.set_global(Appearance {
-                        density,
-                        ui_font_size_px: font_size,
-                        ..Default::default()
-                    })
+                    gitcomet_ui_kit::globals::set(
+                        app,
+                        Appearance {
+                            density,
+                            ui_font_size_px: font_size,
+                            ..Default::default()
+                        },
+                    )
                 });
                 handle
                     .update(&mut cx, |view, _, cx| {
@@ -613,10 +619,13 @@ fn bare_mode_visual_capture() {
         .unwrap();
     cx.run_until_parked();
     cx.update(|app| {
-        app.set_global(Appearance {
-            density: UiDensity::Comfortable,
-            ..Default::default()
-        })
+        gitcomet_ui_kit::globals::set(
+            app,
+            Appearance {
+                density: UiDensity::Comfortable,
+                ..Default::default()
+            },
+        )
     });
     handle
         .update(&mut cx, |view, _, cx| {

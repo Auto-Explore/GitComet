@@ -239,10 +239,13 @@ fn scoped_popover_rows_share_density_and_keep_search_fixed(cx: &mut gpui::TestAp
         crate::appearance::UiDensity::Spacious,
     ] {
         cx.update(|_, app| {
-            app.set_global(crate::appearance::Appearance {
-                density,
-                ..Default::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                crate::appearance::Appearance {
+                    density,
+                    ..Default::default()
+                },
+            );
             view.update(app, |view, cx| view.notify_font_preferences_changed(cx));
             pane.update(app, |pane, cx| {
                 pane.branch_search_open = true;

@@ -12,12 +12,18 @@ pub(in crate::view) struct FileListDefaults {
     pub(in crate::view) layout: FileListLayout,
     pub(in crate::view) sort: crate::view::rows::CommitFileSort,
 }
-
-impl gpui::Global for FileListDefaults {}
+gitcomet_ui_kit::global_state!(FileListDefaults);
 
 impl FileListDefaults {
     pub(in crate::view) fn current(cx: &App) -> Self {
-        cx.try_global::<Self>().copied().unwrap_or_default()
+        cx.try_read_global::<Self>().copied().unwrap_or_default()
+    }
+    pub(in crate::view) fn set(
+        layout: FileListLayout,
+        sort: crate::view::rows::CommitFileSort,
+        cx: &mut App,
+    ) {
+        gitcomet_ui_kit::globals::set(cx, Self { layout, sort });
     }
 }
 

@@ -788,7 +788,11 @@ fn closed_modal_forms_are_forgotten(cx: &mut TestAppContext) {
         for _ in 0..50 {
             drop(TabScope::modal(app));
         }
-        let live = app.global::<ModalScopes>().0.len();
+        let live = app
+            .try_read_global::<ModalScopes>()
+            .expect("ModalScopes global")
+            .0
+            .len();
         assert!(live <= 2, "{live} registered for one live dialog");
         drop(kept);
     });

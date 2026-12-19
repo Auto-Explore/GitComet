@@ -246,7 +246,7 @@ fn shortcut_window(cx: &App) -> Option<gpui::AnyWindowHandle> {
 }
 
 fn shortcut_owner(origin: gpui::AnyWindowHandle, cx: &App) -> Option<&GitCometWindowEntry> {
-    cx.try_global::<GitCometWindowRegistry>()?
+    cx.try_read_global::<GitCometWindowRegistry>()?
         .normal_window_owner(origin.window_id())
 }
 

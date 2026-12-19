@@ -56,22 +56,25 @@ fn fixture(
     let root = native.root.path().to_path_buf();
     let calls = Arc::clone(&native.calls);
     cx.update(|_, app| {
-        app.set_global(NativeLargeFileToolsDetectorForTest(Arc::new(move || {
-            let invocation = calls.fetch_add(1, Ordering::Relaxed);
-            let mut command =
-                gitcomet_core::process::background_command(std::env::current_exe().unwrap());
-            command
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "view::tests::large_file_tools_home::large_file_probe_home_native_child",
-                    "--nocapture",
-                    "--",
-                ])
-                .env("GITCOMET_HOME_PROBE_ROOT", &root)
-                .env("GITCOMET_HOME_PROBE_INVOCATION", invocation.to_string());
-            command
-        })));
+        gitcomet_ui_kit::globals::set(
+            app,
+            NativeLargeFileToolsDetectorForTest(Arc::new(move || {
+                let invocation = calls.fetch_add(1, Ordering::Relaxed);
+                let mut command =
+                    gitcomet_core::process::background_command(std::env::current_exe().unwrap());
+                command
+                    .args([
+                        "--ignored",
+                        "--exact",
+                        "view::tests::large_file_tools_home::large_file_probe_home_native_child",
+                        "--nocapture",
+                        "--",
+                    ])
+                    .env("GITCOMET_HOME_PROBE_ROOT", &root)
+                    .env("GITCOMET_HOME_PROBE_INVOCATION", invocation.to_string());
+                command
+            })),
+        );
     });
     view.update(cx, |view, _| {
         view.large_file_tools_detector_for_test = Some(HeldLargeFileToolsDetector {

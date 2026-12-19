@@ -1,8 +1,8 @@
 use crate::components::ToastKind;
-use gpui::{App, AppContext, Context, Entity, WindowId};
+use gpui::{App, Context, Entity, WindowId, context::AppContextEntity};
 
 struct Notifications(Entity<Clipboard>);
-impl gpui::Global for Notifications {}
+crate::global_state!(Notifications);
 
 struct Clipboard;
 impl gpui::EventEmitter<Notice> for Clipboard {}
@@ -18,11 +18,11 @@ pub fn on_clipboard_notification<T: 'static>(
     cx: &mut Context<T>,
     show: impl Fn(&mut T, ToastKind, String, &mut Context<T>) + 'static,
 ) {
-    let clipboard = if let Some(notifications) = cx.try_global::<Notifications>() {
+    let clipboard = if let Some(notifications) = cx.try_read_global::<Notifications>() {
         notifications.0.clone()
     } else {
         let clipboard = cx.new(|_| Clipboard);
-        cx.set_global(Notifications(clipboard.clone()));
+        crate::globals::set(cx, Notifications(clipboard.clone()));
         clipboard
     };
     cx.subscribe(&clipboard, move |this, _, notice, cx| {
@@ -34,7 +34,7 @@ pub fn on_clipboard_notification<T: 'static>(
 }
 
 pub(super) fn report(window: WindowId, copied: bool, success: String, cx: &mut App) {
-    let Some(notifications) = cx.try_global::<Notifications>() else {
+    let Some(notifications) = cx.try_read_global::<Notifications>() else {
         return;
     };
     let clipboard = notifications.0.clone();

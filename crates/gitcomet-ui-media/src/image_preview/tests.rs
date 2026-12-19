@@ -77,6 +77,20 @@ fn linked_cameras_share_source_coordinates_and_refresh_preserves_zoom(
 }
 
 #[gpui::test]
+fn saved_preferences_apply_after_a_preview_subscribed(cx: &mut gpui::TestAppContext) {
+    // Subscribing stores the default preferences, which are not the saved ones.
+    let _group = cx.new(Group::new);
+    let saved = Preferences {
+        mode: ImageSamplingMode::Pixels,
+        filter: ImageSmoothFilter::default(),
+    };
+    cx.update(|cx| {
+        saved.initialize(cx);
+        assert_eq!(Preferences::current(cx), saved);
+    });
+}
+
+#[gpui::test]
 fn preferences_initialize_once_and_notify_all_window_groups(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         Preferences {
@@ -96,10 +110,11 @@ fn preferences_initialize_once_and_notify_all_window_groups(cx: &mut gpui::TestA
                 filter: ImageSmoothFilter::Hann
             }
         );
-        cx.set_global(Preferences {
+        Preferences {
             mode: ImageSamplingMode::Pixels,
             filter: ImageSmoothFilter::Robidoux,
-        });
+        }
+        .set(cx);
     });
     cx.run_until_parked();
     for group in [first, second] {
