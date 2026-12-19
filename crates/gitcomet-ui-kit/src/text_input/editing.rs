@@ -462,6 +462,11 @@ impl TextInput {
             return;
         }
         if self.selection.range.is_empty() {
+            if self.cursor_offset() == 0 {
+                self.interaction.backspace_at_start_pressed = true;
+                cx.notify();
+                return;
+            }
             self.extend_selection_to(self.previous_boundary(self.cursor_offset()), cx)
         }
         self.replace_text_in_range(None, "", window, cx)

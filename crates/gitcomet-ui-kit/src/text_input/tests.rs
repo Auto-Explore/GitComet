@@ -10,6 +10,7 @@ mod editing_history;
 mod focus_events;
 mod hard_wrap;
 mod highlighting;
+mod key_reports;
 mod layout;
 mod line_starts;
 mod scrolling;

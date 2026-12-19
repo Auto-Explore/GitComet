@@ -269,6 +269,22 @@ impl TextInput {
         self.interaction.arrow_down_pressed = false;
         self.interaction.tab_pressed = false;
         self.interaction.shift_tab_pressed = false;
+        self.interaction.backspace_at_start_pressed = false;
+        self.interaction.paste_overflow = None;
+    }
+
+    pub fn take_backspace_at_start_pressed(&mut self) -> bool {
+        std::mem::take(&mut self.interaction.backspace_at_start_pressed)
+    }
+
+    pub fn set_reports_paste_overflow(&mut self, reports: bool) {
+        self.interaction.reports_paste_overflow = reports;
+    }
+
+    /// The lines after the first of a paste into a single-line input that
+    /// reports paste overflow.
+    pub fn take_paste_overflow(&mut self) -> Option<String> {
+        self.interaction.paste_overflow.take()
     }
 
     pub fn take_document_home_pressed(&mut self) -> bool {

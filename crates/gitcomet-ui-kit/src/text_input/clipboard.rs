@@ -19,8 +19,22 @@ impl TextInput {
         if self.read_only {
             return;
         }
-        if let Some(text) = crate::clipboard::read_text(cx) {
+        let Some(text) = crate::clipboard::read_text(cx) else {
+            return;
+        };
+        if self.multiline || !self.interaction.reports_paste_overflow {
             self.replace_text_in_range_from(EditOrigin::Paste, None, &text, window, cx);
+            return;
+        }
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let (first_line, rest) = match text.split_once('\n') {
+            Some((first_line, rest)) => (first_line, Some(rest.to_string())),
+            None => (text.as_str(), None),
+        };
+        self.replace_text_in_range_from(EditOrigin::Paste, None, first_line, window, cx);
+        if rest.is_some() {
+            self.interaction.paste_overflow = rest;
+            cx.notify();
         }
     }
 
