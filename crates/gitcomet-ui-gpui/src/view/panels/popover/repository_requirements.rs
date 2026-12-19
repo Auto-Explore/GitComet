@@ -94,6 +94,7 @@ impl PopoverKind {
             | Self::ForceDeleteBranchConfirm(_)
             | Self::ForceRemoveWorktreeConfirm(_)
             | Self::UnpushedSubmodulesConfirm(_)
+            | Self::LinkedPushConfirm(_)
             | Self::SubmoduleCheckoutConfirm(_)
             | Self::SubmoduleLeaveBehindConfirm(_)
             | Self::PullPicker
