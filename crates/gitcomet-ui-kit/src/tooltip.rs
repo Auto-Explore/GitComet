@@ -4,6 +4,8 @@ use gpui::{AnyView, App, SharedString, Window, div, px};
 
 const TOOLTIP_CURSOR_OFFSET_X_PX: f32 = 11.0;
 const TOOLTIP_CURSOR_OFFSET_Y_PX: f32 = 17.0;
+/// Widest a tooltip grows before its text wraps.
+pub(crate) const TOOLTIP_MAX_WIDTH_PX: f32 = 480.0;
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -411,6 +413,12 @@ struct TooltipBubbleView {
 
 impl Render for TooltipBubbleView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        MaxContentWidth(self.bubble(window, cx).into_any_element())
+    }
+}
+
+impl TooltipBubbleView {
+    fn bubble(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> gpui::Div {
         if current_tooltip_dismiss_epoch(cx) != self.epoch {
             return div();
         }
@@ -434,31 +442,31 @@ impl Render for TooltipBubbleView {
         // larger pointer.
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let max_width =
-            (window.viewport_size().width - scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX)).max(px(0.0));
+        let max_width = (window.viewport_size().width - scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX))
+            .min(scaled_px(TOOLTIP_MAX_WIDTH_PX))
+            .max(px(0.0));
         let theme = self.theme;
         if let Some(rich) = &self.rich {
             if rich.is_empty() {
                 return div();
             }
             let icon_size = scaled_px(12.0);
+            // Each line is one paragraph, so a long piece wraps as prose
+            // instead of squeezing the pieces beside it.
             let lines = rich.lines.iter().enumerate().map(|(ix, line)| {
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(scaled_px(5.0))
-                    .min_w_0()
                     // The title line stands a little apart from its details.
                     .when(ix == 1, |line| line.mt(scaled_px(2.0)))
                     .children(line.iter().map(|piece| {
                         match piece {
-                            TooltipPiece::Icon { path, color } => {
-                                crate::icons::svg_icon(path.clone(), *color, icon_size)
-                                    .flex_none()
-                                    .into_any_element()
-                            }
+                            TooltipPiece::Icon { path, color } => div()
+                                .inline_flex()
+                                .align_middle()
+                                .pr(scaled_px(5.0))
+                                .child(crate::icons::svg_icon(path.clone(), *color, icon_size))
+                                .into_any_element(),
                             TooltipPiece::Text { text, tone } => {
-                                let base = div().min_w_0().child(text.clone());
+                                let base = div().inline().child(text.clone());
                                 match tone {
                                     TooltipTone::Normal => base,
                                     TooltipTone::Title => base
@@ -526,6 +534,79 @@ impl Render for TooltipBubbleView {
     }
 }
 
+/// gpui lays a tooltip out at min-content, where text breaks at every word.
+/// This lays the bubble out at max-content instead, so it grows to fit its
+/// text and wraps only at its max width.
+struct MaxContentWidth(gpui::AnyElement);
+
+impl IntoElement for MaxContentWidth {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for MaxContentWidth {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        let size = self.0.layout_as_root(
+            gpui::size(
+                gpui::AvailableSpace::MaxContent,
+                gpui::AvailableSpace::MinContent,
+            ),
+            window,
+            cx,
+        );
+        let style = gpui::Style {
+            size: size.map(Into::into),
+            ..Default::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.prepaint_at(bounds.origin, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn clear_visible_tooltip_text_for_test() {
     VISIBLE_TOOLTIP_TEXT_FOR_TEST.with(|value| {
@@ -537,3 +618,6 @@ pub fn clear_visible_tooltip_text_for_test() {
 pub fn tooltip_text_for_test() -> Option<SharedString> {
     VISIBLE_TOOLTIP_TEXT_FOR_TEST.with(|value| value.borrow().clone())
 }
+
+#[cfg(test)]
+mod tests;
