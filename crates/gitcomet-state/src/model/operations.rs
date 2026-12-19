@@ -238,6 +238,14 @@ pub struct CommitRequest {
     pub hooks: gitcomet_core::services::GitHooks,
 }
 
+/// Changes to tracked files in first-level submodules that a commit stashes
+/// first, under `message`, instead of leaving them behind unrecorded.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct SubmoduleShelve {
+    pub paths: Vec<std::path::PathBuf>,
+    pub message: String,
+}
+
 /// The plan is shared, so a state snapshot copies no entries or messages.
 #[derive(Clone, Debug)]
 pub struct InteractiveRebaseSetup {

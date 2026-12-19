@@ -796,7 +796,12 @@ pub(super) fn clone_repo_finished(
     effects
 }
 
-pub(super) fn commit(state: &mut AppState, repo_id: RepoId, request: CommitRequest) -> Vec<Effect> {
+pub(super) fn commit(
+    state: &mut AppState,
+    repo_id: RepoId,
+    request: CommitRequest,
+    shelve: Option<crate::model::SubmoduleShelve>,
+) -> Vec<Effect> {
     begin_commit_action(state, repo_id);
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.pending.commit_retry = Some(request.clone());
@@ -806,6 +811,7 @@ pub(super) fn commit(state: &mut AppState, repo_id: RepoId, request: CommitReque
         request,
         identity: None,
         auth: None,
+        shelve,
     }]
 }
 

@@ -1129,6 +1129,7 @@ pub(super) fn schedule_commit(
     request: crate::model::CommitRequest,
     identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
     auth: Option<StagedGitAuth>,
+    shelve: Option<(Arc<dyn GitBackend>, crate::model::SubmoduleShelve)>,
 ) {
     let context = commit_context(&request.message, request.hooks);
     let (message, amend, hooks) = (request.message.clone(), request.amend, request.hooks);
@@ -1140,6 +1141,9 @@ pub(super) fn schedule_commit(
         if amend { "Amend commit" } else { "Commit" },
         context,
         move |repo| {
+            if let Some((backend, shelve)) = &shelve {
+                shelve_submodule_changes(backend.as_ref(), repo.as_ref(), shelve)?;
+            }
             run_with_git_auth(auth, || {
                 if amend {
                     repo.commit_amend_with_hooks(&message, identity.as_ref(), hooks)
@@ -1154,6 +1158,27 @@ pub(super) fn schedule_commit(
             result,
         },
     );
+}
+
+/// Stashes the tracked changes in each submodule `shelve` names, through the
+/// submodule's own repository. The first failure stops the commit.
+fn shelve_submodule_changes(
+    backend: &dyn GitBackend,
+    parent: &dyn GitRepository,
+    shelve: &crate::model::SubmoduleShelve,
+) -> Result<(), Error> {
+    for path in &shelve.paths {
+        backend
+            .open(&parent.spec().workdir.join(path))
+            .and_then(|submodule| submodule.stash_create(&shelve.message, false))
+            .map_err(|error| {
+                Error::new(ErrorKind::Backend(format!(
+                    "Stashing the changes in {} failed, so nothing was committed: {error}",
+                    path.display()
+                )))
+            })?;
+    }
+    Ok(())
 }
 
 pub(super) fn schedule_stash(
