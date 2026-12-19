@@ -49,7 +49,8 @@ Keep the [reporting tool's](../scripts/ci/report.py) 30-minute Intel target as t
 - [x] Separate download, extraction, compilation, inventory, execution, packing and upload timings.
 - [x] Split the cache into shared OS sources and compatible compiled dependencies. Use Zstandard, preserve Git hardlinks and timestamps, validate manifests and archive paths, and support either layer missing. Align Fedora's restore path and compression with Ubuntu.
 - [x] Retain the newest compatible bundle for up to two Intel runner images. Budget 1,024 MiB each, 1,856 MiB per Windows architecture, 640 MiB per OS source layer and 64 MiB for audit. Verify actual sizes within 8.2 GB. Retire only superseded validation caches. Keep compiler, image, target, linker, flags, feature and profile compatibility. Hosted sizes remain part of the rollout checks below.
-- [ ] Trace Cargo fingerprints on an exact Intel hit. Investigate `vendor/block` invalidating `gpui-ce`. Only cache this external dependency if confirmed, with source content and freshness verified. Exclude credentials, workspace artifacts and results.
+- [x] Trace why an exact Intel hit still rebuilt `gpui-ce`. Cache the vendored crates and the font assets one of them embeds, with pinned file times and a content digest. Exclude credentials, the rest of the workspace and results.
+- [ ] Measure the Intel and Windows bundle sizes with the pinned units, using `cache-packing`, before the change reaches the default branch. A bundle over its budget fails the job that packs it.
 - [x] Trial `opt-level = 0` for `gitcomet-state`, `gitcomet-git-gix` and `gitcomet-ui-media` in `ci-test`. Preserve release, benchmark and runtime-sensitive settings. The initial local pair used 24% less compiler CPU but only 2% less elapsed build time.
 
 The Linux cache round trip used empty directories at the original absolute paths.
@@ -59,7 +60,21 @@ Both inventories matched the baseline. Moving Cargo home invalidated the externa
 The proposed maximum with both Intel images and the audit reserve is 7,744 MiB. Check the [cache diagnostics](windows-test-runtime.md) and repository storage to verify retention during image rollouts.
 
 Use the manual `build-experiment` options `fingerprints`, `reduced-optimization` and `cache-packing` on a single lane.
-Record the image, SHA, cache hit types and phase timings. Keep `vendor/block` out of the bundle until an exact Intel hit confirms the reason for rebuilding.
+Record the image, SHA, cache hit types and phase timings.
+
+On the [Intel job with an exact compiled hit](https://github.com/Auto-Explore/GitComet/actions/runs/50345773347/job/155309835911), Cargo reported 1,003 of 1,009 registry artifacts and 33 of 42 Git artifacts fresh, and none of the 91 vendored artifacts.
+The external crates that rebuilt were `metal`, `core-graphics2`, `core-video` and seven `gpui-ce` crates. Each depends on `vendor/block`, directly or through another of them.
+The vendored crates and those ten took about 1,600 of the build's 7,128 CPU seconds.
+
+Cargo treats a path package as changed when one of its files is newer than its last build, and a checkout gives every file the current time.
+In a scratch checkout, re-creating the checkout made Cargo rebuild a vendored crate because a file "has changed", and its dependents because "the dependency was rebuilt".
+With every file and directory under `vendor/` set to one fixed time, 185 of 187 units stayed fresh. The other two were `gitcomet-fonts` and `mermaid-rs-renderer`, which embeds it.
+A fixed time also hides an edit: after a same-size change Cargo still reported the unit fresh. A restore therefore reuses the pinned units only when a digest of their sources matches the bundle's.
+
+A local Linux round trip pinned, compiled and packed, then deleted the checkout and its build directory, checked out again, restored and compiled.
+Cargo reported all 1,112 external and all 91 pinned artifacts fresh and rebuilt only the 76 workspace artifacts.
+With one vendored file edited at the same size, the restore left out all 46 pinned packages and restored the other 706.
+The pinned units added 113 MiB to the compiled bundle, which was 888 MiB. The hosted saving is unmeasured.
 
 One Linux pair with the same restored external dependencies took 159.5 and 50.5 seconds to compile and inventory the two contexts.
 The reduced-optimization trial took 137.5 and 47.4 seconds. Combined child-process CPU time fell from 1,408 to 921 seconds.
