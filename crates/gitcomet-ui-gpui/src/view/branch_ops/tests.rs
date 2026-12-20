@@ -274,6 +274,15 @@ fn push_waits_for_the_named_remote_and_its_destination_snapshot() {
 }
 
 #[test]
+fn a_wide_merge_leaves_ancestry_to_git_without_enqueuing_all_parents() {
+    let result = super::reaches(0, usize::MAX, |node| {
+        assert_eq!(node, 0);
+        Some(1..super::MENU_WALK_LIMIT + 2)
+    });
+    assert_eq!(result, None);
+}
+
+#[test]
 fn a_truncated_history_leaves_membership_to_git() {
     let mut repo = repo();
     repo.history_state.log = Loadable::Ready(Arc::new(LogPage {

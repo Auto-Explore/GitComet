@@ -180,7 +180,7 @@ pub(in crate::view) fn push_branch(repo: &RepoState, name: &str) -> Offer<PushBr
 const MENU_WALK_LIMIT: usize = 16_384;
 
 /// A missing parent or an unfinished walk leaves ancestry unknown.
-fn reaches<N: Copy + Eq + std::hash::Hash, I: Iterator<Item = N>>(
+fn reaches<N: Copy + Eq + std::hash::Hash, I: ExactSizeIterator<Item = N>>(
     from: N,
     target: N,
     parents: impl Fn(N) -> Option<I>,
@@ -188,6 +188,7 @@ fn reaches<N: Copy + Eq + std::hash::Hash, I: Iterator<Item = N>>(
     let mut seen = FxHashSet::default();
     let mut stack = vec![from];
     let mut complete = true;
+    let mut remaining = MENU_WALK_LIMIT;
     while let Some(current) = stack.pop() {
         if current == target {
             return Some(true);
@@ -195,11 +196,12 @@ fn reaches<N: Copy + Eq + std::hash::Hash, I: Iterator<Item = N>>(
         if !seen.insert(current) {
             continue;
         }
-        if seen.len() > MENU_WALK_LIMIT {
-            return None;
-        }
         match parents(current) {
-            Some(next) => stack.extend(next),
+            Some(next) => {
+                // Bound the stack even for a single merge with many parents.
+                remaining = remaining.checked_sub(next.len())?;
+                stack.extend(next);
+            }
             None => complete = false,
         }
     }
