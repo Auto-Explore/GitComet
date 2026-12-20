@@ -1446,10 +1446,8 @@ fn pull_from_remote_branch_merges_it_into_the_checked_out_branch(cx: &mut gpui::
         git(&work, &["rev-parse", "--abbrev-ref", "HEAD"]),
         b"main\n"
     );
-    assert_eq!(
-        std::fs::read_to_string(work.join("dev.txt")).unwrap(),
-        "dev\n"
-    );
+    let contents = std::fs::read_to_string(work.join("dev.txt")).unwrap();
+    assert_eq!(contents.replace("\r\n", "\n"), "dev\n");
     assert!(git(&work, &["status", "--porcelain"]).is_empty());
 }
 
