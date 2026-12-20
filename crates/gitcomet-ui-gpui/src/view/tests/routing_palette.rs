@@ -687,7 +687,7 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
             .read(app)
             .commit_message_editor
             .read(app)
-            .summary_input()
+            .input()
             .clone();
         input.update(app, |input, cx| {
             assert!(gpui::EntityInputHandler::accepts_text_input(

@@ -1318,6 +1318,114 @@ fn open_next_file_toggle_reaches_the_diff_pane(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn commit_limits_apply_to_both_editors_on_enter_and_blur(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::app::bind_text_input_keys_for_test);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (main, _) = GitCometView::open_test_window(cx, store, events);
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let columns = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let pane = main.read(app).details_pane.read(app);
+            [
+                &pane.commit_message_editor,
+                &pane.commit_reword_message_editor,
+            ]
+            .map(|editor| {
+                let input = editor.read(app).input().read(app);
+                (input.guide_column(), input.hard_wrap_column())
+            })
+        })
+    };
+    settings.update_in(cx, |settings, window, cx| {
+        window.activate();
+        settings.select_category(SettingsCategory::ChangeTracking, cx);
+        assert_eq!(settings.commit_summary_warning_input.read(cx).text(), "50");
+        assert_eq!(settings.commit_line_limit_input.read(cx).text(), "72");
+        settings
+            .commit_summary_warning_input
+            .update(cx, |input, cx| input.set_text("60", cx));
+        settings.commit_line_limit_input.update(cx, |input, cx| {
+            input.set_text("90", cx);
+            window.focus(&input.focus_handle(), cx);
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(columns(cx), [(Some(72), Some(72)); 2]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(columns(cx), [(Some(90), Some(90)); 2]);
+    settings.update_in(cx, |settings, window, cx| {
+        let patch = last_queued(cx);
+        assert_eq!(patch.commit_summary_warning, Some(60));
+        assert_eq!(patch.commit_line_limit, Some(90));
+        assert_eq!(patch.commit_message_auto_wrap, None);
+        settings.set_commit_message_auto_wrap(false, cx);
+        settings
+            .commit_line_limit_input
+            .update(cx, |input, cx| input.set_text("80", cx));
+        window.focus(&settings.search_input.read(cx).focus_handle(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(columns(cx), [(Some(80), None); 2]);
+    settings.update(cx, |settings, cx| {
+        settings.set_commit_message_auto_wrap(true, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(columns(cx), [(Some(80), Some(80)); 2]);
+}
+
+#[gpui::test]
+fn invalid_commit_limits_keep_the_saved_values(cx: &mut gpui::TestAppContext) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    settings.update(cx, |settings, cx| {
+        settings.select_category(SettingsCategory::ChangeTracking, cx);
+        take_queued(cx);
+        for (warning, limit) in [("0", "72"), ("50", ""), ("73", "72"), ("1.5", "80")] {
+            settings
+                .commit_summary_warning_input
+                .update(cx, |input, cx| input.set_text(warning, cx));
+            settings
+                .commit_line_limit_input
+                .update(cx, |input, cx| input.set_text(limit, cx));
+            settings.apply_commit_limits(cx);
+            assert!(settings.commit_limit_error.is_some());
+            assert_eq!(
+                settings.commit_message_limits,
+                CommitMessageLimits::default()
+            );
+        }
+        assert!(take_queued(cx).is_empty());
+    });
+    assert!(SettingsCategory::ChangeTracking.matches_query("commit summary"));
+    for width in [
+        SETTINGS_WINDOW_MIN_WIDTH_PX,
+        SETTINGS_WINDOW_DEFAULT_WIDTH_PX,
+    ] {
+        cx.simulate_resize(gpui::size(px(width), px(SETTINGS_WINDOW_DEFAULT_HEIGHT_PX)));
+        crate::test_support::refresh_and_draw(cx);
+        assert!(
+            cx.debug_bounds("settings_window_commit_limit_error")
+                .is_some()
+        );
+        for (label, value) in [
+            (
+                "settings_window_commit_summary_warning_label",
+                "settings_window_commit_summary_warning_value",
+            ),
+            (
+                "settings_window_commit_line_limit_label",
+                "settings_window_commit_line_limit_value",
+            ),
+        ] {
+            let label = cx.debug_bounds(label).unwrap();
+            let value = cx.debug_bounds(value).unwrap();
+            assert!(label.right() < value.left());
+            assert!(value.size.width >= px(NUMBER_INPUT_WIDTH_PX));
+        }
+    }
+}
+
+#[gpui::test]
 fn commit_message_auto_wrap_setting_reaches_the_commit_editors(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
@@ -1339,7 +1447,7 @@ fn commit_message_auto_wrap_setting_reaches_the_commit_editors(cx: &mut gpui::Te
                 &pane.commit_message_editor,
                 &pane.commit_reword_message_editor,
             ]
-            .map(|editor| editor.read(app).body_input().read(app).hard_wrap_column())
+            .map(|editor| editor.read(app).input().read(app).hard_wrap_column())
         })
     };
     assert_eq!(
