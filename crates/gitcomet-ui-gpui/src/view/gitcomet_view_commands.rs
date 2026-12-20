@@ -427,6 +427,9 @@ impl GitCometView {
             // Routed through the action so this takes the same path — and the
             // same availability gate — as the hotkey.
             Command::RevealCommit => cx.defer(|cx| cx.dispatch_action(&ToggleRevealCommit)),
+            Command::SearchRepositories => {
+                cx.defer(|cx| cx.dispatch_action(&crate::app::SearchRepositories))
+            }
             // The app-level `CheckForUpdates` and `InitializeRepository` actions
             // only have handlers on macOS, so these call what the menus call.
             Command::CheckForUpdates => self.check_for_updates_manually(cx),

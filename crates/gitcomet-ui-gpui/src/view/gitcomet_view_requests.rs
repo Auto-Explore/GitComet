@@ -43,6 +43,11 @@ pub(in crate::view) enum RootRequest {
         push_after_commit: bool,
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
     },
+    /// Open a repository search hit's tab and reveal its commit.
+    LocateSearchHit {
+        repo: PathBuf,
+        commit: gitcomet_core::domain::CommitId,
+    },
     CloseRepoGroup(std::sync::Arc<super::RepoGroupClose>),
     CloseRepos {
         repo_ids: Vec<RepoId>,
@@ -275,6 +280,9 @@ impl GitCometView {
             }
             RootRequest::ShowRepositoryCanvas => self.show_repository_canvas(cx),
             RootRequest::OpenRepoPath(path) => self.open_repo_path(path, cx),
+            RootRequest::LocateSearchHit { repo, commit } => {
+                self.locate_search_hit(repo, commit, cx)
+            }
             RootRequest::CloseRepoGroup(group) => self.request_close_repo_group(group, cx),
             RootRequest::CloseRepos {
                 repo_ids,

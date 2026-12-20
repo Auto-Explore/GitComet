@@ -172,6 +172,8 @@ pub struct NavigationPublication(pub(crate) CancellationToken);
 pub struct AppState {
     pub filesystem: FilesystemState,
     pub worktree_removals: super::WorktreeRemovals,
+    /// Commit search across repositories; belongs to the window.
+    pub repo_search: crate::repo_search::RepoSearchState,
     /// Recent failed opens remain observable after their provisional tab is removed.
     pub repository_open_failures:
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,

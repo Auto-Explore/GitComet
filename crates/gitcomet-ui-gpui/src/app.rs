@@ -79,6 +79,7 @@ actions!(
         ApplyPatch,
         CheckForUpdates,
         ShowReflog,
+        SearchRepositories,
         Close,
         CloseWindow,
         PreviousRepository,

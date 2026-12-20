@@ -878,6 +878,7 @@ impl GitCometView {
         self.reveal_commit_dialog.update(cx, |dialog, cx| {
             dialog.sync_from_state(active_repo_id, commit_lookup.as_ref(), cx);
         });
+        self.finish_pending_locate(cx);
         match (self.sidebar_collapsed_before_merge_view, merge_view_active) {
             (None, true) => {
                 self.sidebar_collapsed_before_merge_view = Some(self.sidebar_collapsed);

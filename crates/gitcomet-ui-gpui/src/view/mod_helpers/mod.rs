@@ -1053,6 +1053,8 @@ pub struct GitCometView {
     pub(super) command_palette_open: bool,
     pub(super) reveal_commit_dialog: Entity<super::reveal_commit::RevealCommitView>,
     pub(super) reveal_commit_open: bool,
+    /// Locate from the repository search, and Back to its results.
+    pub(super) search_return: super::repo_search::SearchReturn,
     /// Focus to hand back when an overlay opened from a background window
     /// closes. Shared by the command palette and the Reveal Commit dialog.
     pub(super) pre_palette_focus: Option<FocusHandle>,

@@ -408,6 +408,7 @@ mod preferences;
 mod prompt_toasts;
 mod reflog_panel;
 mod repo_open;
+pub(in crate::view) mod repo_search;
 pub(crate) mod repository_names;
 mod repository_views;
 mod reveal_commit;

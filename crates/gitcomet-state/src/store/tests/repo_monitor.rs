@@ -1100,6 +1100,9 @@ fn reducer_effect_handling_does_not_wait_for_stopped_repo_monitor() {
             history_find_executor: &std::sync::LazyLock::new(|| {
                 super::super::executor::TaskExecutor::new(1)
             }),
+            repo_search_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
             session_persist_executor: &session_persist_executor,
             filesystem_executor: &crate::store::executor::FILESYSTEM_QUEUE,
         },
@@ -1299,6 +1302,9 @@ fn a_watch_lease_keeps_a_background_repositorys_monitor_running() {
                 metadata_executor: &metadata_executor,
                 signature_executor: &metadata_executor,
                 history_find_executor: &std::sync::LazyLock::new(|| {
+                    super::super::executor::TaskExecutor::new(1)
+                }),
+                repo_search_executor: &std::sync::LazyLock::new(|| {
                     super::super::executor::TaskExecutor::new(1)
                 }),
                 session_persist_executor: &session_persist_executor,
