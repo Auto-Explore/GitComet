@@ -158,6 +158,15 @@ impl HomeView {
             },
         )
         .detach();
+        gitcomet_ui_kit::globals::subscribe::<super::workspace_sync_badge::WorkspaceSyncBadges, _>(
+            cx,
+            |this, cx| {
+                if this.active {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         let search_input = cx.new(|cx| {
             components::TextInput::new(
                 components::TextInputOptions {
@@ -603,6 +612,14 @@ impl HomeView {
                 });
                 let trailing =
                     this.row_trailing(row_id.clone(), ix, selected, theme, ui_scale, remove, cx);
+                let sync = super::workspace_sync_badge::label(cx, id).map(|label| {
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme.colors.foreground.secondary)
+                        .debug_selector(|| "home_workspace_sync_badge".to_string())
+                        .child(label)
+                });
                 components::picker_row(
                     theme,
                     ui_scale,
@@ -621,6 +638,7 @@ impl HomeView {
                     cx,
                 )
                 .group(row_id)
+                .children(sync)
                 .children(trailing)
                 .on_activate(
                     false,

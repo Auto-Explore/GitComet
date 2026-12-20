@@ -348,6 +348,9 @@ impl GitCometView {
                     self.open_workspace_picker_centered(window, cx);
                 }
             }
+            Command::WorkspaceOverview | Command::FetchWorkspace => {
+                self.run_workspace_command(command, window, cx);
+            }
             Command::CloneRepository => {
                 if let Some(window) = window {
                     self.open_popover_centered(PopoverKind::CloneRepo, window, cx);
@@ -829,6 +832,25 @@ impl GitCometView {
             }
             Command::Back => self.dispatch_global_nav(false, cx),
             Command::Forward => self.dispatch_global_nav(true, cx),
+        }
+    }
+}
+
+impl GitCometView {
+    /// The palette's workspace overview commands: open the panel, or fetch
+    /// every repository without it.
+    fn run_workspace_command(
+        &mut self,
+        command: Command,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if command == Command::FetchWorkspace {
+            self.store.dispatch(Msg::WorkspaceOverview(
+                gitcomet_state::workspace_overview::WorkspaceOverviewMsg::FetchAll,
+            ));
+        } else if let Some(window) = window {
+            self.open_popover_centered(PopoverKind::WorkspaceOverview, window, cx);
         }
     }
 }

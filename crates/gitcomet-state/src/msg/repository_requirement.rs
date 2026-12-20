@@ -329,6 +329,7 @@ impl Msg {
             | Self::AbortCloneRepo { .. }
             | Self::AnswerSubmoduleTrustPrompt { .. }
             | Self::Fetch(..)
+            | Self::WorkspaceOverview(..)
             | Self::Internal(..) => None,
             Self::GitFlow(message) => Some(message.repository_requirement()),
         }

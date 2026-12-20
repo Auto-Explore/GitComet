@@ -72,6 +72,8 @@ commands! {
     ReloadRepository => "reload-repository",
     FetchRef => "fetch-ref",
     FetchAll => "fetch-all",
+    WorkspaceOverview => "workspace-overview",
+    FetchWorkspace => "fetch-workspace",
     ApplyPatch => "apply-patch",
     OpenInCodeEditor => "open-in-code-editor",
     OpenExternalTerminal => "open-external-terminal",
@@ -197,6 +199,8 @@ impl Command {
             | Self::ReloadRepository
             | Self::FetchRef
             | Self::FetchAll
+            | Self::WorkspaceOverview
+            | Self::FetchWorkspace
             | Self::OpenInCodeEditor
             | Self::OpenExternalTerminal
             | Self::ToggleSidebar

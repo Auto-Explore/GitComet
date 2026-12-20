@@ -77,6 +77,7 @@ impl PopoverKind {
             | Self::HookActivity { .. }
             | Self::ErrorDetails { .. }
             | Self::KeyboardShortcuts
+            | Self::WorkspaceOverview
             | Self::RepoPicker { .. }
             | Self::BranchPicker {
                 purpose: BranchPickerPurpose::Delete,
@@ -209,6 +210,7 @@ impl PopoverHost {
             | AppMenuAction::Settings
             | AppMenuAction::RepositorySettings { .. }
             | AppMenuAction::OpenWorkspace
+            | AppMenuAction::WorkspaceOverview
             | AppMenuAction::ZoomIn
             | AppMenuAction::ZoomOut
             | AppMenuAction::ResetZoom

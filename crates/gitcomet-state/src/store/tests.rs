@@ -250,6 +250,7 @@ mod repo_management;
 mod repo_monitor;
 mod repository_preferences;
 mod send_failures;
+mod workspace_overview;
 mod worktree_redirect;
 mod worktree_scanning;
 

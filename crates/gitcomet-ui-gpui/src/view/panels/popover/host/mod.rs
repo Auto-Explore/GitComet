@@ -775,6 +775,7 @@ impl PopoverHost {
             error_details_scroll: ScrollHandle::new(),
             error_details_rail_scroll: ScrollHandle::new(),
             keyboard_shortcuts: keyboard_shortcuts::State::new(),
+            workspace_overview: Default::default(),
             commit_mainline: None,
             force_push_lease: None,
             context_menu_focus_handle,
@@ -1377,6 +1378,7 @@ impl PopoverHost {
                 .dispatch(Msg::ClearBareConversionPreview { repo_id: *repo_id });
         }
         self.prepare_worktree_menu_location(None, cx);
+        workspace_overview::close(self, self.popover.as_ref());
         let application_close = match self.popover.as_ref() {
             Some(PopoverKind::UnsavedFileEditsConfirm(prompt)) => {
                 matches!(prompt.action, UnsavedFileEditsAction::QuitApp)
@@ -1997,6 +1999,10 @@ impl PopoverHost {
         } else {
             match &kind {
                 PopoverKind::KeyboardShortcuts => keyboard_shortcuts::open(self, window, cx),
+                PopoverKind::WorkspaceOverview => {
+                    workspace_overview::open(self);
+                    window.focus(self.tab_scope.container(), cx);
+                }
                 PopoverKind::CloseRepoGroupConfirm(_) => {
                     self.picker_prompt_scroll.set_offset(Default::default());
                     window.focus(self.tab_scope.container(), cx);

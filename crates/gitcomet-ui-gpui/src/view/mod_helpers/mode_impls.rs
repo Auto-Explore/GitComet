@@ -209,6 +209,8 @@ pub(crate) enum PopoverKind {
     },
     /// The searchable keyboard shortcut reference.
     KeyboardShortcuts,
+    /// Every repository of the window's workspace, with Fetch all.
+    WorkspaceOverview,
     RepoPicker {
         scope: RepoPickerScope,
     },
