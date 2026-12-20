@@ -526,7 +526,7 @@ fn waiting_for_wrap_layout_does_not_exhaust_destination_reveals(cx: &mut gpui::T
             // must not spend the attempts needed after scrolling to EOF.
             input.layout.bounds.as_mut().unwrap().size.height -= input.layout.line_height;
             for _ in 0..TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES {
-                input.ensure_cursor_visible_in_vertical_scroll(cx);
+                input.ensure_cursor_visible_in_vertical_scroll(window, cx);
             }
         });
     });

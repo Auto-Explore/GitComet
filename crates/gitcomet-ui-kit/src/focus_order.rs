@@ -70,6 +70,19 @@ pub enum Direction {
     Previous,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, gpui::Action)]
+#[action(no_json, no_register)]
+pub(crate) struct TabEntry(pub Direction);
+
+fn notify_tab_entry(direction: Direction, window: &mut Window, cx: &mut App) {
+    let entry = TabEntry(direction);
+    if let Some(field) = window.focused(cx)
+        && window.is_action_available_in(&entry, &field)
+    {
+        field.dispatch_action(&entry, window, cx);
+    }
+}
+
 /// Tab and Shift-Tab, for the host's keymap. They apply wherever no
 /// enclosing key context carries [`CAPTURES_TAB`].
 pub fn key_bindings() -> [KeyBinding; 2] {
@@ -116,6 +129,7 @@ pub(crate) fn move_focus_from_outside_forms(
     if !enter_shown_modal(direction, window, cx) {
         move_focus(direction, window, cx);
     }
+    notify_tab_entry(direction, window, cx);
 }
 
 /// The live [`TabScope::modal`]s of every window. Dead ones are dropped as
@@ -312,7 +326,9 @@ impl TabScope {
                 Some(before) => window.focus(&before, cx),
                 None => window.blur(cx),
             }
+            return;
         }
+        notify_tab_entry(direction, window, cx);
     }
 
     /// Focuses the form's first or last field, answering whether it has one.

@@ -248,9 +248,11 @@ fn a_scope_without_fields_keeps_focus_where_it_was(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn tab_visits_both_commit_message_sections_before_leaving_the_field(cx: &mut TestAppContext) {
-    let (view, cx) = window(cx, &[0, 0, 0], true);
+fn commit_form(
+    cx: &mut TestAppContext,
+    form: Form,
+) -> (Entity<Fixture>, Entity<TextInput>, &mut VisualTestContext) {
+    let (view, cx) = window_with(cx, &[0, 0, 0], form);
     let message = cx.update(|_, app| {
         let message = app.new(|cx| TextInput::commit_message(crate::TextInputChrome::None, cx));
         view.update(app, |view, cx| {
@@ -259,6 +261,45 @@ fn tab_visits_both_commit_message_sections_before_leaving_the_field(cx: &mut Tes
         });
         message
     });
+    (view, message, cx)
+}
+
+#[gpui::test]
+fn tab_enters_the_commit_summary_after_leaving_the_caret_in_the_description(
+    cx: &mut TestAppContext,
+) {
+    let (view, message, cx) = commit_form(cx, Form::Plain);
+    message.update(cx, |input, cx| input.set_text("Fix\nDetails", cx));
+    focus(cx, |app| view.read(app).handle(0, app));
+    press(cx, "tab");
+    assert_focused(cx, |app| message.read(app).focus_handle(), "summary");
+    cx.update(|_, app| assert_eq!(message.read(app).cursor_offset(), 3));
+    press(cx, "tab");
+    assert_focused(cx, |app| message.read(app).focus_handle(), "description");
+    cx.update(|_, app| assert_eq!(message.read(app).cursor_offset(), 4));
+}
+
+#[gpui::test]
+fn shift_tab_enters_the_description_with_a_summary_only(cx: &mut TestAppContext) {
+    let (view, message, cx) = commit_form(cx, Form::Scope);
+    message.update(cx, |input, cx| input.set_text("Fix", cx));
+    focus(cx, |app| view.read(app).handle(2, app));
+    press(cx, "shift-tab");
+    assert_focused(cx, |app| message.read(app).focus_handle(), "description");
+    cx.update(|_, app| assert_eq!(message.read(app).cursor_offset(), 4));
+    press(cx, "shift-tab");
+    assert_focused(cx, |app| message.read(app).focus_handle(), "summary");
+    cx.update(|_, app| {
+        assert_eq!(message.read(app).cursor_offset(), 3);
+        assert_eq!(message.read(app).commit_message_text(), "Fix");
+    });
+    press(cx, "shift-tab");
+    assert_focused(cx, |app| view.read(app).handle(0, app), "previous field");
+}
+
+#[gpui::test]
+fn tab_visits_both_commit_message_sections_before_leaving_the_field(cx: &mut TestAppContext) {
+    let (view, message, cx) = commit_form(cx, Form::Scope);
     focus(cx, |app| message.read(app).focus_handle());
     cx.simulate_input("Fix");
     press(cx, "tab");

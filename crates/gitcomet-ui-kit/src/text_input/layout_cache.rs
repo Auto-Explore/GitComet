@@ -41,6 +41,22 @@ impl TextInput {
         self.invalidate_layout_caches_full();
     }
 
+    pub(super) fn document_height(&self, window: &Window) -> Pixels {
+        let line_height = self.effective_line_height(window);
+        if !self.multiline {
+            return line_height;
+        }
+        let rows = self
+            .wrapped_height_rows()
+            .unwrap_or_else(|| self.content.snapshot().line_count());
+        let height = line_height * rows as f32;
+        if !self.commit_message {
+            return height;
+        }
+        let gap = self.summary_gap(window);
+        (height + gap).max(self.description_top(line_height, gap) + line_height * 3.0)
+    }
+
     /// How many rows a soft-wrapped multiline input is tall, from the wrap
     /// cache or the last rows it measured; `None` for any other input.
     pub(super) fn wrapped_height_rows(&self) -> Option<usize> {
@@ -49,8 +65,9 @@ impl TextInput {
         }
         self.wrap
             .cache
+            .filter(|cache| cache.width > px(0.0) && cache.rows > 0)
             .map(|cache| cache.rows)
-            .or(self.wrap.last_rows)
+            .or(self.wrap.last_rows.filter(|rows| *rows > 0))
     }
 
     pub(super) fn request_wrap_recompute(&mut self) {
@@ -305,7 +322,7 @@ impl TextInput {
         width: Pixels,
         font: gpui::Font,
         font_size: Pixels,
-    ) {
+    ) -> Vec<usize> {
         if self.wrap.row_counts.len() != line_count {
             self.wrap.invalidate_geometry();
             self.wrap.row_counts.resize(line_count, 1);
@@ -322,6 +339,22 @@ impl TextInput {
             self.wrap.pending_job = None;
             self.request_wrap_recompute();
         }
+        let dirty_ranges = self.take_normalized_wrap_dirty_ranges(line_count);
+        let dirty_line_count = dirty_ranges.iter().map(Range::len).sum::<usize>();
+        if dirty_line_count <= TEXT_INPUT_WRAP_DIRTY_SYNC_LINE_LIMIT {
+            // A normal edit keeps its last measured height until we shape
+            // its current text, even when the edited line is off-screen.
+            // Feeding a monospace estimate through here first made the
+            // same line shrink and grow again during a single keystroke.
+            return dirty_ranges.into_iter().flatten().collect();
+        }
+        // Bulk replacements remain bounded. Prepaint still measures the
+        // visible portion before drawing this frame.
+        for range in dirty_ranges {
+            self.wrap.row_counts_current[range].fill(false);
+        }
+        self.request_wrap_recompute();
+        Vec::new()
     }
 
     pub(super) fn set_measured_wrap_rows(&mut self, line_ix: usize, rows: usize) -> bool {

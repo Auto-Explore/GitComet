@@ -520,7 +520,7 @@ impl TextInput {
     }
 
     /// `None` before the first paint and while the container has no height.
-    fn vertical_scroll_frame(&self) -> Option<VerticalScrollFrame> {
+    fn vertical_scroll_frame(&self, window: &Window) -> Option<VerticalScrollFrame> {
         let handle = self.interaction.vertical_scroll_handle.clone()?;
         let text_bounds = self.current_text_bounds()?;
         let viewport_height = handle.bounds().size.height.max(px(0.0));
@@ -532,10 +532,8 @@ impl TextInput {
         // against a temporary, shorter document and correcting it next frame.
         let extent_stale = self.multiline
             && self.soft_wrap
-            && self.wrap.cache.is_some_and(|cache| {
-                (self.layout.line_height * cache.rows as f32 - text_bounds.size.height).abs()
-                    > px(1.0)
-            });
+            && self.wrap.cache.is_some()
+            && (self.document_height(window) - text_bounds.size.height).abs() > px(1.0);
         let current = handle.offset();
         let view = handle.bounds();
         let child_top = view.top() + current.y;
@@ -586,7 +584,7 @@ impl TextInput {
         let Some(mut reveal) = self.interaction.pending_top_reveal else {
             return false;
         };
-        let Some(frame) = self.vertical_scroll_frame() else {
+        let Some(frame) = self.vertical_scroll_frame(window) else {
             return false;
         };
         if reveal
@@ -813,13 +811,14 @@ impl TextInput {
     /// Returns whether the reveal needs another frame.
     pub(super) fn ensure_cursor_visible_in_vertical_scroll(
         &mut self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.interaction.vertical_scroll_handle.is_none() {
             self.interaction.pending_cursor_autoscroll = false;
             return false;
         }
-        let Some(frame) = self.vertical_scroll_frame() else {
+        let Some(frame) = self.vertical_scroll_frame(window) else {
             return false;
         };
         let waiting_for_layout =
@@ -1348,6 +1347,27 @@ impl TextInput {
         }
     }
 
+    pub(super) fn mouse_down_index(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        if self.commit_message
+            && !self.read_only
+            && !(event.button == MouseButton::Left && event.modifiers.shift)
+            && self.content.snapshot().line_count() == 1
+            && let Some(bounds) = self.current_text_bounds()
+            && event.position.y
+                >= bounds.top()
+                    + self.description_top(self.layout.line_height, self.summary_gap(window))
+        {
+            self.move_to_description(cx);
+            return Some(self.cursor_offset());
+        }
+        self.try_index_for_mouse_position(event.position)
+    }
+
     pub(super) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -1368,20 +1388,7 @@ impl TextInput {
         cx.stop_propagation();
         window.focus(&self.focus_handle, cx);
         self.show_cursor();
-        let index = if self.commit_message
-            && !event.modifiers.shift
-            && !self.read_only
-            && self.content.snapshot().line_count() == 1
-            && let Some(bounds) = self.current_text_bounds()
-            && event.position.y
-                >= bounds.top()
-                    + self.description_top(self.layout.line_height, self.summary_gap(window))
-        {
-            self.move_to_description(cx);
-            Some(self.cursor_offset())
-        } else {
-            self.try_index_for_mouse_position(event.position)
-        };
+        let index = self.mouse_down_index(event, window, cx);
         self.interaction.vertical_motion_x = None;
 
         if event.modifiers.shift {

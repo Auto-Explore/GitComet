@@ -83,6 +83,48 @@ pub(super) struct PrepaintState {
     guide_x: Option<Pixels>,
 }
 
+impl PrepaintState {
+    fn finish_layout(
+        &mut self,
+        input: &mut TextInput,
+        bounds: Bounds<Pixels>,
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<TextInput>,
+    ) -> bool {
+        let prev_height_rows = input.wrapped_height_rows();
+        input.layout.last = self.layout.take();
+        input.layout.line_starts = self.line_starts.take();
+        input.layout.bounds = Some(bounds);
+        input.layout.painted_scroll_offset = self.scroll_offset;
+        input.layout.painted_line_range = self.visible_line_range.clone();
+        input.layout.paint_seq = input.layout.paint_seq.wrapping_add(1);
+        input.layout.line_height = line_height;
+        input.layout.scroll_x = self.scroll_x;
+        input.wrap.cache = self.wrap_cache;
+        if input.multiline && input.soft_wrap {
+            if let Some(cache) = input.wrap.cache {
+                input.wrap.last_rows = Some(cache.rows);
+            }
+        } else {
+            input.wrap.last_rows = None;
+        }
+        let reveal_continues = if input.interaction.pending_top_reveal.is_some() {
+            input.reveal_pending_line_at_top(window, cx)
+        } else {
+            input.interaction.pending_cursor_autoscroll
+                && input.ensure_cursor_visible_in_vertical_scroll(window, cx)
+        };
+        let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
+            || prev_height_rows != input.wrapped_height_rows();
+        if rows_changed {
+            // Re-render ancestors with the measured rows next frame.
+            cx.notify();
+        }
+        rows_changed || reveal_continues
+    }
+}
+
 impl IntoElement for TextElement {
     type Element = Self;
 
@@ -111,35 +153,9 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let input = self.input.read(cx);
-        let line_height = input.effective_line_height(window);
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        if input.multiline {
-            let rows = if input.soft_wrap
-                && let Some(cache) = input.wrap.cache
-                && cache.rows > 0
-                && cache.width > px(0.0)
-            {
-                cache.rows
-            } else if input.soft_wrap
-                && let Some(rows) = input.wrap.last_rows
-                && rows > 0
-            {
-                // Preserve the previous wrapped row count until the next wrap pass finishes.
-                rows
-            } else {
-                input.content.snapshot().line_count()
-            };
-            let mut height = line_height * rows as f32;
-            if input.commit_message {
-                let gap = input.summary_gap(window);
-                height =
-                    (height + gap).max(input.description_top(line_height, gap) + line_height * 3.0);
-            }
-            style.size.height = height.into();
-        } else {
-            style.size.height = line_height.into();
-        }
+        style.size.height = input.document_height(window).into();
         // Content-width layout (opt-in): size a non-wrapping multiline input to
         // its widest line so an outer `overflow_scroll` container can scroll it
         // horizontally and expose a real horizontal `max_offset`. Width is a
@@ -476,29 +492,12 @@ impl Element for TextElement {
 
             let wrap_width = bounds.size.width.max(px(0.0));
             let rounded_wrap_width = wrap_width.round();
-            input.prepare_wrap_measurements(
+            let mut pending_lines = input.prepare_wrap_measurements(
                 line_count,
                 rounded_wrap_width,
                 base_font.clone(),
                 font_size,
             );
-            let dirty_ranges = input.take_normalized_wrap_dirty_ranges(line_count);
-            let dirty_line_count = dirty_ranges.iter().map(Range::len).sum::<usize>();
-            let mut pending_lines = Vec::new();
-            if dirty_line_count <= TEXT_INPUT_WRAP_DIRTY_SYNC_LINE_LIMIT {
-                // A normal edit keeps its last measured height until we shape
-                // its current text, even when the edited line is off-screen.
-                // Feeding a monospace estimate through here first made the
-                // same line shrink and grow again during a single keystroke.
-                pending_lines.extend(dirty_ranges.into_iter().flatten());
-            } else {
-                // Bulk replacements remain bounded; the visible portion is
-                // still measured below before this frame is painted.
-                for range in dirty_ranges {
-                    input.wrap.row_counts_current[range].fill(false);
-                }
-                input.request_wrap_recompute();
-            }
             if input.wrap.recompute_requested {
                 // Estimating every row is the one pass that wants the array.
                 input.maybe_recompute_wrap_rows(
@@ -863,36 +862,7 @@ impl Element for TextElement {
         }
 
         let needs_another_frame = self.input.update(cx, |input, cx| {
-            let prev_height_rows = input.wrapped_height_rows();
-            let had_pending_cursor_autoscroll = input.interaction.pending_cursor_autoscroll;
-            input.layout.last = prepaint.layout.take();
-            input.layout.line_starts = prepaint.line_starts.clone();
-            input.layout.bounds = Some(bounds);
-            input.layout.painted_scroll_offset = prepaint.scroll_offset;
-            input.layout.painted_line_range = prepaint.visible_line_range.clone();
-            input.layout.paint_seq = input.layout.paint_seq.wrapping_add(1);
-            input.layout.line_height = line_height;
-            input.wrap.cache = prepaint.wrap_cache;
-            if input.multiline && input.soft_wrap {
-                if let Some(cache) = input.wrap.cache {
-                    input.wrap.last_rows = Some(cache.rows);
-                }
-            } else {
-                input.wrap.last_rows = None;
-            }
-            input.layout.scroll_x = prepaint.scroll_x;
-            let reveal_continues = if input.interaction.pending_top_reveal.is_some() {
-                input.reveal_pending_line_at_top(window, cx)
-            } else {
-                had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
-            };
-            let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
-                || prev_height_rows != input.wrapped_height_rows();
-            if rows_changed {
-                // Re-render ancestors with the measured rows next frame.
-                cx.notify();
-            }
-            rows_changed || reveal_continues
+            prepaint.finish_layout(input, bounds, line_height, window, cx)
         });
         if needs_another_frame {
             // A notify during paint does not request a frame.

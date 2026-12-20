@@ -1,6 +1,8 @@
 use super::editing::{EditOrigin, EditSelection};
-use super::*;
-use crate::focus_order::{FocusNext, FocusPrevious};
+use super::{TextInput, TextInputChrome, TextInputOptions};
+use crate::focus_order::{Direction, FocusNext, FocusPrevious, TabEntry};
+use gpui::{App, Bounds, Context, PaintQuad, Pixels, TextAlign, Window, point, px, size};
+use std::ops::Range;
 
 impl TextInput {
     pub fn commit_message(chrome: TextInputChrome, cx: &mut Context<Self>) -> Self {
@@ -98,15 +100,45 @@ impl TextInput {
         text
     }
 
-    pub(super) fn normalize_commit_insert(&self, start: usize, text: &mut String) {
+    pub(super) fn normalize_commit_insert(&self, range: &mut Range<usize>, text: &mut String) {
         if text.contains('\r') {
             *text = text.replace("\r\n", "\n").replace('\r', "\n");
         }
-        if let Some(end) = text.find('\n')
-            && self.in_summary(start)
-            && (text[end..].starts_with("\n\n") || end + 1 == text.len())
-        {
-            text.remove(end);
+        let Some(first_break) = text.find('\n') else {
+            return;
+        };
+        let content = self.content.snapshot();
+        let summary_end = content.line_range(0).end;
+        if range.start > summary_end {
+            return;
+        }
+        if text[first_break..].starts_with("\n\n") {
+            text.remove(first_break);
+        }
+        if first_break + 1 == text.len() {
+            text.truncate(first_break);
+            return;
+        }
+        if range.end < summary_end {
+            text.insert_str(first_break, &content.slice(range.end..summary_end));
+            range.end = summary_end;
+        }
+        if range.end == summary_end && content.len() == summary_end + 1 {
+            range.end = content.len();
+        }
+    }
+
+    pub(super) fn enter_commit_message(
+        &mut self,
+        entry: &TabEntry,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end = self.content.snapshot().line_range(0).end;
+        match entry.0 {
+            Direction::Next if self.cursor_offset() > end => self.set_cursor_offset(end, cx),
+            Direction::Previous if self.cursor_offset() <= end => self.move_to_description(cx),
+            _ => {}
         }
     }
 

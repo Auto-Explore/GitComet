@@ -45,7 +45,7 @@ impl TextInput {
         let Some(mut new_text) = self.sanitize_insert_text(new_text) else {
             return;
         };
-        let range = range_utf16
+        let mut range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.selection.marked_range.clone())
@@ -57,7 +57,7 @@ impl TextInput {
                     return;
                 }
             } else {
-                self.normalize_commit_insert(range.start, &mut new_text);
+                self.normalize_commit_insert(&mut range, &mut new_text);
             }
         }
         if self.edit_alters_protected_range(&range, new_text.as_str()) {

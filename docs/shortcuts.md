@@ -168,10 +168,12 @@ Compatibility note:
 | --- | --- | --- | --- |
 | Commit staged changes | `Cmd-Enter` | `Ctrl-Enter` | Commit message input only, and only when the Commit action is enabled. |
 | Commit staged changes and push | `Cmd-Shift-Enter` | `Ctrl-Shift-Enter` | Commit message input only, and only when the Commit & Push action is enabled. |
-| Summary to Description | `Enter`, `Down` | `Enter`, `Down` | In the Summary field. The caret goes to the start of the Description. |
-| Description to Summary | `Backspace`, `Up` | `Backspace`, `Up` | `Backspace` with the caret at the start of the Description, `Up` on its first row. The caret goes to the end of the Summary. |
+| Summary to Description | `Tab`, `Enter`, `Down` | `Tab`, `Enter`, `Down` | `Tab` or `Enter` anywhere in the Summary, `Down` on its last row. The caret goes to the start of the Description. |
+| Description to Summary | `Shift-Tab`, `Backspace`, `Up` | `Shift-Tab`, `Backspace`, `Up` | `Shift-Tab` anywhere in the Description, `Backspace` at its start, `Up` on its first row. The caret goes to the end of the Summary. |
 
-Pasting several lines into the Summary keeps the first line there and puts the rest at the top of the Description.
+`Tab` enters the commit box in the Summary. `Shift-Tab` enters it in the Description.
+
+Pasting several lines into the Summary inserts the first line at the caret or replaces the selection. The remaining lines go at the top of the Description.
 
 ### Commit message editor
 

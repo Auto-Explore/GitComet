@@ -120,20 +120,8 @@ impl Render for TextInput {
         // Pair an explicit full height with the document's pixel minimum: the
         // former fills short fields, while the latter keeps long fields
         // scrollable.
-        let multiline_document_height = multiline.then(|| {
-            let source_rows = self.content.snapshot().line_count();
-            let visual_rows = if self.soft_wrap {
-                self.wrap
-                    .cache
-                    .filter(|cache| cache.rows > 0)
-                    .map(|cache| cache.rows)
-                    .or(self.wrap.last_rows.filter(|rows| *rows > 0))
-                    .unwrap_or(source_rows)
-            } else {
-                source_rows
-            };
-            self.effective_line_height(window) * visual_rows as f32 + pad_y * 2.0
-        });
+        let multiline_document_height = (multiline && internal_scroll.is_none())
+            .then(|| self.document_height(window) + pad_y * 2.0);
         let is_focused = crate::window_focus::is_active(&focus, window);
 
         if self.interaction.has_focus != is_focused {
@@ -276,6 +264,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::shift_enter))
             .when(self.commit_message && !self.read_only, |input| {
                 input
+                    .on_action(cx.listener(Self::enter_commit_message))
                     .on_action(cx.listener(Self::tab_to_description))
                     .on_action(cx.listener(Self::shift_tab_to_summary))
             })
@@ -387,25 +376,20 @@ impl Render for TextInput {
             // remains document-sized. That preserves the scroll container's
             // vertical content extent for long files, and lets presses in the
             // remainder below a short file bubble into the same handlers.
-            .when_some(
-                multiline_document_height.filter(|_| internal_scroll.is_none()),
-                |d, document_height| {
-                    d.h_full()
-                        .min_h(document_height)
-                        .cursor(CursorStyle::IBeam)
-                        .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-                        .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                        .on_mouse_move(cx.listener(Self::on_mouse_move))
-                        .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down_right))
-                        .when(!self.interaction.suppress_right_click, |input| {
-                            input.on_pointer_click(
-                                MouseButton::Right,
-                                cx.listener(Self::on_right_click),
-                            )
-                        })
-                },
-            )
+            .when_some(multiline_document_height, |d, document_height| {
+                d.h_full()
+                    .min_h(document_height)
+                    .cursor(CursorStyle::IBeam)
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_move(cx.listener(Self::on_mouse_move))
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down_right))
+                    .when(!self.interaction.suppress_right_click, |input| {
+                        input
+                            .on_pointer_click(MouseButton::Right, cx.listener(Self::on_right_click))
+                    })
+            })
             .child(input);
 
         if let Some(state) = self.interaction.context_menu {

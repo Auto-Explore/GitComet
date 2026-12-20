@@ -96,7 +96,9 @@ impl TextInput {
         self.end_mouse_drag();
         self.interaction.vertical_motion_x = None;
 
-        let index = self.index_for_mouse_position(event.position);
+        let index = self
+            .mouse_down_index(event, window, cx)
+            .unwrap_or_else(|| self.cursor_offset());
         let click_inside_selection = !self.selection.range.is_empty()
             && index >= self.selection.range.start
             && index <= self.selection.range.end;
