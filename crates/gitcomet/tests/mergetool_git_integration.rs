@@ -1,218 +1,83 @@
 use gitcomet_core::process::background_command as no_window_command;
 use gitcomet_core::test_support::git_fixture::{
-    FixtureTimer, LinearCommit, append_config, capture_tool_help, import_linear_history,
-    init_repository,
+    FixtureTimer, append_config, apply_isolated_git_config_env,
+};
+use gitcomet_core::test_support::git_tool::{
+    commit_all, configure_mergetool_command, configure_mergetool_selection,
+    configure_mergetool_trust_exit_code, has_unmerged_entries_for_path,
+    import_conflict_base_and_theirs, init_repo, output_text, run_git, run_git_capture,
+    run_git_capture_in, run_git_capture_with_env, run_git_with_stdin, setup_overlapping_conflict,
+    shell_quote, write_file,
 };
 #[path = "support/gitcomet_bin.rs"]
 mod gitcomet_test_bin;
-#[path = "support/test_git_env.rs"]
-mod test_git_env;
 use gitcomet_test_bin::gitcomet_bin;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
-fn apply_isolated_git_config_env(cmd: &mut Command) {
-    // Keep integration tests deterministic by ignoring host git config.
-    test_git_env::apply(cmd);
-    // Force deterministic git output for string assertions in tests.
-    cmd.env("LC_ALL", "C");
-    cmd.env("LANG", "C");
-    // Submodule scenarios in this suite clone from local file:// URLs.
-    cmd.env("GIT_ALLOW_PROTOCOL", "file");
-}
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
+const MERGETOOL_PATHS: &str =
+    r#"--base "$BASE" --local "$LOCAL" --remote "$REMOTE" --merged "$MERGED""#;
+
+fn gitcomet_mergetool_command(args: &str) -> String {
+    let bin = shell_quote(&gitcomet_bin().to_string_lossy());
+    format!("{bin} mergetool {args}")
 }
 
-fn is_effectively_absolute_path(value: &str) -> bool {
-    if Path::new(value).is_absolute() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        // Git-for-Windows may surface temp stage paths in POSIX form such as
-        // `/tmp/...` or `/c/...`; treat these as absolute for parity checks.
-        value.starts_with('/')
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
-}
-
-fn run_git(repo: &Path, args: &[&str]) {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    let output = cmd
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .expect("git command to run");
-    assert!(
-        output.status.success(),
-        "git {:?} failed\nstdout:\n{}\nstderr:\n{}",
-        args,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn run_git_capture(repo: &Path, args: &[&str]) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .expect("git command to run")
-}
-
-fn run_git_capture_with_env(repo: &Path, args: &[&str], env_vars: &[(&str, &str)]) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.arg("-C").arg(repo).args(args);
-    for (key, value) in env_vars {
-        cmd.env(key, value);
-    }
-    cmd.output().expect("git command to run")
-}
-
-fn run_git_capture_in(cwd: &Path, args: &[&str]) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.current_dir(cwd)
-        .args(args)
-        .output()
-        .expect("git command to run")
-}
-
-fn run_git_expect_failure(repo: &Path, args: &[&str]) -> Output {
-    let output = run_git_capture(repo, args);
-    assert!(
-        !output.status.success(),
-        "git {:?} unexpectedly succeeded\nstdout:\n{}\nstderr:\n{}",
-        args,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
-fn run_git_capture_with_display(repo: &Path, args: &[&str], display: Option<&str>) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.arg("-C").arg(repo).args(args);
-    if let Some(display) = display {
-        cmd.env("DISPLAY", display);
-    } else {
-        cmd.env_remove("DISPLAY");
-    }
-    cmd.output().expect("git command to run")
-}
-
-fn run_git_with_stdin(repo: &Path, args: &[&str], stdin_text: &str) -> Output {
-    run_git_with_stdin_and_env(repo, args, stdin_text, &[])
-}
-
-fn run_git_with_stdin_and_env(
-    repo: &Path,
-    args: &[&str],
-    stdin_text: &str,
-    env_vars: &[(&str, &str)],
-) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    for (key, value) in env_vars {
-        cmd.env(key, value);
-    }
-    cmd.arg("-C")
-        .arg(repo)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().expect("git command to spawn");
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stdin_text.as_bytes());
-    }
-    child.wait_with_output().expect("git command to complete")
-}
-
-fn write_file(repo: &Path, rel: &str, contents: &str) {
-    let path = repo.join(rel);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create parent directories");
-    }
-    fs::write(path, contents).expect("write file");
-}
-
-fn init_repo(repo: &Path) {
-    init_repository(repo, |repo| {
-        run_git(repo, &["init", "-b", "main"]);
-        append_config(
-            repo,
-            &[
-                ("user.email", "you@example.com"),
-                ("user.name", "You"),
-                ("commit.gpgsign", "false"),
-            ],
-        );
-    });
-}
-
-fn commit_all(repo: &Path, message: &str) {
-    run_git(repo, &["add", "-A"]);
-    run_git(
+fn configure_gitcomet_mergetool_command(repo: &Path, cmd: &str) {
+    append_config(
         repo,
-        &["-c", "commit.gpgsign=false", "commit", "-m", message],
+        &[
+            ("merge.tool", "gitcomet"),
+            ("mergetool.gitcomet.cmd", cmd),
+            ("mergetool.gitcomet.trustExitCode", "true"),
+            ("mergetool.prompt", "false"),
+            ("mergetool.keepBackup", "false"),
+        ],
     );
 }
 
 fn configure_gitcomet_mergetool(repo: &Path) {
-    let bin = gitcomet_bin();
-    let bin_q = shell_quote(&bin.to_string_lossy());
-    let cmd = format!(
-        "{bin_q} mergetool --base \"$BASE\" --local \"$LOCAL\" --remote \"$REMOTE\" --merged \"$MERGED\""
-    );
+    configure_gitcomet_mergetool_command(repo, &gitcomet_mergetool_command(MERGETOOL_PATHS));
+}
 
-    append_config(
+// Clear Git's own markers so a tool that writes nothing cannot pass. Map only
+// GitComet's conflict exit (1) to success so Git keeps the result and proceeds
+// to the next file instead of restoring the original conflict.
+fn configure_gitcomet_mergetool_preserve_output(repo: &Path, options: &str) {
+    let cmd = gitcomet_mergetool_command(&format!("{options} {MERGETOOL_PATHS}"));
+    configure_gitcomet_mergetool_command(
         repo,
-        &[
-            ("merge.tool", "gitcomet"),
-            ("mergetool.gitcomet.cmd", &cmd),
-            ("mergetool.gitcomet.trustExitCode", "true"),
-            ("mergetool.prompt", "false"),
-            ("mergetool.keepBackup", "false"),
-        ],
+        &format!(r#": > "$MERGED" || exit 1; {cmd}; test "$?" -eq 1"#),
+    );
+}
+
+fn assert_gitcomet_conflict(output: &Output, path: &str) {
+    let text = output_text(output);
+    let name = Path::new(path).file_name().unwrap().to_str().unwrap();
+    assert!(
+        output.status.success()
+            && text.contains(&format!("CONFLICT (content): Merge conflict in {name}"))
+            && text.contains("conflict(s) remain"),
+        "expected GitComet to report a conflict in {path} and exit 1\n{text}"
+    );
+}
+
+fn assert_conflict_text(repo: &Path, output: &Output, path: &str, local: &str, remote: &str) {
+    assert_gitcomet_conflict(output, path);
+    let merged = fs::read_to_string(repo.join(path)).unwrap();
+    assert!(
+        merged.contains("<<<<<<< ")
+            && merged.contains(&format!("{local}\n=======\n{remote}\n>>>>>>> ")),
+        "expected both sides of the conflict in {path}\n{merged}"
     );
 }
 
 fn configure_gitcomet_mergetool_with_alias_flags(repo: &Path) {
-    let bin = gitcomet_bin();
-    let bin_q = shell_quote(&bin.to_string_lossy());
-    let cmd = format!(
-        "{bin_q} mergetool -o \"$MERGED\" --base \"$BASE\" --local \"$LOCAL\" --remote \"$REMOTE\" --L1 \"BASE_ALIAS\" --L2 \"LOCAL_ALIAS\" --L3 \"REMOTE_ALIAS\""
+    let cmd = gitcomet_mergetool_command(
+        r#"-o "$MERGED" --base "$BASE" --local "$LOCAL" --remote "$REMOTE" --L1 "BASE_ALIAS" --L2 "LOCAL_ALIAS" --L3 "REMOTE_ALIAS""#,
     );
-
-    append_config(
-        repo,
-        &[
-            ("merge.tool", "gitcomet"),
-            ("mergetool.gitcomet.cmd", &cmd),
-            ("mergetool.gitcomet.trustExitCode", "true"),
-            ("mergetool.prompt", "false"),
-            ("mergetool.keepBackup", "false"),
-        ],
-    );
+    configure_gitcomet_mergetool_command(repo, &cmd);
 }
 
 fn configure_kdiff3_path_override_to_gitcomet(repo: &Path, trust_exit_code: bool) {
@@ -255,101 +120,6 @@ fn configure_meld_path_override_to_gitcomet(repo: &Path, trust_exit_code: bool) 
     );
 }
 
-/// Create a mergetool command that echoes a marker to stderr and resolves
-/// the conflict by copying $REMOTE to $MERGED. This simulates a successful
-/// merge tool and allows tests to detect which tool was selected by checking
-/// for the marker in the combined output.
-fn mergetool_marker_cmd(marker: &str) -> String {
-    format!("echo TOOL={marker} >&2; cat \"$REMOTE\" > \"$MERGED\"")
-}
-
-fn configure_mergetool_command(repo: &Path, tool: &str, cmd: &str) {
-    let cmd_key = format!("mergetool.{tool}.cmd");
-    run_git(repo, &["config", &cmd_key, cmd]);
-}
-
-fn configure_mergetool_trust_exit_code(repo: &Path, tool: &str, trust: bool) {
-    let key = format!("mergetool.{tool}.trustExitCode");
-    run_git(
-        repo,
-        &["config", &key, if trust { "true" } else { "false" }],
-    );
-}
-
-fn configure_mergetool_selection(
-    repo: &Path,
-    merge_tool: &str,
-    merge_guitool: Option<&str>,
-    gui_default: Option<&str>,
-) {
-    run_git(repo, &["config", "merge.tool", merge_tool]);
-    if let Some(gui_tool) = merge_guitool {
-        run_git(repo, &["config", "merge.guitool", gui_tool]);
-    }
-    if let Some(gui_default) = gui_default {
-        run_git(repo, &["config", "mergetool.guiDefault", gui_default]);
-    }
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
-}
-
-fn configure_recording_mergetool(repo: &Path, tool: &str, log_path: &Path) {
-    let log_q = shell_quote(&log_path.to_string_lossy());
-    let cmd = format!("printf '%s\\n' \"$MERGED\" >> {log_q}; cat \"$REMOTE\" > \"$MERGED\"");
-    run_git(repo, &["config", "merge.tool", tool]);
-    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), &cmd]);
-    run_git(
-        repo,
-        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
-    );
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
-}
-
-fn configure_stage_path_recording_mergetool(repo: &Path, tool: &str) {
-    let cmd = "printf '%s\\n%s\\n%s\\n' \"$BASE\" \"$LOCAL\" \"$REMOTE\" > \"$MERGED.env\"; cat \"$REMOTE\" > \"$MERGED\"";
-    run_git(repo, &["config", "merge.tool", tool]);
-    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), cmd]);
-    run_git(
-        repo,
-        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
-    );
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
-}
-
-fn configure_stage_metadata_recording_mergetool(repo: &Path, tool: &str) {
-    let cmd = "base_size=MISSING; if [ -n \"$BASE\" ] && [ -f \"$BASE\" ]; then base_size=$(wc -c < \"$BASE\"); fi; printf '%s\\n%s\\n%s\\nBASE_SIZE=%s\\n' \"$BASE\" \"$LOCAL\" \"$REMOTE\" \"$base_size\" > \"$MERGED.env\"; cat \"$REMOTE\" > \"$MERGED\"";
-    run_git(repo, &["config", "merge.tool", tool]);
-    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), cmd]);
-    run_git(
-        repo,
-        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
-    );
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
-}
-
-fn setup_order_file_conflict(repo: &Path) {
-    init_repo(repo);
-    write_file(repo, "a", "start\n");
-    write_file(repo, "b", "start\n");
-    commit_all(repo, "start");
-
-    run_git(repo, &["checkout", "-b", "side1"]);
-    write_file(repo, "a", "side1\n");
-    write_file(repo, "b", "side1\n");
-    commit_all(repo, "side1 changes");
-
-    run_git(repo, &["checkout", "main"]);
-    run_git(repo, &["checkout", "-b", "side2"]);
-    write_file(repo, "a", "side2\n");
-    write_file(repo, "b", "side2\n");
-    commit_all(repo, "side2 changes");
-
-    run_git_expect_failure(repo, &["merge", "side1"]);
-}
-
 /// Create the t7610-style rename/rename setup that presents as a delete/delete
 /// conflict at `a/a/file.txt` when merging `move-to-b` into `move-to-c`.
 ///
@@ -382,28 +152,6 @@ fn setup_delete_delete_rename_conflict(repo: &Path) -> bool {
     !merge_output.status.success()
 }
 
-fn read_recorded_merge_order(log_path: &Path) -> Vec<String> {
-    let raw = fs::read_to_string(log_path).expect("read merge-order log");
-    raw.lines()
-        .map(|line| {
-            let normalized = line.strip_prefix("./").unwrap_or(line);
-            Path::new(normalized)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or(normalized)
-                .to_string()
-        })
-        .collect()
-}
-
-fn output_text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
 fn read_recorded_argv(log_path: &Path) -> Vec<String> {
     let raw = fs::read_to_string(log_path)
         .unwrap_or_else(|e| panic!("failed to read argv dump {}: {e}", log_path.display()));
@@ -420,22 +168,6 @@ fn contains_kdiff3_label_form(args: &[String], long_flag: &str, short_flag: &str
             || arg.starts_with(&short_with_equals)
             || (arg.starts_with(short_flag) && arg.len() > short_flag.len())
     })
-}
-
-fn read_recorded_stage_paths(repo: &Path, merged_path: &str) -> Vec<String> {
-    let dump_path = repo.join(format!("{merged_path}.env"));
-    let raw = fs::read_to_string(&dump_path).unwrap_or_else(|e| {
-        panic!(
-            "failed to read stage-path dump {}: {e}",
-            dump_path.display()
-        )
-    });
-    raw.lines().map(ToOwned::to_owned).collect()
-}
-
-fn has_unmerged_entries_for_path(repo: &Path, path: &str) -> bool {
-    let output = run_git_capture(repo, &["ls-files", "-u", "--", path]);
-    !output.stdout.is_empty()
 }
 
 fn stage_zero_gitlink_oid(repo: &Path, path: &str) -> Option<String> {
@@ -460,28 +192,6 @@ fn stage_zero_gitlink_oid(repo: &Path, path: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// Create a repo with a genuine merge conflict (overlapping changes).
-fn setup_overlapping_conflict(repo: &Path) {
-    setup_overlapping_conflict_at_path(repo, "file.txt");
-}
-
-/// Create a repo with a genuine merge conflict (overlapping changes) at a
-/// caller-provided path.
-fn setup_overlapping_conflict_at_path(repo: &Path, path: &str) {
-    let _timer = FixtureTimer::new("setup", "overlapping-conflict");
-    init_repo(repo);
-    import_conflict_base_and_theirs(repo, path, "aaa\nREMOTE\nccc\n", "feature: change line 2");
-    write_file(repo, path, "aaa\nLOCAL\nccc\n");
-    commit_all(repo, "main: change line 2");
-
-    // Merge will fail with a conflict.
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(
-        !output.status.success(),
-        "expected merge to fail with conflict"
-    );
 }
 
 /// Create a repo with a whitespace-only overlapping conflict that requires
@@ -512,33 +222,6 @@ fn setup_whitespace_only_conflict_at_path(repo: &Path, path: &str) {
     );
 }
 
-fn import_conflict_base_and_theirs(repo: &Path, path: &str, theirs: &str, message: &str) {
-    let mut command = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut command);
-    command.arg("-C").arg(repo);
-    import_linear_history(
-        &mut command,
-        "feature",
-        [
-            LinearCommit {
-                author: "You <you@example.com>",
-                timestamp: 1_600_000_000,
-                message: "base",
-                path,
-                contents: "aaa\nbbb\nccc\n",
-            },
-            LinearCommit {
-                author: "You <you@example.com>",
-                timestamp: 1_600_000_001,
-                message,
-                path,
-                contents: theirs,
-            },
-        ],
-    );
-    run_git(repo, &["checkout", "-B", "main", "feature^"]);
-}
-
 // ── Tests ────────────────────────────────────────────────────────────
 
 #[test]
@@ -547,24 +230,9 @@ fn git_mergetool_resolves_overlapping_conflict() {
     let repo = tmp.path();
 
     setup_overlapping_conflict(repo);
-    configure_gitcomet_mergetool(repo);
-
-    // Run git mergetool. Our tool will detect the conflict and write
-    // markers to MERGED, exiting 1.
+    configure_gitcomet_mergetool_preserve_output(repo, "");
     let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-
-    // The tool should have run (even if exit code is non-zero due to conflicts).
-    // Check that the MERGED file was written by our tool.
-    let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
-
-    // Our mergetool reads the actual BASE/LOCAL/REMOTE stage files and
-    // performs its own 3-way merge. For this overlapping conflict,
-    // it should write conflict markers.
-    assert!(
-        merged.contains("<<<<<<<") || merged.contains("LOCAL") || merged.contains("REMOTE"),
-        "expected mergetool to have processed file.txt\nmerged:\n{merged}\ngit output:\n{text}"
-    );
+    assert_conflict_text(repo, &output, "file.txt", "LOCAL", "REMOTE");
 }
 
 /// A failed Wayland preflight relaunches the GUI tool under X11. The parent
@@ -619,39 +287,6 @@ fn git_mergetool_gui_x11_fallback_reports_the_relaunched_tools_failure() {
     assert!(
         has_unmerged_entries_for_path(repo, "file.txt"),
         "a failed tool must leave the conflict unresolved\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_custom_cmd_copies_remote_to_merged() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-
-    let tool = "customcopy";
-    configure_mergetool_selection(repo, tool, None, None);
-    configure_mergetool_command(repo, tool, "cat \"$REMOTE\" > \"$MERGED\"");
-    configure_mergetool_trust_exit_code(repo, tool, true);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "expected custom mergetool command to resolve conflict\n{text}"
-    );
-
-    let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
-    assert_eq!(
-        merged, "aaa\nREMOTE\nccc\n",
-        "expected custom command to copy REMOTE into MERGED\n{text}"
-    );
-
-    let unmerged = run_git_capture(repo, &["ls-files", "-u"]);
-    assert!(
-        unmerged.stdout.is_empty(),
-        "expected no unmerged index entries after custom command\n{}",
-        output_text(&unmerged)
     );
 }
 
@@ -747,6 +382,7 @@ fn git_mergetool_kdiff3_path_override_records_real_argv_shape() {
     // about argv shape capture, not final mergetool resolution status.
 
     let args = read_recorded_argv(&argv_log);
+    fs::remove_file(&argv_log).expect("remove the recorded kdiff3 arguments");
     assert!(
         !args.is_empty(),
         "expected argv recorder to capture kdiff3 invocation args\n{text}"
@@ -964,18 +600,14 @@ fn git_mergetool_handles_path_with_spaces() {
         "expected merge conflict for spaced file"
     );
 
-    configure_gitcomet_mergetool(repo);
-
+    configure_gitcomet_mergetool_preserve_output(repo, "");
     let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-
-    let merged = fs::read_to_string(repo.join("docs/spaced name.txt")).unwrap();
-    // Tool should have processed the file despite spaces in path.
-    assert!(
-        merged.contains("local change")
-            || merged.contains("remote change")
-            || merged.contains("<<<<<<<"),
-        "expected mergetool to process spaced-path file\nmerged:\n{merged}\ngit output:\n{text}"
+    assert_conflict_text(
+        repo,
+        &output,
+        "docs/spaced name.txt",
+        "local change",
+        "remote change",
     );
 }
 
@@ -1003,18 +635,9 @@ fn git_mergetool_handles_unicode_path() {
         "expected merge conflict for unicode path"
     );
 
-    configure_gitcomet_mergetool(repo);
-
+    configure_gitcomet_mergetool_preserve_output(repo, "");
     let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-
-    let merged = fs::read_to_string(repo.join(unicode_path)).unwrap();
-    assert!(
-        merged.contains("local change")
-            || merged.contains("remote change")
-            || merged.contains("<<<<<<<"),
-        "expected mergetool to process unicode-path file\nmerged:\n{merged}\ngit output:\n{text}"
-    );
+    assert_conflict_text(repo, &output, unicode_path, "local change", "remote change");
 }
 
 #[test]
@@ -1040,19 +663,14 @@ fn git_mergetool_works_from_subdirectory() {
         "expected merge conflict for nested file"
     );
 
-    configure_gitcomet_mergetool(repo);
-
-    // Run from subdirectory.
-    let subdir = repo.join("sub/dir");
-    let output = run_git_capture_in(&subdir, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-
-    let merged = fs::read_to_string(repo.join("sub/dir/nested.txt")).unwrap();
-    assert!(
-        merged.contains("local content")
-            || merged.contains("remote content")
-            || merged.contains("<<<<<<<"),
-        "expected mergetool to process file from subdirectory\nmerged:\n{merged}\ngit output:\n{text}"
+    configure_gitcomet_mergetool_preserve_output(repo, "");
+    let output = run_git_capture_in(&repo.join("sub/dir"), &["mergetool", "--no-prompt"]);
+    assert_conflict_text(
+        repo,
+        &output,
+        "sub/dir/nested.txt",
+        "local content",
+        "remote content",
     );
 }
 
@@ -1077,88 +695,14 @@ fn git_mergetool_handles_add_add_conflict() {
     let output = run_git_capture(repo, &["merge", "feature"]);
     assert!(!output.status.success(), "expected add/add merge conflict");
 
-    configure_gitcomet_mergetool(repo);
-
+    configure_gitcomet_mergetool_preserve_output(repo, "");
     let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-
-    let merged = fs::read_to_string(repo.join("new_file.txt")).unwrap();
-    // For add/add, BASE is empty. Our tool treats this as empty base,
-    // resulting in a conflict (both sides added different content).
-    assert!(
-        merged.contains("added by local")
-            || merged.contains("added by remote")
-            || merged.contains("<<<<<<<"),
-        "expected mergetool to handle add/add conflict\nmerged:\n{merged}\ngit output:\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_add_add_provides_empty_base_stage_file() {
-    // Portability parity with git t7610 "no-base file":
-    // for add/add conflicts, the tool should still receive a BASE stage path
-    // and report it as an empty stage file (size 0).
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "README", "init\n");
-    commit_all(repo, "initial");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "new_file.txt", "added by remote\n");
-    commit_all(repo, "feature: add new_file");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "new_file.txt", "added by local\n");
-    commit_all(repo, "main: add new_file");
-
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(!output.status.success(), "expected add/add merge conflict");
-
-    configure_stage_metadata_recording_mergetool(repo, "recorder");
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "expected git mergetool to resolve add/add conflict\n{text}"
-    );
-
-    let dump = fs::read_to_string(repo.join("new_file.txt.env"))
-        .expect("read add/add stage metadata dump");
-    let lines: Vec<&str> = dump.lines().collect();
-    assert!(lines.len() >= 4, "expected stage metadata dump\n{text}");
-
-    let base_var = lines[0].to_string();
-    assert!(
-        !base_var.is_empty(),
-        "expected BASE to be a stage file path, got empty value\n{text}"
-    );
-    assert!(
-        base_var.contains("_BASE_"),
-        "expected BASE stage filename marker in path, got: {base_var}\n{text}"
-    );
-
-    let local_var = lines[1];
-    let remote_var = lines[2];
-    assert!(
-        !local_var.is_empty() && !remote_var.is_empty(),
-        "expected LOCAL/REMOTE stage paths to be non-empty\n{text}"
-    );
-
-    let base_size_line = lines
-        .iter()
-        .find(|line| line.starts_with("BASE_SIZE="))
-        .copied()
-        .unwrap_or("BASE_SIZE=MISSING");
-    let base_size = base_size_line
-        .strip_prefix("BASE_SIZE=")
-        .map(str::trim)
-        .and_then(|value| value.parse::<u64>().ok());
-    assert!(
-        base_size == Some(0),
-        "expected add/add BASE stage file size to be 0, got {base_size_line}\n{text}\n{dump}"
+    assert_conflict_text(
+        repo,
+        &output,
+        "new_file.txt",
+        "added by local",
+        "added by remote",
     );
 }
 
@@ -1209,222 +753,6 @@ fn git_mergetool_trust_exit_code_conflict_preserves_unmerged_state() {
 }
 
 #[test]
-fn git_mergetool_no_trust_exit_code_unchanged_output_stays_unresolved() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-    configure_mergetool_selection(repo, "fake", None, None);
-    configure_mergetool_command(repo, "fake", "echo TOOL=fake >&2; :");
-    configure_mergetool_trust_exit_code(repo, "fake", false);
-
-    let original = fs::read(repo.join("file.txt")).unwrap();
-    // --no-prompt suppresses the launch prompt, but Git still asks whether an
-    // unchanged merge succeeded. Supply a real pipe with an explicit refusal
-    // instead of relying on the Windows shell's handling of a null stdin.
-    let output = run_git_with_stdin_and_env(
-        repo,
-        &["mergetool", "--no-prompt", "--tool", "fake"],
-        "n\n",
-        &[("GIT_TRACE", "1"), ("GIT_TRACE2", "1")],
-    );
-    let text = output_text(&output);
-
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .any(|line| line == "TOOL=fake"),
-        "git mergetool stopped before the fake tool ran (status: {})\n{text}",
-        output.status
-    );
-    assert!(
-        !output.status.success(),
-        "expected git mergetool to fail when trustExitCode=false and output is unchanged (status: {})\n{text}",
-        output.status
-    );
-    assert!(
-        text.contains("seems unchanged"),
-        "expected unchanged-output warning in git output\n{text}"
-    );
-    assert!(
-        text.contains("Was the merge successful"),
-        "expected no-trust follow-up prompt in git output\n{text}"
-    );
-    assert_eq!(
-        fs::read(repo.join("file.txt")).unwrap(),
-        original,
-        "expected the unresolved merge contents to be preserved\n{text}"
-    );
-
-    let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
-    assert!(
-        merged.contains("<<<<<<<"),
-        "expected conflict markers to remain when fake tool leaves output unchanged\nmerged:\n{merged}\n{text}"
-    );
-
-    let status = run_git_capture(repo, &["status", "--porcelain"]);
-    let status_text = String::from_utf8_lossy(&status.stdout);
-    assert!(
-        status_text.contains("UU") || status_text.contains("AA"),
-        "expected unresolved conflict after unchanged fake tool output\nstatus:\n{status_text}\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_no_trust_exit_code_changed_output_resolves_conflict() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-    configure_mergetool_selection(repo, "fake", None, None);
-    configure_mergetool_command(
-        repo,
-        "fake",
-        // Use an explicit success exit so behavior does not depend on Git's
-        // trustExitCode=false handling for non-zero tool exits.
-        //
-        // With trustExitCode=false, upstream git-mergetool does not compare
-        // file contents. It checks whether MERGED is newer than BACKUP using
-        // `test -nt`. On some platforms/runners this can be same-tick and
-        // falsely report "seems unchanged" even after writing new content.
-        "echo TOOL=fake >&2; cat \"$REMOTE\" > \"$MERGED\"; sleep 1; touch \"$MERGED\"; exit 0",
-    );
-    configure_mergetool_trust_exit_code(repo, "fake", false);
-
-    // Capture Git's setup commands as well as the tool output: an early shell
-    // failure can otherwise report only "Merging: file.txt", hiding whether
-    // the tool ran at all. Successful tests keep this trace captured.
-    let output = run_git_capture_with_env(
-        repo,
-        &["mergetool", "--no-prompt", "--tool", "fake"],
-        &[("GIT_TRACE", "1"), ("GIT_TRACE2", "1")],
-    );
-    let text = output_text(&output);
-
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .any(|line| line == "TOOL=fake"),
-        "git mergetool stopped before the fake tool ran (status: {})\n{text}",
-        output.status
-    );
-    assert!(
-        output.status.success(),
-        "expected git mergetool to accept changed output when trustExitCode=false (status: {})\n{text}",
-        output.status
-    );
-    assert!(
-        !text.contains("Was the merge successful"),
-        "did not expect no-trust prompt when fake tool changed MERGED\n{text}"
-    );
-
-    let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
-    assert_eq!(merged, "aaa\nREMOTE\nccc\n");
-
-    let status = run_git_capture(repo, &["status", "--porcelain"]);
-    let status_text = String::from_utf8_lossy(&status.stdout);
-    assert!(
-        !status_text.contains("UU") && !status_text.contains("AA"),
-        "expected conflict to be cleared after fake tool changed output\nstatus:\n{status_text}\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_trust_exit_code_deleted_output_resolves_conflict() {
-    // External tools can resolve by deleting MERGED (e.g. remove file outcome).
-    // With trustExitCode=true, git should accept exit-code success, clear the
-    // conflict, and stage file deletion.
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-    configure_mergetool_selection(repo, "fake", None, None);
-    configure_mergetool_command(repo, "fake", "rm -f \"$MERGED\"; exit 0");
-    configure_mergetool_trust_exit_code(repo, "fake", true);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "fake"]);
-    let text = output_text(&output);
-
-    assert!(
-        output.status.success(),
-        "expected git mergetool to accept deleted output when trustExitCode=true\n{text}"
-    );
-    assert!(
-        !text.contains("Was the merge successful"),
-        "did not expect no-trust prompt when trustExitCode=true\n{text}"
-    );
-    assert!(
-        !repo.join("file.txt").exists(),
-        "expected MERGED path to be deleted by fake tool\n{text}"
-    );
-    assert!(
-        !has_unmerged_entries_for_path(repo, "file.txt"),
-        "expected no unmerged entries after delete-output resolution\n{text}"
-    );
-
-    let status = run_git_capture(repo, &["status", "--porcelain"]);
-    let status_text = String::from_utf8_lossy(&status.stdout);
-    assert!(
-        status_text
-            .lines()
-            .any(|line| line.starts_with("D ") && line.ends_with("file.txt")),
-        "expected staged deletion after delete-output resolution\nstatus:\n{status_text}\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_no_trust_exit_code_deleted_output_prompts_and_stays_unresolved() {
-    // With trustExitCode=false, upstream git does not treat deleted MERGED as
-    // a changed-resolution signal in this flow: it restores backup content,
-    // prompts, and leaves the conflict unresolved.
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-    configure_mergetool_selection(repo, "fake", None, None);
-    configure_mergetool_command(repo, "fake", "rm -f \"$MERGED\"; exit 1");
-    configure_mergetool_trust_exit_code(repo, "fake", false);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "fake"]);
-    let text = output_text(&output);
-
-    assert!(
-        !output.status.success(),
-        "expected git mergetool to fail for delete-output with trustExitCode=false\n{text}"
-    );
-    assert!(
-        text.contains("seems unchanged"),
-        "expected unchanged-output warning in git output\n{text}"
-    );
-    assert!(
-        text.contains("Was the merge successful"),
-        "expected no-trust follow-up prompt in git output\n{text}"
-    );
-    assert!(
-        repo.join("file.txt").exists(),
-        "expected MERGED path to be restored by git after failed run\n{text}"
-    );
-
-    let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
-    assert!(
-        merged.contains("<<<<<<<"),
-        "expected conflict markers to remain after failed delete-output run\nmerged:\n{merged}\n{text}"
-    );
-
-    assert!(
-        has_unmerged_entries_for_path(repo, "file.txt"),
-        "expected unmerged entries to remain after failed delete-output run\n{text}"
-    );
-
-    let status = run_git_capture(repo, &["status", "--porcelain"]);
-    let status_text = String::from_utf8_lossy(&status.stdout);
-    assert!(
-        status_text.contains("UU") || status_text.contains("AA"),
-        "expected unresolved conflict after failed delete-output run\nstatus:\n{status_text}\n{text}"
-    );
-}
-
-#[test]
 fn git_mergetool_multiple_conflicted_files() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
@@ -1447,90 +775,10 @@ fn git_mergetool_multiple_conflicted_files() {
     let output = run_git_capture(repo, &["merge", "feature"]);
     assert!(!output.status.success(), "expected merge conflict");
 
-    configure_gitcomet_mergetool(repo);
-
+    configure_gitcomet_mergetool_preserve_output(repo, "");
     let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-
-    // Both files should have been processed by the mergetool.
-    let alpha = fs::read_to_string(repo.join("alpha.txt")).unwrap();
-    let beta = fs::read_to_string(repo.join("beta.txt")).unwrap();
-
-    assert!(
-        alpha.contains("<<<<<<<")
-            || alpha.contains("local alpha")
-            || alpha.contains("remote alpha"),
-        "expected alpha.txt to be processed\nalpha:\n{alpha}\ngit output:\n{text}"
-    );
-    assert!(
-        beta.contains("<<<<<<<") || beta.contains("local beta") || beta.contains("remote beta"),
-        "expected beta.txt to be processed\nbeta:\n{beta}\ngit output:\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_pathspec_resolves_only_selected_conflict() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "alpha.txt", "base alpha\n");
-    write_file(repo, "beta.txt", "base beta\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "alpha.txt", "remote alpha\n");
-    write_file(repo, "beta.txt", "remote beta\n");
-    commit_all(repo, "feature: change both");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "alpha.txt", "local alpha\n");
-    write_file(repo, "beta.txt", "local beta\n");
-    commit_all(repo, "main: change both");
-
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(!output.status.success(), "expected merge conflict");
-
-    configure_mergetool_selection(repo, "fake", None, None);
-    configure_mergetool_command(
-        repo,
-        "fake",
-        "echo TOOL=fake >&2; cat \"$REMOTE\" > \"$MERGED\"",
-    );
-    configure_mergetool_trust_exit_code(repo, "fake", true);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--", "alpha.txt"]);
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "expected pathspec-targeted mergetool run to succeed\n{text}"
-    );
-    assert!(
-        text.contains("TOOL=fake"),
-        "expected fake tool invocation marker\n{text}"
-    );
-
-    let alpha = fs::read_to_string(repo.join("alpha.txt")).unwrap();
-    let beta = fs::read_to_string(repo.join("beta.txt")).unwrap();
-    assert_eq!(
-        alpha, "remote alpha\n",
-        "expected selected path to be resolved using fake tool"
-    );
-    assert!(
-        beta.contains("<<<<<<<") && beta.contains("local beta") && beta.contains("remote beta"),
-        "expected non-selected conflicted path to remain unresolved\nbeta:\n{beta}\n{text}"
-    );
-
-    let unmerged = run_git_capture(repo, &["ls-files", "-u"]);
-    let unmerged_text = String::from_utf8_lossy(&unmerged.stdout);
-    assert!(
-        !unmerged_text.contains("alpha.txt"),
-        "expected selected path to be resolved in index\n{unmerged_text}"
-    );
-    assert!(
-        unmerged_text.contains("beta.txt"),
-        "expected non-selected path to remain unmerged\n{unmerged_text}"
-    );
+    assert_conflict_text(repo, &output, "alpha.txt", "local alpha", "remote alpha");
+    assert_conflict_text(repo, &output, "beta.txt", "local beta", "remote beta");
 }
 
 #[test]
@@ -1556,566 +804,19 @@ fn git_mergetool_crlf_content_preserved() {
     let output = run_git_capture(repo, &["merge", "feature"]);
     assert!(!output.status.success(), "expected CRLF merge conflict");
 
-    configure_gitcomet_mergetool(repo);
-
+    configure_gitcomet_mergetool_preserve_output(repo, "");
     let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-
-    let merged_bytes = fs::read(repo.join("crlf.txt")).unwrap();
-    let merged = String::from_utf8_lossy(&merged_bytes);
-
-    // The tool should have processed the file. Content should still
-    // contain CRLF sequences from the original input.
+    assert_gitcomet_conflict(&output, "crlf.txt");
+    let merged = fs::read_to_string(repo.join("crlf.txt")).unwrap();
+    assert!(merged.starts_with("<<<<<<< "), "{merged:?}");
     assert!(
-        merged.contains("\r\n"),
-        "expected CRLF to be preserved in merged output\nmerged:\n{merged}\ngit output:\n{text}"
+        merged.contains("\r\nlocal1\r\n=======\r\nremote1\r\n>>>>>>> "),
+        "{merged:?}"
     );
-}
-
-// ── writeToTemp path semantics parity ───────────────────────────────
-
-#[test]
-fn git_mergetool_write_to_temp_true_uses_absolute_stage_paths() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-    configure_stage_path_recording_mergetool(repo, "stagepaths");
-    run_git(repo, &["config", "mergetool.writeToTemp", "true"]);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "stagepaths"]);
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "git mergetool failed for writeToTemp=true\n{text}"
-    );
-
-    let vars = read_recorded_stage_paths(repo, "file.txt");
-    assert_eq!(
-        vars.len(),
-        3,
-        "expected BASE/LOCAL/REMOTE stage paths\n{text}"
-    );
-    for var in vars {
-        assert!(
-            is_effectively_absolute_path(&var),
-            "writeToTemp=true should provide absolute stage paths, got: {var}\n{text}"
-        );
-        assert!(
-            !var.starts_with("./"),
-            "writeToTemp=true should not use ./-prefixed stage paths, got: {var}\n{text}"
-        );
-    }
-}
-
-#[test]
-fn git_mergetool_write_to_temp_false_uses_workdir_prefixed_stage_paths() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-    configure_stage_path_recording_mergetool(repo, "stagepaths");
-    run_git(repo, &["config", "mergetool.writeToTemp", "false"]);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "stagepaths"]);
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "git mergetool failed for writeToTemp=false\n{text}"
-    );
-
-    let vars = read_recorded_stage_paths(repo, "file.txt");
-    assert_eq!(
-        vars.len(),
-        3,
-        "expected BASE/LOCAL/REMOTE stage paths\n{text}"
-    );
-    for var in vars {
-        assert!(
-            var.starts_with("./"),
-            "writeToTemp=false should provide ./-prefixed stage paths, got: {var}\n{text}"
-        );
-    }
-}
-
-// ── diff.orderFile ordering parity ───────────────────────────────────
-
-#[test]
-fn git_mergetool_honors_diff_order_file_configuration() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_order_file_conflict(repo);
-    write_file(repo, "order-file", "b\na\n");
-    run_git(repo, &["config", "diff.orderFile", "order-file"]);
-
-    let order_log = repo.join(".mergetool-order.log");
-    configure_recording_mergetool(repo, "ordercheck", &order_log);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "ordercheck"]);
-    let text = output_text(&output);
-    assert!(output.status.success(), "git mergetool failed\n{text}");
-
-    let order = read_recorded_merge_order(&order_log);
-    assert_eq!(order, vec!["b", "a"], "unexpected merge order\n{text}");
-}
-
-#[test]
-fn git_mergetool_o_flag_overrides_diff_order_file() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_order_file_conflict(repo);
-    write_file(repo, "order-file", "b\na\n");
-    write_file(repo, "cli-order-file", "a\nb\n");
-    run_git(repo, &["config", "diff.orderFile", "order-file"]);
-
-    let order_log = repo.join(".mergetool-order.log");
-    configure_recording_mergetool(repo, "ordercheck", &order_log);
-
-    let output = run_git_capture(
-        repo,
-        &[
-            "mergetool",
-            "-Ocli-order-file",
-            "--no-prompt",
-            "--tool",
-            "ordercheck",
-        ],
-    );
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "git mergetool with -O override failed\n{text}"
-    );
-
-    let order = read_recorded_merge_order(&order_log);
-    assert_eq!(order, vec!["a", "b"], "unexpected merge order\n{text}");
-}
-
-// ── Tool-help discoverability ────────────────────────────────────────
-
-#[test]
-fn git_mergetool_tool_help_lists_gitcomet_tool() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    configure_gitcomet_mergetool(repo);
-
-    let mut command = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut command);
-    let output = capture_tool_help(command.arg("-C").arg(repo), "mergetool");
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "git mergetool --tool-help failed\n{text}"
-    );
-    assert!(
-        text.contains("gitcomet"),
-        "expected gitcomet tool name in --tool-help output\n{text}"
-    );
-}
-
-// ── GUI tool selection parity ────────────────────────────────────────
-
-#[test]
-fn git_mergetool_gui_default_auto_prefers_gui_tool_when_display_set() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "file.txt", "base\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "file.txt", "remote\n");
-    commit_all(repo, "feature change");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "file.txt", "local\n");
-    commit_all(repo, "main change");
-
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(!output.status.success(), "expected merge conflict");
-
-    // Configure two tools with distinct markers.
-    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
-    configure_mergetool_trust_exit_code(repo, "cli", true);
-    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
-    configure_mergetool_trust_exit_code(repo, "gui", true);
-    configure_mergetool_selection(repo, "cli", Some("gui"), Some("auto"));
-
-    // With DISPLAY set, guiDefault=auto should select the GUI tool.
-    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], Some(":99"));
-    let text = output_text(&output);
-    assert!(
-        text.contains("TOOL=gui"),
-        "expected gui tool selection with DISPLAY set\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_gui_default_auto_prefers_cli_tool_without_display() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "file.txt", "base\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "file.txt", "remote\n");
-    commit_all(repo, "feature change");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "file.txt", "local\n");
-    commit_all(repo, "main change");
-
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(!output.status.success(), "expected merge conflict");
-
-    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
-    configure_mergetool_trust_exit_code(repo, "cli", true);
-    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
-    configure_mergetool_trust_exit_code(repo, "gui", true);
-    configure_mergetool_selection(repo, "cli", Some("gui"), Some("auto"));
-
-    // Without DISPLAY, guiDefault=auto should select the CLI tool.
-    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], None);
-    let text = output_text(&output);
-    assert!(
-        text.contains("TOOL=cli"),
-        "expected cli tool selection without DISPLAY\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_gui_default_true_prefers_gui_tool_without_display() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-
-    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
-    configure_mergetool_trust_exit_code(repo, "cli", true);
-    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
-    configure_mergetool_trust_exit_code(repo, "gui", true);
-    configure_mergetool_selection(repo, "cli", Some("gui"), Some("true"));
-
-    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], None);
-    let text = output_text(&output);
-    assert!(output.status.success(), "git mergetool failed\n{text}");
-    assert!(
-        text.contains("TOOL=gui"),
-        "expected gui tool selection when guiDefault=true\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_gui_default_false_prefers_cli_tool_with_display() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-
-    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
-    configure_mergetool_trust_exit_code(repo, "cli", true);
-    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
-    configure_mergetool_trust_exit_code(repo, "gui", true);
-    configure_mergetool_selection(repo, "cli", Some("gui"), Some("false"));
-
-    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], Some(":99"));
-    let text = output_text(&output);
-    assert!(output.status.success(), "git mergetool failed\n{text}");
-    assert!(
-        text.contains("TOOL=cli"),
-        "expected regular tool selection when guiDefault=false\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_gui_flag_overrides_selection() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "file.txt", "base\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "file.txt", "remote\n");
-    commit_all(repo, "feature change");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "file.txt", "local\n");
-    commit_all(repo, "main change");
-
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(!output.status.success(), "expected merge conflict");
-
-    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
-    configure_mergetool_trust_exit_code(repo, "cli", true);
-    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
-    configure_mergetool_trust_exit_code(repo, "gui", true);
-    // guiDefault=false, but --gui flag should override.
-    configure_mergetool_selection(repo, "cli", Some("gui"), Some("false"));
-
-    let output = run_git_capture_with_display(repo, &["mergetool", "--gui", "--no-prompt"], None);
-    let text = output_text(&output);
-    assert!(
-        text.contains("TOOL=gui"),
-        "expected --gui to force gui tool selection\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_no_gui_flag_overrides_gui_default_true() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "file.txt", "base\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "file.txt", "remote\n");
-    commit_all(repo, "feature change");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "file.txt", "local\n");
-    commit_all(repo, "main change");
-
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(!output.status.success(), "expected merge conflict");
-
-    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
-    configure_mergetool_trust_exit_code(repo, "cli", true);
-    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
-    configure_mergetool_trust_exit_code(repo, "gui", true);
-    // guiDefault=true, but --no-gui flag should override.
-    configure_mergetool_selection(repo, "cli", Some("gui"), Some("true"));
-
-    let output =
-        run_git_capture_with_display(repo, &["mergetool", "--no-gui", "--no-prompt"], Some(":99"));
-    let text = output_text(&output);
-    assert!(
-        text.contains("TOOL=cli"),
-        "expected --no-gui to force regular tool selection\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_gui_fallback_when_no_guitool_configured() {
-    // When --gui is specified but no merge.guitool is configured,
-    // git falls back to merge.tool.
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "file.txt", "base\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "file.txt", "remote\n");
-    commit_all(repo, "feature change");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "file.txt", "local\n");
-    commit_all(repo, "main change");
-
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(!output.status.success(), "expected merge conflict");
-
-    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
-    configure_mergetool_trust_exit_code(repo, "cli", true);
-    // Only merge.tool set, no merge.guitool.
-    configure_mergetool_selection(repo, "cli", None, None);
-
-    let output =
-        run_git_capture_with_display(repo, &["mergetool", "--gui", "--no-prompt"], Some(":99"));
-    let text = output_text(&output);
-    // Git falls back to merge.tool when no guitool is configured.
-    assert!(
-        text.contains("TOOL=cli"),
-        "expected fallback to merge.tool when no guitool configured\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_gui_default_true_fallback_when_no_guitool_configured() {
-    // Even with guiDefault=true, git mergetool should fall back to merge.tool
-    // if no merge.guitool is configured.
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    setup_overlapping_conflict(repo);
-
-    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
-    configure_mergetool_trust_exit_code(repo, "cli", true);
-    // Only merge.tool set, no merge.guitool — but guiDefault=true.
-    configure_mergetool_selection(repo, "cli", None, Some("true"));
-
-    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], Some(":99"));
-    let text = output_text(&output);
-    assert!(
-        text.contains("TOOL=cli"),
-        "expected fallback to merge.tool with guiDefault=true and no merge.guitool\n{text}"
-    );
-}
-
-// ── Nonexistent tool error handling ──────────────────────────────────
-
-#[test]
-fn git_mergetool_nonexistent_tool_reports_error() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "file.txt", "base\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "file.txt", "remote\n");
-    commit_all(repo, "feature change");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "file.txt", "local\n");
-    commit_all(repo, "main change");
-
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(!output.status.success(), "expected merge conflict");
-
-    // Configure a tool that points to a nonexistent command.
-    run_git(repo, &["config", "merge.tool", "nonexistent_tool_xyz"]);
-    run_git(
-        repo,
-        &[
-            "config",
-            "mergetool.nonexistent_tool_xyz.cmd",
-            "/absolutely/nonexistent/binary --merge",
-        ],
-    );
-    run_git(
-        repo,
-        &[
-            "config",
-            "mergetool.nonexistent_tool_xyz.trustExitCode",
-            "true",
-        ],
-    );
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
-
-    // Git should report failure when the tool command fails to execute.
-    assert!(
-        !output.status.success(),
-        "expected git mergetool to fail with nonexistent tool\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_absent_tool_reports_cmd_not_set_error() {
-    // Portability parity with git t7610: explicit --tool=<name> without a
-    // configured mergetool.<name>.cmd should fail with actionable text.
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "file.txt", "base\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    write_file(repo, "file.txt", "remote\n");
-    commit_all(repo, "feature change");
-
-    run_git(repo, &["checkout", "main"]);
-    write_file(repo, "file.txt", "local\n");
-    commit_all(repo, "main change");
-
-    let merge_output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(
-        !merge_output.status.success(),
-        "expected merge conflict before mergetool"
-    );
-
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "absent"]);
-    let text = output_text(&output);
-    let text_lower = text.to_ascii_lowercase();
-
-    assert!(
-        !output.status.success(),
-        "expected git mergetool --tool absent to fail\n{text}"
-    );
-    let absent_diag = text_lower.contains("absent")
-        || text_lower.contains("cmd not set")
-        || text_lower.contains("unknown merge tool")
-        || text_lower.contains("unknown mergetool")
-        || text_lower.contains("no known")
-        || text_lower.contains("not available");
-    assert!(
-        absent_diag || has_unmerged_entries_for_path(repo, "file.txt"),
-        "expected missing-tool diagnostics or unresolved conflict to remain\n{text}"
-    );
+    assert!(merged.ends_with("\r\nline2\r\nline3\r\n"), "{merged:?}");
 }
 
 // ── Delete/delete conflict behavior ──────────────────────────────────
-
-#[test]
-fn git_mergetool_delete_delete_conflict_handling() {
-    // When both branches delete the same file, git mergetool handles
-    // this without invoking the external tool. The file just needs to
-    // be staged as deleted.
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    write_file(repo, "to_delete.txt", "content\n");
-    write_file(repo, "keep.txt", "kept\n");
-    commit_all(repo, "base");
-
-    run_git(repo, &["checkout", "-b", "feature"]);
-    run_git(repo, &["rm", "to_delete.txt"]);
-    // Also modify keep.txt to create a real merge (not fast-forward).
-    write_file(repo, "keep.txt", "feature version\n");
-    commit_all(repo, "feature: delete file and modify keep");
-
-    run_git(repo, &["checkout", "main"]);
-    run_git(repo, &["rm", "to_delete.txt"]);
-    write_file(repo, "keep.txt", "main version\n");
-    commit_all(repo, "main: delete file and modify keep");
-
-    let merge_output = run_git_capture(repo, &["merge", "feature"]);
-    // Depending on git version, both-deleted might auto-resolve or conflict.
-    // If the merge succeeds (both-deleted auto-resolved), skip the mergetool test.
-    if merge_output.status.success() {
-        // Both-deleted auto-resolved by git — verify file is gone.
-        assert!(
-            !repo.join("to_delete.txt").exists(),
-            "expected deleted file to stay deleted after merge"
-        );
-        return;
-    }
-
-    // Configure mergetool and attempt to resolve.
-    configure_mergetool_command(repo, "gitcomet", &mergetool_marker_cmd("gitcomet"));
-    configure_mergetool_trust_exit_code(repo, "gitcomet", true);
-    configure_mergetool_selection(repo, "gitcomet", None, None);
-
-    let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let _text = output_text(&output);
-
-    // After mergetool, the deleted file should not exist in the working tree.
-    // Git handles delete/delete internally (may prompt for d/m/a choices,
-    // or auto-resolve when both sides agree on deletion).
-    assert!(
-        !repo.join("to_delete.txt").exists(),
-        "expected both-deleted file to be removed after mergetool"
-    );
-}
 
 #[test]
 fn git_mergetool_delete_delete_choice_d_deletes_original_path() {
@@ -2191,88 +892,6 @@ fn git_mergetool_delete_delete_choice_a_aborts_with_nonzero() {
     assert!(
         !repo.join("a/a/file.txt").exists(),
         "expected original path to remain absent after abort\n{text}"
-    );
-}
-
-#[test]
-fn git_mergetool_keep_backup_delete_delete_no_errors() {
-    // Parity with git t7610: "mergetool produces no errors when keepBackup is used"
-    //
-    // When both branches rename a file from the same path to different
-    // destinations, git sees a delete/delete conflict at the original path.
-    // With keepBackup=true, resolving via "d" (delete) should produce NO
-    // errors on stderr and the original directory should be cleaned up.
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-
-    // Create a file inside a nested directory: a/a/file.txt
-    fs::create_dir_all(repo.join("a/a")).unwrap();
-    write_file(repo, "a/a/file.txt", "one\ntwo\n3\n4\n");
-    commit_all(repo, "base file");
-
-    // Branch move-to-b: rename a/a/file.txt -> b/b/file.txt (with edit)
-    run_git(repo, &["checkout", "-b", "move-to-b"]);
-    fs::create_dir_all(repo.join("b/b")).unwrap();
-    run_git(repo, &["mv", "a/a/file.txt", "b/b/file.txt"]);
-    write_file(repo, "b/b/file.txt", "one\ntwo\n4\n");
-    commit_all(repo, "move to b");
-
-    // Branch move-to-c: rename a/a/file.txt -> c/c/file.txt (with edit)
-    run_git(repo, &["checkout", "main"]);
-    run_git(repo, &["checkout", "-b", "move-to-c"]);
-    fs::create_dir_all(repo.join("c/c")).unwrap();
-    run_git(repo, &["mv", "a/a/file.txt", "c/c/file.txt"]);
-    write_file(repo, "c/c/file.txt", "one\ntwo\n3\n");
-    commit_all(repo, "move to c");
-
-    // Merge move-to-b into move-to-c → creates delete/delete at a/a/file.txt
-    let merge_output = run_git_capture(repo, &["merge", "move-to-b"]);
-    if merge_output.status.success() {
-        // Git auto-resolved the rename/rename — skip this test.
-        return;
-    }
-
-    // Configure mergetool with keepBackup=true (the setting under test).
-    configure_mergetool_command(repo, "gitcomet", &mergetool_marker_cmd("gitcomet"));
-    configure_mergetool_trust_exit_code(repo, "gitcomet", true);
-    run_git(repo, &["config", "merge.tool", "gitcomet"]);
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "true"]);
-
-    // Resolve with "d" (delete) for the delete/delete conflict at the
-    // original path, and "d" again for any rename/rename prompts git may
-    // present. Pipe enough answers for all prompts git may ask.
-    let output = run_git_with_stdin(repo, &["mergetool", "--no-prompt"], "d\nd\nd\nd\n");
-
-    // Key assertion: stderr must be empty (no errors from keepBackup
-    // interacting with delete/delete cleanup).
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    // Filter out git's own informational messages (e.g. "Merging:") —
-    // only assert that no error lines are present.
-    let error_lines: Vec<&str> = stderr
-        .lines()
-        .filter(|line| {
-            let l = line.trim();
-            // Skip empty lines and known git informational output.
-            !l.is_empty()
-                && !l.starts_with("Merging")
-                && !l.starts_with("Normal merge")
-                && !l.starts_with("Deleted merge")
-                && !l.starts_with("TOOL=")
-        })
-        .collect();
-    assert!(
-        error_lines.is_empty(),
-        "expected no errors on stderr with keepBackup=true for delete/delete conflict\nstderr lines: {error_lines:?}\nfull stderr:\n{stderr}"
-    );
-
-    // The original directory "a" should have been cleaned up.
-    // (Git removes it when the file inside is deleted.)
-    assert!(
-        !repo.join("a/a/file.txt").exists(),
-        "expected original file a/a/file.txt to be gone after delete resolution"
     );
 }
 
@@ -2503,25 +1122,12 @@ fn git_mergetool_symlink_alongside_normal_file_conflict() {
     commit_all(repo, "main: change both");
 
     let merge_out = run_git_capture(repo, &["merge", "feature"]);
-    if merge_out.status.success() {
-        return;
-    }
+    assert!(!merge_out.status.success(), "expected a merge conflict");
 
-    configure_gitcomet_mergetool(repo);
-
-    // Pipe "l\n" for the symlink prompt. The normal file conflict
-    // will be processed by our external tool automatically.
+    configure_gitcomet_mergetool_preserve_output(repo, "");
     let output = run_git_with_stdin(repo, &["mergetool", "--no-prompt"], "l\n");
+    assert_conflict_text(repo, &output, "normal.txt", "local", "remote");
     let text = output_text(&output);
-
-    // Verify the normal file was processed by our mergetool.
-    let normal_content = fs::read_to_string(repo.join("normal.txt")).unwrap();
-    assert!(
-        normal_content.contains("local")
-            || normal_content.contains("remote")
-            || normal_content.contains("<<<<<<<"),
-        "expected external tool to process normal file conflict\nnormal.txt:\n{normal_content}\ngit output:\n{text}"
-    );
 
     // Verify the symlink was resolved by git's internal handler.
     let target = fs::read_link(repo.join("link"));
@@ -3035,25 +1641,18 @@ fn git_mergetool_submodule_alongside_normal_file_conflict() {
     );
 
     let merge_out = run_git_capture(&repo, &["merge", "feature"]);
-    if merge_out.status.success() {
-        return;
-    }
+    assert!(!merge_out.status.success(), "expected a merge conflict");
 
-    configure_gitcomet_mergetool(&repo);
-
-    // Answer "l" for the submodule prompt. The normal file conflict
-    // will be handled by our external tool.
+    configure_gitcomet_mergetool_preserve_output(&repo, "");
     let output = run_git_with_stdin(&repo, &["mergetool", "--no-prompt"], "l\n");
-    let text = output_text(&output);
-
-    // Verify the normal file was processed by our mergetool.
-    let normal_content = fs::read_to_string(repo.join("normal.txt")).unwrap();
-    assert!(
-        normal_content.contains("local")
-            || normal_content.contains("remote")
-            || normal_content.contains("<<<<<<<"),
-        "expected external tool to process normal file conflict\nnormal.txt:\n{normal_content}\ngit output:\n{text}"
+    assert_conflict_text(
+        &repo,
+        &output,
+        "normal.txt",
+        "local change",
+        "remote change",
     );
+    let text = output_text(&output);
 
     // Verify the submodule was resolved.
     let submod_head = run_git_capture(&repo.join("submod"), &["rev-parse", "HEAD"]);
@@ -3437,26 +2036,6 @@ fn git_mergetool_directory_vs_submodule_conflict() {
 }
 
 // ── Git config fallback tests ──────────────────────────────────────
-//
-// Conflictstyle assertions only need the MERGED content written by gitcomet.
-// Run gitcomet and then force a zero exit to avoid Git-version-dependent
-// behavior around trustExitCode=false with non-zero tool exits.
-fn configure_gitcomet_mergetool_preserve_output(repo: &Path) {
-    let bin = gitcomet_bin();
-    let bin_q = shell_quote(&bin.to_string_lossy());
-    let cmd = format!(
-        "{bin_q} mergetool --base \"$BASE\" --local \"$LOCAL\" --remote \"$REMOTE\" --merged \"$MERGED\"; exit 0"
-    );
-
-    run_git(repo, &["config", "merge.tool", "gitcomet"]);
-    run_git(repo, &["config", "mergetool.gitcomet.cmd", &cmd]);
-    run_git(
-        repo,
-        &["config", "mergetool.gitcomet.trustExitCode", "true"],
-    );
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
-}
 
 fn setup_simple_overlapping_conflict(repo: &Path) {
     write_file(repo, "file.txt", "original\n");
@@ -3487,9 +2066,10 @@ fn git_mergetool_respects_merge_conflictstyle_zdiff3_from_git_config() {
     // Set zdiff3 via git config (no CLI flag).
     run_git(&repo, &["config", "merge.conflictstyle", "zdiff3"]);
 
-    configure_gitcomet_mergetool_preserve_output(&repo);
+    configure_gitcomet_mergetool_preserve_output(&repo, "");
 
     let output = run_git_capture(&repo, &["mergetool", "--no-prompt"]);
+    assert_gitcomet_conflict(&output, "file.txt");
     let text = output_text(&output);
 
     let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
@@ -3516,9 +2096,10 @@ fn git_mergetool_respects_merge_conflictstyle_diff3_from_git_config() {
     // Set diff3 via git config.
     run_git(&repo, &["config", "merge.conflictstyle", "diff3"]);
 
-    configure_gitcomet_mergetool_preserve_output(&repo);
+    configure_gitcomet_mergetool_preserve_output(&repo, "");
 
-    let _output = run_git_capture(&repo, &["mergetool", "--no-prompt"]);
+    let output = run_git_capture(&repo, &["mergetool", "--no-prompt"]);
+    assert_gitcomet_conflict(&output, "file.txt");
     let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
 
     // diff3 format should include base section with "original".
@@ -3688,31 +2269,14 @@ fn git_mergetool_cli_flag_overrides_git_config() {
     // Git config says zdiff3, but CLI flag overrides to merge.
     run_git(&repo, &["config", "merge.conflictstyle", "zdiff3"]);
 
-    // Configure mergetool with explicit --conflict-style merge flag.
-    let bin = gitcomet_bin();
-    let bin_q = shell_quote(&bin.to_string_lossy());
-    let cmd = format!(
-        "{bin_q} mergetool --conflict-style merge --base \"$BASE\" --local \"$LOCAL\" --remote \"$REMOTE\" --merged \"$MERGED\"; exit 0"
-    );
-    run_git(&repo, &["config", "merge.tool", "gitcomet"]);
-    run_git(&repo, &["config", "mergetool.gitcomet.cmd", &cmd]);
-    // Force success so this test does not depend on non-zero no-trust behavior.
-    run_git(
-        &repo,
-        &["config", "mergetool.gitcomet.trustExitCode", "true"],
-    );
-    run_git(&repo, &["config", "mergetool.prompt", "false"]);
-    run_git(&repo, &["config", "mergetool.keepBackup", "false"]);
-
-    let _output = run_git_capture(&repo, &["mergetool", "--no-prompt"]);
+    configure_gitcomet_mergetool_preserve_output(&repo, "--conflict-style merge");
+    let output = run_git_capture(&repo, &["mergetool", "--no-prompt"]);
+    assert_conflict_text(&repo, &output, "file.txt", "local change", "remote change");
     let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
-
-    // CLI flag "merge" should override config "zdiff3" — no base section.
     assert!(
         !merged.contains("|||||||"),
         "explicit --conflict-style merge should suppress base section, got:\n{merged}"
     );
-    assert!(merged.contains("<<<<<<<"), "should have conflict markers");
 }
 
 // ── Binary file conflict handling ────────────────────────────────────
@@ -3817,40 +2381,19 @@ fn git_mergetool_non_utf8_conflict_keeps_local_version() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().to_path_buf();
     setup_non_utf8_conflict(&repo);
-    configure_gitcomet_mergetool(&repo);
-
+    configure_gitcomet_mergetool_preserve_output(&repo, "");
     let output = run_git_capture(&repo, &["mergetool", "--no-prompt"]);
-    let text = output_text(&output);
+    assert_gitcomet_conflict(&output, "payload.dat");
 
+    let merged = fs::read(repo.join("payload.dat")).unwrap();
+    let conflict = b"\n\xFE\n=======\n\xFF\n>>>>>>> ";
+    assert!(merged.starts_with(b"prefix\n<<<<<<< "), "{merged:?}");
     assert!(
-        text.contains("binary")
-            || text.contains("Binary")
-            || text.contains("CONFLICT")
-            || text.contains("conflict"),
-        "expected conflict-related message in tool output, got:\n{text}"
+        merged
+            .windows(conflict.len())
+            .any(|bytes| bytes == conflict),
+        "{merged:?}"
     );
-
-    let merged_bytes = fs::read(repo.join("payload.dat")).unwrap();
-    let main_bytes: Vec<u8> = b"prefix\n\xFE\n".to_vec();
-    let has_conflict_markers = merged_bytes
-        .windows("<<<<<<<".len())
-        .any(|window| window == b"<<<<<<<");
-
-    if has_conflict_markers {
-        assert!(
-            merged_bytes.contains(&0xFE),
-            "expected local invalid byte to be preserved"
-        );
-        assert!(
-            merged_bytes.contains(&0xFF),
-            "expected remote invalid byte to be preserved when markers remain"
-        );
-    } else {
-        assert_eq!(
-            merged_bytes, main_bytes,
-            "non-UTF-8 conflict without markers should keep local (main) version in MERGED"
-        );
-    }
 }
 
 /// E2E: `git mergetool` with a binary file conflict alongside a text conflict

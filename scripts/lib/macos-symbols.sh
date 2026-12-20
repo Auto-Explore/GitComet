@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # macOS symbol extraction helpers for package-macos.sh. Sourced, not executed.
-# shellcheck disable=SC2154,SC2034  # repo_root, mode, arch, bin_src, symbols_abs are caller-defined; SYMBOL_INPUT is exported for the caller.
+# shellcheck disable=SC2154,SC2034  # repo_root, mode, arch, bin_src are caller-defined; SYMBOL_INPUT is exported for the caller.
 #
 # Requires the caller to have defined: bin_src (the packaged binary),
-# repo_root, mode (debug|release), arch, and symbols_abs (absolute store root).
+# repo_root, mode (debug|release), and arch. Pass the absolute store root as $1.
 # Emits the resolved dSYM input via SYMBOL_INPUT.
 #
 # The ordering is transactional: symbols are extracted while the build output
@@ -13,6 +13,7 @@
 # place once the checks pass.
 
 extract_macos_symbols() {
+  local symbols_abs="$1"
   # Read the .dSYM rather than the binary: with split-debuginfo = "packed" the
   # DWARF lives in the bundle, and the binary alone would yield symbols with no
   # line numbers.

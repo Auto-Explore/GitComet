@@ -296,27 +296,29 @@ jobs:
           fi
 
           repo_base_url=""
-          if [ -n "$storage_account" ] && [ "$storage_container" != '$web' ]; then
+          if [ -n "$storage_account" ] && [ "$storage_container" != "\$web" ]; then
             repo_base_url="https://${storage_account}.blob.core.windows.net/${storage_container}"
             if [ -n "$storage_prefix" ]; then
               repo_base_url="${repo_base_url}/${storage_prefix}"
             fi
           fi
 
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "storage_account=$storage_account" >> "$GITHUB_OUTPUT"
-          echo "storage_container=$storage_container" >> "$GITHUB_OUTPUT"
-          echo "storage_prefix=$storage_prefix" >> "$GITHUB_OUTPUT"
-          echo "repo_base_url=$repo_base_url" >> "$GITHUB_OUTPUT"
-          echo "distribution=$distribution" >> "$GITHUB_OUTPUT"
-          echo "component=$component" >> "$GITHUB_OUTPUT"
-          echo "architectures=$architectures_csv" >> "$GITHUB_OUTPUT"
-          echo "repo_origin=$repo_origin" >> "$GITHUB_OUTPUT"
-          echo "repo_label=$repo_label" >> "$GITHUB_OUTPUT"
-          echo "repo_description=$repo_description" >> "$GITHUB_OUTPUT"
-          echo "container_public_access=$container_public_access" >> "$GITHUB_OUTPUT"
-          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "storage_account=$storage_account"
+            echo "storage_container=$storage_container"
+            echo "storage_prefix=$storage_prefix"
+            echo "repo_base_url=$repo_base_url"
+            echo "distribution=$distribution"
+            echo "component=$component"
+            echo "architectures=$architectures_csv"
+            echo "repo_origin=$repo_origin"
+            echo "repo_label=$repo_label"
+            echo "repo_description=$repo_description"
+            echo "container_public_access=$container_public_access"
+            echo "dry_run=$dry_run"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Validate live publish credentials
         if: ${{ steps.norm.outputs.dry_run != 'true' }}
@@ -376,7 +378,7 @@ jobs:
 
           if [ -n "${APT_GPG_PRIVATE_KEY:-}" ]; then
             key_file="${RUNNER_TEMP}/apt-private-key.asc"
-            if printf '%s' "$APT_GPG_PRIVATE_KEY" | grep -q "BEGIN PGP PRIVATE KEY BLOCK"; then
+            if [[ "$APT_GPG_PRIVATE_KEY" == *"BEGIN PGP PRIVATE KEY BLOCK"* ]]; then
               printf '%s' "$APT_GPG_PRIVATE_KEY" > "$key_file"
             else
               printf '%s' "$APT_GPG_PRIVATE_KEY" | base64 -d > "$key_file"
@@ -468,7 +470,7 @@ jobs:
           printf '%s\n' "${existing_blobs[@]}" > dist/apt-existing-blobs.txt
 
           for blob in "${existing_blobs[@]}"; do
-            rel_path="${blob#$blob_prefix}"
+            rel_path="${blob#"$blob_prefix"}"
             target_path="dist/apt-repo/${rel_path}"
             mkdir -p "$(dirname "$target_path")"
             az storage blob download \

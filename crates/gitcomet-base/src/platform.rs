@@ -50,6 +50,11 @@ mod tests {
         assert!(detect_is_wsl(
             false,
             false,
+            Some("6.6.87.2-microsoft-standard-WSL2")
+        ));
+        assert!(detect_is_wsl(
+            false,
+            false,
             Some("5.15.153.1-Microsoft-standard")
         ));
         assert!(!detect_is_wsl(false, false, Some("6.8.0-generic")));

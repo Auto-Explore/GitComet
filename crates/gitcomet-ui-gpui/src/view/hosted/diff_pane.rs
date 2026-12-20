@@ -688,6 +688,7 @@ impl DiffPaneView {
                         pane: cx.weak_entity(),
                         file_viewed,
                         file_decor: self.options.file_decor.clone(),
+                        header_button: self.options.stream_header_button.clone(),
                         on_event: self.options.on_event.clone(),
                     },
                 );

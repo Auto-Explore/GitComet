@@ -134,11 +134,13 @@ jobs:
             exit 1
           fi
 
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tap_repo=$tap_repo" >> "$GITHUB_OUTPUT"
-          echo "tap_branch=$tap_branch" >> "$GITHUB_OUTPUT"
-          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "tap_repo=$tap_repo"
+            echo "tap_branch=$tap_branch"
+            echo "dry_run=$dry_run"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Download cask from release assets
         run: |

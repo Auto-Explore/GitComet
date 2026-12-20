@@ -3,6 +3,10 @@ name: Cross-Platform Tests
 on:
   workflow_call:
     inputs:
+      rust-checks-included:
+        description: The Rust workflow runs the Ubuntu x64 CI helpers and Git display checks
+        type: boolean
+        default: false
       watcher-stress:
         type: boolean
         default: false
@@ -181,6 +185,7 @@ jobs:
           fi
           python3 -c 'import os, subprocess; version = subprocess.check_output(["rustc", "-vV"], text=True); assert "host: " + os.environ["EXPECTED_HOST"] in version, version'
       - name: Verify CI helpers on the native platform
+        if: matrix.name != 'ubuntu22-x64' || !inputs.rust-checks-included
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
       - name: Compile and inventory workspace tests
         run: python3 scripts/ci/run.py compile --context workspace
@@ -219,14 +224,15 @@ jobs:
       - name: GUI application doctests
         run: python3 scripts/ci/run.py doc --context app-gui
       - name: Compile Linux display-selection app context
-        if: success() && matrix.name == 'ubuntu22-x64'
+        if: success() && matrix.name == 'ubuntu22-x64' && !inputs.rust-checks-included
         shell: bash
-        run: |
-          python3 scripts/ci/run.py compile --context app
+        run: python3 scripts/ci/run.py compile --context app
       - name: All Linux display profiles
         if: success() && matrix.name == 'ubuntu22-x64'
         shell: bash
-        run: python3 scripts/ci/run.py display
+        env:
+          DISPLAY_TARGET: ${{ inputs.rust-checks-included && 'ui' || 'all' }}
+        run: python3 scripts/ci/run.py display --display-target "$DISPLAY_TARGET"
       # The release build runs the same check; this catches a dependency
       # update that adds a runtime-loaded library before release day.
       - name: Check Linux runtime library dependencies

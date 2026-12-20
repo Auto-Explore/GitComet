@@ -874,6 +874,18 @@ impl DiffStreamView {
     fn note_outside_scroll(&mut self, cx: &App) {
         let scroll = self.scroll.handle();
         let current = -scroll.offset().y;
+        if self.scroll.take_end_request() && current == scroll.max_offset().y {
+            self.cancel_navigation();
+            self.follow_end = true;
+            self.placed = current;
+            return;
+        }
+        // A taller viewport can make GPUI clamp the offset during layout.
+        // Keep the requested file or End while the remaining files load.
+        if current < self.placed && current == scroll.max_offset().y {
+            self.placed = current;
+            return;
+        }
         if current == self.placed {
             if self.scroll.dragging() {
                 self.cancel_navigation();
@@ -1013,6 +1025,9 @@ impl DiffStreamView {
         });
         let end = tops.last().copied().unwrap_or_default();
         let top = if self.follow_end {
+            // Once at the end, a key that cannot scroll any farther must
+            // not reapply the file we left to get here.
+            self.anchor = None;
             end
         } else {
             anchored.unwrap_or(self.placed)
@@ -1754,12 +1769,24 @@ impl DiffStreamView {
     ) -> AnyElement {
         let theme = self.theme;
         let scale = ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
-        let layout = controls::HeadingLayout {
-            scale,
-            width: self.scroll.handle().bounds().size.width,
-        };
         let section = &self.sections[ix];
         let entry = &section.entry;
+        let action = self.source.header_button(&entry.target, cx).map(|button| {
+            self.heading_icon(format!("{id}_action_{ix}"), button.icon, scale)
+                .gitcomet_tooltip(theme, button.action.label().clone())
+                .on_activate(false, ControlActivation::Nested, move |_, _, cx| {
+                    button.action.invoke(cx)
+                })
+        });
+        let layout = controls::HeadingLayout {
+            scale,
+            width: self.scroll.handle().bounds().size.width
+                - if action.is_some() {
+                    components::in_row_control_height(scale) + components::icon_pad_x(scale) * 2.
+                } else {
+                    px(0.)
+                },
+        };
         let text: SharedString = entry.key.display().to_string().into();
         let file = (self.source.key(), &entry.key);
         let selection_id = canvas_target("diff_stream_selection", file);
@@ -1813,6 +1840,7 @@ impl DiffStreamView {
             .child(icon)
             .child(self.section_path(text, ix, id, scale, cx))
             .children(self.section_controls(ix, id, layout, cx))
+            .children(action)
             .children(self.section_stage_button(entry, id, ix, layout))
             .into_any_element()
     }
@@ -2058,11 +2086,15 @@ impl Render for DiffStreamView {
         let max = (tops.last().copied().unwrap_or_default()
             - self.scroll.handle().bounds().size.height)
             .max(px(0.0));
-        if placement.requested {
-            self.scroll
-                .settle_thumb(self.scroll.thumb_at(view_top), view_top, max);
-        } else {
-            self.scroll.settle_thumb(thumb, view_top, max);
+        // A jump can land beyond the old estimates, or be clamped to
+        // their end until the next file loads. Give the thumb room to
+        // move past the selection once there is more to read.
+        let was_clamped =
+            self.selection == Selection::HoldFile && thumb == Some(1.) && view_top < max;
+        let hold_thumb = !placement.requested && !was_clamped;
+        self.scroll
+            .settle_thumb(thumb.filter(|_| hold_thumb), view_top, max);
+        if !placement.requested {
             self.minimap.shift(view_top - scrolled_to);
         }
         self.tops = tops.clone();
@@ -2179,6 +2211,10 @@ impl DiffStreamView {
     /// The first pixel shown.
     pub(in crate::view) fn scroll_top(&self) -> Pixels {
         -self.scroll.handle().offset().y
+    }
+
+    pub(in crate::view) fn list_scroll_handle(&self) -> gpui::UniformListScrollHandle {
+        self.scroll.list.clone()
     }
 
     /// Scrolls so `top` is the first pixel shown.

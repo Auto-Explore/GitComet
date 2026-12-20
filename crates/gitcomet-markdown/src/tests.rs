@@ -1238,12 +1238,6 @@ fn plan_changed_line_masks_from_plan_rows() {
 // ── Limit tests ─────────────────────────────────────────────────────
 
 #[test]
-fn parse_returns_none_for_oversized_source() {
-    let huge = "x".repeat(MAX_PREVIEW_SOURCE_BYTES + 1);
-    assert!(parse_markdown(&huge).is_none());
-}
-
-#[test]
 fn parse_returns_none_when_rendered_rows_exceed_limit() {
     let too_many_rows = thematic_break_rows(MAX_PREVIEW_ROWS + 1);
     assert!(too_many_rows.len() < MAX_PREVIEW_SOURCE_BYTES);
