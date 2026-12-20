@@ -1032,6 +1032,15 @@ impl FileListImpl for HostedFileList {
             }
         });
     }
+
+    fn filter_chip_active(&self, label: &str, cx: &App) -> bool {
+        let list = self.entity.read(cx);
+        let controller = list.controller.borrow();
+        list.chips
+            .iter()
+            .any(|chip| chip.label().as_ref() == label && chip_active(&controller, chip))
+    }
+
     fn set_filter_chips(
         &self,
         chips: Vec<gitcomet_extension_api::FileListFilterChip>,
