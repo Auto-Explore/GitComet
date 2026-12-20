@@ -52,7 +52,7 @@ impl TextInput {
             .unwrap_or(self.selection.range.clone());
         if self.commit_message {
             if origin == EditOrigin::Typed && new_text == "\n" {
-                if range.is_empty() && self.in_summary(range.start) {
+                if self.in_summary(range.end) {
                     self.move_to_description(cx);
                     return;
                 }

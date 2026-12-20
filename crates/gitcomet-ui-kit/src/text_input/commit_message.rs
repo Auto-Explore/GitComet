@@ -115,7 +115,7 @@ impl TextInput {
         if text[first_break..].starts_with("\n\n") {
             text.remove(first_break);
         }
-        if first_break + 1 == text.len() {
+        if first_break + 1 == text.len() && range.end <= summary_end {
             text.truncate(first_break);
             return;
         }

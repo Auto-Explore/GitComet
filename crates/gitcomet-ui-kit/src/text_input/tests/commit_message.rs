@@ -57,6 +57,37 @@ fn multiline_paste_preserves_the_summary_suffix_and_undo_restores_the_selection(
 }
 
 #[gpui::test]
+fn pasting_a_selection_through_the_divider_preserves_the_description(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (input, cx) = editor(cx);
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.set_text("Fix\nBody", cx);
+            input.set_selected_range(0..4, false, window, cx);
+            input.copy(&Copy, window, cx);
+            input.paste(&Paste, window, cx);
+            assert_eq!(input.commit_message_text(), "Fix\n\nBody");
+            assert_eq!(input.cursor_offset(), 4);
+        });
+    });
+}
+
+#[gpui::test]
+fn enter_with_a_summary_selection_navigates_without_deleting_text(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = editor(cx);
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.set_text("Fix parser\nBody", cx);
+            input.set_selected_range(0..3, false, window, cx);
+            input.enter(&Enter, window, cx);
+            assert_eq!(input.commit_message_text(), "Fix parser\n\nBody");
+            assert_eq!(input.selected_range(), 11..11);
+        });
+    });
+}
+
+#[gpui::test]
 fn context_menu_paste_in_an_empty_description_keeps_the_summary(cx: &mut gpui::TestAppContext) {
     let (input, cx) = editor(cx);
     cx.update(|_, app| {
