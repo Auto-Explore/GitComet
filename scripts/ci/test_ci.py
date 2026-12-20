@@ -1834,6 +1834,7 @@ class RunnerTests(unittest.TestCase):
     def git_integration_suites():
         targets = {
             "gitcomet": ("difftool_git_integration", "mergetool_git_integration", "standalone_tool_mode_integration"),
+            "gitcomet-core": ("git_tool_contracts",),
             "gitcomet-git-gix": ("submodules_integration", "remote_management_integration", "status_integration",
                                  "refs_integration", "upstream_integration", "upstream_divergence_integration", "log_integration"),
         }
@@ -2029,7 +2030,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_all_git_integration_suites_require_nextest_results_on_every_platform(self):
         suites = self.git_integration_suites()
-        packages = {name: name for name in ("gitcomet", "gitcomet-git-gix")}
+        packages = {suite["package-id"]: suite["package-id"] for suite in suites.values()}
         with tempfile.TemporaryDirectory() as directory, patch.object(runner, "REPORTS", Path(directory)):
             junit = Path(directory) / "junit.xml"
             for platform_name in ("linux", "darwin", "win32"):
