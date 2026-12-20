@@ -7,13 +7,13 @@ use super::{Context, DiffStreamView, LOADED_MARGIN, Pixels, Range, px};
 use crate::theme::AppTheme;
 use gitcomet_core::domain::FileStatusKind;
 
-/// The stream's map shows about this many typical files at once: the one
-/// in view and its loaded neighbours. The span comes from the files' line
+/// The stream's map spans at least this many typical files: the one in
+/// view and its loaded neighbours. The span comes from the files' line
 /// counts, not from what has loaded, so the map's scale holds while files
 /// load and unload.
 const MAP_FILES: f32 = 5.;
-/// The least the map shows, in viewports, however short the files.
 const MIN_MAP_VIEWPORTS: f32 = 4.;
+const MAX_MAP_VIEWPORTS: f32 = 10.;
 
 /// `MAP_FILES` files of the median estimated height.
 pub(super) fn typical_span(estimates: &mut [Pixels]) -> Option<Pixels> {
@@ -106,11 +106,10 @@ impl MapView for DiffStreamView {
     }
 
     fn map_span(&self, viewport: Pixels) -> Option<Pixels> {
-        Some(
-            self.map_span
-                .unwrap_or_default()
-                .max(viewport * MIN_MAP_VIEWPORTS),
-        )
+        let viewports = (self.sections.len() as f32)
+            .sqrt()
+            .clamp(MIN_MAP_VIEWPORTS, MAX_MAP_VIEWPORTS);
+        Some(self.map_span.unwrap_or_default().max(viewport * viewports))
     }
 
     fn map_current(&self, top: Pixels, height: Pixels) -> usize {
