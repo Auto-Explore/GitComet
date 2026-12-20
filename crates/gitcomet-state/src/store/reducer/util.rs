@@ -873,19 +873,7 @@ pub(super) fn append_refresh_primary_effects(
         return;
     }
 
-    if repo_state.loads_in_flight.request(LoadKind::HeadBranch) {
-        effects.push_effect(Effect::References(ReferenceEffect::LoadHeadBranch {
-            repo_id,
-        }));
-    }
-    if repo_state
-        .loads_in_flight
-        .request(LoadKind::UpstreamDivergence)
-    {
-        effects.push_effect(Effect::References(
-            ReferenceEffect::LoadUpstreamDivergence { repo_id },
-        ));
-    }
+    append_tracking_refresh_effects(repo_state, effects);
     append_requested_rebase_and_merge_refresh_effects(repo_state, effects);
     append_requested_status_refresh_effects(repo_state, effects);
     if let Some(effect) = request_log_effect(repo_state, log_request) {
@@ -918,10 +906,28 @@ pub(super) fn append_refresh_full_effects(
     _git_log_settings: GitLogSettings,
     effects: &mut impl EffectAccumulator,
 ) {
-    let repo_id = repo_state.id;
-
     // Prioritize UI-critical loads (status + log) early. The executor is a FIFO queue, so this
     // ordering can materially impact perceived responsiveness when switching repositories.
+    append_tracking_refresh_effects(repo_state, effects);
+    append_requested_status_refresh_effects(repo_state, effects);
+    append_history_and_branch_effects(repo_state, effects);
+    append_requested_rebase_and_merge_refresh_effects(repo_state, effects);
+}
+
+/// Updating another branch or publishing a commit leaves this checkout alone.
+/// A linked checkout that actually moved gets its own full refresh.
+pub(super) fn refresh_branch_effects(repo_state: &mut RepoState) -> Vec<Effect> {
+    let mut effects = Vec::with_capacity(6);
+    append_tracking_refresh_effects(repo_state, &mut effects);
+    append_history_and_branch_effects(repo_state, &mut effects);
+    effects
+}
+
+fn append_tracking_refresh_effects(
+    repo_state: &mut RepoState,
+    effects: &mut impl EffectAccumulator,
+) {
+    let repo_id = repo_state.id;
     if repo_state.loads_in_flight.request(LoadKind::HeadBranch) {
         effects.push_effect(Effect::References(ReferenceEffect::LoadHeadBranch {
             repo_id,
@@ -935,7 +941,13 @@ pub(super) fn append_refresh_full_effects(
             ReferenceEffect::LoadUpstreamDivergence { repo_id },
         ));
     }
-    append_requested_status_refresh_effects(repo_state, effects);
+}
+
+fn append_history_and_branch_effects(
+    repo_state: &mut RepoState,
+    effects: &mut impl EffectAccumulator,
+) {
+    let repo_id = repo_state.id;
     let log_request = refresh_log_request(repo_state);
     if let Some(effect) = request_log_effect(repo_state, log_request) {
         repo_state.set_log_loading_more(false);
@@ -954,7 +966,6 @@ pub(super) fn append_refresh_full_effects(
             repo_id,
         }));
     }
-    append_requested_rebase_and_merge_refresh_effects(repo_state, effects);
 }
 
 pub(super) fn append_auto_background_metadata_effects(
@@ -1315,8 +1326,6 @@ fn sequencer_operation_label(output: &CommandOutput, error: Option<&Error>) -> &
         .unwrap_or("Rebase")
 }
 
-/// How a push ended, from its stderr. One that sets an upstream (`-u`, or
-/// `push.autoSetupRemote`) exits 0 when only saving the upstream failed.
 fn branch_op_summary(op: &crate::msg::BranchOp, output: &CommandOutput) -> String {
     use crate::msg::BranchOp;
     match op {
@@ -1327,17 +1336,23 @@ fn branch_op_summary(op: &crate::msg::BranchOp, output: &CommandOutput) -> Strin
             "Branch {}: Fast-forwarded to {}/{}",
             request.branch, request.upstream.remote, request.upstream.branch
         ),
-        BranchOp::Push(_) => format!("{}: Pushed", op.detail()),
+        BranchOp::Push(_) => format!("{}: {}", op.detail(), push_outcome_or(output, "Pushed")),
     }
 }
 
+/// How a push ended, from its stderr. One that sets an upstream (`-u`, or
+/// `push.autoSetupRemote`) exits 0 when only saving the upstream failed.
 fn push_outcome(output: &CommandOutput) -> &'static str {
+    push_outcome_or(output, "Completed")
+}
+
+fn push_outcome_or(output: &CommandOutput, success: &'static str) -> &'static str {
     if output.stderr.contains(UPSTREAM_CONFIG_WRITE_FAILED) {
         "Pushed, but the upstream was not saved"
     } else if output.stderr.contains("Everything up-to-date") {
         "Everything up-to-date"
     } else {
-        "Completed"
+        success
     }
 }
 

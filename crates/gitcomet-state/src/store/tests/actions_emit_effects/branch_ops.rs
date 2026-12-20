@@ -25,8 +25,8 @@ fn fast_forward(fetch: bool) -> BranchOp {
 
 fn push(new_tip: char) -> BranchOp {
     BranchOp::Push(PushBranchTo {
-        expected_destinations: None,
         remote: "origin".into(),
+        expected_destinations: None,
         remote_branch: "topic".into(),
         expected_remote_tip: Some(commit('a')),
         new_tip: commit(new_tip),
@@ -130,6 +130,65 @@ fn branch_operations_run_as_commands_and_count_as_fetches_or_pushes() {
             "Branch topic: Already up to date",
             "topic → origin/topic: Pushed",
         ]
+    );
+}
+
+#[test]
+fn branch_operations_refresh_refs_and_history_without_rescanning_unchanged_files_or_tags() {
+    for op in [fast_forward(false), fast_forward(true), push('b')] {
+        let (mut repos, ids, mut state) = setup();
+        let repo = &mut state.repos[0];
+        repo.open = Loadable::Ready(());
+        repo.set_tags(Loadable::Ready(Default::default()));
+        repo.set_remote_tags(Loadable::Ready(Default::default()));
+        let effects = finish(
+            &mut repos,
+            &ids,
+            &mut state,
+            op,
+            Ok(CommandOutput::empty_success("git")),
+        );
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::LoadLog { .. }))
+        );
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::References(ReferenceEffect::LoadBranches { .. })
+        )));
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::References(ReferenceEffect::LoadRemoteBranches { .. })
+        )));
+        assert!(!effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Status(_)
+                | Effect::References(
+                    ReferenceEffect::LoadTags { .. } | ReferenceEffect::LoadRemoteTags { .. }
+                )
+        )));
+    }
+}
+
+#[test]
+fn a_published_branch_reports_an_unsaved_upstream() {
+    let (mut repos, ids, mut state) = setup();
+    finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        push('c'),
+        Ok(CommandOutput {
+            stderr: "error: unable to write upstream branch configuration\n".into(),
+            ..CommandOutput::empty_success("git push")
+        }),
+    );
+    let feedback = &state.repos[0].feedback;
+    assert!(feedback.last_error.is_none());
+    assert_eq!(
+        feedback.command_log.last().unwrap().summary,
+        "topic → origin/topic: Pushed, but the upstream was not saved"
     );
 }
 
@@ -262,4 +321,33 @@ fn fast_forward_refreshes_the_linked_tab_without_switching_to_it() {
             .iter()
             .any(|effect| matches!(effect, Effect::LoadWorktrees { repo_id: REPO }))
     );
+}
+
+#[test]
+fn closing_the_origin_during_fetch_still_refreshes_the_updated_checkout() {
+    let (mut repos, ids, mut state) = setup();
+    let target_id = RepoId(2);
+    let path = PathBuf::from("/tmp/linked");
+    let mut target = RepoState::new_opening(
+        target_id,
+        RepoSpec {
+            workdir: path.clone(),
+        },
+    );
+    target.open = Loadable::Ready(());
+    state.repos = vec![target];
+    state.active_repo = Some(target_id);
+    let BranchOp::FastForward(mut request) = fast_forward(true) else {
+        unreachable!()
+    };
+    request.expected_worktree = Some(path);
+    let effects = finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        BranchOp::FastForward(request),
+        Ok(CommandOutput::empty_success("git")),
+    );
+    assert_eq!(state.repos[0].local_worktree_write_rev, 1);
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::References(ReferenceEffect::LoadHeadBranch {repo_id}) if *repo_id == target_id)));
 }
