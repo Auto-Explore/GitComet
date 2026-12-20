@@ -168,6 +168,10 @@ Compatibility note:
 | --- | --- | --- | --- |
 | Commit staged changes | `Cmd-Enter` | `Ctrl-Enter` | Commit message input only, and only when the Commit action is enabled. |
 | Commit staged changes and push | `Cmd-Shift-Enter` | `Ctrl-Shift-Enter` | Commit message input only, and only when the Commit & Push action is enabled. |
+| Summary to Description | `Enter`, `Down` | `Enter`, `Down` | In the Summary field. The caret goes to the start of the Description. |
+| Description to Summary | `Backspace`, `Up` | `Backspace`, `Up` | `Backspace` with the caret at the start of the Description, `Up` on its first row. The caret goes to the end of the Summary. |
+
+Pasting several lines into the Summary keeps the first line there and puts the rest at the top of the Description.
 
 ### Commit message editor
 
@@ -175,6 +179,8 @@ Compatibility note:
 | --- | --- | --- | --- |
 | Update commit | `Cmd-Enter` | `Ctrl-Enter` | While editing a commit's message in Commit details, and only when Update commit is enabled. For a commit already on the upstream, the first press asks to confirm. |
 | Cancel editing | `Escape` | `Escape` | Discards the edited message. |
+
+The Summary and Description fields move between each other as in the commit composer.
 
 ## History view shortcuts
 

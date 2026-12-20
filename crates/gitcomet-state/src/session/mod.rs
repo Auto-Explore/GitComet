@@ -93,6 +93,7 @@ pub struct UiSession {
     pub check_for_updates_on_startup: Option<bool>,
     pub auto_save_file_edits: Option<bool>,
     pub open_next_file_after_last_change: Option<bool>,
+    pub commit_message_auto_wrap: Option<bool>,
     pub mergetool_auto_advance: Option<bool>,
     pub mergetool_collapse_unchanged: Option<bool>,
     pub mergetool_output_scroll_sync: Option<bool>,
@@ -130,6 +131,7 @@ pub struct UiSession {
     pub auto_fetch_enabled: Option<bool>,
     pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
     pub recommend_repo_maintenance: Option<bool>,
+    pub follow_submodule_pointers: Option<bool>,
     pub git_executable_path: Option<PathBuf>,
     pub external_code_editor: Option<ExternalCodeEditorSetting>,
     pub external_diff_command: Option<String>,
@@ -317,6 +319,8 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     open_next_file_after_last_change: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
+    commit_message_auto_wrap: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
     mergetool_auto_advance: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     mergetool_collapse_unchanged: Option<bool>,
@@ -392,6 +396,8 @@ pub(crate) struct UiSessionFile {
     auto_fetch_interval_minutes: Option<AutoFetchInterval>,
     #[serde(default, deserialize_with = "lenient")]
     recommend_repo_maintenance: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    follow_submodule_pointers: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     git_executable_path: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -633,6 +639,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         check_for_updates_on_startup: file.check_for_updates_on_startup,
         auto_save_file_edits: file.auto_save_file_edits,
         open_next_file_after_last_change: file.open_next_file_after_last_change,
+        commit_message_auto_wrap: file.commit_message_auto_wrap,
         mergetool_auto_advance: file.mergetool_auto_advance,
         mergetool_collapse_unchanged: file.mergetool_collapse_unchanged,
         mergetool_output_scroll_sync: file.mergetool_output_scroll_sync,
@@ -672,6 +679,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         auto_fetch_enabled: file.auto_fetch_enabled,
         auto_fetch_interval_minutes: file.auto_fetch_interval_minutes,
         recommend_repo_maintenance: file.recommend_repo_maintenance,
+        follow_submodule_pointers: file.follow_submodule_pointers,
         git_executable_path: file
             .git_executable_path
             .map(|key| path_from_storage_key(&key)),

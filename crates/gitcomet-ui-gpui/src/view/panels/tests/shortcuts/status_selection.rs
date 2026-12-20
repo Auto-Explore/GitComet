@@ -15,6 +15,7 @@ fn status_repo() -> RepoState {
         path: path.into(),
         kind,
         conflict: None,
+        submodule: None,
     };
     repo.worktree_status = Loadable::Ready(Arc::new(vec![
         file("a.rs", FileStatusKind::Modified),
@@ -259,6 +260,7 @@ fn status_select_all_includes_collapsed_and_offscreen_files(cx: &mut gpui::TestA
                 path: path.clone(),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
     ));
@@ -301,10 +303,10 @@ fn status_select_all_leaves_text_inputs_and_other_shortcuts_intact(cx: &mut gpui
             .read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .clone();
         input.update(app, |input, cx| input.set_text(text, cx));
-        window.focus(&input.read(app).focus_handle(), app);
+        window.focus(&input.read(app).focus_handle(app), app);
     });
     draw_and_drain_test_window(cx);
     cx.simulate_keystrokes("secondary-a");
@@ -312,7 +314,11 @@ fn status_select_all_leaves_text_inputs_and_other_shortcuts_intact(cx: &mut gpui
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
         assert_eq!(
-            pane.commit_message_input.read(app).selected_range(),
+            pane.commit_message_editor
+                .read(app)
+                .summary_input()
+                .read(app)
+                .selected_range(),
             0..text.len()
         );
         assert!(!pane.status_multi_selection.contains_key(&REPO));
@@ -393,6 +399,7 @@ fn status_select_all_range_tracks_line_stats_and_refresh_prunes_only_missing_fil
         path: "d.rs".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     });
     repo.worktree_status_rev += 1;
     apply_state(cx, &view, app_state_with_active_repo(repo));

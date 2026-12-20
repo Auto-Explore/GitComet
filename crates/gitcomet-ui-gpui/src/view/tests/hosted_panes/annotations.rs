@@ -5,7 +5,7 @@ fn pane_contributions_annotate_act_and_inset_without_touching_file_lines(
     cx: &mut gpui::TestAppContext,
 ) {
     use gitcomet_extension_api::{
-        DiffAnnotation, DiffAnnotations, DiffInset, DiffLegendItem, DiffLineRange,
+        DiffAnnotation, DiffAnnotations, DiffFileDecor, DiffInset, DiffLegendItem, DiffLineRange,
         DiffSelectionAction,
     };
     install_example(cx);
@@ -22,22 +22,30 @@ fn pane_contributions_annotate_act_and_inset_without_touching_file_lines(
         std::rc::Rc::clone(&acted),
     );
     let pane = app_cx.update(|_window, app| {
-        host.create_snapshot_pane(
-            DiffSnapshot::new("notes.txt", "one\ntwo\nthree\n", "one\nTWO\nthree\n"),
+        TestPane::create(
             DiffPaneOptions {
+                // Rows are counted inline, whatever the diff setting says.
+                layout: gitcomet_extension_api::DiffLayout::Inline,
+                ..DiffPaneOptions::default()
+            },
+            DiffFileDecor {
                 on_gutter_click: Some(std::rc::Rc::new(move |side, line, _| {
                     on_gutter.borrow_mut().push((side, line))
                 })),
                 selection_actions: vec![DiffSelectionAction::new("Comment", move |range, _| {
                     on_action.borrow_mut().push(range)
                 })],
-                // Rows are counted inline, whatever the diff setting says.
-                layout: gitcomet_extension_api::DiffLayout::Inline,
-                ..DiffPaneOptions::default()
+                ..DiffFileDecor::default()
             },
-            app,
+            |options| {
+                host.create_snapshot_pane(
+                    DiffSnapshot::new("notes.txt", "one\ntwo\nthree\n", "one\nTWO\nthree\n"),
+                    options,
+                    app,
+                )
+                .unwrap()
+            },
         )
-        .unwrap()
     });
     app_cx.run_until_parked();
     let red = gpui::red();
@@ -165,7 +173,9 @@ fn clickable_pane(
     gpui::Entity<crate::view::hosted::diff_pane::DiffPaneView>,
 ) {
     use crate::view::hosted::diff_pane::DiffPaneView;
-    use gitcomet_extension_api::{DiffAnnotation, DiffAnnotations, DiffInset, HostedAction};
+    use gitcomet_extension_api::{
+        DiffAnnotation, DiffAnnotations, DiffFileDecor, DiffInset, HostedAction,
+    };
     let record = |kind: &'static str| {
         let clicks = clicks.clone();
         Some(std::rc::Rc::new(move |side, line, _: &mut App| {
@@ -174,34 +184,35 @@ fn clickable_pane(
     };
     let options = DiffPaneOptions {
         policy,
-        on_gutter_click: record("gutter"),
-        on_annotation_click: record("annotation"),
         // Rows are counted inline, whatever the diff setting says.
         layout: gitcomet_extension_api::DiffLayout::Inline,
         ..DiffPaneOptions::default()
     };
-    let snapshot = DiffSnapshot::new("notes.txt", "one\ntwo\nthree\n", "one\nTWO\nthree\n");
-    let pane = host.create_snapshot_pane(snapshot, options, app).unwrap();
-    let entity = pane.view().downcast::<DiffPaneView>().unwrap();
     let noted = clicks.clone();
-    pane.set_insets(
-        vec![
+    let decor = DiffFileDecor {
+        insets: vec![
             DiffInset::new(DiffLineSide::New, 2, ["note".into()])
                 .with_action(HostedAction::new("Open note", move |_| {
                     noted.borrow_mut().push(("inset", DiffLineSide::New, 2))
                 })),
         ],
-        app,
-    );
-    pane.set_annotations(
-        DiffAnnotations::new().with(
-            DiffLineSide::New,
-            3,
-            DiffAnnotation::new(gpui::red()).with_label("flag"),
-        ),
-        app,
-    );
-    (pane, entity)
+        annotations: DiffAnnotations::new()
+            .with(
+                DiffLineSide::New,
+                3,
+                DiffAnnotation::new(gpui::red()).with_label("flag"),
+            )
+            .into(),
+        on_gutter_click: record("gutter"),
+        on_annotation_click: record("annotation"),
+        ..DiffFileDecor::default()
+    };
+    let snapshot = DiffSnapshot::new("notes.txt", "one\ntwo\nthree\n", "one\nTWO\nthree\n");
+    let pane = TestPane::create(options, decor, |options| {
+        host.create_snapshot_pane(snapshot, options, app).unwrap()
+    });
+    let entity = pane.view().downcast::<DiffPaneView>().unwrap();
+    (pane.pane, entity)
 }
 
 /// A note's click runs its action and a click on an annotation runs the
@@ -349,18 +360,26 @@ fn people_annotations_draw_in_a_column_before_the_rows(cx: &mut gpui::TestAppCon
         let clicks = Clicks::default();
         let record = clicks.clone();
         let pane = cx.update(|app| {
-            host.create_snapshot_pane(
-                DiffSnapshot::new("notes.txt", "one\ntwo\nthree\n", "one\nTWO\nthree\n"),
+            TestPane::create(
                 DiffPaneOptions {
-                    on_annotation_click: Some(std::rc::Rc::new(move |side, line, _| {
-                        record.borrow_mut().push(("annotation", side, line))
-                    })),
                     layout,
                     ..DiffPaneOptions::default()
                 },
-                app,
+                gitcomet_extension_api::DiffFileDecor {
+                    on_annotation_click: Some(std::rc::Rc::new(move |side, line, _| {
+                        record.borrow_mut().push(("annotation", side, line))
+                    })),
+                    ..Default::default()
+                },
+                |options| {
+                    host.create_snapshot_pane(
+                        DiffSnapshot::new("notes.txt", "one\ntwo\nthree\n", "one\nTWO\nthree\n"),
+                        options,
+                        app,
+                    )
+                    .unwrap()
+                },
             )
-            .unwrap()
         });
         cx.update(|app| pane.set_annotations(annotate(RowGlyph::Text("C".into())), app));
         cx.run_until_parked();

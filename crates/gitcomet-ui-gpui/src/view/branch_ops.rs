@@ -11,6 +11,7 @@ use gitcomet_core::domain::{Branch, CommitId};
 use gitcomet_state::model::{Loadable, RepoState};
 use gpui::SharedString;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::path::Path;
 
 pub(in crate::view) type Offer<T> = Result<T, SharedString>;
 
@@ -32,21 +33,30 @@ fn branch<'a>(repo: &'a RepoState, name: &str) -> Offer<&'a Branch> {
         .ok_or_else(|| format!("The branch {name} no longer exists.").into())
 }
 
-/// Whether a working folder has `name` checked out: this one when it is HEAD
-/// outside a bare repository, otherwise any linked worktree.
-fn require_unchecked_out(repo: &RepoState, name: &str) -> Offer<()> {
+fn checkout<'a>(repo: &'a RepoState, name: &str) -> Offer<Option<&'a Path>> {
     if !repo.is_bare() && repo.head_branch.ready().is_some_and(|head| head == name) {
         return Err(CURRENT_BRANCH.into());
     }
-    let holder = repo.worktrees.ready().and_then(|worktrees| {
-        worktrees
+    if let Some(trees) = repo.worktrees.ready() {
+        let mut holders = trees
             .iter()
-            .find(|worktree| worktree.branch.as_deref() == Some(name))
-    });
-    match holder {
-        Some(worktree) => Err(format!("Checked out in {}.", worktree.path.display()).into()),
-        None => Ok(()),
+            .filter(|tree| !tree.bare && tree.branch.as_deref() == Some(name));
+        let Some(tree) = holders.next() else {
+            return Ok(None);
+        };
+        if holders.next().is_some() {
+            return Err("Checked out in multiple worktrees.".into());
+        }
+        if tree.missing {
+            return Err(format!("Missing worktree at {}.", tree.path.display()).into());
+        }
+        return Ok(Some(&tree.path));
     }
+    Ok(repo.worktree_dirty.ready().and_then(|rows| {
+        rows.iter()
+            .find(|row| row.branch.as_deref() == Some(name))
+            .map(|row| row.path.as_path())
+    }))
 }
 
 fn tracking_tip(repo: &RepoState, remote: &str, branch: &str) -> Option<CommitId> {
@@ -66,7 +76,16 @@ pub(in crate::view) fn fast_forward(
     fetch: bool,
 ) -> Offer<FastForwardBranch> {
     let local = branch(repo, name)?;
-    require_unchecked_out(repo, name)?;
+    let expected_worktree = checkout(repo, name)?;
+    if let Some(path) = expected_worktree
+        && !repo.worktree_status_is_stale(path)
+        && repo
+            .worktree_dirty
+            .ready()
+            .is_some_and(|rows| rows.iter().any(|row| row.path == path && row.is_dirty()))
+    {
+        return Err(format!("Commit or stash local changes in {} first.", path.display()).into());
+    }
     let upstream = local.upstream.clone().ok_or(NO_UPSTREAM)?;
     if !fetch {
         if repo.remote_branches.ready().is_none() {
@@ -87,6 +106,7 @@ pub(in crate::view) fn fast_forward(
     Ok(FastForwardBranch {
         branch: name.to_owned(),
         expected_tip: local.target.clone(),
+        expected_worktree: expected_worktree.map(Path::to_path_buf),
         upstream,
         fetch,
     })
@@ -127,7 +147,9 @@ fn push_to(repo: &RepoState, local: &Branch, new_tip: CommitId) -> Offer<PushBra
 /// Pushes a branch that is not checked out.
 pub(in crate::view) fn push_branch(repo: &RepoState, name: &str) -> Offer<PushBranchTo> {
     let local = branch(repo, name)?;
-    require_unchecked_out(repo, name)?;
+    if let Some(path) = checkout(repo, name)? {
+        return Err(format!("Checked out in {}.", path.display()).into());
+    }
     let request = push_to(repo, local, local.target.clone())?;
     if request.expected_remote_tip.is_some()
         && let Some(divergence) = local.divergence

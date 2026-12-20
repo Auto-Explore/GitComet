@@ -75,6 +75,8 @@ fn state() -> Arc<AppState> {
         status,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     };
     repo.submodules = Loadable::Ready(Arc::new(vec![
         submodule("vendor/unloaded", SubmoduleStatus::NotInitialized, None),
@@ -114,6 +116,8 @@ fn submodule_row(
         recorded_head: CommitId("1111".into()),
         checked_out_head: checked_out.map(|id| CommitId(id.into())),
         branch: None,
+        nested: false,
+        sync: None,
     }
 }
 
@@ -150,10 +154,7 @@ fn worktree_menu_groups_the_attached_branch_actions_under_its_name(cx: &mut gpui
                         .position(|item| {
                             matches!(
                                 item,
-                                ContextMenuItem::Submenu {
-                                    label: "Local branch",
-                                    ..
-                                }
+                                ContextMenuItem::Submenu { label, .. } if label.as_ref() == "Local branch"
                             )
                         })
                         .unwrap();
@@ -280,7 +281,7 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
             submodule_menu("vendor/moved"),
             vec![
                 ("Open", "Open submodule"),
-                ("Use recorded", "Check out recorded commit"),
+                ("Use recorded", "Update to recorded commit"),
                 ("copy", "Copy recorded SHA"),
             ],
         ),

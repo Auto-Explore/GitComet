@@ -20,6 +20,7 @@ fn selected_log_rows_use_the_same_solid_fill_as_the_sidebar(cx: &mut gpui::TestA
         path: "modified.txt".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     repo.worktree_status_rev += 1;
     repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
@@ -69,6 +70,7 @@ fn bare_history_omits_stale_root_changes_and_preserves_dirty_linked_rows(
         path: "stale.txt".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     repo.worktree_status_rev += 1;
     repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {

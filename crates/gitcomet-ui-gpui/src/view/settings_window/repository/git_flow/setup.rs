@@ -32,7 +32,6 @@ fn preset_suffix(preset: SetupPreset) -> &'static str {
     }
 }
 
-const SETUP_NOTE: &str = "Choose a preset and adjust the branches for this repository.";
 const REPLACE_NOTE: &str =
     "Choosing a preset replaces the branch definitions below. Save to apply it.";
 
@@ -62,24 +61,26 @@ pub(super) fn preset_menu(
     let selected = form
         .preset
         .and_then(|current| presets.iter().position(|preset| *preset == current));
-    components::SettingsChoice::menu_button("git_flow_presets", label, choices, selected)
-        .open(form.presets_open)
-        .note(if setup { SETUP_NOTE } else { REPLACE_NOTE })
-        .render(
-            theme,
-            scale,
-            cx,
-            |view, open, _, cx| {
-                if let Some(form) = view.git_flow.form_mut() {
-                    form.presets_open = open;
-                }
-                cx.notify();
-            },
-            move |view, index, window, cx| {
-                if let Some(form) = view.git_flow.form_mut() {
-                    form.presets_open = false;
-                }
-                view.select_git_flow_preset(presets[index], window, cx);
-            },
-        )
+    let menu =
+        components::SettingsChoice::menu_button("git_flow_presets", label, choices, selected)
+            .open(form.presets_open);
+    // Before setup there are no branch definitions for a preset to replace.
+    let menu = if setup { menu } else { menu.note(REPLACE_NOTE) };
+    menu.render(
+        theme,
+        scale,
+        cx,
+        |view, open, _, cx| {
+            if let Some(form) = view.git_flow.form_mut() {
+                form.presets_open = open;
+            }
+            cx.notify();
+        },
+        move |view, index, window, cx| {
+            if let Some(form) = view.git_flow.form_mut() {
+                form.presets_open = false;
+            }
+            view.select_git_flow_preset(presets[index], window, cx);
+        },
+    )
 }

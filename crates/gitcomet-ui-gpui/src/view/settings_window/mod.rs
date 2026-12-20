@@ -166,53 +166,42 @@ const DIFF_TAB_SIZE_OPTIONS: &[(&str, u8)] = &[
     ("settings_window_diff_tab_size_8", 8),
 ];
 
-const DIFF_SCROLL_SYNC_OPTIONS: &[(&str, DiffScrollSync, &str)] = &[
+const DIFF_SCROLL_SYNC_OPTIONS: &[(&str, DiffScrollSync)] = &[
     (
         "settings_window_diff_scroll_sync_vertical",
         DiffScrollSync::Vertical,
-        "Lock vertical scrolling only.",
     ),
     (
         "settings_window_diff_scroll_sync_horizontal",
         DiffScrollSync::Horizontal,
-        "Lock horizontal scrolling only.",
     ),
     (
         "settings_window_diff_scroll_sync_none",
         DiffScrollSync::None,
-        "Keep split and merge panes independent.",
     ),
     (
         "settings_window_diff_scroll_sync_both",
         DiffScrollSync::Both,
-        "Lock both vertical and horizontal scrolling.",
     ),
 ];
 
-const DIFF_CONTENT_MODE_OPTIONS: &[(&str, DiffContentMode, &str)] = &[
+const DIFF_CONTENT_MODE_OPTIONS: &[(&str, DiffContentMode)] = &[
     (
         "settings_window_diff_content_mode_collapsed",
         DiffContentMode::Collapsed,
-        "Hide unchanged sections, with hunk controls to reveal more context.",
     ),
     (
         "settings_window_diff_content_mode_full",
         DiffContentMode::Full,
-        "Show the full file using the regular file diff view.",
     ),
 ];
 
-const DIFF_VIEW_MODE_OPTIONS: &[(&str, DiffViewMode, &str)] = &[
+const DIFF_VIEW_MODE_OPTIONS: &[(&str, DiffViewMode)] = &[
     (
         "settings_window_diff_view_mode_inline",
         DiffViewMode::Inline,
-        "Show changes inline.",
     ),
-    (
-        "settings_window_diff_view_mode_split",
-        DiffViewMode::Split,
-        "Show changes in split view.",
-    ),
+    ("settings_window_diff_view_mode_split", DiffViewMode::Split),
 ];
 
 const REMOTE_MARKDOWN_IMAGE_OPTIONS: &[(&str, RemoteMarkdownImagePolicy, &str)] = &[
@@ -238,55 +227,55 @@ const REMOTE_PROTOCOL_OPTIONS: &[(&str, RemoteProtocol, &str, &str)] = &[
         "settings_window_remote_protocol_https",
         RemoteProtocol::Https,
         "HTTPS",
-        "Encrypted HTTP transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_ssh",
         RemoteProtocol::Ssh,
         "SSH",
-        "Secure Shell transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_git",
         RemoteProtocol::Git,
         "Git",
-        "Native Git transport (allowed by default).",
+        "Unencrypted. Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_file",
         RemoteProtocol::File,
         "File",
-        "Local file URL transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_http",
         RemoteProtocol::Http,
         "HTTP",
-        "Unencrypted HTTP transport.",
+        "Unencrypted.",
     ),
     (
         "settings_window_remote_protocol_ftp",
         RemoteProtocol::Ftp,
         "FTP",
-        "Unencrypted FTP transport.",
+        "Unencrypted.",
     ),
     (
         "settings_window_remote_protocol_ftps",
         RemoteProtocol::Ftps,
         "FTPS",
-        "FTP transport protected with TLS.",
+        "FTP over TLS.",
     ),
     (
         "settings_window_remote_protocol_git_ssh",
         RemoteProtocol::GitSsh,
         "git+ssh",
-        "Deprecated alias for SSH transport.",
+        "Deprecated alias for SSH.",
     ),
     (
         "settings_window_remote_protocol_ssh_git",
         RemoteProtocol::SshGit,
         "ssh+git",
-        "Deprecated alias for SSH transport.",
+        "Deprecated alias for SSH.",
     ),
 ];
 
@@ -519,7 +508,8 @@ impl SettingsCategory {
                  stashes tags"
             }
             Self::ChangeTracking => {
-                "change tracking untracked files open next file automatically stage unstage discard last change"
+                "change tracking untracked files open next file automatically stage unstage discard last change \
+                 submodules submodule pointer checkout follow move"
             }
             Self::Diff => {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case reveal whitespace characters \
@@ -702,6 +692,7 @@ pub(crate) struct SettingsWindowView {
     diff_show_line_numbers: bool,
     auto_save_file_edits: bool,
     open_next_file_after_last_change: bool,
+    commit_message_auto_wrap: bool,
     remote_url_policy: RemoteUrlPolicy,
     remote_markdown_image_policy: RemoteMarkdownImagePolicy,
     check_for_updates_on_startup: bool,
@@ -735,6 +726,7 @@ pub(crate) struct SettingsWindowView {
     hidden_ref_prefix_error: Option<gitcomet_state::model::HiddenRefPrefixError>,
     _hidden_ref_prefix_subscriptions: Vec<gpui::Subscription>,
     recommend_repo_maintenance: bool,
+    follow_submodule_pointers: bool,
     /// Hidden sidebar sections and the built-in sections' order.
     sidebar_sections: crate::view::preferences::SidebarPreferences,
     current_view: SettingsView,
@@ -1230,6 +1222,7 @@ impl SettingsWindowView {
         let auto_save_file_edits = ui_preferences.file_editing.auto_save;
         let open_next_file_after_last_change =
             ui_preferences.staging.open_next_file_after_last_change;
+        let commit_message_auto_wrap = ui_preferences.staging.commit_message_auto_wrap;
         let remote_url_policy = ui_preferences.security.remote_url_policy;
         let remote_markdown_image_policy = ui_preferences.security.remote_markdown_images;
         let check_for_updates_on_startup = ui_preferences.security.check_for_updates_on_startup;
@@ -1254,7 +1247,6 @@ impl SettingsWindowView {
         let auto_fetch = ui_preferences.remotes.auto_fetch;
         let large_file_settings = ui_preferences.large_files;
         let hidden_ref_settings = ui_preferences.history.hidden_ref_settings.clone();
-        let recommend_repo_maintenance = ui_preferences.maintenance.recommend;
         let sidebar_sections = ui_preferences.sidebar.clone();
         let external_editor_setting = initial_external_editor_setting(&ui_session);
         // Only the saved editor's entry is needed to render the summary row;
@@ -1578,6 +1570,7 @@ impl SettingsWindowView {
             diff_show_line_numbers,
             auto_save_file_edits,
             open_next_file_after_last_change,
+            commit_message_auto_wrap,
             remote_url_policy,
             remote_markdown_image_policy,
             check_for_updates_on_startup,
@@ -1612,7 +1605,8 @@ impl SettingsWindowView {
             hidden_ref_prefix_input,
             hidden_ref_prefix_error: None,
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
-            recommend_repo_maintenance,
+            recommend_repo_maintenance: ui_preferences.maintenance.recommend,
+            follow_submodule_pointers: ui_preferences.submodules.follow_pointers,
             sidebar_sections,
             current_view: SettingsView::Root,
             selected_category: SettingsCategory::General,

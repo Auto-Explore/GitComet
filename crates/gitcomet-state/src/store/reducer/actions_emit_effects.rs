@@ -402,6 +402,10 @@ pub(super) fn push_with_tags(
     })]
 }
 
+pub(super) fn begin_push(repos: &RepositoryRuntimes, state: &mut AppState, repo_id: RepoId) {
+    bump_in_flight(repos, state, repo_id, InFlightKind::Push);
+}
+
 pub(super) fn push(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
@@ -836,7 +840,6 @@ pub(super) fn safe_push_after_commit_finished(
 fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
     match command {
         RepoCommandKind::GitFlow(command) => command.changes_head(),
-        // Moves a branch HEAD does not name, and touches no file.
         RepoCommandKind::BranchOp(_) => false,
         RepoCommandKind::LargeFile { command } => {
             use gitcomet_core::large_files::LargeFileCommand as C;
@@ -892,6 +895,7 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::ForcePush
         | RepoCommandKind::ForcePushWithLease { .. }
         | RepoCommandKind::PushSetUpstream { .. }
+        | RepoCommandKind::PushSubmodules { .. }
         | RepoCommandKind::SetUpstreamBranch { .. }
         | RepoCommandKind::UnsetUpstreamBranch { .. }
         | RepoCommandKind::DeleteRemoteBranch { .. }
@@ -1143,12 +1147,6 @@ pub(super) fn repo_command_finished(
     result: std::result::Result<CommandOutput, Error>,
     handled_by_prompt: bool,
 ) -> Vec<Effect> {
-    let refresh_worktrees = matches!(
-        &command,
-        RepoCommandKind::AddWorktree { .. }
-            | RepoCommandKind::RemoveWorktree { .. }
-            | RepoCommandKind::ForceRemoveWorktree { .. }
-    ) && result.is_ok();
     let refresh_submodules = matches!(
         &command,
         RepoCommandKind::AddSubmodule { .. }
@@ -1228,6 +1226,7 @@ pub(super) fn repo_command_finished(
         | RepoCommandKind::ForcePush
         | RepoCommandKind::ForcePushWithLease { .. }
         | RepoCommandKind::PushSetUpstream { .. }
+        | RepoCommandKind::PushSubmodules { .. }
         | RepoCommandKind::DeleteRemoteBranch { .. }
         | RepoCommandKind::DeleteRemoteBranches { .. }
         | RepoCommandKind::PushTag { .. }
@@ -1333,13 +1332,6 @@ pub(super) fn repo_command_finished(
         repo_state.bump_conflict_rev();
     }
 
-    if refresh_worktrees {
-        // Keep the sidebar's rows and scroll range intact until the new list
-        // arrives. Blanking them after a removal makes the viewport jump.
-        if let Some(effect) = super::effects::request_worktrees_effect(repo_state) {
-            extra_effects.push(effect);
-        }
-    }
     if command_succeeded
         && let Some(target) =
             selected_submodule_target_changed_by_command(inputs, repo_state, &command)
@@ -1390,10 +1382,51 @@ pub(super) fn repo_command_finished(
     reload_after_partial_patch(inputs, repo_state, &command, &mut extra_effects);
     let mut effects = refresh_full_effects(repo_state, state.git_log_settings);
     effects.extend(extra_effects);
+    refresh_worktrees_after_command(state, repo_id, &command, command_succeeded, &mut effects);
     if let Some(commit_id) = reselect {
         effects.extend(reselect_rewritten_commit(inputs, state, repo_id, commit_id));
     }
     effects
+}
+
+fn refresh_worktrees_after_command(
+    state: &mut AppState,
+    repo_id: RepoId,
+    command: &RepoCommandKind,
+    succeeded: bool,
+    effects: &mut Vec<Effect>,
+) {
+    let refresh_worktrees = matches!(
+        command,
+        RepoCommandKind::AddWorktree { .. }
+            | RepoCommandKind::RemoveWorktree { .. }
+            | RepoCommandKind::ForceRemoveWorktree { .. }
+    ) && succeeded;
+    if !refresh_worktrees && command.fast_forward_worktree().is_none() {
+        return;
+    }
+    let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+        return;
+    };
+    effects.extend(super::effects::request_worktrees_effect(repo_state));
+    if let Some(path) = command.fast_forward_worktree() {
+        effects.extend(super::effects::request_worktree_dirty_path_effect(
+            repo_state,
+            path.clone(),
+        ));
+        if succeeded
+            && let Some(target) = state.repos.iter_mut().find(|tab| {
+                tab.id != repo_id
+                    && tab.spec.workdir == *path
+                    && !tab.backend_parked
+                    && matches!(tab.open, Loadable::Ready(()))
+            })
+        {
+            target.bump_local_worktree_write_rev();
+            target.clear_head_dependent_cached_state();
+            effects.extend(refresh_full_effects(target, state.git_log_settings));
+        }
+    }
 }
 
 fn reselect_rewritten_commit(

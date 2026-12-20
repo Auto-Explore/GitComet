@@ -1,11 +1,5 @@
-//! Updating and publishing a branch without checking it out.
-//!
-//! A fast-forward moves a branch that no working folder has checked out to
-//! its upstream's tip; a push publishes a branch, or the current branch up to
-//! one of its commits, through an exact lease. Each request carries the tips
-//! the user saw, so a branch that moved meanwhile is refused, not overwritten.
-
 use crate::domain::{CommitId, Upstream};
+use std::path::PathBuf;
 
 /// Refused when a tip moved after the menu read it.
 pub const BRANCH_CHANGED: &str = "The branch changed. Try again.";
@@ -23,6 +17,7 @@ pub struct FastForwardBranch {
     pub branch: String,
     /// The branch tip the user saw.
     pub expected_tip: CommitId,
+    pub expected_worktree: Option<PathBuf>,
     pub upstream: Upstream,
     /// Fetch the upstream branch, and only it, first.
     pub fetch: bool,
@@ -75,6 +70,7 @@ mod tests {
     fn a_fast_forward_fetches_only_its_upstream() {
         let request = FastForwardBranch {
             branch: "topic".into(),
+            expected_worktree: None,
             expected_tip: CommitId("a".repeat(40).into()),
             upstream: Upstream {
                 remote: "origin".into(),

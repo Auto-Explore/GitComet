@@ -822,11 +822,13 @@ fn unstaged_modified_gitlink_target_uses_unified_diff_mode(cx: &mut gpui::TestAp
                         path: file_rel.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Added,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(vec![gitcomet_core::domain::FileStatus {
                         path: file_rel.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -946,11 +948,13 @@ fn switching_diff_target_clears_stale_worktree_preview_loading(cx: &mut gpui::Te
                                 path: file_a.clone(),
                                 kind: gitcomet_core::domain::FileStatusKind::Untracked,
                                 conflict: None,
+                                submodule: None,
                             },
                             gitcomet_core::domain::FileStatus {
                                 path: file_b.clone(),
                                 kind: gitcomet_core::domain::FileStatusKind::Untracked,
                                 conflict: None,
+                                submodule: None,
                             },
                         ]),
                     }

@@ -13,6 +13,7 @@ use gitcomet_core::git_flow::run::{FlowRefusal, execute, undo_finish};
 use gitcomet_core::git_flow::undo::{FinishUndo, UndoWithheld};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CancellationToken, CommandOutput};
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use std::path::Path;
 
 fn undo(repo: &Path) -> Result<CommandOutput, Error> {
@@ -108,7 +109,16 @@ fn a_locked_tag_leaves_a_retryable_undo_and_blocks_new_runs_until_recovery() {
     let token = CancellationToken::new();
     let facts = gather(handle.as_ref(), &config, &options.facts_request(), &token).unwrap();
     let plan = start_plan(&config, &facts, &options).unwrap();
-    assert!(execute(handle.as_ref(), &FlowOptions::Start(options), &plan, &token).is_err());
+    assert!(
+        execute(
+            handle.as_ref(),
+            &FlowOptions::Start(options),
+            &plan,
+            SubmodulePushGuard::Check,
+            &token
+        )
+        .is_err()
+    );
     undo(repo).unwrap();
     assert!(!exists(repo, "v1.4"));
     assert_eq!(head_branch(repo), "release/1.4");
@@ -214,6 +224,7 @@ fn undo_is_withheld_once_another_git_flow_command_ran() {
         handle.as_ref(),
         &FlowOptions::Start(options),
         &plan,
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     ));
     let before = refs(repo);

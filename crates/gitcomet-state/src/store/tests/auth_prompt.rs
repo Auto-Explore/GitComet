@@ -437,6 +437,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "ship it".to_string(),
                 amend: false,
@@ -457,6 +458,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "ship it".to_string(),
@@ -486,6 +488,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "fixup".to_string(),
                 amend: true,
@@ -506,6 +509,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "fixup".to_string(),
@@ -543,6 +547,7 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             repo_id,
             request: failed.clone(),
             result: Err(auth_error(
@@ -555,6 +560,7 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: failed
         }
@@ -794,6 +800,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
         kind: AuthPromptKind::Passphrase,
         output: Some("auth required".to_string()),
         operation: AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "first".to_string(),
@@ -839,6 +846,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
         kind: AuthPromptKind::Passphrase,
         output: Some("auth required".to_string()),
         operation: AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "second".to_string(),
@@ -1813,4 +1821,189 @@ fn submit_auth_prompt_replays_a_refspec_fetch() {
     ));
     assert!(effects[0].git_auth().is_some());
     assert_eq!(state.repos[0].pull_in_flight, 1);
+}
+
+fn overridden(state: &AppState) -> Option<RepoId> {
+    let skip = state.submodule_push_override.as_ref()?;
+    assert_eq!(skip.push, RepoCommandKind::Push);
+    Some(skip.repo_id)
+}
+
+/// "Push anyway" answers the push it was chosen for, and that push's retry
+/// from a sign-in prompt is still that push; cancelling the sign-in ends it.
+#[test]
+fn push_anyway_keeps_its_override_through_the_sign_in_retry() {
+    let _lock = super::staged_auth_test_lock();
+    clear_staged_git_auth();
+    let repo_id = RepoId(1);
+    let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
+    let id_alloc = AtomicU64::new(1);
+    let push_anyway = |repos: &mut RepositoryRuntimes, state: &mut AppState| {
+        reduce(
+            repos,
+            &id_alloc,
+            state,
+            Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+                repo_id,
+                command: RepoCommandKind::Push,
+                result: Err(Error::new(ErrorKind::UnpushedSubmodulePointers(
+                    gitcomet_core::submodule_push::UnpushedSubmodulePointers(vec![
+                        gitcomet_core::domain::SubmodulePointer {
+                            path: PathBuf::from("mods/child"),
+                            commit: CommitId("c".repeat(40).into()),
+                        },
+                    ]),
+                ))),
+            }),
+        );
+        let prompt = state.unpushed_submodules_prompt.clone().expect("prompt");
+        let effects = reduce(
+            repos,
+            &id_alloc,
+            state,
+            Msg::AnswerUnpushedSubmodulesPrompt {
+                prompt,
+                answer: crate::model::UnpushedSubmodulesAnswer::PushAnyway,
+            },
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(RepoCommandEffect::Push { .. })]
+        ));
+        assert_eq!(overridden(state), Some(repo_id));
+    };
+    let needs_sign_in = || {
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id,
+            command: RepoCommandKind::Push,
+            result: Err(auth_error(
+                "git push failed: fatal: could not read Username for 'https://example.com': terminal prompts disabled",
+            )),
+        })
+    };
+
+    push_anyway(&mut repos, &mut state);
+    reduce(&mut repos, &id_alloc, &mut state, needs_sign_in());
+    let generation = state
+        .auth_prompt
+        .as_ref()
+        .expect("sign-in prompt")
+        .generation;
+    assert_eq!(
+        overridden(&state),
+        Some(repo_id),
+        "the retry is still the push the user chose"
+    );
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SubmitAuthPrompt {
+            generation,
+            username: Some("alice".to_string()),
+            secret: "token".to_string(),
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::RepoCommand(RepoCommandEffect::Push {
+            auth: Some(_),
+            ..
+        })]
+    ));
+    assert_eq!(overridden(&state), Some(repo_id));
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id,
+            command: RepoCommandKind::Push,
+            result: Ok(CommandOutput::default()),
+        }),
+    );
+    assert_eq!(state.submodule_push_override, None, "it answered one push");
+
+    push_anyway(&mut repos, &mut state);
+    reduce(&mut repos, &id_alloc, &mut state, needs_sign_in());
+    assert!(state.auth_prompt.is_some());
+    reduce(&mut repos, &id_alloc, &mut state, Msg::CancelAuthPrompt);
+    assert_eq!(
+        state.submodule_push_override, None,
+        "a cancelled sign-in ends the push"
+    );
+    clear_staged_git_auth();
+}
+
+/// A failed commit gives the shelved changes back, so the sign-in retry of a
+/// shelving commit shelves them again.
+#[test]
+fn a_shelving_commits_sign_in_retry_shelves_again() {
+    let _lock = super::staged_auth_test_lock();
+    clear_staged_git_auth();
+
+    let repo_id = RepoId(1);
+    let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
+    let id_alloc = AtomicU64::new(1);
+    let request = CommitRequest {
+        message: "ship".to_string(),
+        amend: false,
+        push_after_commit: true,
+        hooks: gitcomet_core::services::GitHooks::Run,
+    };
+    let shelve = crate::model::SubmoduleShelve {
+        paths: vec![std::path::PathBuf::from("vendor/lib")],
+        message: "Shelved while committing repo: ship".to_string(),
+    };
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::CommitShelvingSubmodules {
+            repo_id,
+            request: request.clone(),
+            shelve: shelve.clone(),
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Commit { repo_id: RepoId(1), request: sent, shelve: Some(sent_shelve), auth: None, .. }]
+            if *sent == request && *sent_shelve == shelve
+    ));
+    assert_eq!(state.repos[0].pending.commit_retry, Some(request.clone()));
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: Some(shelve.clone()),
+            repo_id,
+            request: request.clone(),
+            result: Err(auth_error(
+                "git commit failed: Enter passphrase for key '/home/user/.ssh/id_ed25519': terminal prompts disabled",
+            )),
+        }),
+    );
+    let generation = state
+        .auth_prompt
+        .as_ref()
+        .expect("a sign-in prompt")
+        .generation;
+    let retry = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SubmitAuthPrompt {
+            generation,
+            username: None,
+            secret: "passphrase".to_string(),
+        },
+    );
+    assert!(matches!(
+        retry.as_slice(),
+        [Effect::Commit { request: sent, shelve: Some(sent_shelve), .. }]
+            if *sent == request && *sent_shelve == shelve
+    ));
 }

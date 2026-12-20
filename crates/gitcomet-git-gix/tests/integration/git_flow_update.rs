@@ -20,6 +20,7 @@ use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::git_flow::update::{UpdateMethod, UpdateOptions, update_plan};
 use gitcomet_core::services::{CancellationToken, GitRepository, Result};
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use std::fs;
 use std::path::Path;
 
@@ -70,6 +71,7 @@ fn update(repo: &Path, branch: &str, method: UpdateMethod) -> Result<FlowOutcome
         opened.as_ref(),
         &FlowOptions::Update(options),
         &plan.expect("the plan has no blockers"),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     )
 }
@@ -207,6 +209,7 @@ fn an_update_stops_before_any_change_when_the_branch_moved_after_the_preview() {
         opened.as_ref(),
         &FlowOptions::Update(options),
         &plan.unwrap(),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     )
     .unwrap_err();
@@ -291,6 +294,7 @@ fn integrate(
         opened.as_ref(),
         &FlowOptions::Integrate(options),
         &plan.expect("the plan has no blockers"),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     )
 }
@@ -385,6 +389,7 @@ fn an_integrate_stops_before_any_change_when_the_branch_moved_after_the_preview(
         opened.as_ref(),
         &FlowOptions::Integrate(options),
         &plan.unwrap(),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     )
     .unwrap_err();

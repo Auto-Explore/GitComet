@@ -1,11 +1,19 @@
 use super::super::host::upstream_prompt_submission;
 use super::super::picker_nav::PickerNavRows as _;
-use super::super::upstream_picker::{self, UpstreamNavTarget, UpstreamTarget};
+use super::super::remote_branch_picker::{self, RemoteBranchNavTarget, RemoteBranchTarget};
 use super::*;
 use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
 use crate::view::test_support::{push_test_state, redraw};
 use gitcomet_core::domain::{Branch, CommitId, Remote, RemoteBranch, Upstream};
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
+
+fn upstream_spec(repo_id: RepoId, branch: &str) -> RemoteBranchPickerSpec {
+    RemoteBranchPickerSpec {
+        repo_id,
+        branch: branch.to_string(),
+        purpose: RemoteBranchPurpose::SetUpstream,
+    }
+}
 
 fn oid(value: &str) -> CommitId {
     CommitId(Arc::from(value))
@@ -119,21 +127,20 @@ fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
 }
 
 #[gpui::test]
-fn upstream_picker_lists_live_remote_branches_and_marks_current(cx: &mut gpui::TestAppContext) {
+fn remote_branch_picker_lists_live_remote_branches_and_marks_current(
+    cx: &mut gpui::TestAppContext,
+) {
     let repo_id = RepoId(1);
     let branch = "feature/current".to_string();
     let (view, cx) = open_popover(
         cx,
         tracked_repo(repo_id),
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
 
     let (targets, marked, first_section) = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        let built = upstream_picker::cached(host, repo_id, &branch, "");
+        let built = remote_branch_picker::cached(host, &upstream_spec(repo_id, &branch), "");
         (
             built.payloads.to_vec(),
             built.marked_index,
@@ -143,11 +150,11 @@ fn upstream_picker_lists_live_remote_branches_and_marks_current(cx: &mut gpui::T
     assert_eq!(
         targets,
         vec![
-            UpstreamTarget {
+            RemoteBranchTarget {
                 remote: "mirror".to_string(),
                 branch: "feature/current".to_string(),
             },
-            UpstreamTarget {
+            RemoteBranchTarget {
                 remote: "origin".to_string(),
                 branch: "main".to_string(),
             },
@@ -168,27 +175,25 @@ fn upstream_picker_lists_live_remote_branches_and_marks_current(cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn upstream_picker_filters_by_full_remote_branch_name(cx: &mut gpui::TestAppContext) {
+fn remote_branch_picker_filters_by_full_remote_branch_name(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let branch = "feature/current".to_string();
     let (view, cx) = open_popover(
         cx,
         tracked_repo(repo_id),
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
 
     let targets = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        upstream_picker::nav_targets(host, repo_id, &branch, "mirror/feature").to_vec()
+        remote_branch_picker::nav_targets(host, &upstream_spec(repo_id, &branch), "mirror/feature")
+            .to_vec()
     });
     assert_eq!(
         targets,
         vec![
-            UpstreamNavTarget::Unlink,
-            UpstreamNavTarget::Branch(UpstreamTarget {
+            RemoteBranchNavTarget::Unlink,
+            RemoteBranchNavTarget::Branch(RemoteBranchTarget {
                 remote: "mirror".to_string(),
                 branch: "feature/current".to_string(),
             }),
@@ -198,22 +203,25 @@ fn upstream_picker_filters_by_full_remote_branch_name(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
-fn untracked_upstream_picker_offers_create_new_instead_of_unlink(cx: &mut gpui::TestAppContext) {
+fn untracked_remote_branch_picker_offers_create_new_instead_of_unlink(
+    cx: &mut gpui::TestAppContext,
+) {
     let repo_id = RepoId(1);
     let branch = "feature/current".to_string();
     let (view, cx) = open_popover(
         cx,
         untracked_repo(repo_id),
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
 
     let targets = cx.update(|_window, app| {
-        upstream_picker::nav_targets(view.read(app).popover_host.read(app), repo_id, &branch, "")
+        remote_branch_picker::nav_targets(
+            view.read(app).popover_host.read(app),
+            &upstream_spec(repo_id, &branch),
+            "",
+        )
     });
-    assert_eq!(targets.get(0), Some(UpstreamNavTarget::CreateNew));
+    assert_eq!(targets.get(0), Some(RemoteBranchNavTarget::CreateNew));
     assert!(cx.debug_bounds("upstream_create_new").is_some());
     assert!(cx.debug_bounds("upstream_unlink").is_none());
     let create = cx
@@ -235,10 +243,7 @@ fn upstream_create_new_opens_the_set_only_prompt(cx: &mut gpui::TestAppContext) 
     let (view, cx) = open_popover(
         cx,
         untracked_repo(repo_id),
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
 
     click(cx, "upstream_create_new");
@@ -314,10 +319,20 @@ fn open_picker_for_a_branch_not_checked_out(
     let (view, cx) = open_popover(
         cx,
         repo,
-        PopoverKind::UpstreamPicker {
+        PopoverKind::BranchMenu {
             repo_id,
-            branch: "topic".to_string(),
+            target: BranchMenuTarget::local("topic"),
         },
+    );
+    click(cx, "context_menu_update_or_push_topic");
+    click(cx, "context_menu_set_upstream_branch");
+    assert_eq!(
+        cx.update(|_, app| view
+            .read(app)
+            .popover_host
+            .read(app)
+            .popover_kind_for_tests()),
+        Some(PopoverKind::upstream_picker(repo_id, "topic".into()))
     );
     cx.update(|_window, app| {
         let store = &view.read(app).store;
@@ -330,7 +345,9 @@ fn open_picker_for_a_branch_not_checked_out(
 /// Picking a remote branch sets the upstream of the branch the picker
 /// names, though another branch is checked out.
 #[gpui::test]
-fn upstream_picker_sets_the_upstream_of_a_branch_not_checked_out(cx: &mut gpui::TestAppContext) {
+fn remote_branch_picker_sets_the_upstream_of_a_branch_not_checked_out(
+    cx: &mut gpui::TestAppContext,
+) {
     let (_view, cx, tracking) = open_picker_for_a_branch_not_checked_out(cx);
 
     click(cx, "picker_prompt_item_0");
@@ -372,10 +389,7 @@ fn upstream_create_new_is_keyboard_reachable(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_popover(
         cx,
         untracked_repo(repo_id),
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
 
     // The first branch row starts selected. Up reaches the fixed Create new
@@ -400,7 +414,7 @@ fn upstream_create_new_is_keyboard_reachable(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn upstream_picker_preserves_a_configured_remote_name_containing_slashes(
+fn remote_branch_picker_preserves_a_configured_remote_name_containing_slashes(
     cx: &mut gpui::TestAppContext,
 ) {
     let repo_id = RepoId(1);
@@ -430,20 +444,17 @@ fn upstream_picker_preserves_a_configured_remote_name_containing_slashes(
     let (view, cx) = open_popover(
         cx,
         repo,
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
 
     let (targets, marked) = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        let built = upstream_picker::cached(host, repo_id, &branch, "");
+        let built = remote_branch_picker::cached(host, &upstream_spec(repo_id, &branch), "");
         (built.payloads.to_vec(), built.marked_index)
     });
     assert_eq!(
         targets,
-        vec![UpstreamTarget {
+        vec![RemoteBranchTarget {
             remote: "forks/alice".to_string(),
             branch: "main".to_string(),
         }]
@@ -452,7 +463,7 @@ fn upstream_picker_preserves_a_configured_remote_name_containing_slashes(
 }
 
 #[gpui::test]
-fn upstream_picker_distinguishes_overlapping_remote_names(cx: &mut gpui::TestAppContext) {
+fn remote_branch_picker_distinguishes_overlapping_remote_names(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let branch = "feature/current".to_string();
     let mut repo = tracked_repo(repo_id);
@@ -494,15 +505,12 @@ fn upstream_picker_distinguishes_overlapping_remote_names(cx: &mut gpui::TestApp
     let (view, cx) = open_popover(
         cx,
         repo,
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
 
     let (targets, labels, marked) = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        let built = upstream_picker::cached(host, repo_id, &branch, "");
+        let built = remote_branch_picker::cached(host, &upstream_spec(repo_id, &branch), "");
         (
             built.payloads.to_vec(),
             built
@@ -516,11 +524,11 @@ fn upstream_picker_distinguishes_overlapping_remote_names(cx: &mut gpui::TestApp
     assert_eq!(
         targets,
         vec![
-            UpstreamTarget {
+            RemoteBranchTarget {
                 remote: "team/alice".to_string(),
                 branch: "main".to_string(),
             },
-            UpstreamTarget {
+            RemoteBranchTarget {
                 remote: "team".to_string(),
                 branch: "alice/main".to_string(),
             },
@@ -551,21 +559,19 @@ fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::Test
     let (view, cx) = open_popover(
         cx,
         repo,
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.into(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.into()),
     );
     cx.update(|_, app| {
         let host = view.read(app).popover_host.read(app);
         let navigate = || {
-            let upstream = upstream_picker::nav_targets(host, repo_id, branch, "");
+            let upstream =
+                remote_branch_picker::nav_targets(host, &upstream_spec(repo_id, branch), "");
             let checkout = branch_picker::nav_targets(host, "");
             assert_eq!(upstream.len(), N + 1);
             assert_eq!(checkout.len(), N + 1);
             assert!(matches!(
                 upstream.get(N),
-                Some(UpstreamNavTarget::Branch(_))
+                Some(RemoteBranchNavTarget::Branch(_))
             ));
             assert!(matches!(
                 checkout.get(N),
@@ -585,29 +591,27 @@ fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn upstream_picker_follows_the_selected_remote_after_a_fetch(cx: &mut gpui::TestAppContext) {
+fn remote_branch_picker_follows_the_selected_remote_after_a_fetch(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let branch = "feature/current".to_string();
     let mut repo = tracked_repo(repo_id);
     let (view, cx) = open_popover(
         cx,
         repo.clone(),
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
     let selected = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.read(app);
-            let targets = upstream_picker::nav_targets(host, repo_id, &branch, "");
-            host.upstream_picker_selected_index
+            let targets =
+                remote_branch_picker::nav_targets(host, &upstream_spec(repo_id, &branch), "");
+            host.remote_branch_picker_selected_index
                 .and_then(|index| targets.get(index))
         })
     };
     simulate_key_press(cx, "down");
     redraw(cx);
-    let target = UpstreamNavTarget::Branch(UpstreamTarget {
+    let target = RemoteBranchNavTarget::Branch(RemoteBranchTarget {
         remote: "origin".into(),
         branch: "main".into(),
     });
@@ -639,13 +643,13 @@ fn upstream_selection_cannot_turn_create_into_unlink(cx: &mut gpui::TestAppConte
     let (view, cx) = open_popover(
         cx,
         untracked_repo(repo_id),
-        PopoverKind::UpstreamPicker { repo_id, branch },
+        PopoverKind::upstream_picker(repo_id, branch),
     );
     simulate_key_press(cx, "up");
     let selection = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.read(app);
-            host.upstream_picker_selected_index
+            host.remote_branch_picker_selected_index
                 .filter(|_| host.is_open())
         })
     };
@@ -674,7 +678,7 @@ fn upstream_unlink_is_reachable_from_the_search_box_with_the_keyboard(
     let (view, cx) = open_popover(
         cx,
         tracked_repo(repo_id),
-        PopoverKind::UpstreamPicker { repo_id, branch },
+        PopoverKind::upstream_picker(repo_id, branch),
     );
 
     // The current upstream starts at index one; Up reaches the fixed unlink
@@ -685,7 +689,7 @@ fn upstream_unlink_is_reachable_from_the_search_box_with_the_keyboard(
             view.read(app)
                 .popover_host
                 .read(app)
-                .upstream_picker_selected_index
+                .remote_branch_picker_selected_index
         }),
         Some(0)
     );
@@ -704,7 +708,7 @@ fn upstream_unlink_is_reachable_from_the_search_box_with_the_keyboard(
 }
 
 #[gpui::test]
-fn tracked_upstream_picker_never_preselects_unlink_while_rows_are_loading(
+fn tracked_remote_branch_picker_never_preselects_unlink_while_rows_are_loading(
     cx: &mut gpui::TestAppContext,
 ) {
     let repo_id = RepoId(1);
@@ -714,10 +718,7 @@ fn tracked_upstream_picker_never_preselects_unlink_while_rows_are_loading(
     let (view, cx) = open_popover(
         cx,
         loading,
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: branch.clone(),
-        },
+        PopoverKind::upstream_picker(repo_id, branch.clone()),
     );
 
     assert_eq!(
@@ -725,7 +726,7 @@ fn tracked_upstream_picker_never_preselects_unlink_while_rows_are_loading(
             view.read(app)
                 .popover_host
                 .read(app)
-                .upstream_picker_selected_index
+                .remote_branch_picker_selected_index
         }),
         None,
         "a destructive fixed action must not become the loading fallback"
@@ -738,7 +739,7 @@ fn tracked_upstream_picker_never_preselects_unlink_while_rows_are_loading(
                 .read(app)
                 .popover_kind_for_tests()
         }),
-        Some(PopoverKind::UpstreamPicker { .. })
+        Some(PopoverKind::RemoteBranchPicker(_))
     ));
 
     cx.update(|_window, app| {
@@ -756,7 +757,7 @@ fn tracked_upstream_picker_never_preselects_unlink_while_rows_are_loading(
             view.read(app)
                 .popover_host
                 .read(app)
-                .upstream_picker_selected_index
+                .remote_branch_picker_selected_index
         }),
         Some(1),
         "once rows arrive, focus should move to the current upstream after Unlink"
@@ -955,15 +956,14 @@ fn first_push_with_one_remote_keeps_a_static_remote_label(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
-fn upstream_picker_empty_search_requires_navigation_before_unlink(cx: &mut gpui::TestAppContext) {
+fn remote_branch_picker_empty_search_requires_navigation_before_unlink(
+    cx: &mut gpui::TestAppContext,
+) {
     let repo_id = RepoId(1);
     let (view, cx) = open_popover(
         cx,
         tracked_repo(repo_id),
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: "feature/current".to_string(),
-        },
+        PopoverKind::upstream_picker(repo_id, "feature/current".to_string()),
     );
     cx.update(|_window, app| {
         let input = view
@@ -985,7 +985,7 @@ fn upstream_picker_empty_search_requires_navigation_before_unlink(cx: &mut gpui:
                 .popover_host
                 .read(app)
                 .popover_kind_for_tests()),
-            Some(PopoverKind::UpstreamPicker { .. })
+            Some(PopoverKind::RemoteBranchPicker(_))
         ),
         "Enter after an unsuccessful search must leave the picker open"
     );
@@ -994,7 +994,7 @@ fn upstream_picker_empty_search_requires_navigation_before_unlink(cx: &mut gpui:
             .read(app)
             .popover_host
             .read(app)
-            .upstream_picker_selected_index),
+            .remote_branch_picker_selected_index),
         None
     );
     simulate_key_press(cx, "up");
@@ -1003,7 +1003,7 @@ fn upstream_picker_empty_search_requires_navigation_before_unlink(cx: &mut gpui:
             .read(app)
             .popover_host
             .read(app)
-            .upstream_picker_selected_index),
+            .remote_branch_picker_selected_index),
         Some(0)
     );
     simulate_key_press(cx, "enter");
@@ -1024,10 +1024,7 @@ fn selecting_search_text_cannot_activate_unlink_on_release(cx: &mut gpui::TestAp
     let (view, cx) = open_popover(
         cx,
         tracked_repo(repo_id),
-        PopoverKind::UpstreamPicker {
-            repo_id,
-            branch: "feature/current".to_string(),
-        },
+        PopoverKind::upstream_picker(repo_id, "feature/current".to_string()),
     );
     let input = cx.update(|_, app| {
         view.read(app)
@@ -1062,4 +1059,516 @@ fn selecting_search_text_cannot_activate_unlink_on_release(cx: &mut gpui::TestAp
                 .all(|repo| repo.local_actions_in_flight == 0)
         );
     });
+}
+
+fn pull_spec(repo_id: RepoId) -> RemoteBranchPickerSpec {
+    RemoteBranchPickerSpec {
+        repo_id,
+        branch: "feature/current".to_string(),
+        purpose: RemoteBranchPurpose::PullIntoCurrent,
+    }
+}
+
+fn pull_picker(repo_id: RepoId) -> PopoverKind {
+    PopoverKind::pull_into_current_picker(repo_id, "feature/current".to_string())
+}
+
+fn popover_kind(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<PopoverKind> {
+    cx.update(|_window, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .popover_kind_for_tests()
+    })
+}
+
+fn set_pull_query(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    query: &str,
+) {
+    cx.update(|_window, app| {
+        let input = view
+            .read(app)
+            .popover_host
+            .read(app)
+            .remote_picker_search_input
+            .clone()
+            .unwrap();
+        input.update(app, |input, cx| input.set_text(query, cx));
+    });
+    redraw(cx);
+}
+
+/// Opens the Pull picker on `repo`, whose commands run on the returned fake.
+fn open_pull_picker(
+    cx: &mut gpui::TestAppContext,
+    repo: RepoState,
+) -> (
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+    Arc<super::branch::TrackingRepo>,
+) {
+    let repo_id = repo.id;
+    let tracking = Arc::new(super::branch::TrackingRepo::new(repo.spec.workdir.clone()));
+    let state = app_state_with_repo(repo.clone(), repo_id);
+    let (view, cx) = open_popover(cx, repo, pull_picker(repo_id));
+    cx.update(|_window, app| {
+        let store = &view.read(app).store;
+        store.replace_snapshot_for_test(state);
+        store.insert_repo_for_test(repo_id, tracking.clone());
+    });
+    (view, cx, tracking)
+}
+
+/// The Pull picker lists every live remote branch in backend order, the
+/// upstream included and unmarked, with no Create or Unlink action and no row
+/// selected.
+#[gpui::test]
+fn pull_picker_lists_remote_branches_without_upstream_actions(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_popover(cx, tracked_repo(repo_id), pull_picker(repo_id));
+
+    let (targets, marked, nav, selected) = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        let built = remote_branch_picker::cached(host, &pull_spec(repo_id), "");
+        let nav = remote_branch_picker::nav_targets(host, &pull_spec(repo_id), "");
+        (
+            built.payloads.to_vec(),
+            built.marked_index,
+            (nav.len(), nav.get(0)),
+            host.remote_branch_picker_selected_index,
+        )
+    });
+    let origin_main = RemoteBranchTarget {
+        remote: "origin".to_string(),
+        branch: "main".to_string(),
+    };
+    assert_eq!(
+        targets,
+        [
+            origin_main.clone(),
+            RemoteBranchTarget {
+                remote: "mirror".to_string(),
+                branch: "feature/current".to_string(),
+            },
+        ]
+    );
+    assert_eq!(marked, None);
+    assert_eq!(nav, (2, Some(RemoteBranchNavTarget::Branch(origin_main))));
+    assert_eq!(selected, None);
+    assert!(cx.debug_bounds("upstream_unlink").is_none());
+    assert!(cx.debug_bounds("upstream_create_new").is_none());
+}
+
+/// Rows that load after the picker opened still get a selection, so typing
+/// a query and pressing Enter pulls its first match.
+#[gpui::test]
+fn pull_picker_pulls_the_first_match_of_rows_that_load_late(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let loaded = tracked_repo(repo_id);
+    let mut loading = loaded.clone();
+    loading.remote_branches = Loadable::Loading;
+    let (view, cx, tracking) = open_pull_picker(cx, loading);
+    assert_eq!(
+        cx.update(|_window, app| view
+            .read(app)
+            .popover_host
+            .read(app)
+            .remote_branch_picker_selected_index),
+        None
+    );
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(loaded, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    set_pull_query(&view, cx, "feature");
+    simulate_key_press(cx, "enter");
+
+    super::branch::wait_until("the pull to run", || !tracking.actions().is_empty());
+    assert_eq!(tracking.actions(), ["pull-branch:mirror/feature/current"]);
+    assert_eq!(popover_kind(&view, cx), None);
+}
+
+/// A pull lands in the checked-out branch, so checking out another one
+/// closes the picker before it can pull into the wrong branch.
+#[gpui::test]
+fn pull_picker_closes_when_another_branch_is_checked_out(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let repo = tracked_repo(repo_id);
+    let (view, cx) = open_popover(cx, repo.clone(), pull_picker(repo_id));
+    let mut moved = repo.clone();
+    moved.head_branch = Loadable::Ready("main".to_string());
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(repo, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    assert_eq!(popover_kind(&view, cx), Some(pull_picker(repo_id)));
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(moved, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    assert_eq!(popover_kind(&view, cx), None);
+}
+
+/// Pulling needs a working tree; setting an upstream does not.
+#[gpui::test]
+fn bare_repository_closes_the_pull_picker_but_not_the_upstream_picker(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let mut bare = tracked_repo(repo_id);
+    bare.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+    for (kind, stays_open) in [
+        (pull_picker(repo_id), false),
+        (
+            PopoverKind::upstream_picker(repo_id, "feature/current".to_string()),
+            true,
+        ),
+    ] {
+        let (view, cx) = open_popover(cx, tracked_repo(repo_id), kind.clone());
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                push_test_state(this, app_state_with_repo(bare.clone(), repo_id), cx);
+            });
+        });
+        redraw(cx);
+        assert_eq!(
+            popover_kind(&view, cx),
+            stays_open.then_some(kind),
+            "bare repository"
+        );
+    }
+}
+
+/// A pick whose remote branch vanished closes the picker with a warning and
+/// runs nothing.
+#[gpui::test]
+fn pull_picker_explains_a_remote_branch_that_vanished(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx, tracking) = open_pull_picker(cx, tracked_repo(repo_id));
+
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            remote_branch_picker::activate(
+                host,
+                &pull_spec(repo_id),
+                RemoteBranchNavTarget::Branch(RemoteBranchTarget {
+                    remote: "origin".to_string(),
+                    branch: "gone".to_string(),
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(popover_kind(&view, cx), None);
+    let toasts = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert!(
+        toasts
+            .iter()
+            .any(|(kind, message)| *kind == components::ToastKind::Warning
+                && message == "The remote branch no longer exists."),
+        "{toasts:?}"
+    );
+    assert!(tracking.actions().is_empty());
+}
+
+fn pull_from_entry(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    repo: RepoState,
+) -> (Option<SharedString>, ContextMenuAction) {
+    let state = app_state_with_repo(repo, RepoId(1));
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.state = state;
+                let model = host
+                    .context_menu_model(&PopoverKind::PullPicker, cx)
+                    .expect("pull menu model");
+                model
+                    .items
+                    .into_iter()
+                    .find_map(|item| match item {
+                        ContextMenuItem::Entry {
+                            label,
+                            disabled_reason,
+                            action,
+                            ..
+                        } if label.as_ref() == "Pull from remote branch…" => {
+                            Some((disabled_reason, *action))
+                        }
+                        _ => None,
+                    })
+                    .expect("Pull from remote branch entry")
+            })
+        })
+    })
+}
+
+/// The entry needs no upstream, but does need a checked-out branch.
+#[gpui::test]
+fn pull_menu_offers_pulling_a_remote_branch_without_an_upstream(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+
+    let (disabled, action) = pull_from_entry(&view, cx, untracked_repo(repo_id));
+    assert_eq!(disabled, None);
+    assert!(
+        matches!(&action, ContextMenuAction::OpenPopover { kind } if *kind == pull_picker(repo_id)),
+        "the entry opens the Pull picker for the checked-out branch"
+    );
+
+    let mut detached = untracked_repo(repo_id);
+    detached.head_branch = Loadable::Ready("HEAD".to_string());
+    let (disabled, _) = pull_from_entry(&view, cx, detached);
+    assert_eq!(
+        disabled.as_ref().map(|reason| reason.as_ref()),
+        Some("HEAD is detached — check out a branch first")
+    );
+
+    let mut loading = untracked_repo(repo_id);
+    loading.head_branch = Loadable::Loading;
+    let (disabled, _) = pull_from_entry(&view, cx, loading);
+    assert_eq!(
+        disabled.as_ref().map(|reason| reason.as_ref()),
+        Some(crate::view::mod_helpers::REPOSITORY_LOADING_REASON),
+        "while HEAD loads the entry stays in place, disabled with the loading reason"
+    );
+}
+
+/// Against a real repository: the Pull menu's entry and the picker merge
+/// origin/dev into the checked-out main without checking dev out.
+#[gpui::test]
+fn pull_from_remote_branch_merges_it_into_the_checked_out_branch(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::git;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let origin = root.join("origin.git");
+    let work = root.join("work");
+    let other = root.join("other");
+    git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(root, &["init", "-q", "-b", "main", "work"]);
+    git(&work, &["config", "user.name", "Test"]);
+    git(&work, &["config", "user.email", "test@example.com"]);
+    std::fs::write(work.join("a.txt"), "base\n").unwrap();
+    git(&work, &["add", "a.txt"]);
+    git(&work, &["commit", "-qm", "base"]);
+    git(
+        &work,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&work, &["push", "-q", "-u", "origin", "main"]);
+    git(root, &["clone", "-q", origin.to_str().unwrap(), "other"]);
+    git(&other, &["config", "user.name", "Test"]);
+    git(&other, &["config", "user.email", "test@example.com"]);
+    git(&other, &["switch", "-q", "-c", "dev"]);
+    std::fs::write(other.join("dev.txt"), "dev\n").unwrap();
+    git(&other, &["add", "dev.txt"]);
+    git(&other, &["commit", "-qm", "dev work"]);
+    git(&other, &["push", "-q", "origin", "dev"]);
+    git(&work, &["fetch", "-q", "origin"]);
+
+    let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+    store.disable_repo_monitors_for_test();
+    store.dispatch(Msg::OpenRepo(work.clone()));
+    super::branch::wait_until("origin/dev to load in the store", || {
+        store.snapshot().repos.iter().any(|repo| {
+            repo.remote_branch("origin", "dev").is_some()
+                && repo.status.ready().is_some()
+                && repo.head_branch.ready().is_some()
+                && repo.branches.ready().is_some()
+        })
+    });
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
+    super::branch::wait_until("origin/dev to reach the view", || {
+        cx.run_until_parked();
+        cx.update(|_window, app| {
+            view.read(app)
+                .popover_host
+                .read(app)
+                .state
+                .repos
+                .iter()
+                .any(|repo| {
+                    repo.remote_branch("origin", "dev").is_some()
+                        && repo.status.ready().is_some()
+                        && repo.head_branch.ready().is_some()
+                        && repo.branches.ready().is_some()
+                })
+        })
+    });
+
+    let action = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            let model = host
+                .context_menu_model(&PopoverKind::PullPicker, cx)
+                .unwrap();
+            model
+                .items
+                .into_iter()
+                .find_map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label,
+                        disabled_reason,
+                        action,
+                        ..
+                    } if label.as_ref() == "Pull from remote branch…" => {
+                        Some((disabled_reason, *action))
+                    }
+                    _ => None,
+                })
+                .expect("Pull from remote branch entry")
+        })
+    });
+    let (disabled, action) = action;
+    assert_eq!(disabled, None, "Pull from remote branch is enabled");
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.context_menu_activate_action(action, window, cx);
+        });
+    });
+    redraw(cx);
+    set_pull_query(&view, cx, "dev");
+    simulate_key_press(cx, "enter");
+
+    super::branch::wait_until("origin/dev to merge into main", || {
+        cx.run_until_parked();
+        git(&work, &["log", "--format=%s", "main"]).starts_with(b"dev work\n")
+    });
+    assert_eq!(
+        git(&work, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        b"main\n"
+    );
+    let contents = std::fs::read_to_string(work.join("dev.txt")).unwrap();
+    assert_eq!(contents.replace("\r\n", "\n"), "dev\n");
+    assert!(git(&work, &["status", "--porcelain"]).is_empty());
+}
+
+/// The sidebar's "Pull into current" runs the same pull, behind the same gate.
+#[gpui::test]
+fn sidebar_pull_into_current_refuses_a_detached_head(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let pull_entry_disabled = |cx: &mut gpui::VisualTestContext, repo: RepoState| {
+        let state = app_state_with_repo(repo, repo_id);
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                this.popover_host.update(cx, |host, cx| {
+                    host.state = state;
+                    host.context_menu_model(
+                        &PopoverKind::BranchMenu {
+                            repo_id,
+                            target: BranchMenuTarget::remote("origin", "main"),
+                        },
+                        cx,
+                    )
+                    .expect("branch menu model")
+                    .items
+                    .into_iter()
+                    .find_map(|item| match item {
+                        ContextMenuItem::Entry {
+                            label,
+                            disabled_reason,
+                            ..
+                        } if label.as_ref() == "Pull into current" => Some(disabled_reason),
+                        _ => None,
+                    })
+                    .expect("Pull into current entry")
+                })
+            })
+        })
+    };
+
+    assert_eq!(pull_entry_disabled(cx, untracked_repo(repo_id)), None);
+    let mut detached = untracked_repo(repo_id);
+    detached.head_branch = Loadable::Ready("HEAD".to_string());
+    assert_eq!(
+        pull_entry_disabled(cx, detached)
+            .as_ref()
+            .map(|reason| reason.as_ref()),
+        Some("HEAD is detached — check out a branch first")
+    );
+}
+
+/// Enter before any query pulls nothing, so a stray key cannot merge whichever
+/// branch happens to be listed first; once a query is typed, Enter pulls its
+/// first match.
+#[gpui::test]
+fn pull_picker_enter_before_a_query_pulls_nothing(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx, tracking) = open_pull_picker(cx, tracked_repo(repo_id));
+
+    simulate_key_press(cx, "enter");
+    cx.run_until_parked();
+    redraw(cx);
+    assert!(tracking.actions().is_empty());
+    assert_eq!(popover_kind(&view, cx), Some(pull_picker(repo_id)));
+
+    set_pull_query(&view, cx, "main");
+    simulate_key_press(cx, "enter");
+    super::branch::wait_until("the pull to run", || !tracking.actions().is_empty());
+    assert_eq!(tracking.actions(), ["pull-branch:origin/main"]);
+}
+
+/// The picker replaces the Pull menu at the same place, dropping from the
+/// toolbar button that opened the menu rather than from the menu's corner.
+#[gpui::test]
+fn pull_picker_opens_from_the_pull_menus_invoker(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let button = gpui::Bounds::new(
+        gpui::point(gpui::px(440.0), gpui::px(96.0)),
+        gpui::size(gpui::px(100.0), gpui::px(28.0)),
+    );
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(
+                this,
+                app_state_with_repo(untracked_repo(repo_id), repo_id),
+                cx,
+            );
+        });
+        let _ = window.draw(app);
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.open_popover_for_bounds(PopoverKind::PullPicker, button, window, cx);
+        });
+    });
+    let (_, action) = pull_from_entry(&view, cx, untracked_repo(repo_id));
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.context_menu_activate_action(action, window, cx);
+        });
+    });
+
+    let (kind, anchor) = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        (host.popover_kind_for_tests(), host.popover_anchor.clone())
+    });
+    assert_eq!(kind, Some(pull_picker(repo_id)));
+    assert!(
+        matches!(anchor, Some(PopoverAnchor::Bounds(bounds)) if bounds == button),
+        "{anchor:?}"
+    );
 }

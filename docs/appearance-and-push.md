@@ -18,8 +18,10 @@ Font sizes are saved separately and apply immediately across open windows:
 | Setting | Default | Range | Applies to |
 | --- | --- | --- | --- |
 | UI Font size | 14 px | 10–24 px | Interface text, preserving heading and label proportions |
-| Editor Font size | 14 px | 8–32 px | File editors, diffs, merge resolution and terminal text |
+| Editor Font size | 14 px | 8–32 px | File editors, diffs, merge resolution, the commit message box, the reword editor and terminal text |
 | Markdown preview size | 16 px | 10–32 px | Rendered Markdown, preserving heading proportions |
+
+A commit's message in Commit details uses the editor font family at the UI font size.
 
 Use the minus/plus buttons or type a whole-number value. Reset affects only that
 font size. UI scale remains a separate multiplier for the whole window.
@@ -466,12 +468,20 @@ A stash shows its title, the branch it came from (such as **· main**) and
 its age. Hover the row to see its base commit.
 
 A submodule shows any state label immediately after its name, followed by
-its parent folder and branch. An amber **· head mismatch** means the checked-out
-commit differs from the recorded commit. A red warning marks a conflict or a
-missing entry in `.gitmodules`. An unloaded submodule keeps its hexagon and
-has a dimmed name. The short SHA at the right shows the checked-out commit
-when available, otherwise the recorded commit. Hover for the recorded commit
-and URL.
+its parent folder and branch. An amber label says how a first-level
+submodule's checkout stands against the recorded commit: **· 2 ahead**,
+**· 1 behind** or **· 2 ahead, 1 behind** counts commits, and **· changes**
+means uncommitted changes to tracked files inside. A checkout that moved and
+has changes shows both, such as **· 1 behind, changes**. **· head mismatch** means
+the checkout moved but its commits are not there to count. A red warning
+marks a conflict or a missing entry in `.gitmodules`.
+
+A label beside a warning sign stays when the pane is narrow: the folder and
+branch go first, then the name is shortened. An unloaded submodule keeps its
+hexagon and has a dimmed name. The short SHA at the right shows the
+checked-out commit when available, otherwise the recorded commit. Hover for
+the recorded commit, the counts and the URL. The submodule's menus show the
+same label.
 
 The **Open submodule** and **Remove submodule** pickers put the folder’s
 initials inside the hexagon. Look for the plain hexagon in the Files tree, changed
@@ -646,8 +656,9 @@ tags untouched.
 
 ## Push a branch or part of one
 
-Right-click a local branch that is not checked out and choose **Push branch**
-to publish it to its upstream without checking it out. A branch with no
+Right-click a local branch that is not checked out, open **Update or push**
+with that branch's name, and choose **Push branch** to publish it to its
+upstream without checking it out. A branch with no
 upstream goes to `origin`, or the first remote, under its own name and gets
 that branch as its upstream. The palette's **Push Branch** asks which branch to
 push.
@@ -662,6 +673,136 @@ the remote branch has commits the push does not contain, when there is nothing
 new to push, or when the commit is already published. The push names the remote
 tip it expects, so a remote that moved since your last fetch rejects it instead
 of losing work. `pre-push` hooks, including Git LFS uploads, run as for any push.
+
+## Unpushed submodule commits
+
+Before a push, GitComet checks the commits it would publish for submodule
+commits that the submodule's remote does not have. A commit counts as pushed
+when a remote-tracking branch in the submodule contains it, or a tag
+containing it is on one of the submodule's remotes at the same commit. A
+local tag alone does not count, because it may never have been pushed, and
+neither does a tag on a remote GitComet cannot ask. If any are missing, the
+push stops before Git runs and a prompt names the submodules and commits:
+
+- **Push `<submodule>` first** pushes the submodule branch that contains
+  the commit to its upstream, even from a detached checkout, then runs your
+  push again. If that fails, your push does not run.
+- **Push anyway** runs your push as asked without the check. A sign-in
+  prompt for that push keeps the choice; cancelling the sign-in ends it.
+
+**Push branch** checks the branch you chose. **Push up to here** checks
+only through the selected commit. The check also runs for Push, Push after
+commit, the first push of a branch, force pushes, pushes with tags and the
+push at the end of a Git Flow command. Only first-level submodules whose
+checkouts are initialized are checked. If the check itself fails, the push
+goes ahead.
+
+## Submodule checkouts
+
+GitComet keeps a first-level submodule's checkout on the commit its parent
+records when a discard or another command moves that commit. Deeper
+submodules are left to Git.
+
+### Discarding a submodule change
+
+Discard a submodule's row in the unstaged list and GitComet restores its
+pointer as `git checkout -- <file>` restores a file. A moved checkout goes
+back to the staged pointer, keeping what is staged. A staged pointer change
+alone goes back to HEAD's pointer.
+
+The staged list also offers **Discard changes** for a submodule. There it
+drops the staged pointer too: the pointer goes back to HEAD's, even when the
+checkout has moved again since.
+
+Either way, the submodule is checked out at the restored commit. A submodule
+that is not loaded only gets its pointer back and stays unloaded; use
+**Load submodule** to check it out. Conflicted submodules cannot be
+discarded.
+
+If the checkout could lose work, the discard stops before anything changes
+and a prompt names the submodules. Work at risk is uncommitted changes to
+tracked files, or a checked-out commit no branch or tag contains. A
+submodule whose status or refs cannot be read counts as at risk.
+
+- **Stash and check out** stashes the submodule's changes first.
+- **Branch and check out** first saves a commit no branch holds on a new
+  `gitcomet/kept-<commit>` branch.
+- **Leave checkout as is** discards the other changes and leaves the
+  submodule where it is.
+
+If the checkout fails after a stash, the stashed changes go back into the
+submodule. If one submodule cannot be restored, a notice says why, and the
+other submodules still move.
+
+### Updating to the recorded commit
+
+Right-click a first-level submodule whose checkout moved and choose
+**Update to recorded commit**, or press **Use recorded** in its details. The
+update is guarded like a discard, with **Stash and update**, **Branch and
+update** or **Keep work and update** in place of the discard's answers and no
+**Leave checkout as is**. A nested submodule offers **Check out recorded commit** instead, which
+loads it again at the recorded commit.
+
+### Following moved pointers
+
+After a checkout (Create branch and checkout too), pull, merge, hard reset,
+or stash apply, pop or branch, GitComet checks out each submodule whose
+recorded commit moved, if it matched the old commit. A submodule with
+uncommitted changes stays where it is, and a notice says so. To turn this off, clear **Move submodules to their new commits**
+under **Global Settings → Change tracking**. GitComet skips it when Git's
+`submodule.recurse` is set, since Git then moves submodules itself.
+
+## Committing past submodule changes
+
+A commit does not record uncommitted changes inside a submodule. When a
+first-level submodule has uncommitted changes to tracked files, **Commit**,
+**Commit & Push** and the command palette's **Commit** first ask what to do
+with them:
+
+- **Shelve and commit** stashes those changes in each submodule as
+  "Shelved while committing `<repository>`: `<subject>`", then commits.
+- **Leave and commit** commits and leaves the changes as they are.
+
+The stash runs as part of the commit, so if it fails nothing is committed.
+If the commit fails, the shelved changes go back into the submodules,
+unstaged. Retrying after a sign-in shelves them again. If they cannot go
+back, an error names the submodules whose stash still holds them.
+Untracked files stay where they are. An amend does not ask. The answer applies to the tab that asked; if another
+tab is active by then, nothing is committed.
+
+## Committing in a submodule tab
+
+When the worktree a submodule is checked out in is open in another tab, the
+submodule tab's commit form shows **Record in `<parent>`** under the commit
+message, on by default. While it is on, a commit in the submodule tab, the
+command palette's **Commit** included, is also recorded in the parent:
+
+- The box under it holds the parent commit's message. Left empty, it is
+  "Update `<path>`: `<subject>`", as its placeholder shows. What you type
+  stays with that tab until the commit that used it succeeds.
+- The parent commit holds the submodule only (`git commit --only <path>`).
+  Files staged in the parent stay staged, and the form says how many.
+- The parent commit uses the identity configured for the parent and the
+  commit's **Skip Git hooks** choice.
+
+With **Commit & Push**, the submodule is pushed first and the parent only
+after it. So the parent never publishes a submodule commit others cannot
+fetch. If the submodule push stops, **Pushing `<submodule>` stopped** shows
+Git's output and offers:
+
+- **Keep local**: both commits stay unpushed.
+- **Pull with merge**: pulls the submodule, then pushes both again.
+- **Pull with rebase**: pulls the submodule by rebase, amends the parent's
+  commit to the rebased submodule commit, then pushes both again. If the
+  parent has new commits since, nothing is amended.
+
+A push the [unpushed submodule commits](#unpushed-submodule-commits) check
+stops waits for that prompt's answer.
+
+Only the nearest parent records the commit, and one such commit runs at a
+time: while one is recorded and pushed, a commit in a submodule tab is not
+recorded and the form says why. An amend is never recorded. Closing either
+tab, or cancelling a sign-in the commit waits on, ends the recording.
 
 ## Skip Git hooks
 

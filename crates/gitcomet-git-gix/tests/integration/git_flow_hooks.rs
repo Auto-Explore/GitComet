@@ -18,6 +18,7 @@ use gitcomet_core::git_flow::record::FlowPause;
 use gitcomet_core::git_flow::run::{FlowOutcome, FlowRefusal, execute};
 use gitcomet_core::git_flow::update::{UpdateOptions, update_plan};
 use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use gitcomet_core::test_support::script::{install_hook, write_executable};
 use std::fs;
 use std::path::Path;
@@ -53,7 +54,13 @@ fn start(repo: &Path, type_id: &str, name: &str) -> Result<FlowOutcome> {
     let token = CancellationToken::new();
     let facts = gather(opened.as_ref(), &config, &options.facts_request(), &token).unwrap();
     let plan = start_plan(&config, &facts, &options).unwrap();
-    execute(opened.as_ref(), &FlowOptions::Start(options), &plan, &token)
+    execute(
+        opened.as_ref(),
+        &FlowOptions::Start(options),
+        &plan,
+        SubmodulePushGuard::Check,
+        &token,
+    )
 }
 
 fn update(repo: &Path, branch: &str) -> Result<FlowOutcome> {
@@ -68,6 +75,7 @@ fn update(repo: &Path, branch: &str) -> Result<FlowOutcome> {
         opened.as_ref(),
         &FlowOptions::Update(options),
         &plan,
+        SubmodulePushGuard::Check,
         &token,
     )
 }
@@ -232,7 +240,14 @@ fn a_command_cancelled_after_its_post_hook_does_not_run_it_again() {
     };
     let (options, plan) = preview(&cut, "feature/x", |options| options.push = true);
 
-    let error = execute(&cut, &FlowOptions::Finish(options), &plan.unwrap(), &token).unwrap_err();
+    let error = execute(
+        &cut,
+        &FlowOptions::Finish(options),
+        &plan.unwrap(),
+        SubmodulePushGuard::Check,
+        &token,
+    )
+    .unwrap_err();
 
     assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error}");
     assert_eq!(hook_log(repo).len(), 1, "{:?}", hook_log(repo));
@@ -426,7 +441,14 @@ fn cancelling_a_dialog_or_pre_hook_stops_the_script_and_its_child() {
                 let facts =
                     gather(opened.as_ref(), &config, &options.facts_request(), &token).unwrap();
                 let plan = start_plan(&config, &facts, &options).unwrap();
-                execute(opened.as_ref(), &FlowOptions::Start(options), &plan, &token).map(|_| ())
+                execute(
+                    opened.as_ref(),
+                    &FlowOptions::Start(options),
+                    &plan,
+                    SubmodulePushGuard::Check,
+                    &token,
+                )
+                .map(|_| ())
             }
         });
         assert!(
@@ -521,6 +543,7 @@ fn finish_filters_name_the_tag_and_word_its_message_and_the_run_reruns_none() {
         open(repo).as_ref(),
         &FlowOptions::Finish(options),
         &plan,
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     ));
     assert_eq!(filters_log(), "1.4.0\nv1.4.0\n");

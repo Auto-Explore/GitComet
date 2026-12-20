@@ -470,13 +470,7 @@ impl Render for HistoryRefsHoverHost {
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(label),
-                        )
+                        .child(div().min_w(px(0.0)).truncate().child(label))
                         .children(status.map(|status| {
                             div()
                                 .text_color(theme.colors.foreground.secondary)

@@ -401,9 +401,9 @@ fn switching_views_focuses_the_selected_view_once(cx: &mut gpui::TestAppContext)
             .read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .clone();
-        window.focus(&input.read(app).focus_handle(), app);
+        window.focus(&input.read(app).focus_handle(app), app);
         view.update(app, |view, cx| {
             view.select_routed_view(
                 crate::view::repository_views::RoutedArea::Main,

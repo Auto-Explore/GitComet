@@ -66,6 +66,7 @@ impl PreferenceChange {
             Self::OpenNextFileAfterLastChange(v) => {
                 patch.open_next_file_after_last_change = Some(*v)
             }
+            Self::CommitMessageAutoWrap(v) => patch.commit_message_auto_wrap = Some(*v),
             Self::RemoteMarkdownImagePolicy(v) => {
                 patch.remote_markdown_image_policy = Some(v.key().to_owned())
             }
@@ -115,6 +116,7 @@ impl PreferenceChange {
                 patch.auto_fetch_interval_minutes = Some(v.interval);
             }
             Self::MaintenanceRecommendations(v) => patch.recommend_repo_maintenance = Some(*v),
+            Self::SubmoduleSettings(v) => patch.follow_submodule_pointers = Some(v.follow_pointers),
             Self::GitActivityAutoOpen(v) => patch.git_activity_auto_open = Some(*v),
             Self::Terminal(v) => v.apply_to_ui_settings(&mut patch),
             Self::GitRuntime(runtime) => {

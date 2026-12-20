@@ -154,6 +154,8 @@ fn stash_and_submodule_rows_are_one_line(cx: &mut gpui::TestAppContext) {
             status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
             branch: Some("main".into()),
             url: None,
+            nested: false,
+            sync: None,
         }]));
     }
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));

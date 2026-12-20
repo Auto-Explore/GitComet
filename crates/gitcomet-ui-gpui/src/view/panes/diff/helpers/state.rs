@@ -559,13 +559,18 @@ pub(in crate::view) struct DiffQueryOverlay {
     pub(in crate::view) generation: u64,
 }
 
+pub(in crate::view) struct AttachedStream {
+    pub(in crate::view) view: Entity<super::super::stream::DiffStreamView>,
+    pub(in crate::view) stands_in_for_the_body: super::super::stream::source::ShownWhen,
+    pub(in crate::view) _bar_changes: gpui::Subscription,
+}
+
 #[derive(Default)]
 pub(in crate::view) struct RendererStream {
     /// A search step (forward?) the pane owes its stream: asked for where no
     /// context is at hand, carried out when the pane next draws.
     pub(in crate::view) search_step: Option<bool>,
-    /// The main pane's stream, which stands in for this pane's body while it shows.
-    pub(in crate::view) view: Option<Entity<super::super::stream::DiffStreamView>>,
+    pub(in crate::view) attached: Option<AttachedStream>,
     /// A stream section's vertical move, waiting for its stream to make it.
     pub(in crate::view) scroll_request: Option<super::super::scroll::StreamScrollRequest>,
 }

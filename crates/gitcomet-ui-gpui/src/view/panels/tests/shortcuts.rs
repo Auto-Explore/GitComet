@@ -191,7 +191,7 @@ fn focus_commit_message_input(
         crate::app::bind_text_input_keys_for_test(app);
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -207,9 +207,9 @@ fn commit_message_input_is_focused(
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .focus_handle()
+            .focus_handle(app)
             .is_focused(window)
     })
 }
@@ -562,6 +562,7 @@ fn simple_worktree_repo(
                         path,
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),

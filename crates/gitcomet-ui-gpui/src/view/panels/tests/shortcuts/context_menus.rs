@@ -954,7 +954,7 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
 
     let pull_model =
         cx.update(|_window, app| context_menu_model_for(&view, app, PopoverKind::PullPicker));
-    assert_declared_shortcuts(&pull_model, &["F", "O", "R", "A"]);
+    assert_declared_shortcuts(&pull_model, &["F", "O", "R", "B", "A"]);
     assert_shortcut_action!(
         pull_model,
         "Enter",
@@ -986,6 +986,14 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
             repo_id: rid,
             mode: gitcomet_core::services::PullMode::Rebase
         } if *rid == repo_id
+    );
+    assert_shortcut_action!(
+        pull_model,
+        "B",
+        ContextMenuAction::OpenPopover {
+            kind: PopoverKind::RemoteBranchPicker(picker)
+        } if picker.repo_id == repo_id
+            && picker.purpose == RemoteBranchPurpose::PullIntoCurrent
     );
     assert_shortcut_action!(
         pull_model,
@@ -1177,22 +1185,26 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
                 path: staged_path.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Added,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![
                 gitcomet_core::domain::FileStatus {
                     path: unstaged_path.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: hunk_path.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: conflicted_path.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Conflicted,
                     conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                    submodule: None,
                 },
             ]),
         }
@@ -1370,7 +1382,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     });
     assert_declared_shortcuts(
         &unstaged_status_model,
-        &[&sec("H"), &sec("S"), &sec("U"), &sec("Shift+C")],
+        &["Ctrl+H", &sec("S"), &sec("U"), &sec("Shift+C")],
     );
     assert_shortcut_action!(
         unstaged_status_model,
@@ -1380,7 +1392,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     );
     assert_shortcut_action!(
         unstaged_status_model,
-        &sec("H"),
+        "Ctrl+H",
         ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &unstaged_path
     );
     assert_shortcut_action!(
@@ -1420,7 +1432,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     });
     assert_declared_shortcuts(
         &staged_status_model,
-        &[&sec("H"), &sec("U"), &sec("Shift+C")],
+        &["Ctrl+H", &sec("U"), &sec("Shift+C")],
     );
     assert_shortcut_action!(
         staged_status_model,
@@ -1430,7 +1442,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     );
     assert_shortcut_action!(
         staged_status_model,
-        &sec("H"),
+        "Ctrl+H",
         ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &staged_path
     );
     assert_shortcut_action!(
@@ -1467,7 +1479,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     });
     assert_declared_shortcuts(
         &conflicted_status_model,
-        &[&sec("H"), &sec("O"), &sec("T"), &sec("U"), &sec("Shift+C")],
+        &["Ctrl+H", &sec("O"), &sec("T"), &sec("U"), &sec("Shift+C")],
     );
     assert_shortcut_action!(
         conflicted_status_model,
@@ -1477,7 +1489,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     );
     assert_shortcut_action!(
         conflicted_status_model,
-        &sec("H"),
+        "Ctrl+H",
         ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &conflicted_path
     );
     assert_shortcut_action!(
@@ -1576,7 +1588,13 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
             },
         )
     });
-    assert_declared_shortcuts(&diff_editor_unstaged_model, &["S", "U", "C"]);
+    assert_declared_shortcuts(&diff_editor_unstaged_model, &["S", "U", "Ctrl+H", "C"]);
+    assert_shortcut_action!(
+        diff_editor_unstaged_model,
+        "Ctrl+H",
+        ContextMenuAction::OpenFileHistory { repo_id: rid, path }
+            if *rid == repo_id && path == &unstaged_path
+    );
     assert_shortcut_action!(
         diff_editor_unstaged_model,
         "S",
@@ -1620,7 +1638,13 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
             },
         )
     });
-    assert_declared_shortcuts(&diff_editor_staged_model, &["U", "C"]);
+    assert_declared_shortcuts(&diff_editor_staged_model, &["U", "Ctrl+H", "C"]);
+    assert_shortcut_action!(
+        diff_editor_staged_model,
+        "Ctrl+H",
+        ContextMenuAction::OpenFileHistory { repo_id: rid, path }
+            if *rid == repo_id && path == &staged_path
+    );
     assert_shortcut_action!(
         diff_editor_staged_model,
         "U",

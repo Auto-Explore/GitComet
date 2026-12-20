@@ -187,7 +187,12 @@ impl GitRepository for UnconfiguredRepository {
         unsupported()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: crate::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: crate::submodule_checkout::DiscardTarget,
+    ) -> Result<crate::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported()
     }
 }

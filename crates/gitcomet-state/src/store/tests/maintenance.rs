@@ -151,7 +151,12 @@ impl GitRepository for CommonDirRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported()
     }
 }

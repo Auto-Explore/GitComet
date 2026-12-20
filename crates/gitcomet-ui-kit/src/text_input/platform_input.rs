@@ -1,4 +1,4 @@
-use super::editing::EditSelection;
+use super::editing::{EditOrigin, EditSelection};
 use super::shaping::*;
 use super::state::*;
 use super::wrap::*;
@@ -29,6 +29,32 @@ impl TextInput {
         self.normalized_utf8_range(
             self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end),
         )
+    }
+
+    pub(super) fn replace_text_in_range_from(
+        &mut self,
+        origin: EditOrigin,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.accepts_text_input(window, cx) {
+            return;
+        }
+        let Some(new_text) = self.sanitize_insert_text(new_text) else {
+            return;
+        };
+        let range = range_utf16
+            .as_ref()
+            .map(|range_utf16| self.range_from_utf16(range_utf16))
+            .or(self.selection.marked_range.clone())
+            .unwrap_or(self.selection.range.clone());
+        if self.edit_alters_protected_range(&range, new_text.as_str()) {
+            return;
+        }
+
+        self.apply_edit(range, &new_text, EditSelection::AfterInsertion, origin, cx);
     }
 }
 
@@ -86,22 +112,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.accepts_text_input(window, cx) {
-            return;
-        }
-        let Some(new_text) = self.sanitize_insert_text(new_text) else {
-            return;
-        };
-        let range = range_utf16
-            .as_ref()
-            .map(|range_utf16| self.range_from_utf16(range_utf16))
-            .or(self.selection.marked_range.clone())
-            .unwrap_or(self.selection.range.clone());
-        if self.edit_alters_protected_range(&range, new_text.as_str()) {
-            return;
-        }
-
-        self.apply_edit(range, &new_text, EditSelection::AfterInsertion, cx);
+        self.replace_text_in_range_from(EditOrigin::Typed, range_utf16, new_text, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -131,6 +142,7 @@ impl EntityInputHandler for TextInput {
             range,
             &new_text,
             EditSelection::Composition(new_selected_range_utf16),
+            EditOrigin::Composition,
             cx,
         );
     }

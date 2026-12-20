@@ -355,12 +355,15 @@ impl Default for HistoryPreferences {
 pub(super) struct StagingPreferences {
     /// Open the next file once the open one has no changes left in its list.
     pub(super) open_next_file_after_last_change: bool,
+    /// Break commit message lines at 72 columns as they are typed.
+    pub(super) commit_message_auto_wrap: bool,
 }
 
 impl Default for StagingPreferences {
     fn default() -> Self {
         Self {
             open_next_file_after_last_change: true,
+            commit_message_auto_wrap: true,
         }
     }
 }
@@ -468,6 +471,7 @@ pub(super) struct UiPreferences {
     pub(super) repository: RepositoryPreferences,
     pub(super) remotes: RemotePreferences,
     pub(super) maintenance: MaintenancePreferences,
+    pub(super) submodules: gitcomet_state::model::SubmoduleSettings,
     pub(super) sidebar: SidebarPreferences,
     pub(super) activity: ActivityPreferences,
     pub(super) terminal: TerminalPreferences,
@@ -524,6 +528,7 @@ impl UiPreferences {
                 open_next_file_after_last_change: session
                     .open_next_file_after_last_change
                     .unwrap_or(true),
+                commit_message_auto_wrap: session.commit_message_auto_wrap.unwrap_or(true),
             },
             file_lists: FileListPreferences {
                 layout: session
@@ -603,6 +608,11 @@ impl UiPreferences {
             maintenance: MaintenancePreferences {
                 recommend: session.recommend_repo_maintenance.unwrap_or(true),
             },
+            submodules: gitcomet_state::model::SubmoduleSettings {
+                follow_pointers: session
+                    .follow_submodule_pointers
+                    .unwrap_or(gitcomet_state::model::SubmoduleSettings::default().follow_pointers),
+            },
             sidebar: SidebarPreferences {
                 hidden_sections: Arc::new(session.sidebar_hidden_sections.clone()),
                 section_order: super::branch_sidebar::section_order::SectionOrder::from_keys(
@@ -678,6 +688,10 @@ mod tests {
         assert_eq!(
             preferences.maintenance.recommend,
             gitcomet_state::model::MaintenanceSettings::default().recommend
+        );
+        assert_eq!(
+            preferences.submodules,
+            gitcomet_state::model::SubmoduleSettings::default()
         );
         assert_eq!(
             preferences.security.remote_markdown_images,

@@ -3,8 +3,10 @@ use gitcomet_core::branch_ops::{
     BRANCH_CHANGED, DIVERGED, FastForwardBranch, PushBranchTo, REMOTE_AHEAD,
 };
 use gitcomet_core::domain::{CommitId, Upstream};
+use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{GitBackend, GitRepository};
 use gitcomet_core::test_support::git_fixture::append_config;
+use gitcomet_core::test_support::script::install_hook;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -53,9 +55,10 @@ struct Fixture {
 /// `topic`, and a second clone `other` to move the remote with.
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let remote = dir.path().join("remote.git");
-    let work = dir.path().join("work");
-    let other = dir.path().join("other");
+    let root = canonicalize_or_original(dir.path().to_path_buf());
+    let remote = root.join("remote.git");
+    let work = root.join("work");
+    let other = root.join("other");
     fs::create_dir_all(&work).unwrap();
     git(
         dir.path(),
@@ -97,6 +100,7 @@ fn fast_forward(fx: &Fixture, fetch: bool) -> FastForwardBranch {
     FastForwardBranch {
         branch: "topic".into(),
         expected_tip: tip(&fx.work, "topic"),
+        expected_worktree: None,
         upstream: Upstream {
             remote: "origin".into(),
             branch: "topic".into(),
@@ -165,15 +169,152 @@ fn fast_forward_refuses_a_moved_diverged_or_checked_out_branch() {
     );
     assert_eq!(tip(&fx.work, "topic"), local, "a refusal moves nothing");
 
-    let linked = fx.work.parent().unwrap().join("linked");
     git(&fx.work, &["reset", "-q", "--hard"]);
     git(&fx.work, &["branch", "-f", "topic", "main"]);
+    let stale = fast_forward(&fx, true);
+    checkout_topic(&fx);
+    assert!(error_text(repo.fast_forward_branch_with_output(&stale)).contains(BRANCH_CHANGED));
+}
+
+fn checkout_topic(fx: &Fixture) -> PathBuf {
+    let linked = fx.work.parent().unwrap().join("linked");
     git(
         &fx.work,
         &["worktree", "add", "-q", linked.to_str().unwrap(), "topic"],
     );
-    let error = error_text(repo.fast_forward_branch_with_output(&fast_forward(&fx, true)));
-    assert!(error.contains("Checked out in"), "{error}");
+    linked
+}
+
+#[test]
+fn fast_forward_updates_the_linked_checkout_and_leaves_the_caller_alone() {
+    for fetch in [true, false] {
+        let fx = fixture();
+        let linked = checkout_topic(&fx);
+        let remote_tip = advance_remote_topic(&fx, "two");
+        if !fetch {
+            git(&fx.work, &["fetch", "-q", "origin"]);
+        }
+        let main = tip(&fx.work, "HEAD");
+        fs::write(fx.work.join("a.txt"), "local edit").unwrap();
+        let mut request = fast_forward(&fx, fetch);
+        request.expected_worktree = Some(linked.clone());
+        open(&fx.work)
+            .fast_forward_branch_with_output(&request)
+            .unwrap();
+        assert_eq!(tip(&linked, "HEAD"), remote_tip);
+        assert_eq!(git(&linked, &["status", "--porcelain"]), "");
+        assert_eq!(fs::read_to_string(linked.join("b.txt")).unwrap(), "two");
+        assert_eq!(tip(&fx.work, "HEAD"), main);
+        assert_eq!(
+            fs::read_to_string(fx.work.join("a.txt")).unwrap(),
+            "local edit"
+        );
+    }
+}
+
+#[test]
+fn fast_forward_refuses_local_changes_in_the_linked_checkout_before_fetch() {
+    let fx = fixture();
+    let linked = checkout_topic(&fx);
+    advance_remote_topic(&fx, "two");
+    let repo = open(&fx.work);
+    let mut request = fast_forward(&fx, true);
+    request.expected_worktree = Some(linked.clone());
+    for file in ["untracked", "a.txt", "staged"] {
+        fs::write(linked.join(file), "mine").unwrap();
+        if file == "staged" {
+            git(&linked, &["add", file]);
+        }
+        let error = error_text(repo.fast_forward_branch_with_output(&request));
+        assert!(error.contains("local changes"), "{error}");
+        assert_eq!(tip(&linked, "HEAD"), request.expected_tip);
+        assert_eq!(tip(&fx.work, "origin/topic"), request.expected_tip);
+        assert_eq!(fs::read_to_string(linked.join(file)).unwrap(), "mine");
+        if file == "a.txt" {
+            git(&linked, &["restore", "a.txt"]);
+        } else if file == "untracked" {
+            fs::remove_file(linked.join(file)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn fast_forward_rechecks_the_linked_checkout_after_fetch() {
+    let fx = fixture();
+    let linked = checkout_topic(&fx);
+    let remote_tip = advance_remote_topic(&fx, "two");
+    let mut request = fast_forward(&fx, true);
+    request.expected_worktree = Some(linked.clone());
+    fs::create_dir_all(fx.work.join(".git/hooks")).unwrap();
+    install_hook(
+        &fx.work,
+        "reference-transaction",
+        r#"#!/bin/sh
+if test "$1" = committed && grep -q 'refs/remotes/origin/topic$'; then
+    printf 'edited during fetch' > ../linked/a.txt
+fi
+"#,
+    );
+    let error = error_text(open(&fx.work).fast_forward_branch_with_output(&request));
+    assert!(error.contains("local changes"), "{error}");
+    assert_eq!(tip(&fx.work, "origin/topic"), remote_tip);
+    assert_eq!(tip(&linked, "HEAD"), request.expected_tip);
+    assert_eq!(
+        fs::read_to_string(linked.join("a.txt")).unwrap(),
+        "edited during fetch"
+    );
+    assert!(!linked.join("b.txt").exists());
+}
+
+#[test]
+fn fast_forward_refuses_a_busy_or_reassigned_worktree() {
+    let fx = fixture();
+    let linked = checkout_topic(&fx);
+    advance_remote_topic(&fx, "two");
+    let repo = open(&fx.work);
+    let mut request = fast_forward(&fx, true);
+    request.expected_worktree = Some(linked.clone());
+    let git_dir = PathBuf::from(git(&linked, &["rev-parse", "--absolute-git-dir"]));
+    let marker = git_dir.join("MERGE_HEAD");
+    fs::write(&marker, format!("{}\n", request.expected_tip)).unwrap();
+    let error = error_text(repo.fast_forward_branch_with_output(&request));
+    assert!(error.contains("Git operation"), "{error}");
+    assert!(marker.exists());
+    fs::remove_file(marker).unwrap();
+    git(&linked, &["switch", "-q", "-c", "replacement"]);
+    assert!(error_text(repo.fast_forward_branch_with_output(&request)).contains(BRANCH_CHANGED));
+    assert_eq!(tip(&linked, "HEAD"), request.expected_tip);
+    assert_eq!(tip(&fx.work, "topic"), request.expected_tip);
+    assert_eq!(tip(&fx.work, "origin/topic"), request.expected_tip);
+}
+
+#[test]
+fn fast_forward_from_a_linked_worktree_can_update_the_main_checkout() {
+    let fx = fixture();
+    let linked = checkout_topic(&fx);
+    let remote_tip = commit(&fx.other, "next.txt", "next");
+    git(&fx.other, &["push", "-q", "origin", "main"]);
+    let topic = tip(&linked, "HEAD");
+    let request = FastForwardBranch {
+        branch: "main".into(),
+        expected_tip: tip(&fx.work, "main"),
+        expected_worktree: Some(fx.work.clone()),
+        upstream: Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        fetch: true,
+    };
+    open(&linked)
+        .fast_forward_branch_with_output(&request)
+        .unwrap();
+    assert_eq!(tip(&linked, "HEAD"), topic);
+    assert_eq!(tip(&fx.work, "HEAD"), remote_tip);
+    assert_eq!(git(&fx.work, &["status", "--porcelain"]), "");
+    assert_eq!(
+        fs::read_to_string(fx.work.join("next.txt")).unwrap(),
+        "next"
+    );
 }
 
 #[test]
@@ -208,6 +349,7 @@ fn fast_forward_in_a_bare_repository_moves_its_head_branch() {
         .fast_forward_branch_with_output(&FastForwardBranch {
             branch: "main".into(),
             expected_tip: tip(&mirror, "main"),
+            expected_worktree: None,
             upstream: Upstream {
                 remote: "origin".into(),
                 branch: "main".into(),

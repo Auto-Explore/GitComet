@@ -5,9 +5,10 @@ use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 #[cfg(test)]
 mod tests;
 use super::*;
+use crate::view::submodule_state::{SubmoduleStateTone, submodule_state};
 use gitcomet_core::domain::{
     SubmoduleDiffRangeKind, SubmoduleDiffSummary, SubmoduleDiffSummaryMode, SubmoduleInnerChange,
-    SubmoduleStatus,
+    SubmoduleStatus, SubmoduleSync,
 };
 use gitcomet_state::model::{
     SubmoduleChangeSection as ChangeSection, submodule_inline_diff_entries,
@@ -116,6 +117,7 @@ pub(in crate::view) struct SubmoduleSummaryCache {
     revision: u64,
     submodules_rev: u64,
     status: Option<SubmoduleStatus>,
+    sync: Option<SubmoduleSync>,
     presentation: Arc<SummaryRows>,
     submodule_repo_path: Arc<std::path::PathBuf>,
     pub(in crate::view) scroll: gpui::ListState,
@@ -126,6 +128,33 @@ pub(in crate::view) struct SubmoduleSummaryCache {
     /// reuses the cache rather than re-deriving it.
     #[cfg(test)]
     pub(in crate::view) rebuilds: usize,
+}
+
+/// The header badge says what the sidebar row says, in its tone; `None` tone
+/// is a checkout at the recorded commit with nothing changed inside.
+fn status_badge(
+    status: SubmoduleStatus,
+    sync: Option<SubmoduleSync>,
+) -> (SharedString, Option<SubmoduleStateTone>) {
+    match submodule_state(status, sync) {
+        Some(state) => (state.menu_line, Some(state.tone)),
+        None => ("In sync".into(), None),
+    }
+}
+
+/// The summary's own status, else its submodule row's, and the row's drift.
+fn listed_state(
+    repo: &RepoState,
+    summary: &SubmoduleDiffSummary,
+) -> (Option<SubmoduleStatus>, Option<SubmoduleSync>) {
+    let listed = repo
+        .submodules
+        .ready()
+        .and_then(|submodules| submodules.iter().find(|entry| entry.path == summary.path));
+    (
+        summary.status.or(listed.map(|entry| entry.status)),
+        listed.and_then(|entry| entry.sync),
+    )
 }
 
 fn submodule_open_disabled_reason(
@@ -207,7 +236,7 @@ impl DiffRenderer {
         let repo_id = repo.id;
         let revision = self.bound_diff_state(repo).submodule_summary_rev;
         let submodules_rev = repo.submodules_rev;
-        let status = self
+        let (status, sync) = self
             .submodule_summary_cache
             .as_ref()
             .filter(|cache| {
@@ -217,16 +246,8 @@ impl DiffRenderer {
                     && cache.submodules_rev == submodules_rev
                     && Arc::ptr_eq(&cache.presentation.summary, &summary)
             })
-            .map(|cache| cache.status)
-            .unwrap_or_else(|| {
-                summary.status.or_else(|| match &repo.submodules {
-                    Loadable::Ready(submodules) => submodules
-                        .iter()
-                        .find(|entry| entry.path == summary.path)
-                        .map(|entry| entry.status),
-                    _ => None,
-                })
-            });
+            .map(|cache| (cache.status, cache.sync))
+            .unwrap_or_else(|| listed_state(repo, &summary));
         let scale = crate::ui_scale::UiScale::current(cx);
         let row_height = summary_change_row_height(scale);
         let same_target = self
@@ -266,6 +287,7 @@ impl DiffRenderer {
                 revision,
                 submodules_rev,
                 status,
+                sync,
                 presentation,
                 submodule_repo_path,
                 scroll,
@@ -282,6 +304,7 @@ impl DiffRenderer {
             .expect("summary cached");
         cache.submodules_rev = submodules_rev;
         cache.status = status;
+        cache.sync = sync;
         if cache.row_height != row_height {
             let top = cache.scroll.logical_scroll_top();
             cache
@@ -335,7 +358,7 @@ impl DiffRenderer {
         };
         let repo_id = cache.repo_id;
         let submodule_repo_path = Arc::clone(&cache.submodule_repo_path);
-        let status = cache.status;
+        let (status, sync) = (cache.status, cache.sync);
         let selected_area = match cache.target {
             DiffTarget::WorkingTree { area, .. } => Some(area),
             _ => None,
@@ -348,6 +371,7 @@ impl DiffRenderer {
                 summary,
                 &submodule_repo_path,
                 status,
+                sync,
                 theme,
                 cx,
             ),
@@ -450,6 +474,7 @@ impl DiffRenderer {
         summary: &SubmoduleDiffSummary,
         submodule_repo_path: &Arc<std::path::PathBuf>,
         summary_status: Option<SubmoduleStatus>,
+        sync: Option<SubmoduleSync>,
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
@@ -463,28 +488,22 @@ impl DiffRenderer {
         let open_path = Arc::clone(submodule_repo_path);
         let summary_path = summary.path.clone();
         let scale = crate::ui_scale::UiScale::current(cx);
-        let status_badge = |status: SubmoduleStatus| {
-            let (label, color) = match status {
-                SubmoduleStatus::UpToDate => ("Loaded", theme.colors.status.success.foreground),
-                SubmoduleStatus::NotInitialized => (
-                    "Not loaded",
-                    with_alpha(
-                        theme.colors.foreground.secondary,
-                        if theme.is_dark { 0.86 } else { 0.94 },
-                    ),
-                ),
-                SubmoduleStatus::HeadMismatch => {
-                    ("Head mismatch", theme.colors.status.warning.foreground)
-                }
-                SubmoduleStatus::MergeConflict => {
-                    ("Conflict", theme.colors.status.danger.foreground)
-                }
-                SubmoduleStatus::MissingMapping => {
-                    ("Missing mapping", theme.colors.status.danger.foreground)
-                }
-                SubmoduleStatus::Unknown(_) => ("Unknown", theme.colors.foreground.secondary),
-            };
-
+        let badge = summary_status.map(|status| status_badge(status, sync));
+        let tone_color = |tone: Option<SubmoduleStateTone>| match tone {
+            None => theme.colors.status.success.foreground,
+            Some(SubmoduleStateTone::Plain) => with_alpha(
+                theme.colors.foreground.secondary,
+                if theme.is_dark { 0.86 } else { 0.94 },
+            ),
+            Some(SubmoduleStateTone::Warning) => theme.colors.status.warning.foreground,
+            Some(SubmoduleStateTone::Danger) => theme.colors.status.danger.foreground,
+        };
+        let icon_color = match &badge {
+            None | Some((_, None)) => theme.colors.accent.foreground,
+            Some((_, tone)) => tone_color(*tone),
+        };
+        let badge_element = |(label, tone): (SharedString, Option<SubmoduleStateTone>)| {
+            let color = tone_color(tone);
             div()
                 .px_1p5()
                 .h(scale.px(20.0))
@@ -513,22 +532,7 @@ impl DiffRenderer {
                             .gap_2()
                             .child(crate::view::icons::svg_icon(
                                 crate::view::icons::SUBMODULE_ICON_PATH,
-                                match summary_status.unwrap_or(SubmoduleStatus::UpToDate) {
-                                    SubmoduleStatus::NotInitialized => with_alpha(
-                                        theme.colors.foreground.secondary,
-                                        if theme.is_dark { 0.82 } else { 0.94 },
-                                    ),
-                                    SubmoduleStatus::HeadMismatch => {
-                                        theme.colors.status.warning.foreground
-                                    }
-                                    SubmoduleStatus::MergeConflict
-                                    | SubmoduleStatus::MissingMapping => {
-                                        theme.colors.status.danger.foreground
-                                    }
-                                    SubmoduleStatus::UpToDate | SubmoduleStatus::Unknown(_) => {
-                                        theme.colors.accent.foreground
-                                    }
-                                },
+                                icon_color,
                                 scale.px(14.0),
                             ))
                             .child(
@@ -537,9 +541,7 @@ impl DiffRenderer {
                                     .font_weight(FontWeight::BOLD)
                                     .child(summary.path.display().to_string()),
                             )
-                            .when_some(summary_status, |this, status| {
-                                this.child(status_badge(status))
-                            }),
+                            .when_some(badge, |this, badge| this.child(badge_element(badge))),
                     )
                     .child(
                         div()

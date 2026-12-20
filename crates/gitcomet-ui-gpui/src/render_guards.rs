@@ -336,4 +336,97 @@ mod tests {
             "{ELEMENT_OPACITY_HINT}, or update this list when a use goes away"
         );
     }
+
+    const WHERE_A_DIFF_STREAM_LIVES: &[&str] = &[
+        "diff_state",
+        ".status",
+        "history_state",
+        "active_repo",
+        ".repos.",
+        "RepoState",
+        "stream_scope",
+        "diff_selection_mode",
+        "selection_request_rev",
+        "edit_mode",
+        "edit_return_view",
+        "Msg::",
+        "DiffStreamMsg",
+        ".dispatch(",
+        "StreamList",
+        "StreamScope",
+        "FollowStreamFile",
+        "RevealCommitFile",
+        "ToggleStageFile",
+        "OpenPopover",
+        "status_file_menu",
+        "change_file_menu",
+        "FileListView",
+        "ChangeSource",
+        "RepositoryHandle",
+    ];
+    const WHETHER_A_PANE_SHOWS_ITS_STREAM: &[&str] = &["stream_scope", "diff_selection_mode"];
+    const STREAM_SOURCE_FILES: &[&str] = &["stream/source.rs", "stream/targets.rs"];
+
+    fn production_source(path: &std::path::Path) -> String {
+        production_text(&std::fs::read_to_string(path).expect("read source")).to_string()
+    }
+
+    #[test]
+    fn the_diff_stream_asks_its_source_where_it_lives() {
+        let diff = src_dir().join("view/panes/diff");
+        let mut stream_files = vec![diff.join("stream.rs")];
+        gitcomet_ui_kit::test_support::rust_sources_under(&diff.join("stream"), &mut stream_files);
+        let relative = |path: &std::path::Path| {
+            path.strip_prefix(&diff)
+                .expect("source below the diff pane")
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        let asking_files: Vec<_> = stream_files
+            .iter()
+            .filter(|path| {
+                let is_test_source = path
+                    .components()
+                    .any(|component| component.as_os_str() == "tests")
+                    || path.file_name().is_some_and(|name| name == "tests.rs");
+                !is_test_source && !STREAM_SOURCE_FILES.contains(&relative(path).as_str())
+            })
+            .collect();
+        assert!(
+            asking_files.len() >= 9,
+            "the scan found only {} stream files",
+            asking_files.len()
+        );
+        let mut offenders: Vec<String> = asking_files
+            .into_iter()
+            .map(|path| (path, WHERE_A_DIFF_STREAM_LIVES))
+            .chain([(&diff.join("surface.rs"), WHETHER_A_PANE_SHOWS_ITS_STREAM)])
+            .flat_map(|(path, forbidden)| {
+                let source = production_source(path);
+                let file = relative(path);
+                forbidden
+                    .iter()
+                    .filter(move |token| source.contains(**token))
+                    .map(move |token| format!("{file}: {token}"))
+            })
+            .collect();
+        offenders.sort();
+        assert!(
+            offenders.is_empty(),
+            "a diff stream reads and writes where it lives through view/panes/diff/stream/source.rs: {offenders:#?}"
+        );
+
+        let source: String = STREAM_SOURCE_FILES
+            .iter()
+            .map(|file| production_source(&diff.join(file)))
+            .collect();
+        let stale: Vec<_> = WHERE_A_DIFF_STREAM_LIVES
+            .iter()
+            .filter(|token| !source.contains(**token))
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "the stream's source no longer names these, so the guard no longer watches for them: {stale:?}"
+        );
+    }
 }

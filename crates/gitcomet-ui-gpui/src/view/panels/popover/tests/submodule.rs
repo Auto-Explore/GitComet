@@ -347,3 +347,228 @@ fn submodule_add_popover_escape_closes_from_advanced_toggle(cx: &mut gpui::TestA
         "expected Escape to close submodule popover from Advanced"
     );
 }
+
+#[gpui::test]
+fn a_push_stopped_for_unpushed_submodules_opens_its_prompt(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitId, RepoSpec, SubmodulePointer};
+    use gitcomet_state::model::UnpushedSubmodulesPrompt;
+
+    let repo_id = RepoId(1);
+    let mut repo = RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: "/parent".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    let prompt = UnpushedSubmodulesPrompt {
+        generation: 1,
+        repo_id,
+        pointers: vec![SubmodulePointer {
+            path: "fixtures/syntax_test".into(),
+            commit: CommitId("c41f9e2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+        }],
+        push: gitcomet_state::msg::RepoCommandKind::Push,
+    };
+    let state = Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(repo_id),
+        unpushed_submodules_prompt: Some(prompt.clone()),
+        ..AppState::test_default()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|window, app| {
+        window.activate();
+        view.update(app, |this, cx| {
+            crate::view::test_support::push_test_state(this, state, cx);
+        });
+    });
+    crate::view::test_support::redraw(cx);
+    let open = cx.update(|_window, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .popover_kind_for_tests()
+    });
+    assert_eq!(open, Some(PopoverKind::UnpushedSubmodulesConfirm(prompt)));
+    assert!(cx.debug_bounds("unpushed_submodules_push_first").is_some());
+    assert!(cx.debug_bounds("unpushed_submodules_cancel").is_some());
+
+    let anyway = cx
+        .debug_bounds("unpushed_submodules_push_anyway")
+        .expect("Push anyway button");
+    crate::view::panels::tests::simulate_counted_click(cx, anyway.center(), 1);
+    crate::view::test_support::redraw(cx);
+    assert!(cx.debug_bounds("unpushed_submodules_push_anyway").is_none());
+}
+
+#[gpui::test]
+fn a_discard_stopped_by_the_submodule_guard_opens_its_prompt(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitId, RepoSpec};
+    use gitcomet_core::submodule_checkout::SubmoduleCheckoutRisk;
+    use gitcomet_state::model::{SubmoduleCheckoutOperation, SubmoduleCheckoutPrompt};
+
+    let repo_id = RepoId(1);
+    let mut repo = RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: "/parent".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    let prompt = SubmoduleCheckoutPrompt {
+        generation: 1,
+        repo_id,
+        operation: SubmoduleCheckoutOperation::Discard {
+            paths: vec!["fixtures/syntax_test".into()],
+            target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
+        },
+        risks: vec![SubmoduleCheckoutRisk {
+            path: "fixtures/syntax_test".into(),
+            checked_out: CommitId("c41f9e2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+            target: CommitId("a1b2c3dbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()),
+            has_inner_changes: true,
+            unreferenced: false,
+        }],
+    };
+    let state = Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(repo_id),
+        submodule_checkout_prompt: Some(prompt.clone()),
+        ..AppState::test_default()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|window, app| {
+        window.activate();
+        view.update(app, |this, cx| {
+            crate::view::test_support::push_test_state(this, state, cx);
+        });
+    });
+    crate::view::test_support::redraw(cx);
+    let open = cx.update(|_window, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .popover_kind_for_tests()
+    });
+    assert_eq!(open, Some(PopoverKind::SubmoduleCheckoutConfirm(prompt)));
+    assert!(
+        cx.debug_bounds("submodule_checkout_keep_checkout")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("submodule_checkout_cancel").is_some());
+
+    let keep_work = cx
+        .debug_bounds("submodule_checkout_keep_work")
+        .expect("Stash and check out button");
+    crate::view::panels::tests::simulate_counted_click(cx, keep_work.center(), 1);
+    crate::view::test_support::redraw(cx);
+    assert!(cx.debug_bounds("submodule_checkout_keep_work").is_none());
+}
+
+/// Each answer row of the checkout prompt stays inside the dialog, one
+/// button beside the next, at 200% zoom.
+#[gpui::test]
+fn the_checkout_prompt_buttons_fit_its_dialog_at_double_zoom(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitId, RepoSpec};
+    use gitcomet_core::submodule_checkout::SubmoduleCheckoutRisk;
+    use gitcomet_state::model::{SubmoduleCheckoutOperation, SubmoduleCheckoutPrompt};
+
+    let repo_id = RepoId(1);
+    let risk = |path: &str, has_inner_changes, unreferenced| SubmoduleCheckoutRisk {
+        path: path.into(),
+        checked_out: CommitId("c41f9e2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+        target: CommitId("a1b2c3dbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()),
+        has_inner_changes,
+        unreferenced,
+    };
+    let discard = SubmoduleCheckoutOperation::Discard {
+        paths: vec!["fixtures/syntax_test".into()],
+        target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
+    };
+    let variants = [
+        // "Leave checkout as is" and "Stash and check out".
+        (
+            discard.clone(),
+            vec![risk("fixtures/syntax_test", true, false)],
+        ),
+        // "Leave checkouts as is" and "Keep work and check out".
+        (
+            discard,
+            vec![
+                risk("fixtures/syntax_test", true, false),
+                risk("vendor/lib", false, true),
+            ],
+        ),
+        // An update: "Branch and update" alone.
+        (
+            SubmoduleCheckoutOperation::UpdateToRecorded {
+                path: "vendor/lib".into(),
+            },
+            vec![risk("vendor/lib", false, true)],
+        ),
+    ];
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    crate::view::panels::tests::set_ui_scale_percent_for_test(cx, &view, 200);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    for (generation, (operation, risks)) in variants.into_iter().enumerate() {
+        let mut repo = RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: "/parent".into(),
+            },
+        );
+        repo.open = Loadable::Ready(());
+        let has_leave = matches!(operation, SubmoduleCheckoutOperation::Discard { .. });
+        let state = Arc::new(AppState {
+            repos: vec![repo],
+            active_repo: Some(repo_id),
+            submodule_checkout_prompt: Some(SubmoduleCheckoutPrompt {
+                generation: generation as u64 + 1,
+                repo_id,
+                operation,
+                risks,
+            }),
+            ..AppState::test_default()
+        });
+        cx.update(|window, app| {
+            window.activate();
+            view.update(app, |this, cx| {
+                crate::view::test_support::push_test_state(this, state, cx);
+            });
+        });
+        crate::view::test_support::redraw(cx);
+        let dialog = cx.debug_bounds("app_popover").expect("the prompt is open");
+        let mut buttons = vec![
+            cx.debug_bounds("submodule_checkout_cancel")
+                .expect("Cancel"),
+        ];
+        if has_leave {
+            buttons.push(
+                cx.debug_bounds("submodule_checkout_keep_checkout")
+                    .expect("the leave answer"),
+            );
+        }
+        buttons.push(
+            cx.debug_bounds("submodule_checkout_keep_work")
+                .expect("the keep-work answer"),
+        );
+        for button in &buttons {
+            assert!(
+                dialog.left() <= button.left() && button.right() <= dialog.right(),
+                "variant {generation}: {button:?} leaves {dialog:?}"
+            );
+        }
+        for pair in buttons.windows(2) {
+            assert!(
+                pair[0].right() <= pair[1].left(),
+                "variant {generation}: {:?} overlaps {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+}

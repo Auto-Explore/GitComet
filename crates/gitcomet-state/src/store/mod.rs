@@ -706,7 +706,11 @@ impl WorkerLoopContext<'_> {
 
         let mut effects = effects.into_iter().peekable();
         while let Some(mut effect) = effects.next() {
+            // A recording commit takes the identity configured for the parent.
             if let crate::msg::Effect::Commit {
+                repo_id, identity, ..
+            }
+            | crate::msg::Effect::RecordSubmoduleCommit {
                 repo_id, identity, ..
             } = &mut effect
             {

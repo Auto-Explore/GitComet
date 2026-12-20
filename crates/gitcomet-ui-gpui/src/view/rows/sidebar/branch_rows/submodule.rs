@@ -9,12 +9,15 @@ pub(super) struct SubmoduleRowData {
     pub(super) recorded_head: CommitId,
     pub(super) checked_out_head: Option<CommitId>,
     pub(super) branch: Option<SharedString>,
+    pub(super) sync: Option<gitcomet_core::domain::SubmoduleSync>,
 }
 
 struct SubmoduleAppearance {
     glyph: &'static str,
     icon_color: gpui::Rgba,
-    note: Option<(&'static str, gpui::Rgba)>,
+    note: Option<(SharedString, gpui::Rgba)>,
+    /// The glyph warns, and the note says of what, so the note stays.
+    warns: bool,
 }
 
 impl SubmoduleAppearance {
@@ -25,32 +28,39 @@ impl SubmoduleAppearance {
         )
     }
 
-    fn new(theme: AppTheme, status: SubmoduleStatus, primary: gpui::Rgba) -> Self {
-        let warning = theme.colors.sidebar.warning;
-        let danger = theme.colors.sidebar.danger;
-        let flagged = |word, color| Self {
-            glyph: "icons/warning.svg",
-            icon_color: color,
-            note: Some((word, color)),
-        };
-        match status {
-            SubmoduleStatus::UpToDate => Self {
+    fn new(
+        theme: AppTheme,
+        status: SubmoduleStatus,
+        sync: Option<gitcomet_core::domain::SubmoduleSync>,
+        primary: gpui::Rgba,
+    ) -> Self {
+        use crate::view::submodule_state::{SubmoduleStateTone, submodule_state};
+        let Some(state) = submodule_state(status, sync) else {
+            return Self {
                 glyph: crate::view::icons::SUBMODULE_ICON_PATH,
                 icon_color: primary,
                 note: None,
-            },
-            SubmoduleStatus::NotInitialized => Self {
+                warns: false,
+            };
+        };
+        let flagged = |color| Self {
+            glyph: "icons/warning.svg",
+            icon_color: color,
+            note: Some((state.word.clone(), color)),
+            warns: true,
+        };
+        match state.tone {
+            SubmoduleStateTone::Plain => Self {
                 glyph: crate::view::icons::SUBMODULE_ICON_PATH,
                 icon_color: with_alpha(
                     theme.colors.sidebar.secondary,
                     if theme.is_dark { 0.78 } else { 0.92 },
                 ),
-                note: Some(("not loaded", theme.colors.sidebar.foreground)),
+                note: Some((state.word.clone(), theme.colors.sidebar.foreground)),
+                warns: false,
             },
-            SubmoduleStatus::HeadMismatch => flagged("head mismatch", warning),
-            SubmoduleStatus::MergeConflict => flagged("conflict", danger),
-            SubmoduleStatus::MissingMapping => flagged("missing mapping", danger),
-            SubmoduleStatus::Unknown(_) => flagged("unknown", warning),
+            SubmoduleStateTone::Warning => flagged(theme.colors.sidebar.warning),
+            SubmoduleStateTone::Danger => flagged(theme.colors.sidebar.danger),
         }
     }
 }
@@ -116,11 +126,12 @@ impl SidebarPaneView {
             recorded_head,
             checked_out_head,
             branch,
+            sync,
         } = submodule;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let secondary = theme.colors.sidebar.secondary;
-        let appearance = SubmoduleAppearance::new(theme, status, ctx.icon_primary);
+        let appearance = SubmoduleAppearance::new(theme, status, sync, ctx.icon_primary);
         let can_open = crate::view::repo_open::submodule_can_open(status);
         let name: SharedString = path
             .file_name()
@@ -186,6 +197,7 @@ impl SidebarPaneView {
         let notes = ctx.notes(extension_note, ctx.notes(parent, branch_note));
         let state = appearance
             .note
+            .clone()
             .map(|(word, color)| ctx.state_note(format!("submodule_state_note_{ix}"), word, color));
         let name_color = if selected {
             selected_branch_label_color(theme)
@@ -194,26 +206,14 @@ impl SidebarPaneView {
         } else {
             theme.colors.sidebar.foreground
         };
-        let name_and_notes = ctx.name_state_notes(
-            div()
-                .debug_selector(move || format!("submodule_label_{ix}"))
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .child(
-                    components::TruncatedText::new(name.clone(), theme.ui_text(13.5))
-                        .id(("submodule_name_text", ix))
-                        .highlights(search_label_highlights(
-                            &ctx.filter_query,
-                            &name,
-                            theme.colors.sidebar.accent,
-                        ))
-                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                        .text_color(name_color)
-                        .render(cx),
-                ),
-            state,
-            notes,
-        );
+        let name_text = submodule_name_text(ctx, ix, &name, name_color, cx);
+        // The word under a warning glyph says what it warns of, so it stays.
+        let name_and_notes = match state {
+            Some(state) if appearance.warns => {
+                ctx.name_kept_state_notes(&name, name_text, state, notes)
+            }
+            state => ctx.name_state_notes(name_text, state, notes),
+        };
         let spans = patch.as_ref().and_then(|patch| {
             ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}"))
         });
@@ -319,6 +319,33 @@ impl SidebarPaneView {
     }
 }
 
+/// The row's name, with the filter's matches highlighted.
+fn submodule_name_text(
+    ctx: &SidebarRowContext,
+    ix: usize,
+    name: &SharedString,
+    color: gpui::Rgba,
+    cx: &mut gpui::Context<SidebarPaneView>,
+) -> gpui::Div {
+    let theme = ctx.theme;
+    div()
+        .debug_selector(move || format!("submodule_label_{ix}"))
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .child(
+            components::TruncatedText::new(name.clone(), theme.ui_text(13.5))
+                .id(("submodule_name_text", ix))
+                .highlights(search_label_highlights(
+                    &ctx.filter_query,
+                    name,
+                    theme.colors.sidebar.accent,
+                ))
+                // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                .text_color(color)
+                .render(cx),
+        )
+}
+
 /// A submodule row's tooltip: its folder in bold over its whole path, what its
 /// status means, the commit recorded for it and the one it has checked out on
 /// which branch, and where it comes from.
@@ -340,7 +367,8 @@ pub(super) fn submodule_row_tooltip(
     let mut tooltip = RichTooltip::default()
         .icon(
             crate::view::icons::SUBMODULE_ICON_PATH,
-            SubmoduleAppearance::new(theme, submodule.status, icon_primary).icon_color,
+            SubmoduleAppearance::new(theme, submodule.status, submodule.sync, icon_primary)
+                .icon_color,
         )
         .text(name, TooltipTone::Title)
         .line()
@@ -381,6 +409,12 @@ pub(super) fn submodule_row_tooltip(
         .line()
         .icon(icon, color)
         .text(text, TooltipTone::Color(color));
+    for (icon, line) in crate::view::submodule_state::submodule_sync_lines(submodule.sync) {
+        tooltip = tooltip
+            .line()
+            .icon(icon, warning)
+            .text(line, TooltipTone::Color(warning));
+    }
     if let Some(recorded) = short_sha(&submodule.recorded_head, TOOLTIP_SHORT_SHA_LEN) {
         tooltip = tooltip
             .line()
@@ -431,6 +465,8 @@ mod tests {
             status,
             branch: Some("main".into()),
             url: Some("https://example.com/lib.git".into()),
+            nested: false,
+            sync: None,
         }
     }
 
@@ -438,7 +474,7 @@ mod tests {
     fn submodule_glyphs_keep_unloaded_rows_dim_and_problems_visible() {
         let theme = AppTheme::gitcomet_dark();
         let appearance = |status| {
-            super::SubmoduleAppearance::new(theme, status, theme.colors.sidebar.foreground)
+            super::SubmoduleAppearance::new(theme, status, None, theme.colors.sidebar.foreground)
         };
         let ready = appearance(SubmoduleStatus::UpToDate);
         let unloaded = appearance(SubmoduleStatus::NotInitialized);

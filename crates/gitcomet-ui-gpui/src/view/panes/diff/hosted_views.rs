@@ -395,6 +395,13 @@ impl DiffRenderer {
             .map_or(px(0.0), |decor| decor.row_height)
     }
 
+    /// The focus handle of the frame view `id` is drawn in.
+    #[cfg(test)]
+    pub(in crate::view) fn hosted_view_focus(&self, id: EntityId) -> Option<gpui::FocusHandle> {
+        let state = self.hosted_decor.as_ref()?.views.states.get(&id)?;
+        Some(state.focus.clone())
+    }
+
     /// How many views the pane keeps state for.
     #[cfg(test)]
     pub(in crate::view) fn hosted_view_states(&self) -> usize {
@@ -403,7 +410,8 @@ impl DiffRenderer {
             .map_or(0, |decor| decor.views.states.len())
     }
 
-    /// Whether focus is inside a hosted view: its keys are then its own.
+    /// Whether focus is inside a hosted view, its own or a stacked file's
+    /// in the stream standing in for its body: its keys are then its own.
     pub(in crate::view) fn hosted_view_focused(&self, window: &Window, cx: &App) -> bool {
         self.hosted_decor.as_ref().is_some_and(|decor| {
             decor
@@ -411,7 +419,9 @@ impl DiffRenderer {
                 .states
                 .values()
                 .any(|state| state.focus.contains_focused(window, cx))
-        })
+        }) || self
+            .stream_body()
+            .is_some_and(|stream| stream.read(cx).hosted_view_focused(window, cx))
     }
 
     /// One of a view's rows. The first on screen draws the whole view over

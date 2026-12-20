@@ -2737,6 +2737,31 @@ fn persist_ui_settings_round_trips_auto_save_file_edits() {
 }
 
 #[test]
+fn persist_ui_settings_round_trips_commit_message_auto_wrap() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    assert_eq!(load_from_path(&path).commit_message_auto_wrap, None);
+
+    let persist = |value: Option<bool>| {
+        persist_ui_settings_to_path(
+            UiSettings {
+                commit_message_auto_wrap: value,
+                ..UiSettings::default()
+            },
+            &path,
+        )
+        .expect("persist");
+    };
+    persist(Some(false));
+    assert_eq!(load_from_path(&path).commit_message_auto_wrap, Some(false));
+    // A write that says nothing about the toggle keeps it.
+    persist(None);
+    assert_eq!(load_from_path(&path).commit_message_auto_wrap, Some(false));
+    persist(Some(true));
+    assert_eq!(load_from_path(&path).commit_message_auto_wrap, Some(true));
+}
+
+#[test]
 fn persist_ui_settings_round_trips_open_next_file_after_last_change() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();
@@ -3134,6 +3159,32 @@ fn persist_ui_settings_round_trips_recommend_repo_maintenance() {
         load_from_path(&path).recommend_repo_maintenance,
         Some(false)
     );
+}
+
+#[test]
+fn persist_ui_settings_round_trips_follow_submodule_pointers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("session.json");
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session file");
+    assert_eq!(load_from_path(&path).follow_submodule_pointers, None);
+
+    persist_ui_settings_to_path(
+        UiSettings {
+            follow_submodule_pointers: Some(false),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .expect("persist submodule setting");
+
+    assert_eq!(load_from_path(&path).follow_submodule_pointers, Some(false));
 }
 
 #[test]

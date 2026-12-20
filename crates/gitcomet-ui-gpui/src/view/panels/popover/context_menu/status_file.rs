@@ -75,7 +75,7 @@ pub(super) fn model(
             repo_id,
             area,
             path,
-            use_selection,
+            (&paths, use_selection),
             selected_count,
             is_conflicted,
             submodule_menu_state,
@@ -192,16 +192,7 @@ pub(super) fn model(
             kind,
         ));
     }
-    items.push(ContextMenuItem::Entry {
-        label: "File history".into(),
-        icon: Some("icons/refresh.svg".into()),
-        shortcut: Some(secondary_shortcut("H").into()),
-        disabled_reason: None,
-        action: Box::new(ContextMenuAction::OpenFileHistory {
-            repo_id,
-            path: path.to_path_buf(),
-        }),
-    });
+    items.push(file_history_entry(repo_id, path));
     if is_conflicted {
         items.push(ContextMenuItem::Separator);
         push_conflict_resolve_entries(&mut items, repo_id, area, path, selected_count);
@@ -539,7 +530,8 @@ fn discard_changes_entry(
             "Discard changes".into()
         },
         icon: Some("icons/refresh.svg".into()),
-        shortcut: Some(secondary_shortcut("U").into()),
+        // In the staged list, Ctrl/Cmd+U is Unstage.
+        shortcut: (area == DiffArea::Unstaged).then(|| secondary_shortcut("U").into()),
         disabled_reason: conflicted_submodule
             .then_some("Resolve the submodule conflict before discarding changes.".into()),
         action: Box::new(ContextMenuAction::DiscardWorktreeChangesSelectionOrPath {
@@ -556,14 +548,18 @@ fn submodule_status_model(
     repo_id: RepoId,
     area: DiffArea,
     path: &std::path::Path,
-    use_selection: bool,
+    // The action's paths and whether they are the selection, as
+    // `status_paths_for_action` gives them.
+    (paths, use_selection): (&[std::path::PathBuf], bool),
     selected_count: usize,
     is_conflicted: bool,
     submodule_menu_state: submodule::SubmoduleMenuState,
 ) -> ContextMenuModel {
+    let discard_selection =
+        super::discard_changes_confirm::discard_takes_selection(area, paths, path);
     let mut items = vec![ContextMenuItem::Header("Submodule".into())];
     items.push(ContextMenuItem::Label(path.display().to_string().into()));
-    if let Some(status_label) = submodule::status_label(submodule_menu_state.status) {
+    if let Some(status_label) = submodule::status_label(&submodule_menu_state) {
         items.push(ContextMenuItem::Label(status_label.into()));
     }
     items.push(ContextMenuItem::Separator);
@@ -666,17 +662,16 @@ fn submodule_status_model(
         }
     }
 
-    // Unstaged list only, as in the file menu: Ctrl/Cmd+U is Unstage there.
-    if area == DiffArea::Unstaged {
-        items.push(discard_changes_entry(
-            repo_id,
-            area,
-            path,
-            use_selection,
-            selected_count,
-            is_conflicted,
-        ));
-    }
+    // Unlike a file's, a staged submodule pointer discards too: the pointer
+    // goes back to HEAD's and the submodule is checked out there.
+    items.push(discard_changes_entry(
+        repo_id,
+        area,
+        path,
+        discard_selection,
+        selected_count,
+        is_conflicted,
+    ));
 
     items.push(ContextMenuItem::Separator);
     push_copy_path_entries(

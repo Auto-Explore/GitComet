@@ -12,6 +12,9 @@ use std::path::PathBuf;
 const LONG_BRANCH: &str = "feat/keyboard-navigation-for-collapsed-sidebar-sections";
 const WIDE: f32 = 900.0;
 const WIDTHS: [f32; 7] = [200.0, 220.0, 250.0, 280.0, 340.0, 420.0, 560.0];
+/// The narrowest of [`WIDTHS`] where the fixture's submodule state, "head
+/// mismatch" in the test text system's wide glyphs, is drawn whole.
+const NARROWEST_WHOLE_STATE_PX: f32 = 280.0;
 
 /// Every pane width from the narrowest the window allows to wide, four
 /// pixels apart.
@@ -83,6 +86,8 @@ fn fit_fixture() -> Arc<AppState> {
         status: SubmoduleStatus::HeadMismatch,
         branch: Some("main".into()),
         url: None,
+        nested: false,
+        sync: None,
     }]));
     state
 }
@@ -759,30 +764,34 @@ fn branch_tag_stash_and_submodule_rows_stay_one_line_in_a_narrow_pane(
         let sha = fit.whole(format!("submodule_sha_{submodule}"));
         fit.assert_one_line(width, row, &[label, sha]);
         assert!(
-            label.size.width > px(0.0),
+            label.size.width >= px(30.0).min(name_width),
             "the submodule keeps a name at {width}px"
         );
         let warning = fit.whole(format!("submodule_glyph_icons/warning.svg_{submodule}"));
         let status = fit.on_line(state.clone(), row);
         let folder = fit.on_line(parent.clone(), row);
         let branch = fit.on_line(branch_note.clone(), row);
-        if let Some(status) = status {
-            assert_eq!(status.size.width, state_width, "state was cut at {width}px");
-            assert_eq!(label.size.width, name_width, "name was cut at {width}px");
-        } else {
-            assert!(
-                folder.is_none() && branch.is_none(),
-                "state went first at {width}px"
-            );
-        }
+        // The state says what the warning glyph warns of: the name is cut
+        // before it goes, and the notes go before the name is cut.
+        let status = status.unwrap_or_else(|| panic!("state went at {width}px"));
+        assert_eq!(
+            status.size.width, state_width,
+            "state was laid out cut at {width}px"
+        );
+        assert!(
+            label.size.width == name_width || (folder.is_none() && branch.is_none()),
+            "name was cut before the notes went at {width}px"
+        );
         assert!(
             branch.is_none() || folder.is_some(),
             "folder went first at {width}px"
         );
+        // Below that the row clips the state at the SHA.
+        let fits = width >= NARROWEST_WHOLE_STATE_PX;
         let parts: Vec<_> = [
             Some(warning),
             Some(label),
-            status,
+            fits.then_some(status),
             folder,
             branch,
             Some(sha),
@@ -799,7 +808,7 @@ fn branch_tag_stash_and_submodule_rows_stay_one_line_in_a_narrow_pane(
     let row = fit.whole(format!("submodule_row_{submodule}"));
     assert_eq!(fit.on_line(parent, row), None);
     assert_eq!(fit.on_line(branch_note, row), None);
-    assert_eq!(fit.on_line(state, row), None);
+    assert!(fit.on_line(state, row).is_some());
 }
 
 /// What a coding-agent and a pull-request extension add to the fixture: an

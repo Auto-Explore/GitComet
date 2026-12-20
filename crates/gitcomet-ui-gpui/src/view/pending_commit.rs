@@ -12,6 +12,8 @@ pub(in crate::view) struct PendingCommit {
     pub(in crate::view) amend: bool,
     /// The trimmed message that was submitted.
     pub(in crate::view) message: SharedString,
+    /// The trimmed parent message sent with a commit its parent records.
+    pub(in crate::view) parent_message: Option<SharedString>,
     /// The commit failed while a retry took over. The store drops the failed
     /// entry once the window has shown it, so the outcome is kept here.
     failed_awaiting_retry: bool,
@@ -34,6 +36,7 @@ impl PendingCommit {
             command_log_seq,
             amend,
             message,
+            parent_message: None,
             failed_awaiting_retry: false,
         }
     }
@@ -58,7 +61,7 @@ impl PendingCommit {
         let prompt_retries = state.auth_prompt.as_ref().is_some_and(|prompt| {
             matches!(
                 &prompt.operation,
-                AuthRetryOperation::Commit { repo_id, request }
+                AuthRetryOperation::Commit { repo_id, request, .. }
                     if *repo_id == self.repo_id && request.amend == self.amend
             )
         });
@@ -141,6 +144,7 @@ mod tests {
             kind: AuthPromptKind::Passphrase,
             output: Some("auth required".into()),
             operation: AuthRetryOperation::Commit {
+                shelve: None,
                 repo_id: RepoId(1),
                 request: gitcomet_state::model::CommitRequest {
                     message: "message".into(),

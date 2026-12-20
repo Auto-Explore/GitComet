@@ -916,6 +916,40 @@ pub struct Submodule {
     /// Where `.gitmodules` says it comes from, without credentials; `None`
     /// when unmapped or unreadable.
     pub url: Option<Arc<str>>,
+    /// Listed inside another submodule rather than directly in this
+    /// repository.
+    pub nested: bool,
+    /// How the checkout stands against the recorded commit. `None` for
+    /// nested or unloaded rows, or when the facts could not be read.
+    pub sync: Option<SubmoduleSync>,
+}
+
+/// What a loaded first-level submodule's checkout holds beyond its recorded
+/// commit.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleSync {
+    /// How far the checkout moved, zero when in sync; `None` when either
+    /// commit is missing locally.
+    pub drift: Option<SubmoduleDrift>,
+    /// Uncommitted changes to tracked files inside. The listing leaves it
+    /// false; the store sets it from the parent's status
+    /// ([`FileStatus::submodule`]), which already looked inside.
+    pub has_inner_changes: bool,
+}
+
+/// Commits the checked-out submodule commit has that the recorded one lacks
+/// (`ahead`), and the reverse (`behind`).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleDrift {
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+/// A first-level submodule and a commit its parent records for it.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct SubmodulePointer {
+    pub path: PathBuf,
+    pub commit: CommitId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -941,6 +975,20 @@ pub struct FileStatus {
     pub path: PathBuf,
     pub kind: FileStatusKind,
     pub conflict: Option<FileConflictKind>,
+    /// What changed inside, for a changed submodule whose status Git read;
+    /// `None` for files and for gitlinks Git did not look into.
+    pub submodule: Option<SubmoduleChanges>,
+}
+
+/// What `git status` found in a submodule, its `S<c><m><u>` field.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleChanges {
+    /// Another commit is checked out than the parent records.
+    pub commit_changed: bool,
+    /// Tracked files inside are modified, staged or conflicted.
+    pub tracked_changes: bool,
+    /// Untracked files inside.
+    pub untracked: bool,
 }
 
 /// `None` means unknown: binary, a submodule, over the size cap, in a change

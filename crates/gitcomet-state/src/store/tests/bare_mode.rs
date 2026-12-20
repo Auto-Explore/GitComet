@@ -996,8 +996,14 @@ fn filesystem_repository_lease_lives_through_the_actual_write() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             self.inner.push_with_output()
         }
-        fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
-            self.inner.discard_worktree_changes(paths)
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            paths: &[&Path],
+            policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+            self.inner
+                .discard_worktree_changes_with_submodules(paths, policy, target)
         }
         fn acquire_operation_lease(
             &self,

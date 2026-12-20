@@ -130,7 +130,7 @@ fn build_menu(
     let checked_out_here = is_current && !repo.is_some_and(RepoState::is_bare);
     if let (BranchMenuTarget::Local { name }, Some(repo), false) = (target, repo, checked_out_here)
     {
-        push_without_checkout_entries(&mut items, repo_id, repo, name);
+        items.push(branch_update_menu(repo_id, repo, name));
     }
     if !is_current {
         push_integration_entries(
@@ -209,25 +209,18 @@ fn push_view_entries(
     ));
 }
 
-/// Updating and publishing a branch no working folder has checked out.
-fn push_without_checkout_entries(
-    items: &mut Vec<ContextMenuItem>,
-    repo_id: RepoId,
-    repo: &RepoState,
-    name: &str,
-) {
+fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextMenuItem {
     use crate::view::branch_ops;
     use gitcomet_state::msg::BranchOp;
-    let entry = |label: &str, icon: &'static str, offer: branch_ops::Offer<BranchOp>| {
+    let entry = |label: &'static str, icon: &'static str, offer: branch_ops::Offer<BranchOp>| {
         let (disabled_reason, op) = match offer {
             Ok(op) => (None, Some(op)),
             Err(reason) => (Some(reason), None),
         };
         ContextMenuItem::Entry {
-            label: label.to_owned().into(),
+            label: label.into(),
             icon: Some(icon.into()),
             shortcut: None,
-            // A disabled entry never runs its action.
             action: Box::new(match op {
                 Some(op) => ContextMenuAction::BranchOp { repo_id, op },
                 None => ContextMenuAction::FetchAll { repo_id },
@@ -235,21 +228,56 @@ fn push_without_checkout_entries(
             disabled_reason,
         }
     };
-    items.push(entry(
-        "Fast-forward to upstream",
-        "icons/arrow_down.svg",
-        branch_ops::fast_forward(repo, name, false).map(BranchOp::FastForward),
-    ));
-    items.push(entry(
-        "Fetch and fast-forward",
-        "icons/arrow_down.svg",
-        branch_ops::fast_forward(repo, name, true).map(BranchOp::FastForward),
-    ));
+    let mut items = Vec::new();
+    let mut details = FxHashMap::default();
+    for (label, fetch) in [
+        ("Fast-forward to upstream", false),
+        ("Fetch and fast-forward", true),
+    ] {
+        let offer = branch_ops::fast_forward(repo, name, fetch);
+        if let Ok(request) = &offer
+            && let Some(path) = &request.expected_worktree
+        {
+            details.insert(items.len(), format!("Updates {}", path.display()).into());
+        }
+        items.push(entry(
+            label,
+            "icons/arrow_down.svg",
+            offer.map(BranchOp::FastForward),
+        ));
+    }
     items.push(entry(
         "Push branch",
         "icons/arrow_up.svg",
         branch_ops::push_branch(repo, name).map(BranchOp::Push),
     ));
+    if let Some(local) = repo.local_branch(name) {
+        items.push(ContextMenuItem::Separator);
+        let label = if let Some(upstream) = &local.upstream {
+            details.insert(
+                items.len(),
+                format!("Tracks {}/{}", upstream.remote, upstream.branch).into(),
+            );
+            "Change upstream branch"
+        } else {
+            "Set upstream branch"
+        };
+        items.push(branch_entry(
+            label,
+            "icons/link.svg",
+            None,
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::upstream_picker(repo_id, local.name.clone()),
+            },
+        ));
+    }
+    ContextMenuItem::submenu(
+        format!("Update or push “{name}”"),
+        "icons/refresh.svg",
+        ContextMenuModel::new(items)
+            .with_entry_tooltips(details.clone())
+            .with_entry_details(details),
+    )
 }
 
 /// Actions that bring the selected branch into the checked-out one.
@@ -263,10 +291,14 @@ fn push_integration_entries(
     reference: Option<&str>,
 ) {
     let (remote, branch) = target.remote_parts().unwrap_or((".", name));
+    let pull_blocker = repo.map_or(Some(OPEN_REPO_REASON), |repo| {
+        crate::view::BranchActions::new(repo, &this.state.large_file_settings)
+            .pull_branch_unavailable()
+    });
     items.push(branch_entry(
         "Pull into current",
         "icons/arrow_down.svg",
-        None,
+        pull_blocker,
         ContextMenuAction::PullBranch {
             repo_id,
             remote: remote.to_owned(),
@@ -663,6 +695,29 @@ mod tests {
     }
 
     #[test]
+    fn upstream_picker_keeps_the_menu_available_for_an_untracked_linked_branch() {
+        let mut repo = repo();
+        let Loadable::Ready(branches) = &mut repo.branches else {
+            unreachable!()
+        };
+        Arc::make_mut(branches)[2].upstream = None;
+        let item = branch_update_menu(RepoId(1), &repo, "feat/held");
+        assert!(item.is_selectable());
+        let ContextMenuItem::Submenu { menu, .. } = item else {
+            panic!("expected a submenu")
+        };
+        let ix = menu.first_selectable().expect("an upstream can be set");
+        let ContextMenuItem::Entry { label, action, .. } = &menu.items[ix] else {
+            panic!("expected an upstream entry")
+        };
+        assert_eq!(label.as_ref(), "Set upstream branch");
+        assert!(
+            matches!(action.as_ref(), ContextMenuAction::OpenPopover { kind }
+            if *kind == PopoverKind::upstream_picker(RepoId(1), "feat/held".into()))
+        );
+    }
+
+    #[test]
     fn a_branch_that_is_not_checked_out_offers_updates_with_reasons() {
         let mut repo = repo();
         if let Loadable::Ready(branches) = &mut repo.branches {
@@ -679,10 +734,19 @@ mod tests {
             default_branch: None,
         }]));
         let entries = |name: &str| {
-            let mut items = Vec::new();
-            push_without_checkout_entries(&mut items, RepoId(1), &repo, name);
-            items
-                .into_iter()
+            let ContextMenuItem::Submenu { label, menu, .. } =
+                branch_update_menu(RepoId(1), &repo, name)
+            else {
+                panic!("expected a submenu")
+            };
+            assert_eq!(label.as_ref(), format!("Update or push “{name}”"));
+            if name == "feat/held" {
+                assert_eq!(menu.entry_details[&1].as_ref(), "Updates /tmp/ws/held");
+                assert_eq!(menu.entry_details[&4].as_ref(), "Tracks origin/held");
+            }
+            menu.items
+                .iter()
+                .filter(|item| !matches!(item, ContextMenuItem::Separator))
                 .map(|item| match item {
                     ContextMenuItem::Entry {
                         label,
@@ -691,8 +755,8 @@ mod tests {
                         ..
                     } => (
                         label.to_string(),
-                        disabled_reason.map(|reason| reason.to_string()),
-                        matches!(*action, ContextMenuAction::BranchOp { .. }),
+                        disabled_reason.as_ref().map(|reason| reason.to_string()),
+                        matches!(**action, ContextMenuAction::BranchOp { .. }),
                     ),
                     _ => panic!("only entries"),
                 })
@@ -709,14 +773,16 @@ mod tests {
                 ),
                 ("Fetch and fast-forward".into(), Some(diverged), false),
                 ("Push branch".into(), None, true),
+                ("Change upstream branch".into(), None, false),
             ]
         );
         let held = entries("feat/held");
-        assert!(
-            held.iter().all(|(_, reason, _)| {
-                reason.as_deref() == Some("Checked out in /tmp/ws/held.")
-            })
+        assert_eq!(
+            held[0].1.as_deref(),
+            Some(gitcomet_core::branch_ops::UPSTREAM_GONE)
         );
+        assert!(held[1].2);
+        assert_eq!(held[2].1.as_deref(), Some("Checked out in /tmp/ws/held."));
         let free = entries("feat/free");
         assert_eq!(
             free[1].1.as_deref(),

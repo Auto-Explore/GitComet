@@ -1,9 +1,8 @@
-//! Fast-forwarding and pushing a branch without checking it out. Every
-//! check lives here, so each caller gets them: the tips the user saw, the
-//! ancestry that makes the move safe, and no working folder on the branch.
-
 use super::GixRepo;
-use crate::util::{run_git_capture, validate_hex_commit_id, validate_ref_like_arg};
+use crate::util::{
+    git_workdir_cmd_for, run_git_capture, run_git_with_output, validate_hex_commit_id,
+    validate_ref_like_arg,
+};
 use gitcomet_core::branch_ops::{
     BRANCH_CHANGED, DIVERGED, FastForwardBranch, PushBranchTo, REMOTE_AHEAD, UPSTREAM_GONE,
 };
@@ -33,16 +32,71 @@ impl GixRepo {
             .ok_or_else(|| refused(format!("The branch {branch} no longer exists.")))
     }
 
-    /// Refuses a branch a working folder has checked out, or is rebasing or
-    /// bisecting from: moving it would leave that folder behind the branch.
-    fn require_unchecked_out(&self, branch: &str) -> Result<()> {
-        match self.branch_holder_impl(branch)? {
-            Some(path) if self.is_own_workdir(&path) => Err(refused(
+    fn check_fast_forward_target(&self, request: &FastForwardBranch) -> Result<()> {
+        let branch = &request.branch;
+        let holder = self.branch_holder_impl(branch)?;
+        if holder
+            .as_ref()
+            .is_some_and(|path| self.is_own_workdir(path))
+        {
+            return Err(refused(
                 "This branch is checked out here. Pull to update it instead.",
-            )),
-            Some(path) => Err(refused(format!("Checked out in {}.", path.display()))),
-            None => Ok(()),
+            ));
         }
+        if holder != request.expected_worktree {
+            return Err(refused(BRANCH_CHANGED));
+        }
+        if let Some(path) = holder {
+            let repo = crate::open::open_worktree_repo(&path).map_err(|error| {
+                crate::open::map_open_error(error, "open linked worktree", &path)
+            })?;
+            if crate::refs::operation_state(&repo)?.is_some()
+                || repo.git_dir().join("sequencer").try_exists()?
+            {
+                return Err(refused(format!(
+                    "Finish the Git operation in {} first.",
+                    path.display()
+                )));
+            }
+            if self
+                .list_worktrees_impl()?
+                .iter()
+                .filter(|tree| tree.branch.as_ref() == Some(branch))
+                .count()
+                != 1
+            {
+                return Err(refused(
+                    "The branch must be checked out in exactly one worktree.",
+                ));
+            }
+            let mut status = git_workdir_cmd_for(&path);
+            status.args([
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=normal",
+                "--ignore-submodules=none",
+            ]);
+            if !run_git_capture(status, "git status in linked worktree")?.is_empty() {
+                return Err(refused(format!(
+                    "Commit or stash local changes in {} first.",
+                    path.display()
+                )));
+            }
+            let reference = format!("refs/heads/{branch}");
+            if !crate::refs::head_name(&repo)?
+                .is_some_and(|name| name.as_bstr() == reference.as_str())
+                || super::remotes::configured_upstream_for(&repo, reference.as_bytes()).as_ref()
+                    != Some(&request.upstream)
+            {
+                return Err(refused(BRANCH_CHANGED));
+            }
+        }
+        if self.local_tip(branch)? != request.expected_tip {
+            return Err(refused(BRANCH_CHANGED));
+        }
+        Ok(())
     }
 
     pub(super) fn fast_forward_branch_impl(
@@ -52,15 +106,16 @@ impl GixRepo {
         let FastForwardBranch {
             branch,
             expected_tip,
+            expected_worktree,
             upstream: Upstream { remote, .. },
             fetch,
         } = request;
         validate_ref_like_arg(branch, "branch name")?;
+        validate_ref_like_arg(remote, "remote name")?;
         validate_ref_like_arg(&request.upstream.branch, "upstream branch")?;
         validate_hex_commit_id(expected_tip)?;
-        self.require_unchecked_out(branch)?;
-        if self.local_tip(branch)? != *expected_tip {
-            return Err(refused(BRANCH_CHANGED));
+        if *fetch {
+            self.check_fast_forward_target(request)?;
         }
         let mut output = if *fetch {
             self.fetch_refspecs_with_output_impl(remote, &[request.refspec()])?
@@ -71,6 +126,7 @@ impl GixRepo {
             .resolve_commit(&request.tracking_ref())?
             .ok_or_else(|| refused(UPSTREAM_GONE))?;
         if new_tip == *expected_tip {
+            self.check_fast_forward_target(request)?;
             output
                 .stdout
                 .push_str(&format!("{branch} is already up to date.\n"));
@@ -79,20 +135,36 @@ impl GixRepo {
         if !self.commit_is_ancestor_impl(expected_tip, &new_tip)? {
             return Err(refused(DIVERGED));
         }
-        // A checkout may have started while the fetch ran.
-        self.require_unchecked_out(branch)?;
-        self.update_refs_impl(&[RefUpdate {
-            reference: format!("refs/heads/{branch}"),
-            expected: Some(expected_tip.clone()),
-            new: new_tip.clone(),
-        }])
-        .map_err(|error| {
-            if self.local_tip(branch).ok().as_ref() != Some(expected_tip) {
-                refused(BRANCH_CHANGED)
-            } else {
-                error
-            }
-        })?;
+        self.check_fast_forward_target(request)?;
+        if let Some(path) = expected_worktree {
+            let mut cmd = git_workdir_cmd_for(path);
+            cmd.args([
+                "merge",
+                "--ff-only",
+                "--no-edit",
+                "--no-autostash",
+                "--no-overwrite-ignore",
+                "--no-squash",
+                "--",
+                new_tip.as_ref(),
+            ]);
+            let merged = run_git_with_output(cmd, "git merge --ff-only in linked worktree")?;
+            output.stdout.push_str(&merged.stdout);
+            output.stderr.push_str(&merged.stderr);
+        } else {
+            self.update_refs_impl(&[RefUpdate {
+                reference: format!("refs/heads/{branch}"),
+                expected: Some(expected_tip.clone()),
+                new: new_tip.clone(),
+            }])
+            .map_err(|error| {
+                if self.local_tip(branch).ok().as_ref() != Some(expected_tip) {
+                    refused(BRANCH_CHANGED)
+                } else {
+                    error
+                }
+            })?;
+        }
         output.stdout.push_str(&format!(
             "Fast-forwarded {branch} to {}.\n",
             &new_tip.as_ref()[..new_tip.as_ref().len().min(10)]

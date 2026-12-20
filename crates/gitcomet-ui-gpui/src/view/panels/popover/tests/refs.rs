@@ -1343,6 +1343,8 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.branches = Loadable::Ready(Arc::new(Vec::new()));
+            repo.remote_branches = Loadable::Ready(Arc::new(Vec::new()));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1370,6 +1372,13 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 })
             })
             .expect("expected branch context menu model");
+
+        let updates = model.submenu(&format!("Update or push “{branch_name}”"));
+        assert_eq!(
+            updates.entry_labels(),
+            ["Fast-forward to upstream", "Fetch and fast-forward", "Push branch"]
+        );
+        assert!(!model.entry_labels().contains(&"Fetch and fast-forward"));
 
         let pull_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
@@ -1629,6 +1638,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.branches = Loadable::Ready(Arc::new(Vec::new()));
             repo.remote_branches =
                 Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
                     remote: "origin".into(),

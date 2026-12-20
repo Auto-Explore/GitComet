@@ -576,6 +576,11 @@ impl GitRepository for TrackingRepo {
         Ok(CommandOutput::empty_success("git push"))
     }
 
+    fn pull_branch_with_output(&self, remote: &str, branch: &str) -> Result<CommandOutput> {
+        self.record(format!("pull-branch:{remote}/{branch}"));
+        Ok(CommandOutput::empty_success("git pull"))
+    }
+
     fn run_large_file_command(
         &self,
         command: &gitcomet_core::large_files::LargeFileCommand,
@@ -635,8 +640,13 @@ impl GitRepository for TrackingRepo {
         ))
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        Ok(())
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        Ok(Default::default())
     }
 
     fn create_tag_with_output(

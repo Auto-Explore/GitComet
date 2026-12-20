@@ -841,6 +841,7 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         Msg::DiscardWorktreeChangesPaths {
             repo_id,
             paths: vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")],
+            target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
         },
     );
     assert!(matches!(

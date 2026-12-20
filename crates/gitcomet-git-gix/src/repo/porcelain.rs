@@ -618,8 +618,9 @@ impl GixRepo {
     pub(super) fn branch_holder_impl(&self, name: &str) -> Result<Option<PathBuf>> {
         validate_ref_like_arg(name, "branch name")?;
         let repo = self.reopen_repo()?;
-        Ok(branch_in_use_worktree_path(&repo, name)?
-            .map(|worktree| worktree.display_path().to_path_buf()))
+        branch_in_use_worktree_path(&repo, name)?
+            .map(|worktree| self.validated_worktree_workdir(&repo, worktree, name))
+            .transpose()
     }
 
     pub(super) fn rename_branch_force_impl(&self, old_name: &str, new_name: &str) -> Result<()> {
@@ -1285,15 +1286,7 @@ impl GixRepo {
     }
 
     pub(super) fn commit_with_outcome_impl(&self, message: &str) -> Result<CommitOperationOutcome> {
-        let local_branch = self.current_branch_name()?;
-        let pre_head = self.head_commit_id_impl()?;
-        self.commit_identity_impl(message, None, false, GitHooks::Run)?;
-        let post_head = self.head_commit_id_impl()?;
-        Ok(CommitOperationOutcome {
-            local_branch,
-            pre_head,
-            post_head,
-        })
+        self.with_commit_outcome(|| self.commit_identity_impl(message, None, false, GitHooks::Run))
     }
 
     fn merge_in_progress_for_commit(&self) -> Result<bool> {
@@ -1312,29 +1305,28 @@ impl GixRepo {
         amend: bool,
         hooks: GitHooks,
     ) -> Result<CommitOperationOutcome> {
-        let local_branch = self.current_branch_name()?;
-        let pre_head = self.head_commit_id_impl()?;
-        self.commit_identity_impl(message, identity, amend, hooks)?;
-        let post_head = self.head_commit_id_impl()?;
-        Ok(CommitOperationOutcome {
-            local_branch,
-            pre_head,
-            post_head,
-        })
+        self.with_commit_outcome(|| self.commit_identity_impl(message, identity, amend, hooks))
     }
 
     pub(super) fn commit_amend_with_outcome_impl(
         &self,
         message: &str,
     ) -> Result<CommitOperationOutcome> {
+        self.with_commit_outcome(|| self.commit_amend_impl(message))
+    }
+
+    /// Runs a commit, with the branch and HEAD before and after it.
+    pub(super) fn with_commit_outcome(
+        &self,
+        commit: impl FnOnce() -> Result<()>,
+    ) -> Result<CommitOperationOutcome> {
         let local_branch = self.current_branch_name()?;
         let pre_head = self.head_commit_id_impl()?;
-        self.commit_amend_impl(message)?;
-        let post_head = self.head_commit_id_impl()?;
+        commit()?;
         Ok(CommitOperationOutcome {
             local_branch,
             pre_head,
-            post_head,
+            post_head: self.head_commit_id_impl()?,
         })
     }
 }

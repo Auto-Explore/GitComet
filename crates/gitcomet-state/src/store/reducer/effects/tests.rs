@@ -135,6 +135,7 @@ fn conflicted_status(path: &Path, conflict: FileConflictKind) -> RepoStatus {
             path: path.to_path_buf(),
             kind: FileStatusKind::Conflicted,
             conflict: Some(conflict),
+            submodule: None,
         }]),
     }
 }

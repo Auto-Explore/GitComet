@@ -278,18 +278,63 @@ impl PopoverHost {
         if message.is_empty() {
             return;
         }
-        let pending = PendingCommit::new(&self.state, repo_id, false, message.clone().into());
-        self.store.dispatch(Msg::Commit {
-            repo_id,
-            request: gitcomet_state::model::CommitRequest {
-                message,
-                amend: false,
-                push_after_commit: false,
-                hooks: gitcomet_core::services::GitHooks::Run,
-            },
-        });
-        self.pending_commit_prompts.insert(repo_id, pending);
+        // As the commit form does: first ask about the submodule changes the
+        // commit would leave behind.
+        let submodules = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .map(crate::view::panels::layout::submodules_left_behind)
+            .unwrap_or_default();
+        if !submodules.is_empty() {
+            self.save_commit_prompt_draft(cx);
+            let prompt = crate::view::SubmoduleLeaveBehindPrompt::new(
+                repo_id,
+                submodules,
+                &message,
+                false,
+                Some(message.clone()),
+            );
+            self.open_popover_centered(
+                PopoverKind::SubmoduleLeaveBehindConfirm(prompt),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.commit_from_palette(repo_id, message, None, cx);
         self.dismiss_inline_popover(window, cx);
+    }
+
+    /// Commits the palette's `message` in `repo_id` as the commit form would:
+    /// stashing `shelve` first, and recorded in the parent when the tab's
+    /// form records there. The answer to a question asked for one tab
+    /// commits nothing once another tab is active.
+    pub(in crate::view::panels::popover) fn commit_from_palette(
+        &mut self,
+        repo_id: RepoId,
+        message: String,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.active_repo().map(|repo| repo.id) != Some(repo_id) {
+            return;
+        }
+        let parent_message = self
+            .details_pane
+            .read(cx)
+            .parent_message_for(repo_id, false, cx);
+        let mut pending = PendingCommit::new(&self.state, repo_id, false, message.clone().into());
+        pending.parent_message = parent_message.clone().map(SharedString::from);
+        self.store
+            .dispatch(crate::view::panels::layout::CommitOptions::default().msg(
+                repo_id,
+                message,
+                shelve,
+                parent_message,
+            ));
+        self.pending_commit_prompts.insert(repo_id, pending);
     }
 
     pub(in crate::view::panels::popover) fn advance_pending_commit_prompts(
@@ -308,6 +353,16 @@ impl PopoverHost {
             }
             let result = pending.advance(&state);
             if result == Some(true) {
+                // A parent message the commit used is spent, as after the
+                // commit form's own commit.
+                if let Some(sent) = &pending.parent_message {
+                    let active = state.active_repo == Some(*repo_id);
+                    self.details_pane.update(cx, |pane, cx| {
+                        if pane.parent_message.clear_sent(*repo_id, active, sent, cx) {
+                            cx.notify();
+                        }
+                    });
+                }
                 if self
                     .commit_prompt_message_drafts
                     .get(repo_id)

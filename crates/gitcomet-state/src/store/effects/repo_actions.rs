@@ -10,6 +10,7 @@ use gitcomet_core::git_flow::branch_keys::{clear_branch_keys, move_branch_keys};
 use gitcomet_core::services::{
     CancellationToken, CheckoutRemoteBranchMode, GitBackend, GitHooks, GitRepository,
 };
+use gitcomet_core::submodule_checkout::{SubmoduleCheckoutPolicy, SubmoduleCheckoutReport};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -388,9 +389,11 @@ pub(super) fn schedule_checkout_branch(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     name: String,
+    follow_submodules: bool,
 ) {
     let context = single_line_context(&name);
     let branch = name.clone();
+    let follow_tx = msg_tx.clone();
     schedule_branch_action(
         executor,
         repos,
@@ -401,7 +404,11 @@ pub(super) fn schedule_checkout_branch(
         context,
         branch,
         WorktreeRedirect::OpenOnly,
-        move |repo, _cancellation| repo.checkout_branch(&name),
+        move |repo, _cancellation| {
+            following_submodule_pointers(repo, follow_submodules, &follow_tx, repo_id, || {
+                repo.checkout_branch(&name)
+            })
+        },
     );
 }
 
@@ -416,8 +423,16 @@ pub(super) fn schedule_checkout_remote_branch(
     branch: String,
     local_branch: String,
     mode: CheckoutRemoteBranchMode,
+    follow_submodules: bool,
 ) {
     let context = single_line_context(format!("{remote}/{branch} → {local_branch}"));
+    let target = local_branch.clone();
+    let follow_tx = msg_tx.clone();
+    let run = move |repo: &dyn GitRepository, _cancellation: &CancellationToken| {
+        following_submodule_pointers(repo, follow_submodules, &follow_tx, repo_id, || {
+            repo.checkout_remote_branch(&remote, &branch, &local_branch, mode)
+        })
+    };
     match mode {
         CheckoutRemoteBranchMode::Create => schedule_repo_action_with_hook(
             executor,
@@ -426,29 +441,22 @@ pub(super) fn schedule_checkout_remote_branch(
             repo_id,
             RepoActionKind::CheckoutRemoteBranch,
             context,
-            move |repo, _cancellation| {
-                repo.checkout_remote_branch(&remote, &branch, &local_branch, mode)
-            },
+            move |repo, cancellation| run(repo.as_ref(), cancellation),
             send_refresh_branches_on_success,
             repo_action_finished(RepoActionKind::CheckoutRemoteBranch),
         ),
-        CheckoutRemoteBranchMode::Overwrite => {
-            let target = local_branch.clone();
-            schedule_branch_action(
-                executor,
-                repos,
-                backend,
-                msg_tx,
-                repo_id,
-                RepoActionKind::CheckoutRemoteBranch,
-                context,
-                target,
-                WorktreeRedirect::RunThere,
-                move |repo, _cancellation| {
-                    repo.checkout_remote_branch(&remote, &branch, &local_branch, mode)
-                },
-            )
-        }
+        CheckoutRemoteBranchMode::Overwrite => schedule_branch_action(
+            executor,
+            repos,
+            backend,
+            msg_tx,
+            repo_id,
+            RepoActionKind::CheckoutRemoteBranch,
+            context,
+            target,
+            WorktreeRedirect::RunThere,
+            run,
+        ),
     }
 }
 
@@ -458,8 +466,10 @@ pub(super) fn schedule_checkout_commit(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     commit_id: gitcomet_core::domain::CommitId,
+    follow_submodules: bool,
 ) {
     let context = Some(short_commit_id(commit_id.as_ref()));
+    let follow_tx = msg_tx.clone();
     schedule_repo_action_with_hook(
         executor,
         repos,
@@ -467,7 +477,15 @@ pub(super) fn schedule_checkout_commit(
         repo_id,
         RepoActionKind::CheckoutCommit,
         context,
-        move |repo, _cancellation| repo.checkout_commit(&commit_id),
+        move |repo, _cancellation| {
+            following_submodule_pointers(
+                repo.as_ref(),
+                follow_submodules,
+                &follow_tx,
+                repo_id,
+                || repo.checkout_commit(&commit_id),
+            )
+        },
         |_msg_tx, _repo_id, _result| {},
         repo_action_finished(RepoActionKind::CheckoutCommit),
     );
@@ -508,8 +526,10 @@ pub(super) fn schedule_create_branch_and_checkout(
     name: String,
     target: String,
     force: bool,
+    follow_submodules: bool,
 ) {
     let context = single_line_context(format!("{name} at {target}"));
+    let follow_tx = msg_tx.clone();
     if force {
         let branch = name.clone();
         schedule_branch_action(
@@ -524,7 +544,9 @@ pub(super) fn schedule_create_branch_and_checkout(
             WorktreeRedirect::RunThere,
             move |repo, _cancellation| {
                 let target_id = gitcomet_core::domain::CommitId(target.into());
-                repo.create_branch_force_and_checkout(&name, &target_id)
+                following_submodule_pointers(repo, follow_submodules, &follow_tx, repo_id, || {
+                    repo.create_branch_force_and_checkout(&name, &target_id)
+                })
             },
         );
         return;
@@ -567,7 +589,15 @@ pub(super) fn schedule_create_branch_and_checkout(
             let refresh = created.is_ok();
             let result = {
                 let _scope = operation.attach();
-                created.and_then(|()| repo.checkout_branch(&name))
+                created.and_then(|()| {
+                    following_submodule_pointers(
+                        repo.as_ref(),
+                        follow_submodules,
+                        &follow_tx,
+                        repo_id,
+                        || repo.checkout_branch(&name),
+                    )
+                })
             };
             if refresh {
                 send_or_log(&msg_tx, Msg::RefreshBranches { repo_id });
@@ -948,65 +978,193 @@ pub(super) fn schedule_unstage_paths(
     );
 }
 
-pub(super) fn schedule_discard_worktree_changes_path(
+/// Discards `paths`, moving the checkouts of the submodules among them to
+/// the pointers the discard restores, as `policy` says.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn schedule_discard_worktree_changes(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
+    backend: Arc<dyn GitBackend>,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
-    path: PathBuf,
+    action: RepoActionKind,
+    paths: Vec<PathBuf>,
+    policy: SubmoduleCheckoutPolicy,
+    target: gitcomet_core::submodule_checkout::DiscardTarget,
 ) {
-    let context = path_context(&path);
-    let completed_paths = vec![path.clone()].into();
-    schedule_repo_action_with_hook(
+    let context = match paths.as_slice() {
+        [path] => path_context(path),
+        paths => paths_context(paths, "files"),
+    };
+    schedule_submodule_checkout(
         executor,
         repos,
+        (policy == SubmoduleCheckoutPolicy::KeepWorkAndCheckOut).then_some(backend),
         msg_tx,
         repo_id,
-        RepoActionKind::DiscardWorktreeChangesPath,
+        action,
         context,
-        move |repo, _cancellation| {
-            let path_ref: &Path = &path;
-            repo.discard_worktree_changes(&[path_ref])
-        },
-        |_msg_tx, _repo_id, _result| {},
-        move |repo_id, result| InternalMsg::RepoPathsActionFinished {
-            repo_id,
-            action: RepoActionKind::DiscardWorktreeChangesPath,
-            paths: completed_paths,
-            result,
+        paths.clone(),
+        move |repo| {
+            let unique = dedup_paths(paths);
+            let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
+            repo.discard_worktree_changes_with_submodules(&refs, policy, target)
         },
     );
 }
 
-pub(super) fn schedule_discard_worktree_changes_paths(
+pub(super) fn schedule_update_submodule_to_recorded(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
+    backend: Arc<dyn GitBackend>,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
-    paths: Vec<PathBuf>,
+    path: PathBuf,
+    policy: SubmoduleCheckoutPolicy,
 ) {
-    let context = paths_context(&paths, "files");
-    let completed_paths = paths.clone().into();
-    schedule_repo_action_with_hook(
+    schedule_submodule_checkout(
         executor,
         repos,
+        (policy == SubmoduleCheckoutPolicy::KeepWorkAndCheckOut).then_some(backend),
         msg_tx,
         repo_id,
-        RepoActionKind::DiscardWorktreeChangesPaths,
-        context,
-        move |repo, _cancellation| {
-            let unique = dedup_paths(paths);
-            let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
-            repo.discard_worktree_changes(&refs)
-        },
-        |_msg_tx, _repo_id, _result| {},
-        move |repo_id, result| InternalMsg::RepoPathsActionFinished {
-            repo_id,
-            action: RepoActionKind::DiscardWorktreeChangesPaths,
-            paths: completed_paths,
-            result,
+        RepoActionKind::UpdateSubmoduleToRecorded,
+        path_context(&path),
+        vec![path.clone()],
+        move |repo| repo.update_submodule_to_recorded(&path, policy),
+    );
+}
+
+/// Runs an action that may move submodule checkouts, reports what moved, and
+/// finishes for `paths`, which name the operation a guard prompt runs again.
+/// With `stash_in`, the action may stash inside the submodules among `paths`,
+/// so it holds their mutation gates as their own tabs' stash actions do.
+#[allow(clippy::too_many_arguments)]
+fn schedule_submodule_checkout(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    stash_in: Option<Arc<dyn GitBackend>>,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    action: RepoActionKind,
+    context: Option<String>,
+    paths: Vec<PathBuf>,
+    run: impl FnOnce(&dyn GitRepository) -> Result<SubmoduleCheckoutReport, Error> + Send + 'static,
+) {
+    spawn_repo_action(
+        executor,
+        repos,
+        repo_id,
+        msg_tx,
+        action,
+        move |repo, msg_tx| {
+            let gates = stash_in
+                .map(|backend| submodule_gates(backend.as_ref(), repo.as_ref(), &paths))
+                .unwrap_or_default();
+            let operation =
+                GitOperationTask::start(repo_id, action.hook_activity_label(), context, &msg_tx);
+            let result = {
+                let _writes: Vec<_> = gates
+                    .values()
+                    .map(|gate| gate.write().unwrap_or_else(|error| error.into_inner()))
+                    .collect();
+                let _scope = operation.attach();
+                run(repo.as_ref())
+            };
+            // What the other submodules did is reported either way; a
+            // failed one fails the action.
+            let result = result.and_then(|report| {
+                let failed = report.failure();
+                if !report.is_empty() {
+                    send_or_log(
+                        &msg_tx,
+                        Msg::Internal(InternalMsg::SubmoduleCheckoutReported { repo_id, report }),
+                    );
+                }
+                failed.map_or(Ok(()), Err)
+            });
+            let outcome = GitOperationTask::outcome(&result);
+            operation.finish(
+                outcome,
+                InternalMsg::RepoPathsActionFinished {
+                    repo_id,
+                    action,
+                    paths: paths.into(),
+                    result,
+                },
+            );
         },
     );
+}
+
+/// The mutation gates of the loaded repositories at `paths` in `parent`,
+/// keyed as every holder of several gates orders them.
+fn submodule_gates(
+    backend: &dyn GitBackend,
+    parent: &dyn GitRepository,
+    paths: &[PathBuf],
+) -> std::collections::BTreeMap<PathBuf, Arc<std::sync::RwLock<()>>> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let workdir = parent.spec().workdir.join(path);
+            if !workdir.join(".git").exists() {
+                return None;
+            }
+            let submodule = backend.open(&workdir).ok()?;
+            let key = submodule
+                .common_dir()
+                .unwrap_or_else(|| submodule.spec().workdir.clone());
+            Some((
+                key,
+                super::super::mutation_gate::for_repo(submodule.as_ref()),
+            ))
+        })
+        .collect()
+}
+
+/// Runs `operation`, then checks out the first-level submodules whose
+/// recorded commit it moved and that were in sync before, and reports them.
+pub(super) fn following_submodule_pointers<T>(
+    repo: &dyn GitRepository,
+    follow: bool,
+    msg_tx: &StoreWorkerSender,
+    repo_id: RepoId,
+    operation: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let report_failure = |what: &str, error: Error| {
+        send_or_log(
+            msg_tx,
+            Msg::ReportError {
+                repo_id: Some(repo_id),
+                message: format!("{what}: {error}"),
+            },
+        );
+    };
+    // A snapshot that cannot be read leaves the submodules where they are;
+    // the operation itself does not fail because of it.
+    let snapshot = if follow {
+        repo.submodule_pointer_snapshot()
+            .map_err(|error| report_failure("Could not read the submodules, so none follow", error))
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let result = operation();
+    if result.is_ok()
+        && let Some(snapshot) = snapshot
+    {
+        match repo.follow_submodule_pointers(&snapshot) {
+            Ok(report) if report.is_empty() => {}
+            Ok(report) => send_or_log(
+                msg_tx,
+                Msg::Internal(InternalMsg::SubmodulePointersFollowed { repo_id, report }),
+            ),
+            Err(error) => report_failure("Moving submodules to their new commits failed", error),
+        }
+    }
+    result
 }
 
 fn commit_context(message: &str, hooks: GitHooks) -> Option<String> {
@@ -1026,9 +1184,12 @@ pub(super) fn schedule_commit(
     request: crate::model::CommitRequest,
     identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
     auth: Option<StagedGitAuth>,
+    shelve: Option<(Arc<dyn GitBackend>, crate::model::SubmoduleShelve)>,
 ) {
     let context = commit_context(&request.message, request.hooks);
     let (message, amend, hooks) = (request.message.clone(), request.amend, request.hooks);
+    let finished_shelve = shelve.as_ref().map(|(_, shelve)| shelve.clone());
+    let stranded_tx = msg_tx.clone();
     schedule_repo_action_with_result(
         executor,
         repos,
@@ -1037,20 +1198,167 @@ pub(super) fn schedule_commit(
         if amend { "Amend commit" } else { "Commit" },
         context,
         move |repo| {
-            run_with_git_auth(auth, || {
+            let report_stranded = |message: String| {
+                send_or_log(
+                    &stranded_tx,
+                    Msg::ReportError {
+                        repo_id: Some(repo_id),
+                        message,
+                    },
+                );
+            };
+            let shelved = match &shelve {
+                Some((backend, shelve)) => shelve_submodule_changes(
+                    backend.as_ref(),
+                    repo.as_ref(),
+                    shelve,
+                    &report_stranded,
+                )?,
+                None => Vec::new(),
+            };
+            let result = run_with_git_auth(auth, || {
                 if amend {
                     repo.commit_amend_with_hooks(&message, identity.as_ref(), hooks)
                 } else {
                     repo.commit_with_hooks(&message, identity.as_ref(), hooks)
                 }
-            })
+            });
+            // Any failure gives the changes back; a sign-in retry shelves
+            // them again.
+            if result.is_err() {
+                give_back_shelved(&shelved, &report_stranded);
+            }
+            result
         },
         move |repo_id, result| InternalMsg::CommitFinished {
             repo_id,
             request,
+            shelve: finished_shelve,
             result,
         },
     );
+}
+
+pub(super) fn schedule_record_submodule_commit(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    path: PathBuf,
+    record: crate::model::SubmoduleRecord,
+    hooks: GitHooks,
+    identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
+) {
+    use crate::model::SubmoduleRecord;
+    let (label, context) = match &record {
+        SubmoduleRecord::New { message } => ("Commit", commit_context(message, hooks)),
+        SubmoduleRecord::Amend { .. } => ("Amend commit", Some(path.display().to_string())),
+    };
+    schedule_repo_action_with_result(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        label,
+        context,
+        move |repo| match record {
+            SubmoduleRecord::New { message } => {
+                repo.record_submodule_commit(&path, &message, identity.as_ref(), hooks)
+            }
+            SubmoduleRecord::Amend { expected } => {
+                repo.amend_submodule_record(&path, &expected, identity.as_ref(), hooks)
+            }
+        },
+        move |repo_id, result| InternalMsg::SubmoduleRecorded { repo_id, result },
+    );
+}
+
+/// A stash the commit's shelve made in one submodule.
+struct Shelved {
+    path: PathBuf,
+    submodule: Arc<dyn GitRepository>,
+    stash: gitcomet_core::domain::CommitId,
+}
+
+/// Stashes the tracked changes in each submodule `shelve` names, through the
+/// submodule's own repository and under its mutation gate, as its own tab's
+/// stash actions run. The first failure gives back what was stashed and
+/// stops the commit.
+fn shelve_submodule_changes(
+    backend: &dyn GitBackend,
+    parent: &dyn GitRepository,
+    shelve: &crate::model::SubmoduleShelve,
+    report_stranded: &dyn Fn(String),
+) -> Result<Vec<Shelved>, Error> {
+    let mut shelved = Vec::new();
+    for path in &shelve.paths {
+        let stashed = backend
+            .open(&parent.spec().workdir.join(path))
+            .and_then(|submodule| {
+                let gate = super::super::mutation_gate::for_repo(submodule.as_ref());
+                let _write = gate.write().unwrap_or_else(|error| error.into_inner());
+                let before = newest_stash(submodule.as_ref())?;
+                submodule.stash_create(&shelve.message, false)?;
+                // A submodule with nothing Git would stash makes no entry.
+                Ok(newest_stash(submodule.as_ref())?
+                    .filter(|after| before.as_ref() != Some(after))
+                    .map(|stash| Shelved {
+                        path: path.clone(),
+                        submodule,
+                        stash,
+                    }))
+            });
+        match stashed {
+            Ok(entry) => shelved.extend(entry),
+            Err(error) => {
+                give_back_shelved(&shelved, report_stranded);
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "Stashing the changes in {} failed, so nothing was committed: {error}",
+                    path.display()
+                ))));
+            }
+        }
+    }
+    Ok(shelved)
+}
+
+fn newest_stash(
+    repo: &dyn GitRepository,
+) -> Result<Option<gitcomet_core::domain::CommitId>, Error> {
+    Ok(repo
+        .stash_list(&CancellationToken::new())?
+        .into_iter()
+        .find(|entry| entry.index == 0)
+        .map(|entry| entry.id))
+}
+
+/// After the commit failed: applies and drops each shelved stash, and reports
+/// through `report_stranded` the submodules whose changes stay stashed.
+fn give_back_shelved(shelved: &[Shelved], report_stranded: &dyn Fn(String)) {
+    let stranded: Vec<String> = shelved
+        .iter()
+        .filter_map(|entry| {
+            let gate = super::super::mutation_gate::for_repo(entry.submodule.as_ref());
+            let _write = gate.write().unwrap_or_else(|error| error.into_inner());
+            let given_back = entry.submodule.stash_apply(&entry.stash).and_then(|()| {
+                let index = entry
+                    .submodule
+                    .stash_list(&CancellationToken::new())?
+                    .into_iter()
+                    .find(|stashed| stashed.id == entry.stash)
+                    .map(|stashed| stashed.index);
+                index.map_or(Ok(()), |index| entry.submodule.stash_drop(index))
+            });
+            given_back.err().map(|_| entry.path.display().to_string())
+        })
+        .collect();
+    if !stranded.is_empty() {
+        report_stranded(format!(
+            "Nothing was committed, and the changes shelved in {} could not be put back. \
+             They stay in the stash there.",
+            stranded.join(", ")
+        ));
+    }
 }
 
 pub(super) fn schedule_stash(
@@ -1202,6 +1510,7 @@ impl StashAction {
         msg_tx: StoreWorkerSender,
         repo_id: RepoId,
         stash: StashTarget,
+        follow_submodules: bool,
     ) {
         let index = stash.index;
         let reference = format!("stash@{{{index}}}");
@@ -1215,6 +1524,7 @@ impl StashAction {
             ),
         };
         let refresh = msg_tx.clone();
+        let follow_tx = msg_tx.clone();
         schedule_repo_action(
             executor,
             repos,
@@ -1239,16 +1549,30 @@ impl StashAction {
                     })?;
                     repo.stash_drop(index)
                 };
+                let apply = || {
+                    following_submodule_pointers(
+                        repo.as_ref(),
+                        follow_submodules,
+                        &follow_tx,
+                        repo_id,
+                        || repo.stash_apply(&stash.key.id),
+                    )
+                };
                 let result = match self {
-                    StashAction::Apply => return repo.stash_apply(&stash.key.id),
+                    StashAction::Apply => return apply(),
                     StashAction::Pop => {
-                        repo.stash_apply(&stash.key.id)?;
+                        apply()?;
                         drop_applied()
                     }
                     StashAction::Drop => repo.stash_drop(index),
-                    StashAction::Branch(name) => repo
-                        .stash_apply_on_new_branch(&name, &stash.key.id)
-                        .and_then(|()| drop_applied()),
+                    StashAction::Branch(name) => following_submodule_pointers(
+                        repo.as_ref(),
+                        follow_submodules,
+                        &follow_tx,
+                        repo_id,
+                        || repo.stash_apply_on_new_branch(&name, &stash.key.id),
+                    )
+                    .and_then(|()| drop_applied()),
                 };
                 reload();
                 result

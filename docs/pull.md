@@ -4,10 +4,11 @@ Pull integrates one upstream branch and, by default, fetches only that branch; F
 
 ## Branch selection
 
-Pull is available when the checked-out branch's upstream is a fetched branch on a
+The Pull modes need the checked-out branch's upstream to be a fetched branch on a
 named remote. A branch without an upstream, such as one that was never pushed,
-cannot be pulled, even when the remote has a branch of the same name; set its
-upstream first. After **Create new**, push the branch before pulling it. URL and
+cannot use them, even when the remote has a branch of the same name; set its
+upstream first, or use [Pull from remote branch…](#pulling-another-branch). After
+**Create new**, push the branch before pulling it. URL and
 `.` upstreams cannot be pulled from the toolbar, menu, or command palette. When
 Pull is unavailable, its tooltip and palette entry say why.
 
@@ -16,9 +17,9 @@ Pull reads the checked-out branch's current `branch.<name>.remote` and
 unless [fetching every branch](#fetching-every-branch) is on, the full source ref
 explicitly to Git, so the local and upstream branch names may differ.
 
-Pull into current uses its selected repository and `refs/heads/<branch>`.
-Neither action performs a preliminary Fetch All or pruning fetch. Both disable
-pruning even when Git's configuration enables it. Deleted upstreams fail without
+Pull from remote branch… and Pull into current use their selected repository and
+`refs/heads/<branch>`. None of the three performs a preliminary Fetch All or
+pruning fetch, and all disable pruning even when Git's configuration enables it. Deleted upstreams fail without
 retargeting the branch or removing its upstream configuration. Use Fetch All, or
 [fetching every branch](#fetching-every-branch), to refresh other branches; only
 Fetch All prunes stale tracking refs.
@@ -34,37 +35,49 @@ The selected merge, rebase, or fast-forward strategy is preserved. Adjusted
 git-annex branches retain their configured git-annex routing; see
 [Git Annex](git-annex.md).
 
+## Pulling another branch
+
+**Pull from remote branch…** in the Pull menu opens a searchable list of the
+fetched remote branches. Picking one merges it into the checked-out branch without
+checking it out, fast-forwarding when possible. **Pull into current** on a
+branch's sidebar menu does the same for that branch. Both need a checked-out
+branch; neither needs an upstream.
+
 ## Updating a branch without checking it out
 
-Right-click a local branch that is not checked out:
+Right-click a different local branch and open **Update or push “dev”**
+(the name follows your selection). Both updates apply to the selected branch.
+**Pull into current** instead brings that branch into your current worktree.
 
-- **Fast-forward to upstream** moves the branch to its upstream's tip as last
-  fetched. Your working folder and the checked-out branch stay as they are.
-- **Fetch and fast-forward** first fetches that one upstream branch, and nothing
-  else, then fast-forwards.
+- **Fast-forward to upstream** uses the upstream tip from the last fetch.
+- **Fetch and fast-forward** fetches that upstream branch first.
+- **Set upstream branch** lets you select a remote branch or configure a
+  new one without pushing. If the branch already tracks an upstream,
+  **Change upstream branch** shows it and lets you switch or unlink it.
 
 The palette's **Fetch and Fast-Forward Branch** asks which branch to update.
 
-A fast-forward only adds commits, so no merge or rebase is needed. GitComet
-refuses, and the menu item says why, when:
+If another worktree has the selected branch checked out, the menu shows its
+path. GitComet runs a fast-forward-only merge there to update the branch,
+index and files together. Commit or stash any local changes there first,
+including untracked files, and finish any Git operation in progress. Your
+current worktree stays as it is.
 
-- the branch is checked out here or in another worktree, which has to pull
-  instead;
-- it has no upstream, or the upstream branch no longer exists on the remote;
-- local and upstream have diverged. Check the branch out to merge or rebase;
-- the branch moved since the menu opened. Try again.
+If no worktree has the branch checked out, GitComet moves only the branch
+reference. This also works for the HEAD branch of a bare repository.
 
-These checks run again just before the branch moves, so a checkout or commit
-that happened meanwhile is never overwritten. In a bare repository, where no
-branch is checked out, the HEAD branch can be fast-forwarded too.
+An update needs an upstream and a history that can fast-forward. If the
+branches have diverged, merge or rebase in the target worktree. If the
+branch tip or checkout changed while the menu was open, reopen the menu
+and try again. GitComet checks the target again after fetching.
 
 ## Fetching every branch
 
 **Pull fetches every branch of the remote** in Global Settings › Remotes is off by
 default. When it is on, every Pull mode passes only the upstream's remote to Git,
 not the source ref. Git then fetches every ref the remote's fetch refspecs map,
-as `git pull` does, and still integrates only `branch.<name>.merge`. Pull into
-current always fetches only the selected branch.
+as `git pull` does, and still integrates only `branch.<name>.merge`. Pull from
+remote branch… and Pull into current always fetch only the selected branch.
 
 ## Progress and cancellation
 

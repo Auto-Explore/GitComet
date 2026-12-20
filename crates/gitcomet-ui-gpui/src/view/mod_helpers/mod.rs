@@ -170,6 +170,8 @@ pub(in crate::view) fn commit_allowed(is_merge_active: bool, staged_count: usize
     staged_count > 0 || is_merge_active
 }
 
+pub(in crate::view) const COMMIT_IN_FLIGHT_REASON: &str = "Wait for the current commit to finish.";
+
 pub(in crate::view) fn commit_disabled_reason(
     repo: &RepoState,
     pending: bool,
@@ -177,7 +179,7 @@ pub(in crate::view) fn commit_disabled_reason(
     message: &str,
 ) -> Option<&'static str> {
     if pending || repo.commit_in_flight > 0 {
-        return Some("Wait for the current commit to finish.");
+        return Some(COMMIT_IN_FLIGHT_REASON);
     }
     if amend {
         if let Some(reason) = amend_disabled_reason(repo) {
@@ -973,6 +975,16 @@ pub(super) struct WindowStartupWork {
     pub(super) large_file_tools: super::large_file_tools_probe::LargeFileToolsProbeOwner,
 }
 
+/// Submodule prompts the state opened, waiting for the next render, which
+/// has a `Window` to open them in.
+#[derive(Default)]
+pub(super) struct PendingSubmodulePrompts {
+    pub(super) unpushed: Option<gitcomet_state::model::UnpushedSubmodulesPrompt>,
+    pub(super) linked_push: Option<gitcomet_state::model::LinkedPushPrompt>,
+    pub(super) checkout: Option<gitcomet_state::model::SubmoduleCheckoutPrompt>,
+    pub(super) trust: Option<gitcomet_state::model::SubmoduleTrustPromptState>,
+    pub(super) trust_check: Option<gitcomet_state::model::SubmoduleTrustCheckState>,
+}
 pub struct GitCometView {
     pub(super) store: Arc<AppStore>,
     pub(super) state: Arc<AppState>,
@@ -1171,10 +1183,7 @@ pub struct GitCometView {
     pub(super) pending_force_delete_branch_centered: bool,
     pub(super) pending_force_remove_worktree_prompt:
         Option<gitcomet_state::model::ForceRemoveWorktreePrompt>,
-    pub(super) pending_submodule_trust_prompt:
-        Option<gitcomet_state::model::SubmoduleTrustPromptState>,
-    pub(super) pending_submodule_trust_check:
-        Option<gitcomet_state::model::SubmoduleTrustCheckState>,
+    pub(super) pending_submodule_prompts: PendingSubmodulePrompts,
     /// Hook chains queued to open once render has a `Window`. A chain is
     /// identified by the outer Git operation, so pre- and post-hooks from one
     /// command share the same presentation lifecycle.

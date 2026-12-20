@@ -59,6 +59,7 @@ pub struct UiSettings {
     pub check_for_updates_on_startup: Option<bool>,
     pub auto_save_file_edits: Option<bool>,
     pub open_next_file_after_last_change: Option<bool>,
+    pub commit_message_auto_wrap: Option<bool>,
     pub mergetool_auto_advance: Option<bool>,
     pub mergetool_collapse_unchanged: Option<bool>,
     pub mergetool_output_scroll_sync: Option<bool>,
@@ -96,6 +97,7 @@ pub struct UiSettings {
     pub auto_fetch_enabled: Option<bool>,
     pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
     pub recommend_repo_maintenance: Option<bool>,
+    pub follow_submodule_pointers: Option<bool>,
     pub git_executable_path: Option<Option<PathBuf>>,
     pub external_code_editor: Option<Option<ExternalCodeEditorSetting>>,
     pub external_diff_command: Option<Option<String>>,
@@ -242,6 +244,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(check_for_updates_on_startup);
     apply_setting!(auto_save_file_edits);
     apply_setting!(open_next_file_after_last_change);
+    apply_setting!(commit_message_auto_wrap);
     apply_setting!(diff_show_line_numbers);
     apply_setting!(show_marker_map);
     apply_setting!(change_tracking_height);
@@ -274,6 +277,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(auto_fetch_enabled);
     apply_setting!(auto_fetch_interval_minutes);
     apply_setting!(recommend_repo_maintenance);
+    apply_setting!(follow_submodule_pointers);
 
     outcome
 }

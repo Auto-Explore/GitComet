@@ -1008,6 +1008,7 @@ fn file_history_picker_view<'a>(
                 path: p("new.txt"),
                 kind: FileStatusKind::Untracked,
                 conflict: None,
+                submodule: None,
             }]),
         }
         .into(),
@@ -1206,6 +1207,7 @@ fn ctrl_shortcuts_do_not_crash_without_diff_target(cx: &mut gpui::TestAppContext
                 path: path.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
         }
         .into(),
@@ -1333,11 +1335,13 @@ fn ctrl_u_unstages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext)
                     path: first.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Added,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: second.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Added,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
         }

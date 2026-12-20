@@ -612,6 +612,8 @@ fn populated_repo() -> RepoState {
         status: SubmoduleStatus::UpToDate,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo.submodules_rev = 1;
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
@@ -728,6 +730,7 @@ fn source_fingerprint_ignores_status_only_changes() {
             path: PathBuf::from("src/lib.rs"),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
     }));
 

@@ -4,7 +4,7 @@ use gitcomet_core::domain::Upstream;
 use gitcomet_core::services::InteractiveRebaseAction;
 
 const EXTERNAL_MERGE_LABEL: &str = "Open in external merge tool";
-const COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX: f32 = 240.0;
+pub(in crate::view) const COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX: f32 = 240.0;
 pub(in crate::view) const COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX: f32 = 200.0;
 
 #[derive(Clone, PartialEq)]
@@ -611,6 +611,11 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         path: std::path::PathBuf,
     },
+    /// The guarded checkout of a first-level submodule's recorded commit.
+    UpdateSubmoduleToRecorded {
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+    },
     LoadStashes {
         repo_id: RepoId,
     },
@@ -795,7 +800,7 @@ enum ContextMenuItem {
     Description(components::ContextMenuText),
     Label(components::ContextMenuText),
     Submenu {
-        label: &'static str,
+        label: SharedString,
         icon: &'static str,
         tone: components::ContextMenuTone,
         menu: std::rc::Rc<ContextMenuModel>,
@@ -818,9 +823,9 @@ enum ContextMenuItem {
 }
 
 impl ContextMenuItem {
-    fn submenu(label: &'static str, icon: &'static str, menu: ContextMenuModel) -> Self {
+    fn submenu(label: impl Into<SharedString>, icon: &'static str, menu: ContextMenuModel) -> Self {
         Self::Submenu {
-            label,
+            label: label.into(),
             icon,
             tone: components::ContextMenuTone::Neutral,
             menu: std::rc::Rc::new(menu),
@@ -913,7 +918,7 @@ impl ContextMenuModel {
             .iter()
             .filter_map(|item| match item {
                 ContextMenuItem::Entry { label, .. } => Some(label.as_ref()),
-                ContextMenuItem::Submenu { label, .. } => Some(*label),
+                ContextMenuItem::Submenu { label, .. } => Some(label.as_ref()),
                 _ => None,
             })
             .collect()
@@ -923,7 +928,7 @@ impl ContextMenuModel {
         self.items
             .iter()
             .find_map(|item| match item {
-                ContextMenuItem::Submenu { label, menu, .. } if *label == name => {
+                ContextMenuItem::Submenu { label, menu, .. } if label.as_ref() == name => {
                     Some(menu.as_ref())
                 }
                 _ => None,

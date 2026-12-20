@@ -173,6 +173,7 @@ impl TextInput {
 
     pub(super) fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
         self.interaction.arrow_up_pressed = true;
+        self.interaction.arrow_up_at_top_pressed = self.row_start(self.cursor_offset()) == 0;
         if let Some((target, preferred_x)) = self.vertical_move_target(
             self.cursor_offset(),
             -1.0,

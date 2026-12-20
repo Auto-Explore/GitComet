@@ -201,6 +201,7 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
                 path: staged_path,
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![]),
         }
@@ -212,8 +213,8 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("hello shortcut".to_string(), cx);
+                pane.commit_message_editor.update(cx, |input, cx| {
+                    input.set_text("hello shortcut", cx);
                 });
             });
         });
@@ -235,9 +236,9 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
         let focus = root
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .focus_handle();
+            .focus_handle(app);
         assert!(
             focus.is_focused(window),
             "expected commit-message input to keep focus after secondary-enter commit"
@@ -245,9 +246,9 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
         assert_eq!(
             root.details_pane
                 .read(app)
-                .commit_message_input
+                .commit_message_editor
                 .read(app)
-                .text(),
+                .text(app),
             "hello shortcut",
             "expected a failed commit to keep the commit message"
         );
@@ -749,6 +750,7 @@ fn dismissing_change_tracking_settings_with_escape_restores_diff_panel_focus(
                 path: path.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
         }
         .into(),
@@ -847,9 +849,9 @@ fn authentication_prompt_waits_while_the_commit_message_is_being_typed(
             let commit_message = view
                 .details_pane
                 .read(app)
-                .commit_message_input
+                .commit_message_editor
                 .read(app)
-                .text()
+                .text(app)
                 .to_string();
             assert!(
                 commit_message.ends_with("age"),
@@ -881,6 +883,7 @@ fn commit_message_secondary_shift_enter_commits_staged_changes(cx: &mut gpui::Te
                 path: "src/lib.rs".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![]),
         }
@@ -891,8 +894,8 @@ fn commit_message_secondary_shift_enter_commits_staged_changes(cx: &mut gpui::Te
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("commit and push".to_string(), cx);
+                pane.commit_message_editor.update(cx, |input, cx| {
+                    input.set_text("commit and push", cx);
                 });
             });
         });

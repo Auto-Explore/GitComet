@@ -514,7 +514,11 @@ impl SettingsWindowView {
                     }),
             );
         }
-        rows.child(div().text_size(theme.ui_text(12.0)).text_color(theme.colors.foreground.secondary)
-            .child("Font sizes are measured at 100% UI scale. Each text area can be adjusted independently."))
+        rows.child(
+            div()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child("Font sizes are measured at 100% UI scale."),
+        )
     }
 }

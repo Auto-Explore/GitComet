@@ -600,8 +600,23 @@ pub(crate) fn close_active_window_or_warn(cx: &mut App) {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct PendingRestart(pub(crate) bool);
+/// What the next approved quit does instead of only quitting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PendingRestart {
+    #[default]
+    None,
+    /// Starts `executable`, such as the one an update put in place, or this
+    /// process's own when there is none.
+    Restart {
+        executable: Option<std::path::PathBuf>,
+    },
+}
+
+impl PendingRestart {
+    pub(crate) fn is_pending(&self) -> bool {
+        *self != Self::None
+    }
+}
 gitcomet_ui_kit::global_state!(PendingRestart);
 
 #[cfg(target_os = "windows")]
@@ -612,15 +627,28 @@ pub(crate) fn request_restart(cx: &mut App) {
     {
         return;
     }
-    gitcomet_ui_kit::globals::set(cx, PendingRestart(true));
+    gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
+    quit_app_or_warn(cx);
+}
+
+/// Quits as the user's own quit does, every close guard asked, then starts
+/// `executable`. Cancelling a guard's prompt cancels the restart with it.
+pub(crate) fn request_restart_into(executable: std::path::PathBuf, cx: &mut App) {
+    gitcomet_ui_kit::globals::set(
+        cx,
+        PendingRestart::Restart {
+            executable: Some(executable),
+        },
+    );
     quit_app_or_warn(cx);
 }
 
 pub(crate) fn cancel_pending_restart(cx: &mut App) {
-    if let Some(pending) = cx.try_read_global::<PendingRestart>()
-        && pending.0
+    if cx
+        .try_read_global::<PendingRestart>()
+        .is_some_and(PendingRestart::is_pending)
     {
-        gitcomet_ui_kit::globals::set(cx, PendingRestart(false));
+        gitcomet_ui_kit::globals::set(cx, PendingRestart::None);
     }
 }
 
@@ -628,13 +656,18 @@ pub(crate) fn cancel_pending_restart(cx: &mut App) {
 pub(crate) fn finish_quit_or_restart(cx: &mut App) {
     let restart = cx
         .try_read_global::<PendingRestart>()
-        .is_some_and(|pending| pending.0);
-    gitcomet_ui_kit::globals::set(cx, PendingRestart(false));
+        .cloned()
+        .unwrap_or_default();
+    gitcomet_ui_kit::globals::set(cx, PendingRestart::None);
     mark_clean_shutdown(cx);
-    if restart {
-        cx.restart();
-    } else {
-        cx.quit();
+    match restart {
+        PendingRestart::None => cx.quit(),
+        PendingRestart::Restart { executable } => {
+            if let Some(executable) = executable {
+                cx.set_restart_path(executable);
+            }
+            cx.restart();
+        }
     }
 }
 
@@ -807,17 +840,53 @@ mod restart_tests {
     ) {
         let restart = cx.expect_restart();
         cx.update(|cx| {
-            gitcomet_ui_kit::globals::set(cx, PendingRestart(true));
+            gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
             finish_quit_or_restart(cx);
             assert!(
                 !cx.try_read_global::<PendingRestart>()
                     .expect("PendingRestart global")
-                    .0
+                    .is_pending()
             );
         });
         let (path, arguments) = restart.await.unwrap();
         assert!(path.is_none());
         assert!(arguments.is_empty());
+    }
+
+    #[gpui::test]
+    async fn a_restart_into_another_executable_starts_that_one_once(cx: &mut gpui::TestAppContext) {
+        let installed = std::path::PathBuf::from("/opt/example/example-app");
+        let restart = cx.expect_restart();
+        cx.update(|cx| {
+            request_restart_into(installed.clone(), cx);
+            assert_eq!(
+                cx.try_read_global::<PendingRestart>(),
+                Some(&PendingRestart::None),
+                "an approved restart is spent"
+            );
+        });
+        let (path, arguments) = restart.await.unwrap();
+        assert_eq!(path, Some(installed));
+        assert!(arguments.is_empty());
+    }
+
+    #[gpui::test]
+    fn a_cancelled_restart_into_another_executable_leaves_a_plain_quit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gitcomet_ui_kit::globals::set(
+                cx,
+                PendingRestart::Restart {
+                    executable: Some("/opt/example/app".into()),
+                },
+            );
+            cancel_pending_restart(cx);
+            assert_eq!(
+                cx.try_read_global::<PendingRestart>(),
+                Some(&PendingRestart::None)
+            );
+        });
     }
     #[cfg(target_os = "windows")]
     #[gpui::test]
@@ -828,18 +897,18 @@ mod restart_tests {
             state.saved = RendererPreference::Dx11;
             let session = RendererSession(std::rc::Rc::new(std::cell::RefCell::new(state)));
             gitcomet_ui_kit::globals::set(cx, session.clone());
-            gitcomet_ui_kit::globals::set(cx, PendingRestart(true));
+            gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
             cancel_pending_restart(cx);
             assert!(
                 !cx.try_read_global::<PendingRestart>()
                     .expect("PendingRestart global")
-                    .0
+                    .is_pending()
             );
             cancel_pending_restart(cx);
             assert!(
                 !cx.try_read_global::<PendingRestart>()
                     .expect("PendingRestart global")
-                    .0
+                    .is_pending()
             );
             assert_eq!(session.0.borrow().saved, RendererPreference::Dx11);
             assert!(session.0.borrow().restart_required());

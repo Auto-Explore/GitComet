@@ -79,6 +79,8 @@ pub(super) struct PrepaintState {
     /// pass — and walking every visible line for it is wasted work on the
     /// overwhelmingly common input that has no background highlight at all.
     has_background_runs: bool,
+    /// The guide column's line, from the left of the text.
+    guide_x: Option<Pixels>,
 }
 
 impl IntoElement for TextElement {
@@ -186,6 +188,12 @@ impl Element for TextElement {
             let line_height = input.effective_line_height(window);
             let base_font = style.font();
             input.layout.shape_font = Some((base_font.clone(), font_size));
+            let guide_x = input.guide_column.and_then(|column| {
+                let text_system = window.text_system();
+                let font_id = text_system.resolve_font(&base_font);
+                let advance = text_system.advance(font_id, font_size, '0').ok()?;
+                Some(advance.width * column as f32)
+            });
 
             // Document rows are looked up through the rope: an edit costs no
             // whole-document line index.
@@ -289,6 +297,7 @@ impl Element for TextElement {
                         visible_line_range: 0..1,
                         scroll_offset,
                         has_background_runs,
+                        guide_x,
                     };
                 }
 
@@ -455,6 +464,7 @@ impl Element for TextElement {
                     visible_line_range,
                     scroll_offset,
                     has_background_runs,
+                    guide_x,
                 };
             }
 
@@ -636,6 +646,7 @@ impl Element for TextElement {
                 visible_line_range,
                 scroll_offset,
                 has_background_runs,
+                guide_x,
             }
         })
     }
@@ -733,6 +744,16 @@ impl Element for TextElement {
         SELECTION_QUAD_CAPACITY.with(|painted| {
             painted.set(painted.get() + prepaint.selections.capacity());
         });
+        if let Some(guide_x) = prepaint.guide_x {
+            let x = bounds.left() + guide_x - prepaint.scroll_x;
+            window.paint_quad(
+                PaintQuad::new(Bounds::from_corners(
+                    point(x, bounds.top()),
+                    point(x + px(1.0), bounds.bottom()),
+                ))
+                .background(self.input.read(cx).style.guide),
+            );
+        }
         for selection in prepaint.selections.drain(..) {
             window.paint_quad(selection);
         }

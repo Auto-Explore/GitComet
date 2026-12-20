@@ -137,11 +137,9 @@ fn refreshing_tags_keeps_compare_on_the_commit_below_an_expanded_branch(
             .iter()
             .enumerate()
             .filter_map(|(ix, item)| match item {
-                ContextMenuItem::Submenu {
-                    label: "Compare",
-                    menu,
-                    ..
-                } => Some((ix, menu.entry_labels()[0].to_owned())),
+                ContextMenuItem::Submenu { label, menu, .. } if label.as_ref() == "Compare" => {
+                    Some((ix, menu.entry_labels()[0].to_owned()))
+                }
                 _ => None,
             })
             .collect::<Vec<_>>()

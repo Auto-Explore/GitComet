@@ -1,14 +1,32 @@
 use super::super::path_display;
 use super::super::*;
+use crate::view::commit_message_editor::{
+    CommitMessageEditor, CommitMessageLayout, CommitMessageReadout,
+};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::pending_commit::PendingCommit;
+use gitcomet_core::commit_message;
 use gitcomet_core::history_find::HistoryFindQuery;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 
 mod file_lists;
+mod parent_message;
 mod review;
 mod review_search;
+
+/// How many recent messages the Previous Messages menu lists; amend reads
+/// HEAD's from the same load.
+pub(in crate::view) const RECENT_COMMIT_MESSAGES_LIMIT: usize = 10;
+
+/// What amend can put in the commit box for HEAD.
+enum AmendMessage {
+    /// The recent messages or HEAD have not loaded yet.
+    Pending,
+    /// HEAD has no message, or the repository is gone.
+    None,
+    Head(String),
+}
 
 /// A commit message being edited in the commit details. Kept only while that
 /// commit stays the one shown.
@@ -82,7 +100,7 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) timezone: crate::view::date_time::Timezone,
     pub(in super::super) show_timezone: bool,
     _ui_model_subscription: gpui::Subscription,
-    _commit_reword_input_subscription: gpui::Subscription,
+    _commit_reword_message_subscription: gpui::Subscription,
     _history_find_subscription: gpui::Subscription,
     /// The history find bar's query, highlighted in the commit details. It
     /// lives on the history view, so this copy is what repaints the pane.
@@ -136,10 +154,15 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_message_scroll: ScrollHandle,
     pub(in super::super) commit_scroll: ScrollHandle,
 
-    pub(in super::super) commit_message_input: Entity<components::TextInput>,
+    pub(in super::super) commit_message_editor: Entity<CommitMessageEditor>,
+    pub(in super::super) commit_message_readout: Entity<CommitMessageReadout>,
+    /// A submodule tab's commit recorded in its parent: the message and
+    /// whether each tab records at all.
+    pub(in super::super) parent_message: parent_message::ParentMessage,
     pub(in super::super) commit_details_message_input: Entity<components::TextInput>,
     /// The editable message while [`Self::commit_reword`] is set.
-    pub(in super::super) commit_reword_input: Entity<components::TextInput>,
+    pub(in super::super) commit_reword_message_editor: Entity<CommitMessageEditor>,
+    pub(in super::super) commit_reword_message_readout: Entity<CommitMessageReadout>,
     pub(in super::super) commit_reword_scroll: ScrollHandle,
     pub(in super::super) commit_reword: Option<CommitRewordDraft>,
     pub(in super::super) commit_details_message_link_menu: Entity<components::CommitLinkMenu>,
@@ -149,6 +172,9 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_skip_hooks_enabled: bool,
     pub(in super::super) pending_commits: FxHashMap<RepoId, PendingCommit>,
     pending_amend_prefill: Option<RepoId>,
+    /// The box's text before amend replaced it with HEAD's message; amend off
+    /// puts it back.
+    pre_amend_draft: Option<SharedString>,
     /// Suggestion (repo and rev) already offered to the commit box, so git's
     /// prepared message is applied once and never re-applied.
     applied_commit_suggestions: rustc_hash::FxHashMap<RepoId, (u64, Option<String>)>,
@@ -329,6 +355,16 @@ impl DetailsPaneView {
             repo.repository_mode.hash(&mut hasher);
             repo.staged_status_cache_rev().hash(&mut hasher);
             repo.submodules_rev.hash(&mut hasher);
+            // A submodule tab's commit form shows what its parent records and
+            // the parent's other staged files, and whether a linked commit runs.
+            if let Some(tab) = state.submodule_parent_tab(repo.id) {
+                tab.hash(&mut hasher);
+                if let Some(parent) = state.repos.iter().find(|r| r.id == tab.parent) {
+                    parent.staged_status_cache_rev().hash(&mut hasher);
+                    parent.submodules_rev.hash(&mut hasher);
+                }
+                state.linked_commit.is_some().hash(&mut hasher);
+            }
             // Counts arrive after the list is drawn; without these the pane
             // never repaints for them.
             repo.staged_line_stats_rev.hash(&mut hasher);
@@ -442,9 +478,9 @@ impl DetailsPaneView {
         let default_file_list_sort = preferences.file_lists.sort;
         let change_tracking_height = preferences.change_tracking.height;
         let untracked_height = preferences.change_tracking.untracked_height;
+        let commit_message_auto_wrap = preferences.staging.commit_message_auto_wrap;
         let ui_scale_percent = preferences.appearance.ui_scale_percent;
         let date_time_format = preferences.appearance.date_time_format;
-        let timezone = preferences.appearance.timezone;
         let show_timezone = preferences.appearance.show_timezone;
         let state = Arc::clone(&ui_model.read(cx).state);
         let initial_fingerprint =
@@ -453,25 +489,19 @@ impl DetailsPaneView {
 
         let commit_message_scroll = ScrollHandle::new();
         let commit_scroll = ScrollHandle::new();
-        let commit_message_input = cx.new(|cx| {
-            let mut input = components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "What changed and why".into(),
-                    multiline: true,
-                    soft_wrap: true,
-                    // The commit box draws the card around the input.
-                    chrome: components::TextInputChrome::None,
-                    min_lines: 4,
-                    ..Default::default()
-                },
-                cx,
-            );
-            input.set_scrollable(
+        let commit_message_editor = cx.new(|cx| {
+            CommitMessageEditor::new(
+                CommitMessageLayout::Card,
                 commit_message_scroll.clone(),
                 crate::view::panels::COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX,
+                window,
                 cx,
-            );
-            input
+            )
+        });
+        let commit_message_readout =
+            cx.new(|cx| CommitMessageReadout::new(commit_message_editor.clone(), cx));
+        commit_message_editor.update(cx, |editor, cx| {
+            editor.set_auto_wrap(commit_message_auto_wrap, cx)
         });
 
         let commit_details_message_input = cx.new(|cx| {
@@ -483,41 +513,46 @@ impl DetailsPaneView {
             // handle the input treats all of its height as visible and shapes
             // every line of a long message when a commit is selected.
             input.set_vertical_scroll_handle(Some(commit_scroll.clone()));
+            input.set_monospace_font(cx);
             input
         });
         let commit_reword_scroll = ScrollHandle::new();
-        let commit_reword_input = cx.new(|cx| {
-            let mut input = components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Enter commit message".into(),
-                    multiline: true,
-                    soft_wrap: true,
-                    ..Default::default()
-                },
+        let commit_reword_message_editor = cx.new(|cx| {
+            CommitMessageEditor::new(
+                CommitMessageLayout::Fields,
+                commit_reword_scroll.clone(),
+                crate::view::panels::COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX,
+                window,
                 cx,
-            );
-            input.set_vertical_scroll_handle(Some(commit_reword_scroll.clone()));
-            input
+            )
         });
-        let commit_reword_subscription = cx.observe(&commit_reword_input, |this, input, cx| {
-            let Some(draft) = this.commit_reword.as_mut() else {
-                return;
-            };
-            let text = input.read(cx).text();
-            let submittable = crate::view::panels::commit_reword_submittable(&draft.original, text);
-            // Editing the message withdraws a pending confirmation.
-            let confirm_withdrawn = draft
-                .confirming
-                .as_deref()
-                .is_some_and(|confirmed| confirmed != text);
-            if confirm_withdrawn {
-                draft.confirming = None;
-            }
-            if draft.submittable != submittable || confirm_withdrawn {
-                draft.submittable = submittable;
-                cx.notify();
-            }
+        let commit_reword_message_readout =
+            cx.new(|cx| CommitMessageReadout::new(commit_reword_message_editor.clone(), cx));
+        commit_reword_message_editor.update(cx, |editor, cx| {
+            editor.set_auto_wrap(commit_message_auto_wrap, cx)
         });
+        let commit_reword_subscription =
+            cx.observe(&commit_reword_message_editor, |this, editor, cx| {
+                let Some(draft) = this.commit_reword.as_mut() else {
+                    return;
+                };
+                let text = editor.read(cx).text(cx);
+                let text = text.as_str();
+                let submittable =
+                    crate::view::panels::commit_reword_submittable(&draft.original, text);
+                // Editing the message withdraws a pending confirmation.
+                let confirm_withdrawn = draft
+                    .confirming
+                    .as_deref()
+                    .is_some_and(|confirmed| confirmed != text);
+                if confirm_withdrawn {
+                    draft.confirming = None;
+                }
+                if draft.submittable != submittable || confirm_withdrawn {
+                    draft.submittable = submittable;
+                    cx.notify();
+                }
+            });
         let commit_details_message_link_menu = cx.new(|_cx| {
             components::CommitLinkMenu::new(
                 commit_details_message_input.clone(),
@@ -585,10 +620,10 @@ impl DetailsPaneView {
             ui_scale_percent,
             appearance_metrics: crate::appearance::current(cx),
             date_time_format,
-            timezone,
+            timezone: preferences.appearance.timezone,
             show_timezone,
             _ui_model_subscription: subscription,
-            _commit_reword_input_subscription: commit_reword_subscription,
+            _commit_reword_message_subscription: commit_reword_subscription,
             _history_find_subscription: history_find_subscription,
             history_find_query,
             commit_step_availability,
@@ -630,9 +665,12 @@ impl DetailsPaneView {
             worktree_files_scroll: UniformListScrollHandle::default(),
             commit_message_scroll,
             commit_scroll,
-            commit_message_input,
+            commit_message_editor,
+            commit_message_readout,
+            parent_message: parent_message::ParentMessage::new(cx),
             commit_details_message_input,
-            commit_reword_input,
+            commit_reword_message_editor,
+            commit_reword_message_readout,
             commit_reword_scroll,
             commit_reword: None,
             commit_details_message_link_menu,
@@ -641,6 +679,7 @@ impl DetailsPaneView {
             commit_skip_hooks_enabled: false,
             pending_commits: FxHashMap::default(),
             pending_amend_prefill: None,
+            pre_amend_draft: None,
             applied_commit_suggestions: rustc_hash::FxHashMap::default(),
             extension_commit_items: Vec::new(),
             status_multi_selection: FxHashMap::default(),
@@ -885,14 +924,39 @@ impl DetailsPaneView {
         cx.notify();
     }
 
+    /// While a commit runs, HEAD's message would be read from before it.
+    pub(in super::super) fn amend_toggle_disabled_reason(&self) -> Option<&'static str> {
+        let repo = self.active_repo()?;
+        (self.pending_commits.contains_key(&repo.id) || repo.commit_in_flight > 0)
+            .then_some(COMMIT_IN_FLIGHT_REASON)
+    }
+
     pub(in super::super) fn toggle_commit_amend(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.amend_toggle_disabled_reason().is_some() {
+            return;
+        }
         self.commit_amend_enabled = !self.commit_amend_enabled;
         if self.commit_amend_enabled {
             self.prefill_commit_message_for_amend(cx);
         } else {
             self.pending_amend_prefill = None;
+            let draft = self.pre_amend_draft.take().unwrap_or_default();
+            self.set_commit_message_programmatically(draft.to_string(), cx);
         }
         cx.notify();
+    }
+
+    pub(in crate::view) fn set_commit_message_auto_wrap(
+        &mut self,
+        auto_wrap: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        for editor in [
+            &self.commit_message_editor,
+            &self.commit_reword_message_editor,
+        ] {
+            editor.update(cx, |editor, cx| editor.set_auto_wrap(auto_wrap, cx));
+        }
     }
 
     pub(in super::super) fn toggle_commit_skip_hooks(&mut self, cx: &mut gpui::Context<Self>) {
@@ -926,14 +990,29 @@ impl DetailsPaneView {
     }
 
     fn commit_message_is_empty(&self, cx: &gpui::Context<Self>) -> bool {
-        self.commit_message_input.read(cx).text().trim().is_empty()
+        self.commit_message_editor
+            .read(cx)
+            .text(cx)
+            .trim()
+            .is_empty()
     }
 
-    fn previous_commit_message(&self, repo_id: RepoId) -> Option<String> {
-        let repo = self.state.repos.iter().find(|repo| repo.id == repo_id)?;
-        match &repo.recent_commit_messages {
-            Loadable::Ready(messages) => messages.first().map(|message| message.message.clone()),
-            _ => None,
+    /// HEAD's full message once the recent messages and HEAD are known.
+    /// The list skips blank messages, so a first entry that is not HEAD means
+    /// HEAD has none.
+    fn head_commit_message(&self, repo_id: RepoId) -> AmendMessage {
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
+            return AmendMessage::None;
+        };
+        let Loadable::Ready(messages) = &repo.recent_commit_messages else {
+            return AmendMessage::Pending;
+        };
+        let Some(head) = repo.head_commit_id() else {
+            return AmendMessage::Pending;
+        };
+        match messages.first() {
+            Some(message) if message.id == head => AmendMessage::Head(message.message.clone()),
+            _ => AmendMessage::None,
         }
     }
 
@@ -942,8 +1021,8 @@ impl DetailsPaneView {
         message: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.commit_message_input
-            .update(cx, |input, cx| input.set_text(message, cx));
+        self.commit_message_editor
+            .update(cx, |editor, cx| editor.set_text(message, cx));
         self.commit_message_scroll
             .set_offset(point(px(0.0), px(0.0)));
     }
@@ -989,31 +1068,24 @@ impl DetailsPaneView {
     }
 
     fn prefill_commit_message_for_amend(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some(repo_id) = self.active_repo_id() else {
+        let Some(repo) = self.active_repo() else {
             return;
         };
-        if !self.commit_message_is_empty(cx) {
-            self.pending_amend_prefill = None;
-            return;
+        let repo_id = repo.id;
+        if matches!(
+            repo.recent_commit_messages,
+            Loadable::NotLoaded | Loadable::Error(_)
+        ) {
+            self.store.dispatch(Msg::LoadRecentCommitMessages {
+                repo_id,
+                limit: RECENT_COMMIT_MESSAGES_LIMIT,
+            });
         }
-
-        match self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .map(|repo| &repo.recent_commit_messages)
-        {
-            Some(Loadable::Ready(_)) => {
-                self.pending_amend_prefill = None;
-                if let Some(message) = self.previous_commit_message(repo_id) {
-                    self.set_commit_message_programmatically(message, cx);
-                }
-            }
-            _ => {
-                self.pending_amend_prefill = Some(repo_id);
-            }
-        }
+        let draft = self.commit_message_editor.read(cx).text(cx);
+        self.pre_amend_draft = Some(draft.into());
+        self.set_commit_message_programmatically(String::new(), cx);
+        self.pending_amend_prefill = Some(repo_id);
+        self.apply_pending_amend_prefill(cx);
     }
 
     pub(in super::super) fn set_commit_message_from_history(
@@ -1023,11 +1095,30 @@ impl DetailsPaneView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.set_commit_message_programmatically(message, cx);
-        let focus = self
-            .commit_message_input
-            .read_with(cx, |input, _| input.focus_handle());
+        let focus = self.commit_message_editor.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// Keeps the messages typed in the `leaving` tab and shows the entering
+    /// tab's parent message; the commit message is restored separately.
+    fn switch_message_drafts(
+        &mut self,
+        leaving: Option<RepoId>,
+        entering: Option<RepoId>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let pre_amend_draft = self.pre_amend_draft.take();
+        if let Some(leaving) = leaving {
+            let current: SharedString = pre_amend_draft
+                .unwrap_or_else(|| self.commit_message_editor.read(cx).text(cx).into());
+            if current.is_empty() {
+                self.commit_message_drafts.remove(&leaving);
+            } else {
+                self.commit_message_drafts.insert(leaving, current);
+            }
+        }
+        self.parent_message.switch_tab(leaving, entering, cx);
     }
 
     /// Follows dispatched commits to their result. Runs on every snapshot,
@@ -1046,15 +1137,23 @@ impl DetailsPaneView {
             }
             let result = pending.advance(next);
             if result == Some(true) {
-                if self.state.active_repo == Some(*repo_id) {
-                    let unchanged = self.commit_message_input.read(cx).text().trim()
+                let active = self.state.active_repo == Some(*repo_id);
+                if let Some(sent) = &pending.parent_message {
+                    changed |= self.parent_message.clear_sent(*repo_id, active, sent, cx);
+                }
+                if active {
+                    let unchanged = self.commit_message_editor.read(cx).text(cx).trim()
                         == pending.message.as_ref();
+                    // A message edited while the amend ran is kept for
+                    // another amend, with the draft still set aside.
                     if unchanged {
-                        self.set_commit_message_programmatically(String::new(), cx);
-                        changed = true;
-                    }
-                    if pending.amend && self.commit_amend_enabled {
-                        self.commit_amend_enabled = false;
+                        let next = if pending.amend && self.commit_amend_enabled {
+                            self.commit_amend_enabled = false;
+                            self.pre_amend_draft.take().unwrap_or_default()
+                        } else {
+                            SharedString::default()
+                        };
+                        self.set_commit_message_programmatically(next.to_string(), cx);
                         changed = true;
                     }
                 } else if self
@@ -1220,6 +1319,7 @@ impl DetailsPaneView {
         self.advance_commit_reword_submission(cx);
         self.commit_message_drafts
             .retain(|repo_id, _| self.state.repos.iter().any(|repo| repo.id == *repo_id));
+        self.parent_message.retain_open(&self.state);
 
         // Nothing renders a worktree's file list once its row is deselected, and
         // the derived inputs are one entry per changed file -- worth releasing
@@ -1302,15 +1402,7 @@ impl DetailsPaneView {
         if switched_repo {
             self.commit_amend_enabled = false;
             self.pending_amend_prefill = None;
-            if let Some(prev_repo_id) = prev_active_repo_id {
-                let current: SharedString =
-                    self.commit_message_input.read(cx).text().to_string().into();
-                if current.is_empty() {
-                    self.commit_message_drafts.remove(&prev_repo_id);
-                } else {
-                    self.commit_message_drafts.insert(prev_repo_id, current);
-                }
-            }
+            self.switch_message_drafts(prev_active_repo_id, next_repo_id, cx);
 
             self.unstaged_scroll
                 .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
@@ -1378,7 +1470,12 @@ impl DetailsPaneView {
         {
             return;
         }
-        let message = repo.suggested_commit_message.clone();
+        // As the summary/body editor will show it, so an untouched autofill
+        // compares equal to it.
+        let message = repo
+            .suggested_commit_message
+            .as_deref()
+            .map(|message| commit_message::join(&commit_message::split(message)));
         let previous = self.applied_commit_suggestions.insert(repo_id, (rev, None));
         match message {
             Some(message) if self.commit_message_is_empty(cx) => {
@@ -1394,7 +1491,7 @@ impl DetailsPaneView {
             }
             None => {
                 if let Some((_, Some(previous))) = previous
-                    && self.commit_message_input.read(cx).text() == previous
+                    && self.commit_message_editor.read(cx).text(cx) == previous.as_str()
                 {
                     self.set_commit_message_programmatically(String::new(), cx);
                 }
@@ -1411,23 +1508,16 @@ impl DetailsPaneView {
             return;
         }
 
-        let ready = matches!(
-            self.state
-                .repos
-                .iter()
-                .find(|repo| repo.id == repo_id)
-                .map(|repo| &repo.recent_commit_messages),
-            Some(Loadable::Ready(_))
-        );
-        if !ready {
-            return;
-        }
-
+        let message = match self.head_commit_message(repo_id) {
+            AmendMessage::Pending => return,
+            AmendMessage::None => None,
+            AmendMessage::Head(message) => Some(message),
+        };
         self.pending_amend_prefill = None;
-        if !self.commit_message_is_empty(cx) {
-            return;
-        }
-        if let Some(message) = self.previous_commit_message(repo_id) {
+        // Text typed while HEAD's message loaded wins over it.
+        if let Some(message) = message
+            && self.commit_message_is_empty(cx)
+        {
             self.set_commit_message_programmatically(message, cx);
         }
     }
@@ -1510,6 +1600,20 @@ impl DetailsPaneView {
             },
         )
         .detach();
+    }
+
+    /// Deferred, so a caller inside the root view's update can open one.
+    pub(in super::super) fn open_popover_centered(
+        &mut self,
+        kind: impl Into<PopoverRequest>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverCentered(kind.into()),
+            window,
+            cx,
+        );
     }
 
     pub(in super::super) fn open_popover_at(

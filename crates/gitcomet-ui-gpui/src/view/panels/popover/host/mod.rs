@@ -738,7 +738,7 @@ impl PopoverHost {
             _ui_model_subscription: subscription,
             _repo_picker_search_input_subscription: None,
             _branch_picker_search_input_subscription: None,
-            _upstream_picker_search_input_subscription: None,
+            _remote_branch_picker_search_input_subscription: None,
             _worktree_picker_search_input_subscription: None,
             _worktree_badge_picker_search_input_subscription: None,
             _submodule_picker_search_input_subscription: None,
@@ -824,7 +824,7 @@ impl PopoverHost {
             picker_row_menu_rows: Default::default(),
             picker_row_menu_revealed: Default::default(),
             branch_picker_selected_index: None,
-            upstream_picker_selected_index: None,
+            remote_branch_picker_selected_index: None,
             worktree_picker_selected_index: None,
             worktree_badge_picker_selected_index: None,
             pending_worktree_add_prefill: None,
@@ -832,7 +832,7 @@ impl PopoverHost {
             history_author_filter_selected_index: None,
             history_author_suggestions: None,
             branch_picker_rows_cache: rows_cache::RowsCache::default(),
-            upstream_picker_rows_cache: rows_cache::RowsCache::default(),
+            remote_branch_picker_rows_cache: rows_cache::RowsCache::default(),
             worktree_badge_picker_rows_cache: rows_cache::RowsCache::default(),
             repo_picker_rows_cache: rows_cache::RowsCache::default(),
             stash_picker_rows_cache: rows_cache::RowsCache::default(),
@@ -1537,6 +1537,23 @@ impl PopoverHost {
                 prompt: prompt.clone(),
             });
         }
+        if let Some(PopoverKind::UnpushedSubmodulesConfirm(prompt)) = self.popover.as_ref() {
+            self.store.dispatch(Msg::DismissUnpushedSubmodulesPrompt {
+                prompt: prompt.clone(),
+            });
+        }
+        // Closing the push stopped prompt keeps both commits local.
+        if let Some(PopoverKind::LinkedPushConfirm(prompt)) = self.popover.as_ref() {
+            self.store.dispatch(Msg::AnswerLinkedPushPrompt {
+                prompt: prompt.clone(),
+                choice: gitcomet_state::model::LinkedPushChoice::KeepLocal,
+            });
+        }
+        if let Some(PopoverKind::SubmoduleCheckoutConfirm(prompt)) = self.popover.as_ref() {
+            self.store.dispatch(Msg::DismissSubmoduleCheckoutPrompt {
+                prompt: prompt.clone(),
+            });
+        }
         if let Some(PopoverKind::ForceDeleteBranchConfirm(prompt)) = self.popover.as_ref() {
             self.store.dispatch(Msg::DismissForceDeleteBranchPrompt {
                 prompt: prompt.clone(),
@@ -1698,7 +1715,7 @@ impl PopoverHost {
             PopoverKind::PreviousCommitMessagesMenu { repo_id }
             | PopoverKind::StashPickerPrompt { repo_id, .. } => Some(*repo_id),
             PopoverKind::BranchPicker { .. } => self.state.active_repo,
-            PopoverKind::UpstreamPicker { repo_id, .. } => Some(*repo_id),
+            PopoverKind::RemoteBranchPicker(picker) => Some(picker.repo_id),
             _ => None,
         };
         let Some(repo_id) = repo_id else {
@@ -1710,9 +1727,9 @@ impl PopoverHost {
 
         if matches!(
             kind,
-            PopoverKind::BranchPicker { .. } | PopoverKind::UpstreamPicker { .. }
+            PopoverKind::BranchPicker { .. } | PopoverKind::RemoteBranchPicker(_)
         ) {
-            // Decorates the checkout and upstream pickers' shared branch rows;
+            // Decorates the checkout and remote branch pickers' shared branch rows;
             // load once, retry on error.
             if matches!(repo.ref_metadata, Loadable::NotLoaded | Loadable::Error(_)) {
                 self.store.dispatch(Msg::LoadRefMetadata { repo_id });
@@ -1732,8 +1749,10 @@ impl PopoverHost {
                 repo.recent_commit_messages,
                 Loadable::NotLoaded | Loadable::Error(_)
             ) {
-                self.store
-                    .dispatch(Msg::LoadRecentCommitMessages { repo_id, limit: 10 });
+                self.store.dispatch(Msg::LoadRecentCommitMessages {
+                    repo_id,
+                    limit: crate::view::panes::RECENT_COMMIT_MESSAGES_LIMIT,
+                });
             }
             return;
         }
@@ -1878,31 +1897,8 @@ impl PopoverHost {
                 ..
             }
         );
-        let keep_active_invoker = (is_context_menu && opened_from_row)
-            || matches!(
-                &kind,
-                PopoverKind::CreateBranchFromRefPrompt { .. }
-                    | PopoverKind::RenameBranchPrompt { .. }
-                    | PopoverKind::StashBranchPrompt { .. }
-                    | PopoverKind::StashPrompt(_)
-                    | PopoverKind::CommitPrompt { .. }
-                    | PopoverKind::StashPickerPrompt { .. }
-                    | PopoverKind::FileHistoryFilePicker { .. }
-                    // Opened from the AUTHOR column header, which stays
-                    // highlighted while its dropdown is up.
-                    | PopoverKind::HistoryAuthorFilter { .. }
-                    // Action-bar badges stay lit while their picker is open.
-                    // Scoped to Checkout: the Delete picker is opened from the
-                    // sidebar context menu, whose invoker must still be cleared.
-                    | PopoverKind::BranchPicker {
-                        purpose: BranchPickerPurpose::Checkout,
-                    }
-                    | PopoverKind::UpstreamPicker { .. }
-                    | PopoverKind::Repo {
-                        kind: RepoPopoverKind::Worktree(WorktreePopoverKind::BadgePicker),
-                        ..
-                    }
-            );
+        let keep_active_invoker =
+            (is_context_menu && opened_from_row) || popover_keeps_its_invoker_lit(&kind);
         if new_source {
             self.active_invoker = invoker;
         } else if !keep_active_invoker {
@@ -1935,7 +1931,7 @@ impl PopoverHost {
         // picker would spread its occluding scrim over an unrelated popover.
         self.picker_row_menu = None;
         self.branch_picker_selected_index = None;
-        self.upstream_picker_selected_index = None;
+        self.remote_branch_picker_selected_index = None;
         self.worktree_picker_selected_index = None;
         self.worktree_badge_picker_selected_index = None;
         self.submodule_picker_selected_index = None;
@@ -1944,7 +1940,7 @@ impl PopoverHost {
         // only be reused when that data is unchanged. Dropping them on open still
         // keeps the memory from outliving the picker that needed it.
         self.branch_picker_rows_cache.clear();
-        self.upstream_picker_rows_cache.clear();
+        self.remote_branch_picker_rows_cache.clear();
         self.worktree_badge_picker_rows_cache.clear();
         self.repo_picker_rows_cache.clear();
         self.stash_picker_rows_cache.clear();
@@ -2012,10 +2008,10 @@ impl PopoverHost {
                 PopoverKind::BranchPicker { .. } => {
                     let _ = self.ensure_branch_picker_search_input(window, cx);
                 }
-                PopoverKind::UpstreamPicker { repo_id, branch } => {
-                    let _ = self.ensure_upstream_picker_search_input(window, cx);
-                    self.upstream_picker_selected_index =
-                        upstream_picker::initial_selected_index(self, *repo_id, branch);
+                PopoverKind::RemoteBranchPicker(picker) => {
+                    let _ = self.ensure_remote_branch_picker_search_input(window, cx);
+                    self.remote_branch_picker_selected_index =
+                        remote_branch_picker::initial_selected_index(self, picker);
                 }
                 PopoverKind::CreateBranchFromRefPrompt {
                     repo_id,
@@ -2532,4 +2528,33 @@ impl PopoverHost {
             .root_view
             .request(RootRequest::Toast(kind, message), None, cx);
     }
+}
+
+/// Popovers whose opener stays highlighted while they are up.
+fn popover_keeps_its_invoker_lit(kind: &PopoverKind) -> bool {
+    matches!(
+        kind,
+        PopoverKind::CreateBranchFromRefPrompt { .. }
+            | PopoverKind::RenameBranchPrompt { .. }
+            | PopoverKind::StashBranchPrompt { .. }
+            | PopoverKind::StashPrompt(_)
+            | PopoverKind::CommitPrompt { .. }
+            | PopoverKind::StashPickerPrompt { .. }
+            | PopoverKind::FileHistoryFilePicker { .. }
+            // Opened from the AUTHOR column header, which stays
+            // highlighted while its dropdown is up.
+            | PopoverKind::HistoryAuthorFilter { .. }
+            // Action-bar badges stay lit while their picker is open.
+            // Scoped to Checkout: the Delete picker is opened from the
+            // sidebar context menu, whose invoker must still be cleared.
+            | PopoverKind::BranchPicker {
+                purpose: BranchPickerPurpose::Checkout,
+            }
+            | PopoverKind::Repo {
+                kind: RepoPopoverKind::Worktree(WorktreePopoverKind::BadgePicker),
+                ..
+            }
+            // The upstream badge, or the Pull button whose menu opened it.
+            | PopoverKind::RemoteBranchPicker(_)
+    )
 }

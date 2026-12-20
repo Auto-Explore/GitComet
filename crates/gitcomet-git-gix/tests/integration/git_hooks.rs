@@ -19,7 +19,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
     stdout_text(run_checked(&mut cmd, args)).trim().to_string()
 }
 
-fn write_failing_hook(hooks: &Path, name: &str) {
+pub(super) fn write_failing_hook(hooks: &Path, name: &str) {
     fs::create_dir_all(hooks).expect("create hooks directory");
     let path = hooks.join(name);
     fs::write(

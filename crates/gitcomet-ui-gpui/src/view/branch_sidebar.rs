@@ -41,17 +41,8 @@ pub(super) enum EmptySection {
     Remotes,
     Worktrees,
     Submodules,
-    Stashes,
     /// Not a section: every section is hidden, and Settings brings them back.
     AllHidden,
-}
-
-impl EmptySection {
-    /// Whether the card ends in a quick action. Stashing is offered from the
-    /// header's menu and the toolbar, so its card only explains.
-    pub(super) fn has_action(self) -> bool {
-        !matches!(self, Self::Stashes)
-    }
 }
 
 /// How tall the sidebar list draws a row; the list turns it into pixels.
@@ -60,10 +51,8 @@ pub(super) enum RowHeight {
     Line,
     Section,
     SectionGap,
-    /// An empty section's card: a title, a pitch and an action.
+    /// An empty section's card: a title and an action.
     Card,
-    /// An empty section's card without an action: a title and a pitch.
-    ShortCard,
     /// An item's details: this many detail lines and the gap under them.
     Details {
         lines: u8,
@@ -446,8 +435,7 @@ pub(super) enum BranchSidebarRow {
         count: Option<usize>,
     },
     SectionSpacer,
-    /// An empty section's card, [`RowHeight::Card`] tall, or
-    /// [`RowHeight::ShortCard`] when it has no action.
+    /// An empty section's card, [`RowHeight::Card`] tall.
     EmptyCard {
         section: EmptySection,
     },
@@ -523,6 +511,8 @@ pub(super) enum BranchSidebarRow {
         checked_out_head: Option<CommitId>,
         /// The branch it has checked out; `None` when detached or not loaded.
         branch: Option<SharedString>,
+        nested: bool,
+        sync: Option<gitcomet_core::domain::SubmoduleSync>,
     },
     /// git-annex: the repositories and special remotes content can live in.
     AnnexHeader {
@@ -623,8 +613,7 @@ impl BranchSidebarRow {
             | Self::TagsHeader { .. }
             | Self::ContributionHeader { .. } => RowHeight::Section,
             Self::SectionSpacer => RowHeight::SectionGap,
-            Self::EmptyCard { section } if section.has_action() => RowHeight::Card,
-            Self::EmptyCard { .. } => RowHeight::ShortCard,
+            Self::EmptyCard { .. } => RowHeight::Card,
             Self::ItemDetails { lines } => RowHeight::Details {
                 lines: u8::try_from(lines.len()).unwrap_or(u8::MAX),
             },
@@ -1404,6 +1393,8 @@ fn hash_branch_sidebar_submodule_source<H: Hasher>(repo: &RepoState, hasher: &mu
             submodule.recorded_head.hash(hasher);
             submodule.checked_out_head.hash(hasher);
             submodule.branch.hash(hasher);
+            submodule.nested.hash(hasher);
+            submodule.sync.hash(hasher);
             match submodule.status {
                 SubmoduleStatus::UpToDate => 0u8.hash(hasher),
                 SubmoduleStatus::NotInitialized => 1u8.hash(hasher),
@@ -2195,6 +2186,8 @@ fn push_submodule_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<Bran
                         recorded_head: submodule.recorded_head.clone(),
                         checked_out_head: submodule.checked_out_head.clone(),
                         branch: submodule.branch.as_deref().map(SharedString::new),
+                        nested: submodule.nested,
+                        sync: submodule.sync,
                     });
                 }
             }
@@ -2230,7 +2223,9 @@ fn push_stash_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSi
     if !collapsed {
         match &repo.stashes {
             Loadable::Ready(stashes) if stashes.is_empty() => {
-                push_empty_card(rows, EmptySection::Stashes);
+                rows.push(BranchSidebarRow::StashPlaceholder {
+                    message: "No stashes".into(),
+                });
             }
             Loadable::Ready(_) => {
                 for stash in repo.stash_targets() {

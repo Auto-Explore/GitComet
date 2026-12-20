@@ -492,15 +492,12 @@ impl Preview {
             policy.line_numbers = preferences.diff.show_line_numbers;
             policy.search = true;
             policy.select_lines = true;
-            pane.set_hosted_decor(
+            pane.set_hosted_options(
                 DiffViewId::next().0,
                 DiffPaneOptions {
                     policy,
                     ..Default::default()
                 },
-                Arc::default(),
-                Arc::from([]),
-                Arc::from([]),
             );
             if patch.is_some() {
                 pane.set_patch_control(Rc::new(move |pane, target, app| {

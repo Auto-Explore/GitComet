@@ -1416,8 +1416,7 @@ impl GitCometView {
             pending_force_delete_branch_prompt: None,
             pending_force_delete_branch_centered: false,
             pending_force_remove_worktree_prompt: None,
-            pending_submodule_trust_prompt: None,
-            pending_submodule_trust_check: None,
+            pending_submodule_prompts: PendingSubmodulePrompts::default(),
             pending_hook_activity_open: None,
             minimized_hook_activity_chains: FxHashSet::default(),
             minimized_hook_activity_repos: FxHashSet::default(),
@@ -1758,6 +1757,31 @@ impl GitCometView {
     ) {
         self.show_repository_canvas(cx);
         self.select_routed_view(repository_views::RoutedArea::Main, None, window, cx);
+    }
+
+    /// Opens the file history tab from any window: the sidebar lives in the main
+    /// one, which comes forward when another window asked.
+    pub(in crate::view) fn defer_open_file_history(
+        root: &WeakEntity<Self>,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        cx: &mut App,
+    ) {
+        let root = root.clone();
+        let origin = cx.active_window();
+        cx.defer(move |cx| {
+            let Ok(main) = root.read_with(cx, |root, _| root.window_handle) else {
+                return;
+            };
+            let _ = main.update(cx, |_, window, cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.open_file_history(repo_id, path, window, cx)
+                });
+                if let Some(origin) = origin.filter(|origin| *origin != main) {
+                    Self::activate_review_window(window, origin, cx);
+                }
+            });
+        });
     }
 
     /// Opens the file history tab for `path`; does nothing for an inactive repository.

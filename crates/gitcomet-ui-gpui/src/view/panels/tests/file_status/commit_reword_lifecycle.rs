@@ -257,8 +257,14 @@ impl GitRepository for ControlledRewordRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         self.fallback.push_with_output()
     }
-    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
-        self.fallback.discard_worktree_changes(paths)
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.fallback
+            .discard_worktree_changes_with_submodules(paths, policy, target)
     }
 }
 
@@ -294,7 +300,7 @@ fn fixture<'a>(
     open_commit_reword_from_menu(cx);
     cx.update(|window, app| {
         view.read(app).details_pane.clone().update(app, |pane, cx| {
-            pane.commit_reword_input
+            pane.commit_reword_message_editor
                 .update(cx, |input, cx| input.set_text("Updated message", cx));
         });
         let _ = window.draw(app);
@@ -365,7 +371,9 @@ fn assert_read_only(
             .read(app)
             .details_pane
             .read(app)
-            .commit_reword_input
+            .commit_reword_message_editor
+            .read(app)
+            .body_input()
             .read(app)
             .is_read_only()),
         expected
@@ -391,7 +399,9 @@ fn reword_success_keeps_pending_text_read_only_and_selects_updated_details(
             .read(app)
             .details_pane
             .read(app)
-            .commit_reword_input
+            .commit_reword_message_editor
+            .read(app)
+            .summary_input()
             .clone();
         input.update(app, |input, cx| input.select_all_text(window, cx));
         assert_eq!(
@@ -478,9 +488,9 @@ fn reword_failure_unlocks_and_can_be_submitted_again(cx: &mut gpui::TestAppConte
             .read(app)
             .details_pane
             .read(app)
-            .commit_reword_input
+            .commit_reword_message_editor
             .clone();
-        window.focus(&input.read(app).focus_handle(), app);
+        window.focus(&input.read(app).focus_handle(app), app);
     });
     cx.simulate_keystrokes("secondary-enter");
     assert_ne!(submission(&view, cx), Some(first));

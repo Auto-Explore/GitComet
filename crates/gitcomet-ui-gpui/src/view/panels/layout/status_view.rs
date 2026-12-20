@@ -72,7 +72,6 @@ struct StatusSectionNames {
     spinner_id: &'static str,
     empty_icon: &'static str,
     empty_title: &'static str,
-    empty_hint: &'static str,
 }
 
 const COMBINED_UNSTAGED_NAMES: StatusSectionNames = StatusSectionNames {
@@ -82,7 +81,6 @@ const COMBINED_UNSTAGED_NAMES: StatusSectionNames = StatusSectionNames {
     spinner_id: "unstaged_actions_spinner",
     empty_icon: "icons/check.svg",
     empty_title: "No unstaged changes",
-    empty_hint: "Edits to tracked files show up here.",
 };
 
 const UNTRACKED_NAMES: StatusSectionNames = StatusSectionNames {
@@ -92,7 +90,6 @@ const UNTRACKED_NAMES: StatusSectionNames = StatusSectionNames {
     spinner_id: "untracked_actions_spinner",
     empty_icon: "icons/plus.svg",
     empty_title: "No untracked files",
-    empty_hint: "New files show up here.",
 };
 
 const SPLIT_UNSTAGED_NAMES: StatusSectionNames = StatusSectionNames {
@@ -102,7 +99,6 @@ const SPLIT_UNSTAGED_NAMES: StatusSectionNames = StatusSectionNames {
     spinner_id: "split_unstaged_actions_spinner",
     empty_icon: "icons/check.svg",
     empty_title: "No unstaged changes",
-    empty_hint: "Edits to tracked files show up here.",
 };
 
 const STAGED_NAMES: StatusSectionNames = StatusSectionNames {
@@ -111,8 +107,7 @@ const STAGED_NAMES: StatusSectionNames = StatusSectionNames {
     controls_id_prefix: "status_staged",
     spinner_id: "staged_actions_spinner",
     empty_icon: "icons/check.svg",
-    empty_title: "Nothing staged yet",
-    empty_hint: "Stage files to include them in your commit.",
+    empty_title: "No staged changes",
 };
 
 impl DetailsPaneView {
@@ -148,16 +143,7 @@ impl DetailsPaneView {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(status_sections)
-                    .child(
-                        // A rule above the commit box, in the same hairline as
-                        // the pane dividers.
-                        div()
-                            .px_2()
-                            .py_2()
-                            .border_t_1()
-                            .border_color(v.theme.colors.stroke.subtle)
-                            .child(self.commit_box(cx)),
-                    )
+                    .child(div().px_2().py_2().child(self.commit_box(cx)))
                     .into_any_element()
             } else {
                 components::empty_state(v.theme, "Changes", "No repository selected.")
@@ -463,8 +449,8 @@ impl DetailsPaneView {
         div().w_full().px_2().py_2().child(
             div()
                 .flex()
-                .flex_col()
-                .gap_1()
+                .items_center()
+                .gap_2()
                 .px_3()
                 .py_2()
                 .border_1()
@@ -472,25 +458,14 @@ impl DetailsPaneView {
                 .border_color(theme.colors.stroke.default)
                 .rounded(px(6.0))
                 .text_size(theme.ui_text(13.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.colors.foreground.primary)
-                        .child(svg_icon(
-                            names.empty_icon,
-                            theme.colors.foreground.secondary,
-                            ui_scale.px(14.0),
-                        ))
-                        .child(names.empty_title),
-                )
-                .child(
-                    div()
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(names.empty_hint),
-                ),
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.colors.foreground.primary)
+                .child(svg_icon(
+                    names.empty_icon,
+                    theme.colors.foreground.secondary,
+                    ui_scale.px(14.0),
+                ))
+                .child(names.empty_title),
         )
     }
 

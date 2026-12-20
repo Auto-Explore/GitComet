@@ -83,6 +83,20 @@ fn external_diff_entry(
     }
 }
 
+fn file_history_entry(repo_id: RepoId, path: &std::path::Path) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "File history".into(),
+        icon: Some("icons/history.svg".into()),
+        // Ctrl on macOS too: Cmd+H hides the app.
+        shortcut: Some("Ctrl+H".into()),
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::OpenFileHistory {
+            repo_id,
+            path: path.to_path_buf(),
+        }),
+    }
+}
+
 /// The menu entry that compares a commit against the mark named `label`.
 pub(in crate::view) fn compare_with_mark_label(label: &str) -> SharedString {
     format!("Compare with {label}").into()
@@ -332,7 +346,7 @@ fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
     })
     .collect();
     ContextMenuItem::Submenu {
-        label: "Reset",
+        label: "Reset".into(),
         icon: "icons/refresh.svg",
         tone: components::ContextMenuTone::Danger,
         menu: Rc::new(ContextMenuModel::new(entries)),
@@ -343,7 +357,7 @@ fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
 pub(super) enum SelectionKey {
     Entry(std::mem::Discriminant<ContextMenuAction>, SharedString),
     HistoryRef(HistoryMenuRef),
-    Submenu(&'static str, Option<HistoryMenuRef>),
+    Submenu(SharedString, Option<HistoryMenuRef>),
 }
 
 pub(super) fn selection_key(model: &ContextMenuModel, ix: usize) -> Option<SelectionKey> {
@@ -357,7 +371,7 @@ pub(super) fn selection_key(model: &ContextMenuModel, ix: usize) -> Option<Selec
                     _ => None,
                 },
             );
-        return Some(SelectionKey::Submenu(label, target));
+        return Some(SelectionKey::Submenu(label.clone(), target));
     }
     let ContextMenuItem::Entry { label, action, .. } = item else {
         return None;
@@ -478,13 +492,18 @@ impl DiffMenu {
     pub(super) fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
         match self {
             Self::Actions => diff_actions::model(host, cx),
-            Self::ContentMode => diff_content_mode_settings::model(
-                host.diff_menu_renderer().read(cx).diff_content_mode,
-                (!host.showing_stash_prompt()).then_some(
-                    host.state.diff_selection_mode
-                        == gitcomet_state::model::DiffSelectionMode::Stream,
-                ),
-            ),
+            Self::ContentMode => {
+                let pane = host.diff_menu_renderer().read(cx);
+                let pane_can_stream =
+                    pane.stream.attached.is_some() && !host.showing_stash_prompt();
+                diff_content_mode_settings::model(
+                    pane.diff_content_mode,
+                    pane_can_stream.then_some(
+                        host.state.diff_selection_mode
+                            == gitcomet_state::model::DiffSelectionMode::Stream,
+                    ),
+                )
+            }
             Self::Placement => diff_placement::model(host, cx),
         }
     }
@@ -1447,9 +1466,11 @@ impl PopoverHost {
                         .map(|sel| sel.selected_paths_for_area(area))
                         .unwrap_or(&[]);
 
-                    let use_selection =
-                        selection.len() > 1 && selection.iter().any(|p| p == clicked_path);
-                    if !use_selection {
+                    if !discard_changes_confirm::discard_takes_selection(
+                        area,
+                        selection,
+                        clicked_path,
+                    ) {
                         return None;
                     }
 
@@ -1479,8 +1500,20 @@ impl PopoverHost {
             }
         };
 
-        if paths.len() > 1 {
-            self.dispatch_open_file_change(Msg::DiscardWorktreeChangesPaths { repo_id, paths }, cx);
+        // The staged list's discard drops a staged submodule pointer too.
+        if paths.len() > 1 || area == DiffArea::Staged {
+            let target = match area {
+                DiffArea::Staged => gitcomet_core::submodule_checkout::DiscardTarget::Head,
+                DiffArea::Unstaged => gitcomet_core::submodule_checkout::DiscardTarget::Index,
+            };
+            self.dispatch_open_file_change(
+                Msg::DiscardWorktreeChangesPaths {
+                    repo_id,
+                    paths,
+                    target,
+                },
+                cx,
+            );
             return;
         }
 
@@ -1689,11 +1722,12 @@ impl PopoverHost {
             ContextMenuItem::Submenu {
                 label, icon, tone, ..
             } => {
-                let entry = components::ContextMenuEntry::new(("context_menu_entry", ix), *label)
-                    .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
-                    .tone(*tone)
-                    .submenu(self.submenus.expanded(depth, ix));
-                (*label, entry, None, None)
+                let entry =
+                    components::ContextMenuEntry::new(("context_menu_entry", ix), label.clone())
+                        .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
+                        .tone(*tone)
+                        .submenu(self.submenus.expanded(depth, ix));
+                (label.as_ref(), entry, None, None)
             }
             ContextMenuItem::Entry {
                 label,

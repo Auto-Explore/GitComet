@@ -143,7 +143,12 @@ impl GitRepository for RecordingRewordRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }

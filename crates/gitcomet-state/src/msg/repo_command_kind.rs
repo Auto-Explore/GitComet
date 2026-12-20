@@ -78,6 +78,18 @@ impl BranchOp {
     }
 }
 
+/// Where a command runs the unpushed-submodule check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SubmodulePushCheck<'a> {
+    Unchecked,
+    /// Before Git runs, on the commits HEAD would publish.
+    Head,
+    /// The branch tip or earlier commit selected for this push.
+    Tip(&'a CommitId),
+    /// In the Git Flow runner's push step, on the branches it publishes.
+    FlowPushStep,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RepoCommandKind {
     FetchAll,
@@ -123,6 +135,12 @@ pub enum RepoCommandKind {
     PushSetUpstream {
         remote: String,
         branch: String,
+    },
+    /// Pushes each submodule commit to its remote, then runs `then`, the
+    /// push the unpushed-submodule check stopped.
+    PushSubmodules {
+        pointers: Vec<gitcomet_core::domain::SubmodulePointer>,
+        then: Box<RepoCommandKind>,
     },
     SetUpstreamBranch {
         branch: String,
@@ -308,6 +326,91 @@ pub enum RepoCommandKind {
 }
 
 impl RepoCommandKind {
+    /// Whether the push runs the unpushed-submodule check first, and where.
+    pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck<'_> {
+        use super::GitFlowCommandKind as Flow;
+        match self {
+            Self::Push
+            | Self::PushWithTags { .. }
+            | Self::PushAfterCommit { .. }
+            | Self::ForcePush
+            | Self::ForcePushWithLease { .. }
+            | Self::PushSetUpstream { .. } => SubmodulePushCheck::Head,
+            Self::BranchOp(BranchOp::Push(request)) => SubmodulePushCheck::Tip(&request.new_tip),
+            Self::GitFlow(
+                Flow::Start { .. }
+                | Flow::Finish { .. }
+                | Flow::Update { .. }
+                | Flow::Integrate { .. }
+                | Flow::Continue { .. }
+                | Flow::RetryPush { .. },
+            ) => SubmodulePushCheck::FlowPushStep,
+            Self::GitFlow(
+                Flow::SaveSettings { .. }
+                | Flow::UseSharedSettings { .. }
+                | Flow::SaveSharedFile
+                | Flow::Abort
+                | Flow::DiscardRecord
+                | Flow::Undo,
+            )
+            | Self::BranchOp(BranchOp::FastForward(_))
+            | Self::FetchAll
+            | Self::FetchRemote { .. }
+            | Self::FetchRefspecs { .. }
+            | Self::PruneMergedBranches
+            | Self::PruneLocalTags
+            | Self::RunMaintenance
+            | Self::Pull { .. }
+            | Self::PullBranch { .. }
+            | Self::MergeRef { .. }
+            | Self::SquashRef { .. }
+            | Self::PushSubmodules { .. }
+            | Self::SetUpstreamBranch { .. }
+            | Self::UnsetUpstreamBranch { .. }
+            | Self::DeleteRemoteBranch { .. }
+            | Self::DeleteRemoteBranches { .. }
+            | Self::Reset { .. }
+            | Self::SquashCommits { .. }
+            | Self::RewordCommit { .. }
+            | Self::Rebase { .. }
+            | Self::RebaseContinue
+            | Self::RebaseAbort
+            | Self::InteractiveRebase { .. }
+            | Self::InteractiveCherryPick { .. }
+            | Self::CherryPick { .. }
+            | Self::Revert { .. }
+            | Self::ApplyFileChange { .. }
+            | Self::MergeAbort
+            | Self::CreateTag { .. }
+            | Self::DeleteTag { .. }
+            | Self::PushTag { .. }
+            | Self::DeleteRemoteTag { .. }
+            | Self::AddRemote { .. }
+            | Self::RemoveRemote { .. }
+            | Self::SetRemoteUrl { .. }
+            | Self::CheckoutConflict { .. }
+            | Self::AcceptConflictDeletion { .. }
+            | Self::CheckoutConflictBase { .. }
+            | Self::LaunchMergetool { .. }
+            | Self::SaveWorktreeFile { .. }
+            | Self::AppendGitignorePatterns { .. }
+            | Self::AppendGitattributesRule { .. }
+            | Self::ExportPatch { .. }
+            | Self::ApplyPatch { .. }
+            | Self::AddWorktree { .. }
+            | Self::RemoveWorktree { .. }
+            | Self::ForceRemoveWorktree { .. }
+            | Self::AddSubmodule { .. }
+            | Self::UpdateSubmodules { .. }
+            | Self::LoadSubmodule { .. }
+            | Self::ChangeSubmodulePointer { .. }
+            | Self::RemoveSubmodule { .. }
+            | Self::StageHunk
+            | Self::UnstageHunk
+            | Self::ApplyWorktreePatch { .. }
+            | Self::LargeFile { .. } => SubmodulePushCheck::Unchecked,
+        }
+    }
     pub(crate) fn changes_tracking(&self) -> bool {
         self.blocks_auto_fetch()
             || matches!(
@@ -349,6 +452,7 @@ impl RepoCommandKind {
                     | Self::ForcePush
                     | Self::ForcePushWithLease { .. }
                     | Self::PushSetUpstream { .. }
+                    | Self::PushSubmodules { .. }
                     | Self::PushTag { .. }
                     | Self::DeleteRemoteTag { .. }
                     | Self::DeleteRemoteBranch { .. }
@@ -428,6 +532,7 @@ impl RepoCommandKind {
             | Self::StageHunk
             | Self::UnstageHunk
             | Self::ApplyWorktreePatch { .. }
+            | Self::PushSubmodules { .. }
             | Self::GitFlow(_) => WorkingTree,
         }
     }
@@ -491,6 +596,7 @@ impl RepoCommandKind {
             | Self::ForcePush
             | Self::ForcePushWithLease { .. }
             | Self::PushSetUpstream { .. }
+            | Self::PushSubmodules { .. }
             | Self::SetUpstreamBranch { .. }
             | Self::UnsetUpstreamBranch { .. }
             | Self::DeleteRemoteBranch { .. }
@@ -514,8 +620,16 @@ impl RepoCommandKind {
         }
     }
 
-    pub(crate) fn may_clean_up_worktree(&self) -> bool {
+    pub(crate) fn fast_forward_worktree(&self) -> Option<&PathBuf> {
         match self {
+            Self::BranchOp(BranchOp::FastForward(request)) => request.expected_worktree.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn requires_exclusive_worktree_access(&self) -> bool {
+        match self {
+            Self::BranchOp(BranchOp::FastForward(_)) => true,
             Self::RemoveWorktree { .. } | Self::ForceRemoveWorktree { .. } => true,
             // Continue reads the remaining steps from disk after taking the gate.
             Self::GitFlow(super::GitFlowCommandKind::Continue { .. }) => true,
@@ -579,12 +693,14 @@ impl RepoCommandKind {
             | Self::ForcePush
             | Self::ForcePushWithLease { .. }
             | Self::PushSetUpstream { .. }
+            | Self::PushSubmodules { .. }
             | Self::DeleteRemoteBranch { .. }
             | Self::DeleteRemoteBranches { .. }
             | Self::PushTag { .. }
             | Self::DeleteRemoteTag { .. }
-            | Self::BranchOp(_) => false,
-            Self::Pull { .. }
+            | Self::BranchOp(BranchOp::Push(_)) => false,
+            Self::BranchOp(BranchOp::FastForward(_))
+            | Self::Pull { .. }
             | Self::PullBranch { .. }
             | Self::MergeRef { .. }
             | Self::SquashRef { .. }
@@ -662,7 +778,7 @@ impl RepoCommandKind {
             Self::MergeRef { .. } => "Merge",
             Self::SquashRef { .. } | Self::SquashCommits { .. } => "Squash",
             Self::RewordCommit { .. } => "Edit commit message",
-            Self::Push | Self::PushAfterCommit { .. } => "Push",
+            Self::Push | Self::PushAfterCommit { .. } | Self::PushSubmodules { .. } => "Push",
             Self::PushWithTags { push } => push.request.mode.label(),
             Self::ForcePush | Self::ForcePushWithLease { .. } => "Force push",
             Self::PushSetUpstream { .. } => "Push and set upstream",

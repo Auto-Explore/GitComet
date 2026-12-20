@@ -118,7 +118,12 @@ fn fast_forward_names_why_it_cannot_run() {
 
     assert_eq!(reason(ff("main", false)), CURRENT_BRANCH);
     assert_eq!(reason(ff("diverged", true)), DIVERGED);
-    assert_eq!(reason(ff("held", true)), "Checked out in /tmp/ws/held.");
+    for fetch in [true, false] {
+        assert_eq!(
+            ff("held", fetch).unwrap().expected_worktree,
+            Some(PathBuf::from("/tmp/ws/held"))
+        );
+    }
     assert_eq!(reason(ff("fresh", true)), NO_UPSTREAM);
     assert_eq!(reason(ff("gone", false)), UPSTREAM_GONE);
     assert!(ff("gone", true).is_ok(), "a fetch may find it");
@@ -126,6 +131,25 @@ fn fast_forward_names_why_it_cannot_run() {
     assert_eq!(reason(ff("current", false)), UP_TO_DATE);
     assert!(ff("current", true).is_ok(), "a fetch may bring commits");
     assert!(reason(ff("missing", true)).contains("no longer exists"));
+}
+
+#[test]
+fn a_linked_worktree_with_changes_cannot_fast_forward() {
+    let mut repo = repo();
+    repo.worktree_dirty = Loadable::Ready(Arc::new(vec![
+        gitcomet_core::domain::WorktreeDirtySummary {
+            path: "/tmp/ws/held".into(),
+            branch: Some("held".into()),
+            modified: 1,
+            ..Default::default()
+        },
+    ]));
+    for fetch in [false, true] {
+        assert_eq!(
+            reason(fast_forward(&repo, "held", fetch)),
+            "Commit or stash local changes in /tmp/ws/held first."
+        );
+    }
 }
 
 #[test]

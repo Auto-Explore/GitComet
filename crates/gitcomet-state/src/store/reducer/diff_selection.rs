@@ -852,7 +852,7 @@ pub(super) fn action_clears_selected_target(
     };
     if matches!(
         action,
-        RepoActionKind::DiscardWorktreeChangesPath | RepoActionKind::DiscardWorktreeChangesPaths
+        RepoActionKind::DiscardWorktreeChangesPath | RepoActionKind::DiscardWorktreeChangesPaths(_)
     ) {
         if paths.is_empty() {
             return false;

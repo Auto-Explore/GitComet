@@ -328,12 +328,10 @@ pub(super) fn git_runtime_info_from_state(runtime: GitRuntimeState) -> GitRuntim
 }
 
 pub(super) const GPG_DESCRIPTION: &str =
-    "Verifies GPG and X.509 commit signatures, such as commits made on GitHub.";
-pub(super) const SSH_KEYGEN_DESCRIPTION: &str = "Verifies SSH commit signatures.";
-pub(super) const GIT_LFS_DESCRIPTION: &str =
-    "Stores large files outside Git history; needed to check out, fetch and push them.";
-pub(super) const GIT_ANNEX_DESCRIPTION: &str =
-    "Manages annexed file content across repositories and special remotes.";
+    "Needed to verify GPG and X.509 signatures, such as GitHub's.";
+pub(super) const SSH_KEYGEN_DESCRIPTION: &str = "Needed to verify SSH signatures.";
+pub(super) const GIT_LFS_DESCRIPTION: &str = "Needed to check out, fetch and push LFS files.";
+pub(super) const GIT_ANNEX_DESCRIPTION: &str = "Needed to get and sync annexed files.";
 
 pub(super) fn git_lfs_info(
     tools: Option<&gitcomet_core::large_file_tools::LargeFileToolsState>,

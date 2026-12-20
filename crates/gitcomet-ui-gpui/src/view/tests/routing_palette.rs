@@ -675,9 +675,9 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
             .read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .clone();
-        window.focus(&input.read(app).focus_handle(), app);
+        window.focus(&input.read(app).focus_handle(app), app);
     });
     test_support::redraw(cx);
     cx.update(|window, app| {
@@ -685,7 +685,9 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
             .read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
+            .read(app)
+            .summary_input()
             .clone();
         input.update(app, |input, cx| {
             assert!(gpui::EntityInputHandler::accepts_text_input(
@@ -966,6 +968,7 @@ fn command_palette_stage_all_asks_before_staging_unresolved_conflicts(
                 path: conflicted.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                submodule: None,
             }]),
         }
         .into(),

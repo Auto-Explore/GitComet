@@ -54,6 +54,10 @@ impl PopoverKind {
                 purpose: BranchPickerPurpose::Checkout | BranchPickerPurpose::RebaseOnto,
             }
             | Self::RebaseReword { .. } => active,
+            Self::RemoteBranchPicker(picker) => match picker.purpose {
+                RemoteBranchPurpose::SetUpstream => None,
+                RemoteBranchPurpose::PullIntoCurrent => Some(picker.repo_id),
+            },
             Self::StashPrompt(seed) => seed.repository(active),
             Self::ResetPrompt { repo_id, mode, .. } => match mode {
                 ResetMode::Soft => None,
@@ -80,7 +84,6 @@ impl PopoverKind {
                     | BranchPickerPurpose::FastForward
                     | BranchPickerPurpose::Push,
             }
-            | Self::UpstreamPicker { .. }
             | Self::CreateBranchFromRefPrompt { .. }
             | Self::RenameBranchPrompt { .. }
             | Self::FileHistoryFilePicker { .. }
@@ -96,6 +99,10 @@ impl PopoverKind {
             | Self::ForcePushConfirm { .. }
             | Self::ForceDeleteBranchConfirm(_)
             | Self::ForceRemoveWorktreeConfirm(_)
+            | Self::UnpushedSubmodulesConfirm(_)
+            | Self::LinkedPushConfirm(_)
+            | Self::SubmoduleCheckoutConfirm(_)
+            | Self::SubmoduleLeaveBehindConfirm(_)
             | Self::PullPicker
             | Self::PushPicker
             | Self::CommitFileSortMenu { .. }
@@ -245,6 +252,7 @@ impl PopoverHost {
             | ContextMenuAction::LaunchMergetool { repo_id, .. }
             | ContextMenuAction::UpdateSubmodules { repo_id }
             | ContextMenuAction::LoadSubmodule { repo_id, .. }
+            | ContextMenuAction::UpdateSubmoduleToRecorded { repo_id, .. }
             | ContextMenuAction::PullBranch { repo_id, .. }
             | ContextMenuAction::MergeRef { repo_id, .. }
             | ContextMenuAction::SquashRef { repo_id, .. }

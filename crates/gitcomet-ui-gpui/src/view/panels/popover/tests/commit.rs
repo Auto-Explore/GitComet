@@ -520,3 +520,139 @@ fn copy_branch_name_entries_follow_the_commits_branches(cx: &mut gpui::TestAppCo
         Vec::<(String, String)>::new()
     );
 }
+
+/// A repository with one staged file, ready to commit.
+fn committable_repo(repo_id: RepoId, workdir: &str) -> RepoState {
+    let mut repo = open_repo(repo_id, workdir);
+    let staged = Arc::new(vec![gitcomet_core::domain::FileStatus {
+        path: "staged.txt".into(),
+        kind: gitcomet_core::domain::FileStatusKind::Modified,
+        conflict: None,
+        submodule: None,
+    }]);
+    repo.staged_status = Loadable::Ready(Arc::clone(&staged));
+    repo.status = Loadable::Ready(Arc::new(gitcomet_core::domain::RepoStatus {
+        staged,
+        unstaged: Arc::new(Vec::new()),
+    }));
+    repo
+}
+
+fn submodule_at(path: &str, changed_inside: bool) -> gitcomet_core::domain::Submodule {
+    let head = gitcomet_core::domain::CommitId("c41f9e2".repeat(6)[..40].to_string().into());
+    gitcomet_core::domain::Submodule {
+        path: path.into(),
+        recorded_head: head.clone(),
+        checked_out_head: Some(head),
+        status: gitcomet_core::domain::SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
+        nested: false,
+        sync: changed_inside.then(|| gitcomet_core::domain::SubmoduleSync {
+            drift: Some(gitcomet_core::domain::SubmoduleDrift::default()),
+            has_inner_changes: true,
+        }),
+    }
+}
+
+/// Opens the palette's Commit on `repo_id` and submits `message`.
+fn submit_palette_commit(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    repo_id: RepoId,
+    message: &str,
+) {
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.open_popover_centered(PopoverKind::CommitPrompt { repo_id }, window, cx);
+                host.commit_prompt_message_input
+                    .update(cx, |input, cx| input.set_text(message.to_string(), cx));
+                assert!(host.commit_prompt_disabled_reason(cx).is_none());
+                host.submit_commit_prompt(window, cx);
+            });
+        });
+    });
+}
+
+#[gpui::test]
+fn the_palettes_commit_asks_before_leaving_submodule_changes_behind(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let repo_id = RepoId(31);
+    let mut repo = committable_repo(repo_id, "/tmp/commit-prompt-leave-behind");
+    repo.submodules = Loadable::Ready(Arc::new(vec![submodule_at("vendor/lib", true)]));
+    store.replace_snapshot_for_test(Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(repo_id),
+        ..AppState::test_default()
+    }));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+
+    submit_palette_commit(&view, cx, repo_id, "ship it\n\nbody");
+    let (prompt, pending) = cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        (
+            host.popover.clone(),
+            host.pending_commit_prompts.contains_key(&repo_id),
+        )
+    });
+    let Some(PopoverKind::SubmoduleLeaveBehindConfirm(prompt)) = prompt else {
+        panic!("the palette's commit asks about vendor/lib first, not {prompt:?}");
+    };
+    assert!(!pending, "nothing is committed before the answer");
+    assert_eq!(
+        prompt.submodules,
+        vec![std::path::PathBuf::from("vendor/lib")]
+    );
+    assert_eq!(prompt.subject, "ship it");
+    assert_eq!(prompt.palette_message.as_deref(), Some("ship it\n\nbody"));
+
+    crate::view::test_support::redraw(cx);
+    let leave = cx
+        .debug_bounds("submodule_leave_behind_commit")
+        .expect("Leave and commit is drawn")
+        .center();
+    crate::view::panels::tests::simulate_counted_click(cx, leave, 1);
+    cx.run_until_parked();
+    let pending = cx.update(|_, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .pending_commit_prompts
+            .get(&repo_id)
+            .map(|pending| pending.message.to_string())
+    });
+    assert_eq!(pending.as_deref(), Some("ship it\n\nbody"));
+}
+
+#[gpui::test]
+fn the_palettes_commit_in_a_submodule_tab_is_recorded_in_its_parent(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (parent_id, child_id) = (RepoId(32), RepoId(33));
+    let mut parent = committable_repo(parent_id, "/tmp/palette-linked/app");
+    parent.submodules = Loadable::Ready(Arc::new(vec![submodule_at("vendor/lib", false)]));
+    let mut child = committable_repo(child_id, "/tmp/palette-linked/app/vendor/lib");
+    child.superprojects = vec![std::path::PathBuf::from("/tmp/palette-linked/app")].into();
+    store.replace_snapshot_for_test(Arc::new(AppState {
+        repos: vec![parent, child],
+        active_repo: Some(child_id),
+        ..AppState::test_default()
+    }));
+    let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
+
+    submit_palette_commit(&view, cx, child_id, "ship it");
+    drain_and_sync_store(&view, cx);
+
+    // The test backend fails every commit, so a linked commit's plan ends
+    // with this notice: the commit was sent to be recorded in the parent.
+    let notices: Vec<String> = store
+        .snapshot()
+        .notifications
+        .iter()
+        .map(|notice| notice.message.clone())
+        .collect();
+    assert!(
+        notices.contains(&"Nothing was recorded in app because the commit in lib failed.".into()),
+        "{notices:?}"
+    );
+}

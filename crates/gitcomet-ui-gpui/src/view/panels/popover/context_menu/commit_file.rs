@@ -63,7 +63,7 @@ pub(super) fn model(
     ));
     if is_submodule {
         let submodule_state = super::submodule::menu_state(this, repo_id, path);
-        if let Some(status_label) = super::submodule::status_label(submodule_state.status) {
+        if let Some(status_label) = super::submodule::status_label(&submodule_state) {
             items.push(ContextMenuItem::Label(status_label.into()));
         }
         items.push(ContextMenuItem::Separator);
@@ -160,7 +160,7 @@ pub(super) fn model(
     items.push(external_diff_entry(repo_id, target.clone(), kind));
     items.push(ContextMenuItem::Entry {
         label: "File history".into(),
-        icon: Some("icons/refresh.svg".into()),
+        icon: Some("icons/history.svg".into()),
         shortcut: Some("H".into()),
         disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {

@@ -40,6 +40,25 @@ pub(in crate::view) enum StreamBody {
 }
 
 impl StreamEntry {
+    pub(super) fn of_change(
+        change: &gitcomet_core::domain::CommitFileChange,
+        target: DiffTarget,
+        summarizes_submodules: bool,
+    ) -> Self {
+        Self {
+            key: change.path.clone(),
+            target,
+            kind: change.kind,
+            is_submodule: change.is_submodule,
+            stats: Some(change.line_stats),
+            body: stream_body(
+                change.kind,
+                Some(&change.line_stats),
+                summarizes_submodules && change.is_submodule,
+            ),
+        }
+    }
+
     pub(super) fn selection_target(&self) -> Option<&DiffTarget> {
         match self.body {
             StreamBody::Diff | StreamBody::Deferred => Some(&self.target),
@@ -184,17 +203,8 @@ fn listed_in_order(
     target: impl Fn(&gitcomet_core::domain::CommitFileChange) -> DiffTarget,
 ) -> Option<Vec<StreamEntry>> {
     let files = repo.history_state.listed_files(probe)?;
-    let entry = |change: &gitcomet_core::domain::CommitFileChange| StreamEntry {
-        key: change.path.clone(),
-        target: target(change),
-        kind: change.kind,
-        is_submodule: change.is_submodule,
-        stats: Some(change.line_stats),
-        body: stream_body(
-            change.kind,
-            Some(&change.line_stats),
-            summarizes_submodules && change.is_submodule,
-        ),
+    let entry = |change: &gitcomet_core::domain::CommitFileChange| {
+        StreamEntry::of_change(change, target(change), summarizes_submodules)
     };
     Some(match order {
         Some(order) => order

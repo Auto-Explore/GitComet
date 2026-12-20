@@ -1360,6 +1360,7 @@ fn a_session_records_the_one_side_its_change_has() {
                 path: PathBuf::from("a.rs"),
                 kind,
                 conflict: None,
+                submodule: None,
             }]),
         })
     };
@@ -1478,6 +1479,7 @@ fn a_window_closes_its_dropped_sessions_and_opens_the_rest_in_order() {
         crate::diff_session::DiffStreamMsg::Window {
             repo_id,
             lifetime,
+            owner: crate::diff_session::StreamOwner::Selection,
             open: vec![
                 (first, worktree("first.rs")),
                 (second, worktree("second.rs")),
@@ -1507,9 +1509,32 @@ fn a_window_closes_its_dropped_sessions_and_opens_the_rest_in_order() {
 fn a_stream_probes_extensionless_files_without_showing_text_as_an_image() {
     let (mut repos, ids, mut state, repo_id) = setup();
     let lifetime = state.repos[0].lifetime();
-    for (name, bytes, picture) in [
-        ("drawing", b"\x89PNG\r\n\x1a\n".as_slice(), true),
-        ("LICENSE", b"ordinary text".as_slice(), false),
+    use crate::diff_session::StreamOwner;
+    for (owner, name, bytes, picture) in [
+        (
+            StreamOwner::Selection,
+            "drawing",
+            b"\x89PNG\r\n\x1a\n".as_slice(),
+            true,
+        ),
+        (
+            StreamOwner::Selection,
+            "LICENSE",
+            b"ordinary text".as_slice(),
+            false,
+        ),
+        (
+            StreamOwner::HostedPane,
+            "drawing",
+            b"\x89PNG\r\n\x1a\n".as_slice(),
+            true,
+        ),
+        (
+            StreamOwner::HostedPane,
+            "LICENSE",
+            b"ordinary text".as_slice(),
+            false,
+        ),
     ] {
         let view = DiffViewId::next();
         let effects = reduce(
@@ -1519,6 +1544,7 @@ fn a_stream_probes_extensionless_files_without_showing_text_as_an_image() {
             crate::diff_session::DiffStreamMsg::Window {
                 repo_id,
                 lifetime,
+                owner,
                 open: vec![(view, worktree(name))],
                 close: vec![],
             }

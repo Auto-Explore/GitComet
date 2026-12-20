@@ -268,6 +268,12 @@ pub enum RepoCommandEffect {
         branch: String,
         auth: Option<StagedGitAuth>,
     },
+    PushSubmodules {
+        repo_id: RepoId,
+        pointers: Vec<SubmodulePointer>,
+        then: Box<RepoCommandKind>,
+        auth: Option<StagedGitAuth>,
+    },
     SetUpstreamBranch {
         repo_id: RepoId,
         branch: String,
@@ -427,6 +433,7 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::ForcePush { auth: $auth, .. }
             | RepoCommandEffect::ForcePushWithLease { auth: $auth, .. }
             | RepoCommandEffect::PushSetUpstream { auth: $auth, .. }
+            | RepoCommandEffect::PushSubmodules { auth: $auth, .. }
             | RepoCommandEffect::DeleteRemoteBranch { auth: $auth, .. }
             | RepoCommandEffect::DeleteRemoteBranches { auth: $auth, .. }
             | RepoCommandEffect::RebaseContinue { auth: $auth, .. }
@@ -563,6 +570,18 @@ impl RepoCommandEffect {
                     result: Err(error),
                 })
             }
+            _ => None,
+        }
+    }
+
+    /// The command this effect runs, as its completion will name it.
+    pub(crate) fn command_kind(&self) -> Option<(RepoId, RepoCommandKind)> {
+        let cancelled =
+            gitcomet_core::error::Error::new(gitcomet_core::error::ErrorKind::Cancelled);
+        match self.clone().failed(cancelled) {
+            Some(InternalMsg::RepoCommandFinished {
+                repo_id, command, ..
+            }) => Some((repo_id, command)),
             _ => None,
         }
     }
@@ -832,6 +851,14 @@ impl RepoCommandEffect {
                 ..
             } => Some(
                 RepoCommandKind::PushSetUpstream { remote, branch }.finished(repo_id, Err(error)),
+            ),
+            RepoCommandEffect::PushSubmodules {
+                repo_id,
+                pointers,
+                then,
+                ..
+            } => Some(
+                RepoCommandKind::PushSubmodules { pointers, then }.finished(repo_id, Err(error)),
             ),
             RepoCommandEffect::SetUpstreamBranch {
                 repo_id,

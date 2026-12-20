@@ -156,6 +156,7 @@ fn duplicate_worktree_paths_preserve_first_submodule_and_first_eligible_preview(
                         path: path.clone(),
                         kind,
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),
@@ -301,11 +302,13 @@ fn preview_only_svg_still_loads_file_text_for_the_code_view() {
                 path: svg_path.clone(),
                 kind: FileStatusKind::Untracked,
                 conflict: None,
+                submodule: None,
             },
             FileStatus {
                 path: png_path.clone(),
                 kind: FileStatusKind::Untracked,
                 conflict: None,
+                submodule: None,
             },
         ]),
         staged: std::sync::Arc::new(vec![]),

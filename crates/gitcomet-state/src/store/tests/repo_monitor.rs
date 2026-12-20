@@ -294,8 +294,13 @@ impl GitRepository for RepoActivationRecordingRepo {
         Ok(CommandOutput::empty_success("git push"))
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        Ok(())
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        Ok(Default::default())
     }
 }
 
@@ -672,6 +677,7 @@ fn activation_loads_an_open_unwatched_linked_diff_once() {
         path: PathBuf::from("changed.txt"),
         kind: gitcomet_core::domain::FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     let linked_calls = std::sync::Arc::new(RepoActivationCallCounts::default());
     let (store, _events) = AppStore::new_test(std::sync::Arc::new(LinkedCheckoutBackend {

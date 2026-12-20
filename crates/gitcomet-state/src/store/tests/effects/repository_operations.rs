@@ -6,7 +6,7 @@ use crate::msg::{PersistenceEffect, RepoCommandEffect, WorktreeSaveBaseline, Wor
 use crate::store::repository_runtime::RepositoryRuntimes;
 
 /// Exercise a worker effect and feed all its replies through the reducer.
-fn apply_effect_with_state_for_test(
+pub(super) fn apply_effect_with_state_for_test(
     executor: &super::super::executor::TaskExecutor,
     backend: &Arc<dyn GitBackend>,
     repos: &mut RepositoryRuntimes,
@@ -974,7 +974,12 @@ fn save_worktree_file_effect_writes_and_can_stage() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -1243,7 +1248,12 @@ fn append_gitignore_patterns_effect_creates_appends_and_dedupes() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -1471,7 +1481,12 @@ fn checkout_conflict_base_effect_calls_repo_and_emits_finished() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
 
@@ -1664,7 +1679,12 @@ fn accept_conflict_deletion_effect_calls_repo_and_emits_finished() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
 
@@ -1863,7 +1883,12 @@ fn load_stashes_effect_truncates_results_to_limit() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -2057,7 +2082,12 @@ fn stash_effect_requests_stash_reload_on_success() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -2633,7 +2663,12 @@ fn run_pop_with_stash_change(replace_on_apply: bool) -> (Result<()>, Vec<String>
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -2819,7 +2854,12 @@ fn pop_stash_effect_propagates_apply_error_without_drop_or_reload() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -3015,7 +3055,12 @@ fn drop_stash_effect_requests_stash_reload_on_success() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -3209,7 +3254,12 @@ fn drop_stash_effect_requests_stash_reload_on_error() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -4380,7 +4430,12 @@ fn pull_releases_the_object_store_before_its_refresh() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }

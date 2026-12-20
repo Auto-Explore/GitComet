@@ -657,6 +657,7 @@ mod file_status_count_tests {
             path: PathBuf::from("a.txt"),
             kind,
             conflict: None,
+            submodule: None,
         }
     }
 

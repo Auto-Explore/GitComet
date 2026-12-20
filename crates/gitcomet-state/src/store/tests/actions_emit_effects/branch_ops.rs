@@ -14,6 +14,7 @@ fn fast_forward(fetch: bool) -> BranchOp {
     BranchOp::FastForward(FastForwardBranch {
         branch: "topic".into(),
         expected_tip: commit('a'),
+        expected_worktree: None,
         upstream: Upstream {
             remote: "origin".into(),
             branch: "topic".into(),
@@ -223,4 +224,41 @@ fn a_completion_for_a_closed_repository_is_dropped() {
     );
     assert!(effects.is_empty());
     assert!(state.auth_prompt.is_none());
+}
+
+#[test]
+fn fast_forward_refreshes_the_linked_tab_without_switching_to_it() {
+    let (mut repos, ids, mut state) = setup();
+    let target_id = RepoId(2);
+    let path = PathBuf::from("/tmp/linked");
+    let mut tab = RepoState::new_opening(
+        target_id,
+        RepoSpec {
+            workdir: path.clone(),
+        },
+    );
+    tab.open = Loadable::Ready(());
+    state.repos.push(tab);
+    let mut op = fast_forward(true);
+    let BranchOp::FastForward(request) = &mut op else {
+        unreachable!()
+    };
+    request.expected_worktree = Some(path);
+    let command = RepoCommandKind::BranchOp(op.clone());
+    assert!(command.holds_mutation_gate());
+    assert!(command.requires_exclusive_worktree_access());
+    let effects = finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        op,
+        Ok(CommandOutput::empty_success("git")),
+    );
+    assert_eq!(state.active_repo, Some(REPO));
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::References(ReferenceEffect::LoadHeadBranch {repo_id}) if *repo_id == target_id)));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadWorktrees { repo_id: REPO }))
+    );
 }

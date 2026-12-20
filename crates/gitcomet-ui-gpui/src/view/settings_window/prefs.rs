@@ -899,6 +899,20 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    pub(super) fn set_commit_message_auto_wrap(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.commit_message_auto_wrap == next {
+            return;
+        }
+
+        self.commit_message_auto_wrap = next;
+        self.save_and_broadcast(PreferenceChange::CommitMessageAutoWrap(next), cx);
+        cx.notify();
+    }
+
     pub(super) fn set_remote_markdown_image_policy(
         &mut self,
         next: RemoteMarkdownImagePolicy,
@@ -1314,6 +1328,25 @@ impl SettingsWindowView {
             self.sidebar_sections = sidebar;
             cx.notify();
         }
+    }
+
+    pub(super) fn set_follow_submodule_pointers(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.follow_submodule_pointers == enabled {
+            return;
+        }
+
+        self.follow_submodule_pointers = enabled;
+        self.save_and_broadcast(
+            PreferenceChange::SubmoduleSettings(gitcomet_state::model::SubmoduleSettings {
+                follow_pointers: enabled,
+            }),
+            cx,
+        );
+        cx.notify();
     }
 
     pub(super) fn set_recommend_repo_maintenance(

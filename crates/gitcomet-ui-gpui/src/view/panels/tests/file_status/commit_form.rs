@@ -61,6 +61,7 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
                 path: "staged.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: Arc::new(Vec::new()),
         }
@@ -72,7 +73,7 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
         });
         let pane = view.read(app).details_pane.read(app);
         (
-            pane.commit_message_input.clone(),
+            pane.commit_message_editor.read(app).body_input().clone(),
             pane.commit_message_scroll.clone(),
         )
     });
@@ -87,9 +88,9 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
         for _ in 0..4 {
             crate::test_support::refresh_and_draw(cx);
         }
-        // The input starts four rows tall, so growth begins at the fifth row.
-        let mut heights = [px(0.0); 6];
-        let mut five_row_end = 0;
+        // The body starts three rows tall, so growth begins at the fourth row.
+        let mut heights = [px(0.0); 5];
+        let mut four_row_end = 0;
         let message = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
         for (index, word) in message
             .split_whitespace()
@@ -102,27 +103,27 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
             }
             cx.simulate_input(word);
             let rows = draw_and_assert_commit_end_caret(&input, cx);
-            assert!(rows <= 6, "fixture must pass through each row");
+            assert!(rows <= 5, "fixture must pass through each row");
             heights[rows - 1] = scroll.bounds().size.height;
-            if rows == 5 {
-                five_row_end = cx.update(|_, app| input.read(app).text().encode_utf16().count());
+            if rows == 4 {
+                four_row_end = cx.update(|_, app| input.read(app).text().encode_utf16().count());
             }
-            if rows == 6 {
+            if rows == 5 {
                 break;
             }
         }
         assert!(
-            heights[3] == heights[0] && heights[4] > heights[3] && heights[5] > heights[4],
+            heights[2] == heights[0] && heights[3] > heights[2] && heights[4] > heights[3],
             "commit input must grow: {heights:?}"
         );
         cx.update(|window, app| {
             input.update(app, |input, cx| {
                 let end = input.text().encode_utf16().count();
-                input.replace_text_in_range(Some(five_row_end..end), "", window, cx);
+                input.replace_text_in_range(Some(four_row_end..end), "", window, cx);
             })
         });
-        assert_eq!(draw_and_assert_commit_end_caret(&input, cx), 5);
-        assert_eq!(scroll.bounds().size.height, heights[4]);
+        assert_eq!(draw_and_assert_commit_end_caret(&input, cx), 4);
+        assert_eq!(scroll.bounds().size.height, heights[3]);
     }
 }
 
@@ -146,7 +147,7 @@ fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAp
         cx.update(|_window, app| {
             let details_pane = view.read(app).details_pane.clone();
             let pane = details_pane.read(app);
-            pane.commit_message_input.read(app).text().to_string()
+            pane.commit_message_editor.read(app).text(app).to_string()
         })
     };
 
@@ -180,9 +181,8 @@ fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAp
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("my own words".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("my own words", cx));
                 cx.notify();
             });
         });
@@ -199,6 +199,43 @@ fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAp
         });
     });
     assert_eq!(commit_box_text(cx), "my own words");
+}
+
+#[gpui::test]
+fn a_withdrawn_suggestion_clears_its_autofill_after_the_box_reshapes_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = gitcomet_state::model::RepoId(52);
+    let state_with = |message: Option<&str>, rev: u64| {
+        let mut repo = opening_repo_state(repo_id, Path::new("/tmp/repo"));
+        repo.suggested_commit_message = message.map(str::to_string);
+        repo.suggested_commit_message_rev = rev;
+        Arc::new(AppState {
+            repos: vec![repo],
+            active_repo: Some(repo_id),
+            ..AppState::test_default()
+        })
+    };
+    let commit_box_text = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = view.read(app).details_pane.read(app);
+            pane.commit_message_editor.read(app).text(app)
+        })
+    };
+
+    // The summary/body split drops the trailing newline and adds the blank
+    // line under the summary, so the box no longer holds Git's exact text.
+    let message = "Merge branch 'x'\n# Conflicts:\n";
+    for (text, rev) in [(Some(message), 1), (None, 2)] {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                push_test_state(this, state_with(text, rev), cx);
+            });
+        });
+    }
+    assert_eq!(commit_box_text(cx), "");
 }
 
 #[gpui::test]
@@ -229,9 +266,8 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("draft message".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("draft message", cx));
                 cx.notify();
             });
         });
@@ -247,15 +283,14 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
     cx.update(|_window, app| {
         let details_pane = view.read(app).details_pane.clone();
         let pane = details_pane.read(app);
-        assert_eq!(pane.commit_message_input.read(app).text(), "");
+        assert_eq!(pane.commit_message_editor.read(app).text(app), "");
     });
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("repo-b draft".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("repo-b draft", cx));
                 cx.notify();
             });
         });
@@ -271,7 +306,10 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
     cx.update(|_window, app| {
         let details_pane = view.read(app).details_pane.clone();
         let pane = details_pane.read(app);
-        assert_eq!(pane.commit_message_input.read(app).text(), "draft message");
+        assert_eq!(
+            pane.commit_message_editor.read(app).text(app),
+            "draft message"
+        );
     });
 
     cx.update(|_window, app| {
@@ -284,7 +322,10 @@ fn switching_active_repo_restores_commit_message_draft_per_repo(cx: &mut gpui::T
     cx.update(|_window, app| {
         let details_pane = view.read(app).details_pane.clone();
         let pane = details_pane.read(app);
-        assert_eq!(pane.commit_message_input.read(app).text(), "repo-b draft");
+        assert_eq!(
+            pane.commit_message_editor.read(app).text(app),
+            "repo-b draft"
+        );
     });
 }
 
@@ -312,9 +353,8 @@ fn merge_start_prefills_default_commit_message(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("draft message".to_string(), cx)
-                });
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("draft message", cx));
                 cx.notify();
             });
         });
@@ -330,7 +370,7 @@ fn merge_start_prefills_default_commit_message(cx: &mut gpui::TestAppContext) {
         let details_pane = view.read(app).details_pane.clone();
         let pane = details_pane.read(app);
         assert_eq!(
-            pane.commit_message_input.read(app).text(),
+            pane.commit_message_editor.read(app).text(app),
             "Merge branch 'feature'"
         );
     });
@@ -342,6 +382,7 @@ fn state_with_recent_commit_message(
     recent: gitcomet_state::model::Loadable<Arc<Vec<gitcomet_core::domain::RecentCommitMessage>>>,
 ) -> Arc<AppState> {
     let mut repo = opening_repo_state(repo_id, Path::new(workdir));
+    repo.detached_head_commit = Some(gitcomet_core::domain::CommitId("commit0".into()));
     repo.recent_commit_messages_rev = u64::from(!matches!(
         recent,
         gitcomet_state::model::Loadable::NotLoaded
@@ -397,14 +438,14 @@ fn amend_prefills_commit_message_from_previous_commit_when_empty(cx: &mut gpui::
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
         assert_eq!(
-            pane.read(app).commit_message_input.read(app).text(),
+            pane.read(app).commit_message_editor.read(app).text(app),
             "previous subject\n\nbody"
         );
     });
 }
 
 #[gpui::test]
-fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContext) {
+fn amend_replaces_the_draft_with_head_message_until_turned_off(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
@@ -415,7 +456,7 @@ fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContex
                 this,
                 state_with_recent_commit_message(
                     repo_id,
-                    "/tmp/repo-amend-no-overwrite",
+                    "/tmp/repo-amend-replaces-draft",
                     recent_messages(&["previous subject"]),
                 ),
                 cx,
@@ -423,32 +464,107 @@ fn amend_does_not_overwrite_existing_commit_message(cx: &mut gpui::TestAppContex
         });
     });
 
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("draft message".to_string(), cx)
-                });
-                cx.notify();
+    let message = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = view.read(app).details_pane.clone();
+            pane.read(app).commit_message_editor.read(app).text(app)
+        })
+    };
+    let toggle = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                this.details_pane
+                    .update(cx, |pane, cx| pane.toggle_commit_amend(cx));
             });
         });
-    });
+    };
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.toggle_commit_amend(cx);
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("draft message", cx));
             });
+        });
+    });
+
+    toggle(cx);
+    assert_eq!(message(cx), "previous subject");
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane.update(cx, |pane, cx| {
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("edited amend", cx));
+            });
+        });
+    });
+    toggle(cx);
+    assert_eq!(message(cx), "draft message");
+}
+
+#[gpui::test]
+fn amend_leaves_the_box_empty_when_head_has_no_recent_message(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+
+    let repo_id = gitcomet_state::model::RepoId(53);
+    let mut state = state_with_recent_commit_message(
+        repo_id,
+        "/tmp/repo-amend-other-head",
+        recent_messages(&["older subject"]),
+    );
+    Arc::make_mut(&mut state).repos[0].detached_head_commit =
+        Some(gitcomet_core::domain::CommitId("blank-message-head".into()));
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| push_test_state(this, state, cx));
+    });
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, cx| pane.toggle_commit_amend(cx));
         });
     });
 
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
-        assert_eq!(
-            pane.read(app).commit_message_input.read(app).text(),
-            "draft message"
-        );
+        assert_eq!(pane.read(app).commit_message_editor.read(app).text(app), "");
     });
+}
+
+#[gpui::test]
+fn amend_asks_the_store_for_head_message(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    store.disable_repo_monitors_for_test();
+    let repo_id = gitcomet_state::model::RepoId(54);
+    let mut state = state_with_recent_commit_message(
+        repo_id,
+        "/tmp/repo-amend-loads-messages",
+        gitcomet_state::model::Loadable::NotLoaded,
+    );
+    Arc::make_mut(&mut state).repos[0].open = gitcomet_state::model::Loadable::Ready(());
+    store.replace_snapshot_for_test(state.clone());
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store.clone(), events);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| push_test_state(this, state, cx));
+    });
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, cx| pane.toggle_commit_amend(cx));
+        });
+    });
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+
+    assert!(!matches!(
+        store.snapshot().repos[0].recent_commit_messages,
+        gitcomet_state::model::Loadable::NotLoaded
+    ));
 }
 
 #[gpui::test]
@@ -481,7 +597,7 @@ fn amend_prefills_commit_message_once_recent_messages_load(cx: &mut gpui::TestAp
 
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
-        assert_eq!(pane.read(app).commit_message_input.read(app).text(), "");
+        assert_eq!(pane.read(app).commit_message_editor.read(app).text(app), "");
     });
 
     cx.update(|_window, app| {
@@ -501,7 +617,7 @@ fn amend_prefills_commit_message_once_recent_messages_load(cx: &mut gpui::TestAp
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
         assert_eq!(
-            pane.read(app).commit_message_input.read(app).text(),
+            pane.read(app).commit_message_editor.read(app).text(app),
             "deferred subject"
         );
     });
@@ -524,6 +640,7 @@ fn commit_message_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::Te
                     path: std::path::PathBuf::from("staged.txt"),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 }]),
                 unstaged: std::sync::Arc::new(Vec::new()),
             }
@@ -542,7 +659,7 @@ fn commit_message_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::Te
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -556,9 +673,9 @@ fn commit_message_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::Te
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .text()
+            .text(app)
             .to_string()
     });
     assert_eq!(text, "x");
@@ -582,6 +699,7 @@ fn commit_click_dispatches_after_state_update_without_intermediate_redraw(
                             path: std::path::PathBuf::from(format!("staged-{ix}.txt")),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         })
                         .collect(),
                 ),
@@ -609,8 +727,8 @@ fn commit_click_dispatches_after_state_update_without_intermediate_redraw(
         view.update(app, |this, cx| {
             push_test_state(this, make_state(1, 0), cx);
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input
-                    .update(cx, |input, cx| input.set_text("hello".to_string(), cx));
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text("hello", cx));
                 cx.notify();
             });
         });
@@ -657,6 +775,7 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
                 path: "staged.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: Arc::new(Vec::new()),
         }
@@ -668,7 +787,7 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
         });
         let pane = view.read(app).details_pane.read(app);
         (
-            pane.commit_message_input.clone(),
+            pane.commit_message_editor.read(app).body_input().clone(),
             pane.commit_message_scroll.clone(),
         )
     });
@@ -685,8 +804,8 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
             (rows, scroll.bounds().size.height)
         })
     };
-    // The box is four rows tall at rest and grows from the fifth row.
-    const MIN_ROWS: usize = 4;
+    // The body is three rows tall at rest and grows from the fourth row.
+    const MIN_ROWS: usize = 3;
     let (rows, min_height) = rows_and_height(cx);
     assert_eq!(rows, 1);
     let line_height =
@@ -757,6 +876,7 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
                 path: std::path::PathBuf::from("staged.txt"),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(Vec::new()),
         }
@@ -778,7 +898,7 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -817,9 +937,9 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .text()
+            .text(app)
             .to_string()
     });
     assert_eq!(text, "hello");
@@ -934,6 +1054,7 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
                 path: std::path::PathBuf::from("staged.txt"),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(Vec::new()),
         }
@@ -957,11 +1078,11 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text(message.clone(), cx);
-                    input.set_caret(0, cx);
-                });
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                pane.commit_message_editor
+                    .update(cx, |editor, cx| editor.set_text(&message, cx));
+                let body = pane.commit_message_editor.read(cx).body_input().clone();
+                body.update(cx, |input, cx| input.set_caret(0, cx));
+                let focus = body.read(cx).focus_handle();
                 window.focus(&focus, cx);
             });
         });
@@ -1004,7 +1125,9 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
+            .read(app)
+            .body_input()
             .read(app)
             .selected_range()
     });
@@ -1025,6 +1148,7 @@ fn staged_repo(id: u64) -> gitcomet_state::model::RepoState {
                 path: "staged.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: Arc::new(Vec::new()),
         }
@@ -1076,7 +1200,7 @@ fn commit_box_window(cx: &mut gpui::VisualTestContext, view: &CommitView, state:
         view.update(app, |this, cx| {
             push_test_state(this, state, cx);
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -1088,8 +1212,8 @@ fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input
-                    .update(cx, |input, cx| input.set_text(text.to_string(), cx));
+                pane.commit_message_editor
+                    .update(cx, |input, cx| input.set_text(text, cx));
             });
         });
     });
@@ -1098,7 +1222,7 @@ fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text
 fn commit_box_text_of(cx: &mut gpui::VisualTestContext, view: &CommitView) -> String {
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
-        pane.commit_message_input.read(app).text().to_string()
+        pane.commit_message_editor.read(app).text(app).to_string()
     })
 }
 
@@ -1186,6 +1310,127 @@ fn successful_commit_clears_commit_message(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(commit_box_text_of(cx, &view), "");
+}
+
+/// A staged repo whose HEAD message has loaded as "head subject".
+fn amendable_repo(id: u64) -> gitcomet_state::model::RepoState {
+    let mut repo = staged_repo(id);
+    repo.detached_head_commit = Some(gitcomet_core::domain::CommitId("commit0".into()));
+    repo.recent_commit_messages_rev = 1;
+    repo.recent_commit_messages = recent_messages(&["head subject"]);
+    repo
+}
+
+fn toggle_amend(cx: &mut gpui::VisualTestContext, view: &CommitView) {
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, cx| pane.toggle_commit_amend(cx));
+        });
+    });
+}
+
+#[gpui::test]
+fn successful_amend_brings_back_the_pre_amend_draft(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(68);
+    let repo = amendable_repo(68);
+    commit_box_window(cx, &view, app_state_with_repo(repo.clone(), repo_id));
+    set_commit_box_text(cx, &view, "next feature");
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "head subject");
+    submit_commit_box(cx, &view);
+
+    let done = with_command_result(&repo, "Amend", true);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(done, repo_id), cx);
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(commit_box_text_of(cx, &view), "next feature");
+    assert!(!cx.update(|_window, app| view.read(app).details_pane.read(app).commit_amend_enabled));
+}
+
+#[gpui::test]
+fn amend_message_edited_during_the_amend_stays_with_amend_on(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(71);
+    let repo = amendable_repo(71);
+    commit_box_window(cx, &view, app_state_with_repo(repo.clone(), repo_id));
+    set_commit_box_text(cx, &view, "next feature");
+    toggle_amend(cx, &view);
+    submit_commit_box(cx, &view);
+    set_commit_box_text(cx, &view, "head subject, reworded");
+
+    let done = with_command_result(&repo, "Amend", true);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(done, repo_id), cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(commit_box_text_of(cx, &view), "head subject, reworded");
+    assert!(cx.update(|_window, app| view.read(app).details_pane.read(app).commit_amend_enabled));
+
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "next feature");
+}
+
+#[gpui::test]
+fn amend_cannot_turn_on_while_a_commit_runs(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::hover_tooltip;
+
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(72);
+    commit_box_window(cx, &view, app_state_with_repo(amendable_repo(72), repo_id));
+    set_commit_box_text(cx, &view, "foo");
+    submit_commit_box(cx, &view);
+    cx.run_until_parked();
+
+    toggle_amend(cx, &view);
+
+    assert_eq!(commit_box_text_of(cx, &view), "foo");
+    assert!(!cx.update(|_window, app| view.read(app).details_pane.read(app).commit_amend_enabled));
+    assert_eq!(
+        hover_tooltip(cx, "commit_amend_toggle").as_deref(),
+        Some("Wait for the current commit to finish.")
+    );
+}
+
+#[gpui::test]
+fn switching_repo_while_amending_keeps_the_pre_amend_draft(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let (repo_a_id, repo_b_id) = (
+        gitcomet_state::model::RepoId(69),
+        gitcomet_state::model::RepoId(70),
+    );
+    let (repo_a, repo_b) = (amendable_repo(69), staged_repo(70));
+    let show = |cx: &mut gpui::VisualTestContext, active| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                push_test_state(
+                    this,
+                    two_repo_state(repo_a.clone(), repo_b.clone(), active),
+                    cx,
+                );
+            });
+        });
+    };
+    commit_box_window(
+        cx,
+        &view,
+        two_repo_state(repo_a.clone(), repo_b.clone(), repo_a_id),
+    );
+    set_commit_box_text(cx, &view, "draft a");
+    toggle_amend(cx, &view);
+    assert_eq!(commit_box_text_of(cx, &view), "head subject");
+
+    show(cx, repo_b_id);
+    show(cx, repo_a_id);
+
+    assert_eq!(commit_box_text_of(cx, &view), "draft a");
 }
 
 #[gpui::test]
@@ -1352,4 +1597,540 @@ fn commit_buttons_fill_their_frames(cx: &mut gpui::TestAppContext) {
             frame_bounds.size.width
         );
     }
+}
+
+#[gpui::test]
+fn commit_message_editors_use_the_editor_font(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    cx.update(|_window, app| {
+        let pane = view.read(app).details_pane.read(app);
+        for (name, input) in [
+            (
+                "commit summary",
+                pane.commit_message_editor.read(app).summary_input(),
+            ),
+            (
+                "commit body",
+                pane.commit_message_editor.read(app).body_input(),
+            ),
+            (
+                "reword summary",
+                pane.commit_reword_message_editor.read(app).summary_input(),
+            ),
+            (
+                "reword body",
+                pane.commit_reword_message_editor.read(app).body_input(),
+            ),
+        ] {
+            assert_eq!(
+                input.read(app).font(),
+                gitcomet_ui_kit::TextInputFont::Editor,
+                "{name} input"
+            );
+        }
+        assert_eq!(
+            pane.commit_details_message_input.read(app).font(),
+            gitcomet_ui_kit::TextInputFont::Monospace
+        );
+    });
+}
+
+/// A staged repo whose first-level submodule `vendor/lib` has uncommitted
+/// changes, which a commit in it would leave behind.
+fn staged_repo_with_dirty_submodule(id: u64) -> gitcomet_state::model::RepoState {
+    let mut repo = staged_repo(id);
+    let head = gitcomet_core::domain::CommitId("a".repeat(40).into());
+    let lib = gitcomet_core::domain::Submodule {
+        path: "vendor/lib".into(),
+        recorded_head: head.clone(),
+        checked_out_head: Some(head),
+        status: gitcomet_core::domain::SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
+        nested: false,
+        sync: Some(gitcomet_core::domain::SubmoduleSync {
+            drift: Some(gitcomet_core::domain::SubmoduleDrift::default()),
+            has_inner_changes: true,
+        }),
+    };
+    repo.submodules = gitcomet_state::model::Loadable::Ready(Arc::new(vec![lib]));
+    repo
+}
+
+/// The leave-behind prompt the window shows, once it has drawn.
+fn leave_behind_prompt(
+    cx: &mut gpui::VisualTestContext,
+    view: &CommitView,
+) -> Option<crate::view::SubmoduleLeaveBehindPrompt> {
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    cx.update(
+        |_window, app| match crate::view::test_support::popover_kind(view.read(app), app) {
+            Some(PopoverKind::SubmoduleLeaveBehindConfirm(prompt)) => Some(prompt),
+            _ => None,
+        },
+    )
+}
+
+fn click_leave_behind_answer(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    let center = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("expected {selector} to be drawn"))
+        .center();
+    crate::view::panels::tests::simulate_counted_click(cx, center, 1);
+    cx.run_until_parked();
+}
+
+/// Cmd/Ctrl+Enter runs inside the root view's update, so the question about
+/// the dirty submodule reaches the root only once that update is over.
+#[gpui::test]
+fn commit_shortcut_with_a_dirty_submodule_asks_first(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(68);
+    commit_box_window(
+        cx,
+        &view,
+        app_state_with_repo(staged_repo_with_dirty_submodule(68), repo_id),
+    );
+    set_commit_box_text(cx, &view, "ship it\n\nbody");
+    let before = crate::view::test_support::repo_ops_rev(&view, cx, repo_id);
+
+    submit_commit_box(cx, &view);
+    let prompt = leave_behind_prompt(cx, &view).expect("the commit asks about vendor/lib first");
+    assert_eq!(prompt.repo_id, repo_id);
+    assert_eq!(
+        prompt.submodules,
+        vec![std::path::PathBuf::from("vendor/lib")]
+    );
+    assert_eq!(prompt.subject, "ship it");
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_eq!(
+        crate::view::test_support::repo_ops_rev(&view, cx, repo_id),
+        before,
+        "nothing is committed before the answer"
+    );
+
+    // The answers fit the dialog: a click past its edge would dismiss it.
+    let dialog = cx.debug_bounds("app_popover").expect("the prompt is open");
+    for answer in [
+        "submodule_leave_behind_cancel",
+        "submodule_leave_behind_commit",
+        "submodule_leave_behind_shelve",
+    ] {
+        let button = cx.debug_bounds(answer).expect(answer);
+        assert!(
+            dialog.left() <= button.left() && button.right() <= dialog.right(),
+            "{answer} {button:?} leaves {dialog:?}"
+        );
+    }
+
+    click_leave_behind_answer(cx, "submodule_leave_behind_shelve");
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_ne!(
+        crate::view::test_support::repo_ops_rev(&view, cx, repo_id),
+        before,
+        "Shelve and commit commits"
+    );
+}
+
+/// An amend records no new commit to leave changes behind from.
+#[gpui::test]
+fn an_amend_with_a_dirty_submodule_does_not_ask(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let repo_id = gitcomet_state::model::RepoId(71);
+    commit_box_window(
+        cx,
+        &view,
+        app_state_with_repo(staged_repo_with_dirty_submodule(71), repo_id),
+    );
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, _| pane.commit_amend_enabled = true);
+        });
+    });
+    set_commit_box_text(cx, &view, "fixup");
+    let before = crate::view::test_support::repo_ops_rev(&view, cx, repo_id);
+    submit_commit_box(cx, &view);
+    assert!(leave_behind_prompt(cx, &view).is_none());
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_ne!(
+        crate::view::test_support::repo_ops_rev(&view, cx, repo_id),
+        before,
+        "the amend runs at once"
+    );
+}
+
+/// The answer was about the commit of the tab that asked: switching tabs
+/// while the prompt is open must not commit the other tab's box.
+#[gpui::test]
+fn leave_behind_prompt_ignores_a_tab_switched_to_while_open(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let asking_id = gitcomet_state::model::RepoId(69);
+    let other_id = gitcomet_state::model::RepoId(70);
+    let (asking, other) = (staged_repo_with_dirty_submodule(69), staged_repo(70));
+    commit_box_window(
+        cx,
+        &view,
+        two_repo_state(asking.clone(), other.clone(), asking_id),
+    );
+    set_commit_box_text(cx, &view, "ship the parent");
+    submit_commit_box(cx, &view);
+    assert!(leave_behind_prompt(cx, &view).is_some());
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, two_repo_state(asking, other, other_id), cx);
+        });
+    });
+    cx.run_until_parked();
+    set_commit_box_text(cx, &view, "ship the other one");
+    assert!(
+        leave_behind_prompt(cx, &view).is_some(),
+        "the prompt stays open across the switch"
+    );
+    crate::view::test_support::drain_store_worker(&view, cx);
+    let before = (
+        crate::view::test_support::repo_ops_rev(&view, cx, asking_id),
+        crate::view::test_support::repo_ops_rev(&view, cx, other_id),
+    );
+
+    click_leave_behind_answer(cx, "submodule_leave_behind_commit");
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_eq!(
+        (
+            crate::view::test_support::repo_ops_rev(&view, cx, asking_id),
+            crate::view::test_support::repo_ops_rev(&view, cx, other_id),
+        ),
+        before,
+        "neither tab commits"
+    );
+    assert_eq!(commit_box_text_of(cx, &view), "ship the other one");
+}
+
+const LINKED_PARENT: gitcomet_state::model::RepoId = gitcomet_state::model::RepoId(81);
+const LINKED_CHILD: gitcomet_state::model::RepoId = gitcomet_state::model::RepoId(82);
+
+/// `app` records `lib` at `vendor/lib` and has one other file staged; `lib`
+/// is open in a tab of its own with a staged change.
+fn linked_repos() -> (
+    gitcomet_state::model::RepoState,
+    gitcomet_state::model::RepoState,
+) {
+    let mut parent = staged_repo(LINKED_PARENT.0);
+    parent.spec.workdir = "/tmp/linked/app".into();
+    let head = gitcomet_core::domain::CommitId("c41f9e2".repeat(6)[..40].to_string().into());
+    parent.submodules =
+        gitcomet_state::model::Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Submodule {
+            path: "vendor/lib".into(),
+            recorded_head: head.clone(),
+            checked_out_head: Some(head),
+            status: gitcomet_core::domain::SubmoduleStatus::UpToDate,
+            branch: None,
+            url: None,
+            nested: false,
+            sync: None,
+        }]));
+    let mut child = staged_repo(LINKED_CHILD.0);
+    child.spec.workdir = "/tmp/linked/app/vendor/lib".into();
+    child.superprojects = vec![std::path::PathBuf::from("/tmp/linked/app")].into();
+    (parent, child)
+}
+
+fn linked_state(active: gitcomet_state::model::RepoId) -> Arc<AppState> {
+    let (parent, child) = linked_repos();
+    two_repo_state(parent, child, active)
+}
+
+fn parent_message_input_of(
+    cx: &mut gpui::VisualTestContext,
+    view: &CommitView,
+) -> (String, String) {
+    cx.update(|_window, app| {
+        let input = view
+            .read(app)
+            .details_pane
+            .read(app)
+            .parent_message
+            .input
+            .read(app);
+        (input.text().to_string(), input.placeholder().to_string())
+    })
+}
+
+fn set_parent_message(cx: &mut gpui::VisualTestContext, view: &CommitView, text: &str) {
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane.update(cx, |pane, cx| {
+                pane.parent_message
+                    .input
+                    .update(cx, |input, cx| input.set_text(text.to_string(), cx));
+            });
+        });
+    });
+}
+
+fn push_state(cx: &mut gpui::VisualTestContext, view: &CommitView, state: Arc<AppState>) {
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| push_test_state(this, state, cx));
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+}
+
+fn store_notices(cx: &mut gpui::VisualTestContext, view: &CommitView) -> Vec<String> {
+    crate::view::test_support::drain_store_worker(view, cx);
+    cx.update(|_window, app| {
+        view.read(app)
+            .store
+            .snapshot()
+            .notifications
+            .iter()
+            .map(|notice| notice.message.clone())
+            .collect()
+    })
+}
+
+/// The test backend fails every commit, so a linked commit's plan ends with
+/// this notice: it shows the commit was sent to be recorded in the parent.
+const NOT_RECORDED: &str = "Nothing was recorded in app because the commit in lib failed.";
+
+#[gpui::test]
+fn a_submodule_tab_commits_into_its_parent_tab_with_the_default_message(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = new_commit_view(cx);
+    commit_box_window(cx, &view, linked_state(LINKED_CHILD));
+    set_commit_box_text(cx, &view, "ship it\n\nbody");
+    crate::view::test_support::redraw(cx);
+
+    for drawn in [
+        "record_in_parent_toggle",
+        "record_in_parent_message",
+        "record_in_parent_pointer",
+        "record_in_parent_note",
+    ] {
+        assert!(cx.debug_bounds(drawn).is_some(), "{drawn} is drawn");
+    }
+    assert_eq!(
+        parent_message_input_of(cx, &view),
+        (String::new(), "Update vendor/lib: ship it".to_string()),
+        "an empty parent message is the default its placeholder shows"
+    );
+
+    submit_commit_box(cx, &view);
+    assert!(store_notices(cx, &view).contains(&NOT_RECORDED.to_string()));
+}
+
+#[gpui::test]
+fn a_tab_that_is_no_submodule_or_amends_offers_no_parent(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    commit_box_window(cx, &view, linked_state(LINKED_PARENT));
+    assert!(cx.debug_bounds("record_in_parent_toggle").is_none());
+
+    push_state(cx, &view, linked_state(LINKED_CHILD));
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, _| pane.commit_amend_enabled = true);
+        });
+    });
+    crate::view::test_support::redraw(cx);
+    assert!(cx.debug_bounds("record_in_parent_toggle").is_none());
+    assert!(cx.debug_bounds("record_in_parent_card").is_none());
+}
+
+#[gpui::test]
+fn turning_recording_off_commits_the_submodule_alone(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    commit_box_window(cx, &view, linked_state(LINKED_CHILD));
+    set_commit_box_text(cx, &view, "ship it");
+    crate::view::test_support::redraw(cx);
+    let toggle = cx
+        .debug_bounds("record_in_parent_toggle")
+        .expect("toggle drawn")
+        .center();
+    crate::view::panels::tests::simulate_counted_click(cx, toggle, 1);
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    assert!(cx.debug_bounds("record_in_parent_message").is_none());
+    assert!(
+        cx.debug_bounds("record_in_parent_toggle").is_some(),
+        "to turn it on again"
+    );
+
+    let before = crate::view::test_support::repo_ops_rev(&view, cx, LINKED_CHILD);
+    let commit = cx
+        .debug_bounds("commit_button")
+        .expect("commit button")
+        .center();
+    crate::view::panels::tests::simulate_counted_click(cx, commit, 1);
+    let notices = store_notices(cx, &view);
+    assert!(
+        crate::view::test_support::repo_ops_rev(&view, cx, LINKED_CHILD) > before,
+        "the submodule commits"
+    );
+    assert!(!notices.contains(&NOT_RECORDED.to_string()));
+}
+
+/// The parent message stays until the commit that sent it succeeds, so a
+/// failed commit can be tried again with it.
+#[gpui::test]
+fn an_edited_parent_message_survives_a_failed_linked_commit(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let (parent, child) = linked_repos();
+    commit_box_window(cx, &view, linked_state(LINKED_CHILD));
+    set_commit_box_text(cx, &view, "ship it");
+    set_parent_message(cx, &view, "Bump lib");
+
+    submit_commit_box(cx, &view);
+    let failed = with_command_result(&child, "Commit", false);
+    push_state(
+        cx,
+        &view,
+        two_repo_state(parent.clone(), failed, LINKED_CHILD),
+    );
+    assert_eq!(parent_message_input_of(cx, &view).0, "Bump lib");
+
+    push_state(cx, &view, linked_state(LINKED_CHILD));
+    submit_commit_box(cx, &view);
+    let done = with_command_result(&child, "Commit", true);
+    push_state(cx, &view, two_repo_state(parent, done, LINKED_CHILD));
+    assert_eq!(parent_message_input_of(cx, &view).0, "");
+}
+
+#[gpui::test]
+fn a_parent_message_stays_with_its_submodule_tab(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    commit_box_window(cx, &view, linked_state(LINKED_CHILD));
+    set_parent_message(cx, &view, "Bump lib");
+
+    push_state(cx, &view, linked_state(LINKED_PARENT));
+    assert_eq!(parent_message_input_of(cx, &view).0, "");
+    push_state(cx, &view, linked_state(LINKED_CHILD));
+    assert_eq!(parent_message_input_of(cx, &view).0, "Bump lib");
+}
+
+/// While another linked commit runs the store commits the submodule alone,
+/// so the form sends a plain commit and says why.
+#[gpui::test]
+fn a_running_linked_commit_keeps_the_next_commit_out_of_the_parent(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let (parent, child) = linked_repos();
+    let mut other = staged_repo(83);
+    other.spec.workdir = "/tmp/linked/app/vendor/other".into();
+    let running = gitcomet_state::model::LinkedCommit {
+        child: other.id,
+        parent: LINKED_PARENT,
+        path: "vendor/other".into(),
+        parent_message: "Update vendor/other".into(),
+        push: true,
+        hooks: gitcomet_core::services::GitHooks::Run,
+        stage: gitcomet_state::model::LinkedCommitStage::PushChild,
+        child_commit: None,
+        parent_commit: None,
+    };
+    let state = Arc::new(AppState {
+        repos: vec![parent, child, other],
+        active_repo: Some(LINKED_CHILD),
+        linked_commit: Some(running),
+        ..AppState::test_default()
+    });
+    commit_box_window(cx, &view, state);
+    set_commit_box_text(cx, &view, "ship it");
+    crate::view::test_support::redraw(cx);
+    assert!(cx.debug_bounds("record_in_parent_waiting").is_some());
+    assert!(cx.debug_bounds("record_in_parent_message").is_none());
+
+    let before = crate::view::test_support::repo_ops_rev(&view, cx, LINKED_CHILD);
+    submit_commit_box(cx, &view);
+    let notices = store_notices(cx, &view);
+    assert!(crate::view::test_support::repo_ops_rev(&view, cx, LINKED_CHILD) > before);
+    assert!(
+        notices
+            .iter()
+            .all(|notice| !notice.contains("without recording")),
+        "a plain commit, which the store does not explain: {notices:?}"
+    );
+}
+
+/// A submodule tab whose own submodule has changes asks first, then records
+/// the commit in its parent with the shelve in its own step.
+#[gpui::test]
+fn the_leave_behind_prompt_in_a_submodule_tab_still_records_in_the_parent(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = new_commit_view(cx);
+    let (parent, _) = linked_repos();
+    let mut child = staged_repo_with_dirty_submodule(LINKED_CHILD.0);
+    child.spec.workdir = "/tmp/linked/app/vendor/lib".into();
+    child.superprojects = vec![std::path::PathBuf::from("/tmp/linked/app")].into();
+    commit_box_window(cx, &view, two_repo_state(parent, child, LINKED_CHILD));
+    set_commit_box_text(cx, &view, "ship it");
+    submit_commit_box(cx, &view);
+    assert!(leave_behind_prompt(cx, &view).is_some());
+
+    click_leave_behind_answer(cx, "submodule_leave_behind_shelve");
+    assert!(store_notices(cx, &view).contains(&NOT_RECORDED.to_string()));
+}
+
+#[gpui::test]
+fn closing_the_push_stopped_prompt_keeps_both_commits_local(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = new_commit_view(cx);
+    let (parent, child) = linked_repos();
+    let plan = gitcomet_state::model::LinkedCommit {
+        child: LINKED_CHILD,
+        parent: LINKED_PARENT,
+        path: "vendor/lib".into(),
+        parent_message: "Update vendor/lib".into(),
+        push: true,
+        hooks: gitcomet_core::services::GitHooks::Run,
+        stage: gitcomet_state::model::LinkedCommitStage::PushStopped,
+        child_commit: None,
+        parent_commit: None,
+    };
+    let prompt = gitcomet_state::model::LinkedPushPrompt {
+        generation: 1,
+        child: LINKED_CHILD,
+        parent: LINKED_PARENT,
+        error: "! [rejected] main -> main (fetch first)".into(),
+    };
+    let state = Arc::new(AppState {
+        repos: vec![parent, child],
+        active_repo: Some(LINKED_CHILD),
+        linked_commit: Some(plan),
+        ..AppState::test_default()
+    });
+    commit_box_window(cx, &view, Arc::clone(&state));
+    push_state(
+        cx,
+        &view,
+        Arc::new(AppState {
+            linked_push_prompt: Some(prompt),
+            linked_push_prompt_generation: 1,
+            ..(*state).clone()
+        }),
+    );
+    let open =
+        cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app));
+    assert!(
+        matches!(open, Some(PopoverKind::LinkedPushConfirm(_))),
+        "{open:?}"
+    );
+    for answer in [
+        "linked_push_keep_local",
+        "linked_push_merge",
+        "linked_push_rebase",
+    ] {
+        assert!(cx.debug_bounds(answer).is_some(), "{answer} is drawn");
+    }
+
+    click_leave_behind_answer(cx, "linked_push_keep_local");
+    let notices = store_notices(cx, &view);
+    assert!(
+        notices.contains(&"lib and app keep their commits local. Push lib before app.".to_string()),
+        "{notices:?}"
+    );
+    assert!(cx.update(|_window, app| view.read(app).store.snapshot().linked_commit.is_none()));
 }

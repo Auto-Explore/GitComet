@@ -46,6 +46,7 @@ fn setup_repo_with_conflict(
             path: PathBuf::from(path),
             kind: FileStatusKind::Conflicted,
             conflict: Some(conflict_kind),
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -1152,6 +1153,7 @@ fn status_loaded_keeps_conflict_context_for_same_conflicted_path() {
                     path: PathBuf::from("file.txt"),
                     kind: FileStatusKind::Conflicted,
                     conflict: Some(FileConflictKind::BothModified),
+                    submodule: None,
                 }]),
                 staged: std::sync::Arc::new(vec![]),
             }),

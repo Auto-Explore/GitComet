@@ -343,6 +343,10 @@ pub enum ErrorKind {
     #[error("{0}")]
     GitFlow(crate::git_flow::run::FlowRefusal),
     #[error("{0}")]
+    UnpushedSubmodulePointers(crate::submodule_push::UnpushedSubmodulePointers),
+    #[error("{0}")]
+    SubmoduleCheckoutBlocked(crate::submodule_checkout::SubmoduleCheckoutBlocked),
+    #[error("{0}")]
     Backend(String),
 }
 

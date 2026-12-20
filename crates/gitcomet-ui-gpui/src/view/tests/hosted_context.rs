@@ -75,22 +75,30 @@ fn context_actions_target_the_clicked_side_or_its_selection_and_reject_stale_men
     let record = acted.clone();
     let pane = cx.update(|_, app| {
         let host = view.read(app).extension_window.as_ref().unwrap().host();
-        host.create_snapshot_pane(
-            DiffSnapshot::new(
-                "notes.txt",
-                "one\ntwo\nthree\nfour\n",
-                "one\nTWO\nthree\nfour\n",
-            ),
+        TestPane::create(
             DiffPaneOptions {
                 layout: DiffLayout::Split,
+                ..Default::default()
+            },
+            gitcomet_extension_api::DiffFileDecor {
                 context_actions: vec![DiffSelectionAction::new("Inspect", move |range, _| {
                     record.borrow_mut().push(range)
                 })],
                 ..Default::default()
             },
-            app,
+            |options| {
+                host.create_snapshot_pane(
+                    DiffSnapshot::new(
+                        "notes.txt",
+                        "one\ntwo\nthree\nfour\n",
+                        "one\nTWO\nthree\nfour\n",
+                    ),
+                    options,
+                    app,
+                )
+                .unwrap()
+            },
         )
-        .unwrap()
     });
     settle(cx, &view, &store, "snapshot", |cx| {
         cx.update(|_, app| !pane.is_loading(app))
@@ -149,10 +157,8 @@ fn context_actions_target_the_clicked_side_or_its_selection_and_reject_stale_men
         )),
         Some("two".into())
     );
-    cx.update(|_, app| {
-        pane.set_context_actions(Vec::new(), app);
-        actions[0].invoke(app);
-    });
+    cx.update(|_, app| pane.set_context_actions(Vec::new(), app));
+    cx.update(|_, app| actions[0].invoke(app));
     cx.run_until_parked();
     assert_eq!(acted.borrow().len(), 3);
     cx.update(|_, app| {
@@ -194,28 +200,32 @@ fn inline_structural_selection_uses_the_old_text_it_draws(cx: &mut gpui::TestApp
     let acted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let record = acted.clone();
     let pane = cx.update(|_, app| {
-        view.read(app)
-            .extension_window
-            .as_ref()
-            .unwrap()
-            .host()
-            .create_snapshot_pane(
-                DiffSnapshot::new(
-                    "code.rs",
-                    "pub fn first() {}\npub fn second() {}\n",
-                    "fn first() {}\nfn second() {}\n",
-                ),
-                DiffPaneOptions {
-                    layout: DiffLayout::Inline,
-                    engine_override: Some(gitcomet_core::diff_engine::DiffEngine::Difftastic),
-                    context_actions: vec![DiffSelectionAction::new("Inspect", move |range, _| {
-                        record.borrow_mut().push(range)
-                    })],
-                    ..Default::default()
-                },
-                app,
-            )
-            .unwrap()
+        let host = view.read(app).extension_window.as_ref().unwrap().host();
+        TestPane::create(
+            DiffPaneOptions {
+                layout: DiffLayout::Inline,
+                engine_override: Some(gitcomet_core::diff_engine::DiffEngine::Difftastic),
+                ..Default::default()
+            },
+            gitcomet_extension_api::DiffFileDecor {
+                context_actions: vec![DiffSelectionAction::new("Inspect", move |range, _| {
+                    record.borrow_mut().push(range)
+                })],
+                ..Default::default()
+            },
+            |options| {
+                host.create_snapshot_pane(
+                    DiffSnapshot::new(
+                        "code.rs",
+                        "pub fn first() {}\npub fn second() {}\n",
+                        "fn first() {}\nfn second() {}\n",
+                    ),
+                    options,
+                    app,
+                )
+                .unwrap()
+            },
+        )
     });
     settle(cx, &view, &store, "structural snapshot", |cx| {
         cx.update(|_, app| !pane.is_loading(app))

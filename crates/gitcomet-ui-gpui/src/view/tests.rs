@@ -298,6 +298,7 @@ fn state_with_active_diff(path: &str, kind: FileStatusKind) -> AppState {
         kind,
         conflict: (kind == FileStatusKind::Conflicted)
             .then_some(gitcomet_core::domain::FileConflictKind::BothModified),
+        submodule: None,
     }]));
     repo.diff_state.diff_target = Some(DiffTarget::working_tree(path, DiffArea::Unstaged));
     AppState {
@@ -368,6 +369,7 @@ mod focused_diff_host;
 mod grouped_repo_tabs;
 mod hosted_file_lists;
 mod hosted_panes;
+mod hosted_progress;
 mod invalidation;
 mod modal_hovers;
 mod nav_timeline;

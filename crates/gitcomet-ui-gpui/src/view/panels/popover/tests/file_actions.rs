@@ -447,7 +447,7 @@ fn commit_menu_disables_merge_when_repository_is_busy(cx: &mut gpui::TestAppCont
         let index = model
             .items
             .iter()
-            .position(|item| matches!(item, ContextMenuItem::Submenu { label: "Merge", .. }))
+            .position(|item| matches!(item, ContextMenuItem::Submenu { label, .. } if label.as_ref() == "Merge"))
             .unwrap();
         let reason = "Wait for the current Git operation to finish.";
         assert_eq!(model.tooltip(index).map(AsRef::as_ref), Some(reason));
@@ -743,6 +743,7 @@ fn unopened_submodule_menus_disable_open_in_code_editor(cx: &mut gpui::TestAppCo
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -755,6 +756,8 @@ fn unopened_submodule_menus_disable_open_in_code_editor(cx: &mut gpui::TestAppCo
                     status: gitcomet_core::domain::SubmoduleStatus::NotInitialized,
                     branch: None,
                     url: None,
+                    nested: false,
+                    sync: None,
                 }]
                 .into(),
             );
@@ -840,6 +843,7 @@ fn status_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppCo
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -1139,6 +1143,7 @@ fn status_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -1307,6 +1312,64 @@ fn diff_editor_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
             _ => panic!("expected Open file location entry with OpenFileLocation action"),
         }
     });
+}
+
+#[gpui::test]
+fn diff_editor_menu_opens_file_history_for_a_repository_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let repo_id = RepoId(4);
+    let path = std::path::PathBuf::from("src/a.txt");
+    let menu =
+        |repo_id: Option<RepoId>, path: Option<std::path::PathBuf>| PopoverKind::DiffEditorMenu {
+            context_actions: Vec::new(),
+            repo_id,
+            area: DiffArea::Unstaged,
+            path,
+            hunk_patch: None,
+            hunks_count: 0,
+            lines_patch: None,
+            discard_lines_patch: None,
+            lines_count: 0,
+            copy_text: Some("x".to_string()),
+            copy_target: None,
+        };
+
+    let models = cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                [
+                    menu(Some(repo_id), Some(path.clone())),
+                    menu(None, Some(path.clone())),
+                    menu(Some(repo_id), None),
+                ]
+                .map(|kind| {
+                    host.context_menu_model(&kind, cx)
+                        .expect("diff editor menu")
+                })
+            })
+        })
+    });
+
+    let [file, snapshot, no_path] = models;
+    assert!(matches!(
+        context_menu_action_for(&file, "File history"),
+        ContextMenuAction::OpenFileHistory { repo_id: rid, path: p } if rid == repo_id && p == path
+    ));
+    let labels = file.entry_labels();
+    let history = labels.iter().position(|label| *label == "File history");
+    let open = labels.iter().rposition(|label| label.starts_with("Open "));
+    assert_eq!(
+        history,
+        open.map(|ix| ix + 1),
+        "after the file's Open entries"
+    );
+    for (model, what) in [(snapshot, "a snapshot"), (no_path, "a diff with no file")] {
+        assert!(
+            !model.entry_labels().contains(&"File history"),
+            "{what} has no file history"
+        );
+    }
 }
 
 #[gpui::test]
@@ -1762,7 +1825,7 @@ fn explorer_entries_carry_icons_and_platform_shortcuts(cx: &mut gpui::TestAppCon
         ),
         ("Undo", "icons/undo.svg", Some(secondary_shortcut("Z"))),
         ("Redo", "icons/redo.svg", redo),
-        ("File history", "icons/refresh.svg", None),
+        ("File history", "icons/history.svg", None),
     ];
     for (label, icon, shortcut) in expected {
         let (actual_icon, actual_shortcut) = entry(label);
@@ -2037,6 +2100,7 @@ fn copy_path_mnemonic_selects_the_relative_entry_in_every_menu(cx: &mut gpui::Te
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),

@@ -320,6 +320,43 @@ fn hosts_open_urls_and_paths_after_the_update(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// An extension's restart quits through the window's own quit and starts
+/// the executable it names; a relative path is refused and nothing quits.
+#[gpui::test]
+async fn hosts_restart_into_the_executable_an_extension_names(cx: &mut gpui::TestAppContext) {
+    let installed = std::env::temp_dir().join("example-app");
+    let restart = cx.expect_restart();
+    cx.update(install_example);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.run_until_parked();
+    let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
+    cx.update(|_, app| {
+        assert!(matches!(
+            host.request_restart(PathBuf::from("example-app"), app),
+            Err(HostError::InvalidRequest(_))
+        ));
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert!(
+            !app.try_read_global::<crate::app::PendingRestart>()
+                .is_some_and(crate::app::PendingRestart::is_pending),
+            "a refused restart asks for nothing"
+        );
+        host.request_restart(installed.clone(), app).unwrap();
+        assert!(
+            !app.try_read_global::<crate::app::PendingRestart>()
+                .is_some_and(crate::app::PendingRestart::is_pending),
+            "nothing quits inside the calling update"
+        );
+    });
+    cx.run_until_parked();
+    let (path, arguments) = restart.await.unwrap();
+    assert_eq!(path, Some(installed));
+    assert!(arguments.is_empty());
+}
+
 /// The product's own links go through the same deferred opener.
 #[gpui::test]
 fn status_bar_links_open_after_the_click(cx: &mut gpui::TestAppContext) {

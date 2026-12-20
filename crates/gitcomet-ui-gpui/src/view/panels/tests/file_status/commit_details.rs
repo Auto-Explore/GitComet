@@ -703,7 +703,15 @@ fn commit_details_message_click_beside_a_sha_opens_no_menu(cx: &mut gpui::TestAp
         .expect("expected commit details message bounds");
     // The SHA occupies the head of the line; " fixes the regression" follows it.
     let link = commit_details_message_link_point(cx);
-    let beside_link = point(link.x + px(320.0), link.y);
+    let sha_end = cx.update(|_window, app| {
+        let pane = view.read(app).details_pane.read(app);
+        pane.commit_details_message_input
+            .read(app)
+            .hotspot_bounds(&(0..target_sha.len()))
+            .expect("the SHA is laid out")
+            .right()
+    });
+    let beside_link = point(sha_end + px(24.0), link.y);
     assert!(
         beside_link.x < bounds.right(),
         "the point past the SHA has to stay inside the message"
@@ -1839,6 +1847,7 @@ fn rewordable_repo(
             path: "src/lib.rs".into(),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]
     } else {
         Vec::new()
@@ -1915,9 +1924,12 @@ fn reword_draft_text(
 ) -> Option<String> {
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
-        pane.commit_reword
-            .as_ref()
-            .map(|_| pane.commit_reword_input.read(app).text().to_string())
+        pane.commit_reword.as_ref().map(|_| {
+            pane.commit_reword_message_editor
+                .read(app)
+                .text(app)
+                .to_string()
+        })
     })
 }
 
@@ -2023,6 +2035,7 @@ fn commit_reword_blocker_explains_ineligible_commits() {
         path: "notes.txt".into(),
         kind,
         conflict: None,
+        submodule: None,
     };
     assert_eq!(
         blocker(&with_status(
@@ -2137,9 +2150,9 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     cx.update(|window, app| {
         let pane = view.read(app).details_pane.read(app);
         assert!(
-            pane.commit_reword_input
+            pane.commit_reword_message_editor
                 .read(app)
-                .focus_handle()
+                .focus_handle(app)
                 .is_focused(window),
             "the editor takes focus"
         );
@@ -2149,8 +2162,8 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_reword_input
-                    .update(cx, |input, cx| input.set_text("Changed".to_string(), cx));
+                pane.commit_reword_message_editor
+                    .update(cx, |input, cx| input.set_text("Changed", cx));
             });
         });
         let _ = window.draw(app);
@@ -2186,6 +2199,43 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
         ),
     );
     assert_eq!(reword_draft_text(cx, &view), None);
+}
+
+/// The editor shows a message without a blank second line with one added;
+/// that alone is not an edit to submit.
+#[gpui::test]
+fn reword_of_a_message_the_editor_reshapes_waits_for_an_edit(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = gitcomet_state::model::RepoId(64);
+    show_rewordable_commit(
+        cx,
+        &view,
+        rewordable_repo(repo_id, REWORD_HEAD_SHA, "Fix\nbody\n", true),
+    );
+    open_commit_reword_from_menu(cx);
+    let submittable = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = view.read(app).details_pane.read(app);
+            pane.commit_reword.as_ref().map(|draft| draft.submittable)
+        })
+    };
+    assert_eq!(
+        reword_draft_text(cx, &view).as_deref(),
+        Some("Fix\n\nbody\n")
+    );
+    assert_eq!(submittable(cx), Some(false), "nothing was edited yet");
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane.update(cx, |pane, cx| {
+                pane.commit_reword_message_editor
+                    .update(cx, |editor, cx| editor.set_text("Fix\n\nbetter body", cx));
+            });
+        });
+        let _ = window.draw(app);
+    });
+    assert_eq!(submittable(cx), Some(true));
 }
 
 #[gpui::test]
@@ -2231,9 +2281,8 @@ fn updating_a_commit_message_dispatches_the_reword(cx: &mut gpui::TestAppContext
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_reword_input.update(cx, |input, cx| {
-                    input.set_text("Better subject\n".to_string(), cx)
-                });
+                pane.commit_reword_message_editor
+                    .update(cx, |input, cx| input.set_text("Better subject\n", cx));
             });
         });
         let _ = window.draw(app);
@@ -2242,9 +2291,9 @@ fn updating_a_commit_message_dispatches_the_reword(cx: &mut gpui::TestAppContext
         let pane = view.read(app).details_pane.read(app);
         assert!(pane.commit_reword.is_some(), "the draft is kept");
         assert!(
-            pane.commit_reword_input
+            pane.commit_reword_message_editor
                 .read(app)
-                .focus_handle()
+                .focus_handle(app)
                 .is_focused(window),
             "the editor keeps focus"
         );
@@ -2281,7 +2330,7 @@ fn updating_a_commit_message_dispatches_the_reword(cx: &mut gpui::TestAppContext
     });
     assert_eq!(
         reword_draft_text(cx, &view).as_deref(),
-        Some("Better subject\n")
+        Some("Better subject")
     );
 }
 
@@ -2329,9 +2378,8 @@ fn updating_a_published_commit_asks_to_confirm_and_submits_once(cx: &mut gpui::T
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_reword_input.update(cx, |input, cx| {
-                    input.set_text("Better subject".to_string(), cx)
-                });
+                pane.commit_reword_message_editor
+                    .update(cx, |input, cx| input.set_text("Better subject", cx));
             });
         });
         let _ = window.draw(app);
@@ -2360,9 +2408,8 @@ fn updating_a_published_commit_asks_to_confirm_and_submits_once(cx: &mut gpui::T
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_reword_input.update(cx, |input, cx| {
-                    input.set_text("Best subject".to_string(), cx)
-                });
+                pane.commit_reword_message_editor
+                    .update(cx, |input, cx| input.set_text("Best subject", cx));
             });
         });
         let _ = window.draw(app);
@@ -2405,7 +2452,10 @@ fn updating_a_published_commit_asks_to_confirm_and_submits_once(cx: &mut gpui::T
             .as_ref()
             .expect("the failure keeps the edit");
         assert_eq!(draft.submitting, None);
-        assert_eq!(pane.commit_reword_input.read(app).text(), "Best subject");
+        assert_eq!(
+            pane.commit_reword_message_editor.read(app).text(app),
+            "Best subject"
+        );
     });
 }
 
@@ -2430,7 +2480,7 @@ fn a_submitted_message_edit_waits_for_its_retry_and_not_for_a_paused_rebase(
             this.details_pane.update(cx, |pane, cx| {
                 pane.commit_reword.as_mut().unwrap().submitting =
                     Some(crate::view::CommitRewordSubmission { request_id });
-                pane.commit_reword_input
+                pane.commit_reword_message_editor
                     .update(cx, |input, cx| input.set_read_only(true, cx));
             });
         });
@@ -2483,7 +2533,9 @@ fn a_submitted_message_edit_waits_for_its_retry_and_not_for_a_paused_rebase(
                 .read(app)
                 .details_pane
                 .read(app)
-                .commit_reword_input
+                .commit_reword_message_editor
+                .read(app)
+                .body_input()
                 .read(app)
                 .is_read_only()),
             still_submitting

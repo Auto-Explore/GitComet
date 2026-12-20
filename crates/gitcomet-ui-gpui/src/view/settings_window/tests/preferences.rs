@@ -1317,6 +1317,49 @@ fn open_next_file_toggle_reaches_the_diff_pane(cx: &mut gpui::TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn commit_message_auto_wrap_setting_reaches_the_commit_editors(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (main_view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    let wrap_columns = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = main_view.read(app).details_pane.read(app);
+            [
+                &pane.commit_message_editor,
+                &pane.commit_reword_message_editor,
+            ]
+            .map(|editor| editor.read(app).body_input().read(app).hard_wrap_column())
+        })
+    };
+    assert_eq!(
+        wrap_columns(cx),
+        [Some(72), Some(72)],
+        "on until turned off"
+    );
+
+    cx.update(|_window, app| {
+        main_view.update(app, |_view, cx| {
+            let _ = settings_window.update(cx, |settings, _window, cx| {
+                settings.set_commit_message_auto_wrap(false, cx);
+            });
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(wrap_columns(cx), [None, None], "both editors stop wrapping");
+}
+
 /// Every layout and sort is offered, under the label the lists' own menus use.
 #[test]
 fn changed_file_list_options_cover_every_layout_and_sort() {
@@ -1547,6 +1590,43 @@ fn maintenance_toggle_reaches_the_store_and_withdraws_cards(cx: &mut gpui::TestA
             !state.maintenance_settings.recommend
                 && state.repos.iter().all(|repo| !repo.maintenance.recommended)
         },
+    );
+}
+
+#[gpui::test]
+fn submodule_follow_toggle_reaches_the_store(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
+
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    wait_for_store(
+        cx,
+        &store,
+        "the default setting to reach the store",
+        |state| state.submodule_settings.follow_pointers,
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_follow_submodule_pointers(false, cx);
+        });
+    });
+    wait_for_store(
+        cx,
+        &store,
+        "the submodule setting to reach the store",
+        |state| !state.submodule_settings.follow_pointers,
     );
 }
 

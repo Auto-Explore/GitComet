@@ -298,7 +298,10 @@ pub(in crate::view) enum DetailAction {
     /// The submodule's folder, joined to the repository's.
     OpenSubmodule(PathBuf),
     LoadSubmodule(PathBuf),
+    /// A nested submodule: loads it again at the recorded commit.
     CheckOutRecordedCommit(PathBuf),
+    /// A first-level submodule: the guarded checkout of the recorded commit.
+    UpdateToRecordedCommit(PathBuf),
 }
 
 impl DetailAction {
@@ -316,7 +319,7 @@ impl DetailAction {
             Self::PopStash(_) => "Pop",
             Self::OpenSubmodule(_) => "Open",
             Self::LoadSubmodule(_) => "Load",
-            Self::CheckOutRecordedCommit(_) => "Use recorded",
+            Self::CheckOutRecordedCommit(_) | Self::UpdateToRecordedCommit(_) => "Use recorded",
         }
     }
 
@@ -329,6 +332,7 @@ impl DetailAction {
             Self::OpenSubmodule(_) => "Open submodule",
             Self::LoadSubmodule(_) => "Load submodule",
             Self::CheckOutRecordedCommit(_) => "Check out recorded commit",
+            Self::UpdateToRecordedCommit(_) => "Update to recorded commit",
             other => other.label(),
         }
     }
@@ -369,6 +373,9 @@ impl DetailAction {
             },
             Self::LoadSubmodule(path) | Self::CheckOutRecordedCommit(path) => {
                 ContextMenuAction::LoadSubmodule { repo_id, path }
+            }
+            Self::UpdateToRecordedCommit(path) => {
+                ContextMenuAction::UpdateSubmoduleToRecorded { repo_id, path }
             }
         }
     }
@@ -531,6 +538,8 @@ pub(in crate::view) fn item_details(
             recorded_head,
             checked_out_head,
             branch,
+            nested,
+            sync: _,
         } => {
             lines.push(DetailLine::SubmoduleStatus(*status));
             if recorded_head.as_ref().bytes().any(|b| b != b'0') {
@@ -551,8 +560,11 @@ pub(in crate::view) fn item_details(
                 SubmoduleStatus::NotInitialized => {
                     actions.push(DetailAction::LoadSubmodule(path.clone()));
                 }
-                SubmoduleStatus::HeadMismatch => {
+                SubmoduleStatus::HeadMismatch if *nested => {
                     actions.push(DetailAction::CheckOutRecordedCommit(path.clone()));
+                }
+                SubmoduleStatus::HeadMismatch => {
+                    actions.push(DetailAction::UpdateToRecordedCommit(path.clone()));
                 }
                 _ => {}
             }

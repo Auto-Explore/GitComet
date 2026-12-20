@@ -1218,8 +1218,10 @@ impl DiffRenderer {
             return;
         }
         self.remote_markdown_images.policy = next;
-        if let Some(stream) = &self.stream.view {
-            stream.update(cx, |stream, cx| stream.set_image_policy(next, cx));
+        if let Some(stream) = &self.stream.attached {
+            stream
+                .view
+                .update(cx, |stream, cx| stream.set_image_policy(next, cx));
         }
         self.remote_markdown_images.approved_urls = Arc::default();
         self.remote_markdown_images.approval_revision = self

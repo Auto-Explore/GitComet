@@ -46,6 +46,7 @@ pub(in crate::view) mod git_flow;
 mod hook_activity;
 mod interactive_cherry_pick_confirm;
 mod keyboard_shortcuts;
+mod linked_push_confirm;
 mod menu_layer;
 mod merge_abort_confirm;
 mod merge_commit_confirm;
@@ -55,6 +56,7 @@ mod pull_reconcile_prompt;
 mod push_set_upstream_prompt;
 mod rebase_onto_confirm;
 mod remote_add_prompt;
+mod remote_branch_picker;
 mod remote_edit_url_prompt;
 mod remote_remove_confirm;
 mod rename_branch_prompt;
@@ -74,14 +76,16 @@ mod stash_prompt;
 mod submenus;
 mod submodule_add_prompt;
 mod submodule_change_pointer_prompt;
+mod submodule_checkout_confirm;
+mod submodule_leave_behind_confirm;
 mod submodule_picker;
 mod submodule_remove_confirm;
 mod submodule_trust_confirm;
 mod tag_push;
 mod terminal_shutdown_confirm;
 mod trash_files_confirm;
+mod unpushed_submodules_confirm;
 mod unsaved_file_edits_confirm;
-mod upstream_picker;
 mod worktree_add_prompt;
 mod worktree_badge_picker;
 mod worktree_picker;
@@ -207,7 +211,7 @@ pub(in super::super) struct PopoverHost {
     _ui_model_subscription: gpui::Subscription,
     _repo_picker_search_input_subscription: Option<gpui::Subscription>,
     _branch_picker_search_input_subscription: Option<gpui::Subscription>,
-    _upstream_picker_search_input_subscription: Option<gpui::Subscription>,
+    _remote_branch_picker_search_input_subscription: Option<gpui::Subscription>,
     _worktree_picker_search_input_subscription: Option<gpui::Subscription>,
     _worktree_badge_picker_search_input_subscription: Option<gpui::Subscription>,
     _submodule_picker_search_input_subscription: Option<gpui::Subscription>,
@@ -333,7 +337,7 @@ pub(in super::super) struct PopoverHost {
     picker_row_menu_rows: context_menu::RowExtents,
     picker_row_menu_revealed: std::cell::Cell<Option<usize>>,
     branch_picker_selected_index: Option<usize>,
-    upstream_picker_selected_index: Option<usize>,
+    remote_branch_picker_selected_index: Option<usize>,
     worktree_picker_selected_index: Option<usize>,
     worktree_badge_picker_selected_index: Option<usize>,
     /// What another surface hands the Add-worktree dialog. Consumed when that
@@ -348,7 +352,8 @@ pub(in super::super) struct PopoverHost {
     /// every frame. See [`rows_cache`] — a hover moving between rows re-renders
     /// this whole view.
     branch_picker_rows_cache: rows_cache::RowsCache<branch_picker::BranchPickerNavTarget>,
-    upstream_picker_rows_cache: rows_cache::RowsCache<upstream_picker::UpstreamTarget>,
+    remote_branch_picker_rows_cache:
+        rows_cache::RowsCache<remote_branch_picker::RemoteBranchTarget>,
     worktree_badge_picker_rows_cache:
         rows_cache::RowsCache<worktree_badge_picker::WorktreeBadgeRow>,
     repo_picker_rows_cache: rows_cache::RowsCache<repo_picker::RepoPickerEntry>,
@@ -798,6 +803,10 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::ForceDeleteBranchConfirm(_)
             | PopoverKind::DeleteBranchesConfirm { .. }
             | PopoverKind::ForceRemoveWorktreeConfirm(_)
+            | PopoverKind::UnpushedSubmodulesConfirm(_)
+            | PopoverKind::LinkedPushConfirm(_)
+            | PopoverKind::SubmoduleCheckoutConfirm(_)
+            | PopoverKind::SubmoduleLeaveBehindConfirm(_)
             | PopoverKind::DiscardChangesConfirm { .. }
             | PopoverKind::DiscardFolderChangesConfirm { .. }
             | PopoverKind::AddToGitignorePrompt { .. }
@@ -1186,6 +1195,10 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)
         | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::ForceRemoveWorktreeConfirm(_)
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_)
+        | PopoverKind::SubmoduleCheckoutConfirm(_)
+        | PopoverKind::SubmoduleLeaveBehindConfirm(_)
         | PopoverKind::PullReconcilePrompt { .. }
         | PopoverKind::RebaseOntoConfirm { .. }
         | PopoverKind::RebaseReword { .. }
@@ -1274,7 +1287,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::BranchPicker {
             purpose: BranchPickerPurpose::Checkout,
         }
-        | PopoverKind::UpstreamPicker { .. } => Some(LARGE_PICKER_WIDTH),
+        | PopoverKind::RemoteBranchPicker(_) => Some(LARGE_PICKER_WIDTH),
         PopoverKind::CommitPrompt { .. }
         | PopoverKind::StashPickerPrompt { .. }
         | PopoverKind::FileHistoryFilePicker { .. }
@@ -1309,9 +1322,13 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         }
         PopoverKind::MergeAbortConfirm { .. } => Some(DIALOG_360_WIDTH),
         PopoverKind::ForceRemoveWorktreeConfirm(_) => Some(DIALOG_460_WIDTH),
-        PopoverKind::PullReconcilePrompt { .. } | PopoverKind::AddToGitignorePrompt { .. } => {
-            Some(DIALOG_440_WIDTH)
+        PopoverKind::SubmoduleCheckoutConfirm(_) | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {
+            Some(DIALOG_540_WIDTH)
         }
+        PopoverKind::PullReconcilePrompt { .. }
+        | PopoverKind::AddToGitignorePrompt { .. }
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_) => Some(DIALOG_440_WIDTH),
         PopoverKind::AppMenu => Some(APP_MENU_WIDTH),
         PopoverKind::AddRepoMenu => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::TerminalShutdownConfirm(_)

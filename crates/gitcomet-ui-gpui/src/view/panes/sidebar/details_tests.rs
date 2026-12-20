@@ -332,7 +332,8 @@ fn sidebar_arrows_match_their_ref_icons_when_the_pointer_moves_over_the_row() {
     let current = "shared/topic-000001";
     repo.head_branch = Loadable::Ready(current.into());
     repo.history_state.selected_commit = Some(CommitId("a".into()));
-    let lane = BranchLaneColors::for_repo(repo).branch(selected);
+    let lanes = BranchLaneColors::for_repo(repo);
+    let (lane, current_lane) = (lanes.branch(selected), lanes.branch(current));
     let id = repo.id;
     let (mut paint, list, theme) = PaintedSidebar::open(state, |pane, cx| {
         pane.set_selected_branch(id, BranchMenuTarget::local(selected), None, cx);
@@ -352,9 +353,11 @@ fn sidebar_arrows_match_their_ref_icons_when_the_pointer_moves_over_the_row() {
         .unwrap();
     let colors = theme.colors.sidebar;
     let lane_color = theme.graph_lane_palette.color_at(lane);
+    let current_color = theme.graph_lane_palette.color_at(current_lane);
+    assert_ne!(current_color, colors.accent);
     for (ix, expected) in [
         (branch(BranchMenuTarget::local(selected)), lane_color),
-        (branch(BranchMenuTarget::local(current)), colors.accent),
+        (branch(BranchMenuTarget::local(current)), current_color),
         (
             branch(BranchMenuTarget::remote("origin", selected)),
             colors.icon,
@@ -1264,6 +1267,7 @@ fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
                     path: format!("{i}.txt").into(),
                     kind: FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 })
                 .collect(),
         ));
@@ -1313,6 +1317,8 @@ pub(super) fn details_with_submodule() -> Arc<AppState> {
         status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo.submodules_rev += 1;
     state

@@ -641,6 +641,16 @@ impl std::fmt::Debug for InternalMsg {
                 .field("paths", paths)
                 .field("result", result)
                 .finish(),
+            InternalMsg::SubmoduleCheckoutReported { repo_id, report } => f
+                .debug_struct("SubmoduleCheckoutReported")
+                .field("repo_id", repo_id)
+                .field("report", report)
+                .finish(),
+            InternalMsg::SubmodulePointersFollowed { repo_id, report } => f
+                .debug_struct("SubmodulePointersFollowed")
+                .field("repo_id", repo_id)
+                .field("report", report)
+                .finish(),
             InternalMsg::BranchAlreadyExists { action, prompt } => f
                 .debug_struct("BranchAlreadyExists")
                 .field("action", action)
@@ -666,11 +676,18 @@ impl std::fmt::Debug for InternalMsg {
             InternalMsg::CommitFinished {
                 repo_id,
                 request,
+                shelve,
                 result,
             } => f
                 .debug_struct("CommitFinished")
                 .field("repo_id", repo_id)
                 .field("request", request)
+                .field("shelve", shelve)
+                .field("result", result)
+                .finish(),
+            InternalMsg::SubmoduleRecorded { repo_id, result } => f
+                .debug_struct("SubmoduleRecorded")
+                .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
             InternalMsg::SafePushAfterCommitFinished {

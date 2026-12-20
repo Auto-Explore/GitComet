@@ -126,8 +126,8 @@ impl PopoverHost {
             PopoverKind::KeyboardShortcuts => keyboard_shortcuts::panel(self, window, cx),
             PopoverKind::RepoPicker { .. } => repo_picker::panel(self, cx),
             PopoverKind::BranchPicker { .. } => branch_picker::panel(self, cx),
-            PopoverKind::UpstreamPicker { repo_id, branch } => {
-                upstream_picker::panel(self, repo_id, branch, cx)
+            PopoverKind::RemoteBranchPicker(picker) => {
+                remote_branch_picker::panel(self, picker, cx)
             }
             PopoverKind::CreateBranchFromRefPrompt {
                 repo_id,
@@ -266,6 +266,16 @@ impl PopoverHost {
             }
             PopoverKind::ForceRemoveWorktreeConfirm(prompt) => {
                 force_remove_worktree_confirm::panel(self, prompt, cx)
+            }
+            PopoverKind::LinkedPushConfirm(prompt) => linked_push_confirm::panel(self, prompt, cx),
+            PopoverKind::UnpushedSubmodulesConfirm(prompt) => {
+                unpushed_submodules_confirm::panel(self, prompt, cx)
+            }
+            PopoverKind::SubmoduleCheckoutConfirm(prompt) => {
+                submodule_checkout_confirm::panel(self, prompt, cx)
+            }
+            PopoverKind::SubmoduleLeaveBehindConfirm(prompt) => {
+                submodule_leave_behind_confirm::panel(self, prompt, cx)
             }
             PopoverKind::TrashFilesConfirm {
                 repo_id,
