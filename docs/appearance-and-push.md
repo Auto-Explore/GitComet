@@ -654,6 +654,26 @@ reopens during a conversion needs a new request.
 Tags on the remote can change after a preview. GitComet leaves conflicting
 tags untouched.
 
+## Push a branch or part of one
+
+Right-click a local branch that is not checked out, open **Update or push**
+with that branch's name, and choose **Push branch** to publish it to its
+upstream without checking it out. A branch with no
+upstream goes to `origin`, or the first remote, under its own name and gets
+that branch as its upstream. The palette's **Push Branch** asks which branch to
+push.
+
+To publish only part of the current branch, right-click one of its commits in
+the history and choose **Push up to here**. GitComet pushes that commit and
+its ancestors and keeps newer commits local, so you can finish them before
+anyone sees them. Merge commits work too.
+
+Both pushes refuse to drop commits. The item is disabled, with the reason, when
+the remote branch has commits the push does not contain, when there is nothing
+new to push, or when the commit is already published. The push names the remote
+tip it expects, so a remote that moved since your last fetch rejects it instead
+of losing work. `pre-push` hooks, including Git LFS uploads, run as for any push.
+
 ## Unpushed submodule commits
 
 Before a push, GitComet checks the commits it would publish for submodule
@@ -670,10 +690,12 @@ push stops before Git runs and a prompt names the submodules and commits:
 - **Push anyway** runs your push as asked without the check. A sign-in
   prompt for that push keeps the choice; cancelling the sign-in ends it.
 
-Every push runs this check: Push, Push after commit, the first push of a
-branch, force pushes, pushes with tags and the push at the end of a Git Flow
-command. Only first-level submodules whose checkouts are initialized are
-checked. If the check itself fails, the push goes ahead.
+**Push branch** checks the branch you chose. **Push up to here** checks
+only through the selected commit. The check also runs for Push, Push after
+commit, the first push of a branch, force pushes, pushes with tags and the
+push at the end of a Git Flow command. Only first-level submodules whose
+checkouts are initialized are checked. If the check itself fails, the push
+goes ahead.
 
 ## Submodule checkouts
 
