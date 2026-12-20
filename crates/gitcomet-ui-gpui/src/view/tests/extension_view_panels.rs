@@ -391,16 +391,41 @@ fn diff_shortcuts_follow_the_visible_extension_details_tab(cx: &mut gpui::TestAp
 #[gpui::test]
 fn a_reply_in_the_details_diff_keeps_its_keys(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_view(cx);
-    cx.update(|_, app| crate::app::bind_app_keys_for_test(app));
+    cx.update(|_, app| {
+        crate::app::bind_app_keys_for_test(app);
+        crate::app::bind_text_input_keys_for_test(app);
+        crate::app::install_global_diff_navigation_actions_for_test(app);
+        crate::app::install_global_diff_shortcut_fallback_for_test(app);
+    });
     click(cx, "repository_view_1");
     click(cx, "details_tab_4");
     let diff = shortcut_target(&view, cx).unwrap();
     click(cx, "inline_reply");
     assert!(cx.update(|window, app| diff.read(app).hosted_view_focused(window, app)));
+    let selection =
+        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| diff.read(app).diff_selection_anchor);
+    let before = selection(cx);
+    for key in ["f7", "shift-f7", "f2", "f3"] {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert_eq!(
+            selection(cx),
+            before,
+            "{key} moved the diff behind the reply"
+        );
+    }
     cx.simulate_keystrokes("secondary-f");
     cx.run_until_parked();
     assert!(!cx.update(|_, app| diff.read(app).diff_search_active));
     assert!(cx.update(|window, app| diff.read(app).hosted_view_focused(window, app)));
+    cx.update(|window, app| window.focus(&view.read(app).repository_view_focus.clone(), app));
+    cx.simulate_keystrokes("f7");
+    cx.run_until_parked();
+    assert_ne!(
+        selection(cx),
+        before,
+        "F7 should navigate from the repository view"
+    );
 }
 
 #[gpui::test]
