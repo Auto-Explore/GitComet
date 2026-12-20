@@ -1260,6 +1260,18 @@ pub(super) fn append_ensure_sidebar_data_effects(
         }
     }
 
+    // The shelf section sits beside the stashes and loads with them.
+    if request.stashes
+        && !repo_state.is_bare()
+        && matches!(repo_state.shelf.entries, Loadable::NotLoaded)
+    {
+        let request = repo_state.shelf.begin_load();
+        effects.push_effect(Effect::Shelf(crate::shelf::ShelfEffect::Load {
+            repo_id,
+            request,
+        }));
+    }
+
     if request.stashes && matches!(repo_state.stashes, Loadable::NotLoaded) {
         repo_state.set_stashes(Loadable::Loading);
         if repo_state.loads_in_flight.request(LoadKind::Stashes) {

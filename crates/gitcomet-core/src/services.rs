@@ -1712,6 +1712,40 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Shelf entries, newest first. Entries that fail to parse are skipped.
+    fn shelf_list(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<Vec<crate::shelf::ShelfEntry>> {
+        Err(Error::new(ErrorKind::Unsupported("the shelf")))
+    }
+    /// Saves the chosen files' changes against `HEAD` as a new entry, then
+    /// removes them from the working folder unless `keep_local` is set.
+    fn shelf_create(
+        &self,
+        _request: &crate::shelf::ShelfRequest,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::shelf::ShelfEntry> {
+        Err(Error::new(ErrorKind::Unsupported("the shelf")))
+    }
+    /// One shelved file's stored patch.
+    fn shelf_file_patch(&self, _id: &crate::shelf::ShelfId, _path: &Path) -> Result<String> {
+        Err(Error::new(ErrorKind::Unsupported("the shelf")))
+    }
+    /// Re-applies an entry, or the given files of it. The entry is deleted
+    /// only after a full, clean restore without `keep`.
+    fn shelf_restore(
+        &self,
+        _id: &crate::shelf::ShelfId,
+        _paths: Option<&[PathBuf]>,
+        _keep: bool,
+    ) -> Result<crate::shelf::ShelfRestoreOutcome> {
+        Err(Error::new(ErrorKind::Unsupported("the shelf")))
+    }
+    fn shelf_delete(&self, _id: &crate::shelf::ShelfId) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported("the shelf")))
+    }
+
     fn stage(&self, paths: &[&Path]) -> Result<()>;
     fn unstage(&self, paths: &[&Path]) -> Result<()>;
     fn commit_with_outcome(&self, message: &str) -> Result<CommitOperationOutcome>;

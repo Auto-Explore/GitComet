@@ -34,6 +34,17 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
                 kind: PopoverKind::stash_all(),
             }),
         },
+        ContextMenuItem::Entry {
+            label: "Shelve changes".into(),
+            icon: Some(crate::view::icons::SHELF_ICON_PATH.into()),
+            shortcut: None,
+            disabled_reason: repo
+                .and_then(super::super::shelf::shelve_unavailable)
+                .map(Into::into),
+            action: Box::new(ContextMenuAction::OpenPopover {
+                kind: PopoverKind::shelf(repo_id, crate::view::ShelfPopoverKind::Shelve),
+            }),
+        },
     ];
     for (label, icon, shortcut, purpose) in [
         (

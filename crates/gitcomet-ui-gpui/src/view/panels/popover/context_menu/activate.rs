@@ -14,7 +14,7 @@ use crate::view::WorktreePopoverKind;
 use crate::view::external_diff::Snapshots;
 use crate::view::external_tools::{self, ExternalTool};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
-use crate::view::panels::FileEdit;
+use crate::view::panels::{FileEdit, ShelfMenuAction};
 use gitcomet_core::domain::{DiffTarget, FileStatusKind};
 use gitcomet_core::external_tool::DifftoolCommand;
 use gitcomet_core::services::DifftoolOutcome;
@@ -1078,6 +1078,21 @@ impl PopoverHost {
             }
             ContextMenuAction::LoadStashes { repo_id } => {
                 self.store.dispatch(Msg::LoadStashes { repo_id });
+            }
+            ContextMenuAction::Shelf(ShelfMenuAction::Refresh { repo_id }) => {
+                self.store
+                    .dispatch(Msg::Shelf(gitcomet_state::shelf::ShelfMsg::Load {
+                        repo_id,
+                    }));
+            }
+            ContextMenuAction::Shelf(ShelfMenuAction::Unshelve { repo_id, id, keep }) => {
+                self.store
+                    .dispatch(Msg::Shelf(gitcomet_state::shelf::ShelfMsg::Unshelve {
+                        repo_id,
+                        id,
+                        paths: None,
+                        keep,
+                    }));
             }
             ContextMenuAction::FetchTags { repo_id, remote } => {
                 self.store.dispatch(Msg::Fetch(FetchMsg::Refspecs {

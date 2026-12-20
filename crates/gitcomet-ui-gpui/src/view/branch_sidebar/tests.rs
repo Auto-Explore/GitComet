@@ -1484,6 +1484,12 @@ fn section_header(row: &BranchSidebarRow) -> Option<(&str, bool, Option<usize>)>
             count,
             ..
         }
+        | BranchSidebarRow::ShelfHeader {
+            collapsed,
+            collapse_key,
+            count,
+            ..
+        }
         | BranchSidebarRow::TagsHeader {
             collapsed,
             collapse_key,
@@ -1518,17 +1524,36 @@ fn foldable_repo() -> RepoState {
     repo.branches = Loadable::Ready(Arc::new(branches));
     repo.remote_branches = Loadable::Ready(Arc::new(remote_branches));
     repo.tags = Loadable::Ready(Arc::new(vec![tag("v1"), tag("v2"), tag("v3")]));
+    repo.shelf.entries = Loadable::Ready(Arc::new(vec![shelf_entry(2), shelf_entry(1)]));
     repo
 }
 
-const FOLDABLE_SECTIONS: [(&str, usize); 6] = [
+const FOLDABLE_SECTIONS: [(&str, usize); 7] = [
     (WORKTREES_SECTION_KEY, 2),
     (LOCAL_SECTION_KEY, 4),
     (REMOTE_SECTION_KEY, 3),
     (SUBMODULES_SECTION_KEY, 1),
     (STASH_SECTION_KEY, 1),
+    (SHELF_SECTION_KEY, 2),
     (TAGS_SECTION_KEY, 3),
 ];
+
+/// A shelf entry with one modified file.
+fn shelf_entry(n: u32) -> gitcomet_core::shelf::ShelfEntry {
+    gitcomet_core::shelf::ShelfEntry {
+        id: gitcomet_core::shelf::ShelfId::parse(&format!("shelf-{n}-000000000")).unwrap(),
+        time: i64::from(n),
+        branch: Some("main".to_owned()),
+        base: commit_id(&"a".repeat(40)),
+        name: format!("entry {n}"),
+        files: vec![gitcomet_core::shelf::ShelfFile {
+            status: gitcomet_core::shelf::ShelfFileStatus::Modified,
+            patch: gitcomet_core::shelf::PatchName::numbered(0),
+            path: "a.txt".into(),
+            old_path: None,
+        }],
+    }
+}
 
 #[test]
 fn a_section_header_counts_its_items_not_its_rows() {
@@ -1813,6 +1838,8 @@ fn sections_come_in_the_default_order_with_one_gap_after_each() {
             None,
             Some(STASH_SECTION_KEY),
             None,
+            Some(SHELF_SECTION_KEY),
+            None,
             Some(TAGS_SECTION_KEY),
             None,
         ]
@@ -1831,7 +1858,9 @@ fn sections_follow_the_users_order_each_with_its_gap() {
         ..Default::default()
     };
     let none = BTreeSet::new();
-    let repo = annex_repo();
+    let mut repo = annex_repo();
+    // Every section shows, the Shelf too once it holds an entry.
+    repo.shelf.entries = Loadable::Ready(Arc::new(vec![shelf_entry(1)]));
     let outline = |rows: &[BranchSidebarRow]| -> Vec<Option<String>> {
         rows.iter()
             .filter_map(|row| match row {

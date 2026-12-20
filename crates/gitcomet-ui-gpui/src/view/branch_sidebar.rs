@@ -28,6 +28,7 @@ const WORKTREES_SECTION_KEY: &str = "section:worktrees";
 const SUBMODULES_SECTION_KEY: &str = "section:submodules";
 const ANNEX_SECTION_KEY: &str = "section:annex";
 const STASH_SECTION_KEY: &str = "section:stash";
+const SHELF_SECTION_KEY: &str = "section:shelf";
 const TAGS_SECTION_KEY: &str = "section:tags";
 pub(in crate::view) const EXTENSION_SECTION_KEY_PREFIX: &str = "section:extension:";
 const EXPANDED_DEFAULT_SECTION_PREFIX: &str = "expanded:";
@@ -65,11 +66,12 @@ pub(super) enum SidebarSection {
     Submodules,
     Annex,
     Stashes,
+    Shelf,
     Tags,
 }
 
 impl SidebarSection {
-    pub(super) const COUNT: usize = 7;
+    pub(super) const COUNT: usize = 8;
 
     /// The branch list's order. Worktrees come first: they are where the
     /// work happens.
@@ -80,6 +82,7 @@ impl SidebarSection {
         Self::Submodules,
         Self::Annex,
         Self::Stashes,
+        Self::Shelf,
         Self::Tags,
     ];
 
@@ -93,6 +96,7 @@ impl SidebarSection {
             Self::Submodules => SUBMODULES_SECTION_KEY,
             Self::Annex => ANNEX_SECTION_KEY,
             Self::Stashes => STASH_SECTION_KEY,
+            Self::Shelf => SHELF_SECTION_KEY,
             Self::Tags => TAGS_SECTION_KEY,
         }
     }
@@ -114,6 +118,7 @@ impl SidebarSection {
             Self::Submodules => BuiltinSection::Submodules,
             Self::Annex => BuiltinSection::Annex,
             Self::Stashes => BuiltinSection::Stashes,
+            Self::Shelf => BuiltinSection::Shelf,
             Self::Tags => BuiltinSection::Tags,
         }
     }
@@ -535,6 +540,22 @@ pub(super) enum BranchSidebarRow {
     StashPlaceholder {
         message: SharedString,
     },
+    ShelfHeader {
+        collapsed: bool,
+        collapse_key: SharedString,
+        count: Option<usize>,
+    },
+    ShelfPlaceholder {
+        message: SharedString,
+    },
+    ShelfItem {
+        id: gitcomet_core::shelf::ShelfId,
+        title: SharedString,
+        /// The branch it was shelved from; `None` on a detached HEAD.
+        branch: Option<SharedString>,
+        files: usize,
+        time: std::time::SystemTime,
+    },
     StashItem {
         stash: StashTarget,
         /// The message's one-line name, without git's "On main:" prefix.
@@ -573,6 +594,7 @@ impl BranchSidebarRow {
                 | Self::SubmoduleItem { .. }
                 | Self::AnnexRepositoryItem { .. }
                 | Self::StashItem { .. }
+                | Self::ShelfItem { .. }
                 | Self::TagItem { .. }
         )
     }
@@ -583,6 +605,7 @@ impl BranchSidebarRow {
         | Self::SubmodulesHeader { collapsed, .. }
         | Self::AnnexHeader { collapsed, .. }
         | Self::StashHeader { collapsed, .. }
+        | Self::ShelfHeader { collapsed, .. }
         | Self::TagsHeader { collapsed, .. }
         | Self::ContributionHeader { collapsed, .. }
         | Self::GroupHeader { collapsed, .. }
@@ -600,6 +623,7 @@ impl BranchSidebarRow {
             | Self::SubmodulesHeader { .. }
             | Self::AnnexHeader { .. }
             | Self::StashHeader { .. }
+            | Self::ShelfHeader { .. }
             | Self::TagsHeader { .. }
             | Self::ContributionHeader { .. } => RowHeight::Section,
             Self::SectionSpacer => RowHeight::SectionGap,
@@ -618,6 +642,7 @@ impl BranchSidebarRow {
         | Self::SubmodulesHeader { count, .. }
         | Self::AnnexHeader { count, .. }
         | Self::StashHeader { count, .. }
+        | Self::ShelfHeader { count, .. }
         | Self::TagsHeader { count, .. }
         | Self::ContributionHeader { count, .. } = &mut self
         {
@@ -1833,6 +1858,7 @@ pub(super) fn is_top_level_collapse_key(key: &str) -> bool {
                 | SUBMODULES_SECTION_KEY
                 | ANNEX_SECTION_KEY
                 | STASH_SECTION_KEY
+                | SHELF_SECTION_KEY
                 | TAGS_SECTION_KEY
         )
 }
@@ -1883,6 +1909,7 @@ impl SectionRowsInput<'_> {
                 | SidebarSection::Submodules
                 | SidebarSection::Annex
                 | SidebarSection::Stashes
+                | SidebarSection::Shelf
                 | SidebarSection::Tags => closes(),
             }
     }
@@ -1929,6 +1956,7 @@ fn sidebar_rows(
             SidebarSection::Submodules => push_submodule_section_rows(&input, &mut rows),
             SidebarSection::Annex => push_annex_section_rows(&input, &mut rows),
             SidebarSection::Stashes => push_stash_section_rows(&input, &mut rows),
+            SidebarSection::Shelf => push_shelf_section_rows(&input, &mut rows),
             SidebarSection::Tags => push_tag_section_rows(&input, tag_rows, &mut rows),
         }
     }
@@ -2217,6 +2245,56 @@ fn push_stash_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSi
             Loadable::Error(error) => rows.push(BranchSidebarRow::StashPlaceholder {
                 message: error.clone().into(),
             }),
+        }
+    }
+
+    rows.push(BranchSidebarRow::SectionSpacer);
+}
+
+/// Whether the Shelf section shows: once something is on the shelf, or its
+/// folder could not be read. A bare repository has no working folder to
+/// shelve from.
+pub(in crate::view) fn shelf_in_use(repo: &RepoState) -> bool {
+    !repo.is_bare()
+        && match &repo.shelf.entries {
+            Loadable::Ready(entries) => !entries.is_empty(),
+            Loadable::Error(_) => true,
+            Loadable::Loading | Loadable::NotLoaded => false,
+        }
+}
+
+/// The shelf's entries, newest first.
+fn push_shelf_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSidebarRow>) {
+    let repo = input.repo;
+    if !shelf_in_use(repo) {
+        return;
+    }
+    let collapsed = input.collapsed(SidebarSection::Shelf);
+    if !input.hidden(SidebarSection::Shelf) {
+        rows.push(BranchSidebarRow::ShelfHeader {
+            collapsed,
+            collapse_key: SidebarSection::Shelf.storage_key().into(),
+            count: loaded_count(&repo.shelf.entries),
+        });
+    }
+
+    if !collapsed {
+        match &repo.shelf.entries {
+            Loadable::Ready(entries) => {
+                for entry in entries.iter() {
+                    rows.push(BranchSidebarRow::ShelfItem {
+                        id: entry.id.clone(),
+                        title: entry.name.clone().into(),
+                        branch: entry.branch.clone().map(Into::into),
+                        files: entry.files.len(),
+                        time: entry.system_time(),
+                    });
+                }
+            }
+            Loadable::Error(error) => rows.push(BranchSidebarRow::ShelfPlaceholder {
+                message: error.clone().into(),
+            }),
+            Loadable::Loading | Loadable::NotLoaded => {}
         }
     }
 

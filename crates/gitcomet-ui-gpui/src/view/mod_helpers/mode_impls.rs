@@ -681,6 +681,25 @@ pub(crate) enum RepoPopoverKind {
     Submodule(SubmodulePopoverKind),
     Annex(AnnexPopoverKind),
     GitFlow(GitFlowPopoverKind),
+    Shelf(ShelfPopoverKind),
+}
+
+/// The shelf's dialogs and menus.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum ShelfPopoverKind {
+    /// Name the entry and choose its files.
+    Shelve,
+    /// An entry's files and patches, and restoring them.
+    Entry {
+        id: gitcomet_core::shelf::ShelfId,
+    },
+    Menu {
+        id: gitcomet_core::shelf::ShelfId,
+    },
+    SectionMenu,
+    DeleteConfirm {
+        id: gitcomet_core::shelf::ShelfId,
+    },
 }
 
 /// Git Flow's dialogs and the badge's menu.
@@ -854,6 +873,13 @@ impl PopoverKind {
         Self::Repo {
             repo_id,
             kind: RepoPopoverKind::Worktree(kind),
+        }
+    }
+
+    pub(crate) fn shelf(repo_id: RepoId, kind: ShelfPopoverKind) -> Self {
+        Self::Repo {
+            repo_id,
+            kind: RepoPopoverKind::Shelf(kind),
         }
     }
 

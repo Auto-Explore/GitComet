@@ -364,6 +364,13 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::ClearDiffSelection { .. } => PLAIN,
         Msg::EnsureSidebarData { .. } => PLAIN,
         Msg::LoadStashes { .. } => GIT,
+        Msg::Shelf(message) => {
+            if message.runs_git() {
+                GIT
+            } else {
+                PLAIN
+            }
+        }
         Msg::LoadConflictFile { .. } => GIT,
         Msg::LoadReflog { .. } => GIT,
         Msg::LoadRecentCommitMessages { .. } => GIT,
@@ -580,6 +587,8 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
         InternalMsg::TagsLoaded { .. } => COMPLETION,
         InternalMsg::RemoteTagsLoaded { .. } => COMPLETION,
         InternalMsg::StashesLoaded { .. } => COMPLETION,
+        InternalMsg::ShelfLoaded { .. } => COMPLETION,
+        InternalMsg::ShelfPatchLoaded { .. } => COMPLETION,
         InternalMsg::ReflogLoaded { .. } => COMPLETION,
         InternalMsg::CommitAuthorsLoaded { .. } => COMPLETION,
         InternalMsg::RecentCommitMessagesLoaded { .. } => COMPLETION,

@@ -50,7 +50,11 @@ fn spawn_repo_action(
                 | RepoActionKind::ApplyStash
                 | RepoActionKind::PopStash
                 | RepoActionKind::DropStash
-                | RepoActionKind::StashBranch => {
+                | RepoActionKind::StashBranch
+                // The shelf is shared by every worktree of the repository.
+                | RepoActionKind::Shelve
+                | RepoActionKind::Unshelve
+                | RepoActionKind::DeleteShelf => {
                     _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
                 }
                 _ => _shared = gate.read().unwrap_or_else(|error| error.into_inner()),
@@ -176,6 +180,32 @@ fn repo_action_finished(
         action,
         result,
     }
+}
+
+/// Runs a shelf command as a repo action and reloads the shelf after it,
+/// whatever the outcome.
+pub(super) fn schedule_shelf_action(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    action: RepoActionKind,
+    context: Option<String>,
+    run: impl FnOnce(Arc<dyn GitRepository>, &CancellationToken) -> Result<(), Error> + Send + 'static,
+) {
+    schedule_repo_action_with_hook(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        action,
+        context,
+        run,
+        |msg_tx, repo_id, _| {
+            send_or_log(msg_tx, Msg::Shelf(crate::shelf::ShelfMsg::Load { repo_id }));
+        },
+        repo_action_finished(action),
+    );
 }
 
 fn schedule_repo_action<F>(

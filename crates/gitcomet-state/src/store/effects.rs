@@ -19,6 +19,7 @@ mod repo_actions;
 mod repo_commands;
 mod repo_load;
 mod repo_tabs;
+mod shelf;
 mod status;
 mod unavailable;
 mod util;
@@ -1155,6 +1156,7 @@ pub(super) fn schedule_effect(
             stash,
             follow_submodule_pointers(thread_state),
         ),
+        Effect::Shelf(effect) => shelf::schedule(executor, repos, msg_tx, effect),
         Effect::DropStash { repo_id, stash } => {
             StashAction::Drop.schedule(executor, repos, msg_tx, repo_id, stash, false);
         }

@@ -97,6 +97,9 @@ pub enum RepoActionKind {
     PopStash,
     DropStash,
     StashBranch,
+    Shelve,
+    Unshelve,
+    DeleteShelf,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -154,7 +157,11 @@ impl RepoActionKind {
             | Self::ApplyStash
             | Self::PopStash
             | Self::DropStash
-            | Self::StashBranch => RepositoryRequirement::WorkingTree,
+            | Self::StashBranch
+            | Self::Shelve
+            | Self::Unshelve => RepositoryRequirement::WorkingTree,
+            // Deleting an entry only removes its folder under the Git directory.
+            Self::DeleteShelf => RepositoryRequirement::Repository,
         }
     }
 
@@ -181,7 +188,9 @@ impl RepoActionKind {
             | Self::Stash
             | Self::ApplyStash
             | Self::PopStash
-            | Self::StashBranch => true,
+            | Self::StashBranch
+            | Self::Shelve
+            | Self::Unshelve => true,
             Self::CreateBranch
             | Self::RenameBranch
             | Self::DeleteBranch
@@ -191,7 +200,8 @@ impl RepoActionKind {
             | Self::StagePaths
             | Self::UnstagePath
             | Self::UnstagePaths
-            | Self::DropStash => false,
+            | Self::DropStash
+            | Self::DeleteShelf => false,
         }
     }
 
@@ -214,6 +224,9 @@ impl RepoActionKind {
             Self::PopStash => "Pop stash",
             Self::DropStash => "Drop stash",
             Self::StashBranch => "Create branch from stash",
+            Self::Shelve => "Shelve",
+            Self::Unshelve => "Unshelve",
+            Self::DeleteShelf => "Delete shelf entry",
         }
     }
 }
@@ -505,6 +518,8 @@ pub enum Msg {
         repo_id: RepoId,
     },
     RepoTabs(super::RepoTabsMsg),
+    /// The shelf: chosen changes parked as patch files, apart from the stash.
+    Shelf(crate::shelf::ShelfMsg),
     ReloadRepo {
         repo_id: RepoId,
     },
@@ -1698,6 +1713,16 @@ pub enum InternalMsg {
     StashesLoaded {
         repo_id: RepoId,
         result: Result<crate::model::LoadedStashes, Error>,
+    },
+    ShelfLoaded {
+        repo_id: RepoId,
+        request: u64,
+        result: Result<Vec<gitcomet_core::shelf::ShelfEntry>, Error>,
+    },
+    ShelfPatchLoaded {
+        repo_id: RepoId,
+        request: u64,
+        result: Result<String, Error>,
     },
     ReflogLoaded {
         repo_id: RepoId,

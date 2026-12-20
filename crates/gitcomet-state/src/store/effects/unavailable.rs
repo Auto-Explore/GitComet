@@ -124,6 +124,10 @@ pub(super) fn send_unavailable_git_effect_result(
             cursor,
             result: Err(git_unavailable_error(runtime)),
         })),
+        Effect::Shelf(effect) => send(crate::shelf::unavailable(
+            effect,
+            git_unavailable_error(runtime),
+        )),
         Effect::LoadStashes { repo_id, .. } => {
             send(Msg::Internal(crate::msg::InternalMsg::StashesLoaded {
                 repo_id,

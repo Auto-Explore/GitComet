@@ -251,6 +251,7 @@ mod repo_management;
 mod repo_monitor;
 mod repository_preferences;
 mod send_failures;
+mod shelf;
 mod worktree_redirect;
 mod worktree_scanning;
 

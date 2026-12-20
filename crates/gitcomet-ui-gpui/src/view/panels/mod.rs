@@ -146,6 +146,18 @@ pub(in crate::view) enum FileEdit {
 }
 
 #[derive(Clone, PartialEq)]
+pub(in crate::view) enum ShelfMenuAction {
+    Refresh {
+        repo_id: RepoId,
+    },
+    Unshelve {
+        repo_id: RepoId,
+        id: gitcomet_core::shelf::ShelfId,
+        keep: bool,
+    },
+}
+
+#[derive(Clone, PartialEq)]
 pub(in crate::view) enum ContextMenuAction {
     /// Go to a place Back (or Forward) leads to.
     NavigateTo {
@@ -620,6 +632,7 @@ pub(in crate::view) enum ContextMenuAction {
     LoadStashes {
         repo_id: RepoId,
     },
+    Shelf(ShelfMenuAction),
     LoadWorktrees {
         repo_id: RepoId,
     },

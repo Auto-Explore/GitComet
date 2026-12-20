@@ -264,6 +264,7 @@ impl PopoverHost {
             | ContextMenuAction::CompareWithWorkingTree { repo_id, .. }
             | ContextMenuAction::CheckoutCommit { repo_id, .. }
             | ContextMenuAction::CherryPickCommit { repo_id, .. }
+            | ContextMenuAction::Shelf(ShelfMenuAction::Unshelve { repo_id, .. })
             | ContextMenuAction::RevertCommit { repo_id, .. }
             | ContextMenuAction::EditCommitMessage { repo_id, .. }
             | ContextMenuAction::StageStatusFolder { repo_id, .. }
@@ -401,6 +402,7 @@ impl PopoverHost {
             | ContextMenuAction::PruneLocalTags { .. }
             | ContextMenuAction::FetchTags { .. }
             | ContextMenuAction::LoadStashes { .. }
+            | ContextMenuAction::Shelf(ShelfMenuAction::Refresh { .. })
             | ContextMenuAction::LoadWorktrees { .. }
             | ContextMenuAction::PushWithTags { .. }
             | ContextMenuAction::Push { .. }
@@ -483,7 +485,13 @@ fn repo_popover_needs_working_tree(kind: &RepoPopoverKind) -> bool {
             | SubmodulePopoverKind::RemoveConfirm { .. },
         ) => true,
         RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
-        | RepoPopoverKind::GitFlow(_) => true,
+        | RepoPopoverKind::GitFlow(_)
+        | RepoPopoverKind::Shelf(ShelfPopoverKind::Shelve | ShelfPopoverKind::Entry { .. }) => true,
+        RepoPopoverKind::Shelf(
+            ShelfPopoverKind::Menu { .. }
+            | ShelfPopoverKind::SectionMenu
+            | ShelfPopoverKind::DeleteConfirm { .. },
+        ) => false,
         RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop { paths })) => {
             !paths.is_empty()
         }

@@ -133,6 +133,7 @@ fn the_sidebar_page_hides_and_restores_a_section_in_every_window(cx: &mut gpui::
             "Submodules",
             "git-annex",
             "Stashes",
+            "Shelf",
             "Tags"
         ]
     );
@@ -471,13 +472,19 @@ fn the_sidebar_page_moves_an_empty_extension_section_and_resets_it(cx: &mut gpui
     assert_eq!(listed_sections(cx, &main)[2], *key);
     click_selector(&mut page, "settings_window_sidebar_reset_order".into());
     assert_eq!(listed_sections(cx, &main), initial);
+    // One of the two steps passes the Shelf, which this repository, with
+    // nothing on it, does not list.
     let tags = SidebarSection::Tags.storage_key();
-    click_selector(&mut page, format!("settings_window_sidebar_move_up_{tags}"));
+    for _ in 0..2 {
+        click_selector(&mut page, format!("settings_window_sidebar_move_up_{tags}"));
+    }
     assert_eq!(listed_sections(cx, &main)[initial.len() - 2], tags);
-    click_selector(
-        &mut page,
-        format!("settings_window_sidebar_move_down_{tags}"),
-    );
+    for _ in 0..2 {
+        click_selector(
+            &mut page,
+            format!("settings_window_sidebar_move_down_{tags}"),
+        );
+    }
     assert_eq!(listed_sections(cx, &main), initial);
 }
 

@@ -13,6 +13,7 @@ mod details;
 mod extension;
 mod headers;
 mod items;
+mod shelf;
 mod stash;
 mod submodule;
 
@@ -1790,6 +1791,11 @@ impl SidebarPaneView {
                 title,
                 branch,
             } => Self::sidebar_stash_item_row(this, ctx, slot, stash, title, branch, cx),
+            row @ (BranchSidebarRow::ShelfHeader { .. }
+            | BranchSidebarRow::ShelfPlaceholder { .. }
+            | BranchSidebarRow::ShelfItem { .. }) => {
+                Self::sidebar_shelf_row(this, ctx, slot, row, cx)
+            }
             BranchSidebarRow::TagsHeader {
                 collapsed,
                 collapse_key,

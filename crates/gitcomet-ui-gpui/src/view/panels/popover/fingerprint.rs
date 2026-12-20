@@ -576,6 +576,12 @@ fn hash_repo_popover_kind<H: Hasher>(repo: &RepoState, kind: &RepoPopoverKind, h
             repo.branches_rev.hash(hasher);
         }
         RepoPopoverKind::Submodule(_) => repo.submodules_rev.hash(hasher),
+        // The dialogs read the entries, the preview and the changed files.
+        RepoPopoverKind::Shelf(_) => {
+            repo.shelf.rev.hash(hasher);
+            repo.status_rev.hash(hasher);
+            repo.head_branch_rev.hash(hasher);
+        }
         // Annex menus list repositories and remotes from the support summary.
         RepoPopoverKind::Annex(_) => {
             repo.large_file_support_rev.hash(hasher);
