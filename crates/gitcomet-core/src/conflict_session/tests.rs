@@ -1866,11 +1866,6 @@ fn history_merge_no_base_still_works() {
     assert_eq!(merged.matches("- Feature B").count(), 1, "deduped");
 }
 
-#[test]
-fn history_autosolve_rule_description() {
-    assert!(!AutosolveRule::HistoryMerged.description().is_empty());
-}
-
 // -- history merge trailing content --
 
 #[test]

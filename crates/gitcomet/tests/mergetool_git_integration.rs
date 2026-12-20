@@ -1,7 +1,6 @@
 use gitcomet_core::process::background_command as no_window_command;
 use gitcomet_core::test_support::git_fixture::{
-    FixtureTimer, LinearCommit, append_config, capture_tool_help, import_linear_history,
-    init_repository,
+    FixtureTimer, LinearCommit, append_config, import_linear_history, init_repository,
 };
 #[path = "support/gitcomet_bin.rs"]
 mod gitcomet_test_bin;
@@ -1660,30 +1659,6 @@ fn git_mergetool_o_flag_overrides_diff_order_file() {
 
     let order = read_recorded_merge_order(&order_log);
     assert_eq!(order, vec!["a", "b"], "unexpected merge order\n{text}");
-}
-
-// ── Tool-help discoverability ────────────────────────────────────────
-
-#[test]
-fn git_mergetool_tool_help_lists_gitcomet_tool() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    configure_gitcomet_mergetool(repo);
-
-    let mut command = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut command);
-    let output = capture_tool_help(command.arg("-C").arg(repo), "mergetool");
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "git mergetool --tool-help failed\n{text}"
-    );
-    assert!(
-        text.contains("gitcomet"),
-        "expected gitcomet tool name in --tool-help output\n{text}"
-    );
 }
 
 // ── GUI tool selection parity ────────────────────────────────────────

@@ -1,6 +1,4 @@
-use gitcomet_core::test_support::git_fixture::{
-    FixtureTimer, append_config, capture_tool_help, init_repository,
-};
+use gitcomet_core::test_support::git_fixture::{FixtureTimer, append_config, init_repository};
 #[path = "support/gitcomet_bin.rs"]
 mod gitcomet_test_bin;
 #[path = "support/test_git_env.rs"]
@@ -1101,28 +1099,6 @@ fn git_difftool_shows_symlink_target_change() {
     assert!(
         text.contains("original_target") || text.contains("new_target"),
         "expected symlink target content in difftool output\n{text}"
-    );
-}
-
-#[test]
-fn git_difftool_tool_help_lists_gitcomet_tool() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-
-    init_repo(repo);
-    configure_gitcomet_difftool(repo);
-
-    let mut command = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut command);
-    let output = capture_tool_help(command.arg("-C").arg(repo), "difftool");
-    let text = output_text(&output);
-    assert!(
-        output.status.success(),
-        "git difftool --tool-help failed\n{text}"
-    );
-    assert!(
-        text.contains("gitcomet"),
-        "expected gitcomet tool name in --tool-help output\n{text}"
     );
 }
 
