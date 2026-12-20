@@ -14,7 +14,7 @@ use crate::view::WorktreePopoverKind;
 use crate::view::external_diff::Snapshots;
 use crate::view::external_tools::{self, ExternalTool};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
-use crate::view::panes::diff::services::{DiffCommand, DiffPreference};
+use crate::view::panels::FileEdit;
 use gitcomet_core::domain::{DiffTarget, FileStatusKind};
 use gitcomet_core::external_tool::DifftoolCommand;
 use gitcomet_core::services::DifftoolOutcome;
@@ -127,6 +127,18 @@ impl PopoverHost {
         let _ = self
             .root_view
             .request(RootRequest::ShowRepositoryCanvas, None, cx);
+    }
+
+    fn edit_file(&self, repo_id: RepoId, file: FileEdit, window: &mut Window, cx: &mut gpui::App) {
+        match file {
+            FileEdit::WorkingTree(path) => {
+                self.show_repository_canvas(cx);
+                self.store.dispatch(Msg::OpenFileEditor { repo_id, path });
+            }
+            FileEdit::Diff { target, editing } => {
+                super::diff_editor::toggle_editor(self, repo_id, &target, editing, window, cx);
+            }
+        }
     }
 
     fn defer_diff_update(
@@ -288,9 +300,8 @@ impl PopoverHost {
                     path,
                 });
             }
-            ContextMenuAction::EditFile { repo_id, path } => {
-                self.show_repository_canvas(cx);
-                self.store.dispatch(Msg::OpenFileEditor { repo_id, path });
+            ContextMenuAction::EditFile { repo_id, file } => {
+                self.edit_file(repo_id, file, window, cx)
             }
             ContextMenuAction::DiscardFileEdits { repo_id, path } => {
                 self.diff_renderer.update(cx, |pane, cx| {
@@ -835,9 +846,8 @@ impl PopoverHost {
                 self.diff_renderer
                     .update(cx, |pane, _| pane.add_text_encoding_rule(rule));
             }
-            ContextMenuAction::SetDiffStream { on } => {
-                let commands = self.diff_renderer.read(cx).commands.clone();
-                commands.defer(DiffCommand::Preference(DiffPreference::Stream(on)), cx);
+            ContextMenuAction::SetDiffViewMode { mode } => {
+                self.defer_diff_update(cx, move |pane, cx| pane.choose_diff_layout(mode, cx));
             }
             ContextMenuAction::SetDiffContentMode { mode } => {
                 self.defer_diff_update(cx, move |pane, cx| {

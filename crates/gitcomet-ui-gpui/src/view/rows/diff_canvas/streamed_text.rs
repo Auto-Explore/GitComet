@@ -360,13 +360,7 @@ fn hash_overlay_ranges(
     hasher.finish()
 }
 
-/// Lays a semantic overlay -- the word-diff wash -- over already-styled text.
-///
-/// `foreground_color` is the text colour the wash pins under itself, and it is
-/// applied only where nothing has coloured the run already: light themes carry
-/// the wash opaque, which would drown a syntax colour, so the diff foreground
-/// takes over there and syntax keeps its own everywhere else. That is the rule
-/// the non-streamed builder follows, and both paths render the same hunk.
+/// Overlay the word background and keep any syntax foreground already in place.
 fn overlay_background_ranges_on_styled_text(
     base: &CachedDiffStyledText,
     ranges: &[Range<usize>],
@@ -658,11 +652,6 @@ pub(super) fn build_streamed_diff_slice_styled_text(
     {
         let clipped = clip_ranges_to_slice(spec.word_ranges.as_ref(), &resolved_slice_range);
         if !clipped.is_empty() {
-            // The same resolver the non-streamed builder uses, and both halves of
-            // what it returns. Deriving the wash here instead gave a line past
-            // `STREAMED_DIFF_TEXT_MIN_BYTES` a different word-diff colour from
-            // its neighbours in the same diff; dropping the foreground did the
-            // same to the text on light themes, which pin it under the wash.
             let (background, foreground) = diff_text::word_highlight_colors(theme, word_kind);
             base = overlay_background_ranges_on_styled_text(
                 &base,

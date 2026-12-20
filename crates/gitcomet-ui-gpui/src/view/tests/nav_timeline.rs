@@ -15,6 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+mod diff_viewport;
 mod filesystem;
 mod history_visit_data;
 mod input_order;

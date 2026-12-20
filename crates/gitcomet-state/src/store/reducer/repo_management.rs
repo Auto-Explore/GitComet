@@ -2,6 +2,7 @@ use super::conflict_load::{
     append_start_conflict_target_reload, append_start_current_conflict_target_reload,
 };
 use super::effects::append_ensure_sidebar_data_effects;
+use super::navigation::Destination;
 use super::util::{
     EffectAccumulator, SelectedConflictTarget, append_auto_background_metadata_effects,
     append_refresh_full_effects, append_refresh_primary_effects,
@@ -1120,7 +1121,7 @@ pub(super) fn restore_navigation(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    target: NavigationTarget,
+    target: Destination<'_>,
     unchanged: bool,
 ) -> Vec<Effect> {
     let mut effects = SetActiveRepoEffects::new();
@@ -1252,7 +1253,7 @@ fn fill_set_active_repo_inline_impl(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    at: Option<NavigationTarget>,
+    at: Option<Destination<'_>>,
     effects: &mut SetActiveRepoEffects,
     persist_on_change: bool,
     unchanged: bool,
@@ -1262,16 +1263,14 @@ fn fill_set_active_repo_inline_impl(
     let Some(repo_ix) = state.repos.iter().position(|r| r.id == repo_id) else {
         return;
     };
-    let history = &mut state.repos[repo_ix].navigation.main_history;
     let restore = match at {
-        Some(NavigationTarget::HistoryEntry(id)) => {
-            let Some(snapshot) = history.seek(id) else {
+        Some(destination) if destination.history != NavigationTarget::KeepHistory => {
+            let Some(snapshot) = destination.seek(&mut state.repos[repo_ix]) else {
                 return;
             };
             Some(snapshot)
         }
-        Some(NavigationTarget::HistoryRoot) => Some(history.seek_root()),
-        Some(NavigationTarget::KeepHistory) | None => None,
+        _ => None,
     };
 
     let now = inputs.now();

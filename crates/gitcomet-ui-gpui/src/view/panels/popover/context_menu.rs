@@ -3,6 +3,7 @@
     reason = "reveals a path, or its parent when the path is gone"
 )]
 use super::*;
+use crate::view::file_paths::{path_text_for_copy, resolve_checkout_file_path};
 use gitcomet_core::domain::Upstream;
 
 mod activate;
@@ -19,8 +20,7 @@ mod commit_sha_link;
 mod conflict_resolver_chunk;
 mod conflict_resolver_input_row;
 mod conflict_resolver_output;
-mod diff_actions;
-mod diff_content_mode_settings;
+pub(super) mod diff_actions;
 mod diff_editor;
 mod diff_hunk;
 mod diff_placement;
@@ -194,41 +194,6 @@ fn marked_comparison_entries(
     items
 }
 
-fn resolve_checkout_file_path(
-    workdir: &std::path::Path,
-    path: &std::path::Path,
-) -> Result<std::path::PathBuf, String> {
-    if path.is_absolute()
-        || path.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir
-                    | std::path::Component::Prefix(_)
-                    | std::path::Component::RootDir
-            )
-        })
-    {
-        return Err("Refusing to open path outside repository".to_string());
-    }
-    Ok(normalize_platform_path(workdir.join(path)))
-}
-
-fn normalize_platform_path(path: std::path::PathBuf) -> std::path::PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        let mut normalized = std::path::PathBuf::new();
-        for component in path.components() {
-            normalized.push(component.as_os_str());
-        }
-        normalized
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        path
-    }
-}
-
 /// One line of the "Add to .gitignore" field as a submittable pattern, or
 /// `None` when the line is blank.
 ///
@@ -240,12 +205,6 @@ fn normalize_platform_path(path: std::path::PathBuf) -> std::path::PathBuf {
 fn gitignore_pattern_line(line: &str) -> Option<&str> {
     let line = gitcomet_core::gitignore::trim_trailing_spaces(line.trim_start());
     (!line.is_empty()).then_some(line)
-}
-
-pub(super) fn path_text_for_copy(path: &std::path::Path) -> String {
-    normalize_platform_path(path.to_path_buf())
-        .display()
-        .to_string()
 }
 
 /// The `Copy absolute path` / `Copy relative path` pair every file-ish menu
@@ -455,17 +414,18 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
 
     model.items.iter().enumerate().find_map(|(ix, item)| {
         let ContextMenuItem::Entry {
-            shortcut,
-            disabled_reason,
+            shortcut: Some(shortcut),
+            disabled_reason: None,
+            action,
             ..
         } = item
         else {
             return None;
         };
-        if disabled_reason.is_some() {
+        // Plain E already opens the external editor. Edit file uses Alt+E.
+        if matches!(action.as_ref(), ContextMenuAction::EditFile { .. }) {
             return None;
         }
-        let shortcut = shortcut.as_ref()?;
         let shortcut_key = shortcut
             .as_ref()
             .rsplit('+')
@@ -486,27 +446,6 @@ pub(in super::super) fn context_menu_shortcut_target<'a>(
         ContextMenuItem::Submenu { menu, .. } => context_menu_shortcut_target(menu, key),
         _ => None,
     })
-}
-
-impl DiffMenu {
-    pub(super) fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
-        match self {
-            Self::Actions => diff_actions::model(host, cx),
-            Self::ContentMode => {
-                let pane = host.diff_menu_renderer().read(cx);
-                let pane_can_stream =
-                    pane.stream.attached.is_some() && !host.showing_stash_prompt();
-                diff_content_mode_settings::model(
-                    pane.diff_content_mode,
-                    pane_can_stream.then_some(
-                        host.state.diff_selection_mode
-                            == gitcomet_state::model::DiffSelectionMode::Stream,
-                    ),
-                )
-            }
-            Self::Placement => diff_placement::model(host, cx),
-        }
-    }
 }
 
 impl PopoverHost {
@@ -748,6 +687,9 @@ impl PopoverHost {
         clicked_path: &std::path::PathBuf,
         cx: &gpui::App,
     ) -> (Vec<std::path::PathBuf>, bool) {
+        if self.menu.diff_file.is_some() {
+            return (vec![clicked_path.clone()], false);
+        }
         self.details_pane
             .read(cx)
             .status_selected_paths_for_action(repo_id, area, clicked_path)
@@ -873,6 +815,16 @@ impl PopoverHost {
         kind: &PopoverKind,
         cx: &gpui::Context<Self>,
     ) -> Option<ContextMenuModel> {
+        if let Some(target) = self.menu.diff_file.as_deref()
+            && matches!(
+                kind,
+                PopoverKind::StatusFileMenu { .. } | PopoverKind::ChangeFileMenu { .. }
+            )
+            && self.store.binding.is_some()
+        {
+            return diff_editor::hosted_file(self, target, cx)
+                .map(|model| self.decorate_context_menu(kind, model));
+        }
         let model = match kind {
             PopoverKind::Repo { repo_id, kind } => self.repo_context_menu(*repo_id, kind),
             PopoverKind::Hosted { id, menu: true } => self
@@ -1067,33 +1019,9 @@ impl PopoverHost {
             PopoverKind::DiffHunkMenu { repo_id, src_ix } => {
                 Some(diff_hunk::model(self, *repo_id, *src_ix, cx))
             }
-            PopoverKind::DiffEditorMenu {
-                context_actions,
-                repo_id,
-                area,
-                path,
-                hunk_patch,
-                hunks_count,
-                lines_patch,
-                discard_lines_patch,
-                lines_count,
-                copy_text,
-                copy_target,
-            } => Some(diff_editor::model(
-                self.diff_renderer.read(cx),
-                context_actions,
-                *repo_id,
-                *area,
-                path,
-                hunk_patch,
-                *hunks_count,
-                lines_patch,
-                discard_lines_patch,
-                *lines_count,
-                copy_text,
-                *copy_target,
-                self.external_editor_available(),
-            )),
+            PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
+                diff_editor::model(self, kind, cx)
+            }
             PopoverKind::ConflictResolverInputRowMenu {
                 line_label,
                 line_target,
@@ -1148,7 +1076,7 @@ impl PopoverHost {
             PopoverKind::HistoryBranchFilter { repo_id } => {
                 Some(history_branch_filter::model(self, *repo_id))
             }
-            PopoverKind::DiffMenu(menu) => Some(menu.model(self, cx)),
+            PopoverKind::DiffMenu => Some(diff_actions::model(self, cx)),
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 Some(explorer_settings::model(self, *repo_id))
             }
@@ -1193,7 +1121,7 @@ impl PopoverHost {
     ) -> ContextMenuModel {
         let model = self
             .gate_bare_menu(model)
-            .with_extension_entries(self.extension_menu_items.clone());
+            .with_extension_entries(self.menu.extension_items.clone());
         // A section header's menu ends with hiding the section.
         let section = crate::view::panes::hidden_sections::section_of_menu(kind, &self.state.repos);
         match section {
@@ -1458,6 +1386,7 @@ impl PopoverHost {
         cx: &mut gpui::Context<Self>,
     ) {
         let (paths, _used_selection) = match path.as_ref() {
+            Some(path) if self.menu.diff_file.is_some() => (vec![path.clone()], false),
             Some(clicked_path) => {
                 let selection = self.details_pane.update(cx, |pane, cx| {
                     let selection = pane
@@ -1684,7 +1613,11 @@ impl PopoverHost {
         }
         let control = control.render(theme, ui_scale, cx, move |this, index, window, cx| {
             if let Some(action) = actions.get(index) {
-                this.context_menu_activate_action(action.clone(), window, cx);
+                if this.picker_row_menu.is_some() {
+                    picker_row_menu::activate(this, action.clone(), window, cx);
+                } else {
+                    this.context_menu_activate_action(action.clone(), window, cx);
+                }
             }
         });
         components::context_menu_label(
@@ -1902,39 +1835,46 @@ fn group_context_menu_rows(
     out
 }
 
-fn index_patch_disabled_reason(
-    pane: &crate::view::DiffRenderer,
-    has_patch: bool,
-) -> Option<SharedString> {
-    patch_disabled_reason(pane, pane.store.index_patch_disabled_reason(), has_patch)
-}
+impl DiffRenderer {
+    fn index_patch_disabled_reason(&self, has_patch: bool) -> Option<SharedString> {
+        self.patch_disabled_reason(self.store.index_patch_disabled_reason(), has_patch)
+    }
 
-fn patch_disabled_reason(
-    pane: &crate::view::DiffRenderer,
-    blocked: Option<&'static str>,
-    has_patch: bool,
-) -> Option<SharedString> {
-    if let Some(reason) = blocked {
-        return Some(reason.into());
+    fn discard_patch_disabled_reason(&self, has_patch: bool) -> Option<SharedString> {
+        let blocked = self.store.worktree_patch_disabled_reason().or_else(|| {
+            (!has_patch && !self.store.policy.allow_stage)
+                .then_some("This editor requires staging access to prepare line or hunk changes.")
+        });
+        self.patch_disabled_reason(blocked, has_patch)
     }
-    if has_patch {
-        return None;
+
+    fn patch_disabled_reason(
+        &self,
+        blocked: Option<&'static str>,
+        has_patch: bool,
+    ) -> Option<SharedString> {
+        if let Some(reason) = blocked {
+            return Some(reason.into());
+        }
+        if has_patch {
+            return None;
+        }
+        let reason = if self.displays_converted_payload() {
+            "Line and hunk actions require the original, unconverted file content."
+        } else if let Some(reason) = self.inline_diff_read_only_reason() {
+            reason
+        } else if self.is_file_preview_active() {
+            "Whole-file previews do not support line or hunk actions."
+        } else if !matches!(
+            self.rendered_diff_target(),
+            Some(DiffTarget::WorkingTree { .. })
+        ) {
+            "Line and hunk actions require staged or unstaged changes."
+        } else {
+            "Select changes that can be applied as a patch."
+        };
+        Some(reason.into())
     }
-    let reason = if pane.displays_converted_payload() {
-        "Line and hunk actions require the original, unconverted file content."
-    } else if let Some(reason) = pane.inline_diff_read_only_reason() {
-        reason
-    } else if pane.is_file_preview_active() {
-        "Whole-file previews do not support line or hunk actions."
-    } else if !matches!(
-        pane.rendered_diff_target(),
-        Some(DiffTarget::WorkingTree { .. })
-    ) {
-        "Line and hunk actions require staged or unstaged changes."
-    } else {
-        "Select changes that can be applied as a patch."
-    };
-    Some(reason.into())
 }
 
 fn edit_file_disabled_reason(path: &std::path::Path) -> Option<SharedString> {

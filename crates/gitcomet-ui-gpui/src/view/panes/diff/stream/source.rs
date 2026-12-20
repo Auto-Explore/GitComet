@@ -112,6 +112,7 @@ pub(in crate::view) type FileViewed = Rc<dyn Fn(&DiffTarget, &mut App)>;
 
 /// What a hosted pane's owner is asked and told about its stacked files.
 pub(in crate::view) struct HostedOwner {
+    pub pane: WeakEntity<crate::view::hosted::diff_pane::DiffPaneView>,
     pub file_viewed: FileViewed,
     pub file_decor: Option<DiffFileDecorProvider>,
     pub on_event: Option<DiffPaneEventHandler>,
@@ -792,13 +793,29 @@ impl StreamSource {
         }))
     }
 
+    pub(super) fn absolute_path(&self, entry: &StreamEntry) -> Option<PathBuf> {
+        crate::view::file_paths::absolute_diff_path(&self.repo()?.spec.workdir, &entry.target)
+    }
+
     pub(super) fn open_file_menu(
         &self,
         entry: &StreamEntry,
         anchor: Point<Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut App,
     ) {
+        if let Home::HostedPane(hosted) = &self.home {
+            if let Some(pane) = hosted.owner.pane.upgrade()
+                && let Some(renderer) = pane.read(cx).renderer().cloned()
+            {
+                renderer.update(cx, |pane, cx| {
+                    if let Some(menu) = pane.file_path_menu(&entry.target) {
+                        pane.open_popover_at(menu, anchor, window, cx);
+                    }
+                });
+            }
+            return;
+        }
         let Some((key, _, list)) = self.selection_walk() else {
             return;
         };
@@ -815,7 +832,7 @@ impl StreamSource {
         };
         self.commands.defer(
             DiffCommand::OpenPopover {
-                request: Box::new(request),
+                request: Box::new(request.for_diff_file(&entry.target)),
                 anchor: DiffPopoverAnchor::Point(anchor),
                 pane: None,
                 window: window.window_handle(),

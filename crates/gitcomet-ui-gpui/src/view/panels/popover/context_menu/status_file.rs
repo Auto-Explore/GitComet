@@ -131,20 +131,17 @@ pub(super) fn model(
             path: path.to_path_buf(),
         }),
     });
-    items.push(ContextMenuItem::Entry {
-        label: "Edit file".into(),
-        icon: Some("icons/pencil.svg".into()),
-        shortcut: None,
-        disabled_reason: if is_deleted {
+    items.push(super::diff_editor::file_edit_entry(
+        this,
+        repo_id,
+        path,
+        if is_deleted {
             Some("The file has been deleted.".into())
         } else {
             super::edit_file_disabled_reason(path)
         },
-        action: Box::new(ContextMenuAction::EditFile {
-            repo_id,
-            path: path.to_path_buf(),
-        }),
-    });
+        cx,
+    ));
     // Shown only while the editor is holding unsaved text for this file, so it
     // cannot be mistaken for the "Discard changes" that reverts the file itself.
     if this
@@ -174,16 +171,7 @@ pub(super) fn model(
         }),
     });
     if this.external_editor_available() {
-        items.push(ContextMenuItem::Entry {
-            label: "Open in code editor".into(),
-            icon: Some("icons/open_external.svg".into()),
-            shortcut: Some(secondary_shortcut("E").into()),
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::OpenInCodeEditor {
-                repo_id: Some(repo_id),
-                path: path.to_path_buf(),
-            }),
-        });
+        items.push(super::diff_editor::external_editor_entry(repo_id, path));
     }
     if !is_conflicted && let Some(kind) = change {
         items.push(external_diff_entry(

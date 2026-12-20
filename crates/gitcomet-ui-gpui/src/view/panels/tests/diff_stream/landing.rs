@@ -164,7 +164,7 @@ fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
         |cx: &mut VisualTestContext| cx.debug_bounds("diff_stream_scrollbar").unwrap().size.width;
     assert_eq!(width(cx), px(36.));
     assert_eq!(width(second), px(36.));
-    toggle_marker_map(cx, &view, PopoverKind::DiffMenu(DiffMenu::Actions), true);
+    toggle_marker_map(cx, &view, PopoverKind::DiffMenu, true);
     assert_eq!(width(cx), px(16.));
     assert_eq!(width(second), px(16.));
     previews::load_section(cx, &view, path, |diff| diff.diff_file = Loadable::Loading);

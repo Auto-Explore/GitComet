@@ -70,7 +70,20 @@ fn a_side_diff_only_offers_toolbar_actions_its_extension_allows(cx: &mut gpui::T
         policy.allow_annotate = annotate;
         cx.update(|_, app| pane.set_policy(policy, app));
         publish(cx, &view, store.snapshot());
-        assert_eq!(cx.debug_bounds("diff_edit").is_some(), edit);
+        assert!(cx.debug_bounds("diff_edit").is_none());
+        click_debug_selector(cx, "diff_title_text");
+        publish(cx, &view, store.snapshot());
+        assert_eq!(cx.debug_bounds("context_menu_edit_file").is_some(), edit);
+        cx.update(|_, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                assert!(
+                    !host.menu_edit_enabled(cx),
+                    "a comparison has no editable side"
+                );
+                host.close_popover(cx);
+            });
+        });
+        publish(cx, &view, store.snapshot());
         assert_eq!(cx.debug_bounds("diff_annotate").is_some(), annotate);
         assert!(cx.debug_bounds("diff_inline").is_some());
     }

@@ -8,7 +8,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         pane.mergetool_preferences();
     let collapse_context = pane.conflict_resolver_collapse_context();
     let three_way_view = pane.conflict_resolver.view_mode == ConflictResolverViewMode::ThreeWay;
-    model_for_mergetool_settings(
+    let mut model = model_for_mergetool_settings(
         three_way_view,
         auto_advance,
         collapse_context,
@@ -18,7 +18,9 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         crate::appearance::current(cx).italic_comments,
         pane.diff_whitespace_mode,
         pane.reveal_whitespace_chars,
-    )
+    );
+    model.items.extend(diff_placement::submenu(pane));
+    model
 }
 
 #[allow(clippy::too_many_arguments)]

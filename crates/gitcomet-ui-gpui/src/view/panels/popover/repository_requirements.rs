@@ -118,12 +118,13 @@ impl PopoverKind {
             | Self::FilesystemUnsavedEditsConfirm(_)
             | Self::CloseGuardConfirm(_)
             | Self::TerminalMenu { .. }
-            | Self::DiffMenu(_)
+            | Self::DiffMenu
             | Self::MergetoolSettingsMenu
             | Self::DiffHunkMenu { .. }
             | Self::WebLinkMenu { .. }
             | Self::LocalFileLinkMenu { .. }
             | Self::CommitShaLinkMenu { .. }
+            | Self::DiffStructuralMenu { .. }
             | Self::DiffEditorMenu { .. }
             | Self::ConflictResolverInputRowMenu { .. }
             | Self::ConflictResolverChunkMenu { .. }
@@ -351,8 +352,8 @@ impl PopoverHost {
             | ContextMenuAction::SetRemoteHistoryVisibility { .. }
             | ContextMenuAction::SetCommitFileSort { .. }
             | ContextMenuAction::SetFileListLayout { .. }
+            | ContextMenuAction::SetDiffViewMode { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
-            | ContextMenuAction::SetDiffStream { .. }
             | ContextMenuAction::SetDiffPlacement { .. }
             | ContextMenuAction::SetDiffWhitespaceMode { .. }
             | ContextMenuAction::SetDiffCaseMode { .. }

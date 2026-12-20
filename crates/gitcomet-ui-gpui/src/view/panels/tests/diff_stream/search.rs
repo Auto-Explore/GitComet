@@ -220,6 +220,38 @@ fn a_file_whose_listing_changed_is_searched_again(cx: &mut gpui::TestAppContext)
 /// Rows are what a search counts, and the layout decides the rows: a count
 /// taken inline says nothing about the split view.
 #[gpui::test]
+fn reselecting_a_matching_stream_default_keeps_the_current_search_match(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::sections::choose_heading_action;
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) =
+        super::markers::changed_files(cx, dir.path(), &["a.txt".into()], "old\n", |_| {
+            "needle one\nneedle two\nneedle three\n".into()
+        });
+    choose_heading_action(cx, "diff_full");
+    choose_heading_action(cx, "diff_split");
+    choose_heading_action(cx, "diff_stream_section_split_0");
+    choose_heading_action(cx, "diff_stream_section_full_0");
+    search_stream(cx, &view, "needle", DiffSearchOptions::default());
+    wait_for_search(cx, &view, 1);
+    let file = cx.update(|_, app| renderers_of(&view, app)[0].clone());
+    cx.update(|_, app| file.update(app, |pane, _| pane.stream_search_select(1)));
+    let selected = cx.update(|_, app| file.read(app).diff_search_current_match_row().unwrap());
+    let reads = search_reads(cx, &view);
+    for id in ["diff_full", "diff_split"] {
+        choose_heading_action(cx, id);
+        assert_eq!(search_reads(cx, &view), reads);
+        cx.update(|_, app| {
+            assert_eq!(
+                file.read(app).diff_search_current_match_row(),
+                Some(selected)
+            )
+        });
+    }
+}
+
+#[gpui::test]
 fn another_layout_is_searched_again(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);

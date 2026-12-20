@@ -314,7 +314,7 @@ impl PopoverHost {
             PopoverKind::PullReconcilePrompt { repo_id } => {
                 pull_reconcile_prompt::panel(self, repo_id, cx)
             }
-            kind @ PopoverKind::DiffMenu(_) => self.context_menu_view(kind, cx),
+            kind @ PopoverKind::DiffMenu => self.context_menu_view(kind, cx),
             PopoverKind::WebLinkMenu {
                 url,
                 load_remote_image_url,
@@ -436,37 +436,9 @@ impl PopoverHost {
                 },
                 cx,
             ),
-            PopoverKind::DiffHunkMenu { repo_id, src_ix } => {
-                self.context_menu_view(PopoverKind::DiffHunkMenu { repo_id, src_ix }, cx)
-            }
-            PopoverKind::DiffEditorMenu {
-                context_actions,
-                repo_id,
-                area,
-                path,
-                hunk_patch,
-                hunks_count,
-                lines_patch,
-                discard_lines_patch,
-                lines_count,
-                copy_text,
-                copy_target,
-            } => self.context_menu_view(
-                PopoverKind::DiffEditorMenu {
-                    context_actions,
-                    repo_id,
-                    area,
-                    path,
-                    hunk_patch,
-                    hunks_count,
-                    lines_patch,
-                    discard_lines_patch,
-                    lines_count,
-                    copy_text,
-                    copy_target,
-                },
-                cx,
-            ),
+            kind @ (PopoverKind::DiffHunkMenu { .. }
+            | PopoverKind::DiffStructuralMenu { .. }
+            | PopoverKind::DiffEditorMenu { .. }) => self.context_menu_view(kind, cx),
             PopoverKind::ConflictResolverInputRowMenu {
                 line_label,
                 line_target,

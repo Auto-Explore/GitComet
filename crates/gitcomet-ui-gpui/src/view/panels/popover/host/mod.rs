@@ -781,7 +781,7 @@ impl PopoverHost {
             menu_invoker_focus: None,
             focus_return: None,
             markdown_image_approval: None,
-            extension_menu_items: Vec::new(),
+            menu: Default::default(),
             active_invoker: None,
             popover_opened_from_diff_panel: false,
             tab_scope,
@@ -1144,6 +1144,15 @@ impl PopoverHost {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::view) fn menu_edit_enabled(&self, cx: &gpui::Context<Self>) -> bool {
+        self.open_menu_model(cx).expect("a file menu").items.iter().any(|item| matches!(
+            item,
+            ContextMenuItem::Entry { label, shortcut: Some(key), disabled_reason: None, .. }
+            if label.as_ref() == "Edit file" && key.as_ref() == components::alt_shortcut("E")
+        ))
+    }
+
     /// The open menu's entry labels, extension entries included.
     #[cfg(test)]
     pub(in crate::view) fn open_menu_labels_for_test(
@@ -1264,17 +1273,20 @@ impl PopoverHost {
     }
 
     pub(super) fn diff_menu_invalidated_by(&self, next: &AppState) -> bool {
-        if !matches!(
-            self.popover,
-            Some(
-                PopoverKind::DiffHunkMenu { .. }
-                    | PopoverKind::DiffEditorMenu { .. }
-                    | PopoverKind::TextFormatMenu { .. }
-                    | PopoverKind::ConflictResolverChunkMenu { .. }
-                    | PopoverKind::ConflictResolverInputRowMenu { .. }
-                    | PopoverKind::ConflictResolverOutputMenu { .. }
+        if self.menu.diff_file.is_none()
+            && !matches!(
+                self.popover,
+                Some(
+                    PopoverKind::DiffHunkMenu { .. }
+                        | PopoverKind::DiffStructuralMenu { .. }
+                        | PopoverKind::DiffEditorMenu { .. }
+                        | PopoverKind::TextFormatMenu { .. }
+                        | PopoverKind::ConflictResolverChunkMenu { .. }
+                        | PopoverKind::ConflictResolverInputRowMenu { .. }
+                        | PopoverKind::ConflictResolverOutputMenu { .. }
+                )
             )
-        ) {
+        {
             return false;
         }
         let current = self.active_repo();
@@ -1403,7 +1415,7 @@ impl PopoverHost {
         self.menu_invoker_focus = None;
         self.focus_return = None;
         self.markdown_image_approval = None;
-        self.extension_menu_items.clear();
+        self.menu = Default::default();
         self.notify_fingerprint.clear();
         self.sync_titlebar_app_menu_state(cx);
         self.clear_active_context_menu_invoker(cx);
@@ -1451,22 +1463,23 @@ impl PopoverHost {
     ) {
         let menu_invoker_focus = self.menu_invoker_focus.take();
         let focus_return = self.focus_return.take();
-        let restore_diff_panel_focus = matches!(
-            self.popover,
-            Some(
-                PopoverKind::ChangeTrackingSettings
-                    | PopoverKind::DiffMenu(DiffMenu::ContentMode)
-                    | PopoverKind::TextFormatMenu { .. }
-                    | PopoverKind::WebLinkMenu { .. }
-                    | PopoverKind::LocalFileLinkMenu { .. }
-                    | PopoverKind::DiffMenu(DiffMenu::Actions)
-                    | PopoverKind::MergetoolSettingsMenu
-                    | PopoverKind::DiffHunkMenu { .. }
-                    | PopoverKind::DiffEditorMenu { .. }
-            ) // A web link menu can also be opened from a commit message in the
-              // details pane, and handing that click's focus to the diff panel would
-              // move the keyboard somewhere the user never was.
-        ) && self.popover_opened_from_diff_panel;
+        let restore_diff_panel_focus = self.menu.diff_file.is_some()
+            || matches!(
+                self.popover,
+                Some(
+                    PopoverKind::ChangeTrackingSettings
+                        | PopoverKind::TextFormatMenu { .. }
+                        | PopoverKind::WebLinkMenu { .. }
+                        | PopoverKind::LocalFileLinkMenu { .. }
+                        | PopoverKind::DiffMenu
+                        | PopoverKind::MergetoolSettingsMenu
+                        | PopoverKind::DiffHunkMenu { .. }
+                        | PopoverKind::DiffStructuralMenu { .. }
+                        | PopoverKind::DiffEditorMenu { .. }
+                ) // A web link menu can also be opened from a commit message in the
+                  // details pane, and handing that click's focus to the diff panel would
+                  // move the keyboard somewhere the user never was.
+            ) && self.popover_opened_from_diff_panel;
         self.close_popover(cx);
         if let Some(focus) = focus_return {
             window.focus(&focus, cx);
@@ -1670,7 +1683,7 @@ impl PopoverHost {
         tooltip::set_window_tooltips_suppressed(self.window_id, kind.is_some(), cx);
         self.diff_settings_subscription = matches!(
             kind,
-            Some(PopoverKind::DiffMenu(_) | PopoverKind::MergetoolSettingsMenu)
+            Some(PopoverKind::DiffMenu | PopoverKind::MergetoolSettingsMenu)
         )
         .then(|| cx.observe(&self.diff_renderer, |_, _, cx| cx.notify()));
     }
@@ -1809,7 +1822,7 @@ impl PopoverHost {
             focus_return,
             new_source,
             markdown_image_approval,
-            extension_items,
+            mut menu,
         } = kind.into();
         if let Some(reason) = self.popover_unavailable_reason(&kind) {
             self.explain_unavailable(reason, cx);
@@ -1817,7 +1830,16 @@ impl PopoverHost {
         }
         self.focus_return = focus_return;
         self.markdown_image_approval = markdown_image_approval;
-        self.extension_menu_items = extension_items;
+        if !new_source
+            && matches!(
+                kind,
+                PopoverKind::DiscardChangesConfirm { .. }
+                    | PopoverKind::AddToGitignorePrompt { .. }
+            )
+        {
+            menu.diff_file = self.menu.diff_file.take();
+        }
+        self.menu = menu;
         // Branch-collision prompts are also held in shared state. Replacing one
         // without resolving it leaves that state occupied, so the same
         // collision cannot emit a fresh prompt later.

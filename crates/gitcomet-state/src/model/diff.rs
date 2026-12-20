@@ -805,6 +805,7 @@ impl RepoState {
     }
 
     pub(crate) fn set_diff_target(&mut self, target: Option<DiffTarget>) {
+        self.navigation.restoring_stream = None;
         if self.diff_state.diff_target != target {
             self.diff_state.diff_target_rev = self.diff_state.diff_target_rev.wrapping_add(1);
             self.diff_state.one_sided_side = None;

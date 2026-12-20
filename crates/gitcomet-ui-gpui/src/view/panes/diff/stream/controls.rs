@@ -1,5 +1,4 @@
 use super::{DiffStreamView, StreamSection};
-use crate::clipboard::{CopySource, copy_text};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::ui_scale::UiScale;
 use crate::view::panes::diff::services::DiffCommand;
@@ -154,8 +153,8 @@ impl StreamSection {
         if pair && !media {
             groups.push((
                 [
-                    Action::Content(DiffContentMode::Collapsed),
                     Action::Content(DiffContentMode::Full),
+                    Action::Content(DiffContentMode::Collapsed),
                 ],
                 Action::Content(pane.diff_content_mode),
             ));
@@ -201,6 +200,49 @@ impl StreamSection {
 }
 
 impl DiffStreamView {
+    pub(in crate::view) fn reset_layout_overrides(
+        &mut self,
+        next: DiffViewMode,
+        cx: &mut Context<Self>,
+    ) {
+        self.reset_overrides(
+            |display| display.layout.take().is_some_and(|mode| mode != next),
+            cx,
+        );
+    }
+
+    pub(in crate::view) fn reset_content_overrides(
+        &mut self,
+        next: DiffContentMode,
+        cx: &mut Context<Self>,
+    ) {
+        self.reset_overrides(
+            |display| display.content.take().is_some_and(|mode| mode != next),
+            cx,
+        );
+    }
+
+    fn reset_overrides(
+        &mut self,
+        clear: impl Fn(&mut SectionDisplay) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        for section in &mut self.sections {
+            if !clear(&mut section.display) {
+                continue;
+            }
+            section.forget_measurement();
+            self.dimensions = None;
+            if let Some(search) = &mut self.search {
+                search.forget(&section.entry.key);
+            }
+            if let Some(renderer) = section.renderer() {
+                renderer.update(cx, |pane, _| pane.stream_search_clear());
+            }
+        }
+        cx.notify();
+    }
+
     pub(in crate::view) fn file_shortcut(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(view) = self
             .sections
@@ -329,45 +371,47 @@ impl DiffStreamView {
             .flex(components::TruncatedTextFlex::Shrink)
             .full_text_tooltip(self.environment.services.tooltip.clone())
             .render(cx);
-        let copy = self
-            .heading_icon(format!("{id}_copy_{ix}"), "icons/copy.svg", scale)
+        let path = div()
+            .id(SharedString::from(format!("{id}_path_{ix}")))
+            .debug_selector(move || format!("{id}_path_{ix}"))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .tab_index(0)
             .on_activate(
                 false,
                 ControlActivation::Nested,
-                cx.listener(move |this, _, window, cx| this.copy_filename(ix, window, cx)),
+                cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                    this.open_file_menu(ix, e.position(), window, cx)
+                }),
             )
-            .gitcomet_tooltip(theme, "Copy filename".into());
+            .child(path);
+        let absolute = self.source.absolute_path(&self.sections[ix].entry);
         div()
             .flex_1()
             .min_w(px(0.0))
             .flex()
             .items_center()
             .gap_1()
-            .cursor_pointer()
             .child(path)
-            .child(copy)
-    }
-
-    pub(super) fn copy_filename(&self, ix: usize, window: &Window, cx: &mut App) {
-        let Some(section) = self.sections.get(ix) else {
-            return;
-        };
-        let path = &section.entry.key;
-        let filename = path.file_name().unwrap_or(path.as_os_str());
-        copy_text(
-            window.window_handle().window_id(),
-            filename.to_string_lossy().into_owned(),
-            CopySource::FileName,
-            "Filename",
-            cx,
-        );
+            .when_some(absolute, |row, path| {
+                row.child(
+                    self.heading_icon(format!("{id}_copy_{ix}"), "icons/copy.svg", scale)
+                        .tab_index(0)
+                        .on_activate(false, ControlActivation::Nested, move |_, window, cx| {
+                            crate::view::file_paths::copy_absolute_path(&path, window, cx)
+                        })
+                        .gitcomet_tooltip(theme, "Copy absolute path".into()),
+                )
+            })
     }
 
     pub(super) fn open_file_menu(
         &self,
         ix: usize,
         anchor: Point<Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut App,
     ) {
         let Some(section) = self.sections.get(ix) else {

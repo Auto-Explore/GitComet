@@ -277,7 +277,7 @@ impl DiffRenderer {
     pub(in crate::view) fn maybe_autoscroll_diff_to_first_change(&mut self) {
         // A section loading near the stream's viewport must not pull the
         // stream to its first change.
-        if self.is_stream_section() {
+        if self.is_stream_section() || self.holds_history_viewport() {
             self.diff_autoscroll_pending = false;
             return;
         }

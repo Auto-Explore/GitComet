@@ -96,15 +96,15 @@ impl DiffRenderer {
             .or(clicked_src_ix)
             .and_then(|ix| self.diff_file_for_src_ix.get(ix))
             .and_then(|p| p.as_deref())
-            .map(std::path::PathBuf::from);
-        let path = path
-            .or_else(|| sources.file_rel().map(std::path::Path::to_path_buf))
+            .map(std::path::Path::new)
+            .or_else(|| sources.file_rel())
+            .or_else(|| self.rendered_diff_target()?.file_path())
             .or_else(|| {
-                self.worktree_preview_path.as_ref().map(|abs| {
-                    let rel = abs.strip_prefix(&workdir).unwrap_or(abs);
-                    rel.to_path_buf()
-                })
-            });
+                self.worktree_preview_path
+                    .as_deref()
+                    .map(|abs| abs.strip_prefix(&workdir).unwrap_or(abs))
+            })
+            .map(std::path::Path::to_path_buf);
 
         let allow_patch_actions =
             allow_apply && !is_file_preview && !self.displays_converted_payload();

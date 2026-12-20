@@ -19,6 +19,7 @@ use gitcomet_state::store::AppStore;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
+mod diff_visits;
 pub(in crate::view) mod history_visit_data;
 mod input_order;
 mod menu;
@@ -34,6 +35,7 @@ pub(super) enum PlaceChange {
 #[derive(Default)]
 pub(super) struct WindowNavigation {
     pub(super) timeline: super::nav_timeline::NavTimeline,
+    diff_visits: diff_visits::DiffVisits,
     order: input_order::InputOrder,
     guard: Option<input_order::InputGuard>,
     seen_visit: u64,
@@ -774,6 +776,9 @@ impl GitCometView {
         };
         let (repo_id, lifetime) = pending.entry.repo;
         let target = store_target(&pending.entry.destination);
+        let stream_file = pending
+            .target
+            .and_then(|id| self.repositories.navigation.diff_visits.stream_file(id));
         let origin = self.navigation_origin();
         let guard = self
             .repositories
@@ -791,6 +796,7 @@ impl GitCometView {
             repo_id,
             lifetime,
             target,
+            stream_file,
             cancellation,
         });
         self.repositories.navigation.store_request = Some(StoreNavigation {
@@ -928,8 +934,10 @@ impl GitCometView {
         }
         self.repositories.navigation.preparation = None;
         self.show_repository_canvas(cx);
-        if let (Destination::History(entry), Some(_)) = (&pending.entry.destination, pending.target)
+        if let (Destination::History(entry), Some(visit)) =
+            (&pending.entry.destination, pending.target)
         {
+            self.restore_diff_visit(visit, window, cx);
             self.restore_history_visit(&repo, *entry, window, cx);
         }
         self.select_routed_for_repo(repo, RoutedArea::Main, view, window, cx);

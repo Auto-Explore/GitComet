@@ -1,26 +1,34 @@
-use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffPlacement, PopoverHost};
-use gpui::App;
+use super::{
+    ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffPlacement, DiffRenderer,
+    GitCometViewMode,
+};
 
-pub(super) fn model(host: &PopoverHost, cx: &App) -> ContextMenuModel {
-    model_for(host.primary_diff_renderer.read(cx).placement())
+pub(super) fn submenu(pane: &DiffRenderer) -> Option<ContextMenuItem> {
+    if pane.hosted_decor.is_some()
+        || pane.store.binding.is_some()
+        || pane.view_mode != GitCometViewMode::Normal
+    {
+        return None;
+    }
+    let current = pane.placement();
+    Some(ContextMenuItem::submenu(
+        "Panel position",
+        current.icon(),
+        model_for(current),
+    ))
 }
 
 fn model_for(current: DiffPlacement) -> ContextMenuModel {
-    let mut items = vec![
-        ContextMenuItem::Header("Diff panel".into()),
-        ContextMenuItem::Separator,
-    ];
-    items.extend(
-        DiffPlacement::ALL
-            .into_iter()
-            .map(|placement| ContextMenuItem::Entry {
-                label: placement.label().into(),
-                icon: (placement == current).then_some("icons/check.svg".into()),
-                shortcut: None,
-                disabled_reason: None,
-                action: Box::new(ContextMenuAction::SetDiffPlacement { placement }),
-            }),
-    );
+    let items = DiffPlacement::ALL
+        .into_iter()
+        .map(|placement| ContextMenuItem::Entry {
+            label: placement.label().into(),
+            icon: (placement == current).then_some("icons/check.svg".into()),
+            shortcut: None,
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::SetDiffPlacement { placement }),
+        })
+        .collect();
     ContextMenuModel::new(items)
 }
 

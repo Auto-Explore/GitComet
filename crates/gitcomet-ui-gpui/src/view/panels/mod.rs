@@ -141,6 +141,12 @@ impl GitFlowResume {
 }
 
 #[derive(Clone, PartialEq)]
+pub(in crate::view) enum FileEdit {
+    WorkingTree(std::path::PathBuf),
+    Diff { target: DiffTarget, editing: bool },
+}
+
+#[derive(Clone, PartialEq)]
 pub(in crate::view) enum ContextMenuAction {
     /// Go to a place Back (or Forward) leads to.
     NavigateTo {
@@ -242,12 +248,9 @@ pub(in crate::view) enum ContextMenuAction {
         source: gitcomet_core::domain::FileSource,
         path: std::path::PathBuf,
     },
-    /// Open the working-tree file in GitComet's own editor. Carries no source:
-    /// editing is always of the workspace copy, whatever view it was invoked
-    /// from.
     EditFile {
         repo_id: RepoId,
-        path: std::path::PathBuf,
+        file: FileEdit,
     },
     /// Throw away the editor's unsaved buffer for this file and reload it from
     /// disk. Handled in the view rather than dispatched: the buffer lives in
@@ -491,12 +494,11 @@ pub(in crate::view) enum ContextMenuAction {
         list: crate::view::rows::FileListId,
         layout: crate::view::FileListLayout,
     },
+    SetDiffViewMode {
+        mode: DiffViewMode,
+    },
     SetDiffContentMode {
         mode: DiffContentMode,
-    },
-    /// Shows every file of the list in one scrolling stream, or one at a time.
-    SetDiffStream {
-        on: bool,
     },
     SetDiffPlacement {
         placement: DiffPlacement,

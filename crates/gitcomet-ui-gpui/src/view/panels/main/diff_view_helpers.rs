@@ -1,5 +1,7 @@
 use super::*;
+use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::view::file_paths::{absolute_diff_path, copy_absolute_path};
 
 /// The header title while the stream is the body: its list and file count.
 pub(super) fn stream_panel_title(text: SharedString, theme: AppTheme) -> AnyElement {
@@ -110,6 +112,181 @@ impl DiffRenderer {
         change.or_else(|| summary.then_some((FileStatusKind::Modified, true)))
     }
 
+    pub(in crate::view) fn file_path_menu(&self, target: &DiffTarget) -> Option<PopoverRequest> {
+        use gitcomet_state::model::ForeignDiffOrigin;
+        let repo_id = self.active_repo_id()?;
+        let path = target.file_path()?;
+        self.commands.dispatch.as_ref()?;
+        let kind = if let Some(inline) = self.active_inline_submodule_diff() {
+            match &inline.origin {
+                ForeignDiffOrigin::Submodule => PopoverKind::SubmoduleInnerDiffMenu {
+                    repo_id,
+                    submodule_repo_path: inline.submodule_repo_path.clone(),
+                    target: target.clone(),
+                },
+                ForeignDiffOrigin::Worktree { .. } => PopoverKind::WorktreeFileMenu {
+                    repo_id,
+                    worktree_path: inline.submodule_repo_path.clone(),
+                    target: target.clone(),
+                },
+            }
+        } else if let Some(worktree) = target.worktree().or_else(|| {
+            self.shows_linked_worktree()
+                .then(|| self.rendered_diff_workdir())
+                .flatten()
+        }) {
+            PopoverKind::WorktreeFileMenu {
+                repo_id,
+                worktree_path: worktree.to_path_buf(),
+                target: target.clone(),
+            }
+        } else if let DiffTarget::WorkingTree { area, .. } = target {
+            if self.store.binding.is_none()
+                && self
+                    .active_repo()
+                    .is_some_and(|repo| self.bound_diff_state(repo).content_preview)
+            {
+                PopoverKind::FileBrowserFileMenu {
+                    repo_id,
+                    path: path.to_owned(),
+                }
+            } else {
+                PopoverKind::StatusFileMenu {
+                    repo_id,
+                    area: *area,
+                    path: path.to_owned(),
+                }
+            }
+        } else {
+            let (kind, is_submodule) = self
+                .rendered_file_change()
+                .unwrap_or((FileStatusKind::Modified, false));
+            PopoverKind::ChangeFileMenu {
+                repo_id,
+                target: target.clone(),
+                kind,
+                is_submodule,
+            }
+        };
+        Some(
+            kind.invoked_by("diff_title_path".into())
+                .for_diff_file(target),
+        )
+    }
+
+    fn diff_title_path(
+        &self,
+        target: &DiffTarget,
+        text: SharedString,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let scale = crate::ui_scale::UiScale::current(cx);
+        let name_start = text.rfind(['/', '\\']).map_or(0, |ix| ix + 1);
+        let folder = gpui::HighlightStyle {
+            color: Some(palette::IntoColor::into_color(
+                theme.colors.foreground.secondary,
+            )),
+            font_weight: Some(FontWeight::NORMAL),
+            ..gpui::HighlightStyle::default()
+        };
+        let name = (target.file_path().is_some() && name_start < text.len())
+            .then(|| name_start..text.len());
+        let path = div()
+            .id("diff_title_path")
+            .min_w_0()
+            .h(scale.px(20.))
+            .flex()
+            .items_center()
+            .debug_selector(|| "diff_title_text".to_string())
+            .text_size(theme.ui_text(14.0))
+            .font_weight(FontWeight::BOLD)
+            .child(
+                components::TruncatedText::path(text, theme.ui_text(14.0))
+                    .text_color(theme.colors.foreground.primary)
+                    .highlights((name_start > 0).then_some((0..name_start, folder)))
+                    .focus_range(name)
+                    .id(("diff_title_text", 0usize))
+                    .flex(components::TruncatedTextFlex::Shrink)
+                    .full_text_tooltip(self.tooltip_host.clone())
+                    .render(cx),
+            )
+            .when_some(self.file_path_menu(target), |path, menu| {
+                let right = menu.clone();
+                path.tab_index(0)
+                    .control_interaction(
+                        components::InteractionStyle::header(theme),
+                        components::InteractionState::default().open(
+                            self.active_context_menu_invoker.as_deref() == Some("diff_title_path"),
+                        ),
+                    )
+                    .rounded(px(theme.radii.row))
+                    .on_activate(
+                        false,
+                        controls::ControlActivation::Nested,
+                        cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            this.open_popover_at(menu.clone(), e.position(), window, cx);
+                        }),
+                    )
+                    .on_pointer_click(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                            this.open_popover_at(right.clone(), e.position, window, cx);
+                        }),
+                    )
+            });
+        let absolute = self
+            .rendered_diff_workdir()
+            .and_then(|root| absolute_diff_path(root, target));
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .child(path)
+            .when(
+                self.is_file_editor_active() && self.file_editor_is_dirty(),
+                |row| {
+                    row.child(
+                        div()
+                            .id("diff_unsaved")
+                            .debug_selector(|| "diff_unsaved".to_string())
+                            .flex_none()
+                            .size(scale.px(7.))
+                            .rounded_full()
+                            .bg(theme.colors.accent.foreground)
+                            .gitcomet_tooltip_keyed(
+                                theme,
+                                "Unsaved changes".into(),
+                                vec![components::secondary_shortcut("S").into()],
+                            ),
+                    )
+                },
+            )
+            .when_some(absolute, |row, path| {
+                row.child(
+                    components::inline_icon_button(
+                        "diff_copy_path",
+                        theme,
+                        components::in_row_control_height(scale),
+                        "icons/copy.svg",
+                        scale.px(14.),
+                        theme.colors.foreground.secondary,
+                        true,
+                    )
+                    .debug_selector(|| "diff_copy_path".to_string())
+                    .flex_none()
+                    .tab_index(0)
+                    .on_activate(
+                        false,
+                        controls::ControlActivation::Nested,
+                        move |_, window, cx| copy_absolute_path(&path, window, cx),
+                    )
+                    .gitcomet_tooltip(theme, "Copy absolute path".into()),
+                )
+            })
+    }
+
     pub(super) fn diff_panel_title(
         &self,
         theme: AppTheme,
@@ -175,19 +352,6 @@ impl DiffRenderer {
                         "Commit range".into(),
                     ),
                 };
-                // The folder in grey, the name in full contrast, and the name
-                // kept in view when the path is cut short.
-                let name_start = text.rfind(['/', '\\']).map_or(0, |ix| ix + 1);
-                let folder = gpui::HighlightStyle {
-                    color: Some(palette::IntoColor::into_color(
-                        theme.colors.foreground.secondary,
-                    )),
-                    font_weight: Some(FontWeight::NORMAL),
-                    ..gpui::HighlightStyle::default()
-                };
-                let name =
-                    (path.is_some() && name_start < text.len()).then(|| name_start..text.len());
-
                 div()
                     .flex()
                     .items_center()
@@ -196,29 +360,7 @@ impl DiffRenderer {
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .child(icon)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h(ui_scale.px(20.0))
-                            .flex()
-                            .items_center()
-                            .debug_selector(|| "diff_title_text".to_string())
-                            .text_size(theme.ui_text(14.0))
-                            .font_weight(FontWeight::BOLD)
-                            .child(
-                                // Given its colour: the text measures itself
-                                // outside this div's style, and in a hosted
-                                // pane the colour it found there was black.
-                                components::TruncatedText::path(text, theme.ui_text(14.0))
-                                    .text_color(theme.colors.foreground.primary)
-                                    .highlights((name_start > 0).then_some((0..name_start, folder)))
-                                    .focus_range(name)
-                                    .id(("diff_title_path", 0usize))
-                                    .full_text_tooltip(self.tooltip_host.clone())
-                                    .render(cx),
-                            ),
-                    )
+                    .child(self.diff_title_path(target, text, theme, cx))
                     // These contents belong to another checkout, and the path
                     // alone gives no hint of that.
                     .children(self.foreign_worktree_diff_chip(theme, cx))

@@ -265,8 +265,8 @@ shows that commit's short SHA; click it to select that commit.
 
 ### Diff panel placement
 
-Use the panel button beside the settings cog in the diff header to choose where
-the diff appears.
+Open the settings cog in the diff header and choose **Panel position**.
+The submenu marks the current position with a check.
 
 - **Full screen** shows the diff in place of History. This is the default.
 - **Split above** puts the diff above History.
@@ -277,10 +277,11 @@ the diff appears.
   outside Details. An edge panel spans the height between the action and status
   bars.
 - **External window** opens the diff in its own window and keeps History in the
-  main window. Use the same panel button in the diff window to move it back.
+  main window. Use **Panel position** in the diff window's settings cog to move
+  it back.
 
-The button's icon shows the current choice. You can also search for “Diff Panel”
-in the command palette to choose any of the eight placements.
+You can also search for “Diff Panel” in the command palette to choose any of
+the eight placements.
 
 Drag the divider to resize a panel. Widening a side panel takes space from
 History and keeps the menus at their current widths. If the window becomes
@@ -373,6 +374,24 @@ Mouse and menu behavior:
 
 ## Diff view shortcuts
 
+Use the **∞** button in the diff header to switch between one file and
+**Scroll through all files**. GitComet remembers your choice. Use the header or
+the settings cog to choose **Full** or **Collapsed** context and **Inline** or
+**Split** layout. When scrolling through all files, each file also has its own
+controls. Selecting a context or layout in the main header or cog applies it to
+every file, even if you select the current default again. The other setting
+keeps its per-file choices.
+
+Click a file path for file actions, or click the copy icon beside it to copy
+its absolute path. GitComet confirms the copy in the same window. Right-click
+a text diff to choose **Edit file**. An unsaved edit adds a dot beside the
+path. Choose **Exit editing** in the path menu or press Escape to return.
+
+Back, Forward and their history menus remember where you were reading in each
+diff, including when you return from editing. GitComet keeps your current
+view settings and finds the closest visible line if the old one is folded.
+Opening a file afresh uses its usual starting position.
+
 These shortcuts apply in the main diff panel, including conflict resolution views where noted.
 
 | Action | macOS | Windows / Linux | Scope / notes |
@@ -396,7 +415,7 @@ These shortcuts apply in the main diff panel, including conflict resolution view
 | Stage the current or selected working-tree files | `Cmd-S` | `Ctrl-S` | Outside the file editor. Conflicts with unresolved markers require confirmation. |
 | Unstage the current or selected files | `Cmd-U` | `Ctrl-U` | Staged file diff or status section. |
 | Discard current file changes | `Cmd-D` | `Ctrl-D` | Opens the existing confirmation dialog. |
-| Copy the current file path | `Cmd-Shift-C` | `Ctrl-Shift-C` | Working-tree file diff. |
+| Copy the current file’s relative path | `Cmd-Shift-C` | `Ctrl-Shift-C` | Working-tree file diff. |
 | Open the current file in the code editor | `Cmd-E` | `Ctrl-E` | Requires a configured external editor. |
 | Toggle blame / annotation | `Option-B` | `Alt-B` | Raw text diff. |
 | Switch to split diff | `Option-S` | `Alt-S` | Raw file diff only. |

@@ -10,6 +10,9 @@
 //! change under it later, as a save, a rebuild or a zoom changes them, are put
 //! back at the same line.
 
+mod viewport;
+pub(in crate::view) use viewport::DiffViewport;
+
 use super::helpers::first_not_before;
 use super::helpers::state::DiffListBuilt;
 use super::{
@@ -23,6 +26,7 @@ pub(in crate::view) struct FileScrollState {
     /// Rendered previews restore a pixel offset. Text views hold a source line.
     pub(super) restore_preview_offset: Option<Point<Pixels>>,
     held: Option<HeldPlace>,
+    history: Option<Box<viewport::HistoryScroll>>,
     pub(in crate::view) preview_list: DiffListBuilt,
     /// The editor's place, read before Cancel blanks the buffer.
     pub(in crate::view) leaving_editor: Option<FilePlace>,
@@ -308,6 +312,7 @@ impl DiffRenderer {
     /// Puts `list` at the place it holds, as its `rows` rows are built this
     /// frame. Scrolling it lets the place go.
     pub(in crate::view) fn apply_held_list_place(&mut self, list: FileList, rows: usize) {
+        self.apply_history_viewport(list, rows);
         let view = FileView::List(list);
         let Some(held) = self
             .file_scroll
@@ -453,7 +458,8 @@ impl DiffRenderer {
 
     /// Lets go of a place whose view is gone, or has finished with nothing to
     /// put it on. Run once a frame.
-    pub(in crate::view) fn settle_held_place(&mut self) {
+    pub(in crate::view) fn settle_held_place(&mut self, cx: &mut gpui::Context<Self>) {
+        self.settle_history_viewport(cx);
         let Some(held) = self.file_scroll.held.as_ref() else {
             return;
         };

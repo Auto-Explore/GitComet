@@ -221,3 +221,81 @@ fn dragging_across_many_files_loads_only_on_pause_or_release(cx: &mut TestAppCon
     draw_and_drain_test_window(cx);
     assert!(loaded(cx).iter().any(|(ix, _)| *ix == 816));
 }
+
+#[gpui::test]
+fn pending_history_waits_for_current_rows_and_yields_to_manual_scroll(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 12);
+    let path = "dir/0000.txt";
+    tall_file(cx, &view, path);
+    wait_until(cx, "measured first section", |cx| {
+        stream_scroll(cx, &view).1[1] > px(10000.)
+    });
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    let saved = px(3819.);
+    scroll_stream_to(cx, &view, saved);
+    let position = cx.update(|_, app| stream.read(app).capture_viewport(app).unwrap());
+    for interrupted in [false, true] {
+        load_section(cx, &view, path, |diff| diff.diff_file = Loadable::Loading);
+        scroll_stream_to(cx, &view, px(1197.));
+        cx.update(|_, app| {
+            stream.update(app, |stream, cx| {
+                stream.restore_viewport(position.clone(), cx);
+            })
+        });
+        draw_and_drain_test_window(cx);
+        assert_eq!(
+            stream_scroll(cx, &view).0,
+            px(0.),
+            "only the heading while loading"
+        );
+        let manual = px(841.);
+        if interrupted {
+            scroll_stream_to(cx, &view, manual);
+        }
+        tall_file(cx, &view, path);
+        wait_until(cx, "new rows for the section", |cx| {
+            cx.update(|_, app| stream.read(app).file_is_loaded(&position.target, app))
+        });
+        draw_and_drain_test_window(cx);
+        assert_eq!(
+            stream_scroll(cx, &view).0,
+            if interrupted { manual } else { saved }
+        );
+    }
+}
+
+#[gpui::test]
+fn restoring_an_expanded_long_file_keeps_other_files_deferred(cx: &mut TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let list = super::previews::counted_stream(
+        &["large.rs".into(), "other.rs".into()],
+        FileStatusKind::Modified,
+        5_001,
+    );
+    apply_state(
+        cx,
+        &view,
+        super::previews::counted_stream(&["large.rs".into()], FileStatusKind::Modified, 5_001),
+    );
+    draw_and_drain_test_window(cx);
+    super::sections::choose_heading_action(cx, "diff_stream_card_action");
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    let saved = cx.update(|_, app| stream.read(app).capture_viewport(app).unwrap());
+    assert_eq!(
+        saved.target.file_path(),
+        Some(std::path::Path::new("large.rs"))
+    );
+    apply_state(cx, &view, super::single_file_state());
+    apply_state(cx, &view, list);
+    draw_and_drain_test_window(cx);
+    assert!(cx.update(|_, app| stream.read(app).loaded_sections().is_empty()));
+    cx.update(|_, app| stream.update(app, |stream, cx| stream.restore_viewport(saved, cx)));
+    draw_and_drain_test_window(cx);
+    let loaded = cx.update(|_, app| stream.read(app).loaded_sections());
+    assert_eq!(
+        loaded.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+        [0]
+    );
+}

@@ -393,39 +393,67 @@ fn cached_styled_text_highlights_all_query_occurrences() {
 }
 
 #[test]
-fn styled_text_word_highlight_sets_background() {
-    let theme = AppTheme::gitcomet_dark();
-    let segments = vec![CachedDiffTextSegment {
-        text: "x".into(),
-        in_word: true,
-        in_query: false,
-        syntax: SyntaxTokenKind::None,
-    }];
-    let (text, highlights) =
-        styled_text_for_diff_segments(theme, &segments, Some(crate::theme::DiffColorKind::Removed));
-    assert_eq!(text.as_ref(), "x");
-    assert_eq!(highlights.len(), 1);
-    assert!(highlights[0].1.background_color.is_some());
+fn changed_code_word_backgrounds_preserve_plain_and_syntax_colors() {
+    use crate::theme::DiffColorKind;
+
+    let segments = [
+        CachedDiffTextSegment {
+            text: "fn".into(),
+            in_word: true,
+            in_query: false,
+            syntax: SyntaxTokenKind::Keyword,
+        },
+        CachedDiffTextSegment {
+            text: " test".into(),
+            in_word: true,
+            in_query: false,
+            syntax: SyntaxTokenKind::None,
+        },
+    ];
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        for (kind, set) in [
+            (DiffColorKind::Added, theme.colors.diff.added),
+            (DiffColorKind::Removed, theme.colors.diff.removed),
+        ] {
+            let (text, highlights) = styled_text_for_diff_segments(theme, &segments, Some(kind));
+            assert_eq!(text.as_ref(), "fn test");
+            assert_eq!(highlights.len(), 2);
+            assert_eq!(
+                highlights[0].1.color,
+                Some(theme.syntax.keyword.into_color())
+            );
+            assert_eq!(highlights[1].1.color, None);
+            for (_, style) in highlights {
+                assert_eq!(
+                    style.background_color,
+                    Some(set.word_background.into_color())
+                );
+            }
+        }
+    }
 }
 
 #[test]
-fn light_word_and_search_highlights_use_paired_foregrounds() {
+fn light_conflict_word_and_search_highlights_use_paired_foregrounds() {
     let theme = AppTheme::gitcomet_light();
     let segments = vec![CachedDiffTextSegment {
-        text: "removed".into(),
+        text: "modified".into(),
         in_word: true,
         in_query: false,
         syntax: SyntaxTokenKind::None,
     }];
-    let (_text, highlights) =
-        styled_text_for_diff_segments(theme, &segments, Some(crate::theme::DiffColorKind::Removed));
+    let (_text, highlights) = styled_text_for_diff_segments(
+        theme,
+        &segments,
+        Some(crate::theme::DiffColorKind::Modified),
+    );
     assert_eq!(
         highlights[0].1.background_color,
-        Some(theme.colors.diff.removed.word_background.into_color())
+        Some(theme.colors.diff.modified.word_background.into_color())
     );
     assert_eq!(
         highlights[0].1.color,
-        Some(theme.colors.diff.removed.foreground.into_color())
+        Some(theme.colors.diff.modified.foreground.into_color())
     );
 
     let query_segments = vec![CachedDiffTextSegment {
@@ -443,36 +471,6 @@ fn light_word_and_search_highlights_use_paired_foregrounds() {
         query_highlights[0].1.color,
         Some(theme.colors.editor.search_match_foreground.into_color())
     );
-}
-
-/// The word wash is the theme's own token in both appearances, and it is
-/// resolved from the diff kind the caller already knows rather than by
-/// recognising a colour it was handed. Deriving it per renderer gave a line
-/// past `STREAMED_DIFF_TEXT_MIN_BYTES` a different colour from its
-/// neighbours; recognising it by colour paints removed words with the added
-/// wash in any theme that reuses one hue for two kinds.
-#[test]
-fn word_highlights_come_from_the_diff_palettes_own_token() {
-    use crate::theme::DiffColorKind;
-
-    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-        for (kind, set) in [
-            (DiffColorKind::Added, theme.colors.diff.added),
-            (DiffColorKind::Removed, theme.colors.diff.removed),
-            (DiffColorKind::Modified, theme.colors.diff.modified),
-        ] {
-            let (background, foreground) = word_highlight_colors(theme, kind);
-            assert_eq!(background, set.word_background, "{kind:?}");
-            // Dark carries the token as an alpha over the row and leaves the
-            // syntax colour alone; light carries it opaque, which would
-            // drown syntax colours, so the diff foreground is pinned.
-            assert_eq!(
-                foreground,
-                (!theme.is_dark).then_some(set.foreground),
-                "{kind:?}"
-            );
-        }
-    }
 }
 
 #[test]

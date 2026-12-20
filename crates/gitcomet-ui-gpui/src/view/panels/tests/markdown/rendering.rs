@@ -787,7 +787,6 @@ fn markdown_diff_preview_keeps_layout_controls_and_ignores_text_hotkeys(
         );
     });
 
-    // Text mode restores both controls, and Blame still annotates.
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
@@ -801,7 +800,11 @@ fn markdown_diff_preview_keeps_layout_controls_and_ignores_text_hotkeys(
         let _ = window.draw(app);
     });
 
-    assert!(cx.debug_bounds("diff_edit").is_some());
+    assert!(crate::view::test_support::path_menu_edit_enabled(
+        cx,
+        &view,
+        "diff_title_text"
+    ));
     let blame_bounds = cx
         .debug_bounds("diff_annotate")
         .expect("text mode should keep the blame toggle");
@@ -850,13 +853,14 @@ fn markdown_file_preview_hides_edit_actions_until_text_mode(cx: &mut gpui::TestA
             );
         });
         assert!(cx.debug_bounds("markdown_diff_view_toggle").is_some());
-        for selector in ["diff_edit", "diff_annotate"] {
-            assert_eq!(
-                cx.debug_bounds(selector).is_some(),
-                mode == RenderedPreviewMode::Source,
-                "{selector} in {mode:?}"
-            );
-        }
+        let source = mode == RenderedPreviewMode::Source;
+        assert!(cx.debug_bounds("diff_edit").is_none());
+        assert_eq!(cx.debug_bounds("diff_annotate").is_some(), source);
+        assert_eq!(
+            crate::view::test_support::path_menu_edit_enabled(cx, &view, "diff_title_text"),
+            source,
+            "Edit file in {mode:?}"
+        );
         for selector in ["file_editor_cancel", "file_editor_save"] {
             assert!(
                 cx.debug_bounds(selector).is_none(),

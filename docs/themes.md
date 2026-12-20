@@ -287,8 +287,10 @@ GitComet rejects files with misspelled tokens.
   `cursor`, `selection_background`, `search_match_background`,
   `search_match_foreground`, `bracket_match_background`,
   `occurrence_highlight_background`, `indent_guide`
-- `diff`: `added`, `removed`, `modified`; each contains `foreground`,
-  `background`, `word_background`, and `focused_background`
+- Each `diff` group (`added`, `removed`, `modified`) contains `foreground`,
+  `background`, `word_background`, and `focused_background`. Added and removed
+  lines use the group's `foreground` for line numbers. Code keeps its syntax
+  colors and uses `editor.foreground` for plain text, including changed words.
 - `tooltip`: `background`, `foreground`
 - `scrollbar`: `thumb`, `thumb_hover`, `thumb_pressed` (accepted for compatibility;
   dragged thumbs use `accent.foreground`)

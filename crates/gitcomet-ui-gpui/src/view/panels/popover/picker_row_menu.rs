@@ -36,7 +36,6 @@ pub(super) enum PickerRowMenuTarget {
     Repo(repo_picker::RepoPickerEntry),
     StashFiles(stash_prompt::FileMenu),
     StashDiff {
-        menu: DiffMenu,
         pane: Entity<DiffRenderer>,
     },
     /// A row of the branch badge's checkout picker. Reuses the menu the branch's
@@ -60,7 +59,7 @@ impl PickerRowMenuTarget {
         match self {
             Self::Repo(entry) => this.repo_picker_row_menu_model(entry),
             Self::StashFiles(menu) => menu.model(this),
-            Self::StashDiff { menu, .. } => menu.model(this, cx),
+            Self::StashDiff { .. } => context_menu::diff_actions::model(this, cx),
             Self::Branch { .. } | Self::Worktree { .. } => self
                 .popover_kind(this)
                 .and_then(|kind| this.context_menu_model(&kind, cx))
@@ -162,7 +161,7 @@ impl PopoverHost {
     /// the main comparison is in another window.
     pub(super) fn diff_menu_renderer(&self) -> &Entity<DiffRenderer> {
         match self.picker_row_menu.as_ref().map(|menu| &menu.target) {
-            Some(PickerRowMenuTarget::StashDiff { pane, .. }) => pane,
+            Some(PickerRowMenuTarget::StashDiff { pane }) => pane,
             _ => &self.diff_renderer,
         }
     }
@@ -268,7 +267,7 @@ pub(super) fn close(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
     };
     this.submenus.clear();
     this.menu_generation = this.menu_generation.wrapping_add(1);
-    if let PickerRowMenuTarget::StashDiff { pane, .. } = &menu.target {
+    if let PickerRowMenuTarget::StashDiff { pane } = &menu.target {
         pane.update(cx, |pane, cx| {
             pane.set_active_context_menu_invoker(None, cx)
         });
@@ -337,6 +336,7 @@ pub(super) fn activate(
         && matches!(
             action,
             ContextMenuAction::SetDiffContentMode { .. }
+                | ContextMenuAction::SetDiffViewMode { .. }
                 | ContextMenuAction::SetDiffEngineOverride { .. }
         );
     if !diff_menu {

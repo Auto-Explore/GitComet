@@ -9,8 +9,8 @@
 use super::{diff_selection, util};
 use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::model::{
-    AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, NavEntryId, NavigationTarget,
-    RepoId, RepoLifetime, RepoState, ViewNavDir,
+    AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, NavigationTarget, RepoId,
+    RepoLifetime, RepoState, ViewNavDir,
 };
 use crate::msg::{
     InternalMsg, Msg, NavigationMsg, RepoActionKind, RepoCommandKind, RepoExternalChange,
@@ -256,39 +256,6 @@ impl InputQueries {
         }
     }
 
-    /// What restoring `entry` of the global navigation history selects.
-    fn seek(
-        &mut self,
-        state: &AppState,
-        repos: &RepositoryRuntimes,
-        repo_id: RepoId,
-        entry: NavEntryId,
-    ) {
-        if let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id)
-            && let Some(destination) = repo.navigation.main_history.get(entry)
-            && let Some(target) = &destination.diff_target
-        {
-            self.selection(state, repos, repo_id, target, destination.content_preview);
-        }
-    }
-
-    /// An inactive tab may have missed filesystem changes since it was left.
-    fn seek_on_activation(
-        &mut self,
-        state: &AppState,
-        repos: &RepositoryRuntimes,
-        repo_id: RepoId,
-        entry: NavEntryId,
-    ) {
-        if let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id)
-            && let Some(destination) = repo.navigation.main_history.get(entry)
-            && let Some(DiffTarget::WorkingTree { path, .. }) = &destination.diff_target
-        {
-            self.queue_head(repos, repo, path);
-            self.queue_marker(repo, path);
-        }
-    }
-
     fn navigation(
         &mut self,
         state: &AppState,
@@ -301,12 +268,23 @@ impl InputQueries {
         if let NavigationMsg::Restore { cancellation, .. } = message {
             self.cancellation = Some(cancellation.clone());
         }
-        match target {
-            NavigationTarget::HistoryEntry(id) if state.active_repo == Some(repo_id) => {
-                self.seek(state, repos, repo_id, id)
-            }
+        match target.history {
             NavigationTarget::HistoryEntry(id) => {
-                self.seek_on_activation(state, repos, repo_id, id)
+                let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
+                    return;
+                };
+                let Some(snapshot) = repo.navigation.main_history.get(id) else {
+                    return;
+                };
+                let Some(file) = target.stream_file.or(snapshot.diff_target.as_ref()) else {
+                    return;
+                };
+                if state.active_repo == Some(repo_id) {
+                    self.selection(state, repos, repo_id, file, snapshot.content_preview);
+                } else if let DiffTarget::WorkingTree { path, .. } = file {
+                    self.queue_head(repos, repo, path);
+                    self.queue_marker(repo, path);
+                }
             }
             NavigationTarget::KeepHistory => self.activation(state, repos, repo_id),
             NavigationTarget::HistoryRoot => {}

@@ -3887,7 +3887,7 @@ fn preview_recovers_a_document_dropped_by_the_shared_caches(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-fn an_added_files_header_keeps_the_diff_mode_menu_and_hides_layout_controls(
+fn an_added_files_header_keeps_context_buttons_and_hides_layout_controls(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -3901,7 +3901,7 @@ fn an_added_files_header_keeps_the_diff_mode_menu_and_hides_layout_controls(
     select_with_ready_untracked_preview(cx, &view, repo_id, &workdir, file, text);
     draw_and_drain_test_window(cx);
 
-    // The stream's toggle still lives in the mode menu.
+    assert!(cx.debug_bounds("diff_stream_toggle").is_some());
     assert!(cx.debug_bounds("diff_content_mode_header").is_some());
     for control in ["diff_view_toggle", "diff_inline", "diff_split"] {
         assert!(cx.debug_bounds(control).is_none(), "{control}");

@@ -54,6 +54,7 @@ impl DiffRenderer {
         strategy: gpui::ScrollStrategy,
         columns: RevealColumns,
     ) {
+        self.cancel_history_viewport();
         if self.is_stream_section() {
             self.stream.scroll_request = Some(StreamScrollRequest::Reveal { row, strategy });
             return;
@@ -83,6 +84,7 @@ impl DiffRenderer {
 
     /// Moves both columns a page up or down; each keeps its sideways offset.
     pub(in crate::view) fn page_diff_list(&mut self, up: bool) {
+        self.cancel_history_viewport();
         if self.is_stream_section() {
             self.stream.scroll_request = Some(StreamScrollRequest::Page { up });
             return;

@@ -423,7 +423,7 @@ impl PopoverHost {
         if self.menu_generation != generation
             || mods.control
             || mods.platform
-            || mods.alt
+            || (mods.alt && (mods.shift || !key.eq_ignore_ascii_case("e")))
             || mods.function
         {
             return;
@@ -439,6 +439,20 @@ impl PopoverHost {
             .last()
             .map(|panel| panel.model.clone())
             .unwrap_or_else(|| root.clone());
+        if mods.alt {
+            if let Some(ix) = model.items.iter().position(|item| {
+                matches!(
+                    item,
+                    ContextMenuItem::Entry { action, shortcut: Some(_), disabled_reason: None, .. }
+                        if matches!(action.as_ref(), ContextMenuAction::EditFile { .. })
+                )
+            }) {
+                self.activate_menu_row(generation, depth, &model, ix, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         let selected = self.menu_selection(depth, &model);
         let navigate = matches!(
             key,

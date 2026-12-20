@@ -279,11 +279,15 @@ impl DiffRenderer {
         next: DiffContentMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.diff_content_mode != next {
-            self.set_diff_content_mode(next, cx);
+        if let Some(stream) = self.stream_body() {
+            stream.update(cx, |stream, cx| stream.reset_content_overrides(next, cx));
+            cx.notify();
         }
-        self.commands
-            .send(DiffCommand::Preference(DiffPreference::Content(next)), cx);
+        self.set_diff_content_mode(next, cx);
+        if self.hosted_decor.is_none() {
+            self.commands
+                .send(DiffCommand::Preference(DiffPreference::Content(next)), cx);
+        }
     }
 
     pub(in crate::view) fn set_diff_whitespace_mode_and_persist(

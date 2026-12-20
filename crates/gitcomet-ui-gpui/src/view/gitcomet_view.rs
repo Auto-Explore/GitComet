@@ -49,8 +49,10 @@ impl GitCometView {
             let next = Arc::clone(&model.read(cx).state);
             let previous = Arc::clone(&this.state);
             let should_quit = crate::startup_probe::observe_app_state(next.as_ref());
+            this.save_departing_viewport(&next, cx);
             let should_notify = this.apply_state_snapshot(next, cx);
             this.observe_published_place(&previous, window, cx);
+            this.bind_diff_visit(&previous);
             this.run_ordered_navigation(window, cx);
             this.sync_timeline_navigation(cx);
             this.process_filesystem_results(cx);

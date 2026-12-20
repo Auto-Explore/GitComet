@@ -289,6 +289,76 @@ async fn file_editor_marks_dirty_on_edit_and_clean_after_save(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn the_path_marks_unsaved_edits_and_exit_editing_keeps_the_buffer(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support::click_with;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store.clone(), events);
+    let dir = tempfile::tempdir().unwrap();
+    let path = Path::new("edited.txt");
+    let id = RepoId(1957);
+    std::fs::write(dir.path().join(path), "original").unwrap();
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            let mut state = editor_state(id, dir.path(), path);
+            let selected = &mut Arc::make_mut(&mut state).repos[0]
+                .file_browser
+                .selection
+                .paths;
+            selected.insert(path.to_owned());
+            selected.insert("other.txt".into());
+            push_test_state(root, state, cx);
+        });
+        renderer.update(app, |pane, cx| {
+            pane.auto_save_file_edits = false;
+            pane.ensure_file_editor_loaded(cx);
+        });
+    });
+    cx.run_until_parked();
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("diff_unsaved").is_none());
+    assert!(cx.debug_bounds("diff_edit").is_none());
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.file_editor_input.update(cx, |input, cx| {
+                assert_eq!(input.text(), "original");
+                input.replace_utf8_range(0..0, "new ", cx);
+            })
+        })
+    });
+    draw_and_drain_test_window(cx);
+    let dot = cx.debug_bounds("diff_unsaved").unwrap();
+    assert!(cx.debug_bounds("diff_title_text").unwrap().right() <= dot.left());
+    assert!(dot.right() <= cx.debug_bounds("diff_copy_path").unwrap().left());
+    click_with(cx, "diff_title_text", Default::default());
+    draw_and_drain_test_window(cx);
+    let entries = cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
+    });
+    for label in [
+        "Cut",
+        "Delete permanently",
+        "Trash",
+        "Duplicate",
+        "Add to .gitignore",
+    ] {
+        assert!(!entries.iter().any(|entry| entry == label), "{entries:?}");
+    }
+    assert!(entries.iter().any(|entry| entry == "Discard unsaved edits"));
+    click_with(cx, "context_menu_exit_editing", Default::default());
+    draw_and_drain_test_window(cx);
+    super::super::shortcuts::wait_until(cx, "editor closed", |_| {
+        !store.snapshot().repos[0].diff_state.edit_mode
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(path)).unwrap(),
+        "original"
+    );
+    assert!(cx.update(|_, app| renderer.read(app).file_edits_are_unsaved_for(id, path)));
+}
+
+#[gpui::test]
 async fn file_editor_keeps_an_unsaved_buffer_across_a_file_switch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
+pub(in super::super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
     let pane = host.diff_menu_renderer().read(cx);
     let mut model = model_for_diff_actions(
         pane.diff_comparison(),
@@ -10,6 +10,12 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
     );
+    let modes = mode_controls(pane);
+    if !modes.is_empty() {
+        model
+            .items
+            .splice(2..2, modes.into_iter().chain([ContextMenuItem::Separator]));
+    }
     if pane.structural_diff_active() {
         for item in &mut model.items {
             if let ContextMenuItem::Entry {
@@ -32,6 +38,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
             }
         }
     }
+    model.items.extend(diff_placement::submenu(pane));
     model.items.push(ContextMenuItem::Separator);
     model
         .items
@@ -53,6 +60,47 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         });
     }
     model
+}
+
+fn mode_controls(pane: &DiffRenderer) -> Vec<ContextMenuItem> {
+    let mut rows = Vec::new();
+    if pane.diff_header_shows_content() {
+        rows.push(ContextMenuItem::Segmented {
+            label: "Context".into(),
+            segments: [
+                ("diff_menu_full", DiffContentMode::Full),
+                ("diff_menu_collapsed", DiffContentMode::Collapsed),
+            ]
+            .into_iter()
+            .map(|(id, mode)| ContextMenuSegment {
+                id: id.into(),
+                label: mode.label().into(),
+                tooltip: None,
+                selected: pane.diff_content_mode == mode,
+                action: ContextMenuAction::SetDiffContentMode { mode },
+            })
+            .collect(),
+        });
+    }
+    if pane.diff_header_shows_layout() {
+        rows.push(ContextMenuItem::Segmented {
+            label: "Layout".into(),
+            segments: [
+                ("diff_menu_inline", DiffViewMode::Inline),
+                ("diff_menu_split", DiffViewMode::Split),
+            ]
+            .into_iter()
+            .map(|(id, mode)| ContextMenuSegment {
+                id: id.into(),
+                label: mode.settings_label().into(),
+                tooltip: None,
+                selected: pane.diff_view == mode,
+                action: ContextMenuAction::SetDiffViewMode { mode },
+            })
+            .collect(),
+        });
+    }
+    rows
 }
 
 pub(super) fn marker_map_entry(enabled: bool) -> ContextMenuItem {

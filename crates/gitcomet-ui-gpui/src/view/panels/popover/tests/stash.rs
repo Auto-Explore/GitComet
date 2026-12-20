@@ -430,7 +430,7 @@ fn stash_preview_and_detached_diff_keep_their_own_shortcuts(cx: &mut gpui::TestA
     assert!(cx.debug_bounds("diff_search_toggle").is_some());
     assert!(cx.debug_bounds("diff_action_menu").is_some());
     assert!(cx.debug_bounds("diff_content_mode_header").is_some());
-    assert!(cx.debug_bounds("diff_placement").is_none());
+    assert!(cx.debug_bounds("diff_stream_toggle").is_none());
 }
 
 #[gpui::test]

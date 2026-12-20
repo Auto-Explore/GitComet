@@ -766,6 +766,7 @@ fn an_exact_restore_of_a_commit_only_the_index_lists_lets_a_rebuild_drop_it() {
             repo_id: RepoId(1),
             lifetime,
             target: crate::model::NavigationTarget::HistoryEntry(entry),
+            stream_file: None,
             cancellation: CancellationToken::new(),
         }
         .into(),

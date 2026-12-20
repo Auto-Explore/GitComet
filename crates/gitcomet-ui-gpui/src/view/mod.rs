@@ -59,8 +59,14 @@ pub(in crate::view) struct PopoverRequest {
     focus_return: Option<FocusHandle>,
     new_source: bool,
     markdown_image_approval: Option<markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries, after the menu's own and above a destructive
-    /// last entry.
+    menu: MenuContext,
+}
+
+#[derive(Clone, Default)]
+struct MenuContext {
+    /// A diff heading acts on its file even inside a larger sidebar selection.
+    diff_file: Option<Box<DiffTarget>>,
+    /// An extension's entries, after the menu's own and above a destructive last entry.
     extension_items: Vec<gitcomet_extension_api::HostedMenuItem>,
 }
 
@@ -72,12 +78,17 @@ impl From<PopoverKind> for PopoverRequest {
             focus_return: None,
             new_source: false,
             markdown_image_approval: None,
-            extension_items: Vec::new(),
+            menu: MenuContext::default(),
         }
     }
 }
 
 impl PopoverRequest {
+    fn for_diff_file(mut self, target: &DiffTarget) -> Self {
+        self.menu.diff_file = Some(Box::new(target.clone()));
+        self
+    }
+
     fn image_menu(menu: image_preview::ImageMenu, invoker: SharedString) -> Self {
         PopoverKind::TextFormatMenu {
             section: mod_helpers::TextFormatMenuSection::Image(menu),
@@ -96,7 +107,7 @@ impl PopoverRequest {
         mut self,
         items: Vec<gitcomet_extension_api::HostedMenuItem>,
     ) -> Self {
-        self.extension_items = items;
+        self.menu.extension_items = items;
         self
     }
 }
@@ -306,6 +317,7 @@ mod fetch_ref;
 mod file_diff_display;
 mod file_list_controller;
 mod file_operations;
+mod file_paths;
 mod fingerprint;
 mod git_version_notice;
 pub(crate) mod history_focus;

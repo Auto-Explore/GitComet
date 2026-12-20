@@ -58,7 +58,10 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Option<DiffBarNav> {
         let repo_id = repo_id?;
-        if !self.store.policy.file_navigation || !show_diff_file_navigation(self.view_mode) {
+        if self.is_stream_section()
+            || !self.store.policy.file_navigation
+            || !show_diff_file_navigation(self.view_mode)
+        {
             return None;
         }
         if self.hosted_decor.is_some() {
@@ -279,6 +282,7 @@ impl DiffRenderer {
     pub(super) fn diff_bar(
         &self,
         repo_id: Option<RepoId>,
+        nav: Option<DiffBarNav>,
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
@@ -287,7 +291,6 @@ impl DiffRenderer {
         }
         let theme = self.theme;
         let scale = crate::ui_scale::UiScale::current(cx);
-        let nav = self.diff_bar_nav(repo_id, cx);
         let chips = self.diff_format_chips(cx);
         let image_toolbar = self.image_preview_active;
         let viewer_nav = self.diff_viewer_nav_cluster(theme, cx);

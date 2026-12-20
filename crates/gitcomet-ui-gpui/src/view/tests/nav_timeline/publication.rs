@@ -101,6 +101,7 @@ fn originless_cancels_reject_all_old_captures_and_allow_worker_updates(
             repo_id: RepoId(1),
             lifetime,
             target: NavigationTarget::KeepHistory,
+            stream_file: None,
             cancellation: token,
         });
         reduced(&store);

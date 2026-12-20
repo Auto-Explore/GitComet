@@ -3,6 +3,8 @@ use crate::diff_session::DiffStreamMsg;
 use crate::model::{DiffSelectionMode, StreamScope};
 use gitcomet_core::domain::RepoStatus;
 
+mod navigation;
+
 const REPO: RepoId = RepoId(1);
 
 fn modified(path: &str) -> FileStatus {

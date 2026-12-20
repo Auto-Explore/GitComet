@@ -616,6 +616,25 @@ fn click_menu_over_copy_notice(
     cx.run_until_parked();
 }
 
+pub(in crate::view) fn path_menu_edit_enabled(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    path: &'static str,
+) -> bool {
+    click_with(cx, path, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let enabled = cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            let enabled = host.menu_edit_enabled(cx);
+            host.close_popover(cx);
+            enabled
+        })
+    });
+    redraw(cx);
+    enabled
+}
+
 pub(in crate::view) fn assert_diff_menu_over_copy_notice(
     cx: &mut gpui::VisualTestContext,
     diff: &Entity<DiffRenderer>,
@@ -623,12 +642,7 @@ pub(in crate::view) fn assert_diff_menu_over_copy_notice(
 ) {
     click_menu_over_copy_notice(cx, selector, |anchor, window, app| {
         diff.update(app, |pane, cx| {
-            pane.open_popover_at(
-                PopoverKind::DiffMenu(DiffMenu::ContentMode),
-                anchor,
-                window,
-                cx,
-            );
+            pane.open_popover_at(PopoverKind::DiffMenu, anchor, window, cx);
         });
     });
     redraw(cx);

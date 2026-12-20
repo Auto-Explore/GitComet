@@ -6,7 +6,7 @@ use super::files::Section;
 use crate::view::file_list_controller::{layout_for, mode_for};
 use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPopoverAnchor};
 use crate::view::rows::FileListId;
-use crate::view::{DiffMenu, GitCometTooltipExt as _, PopoverKind, StatusSection, svg_icon};
+use crate::view::{GitCometTooltipExt as _, PopoverKind, StatusSection, svg_icon};
 use gpui::{Div, Pixels, Window, div, prelude::*};
 use std::rc::Rc;
 
@@ -24,9 +24,7 @@ pub(super) fn diff_commands(owner: gpui::WeakEntity<PopoverHost>) -> DiffCommand
             else {
                 return;
             };
-            let PopoverKind::DiffMenu(menu @ (DiffMenu::ContentMode | DiffMenu::Actions)) =
-                request.kind
-            else {
+            let PopoverKind::DiffMenu = request.kind else {
                 return;
             };
             let _ = owner.update(app, |host, cx| {
@@ -43,7 +41,7 @@ pub(super) fn diff_commands(owner: gpui::WeakEntity<PopoverHost>) -> DiffCommand
                 });
                 picker_row_menu::open(
                     host,
-                    picker_row_menu::PickerRowMenuTarget::StashDiff { menu, pane },
+                    picker_row_menu::PickerRowMenuTarget::StashDiff { pane },
                     0,
                     position,
                     cx,
