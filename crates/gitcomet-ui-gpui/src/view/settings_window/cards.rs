@@ -865,10 +865,29 @@ impl SettingsWindowView {
                         "When S, U, the gutter buttons, a diff menu or Discard leaves the open file with no changes in its list, the diff opens the next file in that list, or the previous one at the end. When off, the diff stays on the file, or closes if you discarded the whole file. Space and the Stage/Unstage button move to the next file either way.",
                     ),
             )
+            .child(self.info_row(
+                "settings_window_commit_summary_warning",
+                "Commit summary warning (columns)",
+                div()
+                    .w(ui_scale::design_px(NUMBER_INPUT_WIDTH_PX, cx))
+                    .child(self.commit_summary_warning_input.clone()),
+                theme,
+            ))
+            .child(self.info_row(
+                "settings_window_commit_line_limit",
+                "Commit message line limit (columns)",
+                div()
+                    .w(ui_scale::design_px(NUMBER_INPUT_WIDTH_PX, cx))
+                    .child(self.commit_line_limit_input.clone()),
+                theme,
+            ))
+            .when_some(self.commit_limit_error, |card, error| {
+                card.child(self.field_error("settings_window_commit_limit_error", error, theme))
+            })
             .child(
                 self.toggle_row(
                     "settings_window_commit_message_auto_wrap",
-                    "Wrap commit messages at 72 columns as you type",
+                    "Wrap commit descriptions as you type",
                     self.commit_message_auto_wrap,
                     theme,
                 )
@@ -1805,7 +1824,7 @@ impl SettingsWindowView {
                 "settings_window_auto_fetch_interval",
                 "Fetch interval (minutes)",
                 div()
-                    .w(ui_scale::design_px(AUTO_FETCH_INTERVAL_INPUT_WIDTH_PX, cx))
+                    .w(ui_scale::design_px(NUMBER_INPUT_WIDTH_PX, cx))
                     .child(self.auto_fetch_interval_input.clone()),
                 theme,
             ))

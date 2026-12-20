@@ -4,6 +4,7 @@ use crate::session_writes::SettingsDraft;
 use crate::ui_scale;
 use crate::view::external_tools::ExternalTool;
 use crate::view::preference_change::PreferenceChange;
+use crate::view::preferences::CommitMessageLimits;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_core::process::{
     GitExecutablePreference, GitRuntimeState, current_git_runtime, select_git_executable_path,
@@ -24,7 +25,7 @@ const SETTINGS_WINDOW_MIN_WIDTH_PX: f32 = 620.0;
 const SETTINGS_WINDOW_MIN_HEIGHT_PX: f32 = 460.0;
 const SETTINGS_WINDOW_DEFAULT_WIDTH_PX: f32 = 1120.0;
 const SETTINGS_WINDOW_DEFAULT_HEIGHT_PX: f32 = 860.0;
-const AUTO_FETCH_INTERVAL_INPUT_WIDTH_PX: f32 = 80.0;
+const NUMBER_INPUT_WIDTH_PX: f32 = 80.0;
 
 fn settings_window_title() -> String {
     format!(
@@ -509,7 +510,8 @@ impl SettingsCategory {
             }
             Self::ChangeTracking => {
                 "change tracking untracked files open next file automatically stage unstage discard last change \
-                 submodules submodule pointer checkout follow move"
+                 submodules submodule pointer checkout follow move \
+                 commit summary warning commit message line limit columns auto wrap commit descriptions"
             }
             Self::Diff => {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case reveal whitespace characters \
@@ -693,6 +695,11 @@ pub(crate) struct SettingsWindowView {
     auto_save_file_edits: bool,
     open_next_file_after_last_change: bool,
     commit_message_auto_wrap: bool,
+    commit_message_limits: CommitMessageLimits,
+    commit_summary_warning_input: Entity<components::TextInput>,
+    commit_line_limit_input: Entity<components::TextInput>,
+    commit_limit_error: Option<&'static str>,
+    _commit_limit_subscriptions: Vec<gpui::Subscription>,
     remote_url_policy: RemoteUrlPolicy,
     remote_markdown_image_policy: RemoteMarkdownImagePolicy,
     check_for_updates_on_startup: bool,
@@ -1223,6 +1230,7 @@ impl SettingsWindowView {
         let open_next_file_after_last_change =
             ui_preferences.staging.open_next_file_after_last_change;
         let commit_message_auto_wrap = ui_preferences.staging.commit_message_auto_wrap;
+        let commit_message_limits = ui_preferences.staging.commit_message_limits;
         let remote_url_policy = ui_preferences.security.remote_url_policy;
         let remote_markdown_image_policy = ui_preferences.security.remote_markdown_images;
         let check_for_updates_on_startup = ui_preferences.security.check_for_updates_on_startup;
@@ -1442,6 +1450,33 @@ impl SettingsWindowView {
             })
             .collect();
 
+        let [commit_summary_warning_input, commit_line_limit_input] = [
+            commit_message_limits.summary_warning,
+            commit_message_limits.line_limit,
+        ]
+        .map(|value| {
+            let input = components::TextInput::single_line("", cx);
+            input.update(cx, |input, cx| input.set_text(value.to_string(), cx));
+            input
+        });
+        let mut commit_limit_subscriptions = Vec::new();
+        for input in [&commit_summary_warning_input, &commit_line_limit_input] {
+            let focus = input.read(cx).focus_handle();
+            commit_limit_subscriptions.push(cx.observe(input, |this, input, cx| {
+                let (enter, escape) = input.update(cx, |input, _| {
+                    (input.take_enter_pressed(), input.take_escape_pressed())
+                });
+                if enter {
+                    this.apply_commit_limits(cx);
+                } else if escape {
+                    this.reset_commit_limit_inputs(cx);
+                }
+            }));
+            commit_limit_subscriptions.push(cx.on_blur(&focus, window, |_, window, cx| {
+                cx.defer_in(window, |this, _, cx| this.apply_commit_limits(cx));
+            }));
+        }
+
         let auto_fetch_interval_input = cx.new(|cx| {
             let mut input = components::TextInput::new(components::TextInputOptions::default(), cx);
             input.set_submit_on_enter(true);
@@ -1571,6 +1606,11 @@ impl SettingsWindowView {
             auto_save_file_edits,
             open_next_file_after_last_change,
             commit_message_auto_wrap,
+            commit_message_limits,
+            commit_summary_warning_input,
+            commit_line_limit_input,
+            commit_limit_error: None,
+            _commit_limit_subscriptions: commit_limit_subscriptions,
             remote_url_policy,
             remote_markdown_image_policy,
             check_for_updates_on_startup,
