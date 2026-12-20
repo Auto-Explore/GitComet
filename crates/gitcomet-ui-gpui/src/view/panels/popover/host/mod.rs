@@ -1306,13 +1306,27 @@ impl PopoverHost {
         else {
             return true;
         };
-        old.diff_target != new.diff_target
+        if old.diff_target != new.diff_target
             || old.diff_target_rev != new.diff_target_rev
-            || old.diff_rev != new.diff_rev
-            || old.diff_file_rev != new.diff_file_rev
             || old.inline_submodule_diff_rev != new.inline_submodule_diff_rev
             || old.content_preview != new.content_preview
             || old.edit_mode != new.edit_mode
+        {
+            return true;
+        }
+
+        // A session publishes its patch and file separately. Its path menu
+        // belongs to the whole load, while row actions and confirmations
+        // depend on the exact content that was shown.
+        if let Some(binding) = self.store.binding
+            && self.menu.diff_file.is_some()
+            && self.popover.as_ref().is_some_and(popover_is_context_menu)
+        {
+            return current.diff_sessions[&binding.view].generation
+                != next.diff_sessions[&binding.view].generation;
+        }
+        old.diff_rev != new.diff_rev
+            || old.diff_file_rev != new.diff_file_rev
             || new.diff_reload_in_flight
     }
 

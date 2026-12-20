@@ -48,22 +48,93 @@ fn an_extension_can_open_history_at_every_side_and_keep_the_last_choice(
     }
 }
 
-#[gpui::test]
-fn a_side_diff_only_offers_toolbar_actions_its_extension_allows(cx: &mut gpui::TestAppContext) {
-    let (_directory, store, view, cx) = open_repository(cx);
-    let (list_id, changes) = open_changes_view(cx, &view, &store);
+fn open_side_diff(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    store: &AppStore,
+) -> DiffPane {
+    let (list_id, changes) = open_changes_view(cx, view, store);
     click_debug_selector(
         cx,
         selector(format!("hosted_file_list_{list_id}_file_a.rs")),
     );
-    settle(cx, &view, &store, "the current pane", |cx| {
+    settle(cx, view, store, "the current pane", |cx| {
         cx.debug_bounds("diff_inline").is_some()
     });
     click_debug_selector(cx, "example_changes_diff_position");
-    publish(cx, &view, store.snapshot());
+    publish(cx, view, store.snapshot());
     click_debug_selector(cx, "context_menu_left_edge");
+    publish(cx, view, store.snapshot());
+    cx.update(|_, app| changes.read(app).current().unwrap().clone())
+}
+
+#[gpui::test]
+fn the_side_diff_path_menu_survives_its_file_loading_but_not_a_reload(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_state::diff_session::DiffSession;
+
+    let (_directory, store, view, cx) = open_repository(cx);
+    let pane = open_side_diff(cx, &view, &store);
+    settle(cx, &view, &store, "the comparison", |cx| {
+        cx.update(|_, app| !pane.is_loading(app))
+    });
+    let renderer = hosted_renderer(cx, &pane);
+    let id = cx.update(|_, app| renderer.read(app).store.binding.unwrap().view);
+    let mut session = store.snapshot().repos[0].diff_sessions[&id].clone();
+    let show = |cx: &mut gpui::VisualTestContext, session: &mut DiffSession| {
+        session.rev += 1;
+        session.diff_state_rev = session.rev;
+        let mut state = (*store.snapshot()).clone();
+        Arc::make_mut(&mut state.repos[0].diff_sessions).insert(id, session.clone());
+        let state = Arc::new(state);
+        store.replace_snapshot_for_test(state.clone());
+        publish(cx, &view, state);
+    };
+    // Replay the patch and file arrivals separately while the path menu is open.
+    let patch = std::mem::replace(&mut session.diff, Loadable::Loading);
+    let file = std::mem::replace(&mut session.diff_file, Loadable::Loading);
+    session.diff_reload_in_flight = true;
+    show(cx, &mut session);
+    let mut policy = DiffPanePolicy::default();
+    policy.allow_edit = false;
+    cx.update(|_, app| pane.set_policy(policy, app));
+    click_debug_selector(cx, "diff_title_text");
+    let menu = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("context_menu_copy_absolute_path").is_some()
+    };
     publish(cx, &view, store.snapshot());
-    let pane = cx.update(|_, app| changes.read(app).current().unwrap().clone());
+    assert!(menu(cx), "the file menu opens while loading");
+
+    session.diff = patch;
+    session.diff_rev += 1;
+    show(cx, &mut session);
+    assert!(menu(cx), "the patch belongs to the same file");
+    session.diff_file = file;
+    session.diff_file_rev += 1;
+    session.diff_reload_in_flight = false;
+    show(cx, &mut session);
+    assert!(menu(cx), "the file text belongs to the same load");
+
+    // Pane policy changes without another store publication.
+    assert!(cx.debug_bounds("context_menu_edit_file").is_none());
+    policy.allow_edit = true;
+    cx.update(|_, app| pane.set_policy(policy, app));
+    assert!(test_support::scheduled_frames_show(
+        cx,
+        "context_menu_edit_file"
+    ));
+
+    session.generation += 1;
+    session.diff_reload_in_flight = true;
+    show(cx, &mut session);
+    assert!(!menu(cx), "a new load invalidates the old menu");
+}
+
+#[gpui::test]
+fn a_side_diff_only_offers_toolbar_actions_its_extension_allows(cx: &mut gpui::TestAppContext) {
+    let (_directory, store, view, cx) = open_repository(cx);
+    let pane = open_side_diff(cx, &view, &store);
     for (edit, annotate) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut policy = DiffPanePolicy::default();
         policy.allow_edit = edit;
