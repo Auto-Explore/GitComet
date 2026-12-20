@@ -407,6 +407,13 @@ impl WindowHostImpl for SettingsHost {
         });
         Ok(())
     }
+    fn progress(
+        &self,
+        _spec: gitcomet_extension_api::ProgressCardSpec,
+        _cx: &mut App,
+    ) -> Result<gitcomet_extension_api::ProgressCard, HostError> {
+        Err(HostError::Unsupported)
+    }
     fn open_window(
         &self,
         title: SharedString,
@@ -428,6 +435,14 @@ impl WindowHostImpl for SettingsHost {
             crate::view::platform_open::Launch::Path(path.to_path_buf()),
             cx,
         )
+    }
+    fn request_restart(
+        &self,
+        executable: std::path::PathBuf,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        crate::view::extension_host::request_restart(executable, cx)
     }
 
     fn workspace_state(

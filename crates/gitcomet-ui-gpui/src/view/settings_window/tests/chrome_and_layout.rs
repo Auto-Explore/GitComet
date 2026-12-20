@@ -13,13 +13,31 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
         );
     });
     let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
-    for (scope, click_cancel) in [
-        (CloseScope::Window, false),
-        (CloseScope::Window, true),
-        (CloseScope::Application, false),
-        (CloseScope::Application, true),
+    use crate::app::PendingRestart;
+    let into = || PendingRestart::Restart {
+        executable: Some("/opt/example/example-app".into()),
+    };
+    for (scope, click_cancel, pending) in [
+        (
+            CloseScope::Window,
+            false,
+            PendingRestart::Restart { executable: None },
+        ),
+        (CloseScope::Window, true, into()),
+        (
+            CloseScope::Application,
+            false,
+            PendingRestart::Restart { executable: None },
+        ),
+        (
+            CloseScope::Application,
+            true,
+            PendingRestart::Restart { executable: None },
+        ),
+        (CloseScope::Application, false, into()),
+        (CloseScope::Application, true, into()),
     ] {
-        cx.update(|_, app| gitcomet_ui_kit::globals::set(app, crate::app::PendingRestart(true)));
+        cx.update(|_, app| gitcomet_ui_kit::globals::set(app, pending));
         settings.update(cx, |view, cx| {
             view.confirm_close(scope, vec!["Running operation".into()], cx)
         });
@@ -37,7 +55,7 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
             assert_eq!(
                 app.try_read_global::<crate::app::PendingRestart>()
                     .expect("PendingRestart global")
-                    .0,
+                    .is_pending(),
                 scope == CloseScope::Window
             );
             assert!(settings.read(app).extension_dialog.is_none());

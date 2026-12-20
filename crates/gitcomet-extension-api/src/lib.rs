@@ -46,7 +46,9 @@ pub use navigation::{
 };
 pub mod panes;
 pub mod presentation;
+pub mod progress;
 pub use presentation::{HostedAction, HostedMenuItem, NotificationKind};
+pub use progress::{ProgressCard, ProgressCardSpec, ProgressDetail, ProgressUpdate};
 #[cfg(feature = "test-support")]
 pub mod fake_host;
 pub mod registry;

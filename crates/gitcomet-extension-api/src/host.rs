@@ -540,6 +540,14 @@ pub trait WindowHostImpl {
         cx: &mut App,
     ) -> Result<(), HostError>;
 
+    /// Shows a progress card until its handle closes or drops. A window
+    /// with no place for one answers [`HostError::Unsupported`].
+    fn progress(
+        &self,
+        spec: crate::ProgressCardSpec,
+        cx: &mut App,
+    ) -> Result<crate::ProgressCard, HostError>;
+
     /// Opens a window of its own showing `content`, titled `title`.
     fn open_window(
         &self,
@@ -555,6 +563,9 @@ pub trait WindowHostImpl {
     fn open_url(&self, url: &str, cx: &mut App) -> Result<(), HostError>;
 
     fn open_path(&self, path: &Path, cx: &mut App) -> Result<(), HostError>;
+
+    /// Quits through the close guards, then starts `executable`.
+    fn request_restart(&self, executable: PathBuf, cx: &mut App) -> Result<(), HostError>;
 
     /// The extension's saved state for this window's workspace.
     fn workspace_state(
@@ -1257,6 +1268,18 @@ impl WindowHost {
         self.toast(crate::NotificationKind::Error, message, actions, cx)
     }
 
+    /// Shows a progress card for the extension's own long work, drawn as
+    /// the host draws fetch and pull. Update it through the handle; closing or
+    /// dropping the handle removes the card. A Settings window has no place
+    /// for one and answers [`HostError::Unsupported`].
+    pub fn progress(
+        &self,
+        spec: crate::ProgressCardSpec,
+        cx: &mut App,
+    ) -> Result<crate::ProgressCard, HostError> {
+        self.0.progress(spec, cx)
+    }
+
     /// Opens a window of its own showing `content`, such as a pane's view
     /// popped out of the extension's layout (mount a view in one window at a
     /// time). It closes with this window; `on_closed` runs once when it
@@ -1287,6 +1310,19 @@ impl WindowHost {
     /// Opens `path` with its default application, like [`Self::open_url`].
     pub fn open_path(&self, path: &Path, cx: &mut App) -> Result<(), HostError> {
         self.0.open_path(path, cx)
+    }
+
+    /// Quits the application once this update ends, as the user's own quit
+    /// does, then starts `executable`: the installed path of a build an
+    /// update has just put in place. The running process cannot stand in for
+    /// it, since its own path may by then name the file that was replaced.
+    ///
+    /// Every close guard is asked first, and cancelling one's prompt cancels
+    /// the restart. The caller answers for the file being there to start: the
+    /// host checks only that the path is absolute, and a relative one is
+    /// [`HostError::InvalidRequest`].
+    pub fn request_restart(&self, executable: PathBuf, cx: &mut App) -> Result<(), HostError> {
+        self.0.request_restart(executable, cx)
     }
 
     pub fn workspace_state(

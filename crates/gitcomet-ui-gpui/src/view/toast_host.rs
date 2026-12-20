@@ -1,6 +1,7 @@
+use super::hosted_progress::HostedProgress;
 use super::operation_progress::{
     MAINTENANCE_RECOMMENDATION_TEXT, MaintenanceRecommendation, OperationProgress,
-    OperationProgressDetail,
+    OperationProgressDetail, ProgressCardFace,
 };
 use super::*;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
@@ -84,13 +85,16 @@ pub(super) struct ToastHost {
     submodule_add_progress: Vec<SubmoduleAddProgressState>,
     hook_progress: Vec<HookProgressToast>,
     operation_progress: Vec<OperationProgress>,
+    /// Extensions' cards, oldest first.
+    hosted_progress: Vec<HostedProgress>,
     /// Asked until answered: never expires and is never pushed out of view.
     maintenance_recommendations: Vec<MaintenanceRecommendation>,
     /// Questions waiting for an answer, such as a passphrase git needs. Like
     /// the maintenance recommendations they never expire and are never
     /// pushed out of view.
     prompts: Vec<PromptToast>,
-    /// Repaints elapsed times while an operation card is up.
+    /// Repaints elapsed times while an operation's or an extension's card is
+    /// up, and takes away a card whose handle was dropped.
     progress_ticker: Option<gpui::Task<()>>,
     /// Progress remains live while Activity is open, but compact progress for
     /// the repository represented by that dialog must not render behind it.
@@ -328,6 +332,7 @@ impl ToastHost {
             submodule_add_progress: Vec::new(),
             hook_progress: Vec::new(),
             operation_progress: Vec::new(),
+            hosted_progress: Vec::new(),
             maintenance_recommendations: Vec::new(),
             prompts: Vec::new(),
             progress_ticker: None,
@@ -968,7 +973,11 @@ impl ToastHost {
             self.operation_progress = next;
             cx.notify();
         }
-        if self.operation_progress.is_empty() {
+        self.sync_progress_ticker(cx);
+    }
+
+    fn sync_progress_ticker(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.operation_progress.is_empty() && self.hosted_progress.is_empty() {
             self.progress_ticker = None;
         } else if self.progress_ticker.is_none()
             && crate::ui_runtime::current().uses_progress_ticker()
@@ -978,12 +987,63 @@ impl ToastHost {
                     cx.background_executor()
                         .timer(std::time::Duration::from_secs(1))
                         .await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    let ticked = this.update(cx, |host, cx| {
+                        host.drop_released_progress(cx);
+                        cx.notify();
+                    });
+                    if ticked.is_err() {
                         break;
                     }
                 }
             }));
         }
+    }
+
+    /// An extension's card, shown until [`Self::close_hosted_progress`] or
+    /// until `released` is set.
+    pub(in crate::view) fn open_hosted_progress(
+        &mut self,
+        id: u64,
+        spec: gitcomet_extension_api::ProgressCardSpec,
+        released: std::rc::Rc<std::cell::Cell<bool>>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.hosted_progress.push(HostedProgress::new(
+            id,
+            spec,
+            std::time::SystemTime::now(),
+            released,
+        ));
+        self.sync_progress_ticker(cx);
+        cx.notify();
+    }
+
+    pub(in crate::view) fn set_hosted_progress(
+        &mut self,
+        id: u64,
+        update: gitcomet_extension_api::ProgressUpdate,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(card) = self.hosted_progress.iter_mut().find(|card| card.id == id) {
+            card.set(update, std::time::Instant::now());
+            cx.notify();
+        }
+    }
+
+    pub(in crate::view) fn close_hosted_progress(&mut self, id: u64, cx: &mut gpui::Context<Self>) {
+        self.hosted_progress.retain(|card| card.id != id);
+        self.sync_progress_ticker(cx);
+        cx.notify();
+    }
+
+    fn drop_released_progress(&mut self, cx: &mut gpui::Context<Self>) {
+        self.hosted_progress.retain(|card| !card.is_released());
+        self.sync_progress_ticker(cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn hosted_progress_for_tests(&self) -> &[HostedProgress] {
+        &self.hosted_progress
     }
 
     pub(super) fn sync_maintenance_recommendations(
@@ -1276,22 +1336,17 @@ impl ToastHost {
     fn render_operation_progress_header(
         theme: AppTheme,
         ui_scale: crate::ui_scale::UiScale,
-        progress: &OperationProgress,
-        now: std::time::SystemTime,
+        face: &ProgressCardFace<'_>,
         accent: gpui::Rgba,
         actions: gpui::Div,
     ) -> gpui::Div {
-        let operation_id = progress.operation_id;
+        let (selector, id) = (face.selector, face.id);
         div()
             .w_full()
             .flex()
             .items_center()
             .gap_2()
-            .child(svg_spinner(
-                ("operation_progress_spinner", operation_id.0),
-                accent,
-                ui_scale.px(16.0),
-            ))
+            .child(svg_spinner((face.spinner, id), accent, ui_scale.px(16.0)))
             .child(
                 div()
                     .flex_1()
@@ -1306,7 +1361,7 @@ impl ToastHost {
                             .font_weight(FontWeight::BOLD)
                             .overflow_hidden()
                             .text_ellipsis()
-                            .child(progress.title()),
+                            .child(face.title.clone()),
                     )
                     .child(
                         div()
@@ -1316,21 +1371,19 @@ impl ToastHost {
                             .text_color(theme.colors.foreground.secondary)
                             .overflow_hidden()
                             .text_ellipsis()
-                            .child(progress.subtitle.clone()),
+                            .child(face.subtitle.to_string()),
                     ),
             )
             .child(
                 div()
-                    .debug_selector(move || {
-                        format!("operation_progress_elapsed_{}", operation_id.0)
-                    })
+                    .debug_selector(move || format!("{selector}_elapsed_{id}"))
                     .flex_none()
                     .font_family(UI_MONOSPACE_FONT_FAMILY)
                     .font_features(gpui::FontFeatures::disable_ligatures())
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .whitespace_nowrap()
-                    .child(progress.elapsed(now)),
+                    .child(face.elapsed.clone()),
             )
             .child(actions)
     }
@@ -1338,26 +1391,26 @@ impl ToastHost {
     fn render_operation_progress_phase_row(
         window: &mut Window,
         theme: AppTheme,
-        progress: &OperationProgress,
+        face: &ProgressCardFace<'_>,
         accent: gpui::Rgba,
         inline_count: Option<u64>,
     ) -> gpui::Div {
-        let operation_id = progress.operation_id;
-        let percent_sample = if progress.is_estimated() {
+        let (selector, id) = (face.selector, face.id);
+        let percent_sample = if face.estimated {
             PROGRESS_ESTIMATED_PERCENT_SAMPLE
         } else {
             PROGRESS_PERCENT_SAMPLE
         };
         let percent_width =
             monospace_sample_width(window, theme, 14.0, FontWeight::SEMIBOLD, percent_sample);
-        let right_slot = match (progress.percent_label(), inline_count) {
+        let right_slot = match (face.percent_label(), inline_count) {
             (Some(percent_label), _) => {
                 render_steady_percent(percent_width, percent_label, move || {
-                    format!("operation_progress_percent_{}", operation_id.0)
+                    format!("{selector}_percent_{id}")
                 })
             }
             (None, Some(count)) => div()
-                .debug_selector(move || format!("operation_progress_count_{}", operation_id.0))
+                .debug_selector(move || format!("{selector}_count_{id}"))
                 .flex_none()
                 .font_family(UI_MONOSPACE_FONT_FAMILY)
                 .font_features(gpui::FontFeatures::disable_ligatures())
@@ -1366,7 +1419,7 @@ impl ToastHost {
                 .child(count.to_string()),
             (None, None) => {
                 render_steady_percent(percent_width, PROGRESS_PLACEHOLDER.to_string(), move || {
-                    format!("operation_progress_percent_{}", operation_id.0)
+                    format!("{selector}_percent_{id}")
                 })
             }
         };
@@ -1385,7 +1438,7 @@ impl ToastHost {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(progress.phase().to_string()),
+                    .child(face.phase.to_string()),
             )
             .child(right_slot)
     }
@@ -1395,17 +1448,26 @@ impl ToastHost {
     fn render_operation_progress_detail_row(
         window: &mut Window,
         theme: AppTheme,
-        operation_id: GitOperationId,
+        (selector, id): (&'static str, u64),
         detail: Option<OperationProgressDetail<'_>>,
     ) -> gpui::Div {
         let base = div()
-            .debug_selector(move || format!("operation_progress_output_{}", operation_id.0))
+            .debug_selector(move || format!("{selector}_output_{id}"))
             .w_full()
             .font_family(UI_MONOSPACE_FONT_FAMILY)
             .font_features(gpui::FontFeatures::disable_ligatures())
             .text_size(theme.ui_text(12.0))
             .text_color(theme.colors.foreground.secondary);
 
+        let metric_width = |sample: &str, window: &mut Window| {
+            monospace_sample_width(window, theme, 12.0, FontWeight::NORMAL, sample)
+        };
+        let bytes_width = metric_width(PROGRESS_BYTES_SAMPLE, window);
+        let speed_width = metric_width(PROGRESS_SPEED_SAMPLE, window);
+
+        // Git reports the bytes moved beside its object count; an extension's
+        // two sizes are the count itself, so its row has no bytes cell.
+        let mut has_bytes_cell = true;
         let (count, transferred, throughput) = match detail {
             Some(OperationProgressDetail::Raw(line)) => {
                 return base
@@ -1419,42 +1481,49 @@ impl ToastHost {
                 total,
                 transferred,
                 throughput,
-            }) => (Some((count, total)), transferred, throughput),
+            }) => {
+                let (count, total) = (count.to_string(), total.to_string());
+                let width = metric_width(&"8".repeat(total.len().max(count.len())), window);
+                (
+                    Some((count, format!("/{total}"), width)),
+                    transferred,
+                    throughput,
+                )
+            }
+            Some(OperationProgressDetail::Bytes {
+                done,
+                total,
+                throughput,
+            }) => {
+                has_bytes_cell = false;
+                (
+                    Some((done.to_string(), format!(" of {total}"), bytes_width)),
+                    None,
+                    throughput,
+                )
+            }
             Some(OperationProgressDetail::Count(_)) | None => (None, None, None),
         };
-        let metric_width = |sample: &str, window: &mut Window| {
-            monospace_sample_width(window, theme, 12.0, FontWeight::NORMAL, sample)
-        };
-        let bytes_width = metric_width(PROGRESS_BYTES_SAMPLE, window);
-        let speed_width = metric_width(PROGRESS_SPEED_SAMPLE, window);
 
         let count_cell = div()
-            .debug_selector(move || format!("operation_progress_count_{}", operation_id.0))
+            .debug_selector(move || format!("{selector}_count_{id}"))
             .flex_none()
             .flex()
             .items_center()
             .whitespace_nowrap();
         let count_cell = match count {
-            Some((count, total)) => {
-                let count_str = count.to_string();
-                let total_str = total.to_string();
-                let done_width =
-                    metric_width(&"8".repeat(total_str.len().max(count_str.len())), window);
-                count_cell
-                    .child(div().w(done_width).flex().justify_end().child(count_str))
-                    .child(
-                        div()
-                            .debug_selector(move || {
-                                format!("operation_progress_total_{}", operation_id.0)
-                            })
-                            .child(format!("/{total_str}")),
-                    )
-            }
+            Some((done, total, done_width)) => count_cell
+                .child(div().w(done_width).flex().justify_end().child(done))
+                .child(
+                    div()
+                        .debug_selector(move || format!("{selector}_total_{id}"))
+                        .child(total),
+                ),
             None => count_cell.child(PROGRESS_PLACEHOLDER),
         };
-        let metric = |selector: &'static str, width: Pixels, value: Option<&str>| {
+        let metric = |name: &'static str, width: Pixels, value: Option<&str>| {
             div()
-                .debug_selector(move || format!("operation_progress_{selector}_{}", operation_id.0))
+                .debug_selector(move || format!("{selector}_{name}_{id}"))
                 .min_w(width)
                 .flex()
                 .justify_end()
@@ -1476,7 +1545,9 @@ impl ToastHost {
                     .items_center()
                     .gap_3()
                     .whitespace_nowrap()
-                    .child(metric("bytes", bytes_width, transferred))
+                    .when(has_bytes_cell, |row| {
+                        row.child(metric("bytes", bytes_width, transferred))
+                    })
                     .child(metric("speed", speed_width, throughput)),
             )
     }
@@ -1556,40 +1627,91 @@ impl ToastHost {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
+        let face = progress.face(now);
+        let actions = self.render_operation_progress_actions(theme, progress, cx);
+        self.render_progress_card(face, actions, window, cx)
+    }
+
+    /// An extension's card: the same face, with the extension's own stop.
+    fn render_hosted_progress_toast(
+        &self,
+        progress: &HostedProgress,
+        now: std::time::SystemTime,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = AppTheme::current(cx);
+        let id = progress.id;
+        let face = ProgressCardFace {
+            selector: "hosted_progress",
+            spinner: "hosted_progress_spinner",
+            id,
+            title: progress.spec.title.clone(),
+            subtitle: &progress.spec.subtitle,
+            elapsed: progress.elapsed(now),
+            explanation: None,
+            phase: progress.phase(),
+            percent: progress.percent(),
+            estimated: false,
+            detail: progress.detail(),
+        };
+        let actions = div()
+            .flex_none()
+            .when_some(progress.spec.stop.clone(), |actions, stop| {
+                actions.child(
+                    components::Button::new(
+                        format!("hosted_progress_stop_{id}"),
+                        stop.label().clone(),
+                    )
+                    .style(components::ButtonStyle::Transparent)
+                    .borderless()
+                    .on_click(theme, cx, move |_this, _e, _w, cx| stop.invoke(cx))
+                    .debug_selector(move || format!("hosted_progress_stop_{id}")),
+                )
+            });
+        self.render_progress_card(face, actions, window, cx)
+    }
+
+    /// The card fetch, pull and an extension's own work share.
+    fn render_progress_card(
+        &self,
+        face: ProgressCardFace<'_>,
+        actions: gpui::Div,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = AppTheme::current(cx);
         let ui_scale = crate::ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
-        let operation_id = progress.operation_id;
+        let (selector, id) = (face.selector, face.id);
         let accent = theme.colors.accent.foreground;
-        let percent = progress.progress.as_ref().and_then(|meter| meter.percent);
-        let detail = progress.detail();
-        let inline_count = match (&percent, &detail) {
+        let inline_count = match (&face.percent, &face.detail) {
             (None, Some(OperationProgressDetail::Count(count))) => Some(*count),
             _ => None,
         };
-        let detail = if inline_count.is_some() { None } else { detail };
+        let detail = if inline_count.is_some() {
+            None
+        } else {
+            face.detail.clone()
+        };
         let fill_ratio =
-            crate::view::clone_progress::clone_progress_fill_ratio(percent.unwrap_or(0));
+            crate::view::clone_progress::clone_progress_fill_ratio(face.percent.unwrap_or(0));
 
         let content = div()
-            .debug_selector(move || format!("operation_progress_toast_{}", operation_id.0))
+            .debug_selector(move || format!("{selector}_toast_{id}"))
             .w_full()
             .flex()
             .flex_col()
             .gap_1p5()
             .child(Self::render_operation_progress_header(
-                theme,
-                ui_scale,
-                progress,
-                now,
-                accent,
-                self.render_operation_progress_actions(theme, progress, cx),
+                theme, ui_scale, &face, accent, actions,
             ))
-            .when_some(progress.explanation(), |this, explanation| {
+            .when_some(face.explanation, |this, explanation| {
                 this.child(div().text_size(theme.ui_text(14.0)).child(explanation))
             })
             .child(Self::render_operation_progress_phase_row(
                 window,
                 theme,
-                progress,
+                &face,
                 accent,
                 inline_count,
             ))
@@ -1600,12 +1722,12 @@ impl ToastHost {
                     fill_ratio,
                     with_alpha(accent, if theme.is_dark { 0.88 } else { 0.80 }),
                 )
-                .debug_selector(move || format!("operation_progress_bar_{}", operation_id.0)),
+                .debug_selector(move || format!("{selector}_bar_{id}")),
             )
             .child(Self::render_operation_progress_detail_row(
                 window,
                 theme,
-                operation_id,
+                (selector, id),
                 detail,
             ));
 
@@ -1951,6 +2073,7 @@ impl Render for ToastHost {
             && self.submodule_add_progress.is_empty()
             && !self.hook_progress.iter().any(&shows_hook_progress)
             && self.operation_progress.is_empty()
+            && self.hosted_progress.is_empty()
             && self.maintenance_recommendations.is_empty()
             && self.prompts.is_empty()
         {
@@ -1992,6 +2115,13 @@ impl Render for ToastHost {
             .collect::<Vec<_>>()
         {
             progress_toasts.push(self.render_operation_progress_toast(&progress, now, window, cx));
+        }
+        for progress in self
+            .hosted_progress
+            .iter()
+            .filter(|progress| !progress.is_released())
+        {
+            progress_toasts.push(self.render_hosted_progress_toast(progress, now, window, cx));
         }
         let max_width = (window.viewport_size().width - scaled_px(32.0)).max(px(0.0));
         // Nearest the corner: the toast the user has to act on.
