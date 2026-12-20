@@ -1,84 +1,14 @@
-use gitcomet_core::test_support::git_fixture::{FixtureTimer, append_config, init_repository};
+use gitcomet_core::test_support::git_fixture::append_config;
+use gitcomet_core::test_support::git_tool::{
+    commit_all, configure_difftool_command, configure_difftool_selection,
+    configure_difftool_trust_exit_code, init_repo, output_text, run_git, run_git_capture,
+    run_git_capture_in, run_git_capture_with_display, shell_quote, write_file,
+};
 #[path = "support/gitcomet_bin.rs"]
 mod gitcomet_test_bin;
-#[path = "support/test_git_env.rs"]
-mod test_git_env;
 use gitcomet_test_bin::gitcomet_bin;
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn apply_isolated_git_config_env(cmd: &mut Command) {
-    // Keep integration tests deterministic by ignoring host git config.
-    test_git_env::apply(cmd);
-    // Force deterministic git output for string assertions in tests.
-    cmd.env("LC_ALL", "C");
-    cmd.env("LANG", "C");
-}
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
-}
-
-fn run_git(repo: &Path, args: &[&str]) {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    let output = cmd
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .expect("git command to run");
-    assert!(
-        output.status.success(),
-        "git {:?} failed\nstdout:\n{}\nstderr:\n{}",
-        args,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn run_git_capture(repo: &Path, args: &[&str]) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .expect("git command to run")
-}
-
-fn run_git_capture_with_display(repo: &Path, args: &[&str], display: Option<&str>) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.arg("-C").arg(repo).args(args);
-    if let Some(display) = display {
-        cmd.env("DISPLAY", display);
-    } else {
-        cmd.env_remove("DISPLAY");
-    }
-    cmd.output().expect("git command to run")
-}
-
-fn run_git_capture_in(cwd: &Path, args: &[&str]) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.current_dir(cwd)
-        .args(args)
-        .output()
-        .expect("git command to run")
-}
-
-fn write_file(repo: &Path, rel: &str, contents: &str) {
-    let path = repo.join(rel);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create parent directories");
-    }
-    fs::write(path, contents).expect("write file");
-}
 
 fn write_bytes(repo: &Path, rel: &str, contents: &[u8]) {
     let path = repo.join(rel);
@@ -86,28 +16,6 @@ fn write_bytes(repo: &Path, rel: &str, contents: &[u8]) {
         fs::create_dir_all(parent).expect("create parent directories");
     }
     fs::write(path, contents).expect("write bytes");
-}
-
-fn init_repo(repo: &Path) {
-    init_repository(repo, |repo| {
-        run_git(repo, &["init"]);
-        append_config(
-            repo,
-            &[
-                ("user.email", "you@example.com"),
-                ("user.name", "You"),
-                ("commit.gpgsign", "false"),
-            ],
-        );
-    });
-}
-
-fn commit_all(repo: &Path, message: &str) {
-    run_git(repo, &["add", "-A"]);
-    run_git(
-        repo,
-        &["-c", "commit.gpgsign=false", "commit", "-m", message],
-    );
 }
 
 fn git_head(repo: &Path) -> String {
@@ -130,38 +38,6 @@ fn gitcomet_difftool_cmd(marker: &str, force_exit: Option<i32>) -> String {
         cmd.push_str(&format!("; exit {code}"));
     }
     cmd
-}
-
-fn configure_difftool_command(repo: &Path, tool: &str, cmd: &str) {
-    let cmd_key = format!("difftool.{tool}.cmd");
-    run_git(repo, &["config", &cmd_key, cmd]);
-}
-
-fn configure_difftool_trust_exit_code(repo: &Path, trust_exit_code: bool) {
-    run_git(
-        repo,
-        &[
-            "config",
-            "difftool.trustExitCode",
-            if trust_exit_code { "true" } else { "false" },
-        ],
-    );
-}
-
-fn configure_difftool_selection(
-    repo: &Path,
-    diff_tool: &str,
-    diff_guitool: Option<&str>,
-    gui_default: Option<&str>,
-) {
-    run_git(repo, &["config", "diff.tool", diff_tool]);
-    if let Some(gui_tool) = diff_guitool {
-        run_git(repo, &["config", "diff.guitool", gui_tool]);
-    }
-    if let Some(gui_default) = gui_default {
-        run_git(repo, &["config", "difftool.guiDefault", gui_default]);
-    }
-    run_git(repo, &["config", "difftool.prompt", "false"]);
 }
 
 fn configure_gitcomet_difftool(repo: &Path) {
@@ -205,14 +81,6 @@ fn configure_meld_path_override_to_gitcomet(repo: &Path) {
             ("difftool.prompt", "false"),
         ],
     );
-}
-
-fn output_text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
 }
 
 #[test]

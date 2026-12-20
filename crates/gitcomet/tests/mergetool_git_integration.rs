@@ -1,29 +1,20 @@
 use gitcomet_core::process::background_command as no_window_command;
 use gitcomet_core::test_support::git_fixture::{
-    FixtureTimer, LinearCommit, append_config, import_linear_history, init_repository,
+    FixtureTimer, append_config, apply_isolated_git_config_env,
+};
+use gitcomet_core::test_support::git_tool::{
+    commit_all, configure_mergetool_command, configure_mergetool_selection,
+    configure_mergetool_trust_exit_code, has_unmerged_entries_for_path,
+    import_conflict_base_and_theirs, init_repo, output_text, run_git, run_git_capture,
+    run_git_capture_in, run_git_capture_with_display, run_git_capture_with_env, run_git_with_stdin,
+    run_git_with_stdin_and_env, setup_overlapping_conflict, shell_quote, write_file,
 };
 #[path = "support/gitcomet_bin.rs"]
 mod gitcomet_test_bin;
-#[path = "support/test_git_env.rs"]
-mod test_git_env;
 use gitcomet_test_bin::gitcomet_bin;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
-
-fn apply_isolated_git_config_env(cmd: &mut Command) {
-    // Keep integration tests deterministic by ignoring host git config.
-    test_git_env::apply(cmd);
-    // Force deterministic git output for string assertions in tests.
-    cmd.env("LC_ALL", "C");
-    cmd.env("LANG", "C");
-    // Submodule scenarios in this suite clone from local file:// URLs.
-    cmd.env("GIT_ALLOW_PROTOCOL", "file");
-}
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
-}
+use std::process::Output;
 
 fn is_effectively_absolute_path(value: &str) -> bool {
     if Path::new(value).is_absolute() {
@@ -41,57 +32,6 @@ fn is_effectively_absolute_path(value: &str) -> bool {
     }
 }
 
-fn run_git(repo: &Path, args: &[&str]) {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    let output = cmd
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .expect("git command to run");
-    assert!(
-        output.status.success(),
-        "git {:?} failed\nstdout:\n{}\nstderr:\n{}",
-        args,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn run_git_capture(repo: &Path, args: &[&str]) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .expect("git command to run")
-}
-
-fn run_git_capture_with_env(repo: &Path, args: &[&str], env_vars: &[(&str, &str)]) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.arg("-C").arg(repo).args(args);
-    for (key, value) in env_vars {
-        cmd.env(key, value);
-    }
-    cmd.output().expect("git command to run")
-}
-
-fn run_git_capture_in(cwd: &Path, args: &[&str]) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.current_dir(cwd)
-        .args(args)
-        .output()
-        .expect("git command to run")
-}
-
 fn run_git_expect_failure(repo: &Path, args: &[&str]) -> Output {
     let output = run_git_capture(repo, args);
     assert!(
@@ -102,78 +42,6 @@ fn run_git_expect_failure(repo: &Path, args: &[&str]) -> Output {
         String::from_utf8_lossy(&output.stderr)
     );
     output
-}
-
-fn run_git_capture_with_display(repo: &Path, args: &[&str], display: Option<&str>) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    cmd.arg("-C").arg(repo).args(args);
-    if let Some(display) = display {
-        cmd.env("DISPLAY", display);
-    } else {
-        cmd.env_remove("DISPLAY");
-    }
-    cmd.output().expect("git command to run")
-}
-
-fn run_git_with_stdin(repo: &Path, args: &[&str], stdin_text: &str) -> Output {
-    run_git_with_stdin_and_env(repo, args, stdin_text, &[])
-}
-
-fn run_git_with_stdin_and_env(
-    repo: &Path,
-    args: &[&str],
-    stdin_text: &str,
-    env_vars: &[(&str, &str)],
-) -> Output {
-    let _timer = FixtureTimer::new("subprocess", args.first().copied().unwrap_or("git"));
-    let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut cmd);
-    for (key, value) in env_vars {
-        cmd.env(key, value);
-    }
-    cmd.arg("-C")
-        .arg(repo)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().expect("git command to spawn");
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stdin_text.as_bytes());
-    }
-    child.wait_with_output().expect("git command to complete")
-}
-
-fn write_file(repo: &Path, rel: &str, contents: &str) {
-    let path = repo.join(rel);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create parent directories");
-    }
-    fs::write(path, contents).expect("write file");
-}
-
-fn init_repo(repo: &Path) {
-    init_repository(repo, |repo| {
-        run_git(repo, &["init", "-b", "main"]);
-        append_config(
-            repo,
-            &[
-                ("user.email", "you@example.com"),
-                ("user.name", "You"),
-                ("commit.gpgsign", "false"),
-            ],
-        );
-    });
-}
-
-fn commit_all(repo: &Path, message: &str) {
-    run_git(repo, &["add", "-A"]);
-    run_git(
-        repo,
-        &["-c", "commit.gpgsign=false", "commit", "-m", message],
-    );
 }
 
 const MERGETOOL_PATHS: &str =
@@ -288,36 +156,6 @@ fn mergetool_marker_cmd(marker: &str) -> String {
     format!("echo TOOL={marker} >&2; cat \"$REMOTE\" > \"$MERGED\"")
 }
 
-fn configure_mergetool_command(repo: &Path, tool: &str, cmd: &str) {
-    let cmd_key = format!("mergetool.{tool}.cmd");
-    run_git(repo, &["config", &cmd_key, cmd]);
-}
-
-fn configure_mergetool_trust_exit_code(repo: &Path, tool: &str, trust: bool) {
-    let key = format!("mergetool.{tool}.trustExitCode");
-    run_git(
-        repo,
-        &["config", &key, if trust { "true" } else { "false" }],
-    );
-}
-
-fn configure_mergetool_selection(
-    repo: &Path,
-    merge_tool: &str,
-    merge_guitool: Option<&str>,
-    gui_default: Option<&str>,
-) {
-    run_git(repo, &["config", "merge.tool", merge_tool]);
-    if let Some(gui_tool) = merge_guitool {
-        run_git(repo, &["config", "merge.guitool", gui_tool]);
-    }
-    if let Some(gui_default) = gui_default {
-        run_git(repo, &["config", "mergetool.guiDefault", gui_default]);
-    }
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
-}
-
 fn configure_recording_mergetool(repo: &Path, tool: &str, log_path: &Path) {
     let log_q = shell_quote(&log_path.to_string_lossy());
     let cmd = format!("printf '%s\\n' \"$MERGED\" >> {log_q}; cat \"$REMOTE\" > \"$MERGED\"");
@@ -421,14 +259,6 @@ fn read_recorded_merge_order(log_path: &Path) -> Vec<String> {
         .collect()
 }
 
-fn output_text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
 fn read_recorded_argv(log_path: &Path) -> Vec<String> {
     let raw = fs::read_to_string(log_path)
         .unwrap_or_else(|e| panic!("failed to read argv dump {}: {e}", log_path.display()));
@@ -458,11 +288,6 @@ fn read_recorded_stage_paths(repo: &Path, merged_path: &str) -> Vec<String> {
     raw.lines().map(ToOwned::to_owned).collect()
 }
 
-fn has_unmerged_entries_for_path(repo: &Path, path: &str) -> bool {
-    let output = run_git_capture(repo, &["ls-files", "-u", "--", path]);
-    !output.stdout.is_empty()
-}
-
 fn stage_zero_gitlink_oid(repo: &Path, path: &str) -> Option<String> {
     let output = run_git_capture(repo, &["ls-files", "--stage", "--", path]);
     assert!(
@@ -485,28 +310,6 @@ fn stage_zero_gitlink_oid(repo: &Path, path: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// Create a repo with a genuine merge conflict (overlapping changes).
-fn setup_overlapping_conflict(repo: &Path) {
-    setup_overlapping_conflict_at_path(repo, "file.txt");
-}
-
-/// Create a repo with a genuine merge conflict (overlapping changes) at a
-/// caller-provided path.
-fn setup_overlapping_conflict_at_path(repo: &Path, path: &str) {
-    let _timer = FixtureTimer::new("setup", "overlapping-conflict");
-    init_repo(repo);
-    import_conflict_base_and_theirs(repo, path, "aaa\nREMOTE\nccc\n", "feature: change line 2");
-    write_file(repo, path, "aaa\nLOCAL\nccc\n");
-    commit_all(repo, "main: change line 2");
-
-    // Merge will fail with a conflict.
-    let output = run_git_capture(repo, &["merge", "feature"]);
-    assert!(
-        !output.status.success(),
-        "expected merge to fail with conflict"
-    );
 }
 
 /// Create a repo with a whitespace-only overlapping conflict that requires
@@ -535,33 +338,6 @@ fn setup_whitespace_only_conflict_at_path(repo: &Path, path: &str) {
         !output.status.success(),
         "expected merge to fail with whitespace-only conflict"
     );
-}
-
-fn import_conflict_base_and_theirs(repo: &Path, path: &str, theirs: &str, message: &str) {
-    let mut command = gitcomet_core::test_support::git_fixture::git_command();
-    apply_isolated_git_config_env(&mut command);
-    command.arg("-C").arg(repo);
-    import_linear_history(
-        &mut command,
-        "feature",
-        [
-            LinearCommit {
-                author: "You <you@example.com>",
-                timestamp: 1_600_000_000,
-                message: "base",
-                path,
-                contents: "aaa\nbbb\nccc\n",
-            },
-            LinearCommit {
-                author: "You <you@example.com>",
-                timestamp: 1_600_000_001,
-                message,
-                path,
-                contents: theirs,
-            },
-        ],
-    );
-    run_git(repo, &["checkout", "-B", "main", "feature^"]);
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
@@ -757,6 +533,7 @@ fn git_mergetool_kdiff3_path_override_records_real_argv_shape() {
     // about argv shape capture, not final mergetool resolution status.
 
     let args = read_recorded_argv(&argv_log);
+    fs::remove_file(&argv_log).expect("remove the recorded kdiff3 arguments");
     assert!(
         !args.is_empty(),
         "expected argv recorder to capture kdiff3 invocation args\n{text}"
