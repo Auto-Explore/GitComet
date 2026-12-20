@@ -2491,6 +2491,44 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// `git worktree lock [--reason <reason>] -- <path>`.
+    fn lock_worktree_with_output(
+        &self,
+        _path: &Path,
+        _reason: Option<&str>,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported("locking a worktree")))
+    }
+
+    /// `git worktree unlock -- <path>`.
+    fn unlock_worktree_with_output(&self, _path: &Path) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported("unlocking a worktree")))
+    }
+
+    /// Where the linked worktree at `path` stands against the branch the main
+    /// worktree has checked out.
+    fn preview_worktree_update(
+        &self,
+        _path: &Path,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::worktree_update::WorktreeUpdatePreview> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "updating a worktree from the main worktree",
+        )))
+    }
+
+    /// Brings the main worktree's branch into a linked worktree, after
+    /// checking every fact the preview showed. Changes nothing else.
+    fn update_worktree(
+        &self,
+        _update: &crate::worktree_update::WorktreeUpdate,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::worktree_update::WorktreeUpdateOutcome> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "updating a worktree from the main worktree",
+        )))
+    }
+
     /// A handle on this repository's worktree at `path`, to read its state
     /// or act on the submodules checked out there.
     fn open_worktree(&self, _path: &Path) -> Result<Arc<dyn GitRepository>> {

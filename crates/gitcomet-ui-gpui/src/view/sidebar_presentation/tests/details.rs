@@ -389,6 +389,7 @@ fn with_worktree(path: &str) -> AppState {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     state
 }

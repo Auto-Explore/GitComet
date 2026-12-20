@@ -92,6 +92,7 @@ fn worktree() -> Worktree {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }
 }
 
@@ -242,7 +243,9 @@ fn panicking_worktree_scan_finishes_and_replays_pending_refresh() {
                     ));
                     false
                 };
-            let effects = reduce(&mut state, &mut repos, msg);
+            let mut effects = reduce(&mut state, &mut repos, msg);
+            // A listing also reads counts against the main worktree.
+            effects.retain(|effect| !matches!(effect, Effect::WorktreeOps(_)));
             if finished {
                 if fails {
                     assert!(matches!(

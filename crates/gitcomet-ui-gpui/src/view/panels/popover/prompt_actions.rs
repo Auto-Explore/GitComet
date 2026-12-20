@@ -67,6 +67,10 @@ impl PopoverHost {
             WorktreePopoverKind::RemoveConfirm { path, branch } => {
                 worktree_remove_confirm::panel(self, repo_id, path, branch, cx)
             }
+            WorktreePopoverKind::Update { path } => {
+                worktree_ops::update_panel(self, repo_id, path, cx)
+            }
+            WorktreePopoverKind::Lock { path } => worktree_ops::lock_panel(self, repo_id, path, cx),
         }
     }
 

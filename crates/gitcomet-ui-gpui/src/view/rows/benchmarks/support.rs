@@ -193,6 +193,7 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             detached: ix % 7 == 0,
             last_activity: None,
             missing: false,
+            locked: None,
         });
     }
     repo.worktrees = Loadable::Ready(Arc::new(worktrees_vec));

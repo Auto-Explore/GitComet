@@ -23,6 +23,7 @@ mod status;
 mod unavailable;
 mod util;
 pub(super) mod worktree_list;
+mod worktree_ops;
 
 /// Releases one runtime's ownership without disturbing other stores or tabs.
 pub(super) use repo_load::{release_all_worktree_scan_handles, release_worktree_scan_handles};
@@ -1155,6 +1156,7 @@ pub(super) fn schedule_effect(
             stash,
             follow_submodule_pointers(thread_state),
         ),
+        Effect::WorktreeOps(effect) => worktree_ops::schedule(executor, repos, msg_tx, effect),
         Effect::DropStash { repo_id, stash } => {
             StashAction::Drop.schedule(executor, repos, msg_tx, repo_id, stash, false);
         }

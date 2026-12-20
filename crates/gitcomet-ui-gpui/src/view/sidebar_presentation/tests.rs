@@ -493,6 +493,7 @@ fn branch_rows_keep_their_worktree_badges_with_worktrees_hidden() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     let state = AppState {
         active_repo: Some(repo.id),
@@ -768,6 +769,7 @@ fn filtered_rows_and_worktree_badges_reuse_data_until_their_sources_change() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     let mut open = repo_state(RepoId(2), "/tmp/feature");
     open.head_branch = Loadable::Ready("feature/old".into());
@@ -914,6 +916,7 @@ fn build_sidebar_presentation_reloads_worktree_row_branch_after_worktree_refresh
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -948,6 +951,7 @@ fn build_sidebar_presentation_reloads_worktree_row_branch_after_worktree_refresh
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -974,6 +978,7 @@ fn worktree_badge_cache_follows_a_repositorys_workdir_moving() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         gitcomet_core::domain::Worktree {
             bare: false,
@@ -983,6 +988,7 @@ fn worktree_badge_cache_follows_a_repositorys_workdir_moving() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ]);
     let mut repo = repo_state(RepoId(1), "/tmp/repo");
@@ -1052,6 +1058,7 @@ fn a_parked_tab_stays_open_but_its_cached_head_yields_to_the_worktree_listing() 
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     let mut linked = repo_state(RepoId(2), "/tmp/repo-feature");
     linked.head_branch = Loadable::Ready("cached".into());
@@ -1088,6 +1095,7 @@ fn worktree_badge_index_returns_none_for_unknown_branch() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
 
@@ -1108,6 +1116,7 @@ fn worktree_badge_index_returns_path_for_listed_worktree() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
 
@@ -1130,6 +1139,7 @@ fn worktree_badge_index_active_path_returns_none_when_no_open_repo_matches() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
 
@@ -1149,6 +1159,7 @@ fn worktree_badge_index_active_path_returns_when_open_repo_matches_workdir() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
 
@@ -1177,6 +1188,7 @@ fn bare_mode_changes_invalidate_cached_active_checkout_badges() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     let mut cache = None;
     assert!(
@@ -1236,6 +1248,7 @@ fn build_sidebar_presentation_includes_worktree_badges_when_worktrees_loaded() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -1267,6 +1280,7 @@ fn build_sidebar_presentation_clears_worktree_badges_when_worktrees_become_error
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -1304,6 +1318,7 @@ fn build_sidebar_presentation_updates_worktree_badges_after_worktree_change() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -1330,6 +1345,7 @@ fn build_sidebar_presentation_updates_worktree_badges_after_worktree_change() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -1361,6 +1377,7 @@ fn build_sidebar_presentation_removes_badge_when_worktree_becomes_detached() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -1384,6 +1401,7 @@ fn build_sidebar_presentation_removes_badge_when_worktree_becomes_detached() {
         detached: true,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);

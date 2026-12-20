@@ -153,6 +153,27 @@ impl GixRepo {
         })
     }
 
+    pub(super) fn lock_worktree_with_output_impl(
+        &self,
+        path: &Path,
+        reason: Option<&str>,
+    ) -> Result<CommandOutput> {
+        let mut cmd = self.git_workdir_cmd();
+        let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
+        let args: &[&str] = match reason {
+            Some(reason) => &["lock", "--reason", reason],
+            None => &["lock"],
+        };
+        let label = push_worktree_args(&mut cmd, args, path, None)?;
+        run_git_with_output(cmd, &label)
+    }
+
+    pub(super) fn unlock_worktree_with_output_impl(&self, path: &Path) -> Result<CommandOutput> {
+        let mut cmd = self.git_workdir_cmd();
+        let label = push_worktree_args(&mut cmd, &["unlock"], path, None)?;
+        run_git_with_output(cmd, &label)
+    }
+
     pub(super) fn detach_worktree_head_impl(&self, path: &Path) -> Result<CommandOutput> {
         let mut cmd = git_workdir_cmd_for(path);
         cmd.arg("checkout").arg("--detach");
@@ -361,6 +382,7 @@ fn sole_primary_worktree(repo: &gix::Repository) -> Option<Worktree> {
         last_activity: None,
         // The primary worktree is the directory this repository was opened in.
         missing: false,
+        locked: None,
     };
     canonicalize_worktree_path(&mut worktree);
     Some(worktree)
@@ -430,6 +452,7 @@ pub(super) fn parse_git_worktree_list_porcelain_z(output: &[u8]) -> Result<Vec<W
                 detached: false,
                 last_activity: None,
                 missing: false,
+                locked: None,
             });
             continue;
         }
@@ -457,6 +480,10 @@ pub(super) fn parse_git_worktree_list_porcelain_z(output: &[u8]) -> Result<Vec<W
         } else if field == b"detached" {
             wt.detached = true;
             wt.branch = None;
+        } else if field == b"locked" {
+            wt.locked = Some(String::new());
+        } else if let Some(reason) = field.strip_prefix(b"locked ") {
+            wt.locked = Some(String::from_utf8_lossy(reason).into_owned());
         }
     }
 

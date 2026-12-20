@@ -91,6 +91,12 @@ pub(crate) enum Needs {
     GitFlowAbort,
     /// The last Git Flow finish here can be undone.
     GitFlowUndo,
+    /// The tab is a linked worktree that can be updated from the main one.
+    WorktreeUpdate,
+    /// The tab is a linked worktree that is not locked.
+    WorktreeUnlocked,
+    /// The tab is a locked linked worktree.
+    WorktreeLocked,
 }
 
 /// The app state commands are enabled against, taken from the root view.
@@ -135,6 +141,10 @@ pub(crate) struct PaletteContext {
     pub(crate) git_flow_abort_unavailable: Option<&'static str>,
     /// Why Undo Finish is off.
     pub(crate) git_flow_undo_unavailable: Option<&'static str>,
+    /// Why the tab is no linked worktree, or cannot update from the main one.
+    pub(crate) worktree_unavailable: Option<&'static str>,
+    pub(crate) worktree_update_unavailable: Option<&'static str>,
+    pub(crate) worktree_locked: bool,
 }
 
 const GIT_LFS_MISSING: &str = "Install Git LFS where Git can find it first";
@@ -204,6 +214,13 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
         Needs::GitFlowContinue => ctx.git_flow_continue_unavailable,
         Needs::GitFlowAbort => ctx.git_flow_abort_unavailable,
         Needs::GitFlowUndo => ctx.git_flow_undo_unavailable,
+        Needs::WorktreeUpdate => ctx.worktree_update_unavailable,
+        Needs::WorktreeUnlocked => ctx.worktree_unavailable.or(ctx
+            .worktree_locked
+            .then_some("This worktree is already locked")),
+        Needs::WorktreeLocked => ctx
+            .worktree_unavailable
+            .or((!ctx.worktree_locked).then_some("This worktree is not locked")),
         Needs::GitLfsRepo => {
             if ctx.git_lfs_missing {
                 Some(GIT_LFS_MISSING)
@@ -1083,6 +1100,33 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         keywords: "",
         requires_repo: true,
         needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::UpdateWorktreeFromMain.id(),
+        label: "Update Worktree from Main Worktree",
+        shortcut: Shortcut::None,
+        category: "Worktrees",
+        keywords: "rebase merge fast-forward behind compare",
+        requires_repo: true,
+        needs: Needs::WorktreeUpdate,
+    },
+    CommandEntry {
+        id: Command::LockWorktree.id(),
+        label: "Lock Worktree",
+        shortcut: Shortcut::None,
+        category: "Worktrees",
+        keywords: "protect prune",
+        requires_repo: true,
+        needs: Needs::WorktreeUnlocked,
+    },
+    CommandEntry {
+        id: Command::UnlockWorktree.id(),
+        label: "Unlock Worktree",
+        shortcut: Shortcut::None,
+        category: "Worktrees",
+        keywords: "",
+        requires_repo: true,
+        needs: Needs::WorktreeLocked,
     },
     CommandEntry {
         id: Command::Blame.id(),
@@ -2251,6 +2295,36 @@ mod tests {
                 seen.push(command.category);
             }
         }
+    }
+
+    #[test]
+    fn worktree_commands_need_a_linked_worktree_tab() {
+        let main = PaletteContext {
+            has_active_repo: true,
+            worktree_unavailable: Some("This is the main worktree."),
+            worktree_update_unavailable: Some("This is the main worktree."),
+            ..PaletteContext::default()
+        };
+        for needs in [
+            Needs::WorktreeUpdate,
+            Needs::WorktreeUnlocked,
+            Needs::WorktreeLocked,
+        ] {
+            assert_eq!(
+                unavailable_reason(needs, &main),
+                Some("This is the main worktree.")
+            );
+        }
+        let linked = PaletteContext {
+            has_active_repo: true,
+            worktree_locked: true,
+            ..PaletteContext::default()
+        };
+        assert_eq!(unavailable_reason(Needs::WorktreeLocked, &linked), None);
+        assert_eq!(
+            unavailable_reason(Needs::WorktreeUnlocked, &linked),
+            Some("This worktree is already locked")
+        );
     }
 
     #[test]

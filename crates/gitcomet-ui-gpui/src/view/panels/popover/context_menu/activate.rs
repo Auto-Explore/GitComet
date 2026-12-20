@@ -1069,6 +1069,9 @@ impl PopoverHost {
             ContextMenuAction::LoadSubmodule { repo_id, path } => {
                 self.store.dispatch(Msg::LoadSubmodule { repo_id, path });
             }
+            ContextMenuAction::WorktreeOps(action) => {
+                super::super::worktree_ops::activate(self, action);
+            }
             ContextMenuAction::UpdateSubmoduleToRecorded { repo_id, path } => {
                 self.store
                     .dispatch(Msg::UpdateSubmoduleToRecorded { repo_id, path });

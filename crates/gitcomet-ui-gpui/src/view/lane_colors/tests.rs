@@ -82,6 +82,7 @@ fn checked_out_branches_stay_distinguishable_when_other_branches_fill_the_palett
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     });
     repo.worktrees = Loadable::Ready(Arc::new(listed.to_vec()));
     repo.worktrees_rev += 1;

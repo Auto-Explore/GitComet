@@ -27,6 +27,7 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
                     detached: true,
                     last_activity: None,
                     missing: false,
+                    locked: None,
                 })
                 .collect()
         } else {
