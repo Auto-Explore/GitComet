@@ -13,11 +13,15 @@ fn draw_and_assert_commit_end_caret(
     }
     cx.update(|window, app| {
         input.update(app, |input, cx| {
-            let rows = input.wrap_row_counts().iter().sum::<usize>();
-            let first = input.hotspot_bounds(&(0..1)).unwrap();
+            let rows = input.wrap_row_counts().iter().skip(1).sum::<usize>();
+            let body = input.text().find('\n').unwrap() + 1;
+            let first = input.hotspot_bounds(&(body..body + 1)).unwrap();
             let expected_top = first.top() + first.size.height * (rows - 1) as f32;
             let end = input.text().encode_utf16().count();
-            let ime = input.bounds_for_range(end..end, first, window, cx).unwrap();
+            let origin = input.hotspot_bounds(&(0..1)).unwrap();
+            let ime = input
+                .bounds_for_range(end..end, origin, window, cx)
+                .unwrap();
             let text = input.text();
             assert_eq!(ime.top(), expected_top, "commit IME anchor for {text:?}");
             let scale = window.scale_factor();
@@ -73,7 +77,7 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
         });
         let pane = view.read(app).details_pane.read(app);
         (
-            pane.commit_message_editor.read(app).body_input().clone(),
+            pane.commit_message_editor.read(app).input().clone(),
             pane.commit_message_scroll.clone(),
         )
     });
@@ -82,7 +86,7 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
         cx.update(|window, app| {
             crate::ui_scale::set_default(app, percent);
             view.update(app, |view, cx| view.notify_font_preferences_changed(cx));
-            input.update(app, |input, cx| input.set_text(String::new(), cx));
+            input.update(app, |input, cx| input.set_text("S\n", cx));
             window.focus(&input.read(app).focus_handle(), app);
         });
         for _ in 0..4 {
@@ -787,12 +791,15 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
         });
         let pane = view.read(app).details_pane.read(app);
         (
-            pane.commit_message_editor.read(app).body_input().clone(),
+            pane.commit_message_editor.read(app).input().clone(),
             pane.commit_message_scroll.clone(),
         )
     });
     cx.simulate_resize(gpui::size(px(1200.0), px(900.0)));
-    cx.update(|window, app| window.focus(&input.read(app).focus_handle(), app));
+    cx.update(|window, app| {
+        input.update(app, |input, cx| input.set_text("S\n", cx));
+        window.focus(&input.read(app).focus_handle(), app);
+    });
     for _ in 0..4 {
         crate::test_support::refresh_and_draw(cx);
     }
@@ -800,7 +807,12 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
     cx.simulate_input("alpha");
     let rows_and_height = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_window, app| {
-            let rows = input.read(app).wrap_row_counts().iter().sum::<usize>();
+            let rows = input
+                .read(app)
+                .wrap_row_counts()
+                .iter()
+                .skip(1)
+                .sum::<usize>();
             (rows, scroll.bounds().size.height)
         })
     };
@@ -1080,9 +1092,9 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
             this.details_pane.update(cx, |pane, cx| {
                 pane.commit_message_editor
                     .update(cx, |editor, cx| editor.set_text(&message, cx));
-                let body = pane.commit_message_editor.read(cx).body_input().clone();
-                body.update(cx, |input, cx| input.set_caret(0, cx));
-                let focus = body.read(cx).focus_handle();
+                let input = pane.commit_message_editor.read(cx).input().clone();
+                input.update(cx, |input, cx| input.set_caret(0, cx));
+                let focus = input.read(cx).focus_handle();
                 window.focus(&focus, cx);
             });
         });
@@ -1127,7 +1139,7 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
             .read(app)
             .commit_message_editor
             .read(app)
-            .body_input()
+            .input()
             .read(app)
             .selected_range()
     });
@@ -1606,21 +1618,10 @@ fn commit_message_editors_use_the_editor_font(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
         for (name, input) in [
+            ("commit", pane.commit_message_editor.read(app).input()),
             (
-                "commit summary",
-                pane.commit_message_editor.read(app).summary_input(),
-            ),
-            (
-                "commit body",
-                pane.commit_message_editor.read(app).body_input(),
-            ),
-            (
-                "reword summary",
-                pane.commit_reword_message_editor.read(app).summary_input(),
-            ),
-            (
-                "reword body",
-                pane.commit_reword_message_editor.read(app).body_input(),
+                "reword",
+                pane.commit_reword_message_editor.read(app).input(),
             ),
         ] {
             assert_eq!(

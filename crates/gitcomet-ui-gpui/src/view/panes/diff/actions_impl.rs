@@ -274,10 +274,23 @@ impl DiffRenderer {
         self.focus_change_block_at(target);
     }
 
+    pub(super) fn has_visible_diff_rows(&self) -> bool {
+        if self.is_rendered_markdown_diff_active() {
+            self.diff_markdown.cache_repo_id == self.diff_source_id()
+                && self.diff_markdown.cache_target.as_ref() == self.rendered_diff_target()
+                && self.diff_markdown.cache_rev == self.rendered_file_diff_rev()
+                && self
+                    .markdown_preview_row_count()
+                    .is_some_and(|rows| rows > 0)
+        } else {
+            self.diff_visible_len() > 0
+        }
+    }
+
     pub(in crate::view) fn maybe_autoscroll_diff_to_first_change(&mut self) {
         // A section loading near the stream's viewport must not pull the
         // stream to its first change.
-        if self.is_stream_section() {
+        if self.is_stream_section() || self.holds_history_viewport() {
             self.diff_autoscroll_pending = false;
             return;
         }
@@ -289,12 +302,7 @@ impl DiffRenderer {
             self.review_file_jump = None;
             return;
         }
-        let visible_len = if self.is_rendered_markdown_diff_active() {
-            self.markdown_preview_row_count().unwrap_or(0)
-        } else {
-            self.diff_visible_len()
-        };
-        if visible_len == 0 {
+        if !self.has_visible_diff_rows() {
             return;
         }
         if self.review_file_jump.is_none() && self.restore_review_position() {

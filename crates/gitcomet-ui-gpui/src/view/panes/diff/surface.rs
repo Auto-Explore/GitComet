@@ -95,6 +95,30 @@ impl DiffRenderer {
         surface
     }
 
+    /// Reuse the file arrows' list lookup. A hosted pane follows its own
+    /// list, even before its first file loads.
+    pub(in crate::view) fn diff_stream_toggle_state(&self, has_file_list: bool) -> Option<bool> {
+        use stream::source::ShownWhen;
+
+        let stream = self.stream.attached.as_ref()?;
+        if self.view_mode != GitCometViewMode::Normal {
+            return None;
+        }
+        let hosted_list = stream.stands_in_for_the_body == ShownWhen::TheStreamModeIsOn;
+        let surface = self.diff_surface();
+        let available = match surface.body {
+            DiffBody::Stream => true,
+            DiffBody::FileDiff | DiffBody::FilePreview => {
+                (has_file_list || hosted_list)
+                    && !surface.inline_submodule_diff
+                    && !self.input.diff()?.content_preview
+            }
+            DiffBody::Patch => hosted_list,
+            _ => false,
+        };
+        available.then_some(ShownWhen::TheStreamModeIsOn.holds_in(self.input.repository_state()?))
+    }
+
     /// The stream, while it stands in for this pane's body.
     pub(in crate::view) fn stream_body(&self) -> Option<&Entity<stream::DiffStreamView>> {
         let stream = self.stream.attached.as_ref()?;

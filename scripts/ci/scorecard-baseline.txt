@@ -124,7 +124,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 539 
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/live_syntax.rs::refresh_conflict_resolved_output_syntax 226 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::recompute_conflict_resolved_outline_and_provenance_incremental 300 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::ensure_file_diff_cache_attempt 344 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::ensure_file_markdown_preview_cache 150 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::rebuild_diff_cache 238 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/syntax_documents.rs::refresh_file_diff_syntax_documents 160 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search.rs::diff_search_scan_current_view_general 177 -
@@ -198,9 +197,9 @@ fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 150 -
 fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 187 -
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 259 -
 fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 352 -
-fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::paint 224 -
-fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::prepaint 486 -
-fn-lines crates/gitcomet-ui-kit/src/text_input/render.rs::render 359 -
+fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::paint 214 -
+fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::prepaint 478 -
+fn-lines crates/gitcomet-ui-kit/src/text_input/render.rs::render 351 -
 fn-lines crates/gitcomet-ui-kit/src/ui_probe.rs::start_if_enabled 192 -
 fn-lines crates/gitcomet-ui-media/src/diagram_preview/surface.rs::render_viewport 185 -
 fn-lines crates/gitcomet-ui-media/src/image_preview/surface.rs::render_viewport 279 -

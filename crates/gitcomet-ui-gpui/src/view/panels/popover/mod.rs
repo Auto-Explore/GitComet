@@ -268,8 +268,7 @@ pub(in super::super) struct PopoverHost {
     menu_invoker_focus: Option<FocusHandle>,
     focus_return: Option<FocusHandle>,
     markdown_image_approval: Option<crate::view::markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries for the open menu.
-    extension_menu_items: Vec<gitcomet_extension_api::HostedMenuItem>,
+    menu: crate::view::MenuContext,
     active_invoker: Option<SharedString>,
     /// Whether the open popover was invoked from inside the diff panel.
     ///
@@ -711,7 +710,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::WebLinkMenu { .. }
             | PopoverKind::LocalFileLinkMenu { .. }
             | PopoverKind::CommitShaLinkMenu { .. }
-            | PopoverKind::DiffMenu(_)
+            | PopoverKind::DiffMenu
             | PopoverKind::InteractiveRebaseActionMenu { .. }
             | PopoverKind::InteractiveRebaseAutosquashMenu
             | PopoverKind::MergetoolSettingsMenu
@@ -723,6 +722,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::UiScalePicker
             | PopoverKind::TerminalMenu { .. }
             | PopoverKind::DiffHunkMenu { .. }
+            | PopoverKind::DiffStructuralMenu { .. }
             | PopoverKind::DiffEditorMenu { .. }
             | PopoverKind::ConflictResolverInputRowMenu { .. }
             | PopoverKind::ConflictResolverChunkMenu { .. }
@@ -1205,7 +1205,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::PreviousCommitMessagesMenu { .. }
         | PopoverKind::RepoTabMenu { .. }
         | PopoverKind::RepoTabGroupMenu(_)
-        | PopoverKind::DiffMenu(_)
+        | PopoverKind::DiffMenu
         | PopoverKind::ExplorerSettingsMenu { .. }
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::HistoryBranchFilter { .. }
@@ -1337,7 +1337,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::TerminalMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::WebLinkMenu { .. }
         | PopoverKind::LocalFileLinkMenu { .. }
-        | PopoverKind::DiffMenu(DiffMenu::Actions)
+        | PopoverKind::DiffMenu
         | PopoverKind::ExplorerSettingsMenu { .. } => Some(DIFF_ACTION_MENU_WIDTH),
         // Both menus need room for the longer commit actions.
         PopoverKind::CommitShaLinkMenu { .. } | PopoverKind::CommitMenu { .. } => {
@@ -1376,13 +1376,14 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::CommitFileSortMenu { .. } => Some(SORT_CONTEXT_MENU_WIDTH),
         PopoverKind::FileListLayoutMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::HistoryBranchFilter { .. }
-        | PopoverKind::DiffMenu(DiffMenu::ContentMode | DiffMenu::Placement)
         | PopoverKind::UiScalePicker
         | PopoverKind::DiffHunkMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::TextFormatMenu { .. } => Some(TEXT_FORMAT_MENU_WIDTH),
         PopoverKind::HistoryAuthorFilter { .. } => Some(HISTORY_AUTHOR_FILTER_WIDTH),
         PopoverKind::ChangeTrackingSettings => Some(CHANGE_TRACKING_MENU_WIDTH),
-        PopoverKind::DiffEditorMenu { .. } => Some(DIFF_EDITOR_MENU_WIDTH),
+        PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
+            Some(DIFF_EDITOR_MENU_WIDTH)
+        }
         PopoverKind::ConflictResolverInputRowMenu { .. } => Some(CONFLICT_INPUT_MENU_WIDTH),
         PopoverKind::ConflictResolverChunkMenu { .. } => Some(CONFLICT_CHUNK_MENU_WIDTH),
         PopoverKind::ConflictResolverOutputMenu { .. } => Some(CONFLICT_OUTPUT_MENU_WIDTH),

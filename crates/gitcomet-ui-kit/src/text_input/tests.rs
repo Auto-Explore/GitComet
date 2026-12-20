@@ -6,6 +6,7 @@ use super::*;
 use crate::text_layout::TextLayoutExt as _;
 
 mod chrome;
+mod commit_message;
 mod editing_history;
 mod focus_events;
 mod hard_wrap;

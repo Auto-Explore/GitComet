@@ -16,8 +16,8 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
     items.push(ContextMenuItem::Label(name.to_owned().into()));
     items.push(ContextMenuItem::Separator);
     for (label, icon, collapsed) in [
-        ("Expand all", "icons/arrow_down_to_line.svg", false),
-        ("Collapse all", "icons/arrow_up_to_line.svg", true),
+        ("Expand all", "icons/chevron_down.svg", false),
+        ("Collapse all", "icons/chevron_up.svg", true),
     ] {
         items.push(ContextMenuItem::Entry {
             label: label.into(),

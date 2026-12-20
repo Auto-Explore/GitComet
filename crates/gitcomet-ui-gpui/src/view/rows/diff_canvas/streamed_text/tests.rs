@@ -349,6 +349,36 @@ fn diff_text_paint_payload_keeps_streamed_whitespace_rows_unmaterialized() {
 }
 
 #[test]
+fn streamed_word_highlights_come_from_the_diff_palettes_own_token() {
+    use crate::theme::DiffColorKind;
+
+    let mut spec = streamed_query_spec("foo bar baz", "", DiffSearchOptions::default());
+    spec.word_ranges = Arc::from([0..3, 8..11]);
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        let modified = theme.colors.diff.modified;
+        for (kind, set, foreground) in [
+            (DiffColorKind::Added, theme.colors.diff.added, None),
+            (DiffColorKind::Removed, theme.colors.diff.removed, None),
+            (
+                DiffColorKind::Modified,
+                modified,
+                (!theme.is_dark).then_some(modified.foreground),
+            ),
+        ] {
+            spec.word_kind = Some(kind);
+            let (styled, _, _) = build_streamed_diff_slice_styled_text(4, theme, &spec, &(4..11));
+            assert_eq!(highlight_ranges(&styled), vec![4..7]);
+            let style = &styled.highlights[0].1;
+            assert_eq!(
+                style.background_color,
+                Some(set.word_background.into_color())
+            );
+            assert_eq!(style.color, foreground.map(IntoColor::into_color));
+        }
+    }
+}
+
+#[test]
 fn streamed_query_overlay_skips_whole_word_on_partial_slice() {
     let tab_width = 4;
 

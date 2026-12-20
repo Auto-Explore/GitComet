@@ -531,6 +531,8 @@ pub(super) fn replan_one_sided_change(
     inputs: &ReducerInputs,
     repo_state: &mut RepoState,
 ) -> Vec<Effect> {
+    let restoring = repo_state.navigation.awaiting_diff_stream();
+    super::diff_selection::resume_restored_stream(inputs, repo_state);
     let mut effects = super::diff_session::record_one_sided_sides(repo_state);
     let Some(target) = repo_state.diff_state.diff_target.clone() else {
         return effects;
@@ -543,11 +545,14 @@ pub(super) fn replan_one_sided_change(
     let listed_side = (!repo_state.diff_state.content_preview)
         .then(|| repo_state.one_sided_change_side(&target))
         .flatten();
-    if listed_side == repo_state.diff_state.one_sided_side {
+    if !restoring && listed_side == repo_state.diff_state.one_sided_side {
         return effects;
     }
     let plan = selected_diff_load_plan(inputs, repo_state, &target);
-    if plan.one_sided_side == repo_state.diff_state.one_sided_side {
+    let summary = !matches!(repo_state.diff_state.submodule_summary, Loadable::NotLoaded);
+    if plan.one_sided_side == repo_state.diff_state.one_sided_side
+        && plan.load_submodule_summary == summary
+    {
         return effects;
     }
     apply_selected_diff_load_plan_state(repo_state, plan);

@@ -69,6 +69,7 @@ pub struct PickerPromptItem {
     /// Empty for the single-line rows most pickers use.
     secondary: Vec<PickerPromptItemPart>,
     icon: Option<&'static str>,
+    selection_chevron: bool,
     repository_badge: Option<super::RepositoryBadge>,
     swatch: Option<PickerSwatch>,
     section: Option<SharedString>,
@@ -1013,6 +1014,7 @@ impl PickerPromptItem {
             parts: built_parts,
             secondary: Vec::new(),
             icon: None,
+            selection_chevron: false,
             repository_badge: None,
             swatch: None,
             section: None,
@@ -1039,6 +1041,11 @@ impl PickerPromptItem {
 
     pub fn icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn selection_chevron(mut self) -> Self {
+        self.selection_chevron = true;
         self
     }
 
@@ -1459,6 +1466,20 @@ pub fn picker_row<V: 'static>(
         .gap(scaled_px(ROW_ICON_GAP_PX))
         .px(scaled_px(ROW_PAD_X_PX))
         .rounded(scaled_px(ROW_CORNER_PX))
+        .when(item.selection_chevron, |row| {
+            let size = scaled_px(14.0);
+            row.gap(scaled_px(4.0))
+                .child(div().flex_none().size(size).when(selected, |slot| {
+                    slot.child(
+                        crate::icons::svg_icon(
+                            "icons/chevron_right.svg",
+                            theme.colors.accent.foreground,
+                            size,
+                        )
+                        .debug_selector(part_selector("selection_chevron")),
+                    )
+                }))
+        })
         .when_some(row_icon, |row, icon| {
             row.child(
                 crate::icons::svg_icon(
@@ -1586,11 +1607,7 @@ fn section_header_row(
                 .justify_center()
                 .w(scaled_px(12.0))
                 .child(crate::icons::svg_icon(
-                    if collapsed {
-                        "icons/arrow_right.svg"
-                    } else {
-                        "icons/chevron_down.svg"
-                    },
+                    crate::file_icons::chevron_icon(!collapsed),
                     theme.colors.foreground.secondary,
                     scaled_px(10.0),
                 )),

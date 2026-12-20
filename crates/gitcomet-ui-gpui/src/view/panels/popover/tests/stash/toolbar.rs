@@ -24,9 +24,7 @@ fn choose(
                 .as_ref()
                 .expect("menu over stash")
                 .model_for_test(host, cx);
-            if menu == "diff_content_mode_header" {
-                assert_eq!(model.entry_labels(), ["Collapsed", "Full"]);
-            }
+            assert!(!model.entry_labels().contains(&"Panel position"));
             model.items.iter().position(|item| matches!(item,
                 ContextMenuItem::Entry { label, disabled_reason: None, .. } if label.as_ref() == entry
             )).unwrap_or_else(|| panic!("missing {entry} in {:?}", model.entry_labels()))
@@ -48,10 +46,13 @@ fn stash_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppCon
     crate::view::test_support::assert_diff_menu_over_copy_notice(
         cx,
         &preview,
-        "picker_row_action_3",
+        "picker_row_action_16",
     );
     cx.update(|_, app| {
-        assert_eq!(preview.read(app).diff_content_mode, DiffContentMode::Full);
+        assert_eq!(
+            preview.read(app).diff_engine_override(),
+            Some(gitcomet_core::diff_engine::DiffEngine::Difftastic)
+        );
     });
 }
 
@@ -158,7 +159,7 @@ fn stash_full_shows_searchable_context_and_maps_both_sides_to_the_original_patch
     click_debug_selector(cx, "stash_patch_8");
     let preview =
         cx.update(|window, app| view.read(app).diff_shortcut_target(window, app).unwrap());
-    choose(&view, cx, "diff_content_mode_header", "Full");
+    click_debug_selector(cx, "diff_full");
     wait_until("full preview", || {
         cx.run_until_parked();
         refresh_and_draw(cx);
@@ -199,7 +200,7 @@ fn stash_full_shows_searchable_context_and_maps_both_sides_to_the_original_patch
             < cx.debug_bounds("stash_patch_9").unwrap().top()
     );
     click_debug_selector(cx, "stash_patch_9");
-    choose(&view, cx, "diff_content_mode_header", "Collapsed");
+    click_debug_selector(cx, "diff_collapsed");
     wait_for_stash_control(cx, "stash_patch_4");
     cx.update(|_, app| {
         assert_eq!(
@@ -268,7 +269,7 @@ fn stash_search_follows_the_matched_line_between_full_and_collapsed(cx: &mut gpu
         match mode {
             "initial" => {}
             "Word wrap" => choose(&view, cx, "diff_action_menu", mode),
-            _ => choose(&view, cx, "diff_content_mode_header", mode),
+            _ => click_debug_selector(cx, if full { "diff_full" } else { "diff_collapsed" }),
         }
         wait_until("search results", || {
             cx.run_until_parked();
@@ -334,9 +335,9 @@ fn stash_mode_menu_keeps_full_on_other_files_and_search_and_actions_on_additions
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
-    click_debug_selector(cx, "diff_content_mode_header");
-    wait_for_stash_control(cx, "picker_row_menu");
-    cx.simulate_keystrokes("end enter");
+    click_debug_selector(cx, "diff_action_menu");
+    wait_for_stash_control(cx, "diff_menu_full");
+    click_debug_selector(cx, "diff_menu_full");
     wait_for_stash_control(cx, "stash_patch_7");
     assert!(cx.debug_bounds("picker_row_menu").is_none());
     cx.update(|window, app| {

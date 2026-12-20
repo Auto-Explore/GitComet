@@ -94,6 +94,8 @@ pub struct UiSession {
     pub auto_save_file_edits: Option<bool>,
     pub open_next_file_after_last_change: Option<bool>,
     pub commit_message_auto_wrap: Option<bool>,
+    pub commit_summary_warning: Option<usize>,
+    pub commit_line_limit: Option<usize>,
     pub mergetool_auto_advance: Option<bool>,
     pub mergetool_collapse_unchanged: Option<bool>,
     pub mergetool_output_scroll_sync: Option<bool>,
@@ -320,6 +322,10 @@ pub(crate) struct UiSessionFile {
     open_next_file_after_last_change: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     commit_message_auto_wrap: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    commit_summary_warning: Option<usize>,
+    #[serde(default, deserialize_with = "lenient")]
+    commit_line_limit: Option<usize>,
     #[serde(default, deserialize_with = "lenient")]
     mergetool_auto_advance: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
@@ -640,6 +646,8 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         auto_save_file_edits: file.auto_save_file_edits,
         open_next_file_after_last_change: file.open_next_file_after_last_change,
         commit_message_auto_wrap: file.commit_message_auto_wrap,
+        commit_summary_warning: file.commit_summary_warning,
+        commit_line_limit: file.commit_line_limit,
         mergetool_auto_advance: file.mergetool_auto_advance,
         mergetool_collapse_unchanged: file.mergetool_collapse_unchanged,
         mergetool_output_scroll_sync: file.mergetool_output_scroll_sync,

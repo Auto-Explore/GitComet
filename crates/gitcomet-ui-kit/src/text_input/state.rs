@@ -1136,6 +1136,7 @@ pub struct TextInput {
     pub(super) focus_handle: FocusHandle,
     pub(super) content: TextModel,
     pub(super) placeholder: SharedString,
+    pub(super) commit_message: bool,
     pub(super) text_colors: Option<fn(AppTheme) -> (Rgba, Rgba)>,
     pub(super) leading_icon: Option<&'static str>,
     pub(super) multiline: bool,

@@ -42,10 +42,17 @@ impl TextInput {
         self.copy_with_source(CopySource::TextInputShortcut, window, cx);
     }
 
+    fn clipboard_selection(&self) -> Option<String> {
+        if self.commit_message && !self.selection.range.is_empty() {
+            return Some(self.commit_message_range(self.selection.range.clone()));
+        }
+        self.selected_text()
+    }
+
     fn copy_with_source(&self, source: CopySource, window: &Window, cx: &mut Context<Self>) {
         crate::clipboard::copy_selected_text(
             window.window_handle().window_id(),
-            self.selected_text(),
+            self.clipboard_selection(),
             source,
             cx,
         );
@@ -56,7 +63,7 @@ impl TextInput {
     }
 
     fn cut_with_source(&mut self, source: CopySource, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self.selected_text() else {
+        let Some(text) = self.clipboard_selection() else {
             return;
         };
         crate::clipboard::cut_text(window.window_handle().window_id(), text, source, cx, |cx| {
@@ -89,7 +96,9 @@ impl TextInput {
         self.end_mouse_drag();
         self.interaction.vertical_motion_x = None;
 
-        let index = self.index_for_mouse_position(event.position);
+        let index = self
+            .mouse_down_index(event, window, cx)
+            .unwrap_or_else(|| self.cursor_offset());
         let click_inside_selection = !self.selection.range.is_empty()
             && index >= self.selection.range.start
             && index <= self.selection.range.end;

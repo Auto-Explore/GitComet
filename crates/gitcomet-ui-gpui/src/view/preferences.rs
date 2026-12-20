@@ -350,12 +350,46 @@ impl Default for HistoryPreferences {
     }
 }
 
-/// What staging, unstaging and discarding do to the open diff.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct CommitMessageLimits {
+    pub(super) summary_warning: usize,
+    pub(super) line_limit: usize,
+}
+
+impl CommitMessageLimits {
+    pub(super) fn new(summary_warning: usize, line_limit: usize) -> Option<Self> {
+        (summary_warning > 0 && summary_warning <= line_limit).then_some(Self {
+            summary_warning,
+            line_limit,
+        })
+    }
+
+    fn from_session(session: &session::UiSession) -> Self {
+        let defaults = Self::default();
+        Self::new(
+            session
+                .commit_summary_warning
+                .unwrap_or(defaults.summary_warning),
+            session.commit_line_limit.unwrap_or(defaults.line_limit),
+        )
+        .unwrap_or_default()
+    }
+}
+
+impl Default for CommitMessageLimits {
+    fn default() -> Self {
+        Self {
+            summary_warning: gitcomet_core::commit_message::SUMMARY_SOFT_LIMIT,
+            line_limit: gitcomet_core::commit_message::LINE_LIMIT,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct StagingPreferences {
     /// Open the next file once the open one has no changes left in its list.
     pub(super) open_next_file_after_last_change: bool,
-    /// Break commit message lines at 72 columns as they are typed.
+    pub(super) commit_message_limits: CommitMessageLimits,
     pub(super) commit_message_auto_wrap: bool,
 }
 
@@ -363,6 +397,7 @@ impl Default for StagingPreferences {
     fn default() -> Self {
         Self {
             open_next_file_after_last_change: true,
+            commit_message_limits: CommitMessageLimits::default(),
             commit_message_auto_wrap: true,
         }
     }
@@ -529,6 +564,7 @@ impl UiPreferences {
                     .open_next_file_after_last_change
                     .unwrap_or(true),
                 commit_message_auto_wrap: session.commit_message_auto_wrap.unwrap_or(true),
+                commit_message_limits: CommitMessageLimits::from_session(session),
             },
             file_lists: FileListPreferences {
                 layout: session
@@ -661,6 +697,26 @@ mod tests {
                 ..Default::default()
             });
             assert_eq!(preferences.history.branch_names, expected);
+        }
+    }
+
+    #[test]
+    fn commit_limits_restore_together_and_ignore_invalid_pairs() {
+        for (warning, limit, expected) in [
+            (None, None, (50, 72)),
+            (Some(60), Some(90), (60, 90)),
+            (Some(0), Some(90), (50, 72)),
+            (Some(90), Some(60), (50, 72)),
+        ] {
+            let session = session::UiSession {
+                commit_summary_warning: warning,
+                commit_line_limit: limit,
+                ..Default::default()
+            };
+            let limits = UiPreferences::from_session(&session)
+                .staging
+                .commit_message_limits;
+            assert_eq!((limits.summary_warning, limits.line_limit), expected);
         }
     }
 

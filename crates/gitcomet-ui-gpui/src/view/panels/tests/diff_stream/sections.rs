@@ -2,7 +2,7 @@
 
 use super::ownership::commit_stream_state;
 use super::*;
-use crate::view::test_support::repo_ops_rev;
+use crate::view::test_support::{path_menu_edit_enabled, repo_ops_rev};
 use gitcomet_core::domain::{CommitDetails, CommitFileChange};
 
 /// A session closed and opened again under one id starts its generations
@@ -300,9 +300,7 @@ fn layout_and_blame_shortcuts_apply_only_to_the_viewed_file(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-fn file_headings_copy_the_filename_even_when_the_path_is_clipped_or_pinned(
-    cx: &mut gpui::TestAppContext,
-) {
+fn file_headings_copy_the_absolute_path_even_when_clipped_or_pinned(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths = [
@@ -335,15 +333,20 @@ fn file_headings_copy_the_filename_even_when_the_path_is_clipped_or_pinned(
         );
         assert!(copy.right() <= menu.left());
     }
+    let root = std::env::temp_dir().join("gitcomet_stream_view");
+    let expected = |ix: usize| {
+        root.join(paths[ix].replace('/', std::path::MAIN_SEPARATOR_STR))
+            .display()
+            .to_string()
+    };
     let copy = cx.debug_bounds("diff_stream_section_copy_1").unwrap();
-    let title = point(copy.left() - px(16.0), copy.center().y);
-    cx.simulate_click(title, Modifiers::default());
+    cx.simulate_click(copy.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
     assert_eq!(
         cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some("Résumé 2.rs")
+        Some(expected(1).as_str())
     );
     assert_eq!(
         selected_path(cx, &view).as_deref(),
@@ -362,7 +365,7 @@ fn file_headings_copy_the_filename_even_when_the_path_is_clipped_or_pinned(
         cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some("mod.rs")
+        Some(expected(0).as_str())
     );
     cx.update(|_, app| {
         let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
@@ -371,7 +374,7 @@ fn file_headings_copy_the_filename_even_when_the_path_is_clipped_or_pinned(
             vec![
                 (
                     components::ToastKind::Success,
-                    "Filename copied to clipboard".to_owned()
+                    "Absolute path copied to clipboard".to_owned()
                 );
                 2
             ]
@@ -558,6 +561,60 @@ fn file_heading_choices_survive_unloading_and_the_pinned_heading_can_change_them
 }
 
 #[gpui::test]
+fn the_header_and_cog_reset_only_the_chosen_default_including_unloaded_files(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    let choices = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            renderers_of(&view, app)
+                .iter()
+                .take(2)
+                .map(|renderer| {
+                    let pane = renderer.read(app);
+                    (pane.diff_view, pane.diff_content_mode)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    use DiffContentMode::{Collapsed, Full};
+    use DiffViewMode::{Inline, Split};
+
+    choose_heading_action(cx, "diff_full");
+    choose_heading_action(cx, "diff_split");
+    choose_heading_action(cx, "diff_stream_section_inline_1");
+    choose_heading_action(cx, "diff_stream_section_collapsed_1");
+    assert_eq!(choices(cx), [(Split, Full), (Inline, Collapsed)]);
+
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[30]);
+    assert_eq!(choices(cx), [(Split, Full); 2]);
+    choose_heading_action(cx, "diff_split");
+    scroll_stream_to(cx, &view, px(0.));
+    assert_eq!(choices(cx), [(Split, Full), (Split, Collapsed)]);
+
+    choose_heading_action(cx, "diff_stream_section_inline_1");
+    choose_heading_action(cx, "diff_action_menu");
+    choose_heading_action(cx, "diff_menu_full");
+    assert_eq!(choices(cx), [(Split, Full), (Inline, Full)]);
+    choose_heading_action(cx, "diff_action_menu");
+    choose_heading_action(cx, "diff_menu_inline");
+    assert_eq!(choices(cx), [(Inline, Full); 2]);
+    choose_heading_action(cx, "diff_collapsed");
+    assert_eq!(choices(cx), [(Inline, Collapsed); 2]);
+    cx.update(|_, app| {
+        let defaults = &view.read(app).ui_model.read(app).preferences.diff;
+        assert_eq!(
+            (defaults.view_mode, defaults.content_mode),
+            (Inline, Collapsed)
+        );
+    });
+}
+
+#[gpui::test]
 fn closing_the_editor_restores_file_choices_only_in_the_same_stream(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
@@ -578,7 +635,8 @@ fn closing_the_editor_restores_file_choices_only_in_the_same_stream(cx: &mut gpu
     choose_heading_action(cx, "diff_stream_section_inline_0");
     let choices = [DiffViewMode::Inline, DiffViewMode::Split];
     assert_eq!(layouts(cx), choices);
-    choose_heading_action(cx, "diff_stream_file_edit");
+    choose_heading_action(cx, "diff_stream_section_path_0");
+    choose_heading_action(cx, "context_menu_edit_file");
     wait_until(cx, "editor opened", |_| {
         store.snapshot().repos[0].diff_state.edit_mode
     });
@@ -706,7 +764,12 @@ fn a_deleted_worktree_file_cannot_open_an_empty_editor(cx: &mut gpui::TestAppCon
         Arc::make_mut(&mut Arc::make_mut(status).unstaged)[0].kind = FileStatusKind::Deleted;
         apply_state(cx, &view, state);
         draw_and_drain_test_window(cx);
-        assert!(cx.debug_bounds("diff_stream_file_edit").is_none());
+        let path = if mode == DiffSelectionMode::Stream {
+            "diff_stream_section_path_0"
+        } else {
+            "diff_title_text"
+        };
+        assert!(!path_menu_edit_enabled(cx, &view, path));
         cx.update(|window, app| {
             let pane = pane.read(app);
             assert!(
@@ -747,11 +810,19 @@ fn a_deferred_file_can_only_be_edited_after_show_diff(cx: &mut gpui::TestAppCont
         })
     };
     assert!(cx.debug_bounds("diff_stream_card").is_some());
-    assert!(cx.debug_bounds("diff_stream_file_edit").is_none());
+    assert!(!path_menu_edit_enabled(
+        cx,
+        &view,
+        "diff_stream_section_path_0"
+    ));
     assert!(!editable(cx));
     choose_heading_action(cx, "diff_stream_card_action");
     assert!(cx.debug_bounds("diff_stream_card").is_none());
-    assert!(cx.debug_bounds("diff_stream_file_edit").is_some());
+    assert!(path_menu_edit_enabled(
+        cx,
+        &view,
+        "diff_stream_section_path_0"
+    ));
     assert!(editable(cx));
 }
 
@@ -768,7 +839,7 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
     draw_and_drain_test_window(cx);
     assert!(cx.debug_bounds("diff_stream").is_some());
     assert!(
-        cx.debug_bounds("diff_stream_file_edit").is_none(),
+        !path_menu_edit_enabled(cx, &view, "diff_stream_section_path_0"),
         "a picture has no text to edit"
     );
 
@@ -778,7 +849,7 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
     apply_state(cx, &view, stream_state(&drawings, "logo.svg"));
     draw_and_drain_test_window(cx);
     assert!(
-        cx.debug_bounds("diff_stream_file_edit").is_none(),
+        !path_menu_edit_enabled(cx, &view, "diff_stream_section_path_0"),
         "a rendered SVG is a picture"
     );
     cx.update(|_, app| {
@@ -799,7 +870,7 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
     });
     draw_and_drain_test_window(cx);
     assert!(
-        cx.debug_bounds("diff_stream_file_edit").is_some(),
+        path_menu_edit_enabled(cx, &view, "diff_stream_section_path_0"),
         "an SVG shown as source can be edited"
     );
     cx.update(|_, app| {
@@ -814,7 +885,7 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
     draw_and_drain_test_window(cx);
     assert!(cx.debug_bounds("diff_stream").is_some());
     assert!(
-        cx.debug_bounds("diff_stream_file_edit").is_some(),
+        path_menu_edit_enabled(cx, &view, "diff_stream_section_path_0"),
         "a commit's file is edited in the working tree"
     );
 }

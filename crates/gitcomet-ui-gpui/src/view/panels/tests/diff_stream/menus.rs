@@ -96,6 +96,152 @@ fn both_headings_use_the_clicked_status_files_menu(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+fn the_line_menu_shortcut_edits_its_own_streamed_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
+    let paths = ["first.rs".to_owned(), "second.rs".to_owned()];
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    super::markers::load_edits(cx, &view, &paths[1], 10, &[3]);
+    cx.update(|window, app| {
+        let renderer = super::renderers_of(&view, app)[1].clone();
+        renderer.update(app, |pane, cx| {
+            pane.open_diff_editor_context_menu(
+                0,
+                crate::view::DiffTextRegion::SplitRight,
+                point(px(100.0), px(100.0)),
+                window,
+                cx,
+            );
+        });
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            assert!(
+                host.menu_edit_enabled(cx),
+                "{:?}",
+                host.open_menu_labels_for_test(cx)
+            );
+        })
+    });
+    super::press_key(cx, "alt-e");
+    super::wait_for_stream(cx, &view, "the menu edits the second file", |_| {
+        let state = store.snapshot();
+        let diff = &state.repos[0].diff_state;
+        diff.edit_mode
+            && diff.diff_target.as_ref().and_then(DiffTarget::file_path)
+                == Some(Path::new("second.rs"))
+    });
+    cx.update(|window, app| window.simulate_next_frame(app));
+    draw_and_drain_test_window(cx);
+    let primary = crate::view::test_support::diff_renderer(cx, &view);
+    assert!(cx.update(|window, app| {
+        primary
+            .read(app)
+            .file_editor_input
+            .read(app)
+            .focus_handle()
+            .is_focused(window)
+    }));
+}
+
+#[gpui::test]
+fn exiting_the_editor_keeps_the_file_opened_from_its_heading(cx: &mut gpui::TestAppContext) {
+    use super::sections::choose_heading_action;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["first.txt".to_owned(), "second.txt".to_owned()];
+    let (view, cx) =
+        super::markers::changed_files(cx, dir.path(), &paths, "base\n", |_| "edited\n".into());
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    let loaded = |cx: &mut VisualTestContext| {
+        super::wait_for_stream(cx, &view, "both files rendered", |cx| {
+            cx.update(|_, app| {
+                let stream = stream.read(app);
+                paths.iter().all(|path| {
+                    stream.file_is_loaded(
+                        &DiffTarget::working_tree(path.into(), DiffArea::Unstaged),
+                        app,
+                    )
+                })
+            })
+        });
+        draw_and_drain_test_window(cx);
+        super::drain_store_worker(&view, cx);
+    };
+    let [first, second] = paths.each_ref().map(Path::new);
+    loaded(cx);
+    assert_eq!(selected_path(cx, &view).as_deref(), Some(first));
+    choose_heading_action(cx, "diff_stream_section_path_1");
+    choose_heading_action(cx, "context_menu_edit_file");
+    super::wait_for_stream(cx, &view, "editing second.txt", |cx| {
+        cx.debug_bounds("diff_title_text").is_some()
+            && cx.update(|_, app| view.read(app).state.repos[0].diff_state.edit_mode)
+    });
+    assert_eq!(selected_path(cx, &view).as_deref(), Some(second));
+    choose_heading_action(cx, "diff_title_text");
+    choose_heading_action(cx, "context_menu_exit_editing");
+    loaded(cx);
+    assert_eq!(
+        cx.update(|_, app| stream.read(app).file_position()),
+        Some((1, 2))
+    );
+    assert_eq!(selected_path(cx, &view).as_deref(), Some(second));
+}
+
+#[gpui::test]
+fn the_heading_menu_discards_only_its_file_even_inside_a_multi_selection(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::sections::choose_heading_action;
+    use crate::view::{StatusMultiSelection, StatusSection};
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["first.txt".to_owned(), "second.txt".to_owned()];
+    let (view, cx) =
+        super::markers::changed_files(cx, dir.path(), &paths, "base\n", |_| "edited\n".into());
+    super::wait_for_stream(cx, &view, "two files loaded", |cx| {
+        cx.update(|_, app| {
+            let repo = &view.read(app).state.repos[0];
+            repo.diff_sessions.len() == 2
+                && repo
+                    .diff_sessions
+                    .values()
+                    .all(|session| !session.is_loading())
+        })
+    });
+    cx.update(|_, app| {
+        let root = view.read(app);
+        let id = root.state.repos[0].id;
+        root.details_pane.clone().update(app, |pane, _| {
+            pane.status_multi_selection.insert(
+                id,
+                StatusMultiSelection {
+                    explicit_section: Some(StatusSection::CombinedUnstaged),
+                    unstaged: paths.iter().map(Into::into).collect(),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                pane.status_selected_paths_for_area(id, DiffArea::Unstaged)
+                    .len(),
+                2
+            );
+        });
+    });
+    choose_heading_action(cx, "diff_stream_section_path_1");
+    assert!(cx.debug_bounds("context_menu_stage").is_some());
+    choose_heading_action(cx, "context_menu_discard_changes");
+    choose_heading_action(cx, "discard_changes_go");
+    super::wait_until(cx, "second file discarded", |_| {
+        std::fs::read_to_string(dir.path().join(&paths[1])).unwrap() == "base\n"
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(&paths[0])).unwrap(),
+        "edited\n"
+    );
+}
+
+#[gpui::test]
 fn heading_menus_retain_rename_and_comparison_submodule_details(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);

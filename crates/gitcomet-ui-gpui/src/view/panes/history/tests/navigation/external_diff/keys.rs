@@ -1,55 +1,12 @@
 use super::*;
 use crate::view::review_navigation::ReviewNavigation;
-use gitcomet_core::domain::{CommitDetails, CommitFileChange, Diff, FileDiffText, FileStatusKind};
-
-fn prepare_files(fixture: &NavigationFixture, cx: &mut gpui::VisualTestContext) {
-    let mut state = (*fixture.store.snapshot()).clone();
-    let repo = &mut state.repos[0];
-    let id = fixture.commits[0].id.clone();
-    let target = DiffTarget::commit(id.clone(), "a.rs".into());
-    repo.history_state.commit_details = Loadable::Ready(Arc::new(CommitDetails {
-        id,
-        message: "edit files".into(),
-        author_name: String::new(),
-        author_email: String::new(),
-        authored_at_unix: 0,
-        committed_at: String::new(),
-        committed_at_unix: 0,
-        parent_ids: Vec::new(),
-        files: ["a.rs", "b.rs"]
-            .map(|path| CommitFileChange::new(path.into(), FileStatusKind::Modified))
-            .to_vec(),
-    }));
-    repo.history_state.commit_details_rev += 1;
-    repo.diff_state.diff_target = Some(target.clone());
-    repo.diff_state.diff = Loadable::Ready(Arc::new(Diff::from_unified(
-        target,
-        "--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old one\n+new one\n@@ -10 +10 @@\n-old two\n+new two\n",
-    )));
-    let old_text = "old one\n2\n3\n4\n5\n6\n7\n8\n9\nold two\n";
-    repo.diff_state.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
-        "a.rs".into(),
-        Some(old_text.into()),
-        Some(old_text.replace("old", "new")),
-    ))));
-    repo.diff_state.diff_file_rev += 1;
-    repo.diff_state.diff_state_rev += 1;
-    repo.diff_state.diff_rev += 1;
-    let state = Arc::new(state);
-    fixture.store.replace_snapshot_for_test(state.clone());
-    set_history_view_state_for_tests(cx, &fixture.root, state);
-    cx.update(|_, app| {
-        fixture.root.update(app, |view, cx| {
-            view.set_diff_content_mode(DiffContentMode::Collapsed, cx);
-        });
-    });
-}
+use gitcomet_core::domain::Diff;
 
 fn open_files(
     fixture: &NavigationFixture,
     cx: &mut gpui::VisualTestContext,
 ) -> gpui::VisualTestContext {
-    prepare_files(fixture, cx);
+    prepare_commit_files(fixture, cx);
     fixture.place_diff(cx, DiffPlacement::ExternalWindow);
     drawn(fixture.external_window(cx).expect("detached diff"), cx)
 }
@@ -58,23 +15,19 @@ fn open_files(
 fn detached_diff_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let mut external = open_files(&fixture, cx);
-    let stream = |app: &gpui::App| {
-        fixture
-            .root
-            .read(app)
-            .ui_model
-            .read(app)
-            .preferences
-            .diff
-            .stream
+    let engine = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| fixture.diff.read(app).diff_engine_override())
     };
-    let before = external.update(|_, app| stream(app));
+    assert_eq!(engine(&mut external), None);
     crate::view::test_support::assert_diff_menu_over_copy_notice(
         &mut external,
         &fixture.diff,
-        "context_menu_scroll_through_all_files",
+        "context_menu_difftastic",
     );
-    assert_ne!(before, external.update(|_, app| stream(app)));
+    assert_eq!(
+        engine(&mut external),
+        Some(gitcomet_core::diff_engine::DiffEngine::Difftastic)
+    );
 }
 
 #[gpui::test]
@@ -123,7 +76,7 @@ fn deactivating_a_detached_diff_dismisses_its_context_menu(cx: &mut gpui::TestAp
     let handle = fixture.open_external(cx, 0);
     fixture.navigate(cx, ReviewNavigation::Diff);
     let mut external = drawn(handle, cx);
-    let position = external.debug_bounds("diff_placement").unwrap().center();
+    let position = external.debug_bounds("diff_action_menu").unwrap().center();
     external.simulate_click(position, gpui::Modifiers::default());
     external.run_until_parked();
     assert!(external.update(|window, app| GitCometView::external_diff_menu_open(window, app)));
@@ -197,10 +150,14 @@ fn change_and_search_keys_use_their_own_window(cx: &mut gpui::TestAppContext) {
     external.simulate_keystrokes("f3");
     assert_eq!(anchor(&mut external), Some(second));
 
-    let placement = external.debug_bounds("diff_placement").unwrap().center();
-    external.simulate_click(placement, gpui::Modifiers::default());
+    let cog = external.debug_bounds("diff_action_menu").unwrap().center();
+    external.simulate_click(cog, gpui::Modifiers::default());
     external = drawn(external.update(|window, _| window.window_handle()), cx);
-    assert!(external.debug_bounds("context_menu_split_below").is_some());
+    assert!(
+        external
+            .debug_bounds("context_menu_panel_position")
+            .is_some()
+    );
     let menu_focus = external.update(|window, app| window.focused(app).unwrap());
     external.simulate_keystrokes("f6 shift-f7");
     assert!(external.update(|window, _| menu_focus.is_focused(window)));
@@ -451,7 +408,7 @@ fn open_preview(
     cx: &mut gpui::VisualTestContext,
 ) -> gpui::VisualTestContext {
     fixture.place_diff(cx, DiffPlacement::SplitBelow);
-    prepare_files(fixture, cx);
+    prepare_commit_files(fixture, cx);
     cx.update(|window, _| window.activate());
     fixture.focus_stop(cx, MainStop::History);
     cx.simulate_keystrokes("enter");
@@ -493,7 +450,7 @@ fn entering_a_new_preview_explicitly_keeps_focus_there(cx: &mut gpui::TestAppCon
 fn clicking_the_preview_keeps_the_keyboard_in_its_menu(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let mut external = open_preview(&fixture, cx);
-    let position = external.debug_bounds("diff_placement").unwrap().center();
+    let position = external.debug_bounds("diff_action_menu").unwrap().center();
     external.simulate_click(position, gpui::Modifiers::default());
     external.update(|window, _| window.activate());
     external.run_until_parked();

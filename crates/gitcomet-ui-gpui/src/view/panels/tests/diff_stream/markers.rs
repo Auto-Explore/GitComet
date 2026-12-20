@@ -734,6 +734,7 @@ pub(super) fn changed_files<'a>(
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["config", "user.email", "t@example.com"]);
     git(root, &["config", "user.name", "T"]);
+    git(root, &["config", "core.autocrlf", "false"]);
     for path in paths {
         std::fs::write(root.join(path), old).unwrap();
     }

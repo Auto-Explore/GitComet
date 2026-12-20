@@ -1617,6 +1617,32 @@ fn readability_checks(theme: AppTheme) -> Vec<ReadabilityCheck> {
             TEXT,
         );
     }
+    // Plain code keeps the editor foreground on both sides of the diff.
+    for (name, set) in [
+        ("added", colors.diff.added),
+        ("removed", colors.diff.removed),
+    ] {
+        for (state, background) in [
+            ("background", set.background),
+            ("focused_background", set.focused_background),
+        ] {
+            let row = composite_over(editor, background);
+            check(
+                format!("editor.foreground/diff.{name}.{state}"),
+                "colors.editor.foreground",
+                colors.editor.foreground,
+                row,
+                TEXT,
+            );
+            check(
+                format!("editor.foreground/diff.{name}.{state}.word"),
+                "colors.editor.foreground",
+                colors.editor.foreground,
+                composite_over(row, set.word_background),
+                NON_TEXT,
+            );
+        }
+    }
     for (name, color) in syntax_foregrounds(theme) {
         let token = format!("syntax.{name}");
         check(format!("{token}/editor"), &token, color, editor, TEXT);

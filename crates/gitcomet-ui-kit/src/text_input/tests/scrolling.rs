@@ -119,10 +119,10 @@ fn internal_scrolling_reveals_the_caret_and_shrinks_back_after_clearing(
     });
     settle(cx);
     let tall_height = scroll.bounds().size.height;
-    cx.update(|_, app| {
+    cx.update(|window, app| {
         input.update(app, |input, cx| {
             input.set_caret(input.text().len(), cx);
-            input.ensure_cursor_visible_in_vertical_scroll(cx);
+            input.ensure_cursor_visible_in_vertical_scroll(window, cx);
         })
     });
     settle(cx);

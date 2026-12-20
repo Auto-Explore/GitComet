@@ -2535,7 +2535,7 @@ fn a_submitted_message_edit_waits_for_its_retry_and_not_for_a_paused_rebase(
                 .read(app)
                 .commit_reword_message_editor
                 .read(app)
-                .body_input()
+                .input()
                 .read(app)
                 .is_read_only()),
             still_submitting

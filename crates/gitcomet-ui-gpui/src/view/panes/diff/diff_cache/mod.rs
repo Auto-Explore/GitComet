@@ -707,59 +707,33 @@ impl DiffRenderer {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some((repo_id, diff_file_rev, diff_target, expected_abs_path, file)) = (|| {
-            let (repo_id, diff_file_rev, diff_target, _workdir, expected_abs_path) =
-                self.rendered_file_diff_identity()?;
-            let file: Option<Arc<gitcomet_core::domain::FileDiffText>> =
-                match self.rendered_file_diff_loadable()? {
-                    Loadable::Ready(Some(file)) => Some(Arc::clone(file)),
-                    _ => None,
-                };
-
-            Some((repo_id, diff_file_rev, diff_target, expected_abs_path, file))
-        })() else {
+        let (Some((repo_id, diff_file_rev, diff_target, ..)), Some(Loadable::Ready(Some(file)))) = (
+            self.rendered_file_diff_identity(),
+            self.rendered_file_diff_loadable(),
+        ) else {
             self.diff_markdown.clear_cache();
             return;
         };
 
-        let diff_target_for_task = diff_target.clone();
-        let file_content_signature = file
-            .as_ref()
-            .map(|file| file_diff_text_signature(file.as_ref()));
-        let same_repo_and_target = self.diff_markdown.cache_repo_id == Some(repo_id)
-            && self.diff_markdown.cache_target == Some(diff_target.clone())
-            && self.file_diff_cache_path.as_ref() == Some(&expected_abs_path);
-
-        if same_repo_and_target && self.diff_markdown.cache_rev == diff_file_rev {
-            return;
-        }
-
-        if same_repo_and_target
-            && let Some(signature) = file_content_signature
-            && self.diff_markdown.cache_content_signature == Some(signature)
+        let content_signature = file_diff_text_signature(file);
+        if self.diff_markdown.cache_repo_id == Some(repo_id)
+            && self.diff_markdown.cache_target.as_ref() == Some(&diff_target)
+            && self.diff_markdown.cache_content_signature == Some(content_signature)
         {
-            if self.diff_markdown.inflight.is_none() {
-                self.diff_markdown.cache_rev = diff_file_rev;
-            }
+            self.diff_markdown.cache_rev = diff_file_rev;
             return;
         }
 
-        self.diff_markdown.cache_repo_id = Some(repo_id);
-        self.diff_markdown.cache_rev = diff_file_rev;
-        self.diff_markdown.cache_content_signature = None;
-        self.diff_markdown.cache_target = Some(diff_target);
-        self.diff_markdown.preview = Loadable::NotLoaded;
-        self.diff_markdown.inflight = None;
-
-        let Some(file) = file else {
-            return;
-        };
-        // `file` was `Some` when `file_content_signature` was computed, so unwrap is safe.
-        let content_signature = file_content_signature.unwrap();
         let old_source = file.old_source.clone();
         let new_source = file.new_source.clone();
         let old_legacy_text = file.old.clone();
         let new_legacy_text = file.new.clone();
+
+        self.diff_markdown.cache_repo_id = Some(repo_id);
+        self.diff_markdown.cache_rev = diff_file_rev;
+        self.diff_markdown.cache_target = Some(diff_target);
+        self.diff_markdown.cache_content_signature = Some(content_signature);
+        self.diff_markdown.inflight = None;
 
         let combined_len = file_diff_source_len(old_source.as_ref(), old_legacy_text.as_ref())
             + file_diff_source_len(new_source.as_ref(), new_legacy_text.as_ref());
@@ -767,7 +741,6 @@ impl DiffRenderer {
             self.diff_markdown.preview = Loadable::Error(
                 markdown_preview::diff_preview_unavailable_reason(combined_len).to_string(),
             );
-            self.diff_markdown.cache_content_signature = Some(content_signature);
             return;
         }
 
@@ -822,15 +795,8 @@ impl DiffRenderer {
                     if this.diff_markdown.inflight != Some(seq) {
                         return;
                     }
-                    if this.diff_markdown.cache_repo_id != Some(repo_id)
-                        || this.diff_markdown.cache_rev != diff_file_rev
-                        || this.diff_markdown.cache_target != Some(diff_target_for_task.clone())
-                    {
-                        return;
-                    }
 
                     this.diff_markdown.inflight = None;
-                    this.diff_markdown.cache_content_signature = Some(content_signature);
                     match result {
                         Ok(preview) => this.diff_markdown.preview = Loadable::Ready(preview),
                         Err(refusal) => {

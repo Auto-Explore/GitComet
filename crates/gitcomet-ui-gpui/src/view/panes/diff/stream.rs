@@ -11,10 +11,11 @@ mod search;
 pub(in crate::view) mod source;
 pub(in crate::view) mod targets;
 mod thumb;
+mod viewport;
 
 use super::review_navigation::StreamStep;
 use super::scroll::{StreamScrollRequest, paged_offset_y};
-use super::{DiffRenderer, DiffRendererInit, device_snapped};
+use super::{DiffRenderer, DiffRendererInit, DiffViewport, device_snapped};
 use crate::kit::click::{PointerClickExt as _, canvas_target};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::kit::variable_height_list::{VariableHeightListDecoration, variable_height_list};
@@ -134,6 +135,33 @@ impl StreamSection {
         self.live.as_ref().map(|live| live.view)
     }
 
+    fn measurement_pending(&self, pane: &DiffRenderer) -> bool {
+        !pane.stream_file_loaded()
+            || (self.entry.key.extension().is_none()
+                && self
+                    .view()
+                    .and_then(|view| pane.input.repository()?.diff_sessions.get(&view))
+                    .is_some_and(|session| session.is_loading()))
+            || pane
+                .input
+                .diff()
+                .is_some_and(|diff| diff.diff_reload_in_flight)
+            || pane.rendered_diff_target().is_none_or(|target| {
+                *target != self.entry.target
+                    || target.old_file_path() != self.entry.target.old_file_path()
+            })
+            || (pane.is_file_preview_active()
+                && matches!(
+                    pane.worktree_preview,
+                    Loadable::Loading | Loadable::NotLoaded
+                ))
+            || (matches!(
+                pane.rendered_file_diff_loadable(),
+                Some(Loadable::Ready(Some(_)))
+            ) && !pane.rendered_file_diff_cache_is_current()
+                && pane.file_diff_cache_error.is_none())
+    }
+
     fn forget_detected_picture(&mut self) -> bool {
         self.entry.key.extension().is_none() && std::mem::take(&mut self.display.picture)
     }
@@ -158,6 +186,7 @@ pub(crate) struct DiffStreamView {
     environment: DiffPaneEnvironment,
     theme: AppTheme,
     engine_override: Option<DiffEngine>,
+    hosted_modes: Option<(DiffViewMode, DiffContentMode)>,
     view_mode: GitCometViewMode,
     scroll: scrollbars::StreamScroll,
     /// What `sections` were last built from.
@@ -185,6 +214,7 @@ pub(crate) struct DiffStreamView {
     reveal: Option<PathBuf>,
     /// The anchored heading and the viewport's signed offset from it.
     anchor: Option<geometry::Anchor>,
+    history: Option<Box<DiffViewport>>,
     /// Where the last frame left the scroll, to tell a scroll from outside.
     placed: Pixels,
     follow_end: bool,
@@ -232,6 +262,7 @@ impl DiffStreamView {
             environment,
             theme,
             engine_override: None,
+            hosted_modes: None,
             view_mode,
             scroll,
             listed: None,
@@ -250,6 +281,7 @@ impl DiffStreamView {
             has_comparison: false,
             seen_request: None,
             reveal: None,
+            history: None,
             anchor: None,
             placed: px(0.0),
             follow_end: false,
@@ -286,7 +318,7 @@ impl DiffStreamView {
                 pane.apply_input(input, cx);
             });
         }
-        self.apply_display_settings(self.theme, self.engine_override, cx);
+        self.apply_display_settings(self.theme, self.engine_override, self.hosted_modes, cx);
     }
 
     pub(in crate::view) fn refresh_list(&mut self, cx: &mut Context<Self>) {
@@ -300,7 +332,13 @@ impl DiffStreamView {
         if !self.source.suspended_for_editor() {
             return false;
         }
-        if self.listed.take().is_some() {
+        if self.listed.is_some() {
+            let target = self.source.editor_return_target();
+            self.history = self
+                .capture_viewport(cx)
+                .filter(|saved| Some(&saved.target) == target)
+                .map(Box::new);
+            self.listed = None;
             self.minimap.reset();
             self.scroll.clear_drag();
             let closed = self
@@ -310,7 +348,7 @@ impl DiffStreamView {
                 .collect();
             self.source.open_close(Vec::new(), closed, cx);
             self.seen_request = None;
-            self.active = self.source.file_the_editor_returns_to();
+            self.active = target.and_then(DiffTarget::file_path).map(PathBuf::from);
             self.selection = Selection::ResumingEditor;
             self.landing = None;
             self.focus_step = None;
@@ -444,6 +482,10 @@ impl DiffStreamView {
 
     fn preferences(&self, cx: &App) -> UiPreferences {
         let mut preferences = self.environment.preferences.read(cx);
+        if let Some((layout, content)) = self.hosted_modes {
+            preferences.diff.view_mode = layout;
+            preferences.diff.content_mode = content;
+        }
         if let Some(engine) = self.engine_override {
             preferences.diff.engine = engine;
         }
@@ -456,9 +498,11 @@ impl DiffStreamView {
         &mut self,
         theme: AppTheme,
         engine_override: Option<DiffEngine>,
+        hosted_modes: Option<(DiffViewMode, DiffContentMode)>,
         cx: &mut Context<Self>,
     ) {
         self.engine_override = engine_override;
+        self.hosted_modes = hosted_modes;
         let changed_theme = self.theme != theme;
         if changed_theme {
             self.theme = theme;
@@ -516,7 +560,7 @@ impl DiffStreamView {
         pane.set_diff_show_line_numbers(preferences.show_line_numbers, cx);
         pane.set_diff_engine_default(preferences.engine, cx);
         pane.set_annotate_enabled(
-            display.annotate
+            display.shows_blame()
                 && !display.uses_media_viewport()
                 && !pane.is_markdown_preview_active(),
             cx,
@@ -569,6 +613,7 @@ impl DiffStreamView {
             self.shown.clear();
             self.worktree = None;
             self.listed = None;
+            self.history = None;
             self.reveal = None;
             self.seen_request = None;
             self.anchor = None;
@@ -773,6 +818,7 @@ impl DiffStreamView {
             || selected.is_none()
             || self.active != selected
         {
+            self.history = None;
             self.selection = Selection::FollowViewport;
         }
         self.reported = None;
@@ -795,7 +841,11 @@ impl DiffStreamView {
         if self.focus_step != selected {
             self.focus_step = None;
         }
-        self.reveal = selected;
+        self.reveal = self
+            .history
+            .as_ref()
+            .and_then(|saved| saved.target.file_path().map(PathBuf::from))
+            .or(selected);
     }
 
     /// The section the drawn list has at `top`.
@@ -812,6 +862,7 @@ impl DiffStreamView {
     }
 
     fn cancel_navigation(&mut self) {
+        self.history = None;
         self.reveal = None;
         self.landing = None;
         self.focus_step = None;
@@ -957,6 +1008,7 @@ impl DiffStreamView {
             self.selection = if self.sections[ix].entry.selection_target().is_none() {
                 Selection::FollowViewport
             } else if self.selection == Selection::ResumingEditor
+                || self.history.is_some()
                 || self.landing.is_some()
                 || self.search.is_some()
             {
@@ -968,6 +1020,7 @@ impl DiffStreamView {
         if self.selection == Selection::AwaitingFirstEdit {
             requested |= self.reveal_first_edit(tops, pitch, mode, cx);
         }
+        requested |= self.place_history_anchor(tops, pitch, cx);
         let anchored = self.anchor.as_ref().and_then(|anchor| {
             let ix = self.section_ix(&anchor.key)?;
             let into = anchor.offset(&self.sections[ix], pitch, cx);
@@ -1076,6 +1129,7 @@ impl DiffStreamView {
 
     fn go_to_file(&mut self, ix: usize, landing: Option<bool>, cx: &mut Context<Self>) {
         let entry = &self.sections[ix].entry;
+        self.history = None;
         self.follow_in_file_list(ix, cx);
         self.selection.cancel_reveal();
         self.focus_step = None;
@@ -1465,31 +1519,7 @@ impl DiffStreamView {
                 continue;
             }
             let pane = renderer.read(cx);
-            if !pane.stream_file_loaded()
-                || (section.entry.key.extension().is_none()
-                    && section
-                        .view()
-                        .and_then(|view| pane.input.repository()?.diff_sessions.get(&view))
-                        .is_some_and(|session| session.is_loading()))
-                || pane
-                    .input
-                    .diff()
-                    .is_some_and(|diff| diff.diff_reload_in_flight)
-                || pane.rendered_diff_target().is_none_or(|target| {
-                    *target != section.entry.target
-                        || target.old_file_path() != section.entry.target.old_file_path()
-                })
-                || (pane.is_file_preview_active()
-                    && matches!(
-                        pane.worktree_preview,
-                        Loadable::Loading | Loadable::NotLoaded
-                    ))
-                || (matches!(
-                    pane.rendered_file_diff_loadable(),
-                    Some(Loadable::Ready(Some(_)))
-                ) && !pane.rendered_file_diff_cache_is_current()
-                    && pane.file_diff_cache_error.is_none())
-            {
+            if section.measurement_pending(pane) {
                 section.clear_edits();
                 continue;
             }
@@ -1788,29 +1818,6 @@ impl DiffStreamView {
         .when(icon == crate::view::icons::SUBMODULE_ICON_PATH, |slot| {
             slot.debug_selector(move || format!("{id}_submodule_icon_{ix}"))
         });
-        // Edit opens the working-tree file alone; the stream returns when
-        // the editor closes.
-        let edit = self
-            .section_is_editable(section, cx)
-            .then(|| self.source.edit_action(entry))
-            .flatten()
-            .map(|open_in_editor| {
-                let name = format!("{id}_edit_{ix}");
-                let button = if layout.compact() {
-                    self.heading_icon(name, "icons/pencil.svg", scale)
-                } else {
-                    let button = components::Button::new(name, "Edit")
-                        .borderless()
-                        .render(theme, scale);
-                    controls::heading_button(button, scale)
-                };
-                button
-                    .debug_selector(|| "diff_stream_file_edit".to_string())
-                    .on_activate(false, ControlActivation::Nested, move |_, _, cx| {
-                        open_in_editor(cx)
-                    })
-                    .gitcomet_tooltip(theme, "Edit file".into())
-            });
         div()
             .id(canvas_target(id, file))
             .h(height)
@@ -1826,10 +1833,6 @@ impl DiffStreamView {
             .border_color(theme.colors.stroke.subtle)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_pointer_click(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| this.copy_filename(ix, window, cx)),
-            )
-            .on_pointer_click(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.open_file_menu(ix, event.position, window, cx)
@@ -1841,7 +1844,6 @@ impl DiffStreamView {
             .child(icon)
             .child(self.section_path(text, ix, id, scale, cx))
             .children(self.section_controls(ix, id, layout, cx))
-            .children(edit)
             .children(action)
             .children(self.section_stage_button(entry, id, ix, layout))
             .into_any_element()
@@ -1888,18 +1890,21 @@ impl DiffStreamView {
     }
 
     pub(in crate::view) fn target_is_editable(&self, target: &DiffTarget, cx: &App) -> bool {
-        target
-            .file_path()
-            .and_then(|path| self.section_ix(path))
-            .is_some_and(|ix| {
-                let section = &self.sections[ix];
-                section.entry.target == *target && self.section_is_editable(section, cx)
-            })
+        self.section_showing(target)
+            .is_some_and(|(_, section)| self.section_is_editable(section, cx))
     }
 
-    /// Whether the section's heading offers Edit: by the single-file Edit
-    /// control's rule, and never on a card, whose file has its own action.
-    /// A file not loaded yet is a picture as a renderer would first show it.
+    pub(in crate::view) fn edit_target(&self, target: &DiffTarget, cx: &mut App) -> bool {
+        if let Some((_, section)) = self.section_showing(target)
+            && self.section_is_editable(section, cx)
+            && let Some(edit) = self.source.edit_action(&section.entry)
+        {
+            edit(cx);
+            return true;
+        }
+        false
+    }
+
     fn section_is_editable(&self, section: &StreamSection, cx: &App) -> bool {
         self.placeholder(section).is_none()
             && self

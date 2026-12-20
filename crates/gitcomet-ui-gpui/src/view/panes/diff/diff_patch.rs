@@ -233,13 +233,10 @@ impl DiffRenderer {
                 }
             }
         }
-        self.commands.defer(
-            DiffCommand::OpenHostedMenu {
-                id: crate::view::extension_host::next_dialog_id(),
-                items,
-                anchor,
-                window: window.window_handle(),
-            },
+        self.open_popover_at(
+            crate::view::PopoverKind::DiffStructuralMenu { items },
+            anchor,
+            window,
             cx,
         );
     }

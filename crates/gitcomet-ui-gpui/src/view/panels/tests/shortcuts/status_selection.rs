@@ -316,7 +316,7 @@ fn status_select_all_leaves_text_inputs_and_other_shortcuts_intact(cx: &mut gpui
         assert_eq!(
             pane.commit_message_editor
                 .read(app)
-                .summary_input()
+                .input()
                 .read(app)
                 .selected_range(),
             0..text.len()

@@ -112,6 +112,7 @@ pub(in crate::view) type FileViewed = Rc<dyn Fn(&DiffTarget, &mut App)>;
 
 /// What a hosted pane's owner is asked and told about its stacked files.
 pub(in crate::view) struct HostedOwner {
+    pub pane: WeakEntity<crate::view::hosted::diff_pane::DiffPaneView>,
     pub file_viewed: FileViewed,
     pub file_decor: Option<DiffFileDecorProvider>,
     pub header_button: Option<DiffHeaderButtonProvider>,
@@ -338,12 +339,9 @@ impl StreamSource {
                 .is_some_and(|repo| repo.lifetime() == key.lifetime && repo.diff_state.edit_mode)
     }
 
-    pub(super) fn file_the_editor_returns_to(&self) -> Option<PathBuf> {
+    pub(super) fn editor_return_target(&self) -> Option<&DiffTarget> {
         self.selection_walk()?;
-        self.repo()
-            .and_then(|repo| repo.diff_state.edit_return_view.as_ref())
-            .and_then(|view| view.target.file_path())
-            .map(PathBuf::from)
+        Some(&self.repo()?.diff_state.edit_return_view.as_ref()?.target)
     }
 
     pub(super) fn title(&self, file_count: usize) -> SharedString {
@@ -800,13 +798,29 @@ impl StreamSource {
         }))
     }
 
+    pub(super) fn absolute_path(&self, entry: &StreamEntry) -> Option<PathBuf> {
+        crate::view::file_paths::absolute_diff_path(&self.repo()?.spec.workdir, &entry.target)
+    }
+
     pub(super) fn open_file_menu(
         &self,
         entry: &StreamEntry,
         anchor: Point<Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut App,
     ) {
+        if let Home::HostedPane(hosted) = &self.home {
+            if let Some(pane) = hosted.owner.pane.upgrade()
+                && let Some(renderer) = pane.read(cx).renderer().cloned()
+            {
+                renderer.update(cx, |pane, cx| {
+                    if let Some(menu) = pane.file_path_menu(&entry.target) {
+                        pane.open_popover_at(menu, anchor, window, cx);
+                    }
+                });
+            }
+            return;
+        }
         let Some((key, _, list)) = self.selection_walk() else {
             return;
         };
@@ -823,7 +837,7 @@ impl StreamSource {
         };
         self.commands.defer(
             DiffCommand::OpenPopover {
-                request: Box::new(request),
+                request: Box::new(request.for_diff_file(&entry.target)),
                 anchor: DiffPopoverAnchor::Point(anchor),
                 pane: None,
                 window: window.window_handle(),

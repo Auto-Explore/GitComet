@@ -7,6 +7,23 @@ use crate::view::with_alpha;
 use gpui::px;
 
 #[test]
+fn changed_code_keeps_the_editor_foreground_and_colored_line_numbers() {
+    for (key, _) in crate::theme::bundled_theme_keys() {
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        for (kind, gutter) in [
+            (DiffLineKind::Add, theme.colors.diff.added.foreground),
+            (DiffLineKind::Remove, theme.colors.diff.removed.foreground),
+        ] {
+            for highlight in [ChangeHighlight::Line, ChangeHighlight::Tokens] {
+                let colors = highlight.colors(theme, kind, None, false, None);
+                assert_eq!(colors.fg, theme.colors.editor.foreground, "{key} {kind:?}");
+                assert_eq!(colors.gutter, gutter, "{key} {kind:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn whole_file_colors_only_mark_the_present_sides_border() {
     use DiffPreviewTextSide::{New, Old};
     use SplitColumn::{Left, Right};

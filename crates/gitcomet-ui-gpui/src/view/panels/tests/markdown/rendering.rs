@@ -146,6 +146,62 @@ fn markdown_empty_shared_highlights_text_keeps_its_line_height(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn markdown_preview_reuses_the_file_while_the_patch_is_loading(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{DiffArea, FileDiffText, FileDiffTextSource, FileStatusKind};
+    use gitcomet_state::model::{Loadable, RepoId};
+
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("before.md");
+    let new = dir.path().join("notes.md");
+    std::fs::write(&old, "# Before\n").unwrap();
+    std::fs::write(&new, "# After\n").unwrap();
+    let id = RepoId(1);
+    let mut repo = opening_repo_state(id, dir.path());
+    set_test_file_status(
+        &mut repo,
+        "notes.md",
+        FileStatusKind::Modified,
+        DiffArea::Unstaged,
+    );
+    repo.diff_state.diff = Loadable::Loading;
+    repo.diff_state.diff_file_rev = 1;
+    repo.diff_state.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new_sources(
+        "notes.md".into(),
+        Some(FileDiffTextSource::new(old)),
+        Some(FileDiffTextSource::new(new)),
+    ))));
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(repo, id), cx)
+        });
+    });
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    let build = cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert!(pane.file_diff_cache_path.is_none());
+            pane.ensure_file_markdown_preview_cache(cx);
+            let build = pane.diff_markdown.inflight.expect("preview started");
+            pane.ensure_file_markdown_preview_cache(cx);
+            assert_eq!(pane.diff_markdown.inflight, Some(build));
+            build
+        })
+    });
+    draw_frames(cx, 3);
+    assert!(cx.debug_bounds("diff_markdown_preview_container").is_some());
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(pane.file_diff_cache_path.is_none());
+        assert!(matches!(pane.diff_markdown.preview, Loadable::Ready(_)));
+        assert_eq!(pane.diff_markdown.seq, build);
+        assert!(pane.review_diff_is_loading());
+        assert!(pane.capture_diff_viewport(app).is_some());
+    });
+}
+
+#[gpui::test]
 fn markdown_diff_preview_cache_does_not_rebuild_when_rev_changes_with_identical_payload(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -787,7 +843,6 @@ fn markdown_diff_preview_keeps_layout_controls_and_ignores_text_hotkeys(
         );
     });
 
-    // Text mode restores both controls, and Blame still annotates.
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
@@ -801,7 +856,11 @@ fn markdown_diff_preview_keeps_layout_controls_and_ignores_text_hotkeys(
         let _ = window.draw(app);
     });
 
-    assert!(cx.debug_bounds("diff_edit").is_some());
+    assert!(crate::view::test_support::path_menu_edit_enabled(
+        cx,
+        &view,
+        "diff_title_text"
+    ));
     let blame_bounds = cx
         .debug_bounds("diff_annotate")
         .expect("text mode should keep the blame toggle");
@@ -850,13 +909,14 @@ fn markdown_file_preview_hides_edit_actions_until_text_mode(cx: &mut gpui::TestA
             );
         });
         assert!(cx.debug_bounds("markdown_diff_view_toggle").is_some());
-        for selector in ["diff_edit", "diff_annotate"] {
-            assert_eq!(
-                cx.debug_bounds(selector).is_some(),
-                mode == RenderedPreviewMode::Source,
-                "{selector} in {mode:?}"
-            );
-        }
+        let source = mode == RenderedPreviewMode::Source;
+        assert!(cx.debug_bounds("diff_edit").is_none());
+        assert_eq!(cx.debug_bounds("diff_annotate").is_some(), source);
+        assert_eq!(
+            crate::view::test_support::path_menu_edit_enabled(cx, &view, "diff_title_text"),
+            source,
+            "Edit file in {mode:?}"
+        );
         for selector in ["file_editor_cancel", "file_editor_save"] {
             assert!(
                 cx.debug_bounds(selector).is_none(),

@@ -1476,6 +1476,7 @@ fn file_preview_context_menu_matches_diff_editor_actions(cx: &mut gpui::TestAppC
                     .context_menu_model(&popover_kind, cx)
                     .expect("expected diff editor menu model");
 
+                assert!(host.menu_edit_enabled(cx));
                 for action in ["Unstage line", "Unstage hunk"] {
                     assert_disabled_reason(
                         &model,
@@ -2513,8 +2514,14 @@ fn hunk_and_line_menus_honor_the_current_pane_permissions(cx: &mut gpui::TestApp
             policy.allow_edit = edit;
             renderer.update(app, |pane, _| pane.store.set_policy(policy));
             host.update(app, |host, cx| {
-                for kind in [&hunk, &editor] {
+                let structural = PopoverKind::DiffStructuralMenu { items: Vec::new() };
+                for kind in [&hunk, &editor, &structural] {
                     let model = host.context_menu_model(kind, cx).unwrap();
+                    assert_eq!(model.items.iter().any(|item| matches!(
+                        item, ContextMenuItem::Entry { label, shortcut: Some(key), .. }
+                            if label.as_ref() == "Edit file" && key.as_ref() == components::alt_shortcut("E")
+                    )), edit);
+                    if matches!(kind, PopoverKind::DiffStructuralMenu { .. }) { continue; }
                     assert_eq!(context_menu_entry_disabled(&model, "Stage hunk"), !stage);
                     assert_eq!(context_menu_entry_disabled(&model, "Discard hunk"), !edit);
                     if matches!(kind, PopoverKind::DiffEditorMenu { .. }) {

@@ -510,6 +510,53 @@ fn indexed_history_paging_at_a_boundary_keeps_the_selection(cx: &mut gpui::TestA
     paging_at_a_boundary_keeps_the_selection(cx, true);
 }
 
+fn prepare_commit_files(fixture: &NavigationFixture, cx: &mut gpui::VisualTestContext) {
+    use gitcomet_core::domain::{
+        CommitDetails, CommitFileChange, Diff, FileDiffText, FileStatusKind,
+    };
+
+    let mut state = (*fixture.store.snapshot()).clone();
+    let repo = &mut state.repos[0];
+    let id = fixture.commits[0].id.clone();
+    let target = DiffTarget::commit(id.clone(), "a.rs".into());
+    repo.history_state.commit_details = Loadable::Ready(Arc::new(CommitDetails {
+        id,
+        message: "edit files".into(),
+        author_name: String::new(),
+        author_email: String::new(),
+        authored_at_unix: 0,
+        committed_at: String::new(),
+        committed_at_unix: 0,
+        parent_ids: Vec::new(),
+        files: ["a.rs", "b.rs"]
+            .map(|path| CommitFileChange::new(path.into(), FileStatusKind::Modified))
+            .to_vec(),
+    }));
+    repo.history_state.commit_details_rev += 1;
+    repo.diff_state.diff_target = Some(target.clone());
+    repo.diff_state.diff = Loadable::Ready(Arc::new(Diff::from_unified(
+        target,
+        "--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old one\n+new one\n@@ -10 +10 @@\n-old two\n+new two\n",
+    )));
+    let old_text = "old one\n2\n3\n4\n5\n6\n7\n8\n9\nold two\n";
+    repo.diff_state.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+        "a.rs".into(),
+        Some(old_text.into()),
+        Some(old_text.replace("old", "new")),
+    ))));
+    repo.diff_state.diff_file_rev += 1;
+    repo.diff_state.diff_state_rev += 1;
+    repo.diff_state.diff_rev += 1;
+    let state = Arc::new(state);
+    fixture.store.replace_snapshot_for_test(state.clone());
+    set_history_view_state_for_tests(cx, &fixture.root, state);
+    cx.update(|_, app| {
+        fixture.root.update(app, |view, cx| {
+            view.set_diff_content_mode(DiffContentMode::Collapsed, cx);
+        });
+    });
+}
+
 impl NavigationFixture {
     fn open_diff_of(&self, cx: &mut gpui::VisualTestContext, index: usize) {
         self.select_diff(cx, index);
@@ -545,6 +592,12 @@ impl NavigationFixture {
             .center();
         cx.simulate_click(center, gpui::Modifiers::default());
         sync_view_with_store(cx, &self.root);
+    }
+
+    fn choose_panel_position(&self, cx: &mut gpui::VisualTestContext, selector: &'static str) {
+        self.click(cx, "diff_action_menu");
+        self.click(cx, "context_menu_panel_position");
+        self.click(cx, selector);
     }
 
     fn selected(&self) -> Option<CommitId> {
@@ -900,8 +953,7 @@ fn the_split_keeps_history_above_the_open_diff(cx: &mut gpui::TestAppContext) {
 
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_split_below");
+    fixture.choose_panel_position(cx, "context_menu_split_below");
     assert_eq!(fixture.content(cx), MainPaneContent::Split);
     let history = cx.debug_bounds("main_split_history").expect("history band");
     let divider = cx.debug_bounds("main_split_divider").expect("divider");
@@ -1363,10 +1415,8 @@ fn indexed_outline_follows_the_cursor_onto_a_linked_worktree_row(cx: &mut gpui::
     the_outline_follows_the_cursor_onto_a_linked_worktree_row(cx, true);
 }
 
-/// The header button opens the placement menu with the choice ticked,
-/// stays lit while it is open, and gives focus back to the diff on Escape.
 #[gpui::test]
-fn the_diff_panel_button_opens_its_placement_menu(cx: &mut gpui::TestAppContext) {
+fn the_diff_cog_opens_panel_position_and_escape_returns_to_the_diff(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_diff_of(cx, 0);
     let menu = |cx: &mut gpui::VisualTestContext| {
@@ -1378,19 +1428,13 @@ fn the_diff_panel_button_opens_its_placement_menu(cx: &mut gpui::TestAppContext)
             )
         })
     };
-    assert!(
-        fixture.drawn(cx, "diff_placement_full_screen").is_some(),
-        "the icon shows the default placement"
-    );
-
-    fixture.click(cx, "diff_placement");
+    assert!(fixture.drawn(cx, "diff_placement").is_none());
+    fixture.click(cx, "diff_action_menu");
+    assert!(cx.debug_bounds("context_menu_full_screen").is_none());
+    fixture.click(cx, "context_menu_panel_position");
     assert_eq!(
         menu(cx),
-        (
-            Some(PopoverKind::DiffMenu(DiffMenu::Placement)),
-            Some("diff_placement".into())
-        ),
-        "the menu is open and its button lit"
+        (Some(PopoverKind::DiffMenu), Some("diff_action_menu".into()))
     );
     for entry in [
         "context_menu_full_screen",
@@ -1407,24 +1451,22 @@ fn the_diff_panel_button_opens_its_placement_menu(cx: &mut gpui::TestAppContext)
 
     cx.simulate_keystrokes("escape");
     sync_view_with_store(cx, &fixture.root);
-    assert_eq!(menu(cx), (None, None), "Escape closes the menu");
+    assert!(cx.debug_bounds("context_menu_full_screen").is_none());
+    assert!(cx.debug_bounds("context_menu_panel_position").is_some());
+    cx.simulate_keystrokes("escape");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(menu(cx), (None, None));
     assert_eq!(fixture.focused_stop(cx), MainStop::Diff);
-    assert!(
-        fixture.shown_diff().is_some(),
-        "Escape closed the menu, not the diff"
-    );
+    assert!(fixture.shown_diff().is_some());
 }
 
-/// Split above draws the diff over History, shows its icon, and keeps the
-/// diff when a commit is clicked.
 #[gpui::test]
 fn split_above_puts_the_diff_over_history(cx: &mut gpui::TestAppContext) {
     use crate::view::panes::main::MainPaneContent;
 
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_split_above");
+    fixture.choose_panel_position(cx, "context_menu_split_above");
     assert!(
         cx.debug_bounds("context_menu_split_above").is_none(),
         "choosing closes the menu"
@@ -1434,7 +1476,10 @@ fn split_above_puts_the_diff_over_history(cx: &mut gpui::TestAppContext) {
     let divider = cx.debug_bounds("main_split_divider").expect("divider");
     let history = cx.debug_bounds("main_split_history").expect("history band");
     assert!(diff.bottom() <= divider.top() && divider.bottom() <= history.top());
-    assert!(fixture.drawn(cx, "diff_placement_split_above").is_some());
+    assert_eq!(
+        cx.update(|_, app| fixture.diff.read(app).placement()),
+        DiffPlacement::SplitAbove
+    );
 
     wait_until(cx, "history rows draw in the band", |cx| {
         cx.debug_bounds("history_row_2").is_some()

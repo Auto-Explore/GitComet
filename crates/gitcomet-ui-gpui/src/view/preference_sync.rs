@@ -1002,17 +1002,15 @@ impl GitCometView {
         });
     }
 
-    /// Mirrors the settings window's toggle, its only writer, into the pane.
-    pub(in crate::view) fn set_commit_message_auto_wrap(
-        &mut self,
-        next: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.update_ui_preferences(cx, move |preferences| {
-            preferences.staging.commit_message_auto_wrap = next;
+    fn sync_commit_message_settings(&self, cx: &mut gpui::Context<Self>) {
+        let staging = self.ui_model.read(cx).preferences.staging;
+        self.details_pane.update(cx, |pane, cx| {
+            pane.set_commit_message_settings(
+                staging.commit_message_limits,
+                staging.commit_message_auto_wrap,
+                cx,
+            )
         });
-        self.details_pane
-            .update(cx, |pane, cx| pane.set_commit_message_auto_wrap(next, cx));
     }
 
     fn dismiss_history_layout_popovers(&mut self, cx: &mut gpui::Context<Self>) {
@@ -1361,7 +1359,16 @@ impl GitCometView {
                 self.set_open_next_file_after_last_change(next, cx)
             }
             PreferenceChange::CommitMessageAutoWrap(next) => {
-                self.set_commit_message_auto_wrap(next, cx)
+                self.update_ui_preferences(cx, move |prefs| {
+                    prefs.staging.commit_message_auto_wrap = next
+                });
+                self.sync_commit_message_settings(cx);
+            }
+            PreferenceChange::CommitMessageLimits(next) => {
+                self.update_ui_preferences(cx, move |prefs| {
+                    prefs.staging.commit_message_limits = next
+                });
+                self.sync_commit_message_settings(cx);
             }
             PreferenceChange::RemoteMarkdownImagePolicy(next) => {
                 self.set_remote_markdown_image_policy(next, cx)

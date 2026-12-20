@@ -206,7 +206,7 @@ fn open_repository_with(
 
 /// [`open_repository_with`] with `lines` lines in each file, `a.rs` edited
 /// at `edits[0]` and `b.rs` at `edits[1]`.
-fn open_repository_of(
+pub(super) fn open_repository_of(
     cx: &mut gpui::TestAppContext,
     backend: Arc<dyn gitcomet_core::services::GitBackend>,
     lines: usize,
@@ -297,7 +297,7 @@ fn publish(
 }
 
 /// Hands the store's state to the window until `ready` holds for it.
-fn settle(
+pub(super) fn settle(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
@@ -3661,7 +3661,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
             );
             renderer.update(app, |pane, cx| {
                 pane.open_popover_for_bounds(
-                    PopoverKind::DiffMenu(DiffMenu::Actions),
+                    PopoverKind::DiffMenu,
                     gpui::Bounds::new(point(px(20.0), px(20.0)), gpui::size(px(20.0), px(20.0))),
                     window,
                     cx,

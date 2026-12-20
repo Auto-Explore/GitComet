@@ -60,6 +60,8 @@ pub struct UiSettings {
     pub auto_save_file_edits: Option<bool>,
     pub open_next_file_after_last_change: Option<bool>,
     pub commit_message_auto_wrap: Option<bool>,
+    pub commit_summary_warning: Option<usize>,
+    pub commit_line_limit: Option<usize>,
     pub mergetool_auto_advance: Option<bool>,
     pub mergetool_collapse_unchanged: Option<bool>,
     pub mergetool_output_scroll_sync: Option<bool>,
@@ -245,6 +247,8 @@ pub(super) fn apply_ui_settings(
     apply_setting!(auto_save_file_edits);
     apply_setting!(open_next_file_after_last_change);
     apply_setting!(commit_message_auto_wrap);
+    apply_setting!(commit_summary_warning);
+    apply_setting!(commit_line_limit);
     apply_setting!(diff_show_line_numbers);
     apply_setting!(show_marker_map);
     apply_setting!(change_tracking_height);

@@ -161,6 +161,7 @@ impl DiffRenderer {
         }
         self.prepare_pane_maps(Surface::Markdown(self.diff_view, scale), true, cx);
         let scroll = self.map_handle(Lane::Source(DiffHorizontalScrollColumn::Primary));
+        self.restore_document_viewport(&scroll);
         let gutter = Scrollbar::visible_gutter(&scroll, ScrollbarAxis::Vertical);
         let shown = self.marker_maps.is_some() && gutter > px(0.);
         let id = "diff_markdown_preview_scrollbar";

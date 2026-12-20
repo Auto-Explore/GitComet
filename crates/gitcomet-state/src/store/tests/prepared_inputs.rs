@@ -314,6 +314,7 @@ fn cancelling_an_exact_restore_while_its_query_is_blocked_keeps_both_tabs_untouc
             repo_id: id,
             lifetime,
             target: NavigationTarget::HistoryEntry(entry),
+            stream_file: None,
             cancellation: cancellation.clone(),
         })
     };

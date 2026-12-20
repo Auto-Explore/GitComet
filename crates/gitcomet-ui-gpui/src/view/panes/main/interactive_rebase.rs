@@ -236,7 +236,7 @@ fn validate_squash_entries(entries: &mut [InteractiveRebaseEntry]) {
     // reverts to Pick once nothing folds into it and the user never typed a
     // replacement message. Runs after the squash pass so a squash that just
     // reverted to Pick correctly strands its former target. Mirrors the
-    // targeted cleanup in `set_rebase_action` for the reorder paths (▲/▼, drag)
+    // targeted cleanup in `set_rebase_action` for the reorder paths (buttons, drag)
     // which previously only ran the squash pass.
     for k in 0..entries.len() {
         if entries[k].action == InteractiveRebaseAction::Reword

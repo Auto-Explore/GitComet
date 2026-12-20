@@ -24,6 +24,19 @@ fn drawn(
     external
 }
 
+fn open_panel_position(
+    handle: gpui::AnyWindowHandle,
+    cx: &mut gpui::VisualTestContext,
+) -> gpui::VisualTestContext {
+    let mut external = drawn(handle, cx);
+    for selector in ["diff_action_menu", "context_menu_panel_position"] {
+        let button = external.debug_bounds(selector).unwrap().center();
+        external.simulate_click(button, gpui::Modifiers::default());
+        external = drawn(handle, cx);
+    }
+    external
+}
+
 impl NavigationFixture {
     fn external_window(&self, cx: &mut gpui::VisualTestContext) -> Option<gpui::AnyWindowHandle> {
         sync_view_with_store(cx, &self.root);
@@ -65,13 +78,9 @@ impl NavigationFixture {
 fn the_placement_menu_can_detach_and_reattach_the_diff(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_external_window");
+    fixture.choose_panel_position(cx, "context_menu_external_window");
     let handle = fixture.external_window(cx).expect("detached diff");
-    let mut external = drawn(handle, cx);
-    let button = external.debug_bounds("diff_placement").unwrap().center();
-    external.simulate_click(button, gpui::Modifiers::default());
-    let mut external = drawn(handle, cx);
+    let mut external = open_panel_position(handle, cx);
     let split = external
         .debug_bounds("context_menu_split_below")
         .expect("menu in the diff window");
@@ -91,19 +100,14 @@ fn a_side_diff_can_detach_and_return_to_any_canvas_placement(cx: &mut gpui::Test
     fixture.open_diff_of(cx, 0);
     let target = fixture.shown_diff();
     let full_width = fixture.diff_width(cx);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_split_right");
+    fixture.choose_panel_position(cx, "context_menu_split_right");
     let side = "side_panel_history_diff";
     let side_width = cx.debug_bounds(side).unwrap().size.width;
     assert!(side_width < full_width);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_external_window");
+    fixture.choose_panel_position(cx, "context_menu_external_window");
     let handle = fixture.external_window(cx).unwrap();
     assert!(cx.debug_bounds(side).is_none());
-    let mut external = drawn(handle, cx);
-    let button = external.debug_bounds("diff_placement").unwrap().center();
-    external.simulate_click(button, gpui::Modifiers::default());
-    let mut external = drawn(handle, cx);
+    let mut external = open_panel_position(handle, cx);
     let edge = external.debug_bounds("context_menu_left_edge").unwrap();
     external.simulate_click(edge.center(), gpui::Modifiers::default());
     assert_eq!(fixture.external_window(cx), None);
@@ -118,8 +122,7 @@ fn a_side_diff_can_detach_and_return_to_any_canvas_placement(cx: &mut gpui::Test
         "context_menu_split_below",
         "context_menu_full_screen",
     ] {
-        fixture.click(cx, "diff_placement");
-        fixture.click(cx, command);
+        fixture.choose_panel_position(cx, command);
         assert!(cx.debug_bounds(side).is_none());
         assert_eq!(fixture.diff_width(cx), full_width);
         assert_eq!(fixture.shown_diff(), target);
@@ -168,7 +171,7 @@ fn the_detached_settings_menu_toggles_the_current_diff_preference(cx: &mut gpui:
     external.update(|window, app| {
         diff.update(app, |pane, cx| {
             pane.open_popover_at(
-                PopoverKind::DiffMenu(DiffMenu::Actions),
+                PopoverKind::DiffMenu,
                 gpui::point(px(60.0), px(60.0)),
                 window,
                 cx,
@@ -204,12 +207,12 @@ fn the_diff_opens_in_its_own_window_and_history_stays(cx: &mut gpui::TestAppCont
     assert_eq!(windows(cx).len(), before + 1);
     assert_eq!(fixture.content(cx), MainPaneContent::History);
     assert!(
-        fixture.drawn(cx, "diff_placement").is_none(),
+        fixture.drawn(cx, "diff_action_menu").is_none(),
         "the diff left the main window"
     );
     let mut external = drawn(window, cx);
     assert!(
-        external.debug_bounds("diff_placement").is_some(),
+        external.debug_bounds("diff_action_menu").is_some(),
         "the diff draws in its window"
     );
 }
@@ -379,7 +382,7 @@ fn the_window_has_the_title_bar_of_every_other_window(cx: &mut gpui::TestAppCont
     let bar = external
         .debug_bounds("titlebar_drag")
         .expect("a title bar to move the window by");
-    let diff = external.debug_bounds("diff_placement").expect("the diff");
+    let diff = external.debug_bounds("diff_action_menu").expect("the diff");
     assert!(diff.top() >= bar.bottom(), "the diff draws below the bar");
     if cfg!(target_os = "macos") {
         return;

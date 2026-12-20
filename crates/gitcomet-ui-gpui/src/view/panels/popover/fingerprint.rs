@@ -175,7 +175,8 @@ fn repo_for_popover<'a>(
             | PopoverKind::TextFormatMenu { .. }
             | PopoverKind::CommitFileSortMenu { .. }
             | PopoverKind::WebLinkMenu { .. }
-            | PopoverKind::DiffMenu(_)
+            | PopoverKind::DiffMenu
+            | PopoverKind::DiffStructuralMenu { .. }
             | PopoverKind::MergetoolSettingsMenu
             | PopoverKind::ChangeTrackingSettings
             | PopoverKind::UiScalePicker
@@ -344,6 +345,16 @@ fn hash_discard_changes(
     }
 }
 
+fn hash_file_picker(
+    repo: &RepoState,
+    diff: &gitcomet_state::model::DiffState,
+    hasher: &mut impl Hasher,
+) {
+    repo.file_browser.file_browser_rev.hash(hasher);
+    repo.status_rev.hash(hasher);
+    diff.diff_target_rev.hash(hasher);
+}
+
 fn hash_worktree_status(repo: &RepoState, hasher: &mut impl Hasher) {
     // Both the worktree list and the last status scan determine whether removal is safe.
     repo.worktrees_rev.hash(hasher);
@@ -405,12 +416,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::StashBranchPrompt { .. } => {
             repo.stashes_rev.hash(hasher);
         }
-        PopoverKind::FileHistoryFilePicker { .. } => {
-            repo.file_browser.file_browser_rev.hash(hasher);
-            repo.status_rev.hash(hasher);
-            diff.diff_target_rev.hash(hasher);
-        }
-
+        PopoverKind::FileHistoryFilePicker { .. } => hash_file_picker(repo, diff, hasher),
         PopoverKind::TrashFilesConfirm { .. } | PopoverKind::StatusFileMenu { .. } => {
             hash_status_file_menu(repo, hasher);
         }
@@ -494,7 +500,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::WebLinkMenu { .. }
         | PopoverKind::LocalFileLinkMenu { .. }
         | PopoverKind::CommitShaLinkMenu { .. }
-        | PopoverKind::DiffMenu(_)
+        | PopoverKind::DiffMenu
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
@@ -531,6 +537,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::StashSectionMenu { .. }
         | PopoverKind::TagSectionMenu { .. }
         | PopoverKind::DiffHunkMenu { .. }
+        | PopoverKind::DiffStructuralMenu { .. }
         | PopoverKind::DiffEditorMenu { .. }
         | PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::PullPicker

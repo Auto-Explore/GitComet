@@ -2,7 +2,16 @@
 use super::*;
 use crate::view::documents::buffers::SaveOrigin;
 use gitcomet_extension_api::DiffPanePolicy;
-use gitcomet_state::diff_session::{DiffSessionMsg, DiffViewId};
+use gitcomet_state::diff_session::{DiffSessionMsg, DiffViewId, StreamOwner};
+use gitcomet_state::model::DiffSelectionMode;
+use std::path::Path;
+
+#[derive(Clone)]
+pub(super) enum BlameNavigation {
+    Commit(CommitId),
+    File(CommitId, Arc<Path>),
+    Parent(CommitId, Arc<Path>),
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DiffBinding {
@@ -25,6 +34,28 @@ impl DiffBinding {
                 && repo.lifetime() == self.lifetime
                 && repo.diff_sessions.contains_key(&self.view)
         })
+    }
+
+    fn current_selection_section(self, shown: &RepoState, live: &AppState) -> bool {
+        if live.active_repo != Some(self.repo_id)
+            || live.diff_selection_mode != DiffSelectionMode::Stream
+            || shown.id != self.repo_id
+            || shown.lifetime() != self.lifetime
+        {
+            return false;
+        }
+        let Some(repo) = self.repository(live) else {
+            return false;
+        };
+        let Some(drawn) = shown.diff_sessions.get(&self.view) else {
+            return false;
+        };
+        let current = &repo.diff_sessions[&self.view];
+        current.stream_owner() == Some(StreamOwner::Selection)
+            && current.generation == drawn.generation
+            && current.target == drawn.target
+            && repo.diff_state.stream_scope.is_some()
+            && repo.stream_scope(&current.target) == repo.diff_state.stream_scope
     }
 
     pub(in crate::view) fn diff(
@@ -291,6 +322,38 @@ impl PaneStore {
         {
             crate::session_writes::remove_recent_repo(&store, path);
         }
+    }
+
+    pub(super) fn navigate_blame(&self, shown: &RepoState, action: BlameNavigation) {
+        if self.read_only || !self.policy.allow_annotate {
+            return;
+        }
+        let Some(store) = self.store.upgrade() else {
+            return;
+        };
+        if let Some(binding) = self.binding
+            && !binding.current_selection_section(shown, &store.snapshot())
+        {
+            return;
+        }
+        let repo_id = shown.id;
+        store.dispatch(match action {
+            BlameNavigation::Commit(commit_id) => Msg::SelectCommit {
+                request_id: None,
+                repo_id,
+                commit_id,
+            },
+            BlameNavigation::File(commit_id, path) => Msg::OpenFileAtCommit {
+                repo_id,
+                commit_id,
+                path: path.to_path_buf(),
+            },
+            BlameNavigation::Parent(commit_id, path) => Msg::OpenFileAtCommitParent {
+                repo_id,
+                commit_id,
+                path: path.to_path_buf(),
+            },
+        });
     }
 
     pub fn dispatch(&self, msg: impl Into<Msg>) {

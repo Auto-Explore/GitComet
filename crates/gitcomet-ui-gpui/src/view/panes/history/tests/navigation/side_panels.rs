@@ -1,4 +1,6 @@
-use super::{MainStop, mount_navigation, sync_view_with_store, wait_for_store};
+use super::{
+    MainStop, mount_navigation, prepare_commit_files, sync_view_with_store, wait_for_store,
+};
 use gpui::{MouseButton, VisualTestContext, point, px, size};
 
 fn horizontal_order(cx: &mut VisualTestContext, expected: &[&'static str]) {
@@ -65,8 +67,7 @@ fn the_placement_menu_moves_one_diff_across_the_four_locations(cx: &mut gpui::Te
             [SIDEBAR, MAIN, DETAILS, DIVIDER, PANEL],
         ),
     ] {
-        fixture.click(cx, "diff_placement");
-        fixture.click(cx, command);
+        fixture.choose_panel_position(cx, command);
         horizontal_order(cx, &order);
         assert_eq!(fixture.shown_diff().as_ref(), Some(&target));
         assert!(cx.debug_bounds("history_row_2").is_some());
@@ -96,8 +97,7 @@ fn edge_resize_handles_straddle_a_single_visible_border(cx: &mut gpui::TestAppCo
         ("context_menu_left_edge", true),
         ("context_menu_right_edge", false),
     ] {
-        fixture.click(cx, "diff_placement");
-        fixture.click(cx, command);
+        fixture.choose_panel_position(cx, command);
         let panel = cx.debug_bounds(PANEL).unwrap();
         let handle = cx.debug_bounds(DIVIDER).unwrap();
         let boundary = if left {
@@ -139,8 +139,7 @@ fn canvas_splits_stop_above_the_bottom_panel_and_edges_run_alongside_it(
         ("context_menu_split_right", false),
         ("context_menu_right_edge", true),
     ] {
-        fixture.click(cx, "diff_placement");
-        fixture.click(cx, command);
+        fixture.choose_panel_position(cx, command);
         let panel = cx.debug_bounds(PANEL).unwrap();
         let main = cx.debug_bounds(MAIN).unwrap();
         let details = cx.debug_bounds(DETAILS).unwrap();
@@ -178,8 +177,7 @@ fn dragging_each_location_keeps_the_menus_and_restores_its_own_width(
         ("context_menu_left_edge", 150.),
         ("context_menu_right_edge", -200.),
     ] {
-        fixture.click(cx, "diff_placement");
-        fixture.click(cx, key);
+        fixture.choose_panel_position(cx, key);
         let before = width(cx, PANEL);
         let center = width(cx, MAIN);
         drag(cx, DIVIDER, delta);
@@ -202,8 +200,7 @@ fn dragging_each_location_keeps_the_menus_and_restores_its_own_width(
     assert_eq!(width(cx, SIDEBAR), sidebar);
     assert_eq!(width(cx, DETAILS), details);
     for (key, expected) in saved {
-        fixture.click(cx, "diff_placement");
-        fixture.click(cx, key);
+        fixture.choose_panel_position(cx, key);
         assert!((width(cx, PANEL) - expected).abs() <= px(1.), "{key}");
     }
 }
@@ -232,8 +229,7 @@ fn a_resized_edge_scales_and_both_menu_dividers_still_reach_the_canvas(
             -40.,
         ),
     ] {
-        fixture.click(cx, "diff_placement");
-        fixture.click(cx, command);
+        fixture.choose_panel_position(cx, command);
         let width =
             |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector).unwrap().size.width;
         let automatic = width(cx, PANEL);
@@ -274,8 +270,7 @@ fn oversized_menu_drags_stop_before_resizing_an_edge_panel(cx: &mut gpui::TestAp
     let (fixture, cx) = mount_navigation(cx, false, 6);
     cx.simulate_resize(size(px(1900.), px(900.)));
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_left_edge");
+    fixture.choose_panel_position(cx, "context_menu_left_edge");
     drag(cx, DIVIDER, 100.);
     let original = cx.debug_bounds(PANEL).unwrap();
     drag(cx, "pane_resize_sidebar", 430.);
@@ -291,8 +286,7 @@ fn collapsed_sidebar_sections_stay_inside_the_window_after_a_wide_left_edge(
     let window = size(px(1280.), px(900.));
     cx.simulate_resize(window);
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_left_edge");
+    fixture.choose_panel_position(cx, "context_menu_left_edge");
     cx.update(|_, app| {
         fixture.root.update(app, |view, cx| {
             view.set_sidebar_collapsed(true, cx);
@@ -323,8 +317,7 @@ fn dragging_the_graph_in_a_narrow_canvas_keeps_the_handle_under_the_pointer(
     let (fixture, cx) = mount_navigation(cx, false, 6);
     cx.simulate_resize(size(px(1800.), px(900.)));
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_split_right");
+    fixture.choose_panel_position(cx, "context_menu_split_right");
     let available = cx.update(|_, app| fixture.history.read(app).history_content_width);
     drag(cx, DIVIDER, f32::from(px(320.) - available));
     assert!(cx.debug_bounds("history_ref_header_cell").is_none());
@@ -357,8 +350,7 @@ fn returning_from_an_edge_keeps_the_toolbar_in_the_visible_header(cx: &mut gpui:
     let (fixture, cx) = mount_navigation(cx, false, 6);
     cx.simulate_resize(size(px(1280.), px(900.)));
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_right_edge");
+    fixture.choose_panel_position(cx, "context_menu_right_edge");
     for placement in [
         DiffPlacement::FullScreen,
         DiffPlacement::SplitAbove,
@@ -366,13 +358,19 @@ fn returning_from_an_edge_keeps_the_toolbar_in_the_visible_header(cx: &mut gpui:
     ] {
         fixture.place_diff(cx, placement);
         let header = cx.debug_bounds("diff_file_header").unwrap();
-        let placement_button = cx.debug_bounds("diff_placement").unwrap();
-        for button in ["diff_edit", "diff_annotate", "diff_inline", "diff_split"] {
+        let settings_button = cx.debug_bounds("diff_action_menu").unwrap();
+        for button in [
+            "diff_full",
+            "diff_collapsed",
+            "diff_annotate",
+            "diff_inline",
+            "diff_split",
+        ] {
             let bounds = cx.debug_bounds(button).unwrap();
             assert!(bounds.left() >= header.left() && bounds.right() <= header.right());
             assert!(
-                bounds.top() >= placement_button.bottom(),
-                "{button} {bounds:?} should be below {placement_button:?} in {placement:?}"
+                bounds.top() >= settings_button.bottom(),
+                "{button} {bounds:?} should be below {settings_button:?} in {placement:?}"
             );
         }
     }
@@ -386,8 +384,7 @@ fn the_diff_toolbar_keeps_both_view_buttons_clickable_while_resizing(
 
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_split_left");
+    fixture.choose_panel_position(cx, "context_menu_split_left");
     for width in [1280., 1170., 1480., 1660., 1920.] {
         cx.simulate_resize(size(px(width), px(900.)));
         sync_view_with_store(cx, &fixture.root);
@@ -426,11 +423,11 @@ fn narrow_panels_keep_the_diff_controls_and_commit_messages_reachable(
 ) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     cx.simulate_resize(size(px(1280.), px(900.)));
-    fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_split_left");
+    prepare_commit_files(&fixture, cx);
+    sync_view_with_store(cx, &fixture.root);
+    fixture.choose_panel_position(cx, "context_menu_split_left");
     let panel = cx.debug_bounds(PANEL).unwrap();
-    for selector in ["diff_placement", "diff_action_menu", "diff_close"] {
+    for selector in ["diff_stream_toggle", "diff_action_menu", "diff_close"] {
         let control = cx.debug_bounds(selector).unwrap();
         assert!(
             control.left() >= panel.left() && control.right() <= panel.right(),
@@ -441,8 +438,7 @@ fn narrow_panels_keep_the_diff_controls_and_commit_messages_reachable(
     fixture.click(cx, "history_row_2");
     fixture.assert_commit(cx, 2);
     assert!(fixture.shown_diff().is_some());
-    fixture.click(cx, "diff_placement");
-    fixture.click(cx, "context_menu_right_edge");
+    fixture.choose_panel_position(cx, "context_menu_right_edge");
     horizontal_order(cx, &[SIDEBAR, MAIN, DETAILS, DIVIDER, PANEL]);
     cx.simulate_resize(size(px(1920.), px(900.)));
     sync_view_with_store(cx, &fixture.root);
@@ -457,8 +453,7 @@ fn focus_cycles_into_each_horizontal_split_in_visual_order(cx: &mut gpui::TestAp
         ("context_menu_split_left", "shift-f6"),
         ("context_menu_split_right", "f6"),
     ] {
-        fixture.click(cx, "diff_placement");
-        fixture.click(cx, key);
+        fixture.choose_panel_position(cx, key);
         fixture.focus_stop(cx, MainStop::History);
         cx.simulate_keystrokes(forward);
         cx.run_until_parked();

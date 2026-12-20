@@ -280,3 +280,80 @@ fn the_blame_message_stays_interactive_at_the_top_of_a_scrolled_block(
         draw_and_drain_test_window(cx);
     }
 }
+
+#[test]
+fn only_live_history_sections_can_navigate_from_blame() {
+    use crate::view::pane_store::{BlameNavigation, DiffBinding, PaneStore};
+    use gitcomet_core::domain::CommitId;
+    use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId, StreamOwner};
+
+    let (store, _events) = AppStore::new_test(Arc::new(TestBackend));
+    let store = Arc::new(store);
+    let initial = stream_state(&["first.rs".into(), "second.rs".into()], "first.rs");
+    let repo = &initial.repos[0];
+    let repo_id = repo.id;
+    let lifetime = repo.lifetime();
+    let target = DiffTarget::working_tree("second.rs".into(), DiffArea::Unstaged);
+    store.replace_snapshot_for_test(initial);
+    let open = |owner| {
+        let view = DiffViewId::next();
+        let mut pane = PaneStore::from(store.clone());
+        pane.bind(
+            DiffBinding {
+                repo_id,
+                lifetime,
+                view,
+            },
+            Default::default(),
+        );
+        store.dispatch(DiffStreamMsg::Window {
+            repo_id,
+            lifetime,
+            owner,
+            open: vec![(view, target.clone())],
+            close: vec![],
+        });
+        store.barrier_for_test().recv().unwrap();
+        pane
+    };
+    let section = open(StreamOwner::Selection);
+    let hosted = open(StreamOwner::HostedPane);
+    let shown = store.snapshot();
+    let repo = &shown.repos[0];
+    let click = |pane: &PaneStore| {
+        pane.navigate_blame(repo, BlameNavigation::Commit(CommitId("authoring".into())));
+        store.barrier_for_test().recv().unwrap();
+        store.snapshot().repos[0]
+            .history_state
+            .selected_commit
+            .clone()
+    };
+    assert_eq!(click(&hosted), None);
+
+    let mut stale = (*shown).clone();
+    let id = section.binding.unwrap().view;
+    Arc::make_mut(&mut stale.repos[0].diff_sessions)
+        .get_mut(&id)
+        .unwrap()
+        .generation += 1;
+    store.replace_snapshot_for_test(Arc::new(stale));
+    assert_eq!(click(&section), None);
+
+    store.replace_snapshot_for_test(shown.clone());
+    assert_eq!(click(&section), Some(CommitId("authoring".into())));
+}
+
+#[gpui::test]
+fn returning_to_a_live_stream_keeps_a_newer_blame_choice(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = long_file(cx, None, DiffViewMode::Split, true);
+    let pane = diff_renderer(cx, &view);
+    let saved = cx.update(|_, app| pane.read(app).capture_diff_viewport(app).unwrap());
+    assert!(cx.debug_bounds("annotate_resize_handle").is_some());
+    let button = cx.debug_bounds("diff_stream_section_blame_0").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("annotate_resize_handle").is_none());
+    cx.update(|_, app| pane.update(app, |pane, cx| pane.restore_diff_viewport(saved, cx)));
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("annotate_resize_handle").is_none());
+}

@@ -1,8 +1,6 @@
 use super::super::path_display;
 use super::super::*;
-use crate::view::commit_message_editor::{
-    CommitMessageEditor, CommitMessageLayout, CommitMessageReadout,
-};
+use crate::view::commit_message_editor::{CommitMessageEditor, CommitMessageReadout};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::pending_commit::PendingCommit;
 use gitcomet_core::commit_message;
@@ -478,7 +476,7 @@ impl DetailsPaneView {
         let default_file_list_sort = preferences.file_lists.sort;
         let change_tracking_height = preferences.change_tracking.height;
         let untracked_height = preferences.change_tracking.untracked_height;
-        let commit_message_auto_wrap = preferences.staging.commit_message_auto_wrap;
+        let staging = preferences.staging;
         let ui_scale_percent = preferences.appearance.ui_scale_percent;
         let date_time_format = preferences.appearance.date_time_format;
         let show_timezone = preferences.appearance.show_timezone;
@@ -491,18 +489,16 @@ impl DetailsPaneView {
         let commit_scroll = ScrollHandle::new();
         let commit_message_editor = cx.new(|cx| {
             CommitMessageEditor::new(
-                CommitMessageLayout::Card,
+                components::TextInputChrome::None,
                 commit_message_scroll.clone(),
                 crate::view::panels::COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX,
-                window,
+                staging.commit_message_limits,
+                staging.commit_message_auto_wrap,
                 cx,
             )
         });
         let commit_message_readout =
             cx.new(|cx| CommitMessageReadout::new(commit_message_editor.clone(), cx));
-        commit_message_editor.update(cx, |editor, cx| {
-            editor.set_auto_wrap(commit_message_auto_wrap, cx)
-        });
 
         let commit_details_message_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
@@ -519,18 +515,16 @@ impl DetailsPaneView {
         let commit_reword_scroll = ScrollHandle::new();
         let commit_reword_message_editor = cx.new(|cx| {
             CommitMessageEditor::new(
-                CommitMessageLayout::Fields,
+                components::TextInputChrome::Field,
                 commit_reword_scroll.clone(),
                 crate::view::panels::COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX,
-                window,
+                staging.commit_message_limits,
+                staging.commit_message_auto_wrap,
                 cx,
             )
         });
         let commit_reword_message_readout =
             cx.new(|cx| CommitMessageReadout::new(commit_reword_message_editor.clone(), cx));
-        commit_reword_message_editor.update(cx, |editor, cx| {
-            editor.set_auto_wrap(commit_message_auto_wrap, cx)
-        });
         let commit_reword_subscription =
             cx.observe(&commit_reword_message_editor, |this, editor, cx| {
                 let Some(draft) = this.commit_reword.as_mut() else {
@@ -946,8 +940,9 @@ impl DetailsPaneView {
         cx.notify();
     }
 
-    pub(in crate::view) fn set_commit_message_auto_wrap(
+    pub(in crate::view) fn set_commit_message_settings(
         &mut self,
+        limits: crate::view::preferences::CommitMessageLimits,
         auto_wrap: bool,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -955,7 +950,7 @@ impl DetailsPaneView {
             &self.commit_message_editor,
             &self.commit_reword_message_editor,
         ] {
-            editor.update(cx, |editor, cx| editor.set_auto_wrap(auto_wrap, cx));
+            editor.update(cx, |editor, cx| editor.set_guidance(limits, auto_wrap, cx));
         }
     }
 

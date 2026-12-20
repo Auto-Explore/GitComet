@@ -18,7 +18,10 @@ mod viewport;
 
 /// A repository whose unstaged files are `paths`, shown as a stream from `selected`.
 fn stream_state(paths: &[String], selected: &str) -> Arc<AppState> {
-    let mut repo = opening_repo_state(RepoId(7101), Path::new("/tmp/gitcomet_stream_view"));
+    let mut repo = opening_repo_state(
+        RepoId(7101),
+        &std::env::temp_dir().join("gitcomet_stream_view"),
+    );
     repo.open = Loadable::Ready(());
     repo.status = Loadable::Ready(
         RepoStatus {
@@ -119,37 +122,71 @@ fn turning_the_stream_off_closes_its_sessions(cx: &mut gpui::TestAppContext) {
     assert_eq!(sessions(cx), 0, "every stream session is closed");
 }
 
+fn single_file_state() -> Arc<AppState> {
+    let mut state = stream_state(&["a.rs".into(), "b.rs".into()], "a.rs");
+    let single = Arc::make_mut(&mut state);
+    single.diff_selection_mode = DiffSelectionMode::Single;
+    single.repos[0].diff_state.stream_scope = None;
+    state
+}
+
 #[gpui::test]
-fn the_menu_toggle_turns_the_stream_on_and_remembers_it(cx: &mut gpui::TestAppContext) {
+fn a_pane_without_a_stream_does_not_offer_scrolling_through_all_files(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
-    let paths: Vec<String> = (0..3).map(|ix| format!("file_{ix:02}.rs")).collect();
-    let mut single = (*stream_state(&paths, "file_00.rs")).clone();
-    single.diff_selection_mode = DiffSelectionMode::Single;
-    apply_state(cx, &view, Arc::new(single));
+    apply_state(cx, &view, single_file_state());
+    assert!(cx.debug_bounds("diff_stream_toggle").is_some());
 
-    cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.popover_host.update(cx, |host, cx| {
-                host.context_menu_activate_action(
-                    ContextMenuAction::SetDiffStream { on: true },
-                    window,
-                    cx,
-                );
-            });
+    let renderer = diff_renderer(cx, &view);
+    cx.update(|_, app| renderer.update(app, |pane, cx| pane.detach_stream(cx)));
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("diff_stream_toggle").is_none());
+}
+
+#[gpui::test]
+fn diffs_without_a_file_list_have_no_stream_toggle(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::CommitId;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    for target in [
+        DiffTarget::commit_range(CommitId("base".into()), None, None),
+        // Closing Details can leave its file in the diff without the commit's list.
+        DiffTarget::commit(CommitId("commit".into()), "a.rs".into()),
+    ] {
+        let mut state = single_file_state();
+        Arc::make_mut(&mut state).repos[0].diff_state.diff_target = Some(target);
+        apply_state(cx, &view, state);
+        assert!(cx.debug_bounds("diff_action_menu").is_some());
+        assert!(cx.debug_bounds("diff_stream_toggle").is_none());
+    }
+}
+
+#[gpui::test]
+fn the_header_toggle_switches_and_remembers_scrolling_through_all_files(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    apply_state(cx, &view, single_file_state());
+    draw_and_drain_test_window(cx);
+
+    for mode in [DiffSelectionMode::Stream, DiffSelectionMode::Single] {
+        let button = cx
+            .debug_bounds("diff_stream_toggle")
+            .expect("infinity button");
+        cx.simulate_click(button.center(), gpui::Modifiers::default());
+        wait_for_stream(cx, &view, "the pane switches diff mode", |cx| {
+            cx.update(|_, app| view.read(app).state.diff_selection_mode == mode)
         });
-    });
-    wait_until(cx, "the store streams the diff", |cx| {
-        cx.update(|_, app| {
-            view.read(app).store.snapshot().diff_selection_mode == DiffSelectionMode::Stream
-        })
-    });
-
-    let remembered = cx.update(|_, app| view.read(app).ui_model.read(app).preferences.diff.stream);
-    assert!(
-        remembered,
-        "the toggle is saved with the window's preferences"
-    );
+        let enabled = mode == DiffSelectionMode::Stream;
+        assert_eq!(cx.debug_bounds("diff_stream").is_some(), enabled);
+        let remembered =
+            cx.update(|_, app| view.read(app).ui_model.read(app).preferences.diff.stream);
+        assert_eq!(remembered, enabled);
+    }
 }
 
 #[gpui::test]
@@ -172,7 +209,11 @@ fn the_stream_scrolls_between_the_panes_header_and_bottom_bar(cx: &mut gpui::Tes
         "only the content area streams: header {header:?}, stream {stream:?}, bar {bar:?}"
     );
     for control in [
-        "diff_content_mode_header",
+        "diff_full",
+        "diff_collapsed",
+        "diff_inline",
+        "diff_split",
+        "diff_stream_toggle",
         "diff_action_menu",
         "diff_stream_section_inline_0",
         "diff_stream_section_split_0",
@@ -180,12 +221,7 @@ fn the_stream_scrolls_between_the_panes_header_and_bottom_bar(cx: &mut gpui::Tes
     ] {
         bounds(cx, control);
     }
-    for control in ["diff_inline", "diff_split", "diff_annotate"] {
-        assert!(
-            cx.debug_bounds(control).is_none(),
-            "{control} belongs to a file"
-        );
-    }
+    assert!(cx.debug_bounds("diff_annotate").is_none());
     bounds(cx, "diff_stream_title");
     let scrollbar = bounds(cx, "diff_stream_scrollbar");
     assert!(
@@ -536,24 +572,28 @@ fn uncustomized_files_follow_the_windows_layout(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn edit_is_on_each_files_heading_and_blame_is_opt_in_per_file(cx: &mut gpui::TestAppContext) {
+fn edit_uses_the_clicked_path_and_blame_is_opt_in_per_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
 
-    // One file is edited at a time, so the shared header offers no Edit.
     assert!(cx.debug_bounds("diff_edit").is_none());
-    let edit = cx
-        .debug_bounds("diff_stream_file_edit")
-        .expect("a file's heading has its own Edit");
-    cx.simulate_click(edit.center(), gpui::Modifiers::default());
-    wait_until(cx, "the file opens in the editor", |cx| {
+    assert!(cx.debug_bounds("diff_stream_file_edit").is_none());
+    sections::choose_heading_action(cx, "diff_stream_section_path_1");
+    assert_eq!(
+        selected_path(cx, &view).as_deref(),
+        Some(Path::new("file_00.rs"))
+    );
+    sections::choose_heading_action(cx, "context_menu_edit_file");
+    wait_until(cx, "the second file opens in the editor", |cx| {
         cx.update(|_, app| {
-            view.read(app).store.snapshot().repos[0]
-                .diff_state
-                .edit_mode
+            let state = view.read(app).store.snapshot();
+            let diff = &state.repos[0].diff_state;
+            diff.edit_mode
+                && diff.diff_target.as_ref().and_then(DiffTarget::file_path)
+                    == Some(Path::new("file_01.rs"))
         })
     });
 

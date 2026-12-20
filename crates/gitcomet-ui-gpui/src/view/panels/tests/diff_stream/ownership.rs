@@ -58,7 +58,10 @@ fn status_without(state: &AppState, gone: &str) -> Loadable<Arc<RepoStatus>> {
 /// A commit whose files are `paths`, shown as a stream from `selected`.
 pub(super) fn commit_stream_state(paths: &[String], selected: &str) -> Arc<AppState> {
     let commit = CommitId("c0ffee".into());
-    let mut repo = opening_repo_state(RepoId(7101), Path::new("/tmp/gitcomet_stream_view"));
+    let mut repo = opening_repo_state(
+        RepoId(7101),
+        &std::env::temp_dir().join("gitcomet_stream_view"),
+    );
     repo.open = Loadable::Ready(());
     repo.history_state.commit_details = Loadable::Ready(Arc::new(CommitDetails {
         id: commit.clone(),

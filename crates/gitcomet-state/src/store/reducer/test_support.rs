@@ -11,6 +11,7 @@ pub(in crate::store) fn seek_entry(repo_id: RepoId, lifetime: u64, entry: NavEnt
         lifetime,
         request: NavRequestId(1),
         target: NavigationTarget::HistoryEntry(entry),
+        stream_file: None,
         cancellation: Default::default(),
     })
 }

@@ -69,8 +69,7 @@ pub(super) fn collapsed_hunk_header_colors(
     (Some(focus_wash), theme.colors.foreground.secondary)
 }
 
-/// Reveal chevrons and the plus marker take the theme's accent so they stand
-/// out from the quiet separator; dimmed when nothing is left to reveal.
+/// Reveal chevrons use the accent colour and dim when there are no hidden lines.
 fn collapsed_hunk_reveal_button_color(theme: AppTheme, hidden_rows: usize) -> gpui::Rgba {
     let accent = theme.colors.accent.foreground;
     if hidden_rows > 0 {
@@ -101,11 +100,13 @@ fn reveal_button(
     cx: &mut gpui::Context<DiffRenderer>,
 ) -> AnyElement {
     let (name, icon, tooltip) = match action {
-        CollapsedHunkRevealAction::Up => ("up", "icons/arrow_up.svg", "Show hidden lines above"),
+        CollapsedHunkRevealAction::Up => ("up", "icons/chevron_up.svg", "Show hidden lines above"),
         CollapsedHunkRevealAction::Down | CollapsedHunkRevealAction::DownBefore => {
-            ("down", "icons/arrow_down.svg", "Show hidden lines below")
+            ("down", "icons/chevron_down.svg", "Show hidden lines below")
         }
-        CollapsedHunkRevealAction::Short => ("short", "icons/plus.svg", "Show hidden lines"),
+        CollapsedHunkRevealAction::Short => {
+            ("short", "icons/chevron_right.svg", "Show hidden lines")
+        }
     };
     let enabled = hidden_rows > 0;
     let icon_color = collapsed_hunk_reveal_button_color(theme, hidden_rows);

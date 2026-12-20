@@ -3273,6 +3273,7 @@ pub(super) fn commit_details_loaded(
             Err(e) => error_loadable(inputs, repo_state, &e),
         };
         repo_state.set_commit_details(value);
+        super::diff_selection::resume_restored_stream(inputs, repo_state);
         let session_effects = super::diff_session::record_one_sided_sides(repo_state);
 
         // The selected commit is usually a log row, but a reveal or a link menu

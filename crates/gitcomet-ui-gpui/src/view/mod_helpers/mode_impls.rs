@@ -118,13 +118,6 @@ pub(crate) enum TextFormatMenuSection {
     TabSize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum DiffMenu {
-    Actions,
-    ContentMode,
-    Placement,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum StashSeed {
     All,
@@ -447,7 +440,7 @@ pub(crate) enum PopoverKind {
         session_seq: u64,
         context: TerminalMenuContext,
     },
-    DiffMenu(DiffMenu),
+    DiffMenu,
     MergetoolSettingsMenu,
     DiffHunkMenu {
         repo_id: RepoId,
@@ -483,6 +476,9 @@ pub(crate) enum PopoverKind {
         /// Offers "Edit commit message": the menu of the commit the details
         /// pane shows, not of a parent or a SHA in its message.
         edit_message: bool,
+    },
+    DiffStructuralMenu {
+        items: Vec<gitcomet_extension_api::HostedMenuItem>,
     },
     DiffEditorMenu {
         context_actions: Vec<gitcomet_extension_api::HostedAction>,

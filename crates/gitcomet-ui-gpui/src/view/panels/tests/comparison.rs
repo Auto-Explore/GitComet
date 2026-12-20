@@ -606,7 +606,7 @@ mod worktree_uncommitted {
         &mut gpui::VisualTestContext,
     ) {
         let summary = WorktreeDirtySummary {
-            path: std::path::PathBuf::from("/tmp/linked-worktree"),
+            path: std::env::temp_dir().join("linked-worktree"),
             head: Some(CommitId(sha(0).into())),
             branch: Some("side".into()),
             detached: false,
@@ -721,17 +721,36 @@ mod worktree_uncommitted {
     }
 
     #[gpui::test]
-    fn edit_explains_how_to_open_a_linked_worktree(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) =
+    fn linked_worktree_preview_copies_its_path_and_offers_only_its_worktree_actions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) =
             draw_sorted_worktree_inline_diff(cx, RepoId(98), 2, crate::view::FileListLayout::Flat);
         cx.simulate_resize(gpui::size(px(1600.0), px(900.0)));
         crate::view::test_support::redraw(cx);
+        assert!(cx.debug_bounds("diff_stream_toggle").is_none());
+        crate::view::test_support::click_with(cx, "diff_copy_path", Default::default());
         assert_eq!(
-            crate::kit::test_support::hover_tooltip(cx, "diff_edit").as_deref(),
-            Some(
-                "This preview is read-only. Open the linked worktree in its own tab to make changes."
-            )
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            std::env::temp_dir()
+                .join("linked-worktree")
+                .join("c.rs")
+                .to_str()
         );
+        crate::view::test_support::click_with(cx, "diff_title_text", Default::default());
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        assert!(
+            cx.debug_bounds("context_menu_open_in_worktree_tab")
+                .is_some()
+        );
+        assert!(cx.debug_bounds("context_menu_edit_file").is_none());
+        cx.update(|_, app| assert!(matches!(
+            view.read(app).popover_host.read(app).popover_kind_for_tests(),
+            Some(crate::view::PopoverKind::WorktreeFileMenu { worktree_path, .. }) if worktree_path == std::env::temp_dir().join("linked-worktree").as_path()
+        )));
     }
 
     /// Rows draw c, b, a under a reversed sort, so next-file from c.rs is b.rs.

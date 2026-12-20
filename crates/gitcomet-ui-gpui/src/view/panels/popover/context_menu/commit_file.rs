@@ -125,16 +125,13 @@ pub(super) fn model(
             path: path.to_path_buf(),
         }),
     });
-    items.push(ContextMenuItem::Entry {
-        label: "Edit file".into(),
-        icon: Some("icons/pencil.svg".into()),
-        shortcut: None,
-        disabled_reason: super::edit_file_disabled_reason(path),
-        action: Box::new(ContextMenuAction::EditFile {
-            repo_id,
-            path: path.to_path_buf(),
-        }),
-    });
+    items.push(super::diff_editor::file_edit_entry(
+        this,
+        repo_id,
+        path,
+        super::edit_file_disabled_reason(path),
+        cx,
+    ));
     items.push(ContextMenuItem::Entry {
         label: "Open file location".into(),
         icon: Some("icons/folder.svg".into()),
@@ -146,16 +143,7 @@ pub(super) fn model(
         }),
     });
     if this.external_editor_available() {
-        items.push(ContextMenuItem::Entry {
-            label: "Open in code editor".into(),
-            icon: Some("icons/open_external.svg".into()),
-            shortcut: Some(secondary_shortcut("E").into()),
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::OpenInCodeEditor {
-                repo_id: Some(repo_id),
-                path: path.to_path_buf(),
-            }),
-        });
+        items.push(super::diff_editor::external_editor_entry(repo_id, path));
     }
     items.push(external_diff_entry(repo_id, target.clone(), kind));
     items.push(ContextMenuItem::Entry {
@@ -170,10 +158,12 @@ pub(super) fn model(
     });
     if let Some(mut apply) = ApplyChangeTarget::from_diff_target(target) {
         // A right-click inside a multi-selection applies the whole selection.
-        apply.paths = this
-            .details_pane
-            .read(cx)
-            .commit_list_paths_for_action(repo_id, list, path);
+        if this.menu.diff_file.is_none() {
+            apply.paths = this
+                .details_pane
+                .read(cx)
+                .commit_list_paths_for_action(repo_id, list, path);
+        }
         items.push(ContextMenuItem::Separator);
         items.push(apply_change_entry(this, repo_id, apply));
         items.push(ContextMenuItem::Separator);

@@ -47,43 +47,44 @@ pub(super) fn model(
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-    let source = repo
-        .map(|repo| repo.file_browser.source.clone())
-        .unwrap_or_default();
+    let from_diff = this.menu.diff_file.is_some();
+    let source = if from_diff {
+        FileSource::WorkingDirectory
+    } else {
+        repo.map(|repo| repo.file_browser.source.clone())
+            .unwrap_or_default()
+    };
     let file_permalink = repo.and_then(|repo| file_permalink(repo, &source, path));
 
-    let ops = super::explorer_operations::ExplorerOps::new(this, repo_id, path, &source);
+    let ops = super::explorer_operations::ExplorerOps::new(this, repo_id, path, &source)
+        .filter(|_| !from_diff);
     let mut items = Vec::new();
     push_group(&mut items, |items| {
-        items.push(ContextMenuItem::Entry {
-            label: "Open".into(),
-            icon: Some("icons/file.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::OpenFileContent {
-                repo_id,
-                source: source.clone(),
-                path: path.to_path_buf(),
-            }),
-        });
+        if !from_diff {
+            items.push(ContextMenuItem::Entry {
+                label: "Open".into(),
+                icon: Some("icons/file.svg".into()),
+                shortcut: None,
+                disabled_reason: None,
+                action: Box::new(ContextMenuAction::OpenFileContent {
+                    repo_id,
+                    source: source.clone(),
+                    path: path.to_path_buf(),
+                }),
+            });
+        }
 
-        items.push(ContextMenuItem::Entry {
-            label: "Edit file".into(),
-            icon: Some("icons/pencil.svg".into()),
-            shortcut: None,
-            // The editor always opens the workspace copy, so browsing a commit is
-            // no obstacle — but a branch listing has no path on disk at all, and a
-            // picture has no text to edit.
-            disabled_reason: if matches!(source, FileSource::Branch(_)) {
+        items.push(super::diff_editor::file_edit_entry(
+            this,
+            repo_id,
+            path,
+            if matches!(source, FileSource::Branch(_)) {
                 Some("Switch to the working tree to edit this file.".into())
             } else {
                 super::edit_file_disabled_reason(path)
             },
-            action: Box::new(ContextMenuAction::EditFile {
-                repo_id,
-                path: path.to_path_buf(),
-            }),
-        });
+            cx,
+        ));
 
         // Only offered for a file the editor is actually holding unsaved text for —
         // an always-present "Discard changes" would read as "revert the file", which
@@ -137,6 +138,9 @@ pub(super) fn model(
             });
         }
 
+        if from_diff && this.external_editor_available() {
+            items.push(super::diff_editor::external_editor_entry(repo_id, path));
+        }
         items.push(ContextMenuItem::Entry {
             label: "File history".into(),
             icon: Some("icons/history.svg".into()),

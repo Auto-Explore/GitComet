@@ -29,6 +29,7 @@ impl TextInput {
             probe_action: 0,
             content: TextModel::new(),
             placeholder: options.placeholder,
+            commit_message: false,
             text_colors: None,
             leading_icon: options.leading_icon,
             multiline: options.multiline,

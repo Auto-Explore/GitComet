@@ -64,7 +64,7 @@ pub(super) fn model(
         disabled_reason: if disabled {
             Some("Only working tree changes can be staged or unstaged.".into())
         } else {
-            super::index_patch_disabled_reason(pane, patch.is_some())
+            pane.index_patch_disabled_reason(patch.is_some())
         },
         action: Box::new(diff_hunk_primary_action(repo_id, src_ix, diff_target)),
     });
@@ -95,8 +95,7 @@ pub(super) fn model(
             disabled_reason: if !is_unstaged {
                 Some("Only unstaged changes can be discarded.".into())
             } else {
-                super::patch_disabled_reason(
-                    pane,
+                pane.patch_disabled_reason(
                     pane.store.worktree_patch_disabled_reason(),
                     patch.is_some(),
                 )
@@ -109,6 +108,7 @@ pub(super) fn model(
         });
     }
 
+    super::diff_editor::push_edit_entry(this, &mut items, cx);
     ContextMenuModel::new(items)
 }
 

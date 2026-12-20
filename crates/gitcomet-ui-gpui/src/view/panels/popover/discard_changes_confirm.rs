@@ -46,7 +46,10 @@ pub(super) fn panel(
         .unwrap_or(&[]);
 
     let targets: &[std::path::PathBuf] = match path.as_ref() {
-        Some(clicked_path) if !discard_takes_selection(area, selection, clicked_path) => {
+        Some(clicked_path)
+            if this.menu.diff_file.is_some()
+                || !discard_takes_selection(area, selection, clicked_path) =>
+        {
             std::slice::from_ref(clicked_path)
         }
         _ => selection,

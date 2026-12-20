@@ -2737,6 +2737,29 @@ fn persist_ui_settings_round_trips_auto_save_file_edits() {
 }
 
 #[test]
+fn commit_message_limits_survive_changes_to_auto_wrap() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    for settings in [
+        UiSettings {
+            commit_summary_warning: Some(60),
+            commit_line_limit: Some(90),
+            ..Default::default()
+        },
+        UiSettings {
+            commit_message_auto_wrap: Some(false),
+            ..Default::default()
+        },
+    ] {
+        persist_ui_settings_to_path(settings, &path).unwrap();
+    }
+    let session = load_from_path(&path);
+    assert_eq!(session.commit_summary_warning, Some(60));
+    assert_eq!(session.commit_line_limit, Some(90));
+    assert_eq!(session.commit_message_auto_wrap, Some(false));
+}
+
+#[test]
 fn persist_ui_settings_round_trips_commit_message_auto_wrap() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let path = dir_guard.path().join("session.json");

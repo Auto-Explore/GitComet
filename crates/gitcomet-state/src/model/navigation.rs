@@ -686,6 +686,10 @@ impl NavStack<MainViewSnapshot> {
 }
 
 impl RepoNavigationState {
+    pub fn awaiting_diff_stream(&self) -> bool {
+        self.restoring_stream.is_some() && self.restoring_stream == self.history_entry()
+    }
+
     pub fn history_entry(&self) -> Option<NavEntryId> {
         self.main_history.current_id()
     }
@@ -704,6 +708,8 @@ pub struct RepoNavigationState {
     /// An exact restore can select commits beyond the loaded log page. Reloads keep that
     /// selection until the loaded history lists all of it.
     pub(crate) restored_selection_rev: Option<u64>,
+    /// The restored diff waits for its own status, commit or comparison list.
+    pub(crate) restoring_stream: Option<NavEntryId>,
     /// Commits browsed through the file browser during this session.
     pub browse_history: Vec<CommitId>,
     /// Back/forward history within the file viewer.

@@ -99,6 +99,7 @@ mod drag;
 mod editor_line;
 use editor_line::EditorLine;
 mod clipboard;
+mod commit_message;
 mod configuration;
 mod editing;
 mod element;

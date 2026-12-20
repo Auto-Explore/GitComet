@@ -17,6 +17,7 @@ pub(super) enum EditOrigin {
     Paste,
     Composition,
     Programmatic,
+    Navigation,
 }
 
 /// The single replaced span between two texts, as `(old_range, new_range)`.
@@ -462,6 +463,12 @@ impl TextInput {
             return;
         }
         if self.selection.range.is_empty() {
+            if self.commit_message
+                && self.cursor_offset() == self.content.snapshot().line_range(0).end + 1
+            {
+                self.set_cursor_offset(self.cursor_offset() - 1, cx);
+                return;
+            }
             if self.cursor_offset() == 0 {
                 self.interaction.backspace_at_start_pressed = true;
                 cx.notify();
@@ -669,6 +676,9 @@ impl TextInput {
             return unchanged(range);
         }
         let (line_start, _) = self.logical_row_boundaries(range.start);
+        if self.commit_message && line_start == 0 {
+            return unchanged(range);
+        }
         let line_before = &self.text()[line_start..range.start];
         let Some(line_break) =
             super::hard_wrap::typed_line_break(line_before, new_text, column, self.tab_size)
@@ -705,8 +715,10 @@ impl TextInput {
         let previous_reversed = self.selection.reversed;
         let inserted = self.replace_content_range(range.clone(), new_text, cx);
         self.shift_protected_ranges_for_edit(&range, &inserted);
-        self.push_undo_snapshot(undo_snapshot);
-        self.selection.redo_stack.clear();
+        if origin != EditOrigin::Navigation {
+            self.push_undo_snapshot(undo_snapshot);
+            self.selection.redo_stack.clear();
+        }
         self.selection
             .pending_text_edit_deltas
             .push((range.clone(), inserted.clone()));

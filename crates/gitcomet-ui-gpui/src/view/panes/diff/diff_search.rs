@@ -2579,6 +2579,7 @@ impl DiffRenderer {
         }
 
         if self.is_file_preview_active() {
+            self.cancel_history_viewport();
             self.worktree_preview_scroll
                 .scroll_to_item_strict(visible_ix, gpui::ScrollStrategy::Center);
             // Vertical here; the sideways half needs the row's painted geometry

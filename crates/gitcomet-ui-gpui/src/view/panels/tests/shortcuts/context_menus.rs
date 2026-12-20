@@ -1210,17 +1210,9 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         }
         .into(),
     );
-    repo.diff_state.diff_target = Some(DiffTarget::working_tree(
-        hunk_path.clone(),
-        DiffArea::Unstaged,
-    ));
-    repo.diff_state.diff = Loadable::Ready(
-        simple_hunk_diff(DiffTarget::working_tree(
-            hunk_path.clone(),
-            DiffArea::Unstaged,
-        ))
-        .into(),
-    );
+    let hunk_target = DiffTarget::working_tree(hunk_path, DiffArea::Unstaged);
+    repo.diff_state.diff_target = Some(hunk_target.clone());
+    repo.diff_state.diff = Loadable::Ready(simple_hunk_diff(hunk_target.clone()).into());
     apply_state(cx, &view, app_state_with_active_repo(repo));
 
     let commit_model = cx.update(|_window, app| {
@@ -1663,7 +1655,19 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     let diff_hunk_unstaged_model = cx.update(|_window, app| {
         context_menu_model_for(&view, app, PopoverKind::DiffHunkMenu { repo_id, src_ix: 3 })
     });
-    assert_declared_shortcuts(&diff_hunk_unstaged_model, &[&sec("S"), &sec("U")]);
+    let edit_shortcut = crate::kit::components::alt_shortcut("E");
+    assert_declared_shortcuts(
+        &diff_hunk_unstaged_model,
+        &[&sec("S"), &sec("U"), &edit_shortcut],
+    );
+    assert_shortcut_action!(
+        diff_hunk_unstaged_model,
+        &edit_shortcut,
+        ContextMenuAction::EditFile {
+            repo_id: rid,
+            file: crate::view::panels::FileEdit::Diff { target, editing: false },
+        } if *rid == repo_id && target == &hunk_target
+    );
     assert_shortcut_action!(
         diff_hunk_unstaged_model,
         &sec("S"),
@@ -1883,7 +1887,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(
         popover_kind,
-        Some(PopoverKind::DiffMenu(DiffMenu::Actions)),
+        Some(PopoverKind::DiffMenu),
         "expected clicking the cog to open the diff action menu"
     );
     assert!(
@@ -1911,7 +1915,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
                 .read(app)
                 .popover_kind_for_tests()
         }),
-        Some(PopoverKind::DiffMenu(DiffMenu::Actions)),
+        Some(PopoverKind::DiffMenu),
         "expected reopening the cog menu to show diff actions"
     );
 

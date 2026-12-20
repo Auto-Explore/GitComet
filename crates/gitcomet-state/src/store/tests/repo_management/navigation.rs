@@ -59,6 +59,7 @@ fn restore(repo_id: RepoId, lifetime: u64, request: u64, target: NavigationTarge
         repo_id,
         lifetime,
         target,
+        stream_file: None,
         cancellation: CancellationToken::new(),
     })
 }
@@ -306,6 +307,7 @@ fn deliberate_public_input_cancels_and_rolls_back_before_its_selection_reduces()
         repo_id: B,
         lifetime: b,
         target: NavigationTarget::KeepHistory,
+        stream_file: None,
         cancellation: token.clone(),
     });
     store.barrier_for_test().recv().unwrap();

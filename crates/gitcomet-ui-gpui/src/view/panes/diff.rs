@@ -38,7 +38,7 @@ mod file_place;
 pub(in crate::view) mod submodule_summary;
 mod surface;
 mod text_format;
-pub(in crate::view) use file_place::FileList;
+pub(in crate::view) use file_place::{DiffViewport, FileList};
 pub(in crate::view) use text_format::TextEncodingMenuState;
 
 // The editor's free functions are exercised directly by the panel tests; the

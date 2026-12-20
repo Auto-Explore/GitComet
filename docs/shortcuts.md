@@ -111,7 +111,7 @@ Tab and Shift-Tab move focus as they do in a web browser, on every platform.
 | Previous field or control | `Shift-Tab` | |
 
 - Tab visits the window's text fields, buttons, check boxes and options in the order they are laid out, and wraps at the end. Inside a dialog or popover (a prompt, a confirmation, an extension's dialog, the shortcut cheat sheet, the Go to dialog) and in the authentication prompt (username, password or passphrase, Confirm, Cancel) it stays inside and wraps at its ends.
-- Tab leaves a text field without typing anything, multi-line fields such as the commit message included.
+- Tab moves between fields without inserting a tab character. In the [commit composer](#commit-composer), it visits Summary and Description before leaving the editor.
 - Selectable read-only text, such as commit details, is passed over. A file shown read-only in an editor is still reached, so its text can be selected.
 - While a dialog or popover is open, Tab from outside it (for example after switching back to the window) moves into it.
 - These keep Tab for themselves: the embedded terminal (the shell completes with it); the diff file editor, the Documents editor and the conflict resolver's output, which type a tab character; pickers, the command palette and the Home search, where it selects the next result; and menus, where it moves the selection. In the editors Shift-Tab still moves to the previous field, and so does Tab while the file cannot be edited.
@@ -168,10 +168,12 @@ Compatibility note:
 | --- | --- | --- | --- |
 | Commit staged changes | `Cmd-Enter` | `Ctrl-Enter` | Commit message input only, and only when the Commit action is enabled. |
 | Commit staged changes and push | `Cmd-Shift-Enter` | `Ctrl-Shift-Enter` | Commit message input only, and only when the Commit & Push action is enabled. |
-| Summary to Description | `Enter`, `Down` | `Enter`, `Down` | In the Summary field. The caret goes to the start of the Description. |
-| Description to Summary | `Backspace`, `Up` | `Backspace`, `Up` | `Backspace` with the caret at the start of the Description, `Up` on its first row. The caret goes to the end of the Summary. |
+| Summary to Description | `Tab`, `Enter`, `Down` | `Tab`, `Enter`, `Down` | `Tab` or `Enter` anywhere in the Summary, `Down` on its last row. The caret goes to the start of the Description. |
+| Description to Summary | `Shift-Tab`, `Backspace`, `Up` | `Shift-Tab`, `Backspace`, `Up` | `Shift-Tab` anywhere in the Description, `Backspace` at its start, `Up` on its first row. The caret goes to the end of the Summary. |
 
-Pasting several lines into the Summary keeps the first line there and puts the rest at the top of the Description.
+`Tab` enters the commit box in the Summary. `Shift-Tab` enters it in the Description.
+
+Pasting several lines into the Summary inserts the first line at the caret or replaces the selection. The remaining lines go at the top of the Description.
 
 ### Commit message editor
 
@@ -263,8 +265,8 @@ shows that commit's short SHA; click it to select that commit.
 
 ### Diff panel placement
 
-Use the panel button beside the settings cog in the diff header to choose where
-the diff appears.
+Open the settings cog in the diff header and choose **Panel position**.
+The submenu marks the current position with a check.
 
 - **Full screen** shows the diff in place of History. This is the default.
 - **Split above** puts the diff above History.
@@ -275,10 +277,11 @@ the diff appears.
   outside Details. An edge panel spans the height between the action and status
   bars.
 - **External window** opens the diff in its own window and keeps History in the
-  main window. Use the same panel button in the diff window to move it back.
+  main window. Use **Panel position** in the diff window's settings cog to move
+  it back.
 
-The button's icon shows the current choice. You can also search for “Diff Panel”
-in the command palette to choose any of the eight placements.
+You can also search for “Diff Panel” in the command palette to choose any of
+the eight placements.
 
 Drag the divider to resize a panel. Widening a side panel takes space from
 History and keeps the menus at their current widths. If the window becomes
@@ -371,6 +374,24 @@ Mouse and menu behavior:
 
 ## Diff view shortcuts
 
+Use the **∞** button in the diff header to switch between one file and
+**Scroll through all files**. GitComet remembers your choice. Use the header or
+the settings cog to choose **Full** or **Collapsed** context and **Inline** or
+**Split** layout. When scrolling through all files, each file also has its own
+controls. Selecting a context or layout in the main header or cog applies it to
+every file, even if you select the current default again. The other setting
+keeps its per-file choices.
+
+Click a file path for file actions, or click the copy icon beside it to copy
+its absolute path. GitComet confirms the copy in the same window. Right-click
+a text diff to choose **Edit file**. An unsaved edit adds a dot beside the
+path. Choose **Exit editing** in the path menu or press Escape to return.
+
+Back, Forward and their history menus remember where you were reading in each
+diff, including when you return from editing. GitComet keeps your current
+view settings and finds the closest visible line if the old one is folded.
+Opening a file afresh uses its usual starting position.
+
 These shortcuts apply in the main diff panel, including conflict resolution views where noted.
 
 | Action | macOS | Windows / Linux | Scope / notes |
@@ -394,7 +415,7 @@ These shortcuts apply in the main diff panel, including conflict resolution view
 | Stage the current or selected working-tree files | `Cmd-S` | `Ctrl-S` | Outside the file editor. Conflicts with unresolved markers require confirmation. |
 | Unstage the current or selected files | `Cmd-U` | `Ctrl-U` | Staged file diff or status section. |
 | Discard current file changes | `Cmd-D` | `Ctrl-D` | Opens the existing confirmation dialog. |
-| Copy the current file path | `Cmd-Shift-C` | `Ctrl-Shift-C` | Working-tree file diff. |
+| Copy the current file’s relative path | `Cmd-Shift-C` | `Ctrl-Shift-C` | Working-tree file diff. |
 | Open the current file in the code editor | `Cmd-E` | `Ctrl-E` | Requires a configured external editor. |
 | Toggle blame / annotation | `Option-B` | `Alt-B` | Raw text diff. |
 | Switch to split diff | `Option-S` | `Alt-S` | Raw file diff only. |

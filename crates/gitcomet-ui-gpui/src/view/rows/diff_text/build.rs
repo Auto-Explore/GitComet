@@ -374,22 +374,15 @@ pub(super) fn segments_to_cached_styled_text(
     styled_text_to_cached(expanded_text, highlights)
 }
 
-/// The wash behind a word-diff run, and the text colour to pin under it.
-///
-/// Both come from the theme's own `diff.*.word_background` token, so a theme can
-/// tune the wash and every renderer follows -- including the streamed one, which
-/// used to derive its own and gave a long line a different word-diff colour from
-/// a short one in the same diff.
-///
-/// Dark themes carry that token as an alpha over the row and leave the text in
-/// its syntax colour; light themes carry it opaque, which would drown syntax
-/// colours, so the diff foreground is pinned instead.
+/// Both ordinary and streamed lines keep the code's own colors under added
+/// and removed words. Light themes give plain conflict text a paired foreground.
 pub(in crate::view::rows) fn word_highlight_colors(
     theme: AppTheme,
     kind: crate::theme::DiffColorKind,
 ) -> (gpui::Rgba, Option<gpui::Rgba>) {
     let set = theme.colors.diff.set(kind);
-    let foreground = (!theme.is_dark).then_some(set.foreground);
+    let foreground =
+        (!theme.is_dark && kind == crate::theme::DiffColorKind::Modified).then_some(set.foreground);
     (set.word_background, foreground)
 }
 
@@ -1419,12 +1412,12 @@ pub(in super::super) fn diff_line_colors(
         ),
         Add => (
             row_background(theme.colors.diff.added.background),
-            theme.colors.diff.added.foreground,
+            theme.colors.editor.foreground,
             theme.colors.diff.added.foreground,
         ),
         Remove => (
             row_background(theme.colors.diff.removed.background),
-            theme.colors.diff.removed.foreground,
+            theme.colors.editor.foreground,
             theme.colors.diff.removed.foreground,
         ),
         Context => (

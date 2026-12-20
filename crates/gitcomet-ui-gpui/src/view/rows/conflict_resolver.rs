@@ -1173,7 +1173,7 @@ impl DiffRenderer {
     }
 
     /// Diff-view-style collapsed context fold row: muted band,
-    /// reveal arrows clustered where the line-number gutter sits, and a
+    /// reveal chevrons clustered where the line-number gutter sits, and a
     /// left-aligned hidden-range label; clicking elsewhere expands the whole
     /// fold. `output_pane` selects which fold-reveal state the controls
     /// mutate (source columns vs resolved output).
@@ -1244,14 +1244,14 @@ impl DiffRenderer {
                     .gap_0p5()
                     .child(reveal_btn(
                         "conflict_fold_reveal_top",
-                        "icons/arrow_down.svg",
+                        "icons/chevron_down.svg",
                         "Reveal 20 more lines from the top of this fold",
                         true,
                         cx,
                     ))
                     .child(reveal_btn(
                         "conflict_fold_reveal_bottom",
-                        "icons/arrow_up.svg",
+                        "icons/chevron_up.svg",
                         "Reveal 20 more lines from the bottom of this fold",
                         false,
                         cx,

@@ -2727,6 +2727,7 @@ fn exact_cross_tab_replay_consults_the_monitor_only_on_an_admitted_switch() {
         repo_id: target,
         lifetime: repo_ref(&state, target).lifetime(),
         target: crate::model::NavigationTarget::KeepHistory,
+        stream_file: None,
         cancellation: CancellationToken::new(),
     };
     let inputs = reducer::test_inputs::for_message(&state, &repos, request.clone().into());

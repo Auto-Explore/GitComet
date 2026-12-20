@@ -233,7 +233,11 @@ pub(in crate::view) fn group_header_row(
         .map(|row| interaction.apply(row))
         .text_size(theme.ui_text(12.0))
         .text_color(theme.colors.foreground.secondary)
-        .child(if collapsed { "▸" } else { "▾" })
+        .child(svg_icon(
+            file_icons::chevron_icon(!collapsed),
+            theme.colors.foreground.secondary,
+            ui_scale.px(14.0),
+        ))
         .child(format!("{label} ({count})"))
         .on_activate(
             false,

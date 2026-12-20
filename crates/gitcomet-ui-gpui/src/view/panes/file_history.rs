@@ -29,20 +29,12 @@ pub(in crate::view) struct FileHistoryRowPrefs {
 
 pub(in crate::view) fn file_history_item(
     commit: &gitcomet_core::domain::Commit,
-    is_current: bool,
     date: String,
 ) -> components::PickerPromptItem {
     use components::PickerPromptItemPart as Part;
     let sha = commit.id.as_ref();
     let short = sha.get(0..8).unwrap_or(sha).to_owned();
-    let marker = if is_current { "▶ " } else { "  " };
-    let mut details = vec![
-        Part::new(marker)
-            .flexible(false)
-            .searchable(false)
-            .tooltip(false),
-        Part::new(short).flexible(false).tooltip(false).mono(),
-    ];
+    let mut details = vec![Part::new(short).flexible(false).tooltip(false).mono()];
     if !commit.author.is_empty() {
         let mut chars = commit.author.chars();
         let mut author: String = chars.by_ref().take(24).collect();
@@ -64,12 +56,12 @@ pub(in crate::view) fn file_history_item(
     components::PickerPromptItem::from_parts([Part::new(SharedString::from(Arc::clone(
         &commit.summary,
     )))])
+    .selection_chevron()
     .secondary_parts(details)
 }
 
 pub(in crate::view) fn rows(
     page: &gitcomet_core::domain::LogPage,
-    current_commit: Option<&CommitId>,
     now: std::time::SystemTime,
     prefs: FileHistoryRowPrefs,
 ) -> (Vec<components::PickerPromptItem>, Vec<CommitId>) {
@@ -93,10 +85,7 @@ pub(in crate::view) fn rows(
                     prefs.show_timezone,
                 );
             }
-            (
-                file_history_item(commit, current_commit == Some(&commit.id), date.clone()),
-                commit.id.clone(),
-            )
+            (file_history_item(commit, date.clone()), commit.id.clone())
         })
         .unzip()
 }
@@ -108,7 +97,6 @@ pub(in crate::view) fn benchmark_rows(
 ) -> Vec<components::PickerPromptItem> {
     rows(
         page,
-        None,
         now,
         FileHistoryRowPrefs {
             format: DateTimeFormat::YmdHm,
@@ -571,7 +559,7 @@ impl FileHistoryPaneView {
             let Loadable::Ready(page) = history else {
                 return (Vec::new(), Vec::new(), None);
             };
-            let (items, payloads) = rows(page, None, now, self.row_prefs);
+            let (items, payloads) = rows(page, now, self.row_prefs);
             (items, payloads, None)
         })
     }

@@ -658,6 +658,109 @@ fn letting_go_of_the_list_closes_the_streams_sessions(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn hosted_stream_header_modes_stay_local_across_section_loads(cx: &mut gpui::TestAppContext) {
+    use crate::view::DiffViewMode;
+    let mut followed = follow_the_list(cx, DiffPanePolicy::default());
+    let owner = followed.view.clone();
+    let defaults = |app: &App| {
+        let prefs = &owner.read(app).ui_model.read(app).preferences.diff;
+        (prefs.view_mode, prefs.content_mode)
+    };
+    let initial = followed.cx.update(|_, app| defaults(app));
+    for id in ["diff_inline", "diff_collapsed"] {
+        let control = followed
+            .cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id}"));
+        followed
+            .cx
+            .simulate_click(control.center(), gpui::Modifiers::default());
+        followed.draw();
+    }
+    let stream = followed.stream();
+    followed.cx.update(|_, app| {
+        let renderer = stream
+            .read(app)
+            .file_renderer(&unstaged(FILES[0]))
+            .unwrap()
+            .read(app);
+        assert_eq!(renderer.diff_content_mode, DiffContentMode::Collapsed);
+        assert_eq!(defaults(app), initial);
+    });
+    let full = followed.cx.debug_bounds("diff_full").unwrap();
+    followed
+        .cx
+        .simulate_click(full.center(), gpui::Modifiers::default());
+    followed.draw();
+    for file in [FILES[0], FILES[4], FILES[0]] {
+        followed.scroll_into(file);
+        followed.cx.update(|_, app| {
+            let renderer = stream
+                .read(app)
+                .file_renderer(&unstaged(file))
+                .unwrap()
+                .read(app);
+            assert_eq!(renderer.diff_view, DiffViewMode::Inline);
+            assert_eq!(renderer.diff_content_mode, DiffContentMode::Full);
+            assert_eq!(defaults(app), initial);
+        });
+    }
+}
+
+#[gpui::test]
+fn the_hosted_path_menu_works_on_a_deferred_card_without_a_section_renderer(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{LineStats, UncommittedLineStats};
+    use gitcomet_state::model::Loadable;
+    let mut followed = follow_the_list(cx, DiffPanePolicy::read_only());
+    let mut state = (*followed.store.snapshot()).clone();
+    let repo = &mut state.repos[0];
+    repo.uncommitted_line_stats = Loadable::Ready(Arc::new(UncommittedLineStats {
+        staged: Default::default(),
+        unstaged: [(
+            PathBuf::from(FILES[0]),
+            LineStats::from((Some(6_000), Some(1))),
+        )]
+        .into_iter()
+        .collect(),
+    }));
+    repo.unstaged_line_stats_rev += 1;
+    followed.store.replace_snapshot_for_test(Arc::new(state));
+    followed.settle("the deferred file", |followed| {
+        followed.cx.debug_bounds("diff_stream_card").is_some()
+    });
+    let stream = followed.stream();
+    assert!(followed.cx.update(|_, app| {
+        stream
+            .read(app)
+            .file_renderer(&unstaged(FILES[0]))
+            .is_none()
+    }));
+    let title = followed
+        .cx
+        .debug_bounds("diff_stream_section_path_0")
+        .unwrap();
+    followed
+        .cx
+        .simulate_click(title.center(), gpui::Modifiers::default());
+    followed.draw();
+    let labels = followed.cx.update(|_, app| {
+        let host = followed.view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
+    });
+    assert!(
+        labels.iter().any(|label| label == "Copy absolute path"),
+        "{labels:?}"
+    );
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label == "Edit file" || label == "Stage file")
+    );
+}
+
+#[gpui::test]
 fn stacked_files_offer_stage_by_the_panes_policy_and_never_edit(cx: &mut gpui::TestAppContext) {
     let mut followed = follow_the_list(cx, DiffPanePolicy::default());
     assert!(

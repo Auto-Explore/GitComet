@@ -192,6 +192,79 @@ pub(super) fn stream_viewed_changed(
     effects.into_vec()
 }
 
+fn enter_stream(repo: &mut RepoState, scope: crate::model::StreamScope) {
+    repo.diff_state.selection_request_rev = repo.diff_state.selection_request_rev.wrapping_add(1);
+    repo.diff_state.release_selected_content();
+    repo.diff_state.set_stream_scope(Some(scope));
+}
+
+fn awaiting_stream_list(repo: &RepoState, target: &DiffTarget) -> bool {
+    let history = &repo.history_state;
+    match target {
+        DiffTarget::WorkingTree {
+            area,
+            worktree: None,
+            ..
+        } => {
+            let lane = match area {
+                DiffArea::Staged => &repo.staged_status,
+                DiffArea::Unstaged => &repo.worktree_status,
+            };
+            repo.status_entries_for_area(*area).is_none()
+                && !matches!(lane, Loadable::Error(_))
+                && !matches!(repo.status, Loadable::Error(_))
+        }
+        DiffTarget::Commit { commit_id, .. } => {
+            history.selected_commit.as_ref() == Some(commit_id)
+                && !matches!(history.commit_details, Loadable::Error(_))
+                && history.listed_files(target).is_none()
+        }
+        DiffTarget::CommitRange {
+            to_commit_id,
+            path: Some(_),
+            ..
+        } => {
+            history
+                .range_selection
+                .as_ref()
+                .is_some_and(|range| &range.to == to_commit_id)
+                && matches!(history.range_files, Loadable::NotLoaded | Loadable::Loading)
+        }
+        _ => false,
+    }
+}
+
+fn wait_for_stream_list(repo: &mut RepoState) {
+    if !repo.diff_state.content_preview
+        && repo.diff_state.stream_scope.is_none()
+        && let Some(target) = &repo.diff_state.diff_target
+        && awaiting_stream_list(repo, target)
+    {
+        repo.navigation.restoring_stream = repo.navigation.history_entry();
+    }
+}
+
+pub(super) fn resume_restored_stream(inputs: &ReducerInputs, repo: &mut RepoState) {
+    let Some(entry) = repo.navigation.restoring_stream else {
+        return;
+    };
+    let Some(target) = &repo.diff_state.diff_target else {
+        return;
+    };
+    if awaiting_stream_list(repo, target) {
+        return;
+    }
+    repo.navigation.restoring_stream = None;
+    if repo.navigation.history_entry() == Some(entry)
+        && !repo.diff_state.content_preview
+        && repo.diff_state.inline_submodule_diff.is_none()
+        && let Some(scope) = repo.stream_scope(target)
+        && !diff_target_is_submodule(inputs, repo, target)
+    {
+        enter_stream(repo, scope);
+    }
+}
+
 /// Switches between one file at a time and the stream. Entering hands each
 /// selection the stream owns to it; leaving loads the active selection again,
 /// and other tabs reload theirs when activated.
@@ -206,6 +279,7 @@ pub(super) fn set_diff_selection_mode(
     state.diff_selection_mode = mode;
     let mut reload = None;
     for repo in &mut state.repos {
+        repo.navigation.restoring_stream = None;
         match mode {
             DiffSelectionMode::Stream => {
                 // A summary on screen is a submodule's, including one only
@@ -217,14 +291,12 @@ pub(super) fn set_diff_selection_mode(
                     .as_ref()
                     .filter(|_| !repo.diff_state.content_preview && !summarized)
                     .and_then(|target| repo.stream_scope(target));
-                if scope.is_some() {
-                    repo.diff_state.selection_request_rev =
-                        repo.diff_state.selection_request_rev.wrapping_add(1);
-                    // Its section loads its own copy; a read still running
-                    // for the selection is dropped when it completes.
-                    repo.diff_state.release_selected_content();
+                if let Some(scope) = scope {
+                    enter_stream(repo, scope);
+                } else {
+                    repo.diff_state.set_stream_scope(None);
+                    wait_for_stream_list(repo);
                 }
-                repo.diff_state.set_stream_scope(scope);
             }
             DiffSelectionMode::Single => {
                 if repo.diff_state.stream_scope.is_none() {
@@ -608,6 +680,12 @@ pub(super) fn restore_main_view(
                 ContentViewMode::Diff
             };
             fill_select_diff_inline(inputs, state, repo_id, target, mode, &mut inline);
+            if state.diff_selection_mode == DiffSelectionMode::Stream
+                && mode == ContentViewMode::Diff
+                && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)
+            {
+                wait_for_stream_list(repo);
+            }
             effects.extend(inline.into_vec());
         }
         None => {
@@ -728,7 +806,7 @@ fn admit_selection(
     if mode != ContentViewMode::Edit {
         repo_state.diff_state.edit_return_view = None;
     }
-    if stream_scope.is_some() && origin == SelectionOrigin::Request {
+    if origin == SelectionOrigin::Request {
         repo_state.diff_state.selection_request_rev =
             repo_state.diff_state.selection_request_rev.wrapping_add(1);
     }

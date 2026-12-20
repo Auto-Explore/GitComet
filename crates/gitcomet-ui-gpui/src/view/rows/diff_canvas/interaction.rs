@@ -3,6 +3,7 @@ use super::AnnotArea;
 use super::DiffStageHover;
 use super::StageGutterSpec;
 use super::annotation::AnnotHitboxes;
+use crate::view::pane_store::BlameNavigation;
 use gitcomet_core::domain::DiffLineKind;
 use gpui::App;
 use gpui::Bounds;
@@ -82,24 +83,24 @@ pub(super) fn install_blame_annotation_mouse_handler(
     prior_enabled: bool,
     browse_enabled: bool,
 ) {
+    let historical_path = source_path.unwrap_or_else(|| path.clone());
+    let prior = match prior_commit {
+        Some(base) => BlameNavigation::File(base, historical_path.clone()),
+        None => BlameNavigation::Parent(commit_id.clone(), historical_path.clone()),
+    };
     for (name, hitbox, enabled, action) in [
         (
             "details",
             message_hitbox,
             message_enabled,
-            BlameClickAction::OpenDetails,
+            BlameNavigation::Commit(commit_id.clone()),
         ),
-        (
-            "prior",
-            prior_icon_hitbox,
-            prior_enabled,
-            BlameClickAction::PriorRevision,
-        ),
+        ("prior", prior_icon_hitbox, prior_enabled, prior),
         (
             "browse",
             browse_icon_hitbox,
             browse_enabled,
-            BlameClickAction::Browse,
+            BlameNavigation::File(commit_id.clone(), historical_path),
         ),
     ] {
         if !enabled {
@@ -110,9 +111,6 @@ pub(super) fn install_blame_annotation_mouse_handler(
             (&scope, name, commit_id.as_ref(), &path),
         );
         let view = view.clone();
-        let commit_id = commit_id.clone();
-        let historical_path = source_path.as_deref().unwrap_or(&path).to_path_buf();
-        let prior_commit = prior_commit.clone();
         crate::kit::click::on_canvas_click(
             window,
             target,
@@ -121,45 +119,15 @@ pub(super) fn install_blame_annotation_mouse_handler(
             true,
             move |_, _, cx| {
                 view.update(cx, |this, cx| {
-                    let Some(repo_id) = this.active_repo_id() else {
+                    let Some(repo) = this.active_repo() else {
                         return;
                     };
-                    let msg = match action {
-                        BlameClickAction::Browse => Msg::OpenFileAtCommit {
-                            repo_id,
-                            commit_id: commit_id.clone(),
-                            path: historical_path.clone(),
-                        },
-                        BlameClickAction::PriorRevision => match prior_commit.clone() {
-                            Some(base) => Msg::OpenFileAtCommit {
-                                repo_id,
-                                commit_id: base,
-                                path: historical_path.clone(),
-                            },
-                            None => Msg::OpenFileAtCommitParent {
-                                repo_id,
-                                commit_id: commit_id.clone(),
-                                path: historical_path.clone(),
-                            },
-                        },
-                        BlameClickAction::OpenDetails => Msg::SelectCommit {
-                            request_id: None,
-                            repo_id,
-                            commit_id: commit_id.clone(),
-                        },
-                    };
-                    this.store.dispatch(msg);
+                    this.store.navigate_blame(repo, action.clone());
                     cx.notify();
                 });
             },
         );
     }
-}
-
-enum BlameClickAction {
-    OpenDetails,
-    PriorRevision,
-    Browse,
 }
 
 /// Register hover handling for a row's annotation column. On every mouse move it

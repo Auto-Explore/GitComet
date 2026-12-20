@@ -899,6 +899,48 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    pub(super) fn apply_commit_limits(&mut self, cx: &mut gpui::Context<Self>) {
+        let [Some(summary), Some(line)] = [
+            &self.commit_summary_warning_input,
+            &self.commit_line_limit_input,
+        ]
+        .map(|input| {
+            input
+                .read(cx)
+                .text()
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n > 0)
+        }) else {
+            self.commit_limit_error = Some("Enter a positive whole number for each column limit.");
+            cx.notify();
+            return;
+        };
+        let Some(limits) = CommitMessageLimits::new(summary, line) else {
+            self.commit_limit_error = Some("The summary warning cannot exceed the line limit.");
+            cx.notify();
+            return;
+        };
+        if self.commit_message_limits != limits {
+            self.commit_message_limits = limits;
+            self.save_and_broadcast(PreferenceChange::CommitMessageLimits(limits), cx);
+        }
+        self.reset_commit_limit_inputs(cx);
+    }
+
+    pub(super) fn reset_commit_limit_inputs(&mut self, cx: &mut gpui::Context<Self>) {
+        self.commit_limit_error = None;
+        let limits = self.commit_message_limits;
+        for (input, value) in [
+            (&self.commit_summary_warning_input, limits.summary_warning),
+            (&self.commit_line_limit_input, limits.line_limit),
+        ] {
+            input.update(cx, |input, cx| input.set_text(value.to_string(), cx));
+        }
+        cx.notify();
+    }
+
     pub(super) fn set_commit_message_auto_wrap(
         &mut self,
         next: bool,

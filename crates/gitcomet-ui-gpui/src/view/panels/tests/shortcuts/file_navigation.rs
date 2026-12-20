@@ -1032,7 +1032,7 @@ fn switching_diff_content_mode_restores_diff_panel_focus_for_change_navigation(
         "expected the diff panel to be focused before opening diff mode settings"
     );
 
-    open_popover_for_test(cx, &view, PopoverKind::DiffMenu(DiffMenu::ContentMode));
+    open_popover_for_test(cx, &view, PopoverKind::DiffMenu);
     assert!(
         popover_is_open(cx, &view),
         "expected the diff mode settings popover to open"
@@ -1377,10 +1377,9 @@ fn diff_controls_show_shortcuts_or_explain_why_they_are_disabled(cx: &mut gpui::
                 "There is no previous change in this file.",
             ),
             ("diff_split", &format!("Split diff view ({})", alt("S"))),
-            (
-                "diff_edit",
-                &format!("Edit the working-tree file ({})", alt("E")),
-            ),
+            ("diff_full", "Show the full file"),
+            ("diff_collapsed", "Collapse unchanged lines"),
+            ("diff_copy_path", "Copy absolute path"),
         ],
     );
 }
