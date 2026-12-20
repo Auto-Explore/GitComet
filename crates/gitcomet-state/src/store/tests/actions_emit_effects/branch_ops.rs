@@ -1,0 +1,226 @@
+use super::*;
+use crate::model::{AuthPromptKind, AuthRetryOperation};
+use crate::msg::BranchOp;
+use gitcomet_core::branch_ops::{FastForwardBranch, PushBranchTo};
+use gitcomet_core::domain::Upstream;
+
+const REPO: RepoId = RepoId(1);
+
+fn commit(c: char) -> CommitId {
+    CommitId(c.to_string().repeat(40).into())
+}
+
+fn fast_forward(fetch: bool) -> BranchOp {
+    BranchOp::FastForward(FastForwardBranch {
+        branch: "topic".into(),
+        expected_tip: commit('a'),
+        upstream: Upstream {
+            remote: "origin".into(),
+            branch: "topic".into(),
+        },
+        fetch,
+    })
+}
+
+fn push(new_tip: char) -> BranchOp {
+    BranchOp::Push(PushBranchTo {
+        remote: "origin".into(),
+        remote_branch: "topic".into(),
+        expected_remote_tip: Some(commit('a')),
+        new_tip: commit(new_tip),
+        local_branch: "topic".into(),
+        local_tip: commit('c'),
+        set_upstream: false,
+    })
+}
+
+fn setup() -> (RepositoryRuntimes, AtomicU64, AppState) {
+    let mut repos: RepositoryRuntimes = Default::default();
+    repos.attach_repository_for_test(REPO, Arc::new(DummyRepo::new("/tmp/repo")));
+    let mut state = AppState::test_default();
+    state.repos.push(RepoState::new_opening(
+        REPO,
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo"),
+        },
+    ));
+    state.active_repo = Some(REPO);
+    (repos, AtomicU64::new(1), state)
+}
+
+fn finish(
+    repos: &mut RepositoryRuntimes,
+    ids: &AtomicU64,
+    state: &mut AppState,
+    op: BranchOp,
+    result: gitcomet_core::services::Result<CommandOutput>,
+) -> Vec<Effect> {
+    reduce(
+        repos,
+        ids,
+        state,
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id: REPO,
+            command: RepoCommandKind::BranchOp(op),
+            result,
+        }),
+    )
+}
+
+#[test]
+fn branch_operations_run_as_commands_and_count_as_fetches_or_pushes() {
+    let (mut repos, ids, mut state) = setup();
+    for (op, pull, push_count) in [
+        (fast_forward(true), 1, 0),
+        (fast_forward(false), 2, 0),
+        (push('c'), 2, 1),
+    ] {
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::BranchOp {
+                repo_id: REPO,
+                op: op.clone(),
+            },
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(RepoCommandEffect::BranchOp { repo_id: REPO, op: sent, auth: None })]
+                if *sent == op
+        ));
+        assert_eq!(state.repos[0].pull_in_flight, pull);
+        assert_eq!(state.repos[0].push_in_flight, push_count);
+    }
+
+    let output = |stdout: &str| CommandOutput {
+        stdout: stdout.into(),
+        ..CommandOutput::empty_success("git")
+    };
+    let effects = finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        fast_forward(true),
+        Ok(output("Fast-forwarded topic to aaaaaaaaaa.\n")),
+    );
+    assert!(!effects.is_empty(), "a finished command refreshes the repo");
+    finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        fast_forward(false),
+        Ok(output("topic is already up to date.\n")),
+    );
+    finish(&mut repos, &ids, &mut state, push('c'), Ok(output("")));
+    let repo = &state.repos[0];
+    assert_eq!((repo.pull_in_flight, repo.push_in_flight), (0, 0));
+    let summaries: Vec<_> = repo
+        .feedback
+        .command_log
+        .iter()
+        .map(|entry| entry.summary.as_str())
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            "Branch topic: Fast-forwarded to origin/topic",
+            "Branch topic: Already up to date",
+            "topic → origin/topic: Pushed",
+        ]
+    );
+}
+
+#[test]
+fn a_partial_push_names_its_commit_and_a_refusal_shows_as_the_error() {
+    let (mut repos, ids, mut state) = setup();
+    assert_eq!(push('b').label(), "Push up to commit");
+    assert_eq!(push('b').detail(), "bbbbbbbbbb → origin/topic");
+    assert_eq!(fast_forward(true).label(), "Fetch and fast-forward");
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::BranchOp {
+            repo_id: REPO,
+            op: push('b'),
+        },
+    );
+    finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        push('b'),
+        Err(Error::new(ErrorKind::Backend(
+            gitcomet_core::branch_ops::REMOTE_AHEAD.into(),
+        ))),
+    );
+    let repo = &state.repos[0];
+    assert_eq!(repo.push_in_flight, 0);
+    assert!(state.auth_prompt.is_none());
+    let error = repo.feedback.last_error.as_deref().unwrap_or_default();
+    assert!(error.contains("Push up to commit"), "{error}");
+}
+
+#[test]
+fn a_sign_in_failure_retries_the_same_request_with_the_credentials() {
+    let _lock = super::super::staged_auth_test_lock();
+    let (mut repos, ids, mut state) = setup();
+    finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        fast_forward(true),
+        Err(Error::new(ErrorKind::Backend(
+            "git fetch failed: fatal: could not read Username for 'https://example.com': terminal prompts disabled".into(),
+        ))),
+    );
+    let prompt = state.auth_prompt.clone().expect("a prompt");
+    assert_eq!(prompt.kind, AuthPromptKind::UsernamePassword);
+    assert_eq!(
+        prompt.operation,
+        AuthRetryOperation::RepoCommand {
+            repo_id: REPO,
+            command: RepoCommandKind::BranchOp(fast_forward(true)),
+        }
+    );
+    let effects = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::SubmitAuthPrompt {
+            generation: prompt.generation,
+            username: Some("alice".into()),
+            secret: "token".into(),
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp { op, auth: Some(_), .. })]
+            if *op == fast_forward(true)
+    ));
+}
+
+#[test]
+fn a_completion_for_a_closed_repository_is_dropped() {
+    let (mut repos, ids, mut state) = setup();
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::BranchOp {
+            repo_id: REPO,
+            op: fast_forward(true),
+        },
+    );
+    state.repos.clear();
+    let effects = finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        fast_forward(true),
+        Ok(CommandOutput::empty_success("git")),
+    );
+    assert!(effects.is_empty());
+    assert!(state.auth_prompt.is_none());
+}

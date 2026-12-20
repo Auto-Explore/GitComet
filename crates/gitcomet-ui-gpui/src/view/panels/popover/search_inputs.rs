@@ -961,6 +961,12 @@ fn ref_rows_spec(this: &PopoverHost) -> branch_picker::RefRowsSpec {
         Some(PopoverKind::BranchPicker {
             purpose: BranchPickerPurpose::Delete | BranchPickerPurpose::RebaseOnto,
         }) => branch_picker::RefRowsSpec::branches(true),
+        // A bare repository's HEAD branch is checked out nowhere.
+        Some(PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::FastForward | BranchPickerPurpose::Push,
+        }) => branch_picker::RefRowsSpec::branches(
+            !this.active_repo().is_some_and(RepoState::is_bare),
+        ),
         _ => branch_picker::RefRowsSpec::branches(false),
     }
 }

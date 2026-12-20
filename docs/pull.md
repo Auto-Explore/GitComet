@@ -34,6 +34,30 @@ The selected merge, rebase, or fast-forward strategy is preserved. Adjusted
 git-annex branches retain their configured git-annex routing; see
 [Git Annex](git-annex.md).
 
+## Updating a branch without checking it out
+
+Right-click a local branch that is not checked out:
+
+- **Fast-forward to upstream** moves the branch to its upstream's tip as last
+  fetched. Your working folder and the checked-out branch stay as they are.
+- **Fetch and fast-forward** first fetches that one upstream branch, and nothing
+  else, then fast-forwards.
+
+The palette's **Fetch and Fast-Forward Branch** asks which branch to update.
+
+A fast-forward only adds commits, so no merge or rebase is needed. GitComet
+refuses, and the menu item says why, when:
+
+- the branch is checked out here or in another worktree, which has to pull
+  instead;
+- it has no upstream, or the upstream branch no longer exists on the remote;
+- local and upstream have diverged. Check the branch out to merge or rebase;
+- the branch moved since the menu opened. Try again.
+
+These checks run again just before the branch moves, so a checkout or commit
+that happened meanwhile is never overwritten. In a bare repository, where no
+branch is checked out, the HEAD branch can be fast-forwarded too.
+
 ## Fetching every branch
 
 **Pull fetches every branch of the remote** in Global Settings › Remotes is off by

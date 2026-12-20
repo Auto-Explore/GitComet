@@ -341,6 +341,11 @@ pub enum RepoCommandEffect {
         repo_id: RepoId,
     },
     GitFlow(GitFlowRun),
+    BranchOp {
+        repo_id: RepoId,
+        op: super::BranchOp,
+        auth: Option<StagedGitAuth>,
+    },
     CreateTag {
         repo_id: RepoId,
         name: String,
@@ -428,6 +433,7 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::RewordCommit { auth: $auth, .. }
             | RepoCommandEffect::PushTag { auth: $auth, .. }
             | RepoCommandEffect::DeleteRemoteTag { auth: $auth, .. }
+            | RepoCommandEffect::BranchOp { auth: $auth, .. }
             | RepoCommandEffect::GitFlow(GitFlowRun { auth: $auth, .. }) => $then,
             RepoCommandEffect::SaveWorktreeFile { .. }
             | RepoCommandEffect::AppendGitignorePatterns { .. }
@@ -942,6 +948,9 @@ impl RepoCommandEffect {
             ),
             RepoCommandEffect::DeleteTag { repo_id, name } => {
                 Some(RepoCommandKind::DeleteTag { name }.finished(repo_id, Err(error)))
+            }
+            RepoCommandEffect::BranchOp { repo_id, op, .. } => {
+                Some(RepoCommandKind::BranchOp(op).finished(repo_id, Err(error)))
             }
             RepoCommandEffect::PushTag {
                 repo_id,

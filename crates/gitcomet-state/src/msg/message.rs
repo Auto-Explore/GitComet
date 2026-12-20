@@ -1287,6 +1287,11 @@ pub enum Msg {
         remote: String,
         name: String,
     },
+    /// Fast-forwards or pushes a branch without checking it out.
+    BranchOp {
+        repo_id: RepoId,
+        op: super::BranchOp,
+    },
     DeleteRemoteTag {
         repo_id: RepoId,
         remote: String,

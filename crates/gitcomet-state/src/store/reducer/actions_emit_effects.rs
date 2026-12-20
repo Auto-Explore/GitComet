@@ -11,6 +11,7 @@ use crate::model::{
     AppState, InteractiveCherryPickSetup, InteractiveRebaseSetup, LoadKind, Loadable, RepoId,
     RepoState,
 };
+use crate::msg::BranchOp;
 use crate::msg::{Effect, RepoCommandKind, RepoExternalChange};
 use crate::msg::{ReferenceEffect, RepoCommandEffect};
 use crate::store::reducer::prepared::ReducerInputs;
@@ -650,6 +651,25 @@ pub(super) fn push_tag(
     })]
 }
 
+pub(super) fn branch_op(
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    repo_id: RepoId,
+    op: BranchOp,
+) -> Vec<Effect> {
+    let kind = if op.pushes() {
+        InFlightKind::Push
+    } else {
+        InFlightKind::Pull
+    };
+    bump_in_flight(repos, state, repo_id, kind);
+    vec![Effect::RepoCommand(RepoCommandEffect::BranchOp {
+        repo_id,
+        op,
+        auth: None,
+    })]
+}
+
 pub(super) fn delete_remote_tag(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
@@ -816,6 +836,8 @@ pub(super) fn safe_push_after_commit_finished(
 fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
     match command {
         RepoCommandKind::GitFlow(command) => command.changes_head(),
+        // Moves a branch HEAD does not name, and touches no file.
+        RepoCommandKind::BranchOp(_) => false,
         RepoCommandKind::LargeFile { command } => {
             use gitcomet_core::large_files::LargeFileCommand as C;
             match command {
@@ -1189,7 +1211,8 @@ pub(super) fn repo_command_finished(
         | RepoCommandKind::FetchRemote { .. }
         | RepoCommandKind::FetchRefspecs { .. }
         | RepoCommandKind::PruneMergedBranches
-        | RepoCommandKind::PruneLocalTags => {
+        | RepoCommandKind::PruneLocalTags
+        | RepoCommandKind::BranchOp(BranchOp::FastForward(_)) => {
             repo_state.pull_in_flight = repo_state.pull_in_flight.saturating_sub(1);
             repo_state.bump_ops_rev();
         }
@@ -1208,7 +1231,8 @@ pub(super) fn repo_command_finished(
         | RepoCommandKind::DeleteRemoteBranch { .. }
         | RepoCommandKind::DeleteRemoteBranches { .. }
         | RepoCommandKind::PushTag { .. }
-        | RepoCommandKind::DeleteRemoteTag { .. } => {
+        | RepoCommandKind::DeleteRemoteTag { .. }
+        | RepoCommandKind::BranchOp(BranchOp::Push(_)) => {
             repo_state.push_in_flight = repo_state.push_in_flight.saturating_sub(1);
             repo_state.bump_ops_rev();
         }

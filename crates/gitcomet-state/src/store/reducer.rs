@@ -2003,6 +2003,7 @@ fn reduce_inner(
             remote,
             name,
         } => actions_emit_effects::delete_remote_tag(repos, state, repo_id, remote, name),
+        Msg::BranchOp { repo_id, op } => actions_emit_effects::branch_op(repos, state, repo_id, op),
         Msg::AddRemote { repo_id, name, url } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(RepoCommandEffect::AddRemote {

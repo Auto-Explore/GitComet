@@ -6,6 +6,7 @@ pub use gitcomet_base::{
 pub mod annex;
 pub mod auth;
 pub mod branch_name;
+pub mod branch_ops;
 pub mod command_words;
 pub mod conflict_labels;
 pub mod conflict_output;

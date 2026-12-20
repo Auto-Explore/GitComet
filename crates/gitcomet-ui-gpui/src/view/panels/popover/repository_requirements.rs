@@ -75,7 +75,10 @@ impl PopoverKind {
             | Self::KeyboardShortcuts
             | Self::RepoPicker { .. }
             | Self::BranchPicker {
-                purpose: BranchPickerPurpose::Delete,
+                purpose:
+                    BranchPickerPurpose::Delete
+                    | BranchPickerPurpose::FastForward
+                    | BranchPickerPurpose::Push,
             }
             | Self::UpstreamPicker { .. }
             | Self::CreateBranchFromRefPrompt { .. }
@@ -385,6 +388,7 @@ impl PopoverHost {
             | ContextMenuAction::TerminalOpenExternal { .. }
             | ContextMenuAction::DeleteTag { .. }
             | ContextMenuAction::PushTag { .. }
+            | ContextMenuAction::BranchOp { .. }
             | ContextMenuAction::DeleteRemoteTag { .. }
             // `pull_unavailable_reason` covers bare repositories and annex takeover.
             | ContextMenuAction::Pull { .. } => None,

@@ -127,6 +127,11 @@ fn build_menu(
     items.push(ContextMenuItem::Separator);
     let head = repo.and_then(|r| r.head_branch.ready()).map(String::as_str);
     let is_current = matches!(target, BranchMenuTarget::Local { name } if head == Some(name));
+    let checked_out_here = is_current && !repo.is_some_and(RepoState::is_bare);
+    if let (BranchMenuTarget::Local { name }, Some(repo), false) = (target, repo, checked_out_here)
+    {
+        push_without_checkout_entries(&mut items, repo_id, repo, name);
+    }
     if !is_current {
         push_integration_entries(
             &mut items,
@@ -201,6 +206,49 @@ fn push_view_entries(
         "icons/pin.svg",
         None,
         ContextMenuAction::ToggleSidebarPin { repo_id, key },
+    ));
+}
+
+/// Updating and publishing a branch no working folder has checked out.
+fn push_without_checkout_entries(
+    items: &mut Vec<ContextMenuItem>,
+    repo_id: RepoId,
+    repo: &RepoState,
+    name: &str,
+) {
+    use crate::view::branch_ops;
+    use gitcomet_state::msg::BranchOp;
+    let entry = |label: &str, icon: &'static str, offer: branch_ops::Offer<BranchOp>| {
+        let (disabled_reason, op) = match offer {
+            Ok(op) => (None, Some(op)),
+            Err(reason) => (Some(reason), None),
+        };
+        ContextMenuItem::Entry {
+            label: label.to_owned().into(),
+            icon: Some(icon.into()),
+            shortcut: None,
+            // A disabled entry never runs its action.
+            action: Box::new(match op {
+                Some(op) => ContextMenuAction::BranchOp { repo_id, op },
+                None => ContextMenuAction::FetchAll { repo_id },
+            }),
+            disabled_reason,
+        }
+    };
+    items.push(entry(
+        "Fast-forward to upstream",
+        "icons/arrow_down.svg",
+        branch_ops::fast_forward(repo, name, false).map(BranchOp::FastForward),
+    ));
+    items.push(entry(
+        "Fetch and fast-forward",
+        "icons/arrow_down.svg",
+        branch_ops::fast_forward(repo, name, true).map(BranchOp::FastForward),
+    ));
+    items.push(entry(
+        "Push branch",
+        "icons/arrow_up.svg",
+        branch_ops::push_branch(repo, name).map(BranchOp::Push),
     ));
 }
 
@@ -612,5 +660,68 @@ mod tests {
                 open_after: true,
             }
         );
+    }
+
+    #[test]
+    fn a_branch_that_is_not_checked_out_offers_updates_with_reasons() {
+        let mut repo = repo();
+        if let Loadable::Ready(branches) = &mut repo.branches {
+            let branches = Arc::make_mut(branches);
+            branches[3].divergence = Some(gitcomet_core::domain::UpstreamDivergence {
+                ahead: 1,
+                behind: 1,
+            });
+        }
+        repo.remote_branches = Loadable::Ready(Arc::new(Vec::new()));
+        repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+            name: "origin".into(),
+            url: None,
+            default_branch: None,
+        }]));
+        let entries = |name: &str| {
+            let mut items = Vec::new();
+            push_without_checkout_entries(&mut items, RepoId(1), &repo, name);
+            items
+                .into_iter()
+                .map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label,
+                        disabled_reason,
+                        action,
+                        ..
+                    } => (
+                        label.to_string(),
+                        disabled_reason.map(|reason| reason.to_string()),
+                        matches!(*action, ContextMenuAction::BranchOp { .. }),
+                    ),
+                    _ => panic!("only entries"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let diverged = gitcomet_core::branch_ops::DIVERGED.to_owned();
+        assert_eq!(
+            entries("local-x"),
+            [
+                (
+                    "Fast-forward to upstream".into(),
+                    Some(gitcomet_core::branch_ops::UPSTREAM_GONE.into()),
+                    false
+                ),
+                ("Fetch and fast-forward".into(), Some(diverged), false),
+                ("Push branch".into(), None, true),
+            ]
+        );
+        let held = entries("feat/held");
+        assert!(
+            held.iter().all(|(_, reason, _)| {
+                reason.as_deref() == Some("Checked out in /tmp/ws/held.")
+            })
+        );
+        let free = entries("feat/free");
+        assert_eq!(
+            free[1].1.as_deref(),
+            Some(gitcomet_core::branch_ops::NO_UPSTREAM)
+        );
+        assert!(free[2].2, "a first push sets the upstream");
     }
 }

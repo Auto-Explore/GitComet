@@ -40,6 +40,8 @@ commands! {
     CheckoutBranch => "checkout-branch",
     DeleteBranch => "delete-branch",
     RenameBranch => "rename-branch",
+    FastForwardBranch => "fast-forward-branch",
+    PushBranch => "push-branch",
     Rebase => "rebase",
     PruneMergedBranches => "prune-merged-branches",
     SetUpGitFlow => "set-up-git-flow",
@@ -180,6 +182,8 @@ impl Command {
             Self::CreateBranch
             | Self::DeleteBranch
             | Self::RenameBranch
+            | Self::FastForwardBranch
+            | Self::PushBranch
             | Self::PruneMergedBranches
             // The badge's menu opens in a bare repository; its entries say why they are off.
             | Self::GitFlowNextAction

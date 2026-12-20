@@ -644,6 +644,25 @@ reopens during a conversion needs a new request.
 Tags on the remote can change after a preview. GitComet leaves conflicting
 tags untouched.
 
+## Push a branch or part of one
+
+Right-click a local branch that is not checked out and choose **Push branch**
+to publish it to its upstream without checking it out. A branch with no
+upstream goes to `origin`, or the first remote, under its own name and gets
+that branch as its upstream. The palette's **Push Branch** asks which branch to
+push.
+
+To publish only part of the current branch, right-click one of its commits in
+the history and choose **Push up to here**. GitComet pushes that commit and
+its ancestors and keeps newer commits local, so you can finish them before
+anyone sees them. Merge commits work too.
+
+Both pushes refuse to drop commits. The item is disabled, with the reason, when
+the remote branch has commits the push does not contain, when there is nothing
+new to push, or when the commit is already published. The push names the remote
+tip it expects, so a remote that moved since your last fetch rejects it instead
+of losing work. `pre-push` hooks, including Git LFS uploads, run as for any push.
+
 ## Skip Git hooks
 
 Open the commit button's options menu and turn on **Skip Git hooks** (`H`) to

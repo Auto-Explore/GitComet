@@ -555,7 +555,7 @@ impl GixRepo {
         }
     }
 
-    fn is_own_workdir(&self, path: &Path) -> bool {
+    pub(super) fn is_own_workdir(&self, path: &Path) -> bool {
         path == self.spec.workdir
             || canonicalize_or_original(path.to_path_buf())
                 == canonicalize_or_original(self.spec.workdir.clone())
@@ -611,6 +611,15 @@ impl GixRepo {
         }
         let path = self.validated_worktree_workdir(&repo, worktree, name)?;
         Ok((!self.is_own_workdir(&path)).then_some(path))
+    }
+
+    /// The working folder holding `name` through HEAD, a rebase or a bisect,
+    /// this repository's own included; `None` when no folder holds it.
+    pub(super) fn branch_holder_impl(&self, name: &str) -> Result<Option<PathBuf>> {
+        validate_ref_like_arg(name, "branch name")?;
+        let repo = self.reopen_repo()?;
+        Ok(branch_in_use_worktree_path(&repo, name)?
+            .map(|worktree| worktree.display_path().to_path_buf()))
     }
 
     pub(super) fn rename_branch_force_impl(&self, old_name: &str, new_name: &str) -> Result<()> {

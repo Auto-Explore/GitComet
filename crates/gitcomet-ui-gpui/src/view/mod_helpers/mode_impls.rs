@@ -47,6 +47,10 @@ pub(crate) enum BranchPickerPurpose {
     Checkout,
     Delete,
     RebaseOnto,
+    /// Fetches the chosen branch's upstream and fast-forwards it.
+    FastForward,
+    /// Pushes the chosen branch without checking it out.
+    Push,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

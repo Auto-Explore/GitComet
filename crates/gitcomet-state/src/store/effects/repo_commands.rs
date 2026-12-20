@@ -1,5 +1,5 @@
 use crate::model::{AppState, Loadable, SubmoduleTrustPromptOperation};
-use crate::msg::{InternalMsg, Msg, RepoCommandKind};
+use crate::msg::{BranchOp, InternalMsg, Msg, RepoCommandKind};
 use crate::msg::{RepoCommandEffect, WorktreeRemoval, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
@@ -223,6 +223,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
         RepoCommandKind::CreateTag { name, target, .. } => format!("{name} at {target}"),
         RepoCommandKind::DeleteTag { name } => name.clone(),
         RepoCommandKind::PushTag { remote, name } => format!("{name} → {remote}"),
+        RepoCommandKind::BranchOp(op) => op.detail(),
         RepoCommandKind::DeleteRemoteTag { remote, name } => format!("{remote}/{name}"),
         RepoCommandKind::AddRemote { name, .. }
         | RepoCommandKind::RemoveRemote { name }
@@ -2221,6 +2222,29 @@ fn schedule_push_tag(
     );
 }
 
+fn schedule_branch_op(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    op: BranchOp,
+    auth: Option<StagedGitAuth>,
+) {
+    schedule_repo_command(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        RepoCommandKind::BranchOp(op.clone()),
+        move |repo| {
+            run_with_git_auth(auth, || match &op {
+                BranchOp::FastForward(request) => repo.fast_forward_branch_with_output(request),
+                BranchOp::Push(request) => repo.push_branch_to_with_output(request),
+            })
+        },
+    );
+}
+
 fn schedule_delete_remote_tag(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -2978,6 +3002,9 @@ pub(super) fn schedule(
         }
         RepoCommandEffect::DeleteTag { repo_id, name } => {
             schedule_delete_tag(executor, repos, msg_tx, repo_id, name);
+        }
+        RepoCommandEffect::BranchOp { repo_id, op, auth } => {
+            schedule_branch_op(executor, repos, msg_tx, repo_id, op, auth);
         }
         RepoCommandEffect::PushTag {
             repo_id,

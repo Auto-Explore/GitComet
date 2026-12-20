@@ -491,6 +491,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CreateTag { .. } => GIT,
         Msg::DeleteTag { .. } => GIT,
         Msg::PushTag { .. } => GIT,
+        Msg::BranchOp { .. } => GIT,
         Msg::DeleteRemoteTag { .. } => GIT,
         Msg::AddRemote { .. } => GIT,
         Msg::RemoveRemote { .. } => GIT,
