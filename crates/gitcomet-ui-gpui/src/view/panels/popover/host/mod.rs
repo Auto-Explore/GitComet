@@ -282,6 +282,7 @@ impl PopoverHost {
         self.follow_ref_selection(cx);
         self.sync_tag_push_previews(cx);
         self.sync_stash_changes(cx);
+        repo_search_panel::follow_state(self);
         if matches!(
             self.popover,
             Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
@@ -764,6 +765,7 @@ impl PopoverHost {
             error_details_scroll: ScrollHandle::new(),
             error_details_rail_scroll: ScrollHandle::new(),
             keyboard_shortcuts: keyboard_shortcuts::State::new(),
+            repo_search: repo_search_panel::State::new(),
             commit_mainline: None,
             force_push_lease: None,
             context_menu_focus_handle,
@@ -2036,6 +2038,7 @@ impl PopoverHost {
         } else {
             match &kind {
                 PopoverKind::KeyboardShortcuts => keyboard_shortcuts::open(self, window, cx),
+                PopoverKind::RepoSearch => repo_search_panel::open(self, window, cx),
                 PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm => {
                     self.picker_prompt_scroll.set_offset(Default::default());
                     window.focus(self.tab_scope.container(), cx);

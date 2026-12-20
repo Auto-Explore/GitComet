@@ -2432,6 +2432,45 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Commits on local and remote-tracking branches whose message contains
+    /// the query's term, ignoring case, or whose hash starts with it, newest
+    /// first. Read-only: never fetches, prompts or writes a ref.
+    fn search_commits(
+        &self,
+        _query: &crate::commit_search::CommitSearchQuery,
+        cancellation: &CancellationToken,
+    ) -> Result<crate::commit_search::CommitSearchPage> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit search is not implemented for this backend",
+        )))
+    }
+
+    /// The files one commit changed against its first parent.
+    fn commit_search_files(
+        &self,
+        _id: &CommitId,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<crate::commit_search::CommitSearchFile>> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit previews are not implemented for this backend",
+        )))
+    }
+
+    /// One file's patch in a commit, against its first parent.
+    fn commit_search_file_patch(
+        &self,
+        _id: &CommitId,
+        _path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<String> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit previews are not implemented for this backend",
+        )))
+    }
+
     /// Tip-commit author/date/summary for every local and remote-tracking ref,
     /// as `(short refname, metadata)` pairs. Purely decorative — callers render
     /// name-only rows when this is unavailable, so backends may leave it

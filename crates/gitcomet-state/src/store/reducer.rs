@@ -48,6 +48,7 @@ mod nav_history_tests;
 pub(super) mod navigation;
 pub(super) mod prepared;
 mod repo_management;
+mod repo_search;
 mod repo_tabs;
 pub(super) mod repo_watch;
 mod repository_preferences;
@@ -2309,6 +2310,7 @@ fn reduce_inner(
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),
         Msg::HistoryFind(event) => history_find::reduce(state, event),
+        Msg::RepoSearch(event) => repo_search::reduce(state, event),
         Msg::Internal(msg) => internal::reduce(inputs, repos, id_alloc, state, msg),
     }
 }

@@ -213,6 +213,8 @@ pub(crate) enum PopoverKind {
     },
     /// The searchable keyboard shortcut reference.
     KeyboardShortcuts,
+    /// Commit search across repositories.
+    RepoSearch,
     RepoPicker {
         scope: RepoPickerScope,
     },

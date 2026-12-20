@@ -12,5 +12,6 @@ pub mod indexed_history;
 pub mod model;
 pub mod msg;
 pub mod name_summary;
+pub mod repo_search;
 pub mod session;
 pub mod store;

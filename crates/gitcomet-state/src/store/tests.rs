@@ -249,6 +249,7 @@ mod prepared_inputs;
 mod reducer_diagnostics;
 mod repo_management;
 mod repo_monitor;
+mod repo_search;
 mod repository_preferences;
 mod send_failures;
 mod worktree_redirect;

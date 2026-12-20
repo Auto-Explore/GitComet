@@ -293,6 +293,7 @@ impl Msg {
             | Self::DiffSession(..)
             | Self::HistoryAuthors(..)
             | Self::HistoryFind(..)
+            | Self::RepoSearch(..)
             | Self::OpenRepo(..)
             | Self::OpenRepoFromExternalDrop(..)
             | Self::AcknowledgeRepoOpenFailures { .. }

@@ -79,6 +79,7 @@ impl PopoverKind {
             | Self::HookActivity { .. }
             | Self::ErrorDetails { .. }
             | Self::KeyboardShortcuts
+            | Self::RepoSearch
             | Self::RepoPicker { .. }
             | Self::BranchPicker {
                 purpose:
@@ -220,6 +221,7 @@ impl PopoverHost {
             | AppMenuAction::OpenInCodeEditor { .. }
             | AppMenuAction::CheckForUpdates
             | AppMenuAction::ShowReflog { .. }
+            | AppMenuAction::SearchRepositories
             | AppMenuAction::Quit
             | AppMenuAction::CloseWindow => None,
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]

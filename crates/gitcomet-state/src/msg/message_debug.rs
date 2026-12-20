@@ -392,6 +392,29 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::RepoSearchFinished {
+                request,
+                target,
+                result,
+            } => f
+                .debug_struct("RepoSearchFinished")
+                .field("request", request)
+                .field("target", target)
+                .field(
+                    "hits",
+                    &result.as_ref().map(|outcome| outcome.page.hits.len()),
+                )
+                .finish(),
+            InternalMsg::RepoSearchPreviewLoaded {
+                request,
+                path,
+                result,
+            } => f
+                .debug_struct("RepoSearchPreviewLoaded")
+                .field("request", request)
+                .field("path", path)
+                .field("ok", &result.is_ok())
+                .finish(),
             InternalMsg::LargeFileSupportLoaded { repo_id, result } => f
                 .debug_struct("LargeFileSupportLoaded")
                 .field("repo_id", repo_id)

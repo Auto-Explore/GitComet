@@ -613,6 +613,9 @@ impl GitCometView {
         if !self.timeline_actions_allowed(cx) {
             return;
         }
+        if dir == ViewNavDir::Back && self.back_to_search_results(window, cx) {
+            return;
+        }
         if self.canvas_overlay_shown() {
             if dir == ViewNavDir::Back {
                 self.hide_active_canvas_overlay(cx);
