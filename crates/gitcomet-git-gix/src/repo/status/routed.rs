@@ -5,7 +5,7 @@
 
 use super::{
     GixRepo, map_porcelain_v2_status_char, remove_conflicted_paths_from_staged,
-    sort_and_dedup_status_entries,
+    sort_and_dedup_status_entries, submodule_changes_field,
 };
 use crate::util::{git_command_failed_error, git_workdir_cmd_at};
 use crate::util::{path_buf_from_git_bytes, run_git_background_output};
@@ -70,7 +70,8 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
                 }
                 let xy = head[1].as_bytes();
                 let path = path_buf_from_git_bytes(path, ROUTED_STATUS)?;
-                let submodule = submodule_changes(head[2]);
+                let submodule = submodule_changes_field(head[2].as_bytes())
+                    .filter(|changes| *changes != SubmoduleChanges::default());
                 if let Some(kind) = status_kind(xy[0]) {
                     staged.push(entry(path.clone(), kind, None, None));
                 }
@@ -85,7 +86,10 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
                 unstaged.push(entry(path, FileStatusKind::Conflicted, conflict, None));
             }
             b'?' => {
+                // An untracked nested repository ends in `/`; the in-process
+                // status names it without.
                 let path = record.get(2..).unwrap_or_default();
+                let path = path.strip_suffix(b"/").unwrap_or(path);
                 let path = path_buf_from_git_bytes(path, ROUTED_STATUS)?;
                 unstaged.push(entry(path, FileStatusKind::Untracked, None, None));
             }
@@ -145,21 +149,6 @@ fn conflict_kind(xy: &[u8]) -> Option<FileConflictKind> {
         b"UU" => FileConflictKind::BothModified,
         _ => return None,
     })
-}
-
-/// A submodule's `S<c><m><u>` field; `None` for a file (`N...`) or a
-/// submodule with nothing changed.
-fn submodule_changes(field: &str) -> Option<SubmoduleChanges> {
-    let field = field.as_bytes();
-    if field.first() != Some(&b'S') || field.len() != 4 {
-        return None;
-    }
-    let changes = SubmoduleChanges {
-        commit_changed: field[1] == b'C',
-        tracked_changes: field[2] == b'M',
-        untracked: field[3] == b'U',
-    };
-    (changes != SubmoduleChanges::default()).then_some(changes)
 }
 
 fn entry(
@@ -274,6 +263,28 @@ mod tests {
                 untracked: true,
             })
         );
+    }
+
+    #[test]
+    fn a_copy_is_an_added_file_and_a_nested_repository_has_no_slash() {
+        let status = status(&[
+            &format!("2 C. N... 100644 100644 100644 {OID} {OID} C100 copied.txt"),
+            "source.txt",
+            "? nested/",
+            &format!("1 .M S... 160000 160000 160000 {OID} {OID} vendor/quiet"),
+        ]);
+        assert_eq!(
+            listed(&status.staged),
+            [("copied.txt".to_owned(), FileStatusKind::Added)]
+        );
+        assert_eq!(
+            listed(&status.unstaged),
+            [
+                ("nested".to_owned(), FileStatusKind::Untracked),
+                ("vendor/quiet".to_owned(), FileStatusKind::Modified),
+            ]
+        );
+        assert_eq!(status.unstaged[1].submodule, None);
     }
 
     #[test]

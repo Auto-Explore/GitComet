@@ -1492,7 +1492,8 @@ fn map_directory_entry_status(status: gix::dir::entry::Status) -> Option<FileSta
 fn map_porcelain_v2_status_char(ch: char) -> Option<FileStatusKind> {
     match ch {
         'M' | 'T' => Some(FileStatusKind::Modified),
-        'A' => Some(FileStatusKind::Added),
+        // A copy is a new file, as the in-process status reports it.
+        'A' | 'C' => Some(FileStatusKind::Added),
         'D' => Some(FileStatusKind::Deleted),
         'R' => Some(FileStatusKind::Renamed),
         'U' => Some(FileStatusKind::Conflicted),

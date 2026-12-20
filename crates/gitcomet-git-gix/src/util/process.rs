@@ -66,10 +66,19 @@ pub(crate) fn push_literal_paths<P: AsRef<std::ffi::OsStr>>(
 /// its MSYS2 `sh` without quoting `[`, and the runtime globs unquoted
 /// arguments against the working tree, so `[z]` reached Git as a tracked `z`.
 /// A `\` gets the argument quoted, and Git normalizes `.\[z]` back to `[z]`.
-/// (`MSYS=noglob` would also drop the runtime's `\"` unescaping.)
-pub(crate) fn submodule_script_path(path: &Path) -> std::borrow::Cow<'_, std::ffi::OsStr> {
+/// (`MSYS=noglob` would also drop the runtime's `\"` unescaping.) Git in a
+/// WSL distribution gets the path as it is: there `.\` is part of a name.
+pub(crate) fn submodule_script_path<'a>(
+    path: &'a Path,
+    cmd: &Command,
+) -> std::borrow::Cow<'a, std::ffi::OsStr> {
     let bytes = path.as_os_str().as_encoded_bytes();
-    if cfg!(windows) && path.is_relative() && bytes.contains(&b'[') && !bytes.contains(&b'\\') {
+    if cfg!(windows)
+        && !gitcomet_core::wsl::is_routed(cmd)
+        && path.is_relative()
+        && bytes.contains(&b'[')
+        && !bytes.contains(&b'\\')
+    {
         let mut quoted = std::ffi::OsString::from(".\\");
         quoted.push(path);
         std::borrow::Cow::Owned(quoted)
@@ -1128,7 +1137,7 @@ where
     let parsed_result = stdout_handle
         .join()
         .unwrap_or_else(|_| Err(Error::new(ErrorKind::Io(io::ErrorKind::Other))));
-    let mut stderr = explain_wsl_stderr(&wsl, stderr_handle.join());
+    let mut stderr = explain_wsl_stderr(&wsl, status, stderr_handle.join());
     timing.stage("workers-join");
     join_activity_output_aggregator(activity_handle);
     timing.stage("activity-finish");

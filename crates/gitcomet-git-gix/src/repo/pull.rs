@@ -43,7 +43,7 @@ impl PullTarget {
 
 fn pull_command_label(command: &Command) -> String {
     std::iter::once("git".to_string())
-        .chain(command.get_args().map(|argument| {
+        .chain(gitcomet_core::wsl::git_args(command).map(|argument| {
             let argument = redact_url_userinfo(&argument.to_string_lossy());
             if !argument.is_empty()
                 && argument
