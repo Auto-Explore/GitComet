@@ -576,6 +576,11 @@ impl GitRepository for TrackingRepo {
         Ok(CommandOutput::empty_success("git push"))
     }
 
+    fn pull_branch_with_output(&self, remote: &str, branch: &str) -> Result<CommandOutput> {
+        self.record(format!("pull-branch:{remote}/{branch}"));
+        Ok(CommandOutput::empty_success("git pull"))
+    }
+
     fn run_large_file_command(
         &self,
         command: &gitcomet_core::large_files::LargeFileCommand,

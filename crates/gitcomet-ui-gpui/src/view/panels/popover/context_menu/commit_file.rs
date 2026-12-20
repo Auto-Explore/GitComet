@@ -160,7 +160,7 @@ pub(super) fn model(
     items.push(external_diff_entry(repo_id, target.clone(), kind));
     items.push(ContextMenuItem::Entry {
         label: "File history".into(),
-        icon: Some("icons/refresh.svg".into()),
+        icon: Some("icons/history.svg".into()),
         shortcut: Some("H".into()),
         disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {

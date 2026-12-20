@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn long_tooltips_wrap_to_the_visible_window_width(cx: &mut gpui::TestAppContext) {
+fn long_tooltips_wrap_within_the_window_and_the_max_width(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
     let (host, cx) = cx.add_window_view(|_window, _cx| TooltipHost::default());
     let mut short_size = None;
@@ -10,6 +10,7 @@ fn long_tooltips_wrap_to_the_visible_window_width(cx: &mut gpui::TestAppContext)
         (320.0, 300.0, 8.0),
         (640.0, 0.0, 0.0),
         (640.0, 620.0, 8.0),
+        (1200.0, 0.0, 0.0),
     ] {
         host.update(cx, |host, cx| {
             host.on_mouse_moved(point(px(anchor_x), px(0.0)), cx);
@@ -28,6 +29,7 @@ fn long_tooltips_wrap_to_the_visible_window_width(cx: &mut gpui::TestAppContext)
             bubble.right() <= px(width - right_margin),
             "tooltip {bubble:?} does not fit viewport {viewport:?}"
         );
+        assert!(bubble.size.width <= px(crate::tooltip::TOOLTIP_MAX_WIDTH_PX));
         assert!(bubble.top() >= px(8.0));
         assert!(bubble.bottom() <= px(452.0));
         assert!(bubble.size.height > px(32.0));

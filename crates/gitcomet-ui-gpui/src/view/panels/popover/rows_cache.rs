@@ -38,7 +38,7 @@ const DATE_BUCKET_SECS: u64 = 60;
 pub(in crate::view) enum RowsCacheOwner {
     BranchCheckout,
     BranchRefs,
-    Upstream,
+    RemoteBranch,
     Workspace,
     RepoPicker,
     Stash,

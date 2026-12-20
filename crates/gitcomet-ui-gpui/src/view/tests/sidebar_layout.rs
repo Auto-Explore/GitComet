@@ -1924,7 +1924,7 @@ fn local_section_locator_expands_scrolls_and_selects_the_active_branch(
     cx.run_until_parked();
 }
 
-/// An empty section's card is one row three lines tall: it paints while any
+/// An empty section's card is one row two lines tall: it paints while any
 /// part of it is in view and stops once it has wholly scrolled off.
 #[gpui::test]
 fn empty_section_card_is_one_tall_row_that_survives_partial_scroll(cx: &mut gpui::TestAppContext) {
@@ -1981,7 +1981,7 @@ fn empty_section_card_is_one_tall_row_that_survives_partial_scroll(cx: &mut gpui
     let viewport_top =
         cx.update(|_window, app| sidebar_pane.read(app).list_scroll_for_test().bounds().top());
     let natural = cx.debug_bounds(card_selector).expect("expected the card");
-    assert_eq!(natural.size.height, row_height * 3.0);
+    assert_eq!(natural.size.height, row_height * 2.0);
     let card_top = natural.top() - viewport_top;
 
     let scroll_to = |cx: &mut gpui::VisualTestContext, top: Pixels| {
@@ -1994,15 +1994,15 @@ fn empty_section_card_is_one_tall_row_that_survives_partial_scroll(cx: &mut gpui
         test_support::redraw(cx);
     };
 
-    // Only the card's lower two lines are in view: it still paints.
+    // Only the card's lower line is in view: it still paints.
     scroll_to(cx, card_top + row_height);
     let partial = cx
         .debug_bounds(card_selector)
         .expect("the card must paint while its top is scrolled off");
-    assert_eq!(partial.size.height, row_height * 3.0);
-    assert_eq!(partial.bottom(), viewport_top + row_height * 2.0);
+    assert_eq!(partial.size.height, row_height * 2.0);
+    assert_eq!(partial.bottom(), viewport_top + row_height);
 
-    scroll_to(cx, card_top + row_height * 3.0);
+    scroll_to(cx, card_top + row_height * 2.0);
     assert!(
         cx.debug_bounds(card_selector).is_none(),
         "a card wholly above the viewport must not paint"
@@ -2049,16 +2049,17 @@ fn rail_popover_lays_a_leading_card_out_at_its_own_height(cx: &mut gpui::TestApp
         })
     });
     assert!(matches!(&rows[..], [BranchSidebarRow::EmptyCard { .. }]));
-    assert_eq!(content, row_height * 3.0);
+    assert_eq!(content, row_height * 2.0);
     let card = cx
         .debug_bounds("empty_section_card_0")
         .expect("expected the card as the popover's first row");
-    assert_eq!(card.size.height, row_height * 3.0);
+    assert_eq!(card.size.height, row_height * 2.0);
 }
 
-/// The empty Stashes card has no action, so it is two lines tall, not three.
+/// An empty Stashes section has nothing to offer, so it shows the same
+/// one-line placeholder as an empty Tags section rather than a card.
 #[gpui::test]
-fn the_empty_stashes_card_has_no_action_line(cx: &mut gpui::TestAppContext) {
+fn the_empty_stashes_section_shows_a_placeholder_not_a_card(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2079,16 +2080,25 @@ fn the_empty_stashes_card_has_no_action_line(cx: &mut gpui::TestAppContext) {
     });
     finish_pane_transitions(cx, &view);
 
-    let row_height = cx.update(|_window, app| {
-        crate::view::rows::sidebar::sidebar_list_row_height(
-            AppTheme::current(app),
-            crate::ui_scale::current(app).percent,
-        )
+    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
+    let rows = cx.update(|_window, app| {
+        sidebar_pane.update(app, |pane, _cx| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .clone()
+        })
     });
-    let card = cx
-        .debug_bounds("empty_section_card_0")
-        .expect("expected the empty Stashes card");
-    assert_eq!(card.size.height, row_height * 2.0);
+    assert!(rows.iter().any(|row| matches!(
+        row,
+        BranchSidebarRow::StashPlaceholder { message } if message.as_ref() == "No stashes"
+    )));
+    assert!(
+        !rows
+            .iter()
+            .any(|row| matches!(row, BranchSidebarRow::EmptyCard { .. }))
+    );
+    assert!(cx.debug_bounds("empty_section_card_0").is_none());
 }
 
 /// A worktree row is one line, and the row after it starts at its bottom:

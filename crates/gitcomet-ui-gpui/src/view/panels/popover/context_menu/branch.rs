@@ -215,10 +215,14 @@ fn push_integration_entries(
     reference: Option<&str>,
 ) {
     let (remote, branch) = target.remote_parts().unwrap_or((".", name));
+    let pull_blocker = repo.map_or(Some(OPEN_REPO_REASON), |repo| {
+        crate::view::BranchActions::new(repo, &this.state.large_file_settings)
+            .pull_branch_unavailable()
+    });
     items.push(branch_entry(
         "Pull into current",
         "icons/arrow_down.svg",
-        None,
+        pull_blocker,
         ContextMenuAction::PullBranch {
             repo_id,
             remote: remote.to_owned(),

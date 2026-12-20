@@ -223,7 +223,7 @@ impl SettingsWindowView {
                     .py_2()
                     .text_size(theme.ui_text(13.0))
                     .text_color(theme.colors.foreground.secondary)
-                    .child("No workspaces yet. Open a repository and its window becomes one."),
+                    .child("No saved workspaces."),
             );
         }
 
@@ -416,7 +416,6 @@ impl SettingsWindowView {
             .child(components::settings_subsection_heading(
                 "workspace_repositories",
                 format!("Repositories ({})", paths.len()),
-                None,
                 theme,
                 scale,
             ));

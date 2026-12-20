@@ -59,6 +59,7 @@ fn push_file_entries(
             }),
         });
     }
+    items.push(file_history_entry(repo_id, path));
     items.push(ContextMenuItem::Separator);
 }
 

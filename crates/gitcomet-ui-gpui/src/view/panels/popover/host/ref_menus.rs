@@ -1,7 +1,9 @@
 //! Invalidate actions when a refresh removes the ref or changes the
 //! checkout that supplied a worktree menu's branch actions.
 
-use super::{AppState, PopoverKind, RepoId, RepoPopoverKind, WorktreePopoverKind};
+use super::{
+    AppState, PopoverKind, RemoteBranchPurpose, RepoId, RepoPopoverKind, WorktreePopoverKind,
+};
 use crate::view::{rows::sidebar::branch_commit_id, worktree_checkouts::WorktreeHead};
 use gitcomet_state::model::RepoState;
 
@@ -11,18 +13,16 @@ pub(super) fn target_changed(
     popover: Option<&PopoverKind>,
 ) -> bool {
     let (repo_id, path) = match popover {
-        Some(PopoverKind::UpstreamPicker { repo_id, branch }) => {
-            // The first action switches between Create and Unlink. A
-            // concurrent tracking change invalidates both that action
-            // and the branch the user intended to replace.
-            let Some(previous) =
-                repository(before, *repo_id).and_then(|repo| repo.local_branch(branch))
-            else {
-                return false;
+        Some(PopoverKind::RemoteBranchPicker(picker)) => {
+            let (repo_id, branch) = (picker.repo_id, &picker.branch);
+            return match picker.purpose {
+                RemoteBranchPurpose::SetUpstream => {
+                    upstream_changed(before, after, repo_id, branch)
+                }
+                RemoteBranchPurpose::PullIntoCurrent => {
+                    checkout_left(before, after, repo_id, branch)
+                }
             };
-            return repository(after, *repo_id)
-                .and_then(|repo| repo.local_branch(branch))
-                .is_none_or(|current| previous.upstream != current.upstream);
         }
         Some(PopoverKind::BranchMenu { repo_id, target }) => {
             let exists = |state: &AppState| {
@@ -62,6 +62,26 @@ pub(super) fn target_changed(
     };
     let head = |state: &AppState| WorktreeHead::at(state, repo_id, path);
     head(before).is_some_and(|previous| head(after).as_ref() != Some(&previous))
+}
+
+// The first action switches between Create and Unlink. A concurrent tracking
+// change invalidates both that action and the branch the user meant to replace.
+fn upstream_changed(before: &AppState, after: &AppState, id: RepoId, branch: &str) -> bool {
+    let Some(previous) = repository(before, id).and_then(|repo| repo.local_branch(branch)) else {
+        return false;
+    };
+    repository(after, id)
+        .and_then(|repo| repo.local_branch(branch))
+        .is_none_or(|current| previous.upstream != current.upstream)
+}
+
+// A pull lands in the checked-out branch, so it must still be the one named.
+fn checkout_left(before: &AppState, after: &AppState, id: RepoId, branch: &str) -> bool {
+    if repository(before, id).is_none() {
+        return false;
+    }
+    repository(after, id)
+        .is_none_or(|repo| repo.head_branch.ready().is_some_and(|head| head != branch))
 }
 
 fn repository(state: &AppState, id: RepoId) -> Option<&RepoState> {

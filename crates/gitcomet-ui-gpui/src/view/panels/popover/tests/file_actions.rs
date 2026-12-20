@@ -1310,6 +1310,64 @@ fn diff_editor_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn diff_editor_menu_opens_file_history_for_a_repository_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let repo_id = RepoId(4);
+    let path = std::path::PathBuf::from("src/a.txt");
+    let menu =
+        |repo_id: Option<RepoId>, path: Option<std::path::PathBuf>| PopoverKind::DiffEditorMenu {
+            context_actions: Vec::new(),
+            repo_id,
+            area: DiffArea::Unstaged,
+            path,
+            hunk_patch: None,
+            hunks_count: 0,
+            lines_patch: None,
+            discard_lines_patch: None,
+            lines_count: 0,
+            copy_text: Some("x".to_string()),
+            copy_target: None,
+        };
+
+    let models = cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                [
+                    menu(Some(repo_id), Some(path.clone())),
+                    menu(None, Some(path.clone())),
+                    menu(Some(repo_id), None),
+                ]
+                .map(|kind| {
+                    host.context_menu_model(&kind, cx)
+                        .expect("diff editor menu")
+                })
+            })
+        })
+    });
+
+    let [file, snapshot, no_path] = models;
+    assert!(matches!(
+        context_menu_action_for(&file, "File history"),
+        ContextMenuAction::OpenFileHistory { repo_id: rid, path: p } if rid == repo_id && p == path
+    ));
+    let labels = file.entry_labels();
+    let history = labels.iter().position(|label| *label == "File history");
+    let open = labels.iter().rposition(|label| label.starts_with("Open "));
+    assert_eq!(
+        history,
+        open.map(|ix| ix + 1),
+        "after the file's Open entries"
+    );
+    for (model, what) in [(snapshot, "a snapshot"), (no_path, "a diff with no file")] {
+        assert!(
+            !model.entry_labels().contains(&"File history"),
+            "{what} has no file history"
+        );
+    }
+}
+
+#[gpui::test]
 fn file_preview_context_menu_matches_diff_editor_actions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
@@ -1762,7 +1820,7 @@ fn explorer_entries_carry_icons_and_platform_shortcuts(cx: &mut gpui::TestAppCon
         ),
         ("Undo", "icons/undo.svg", Some(secondary_shortcut("Z"))),
         ("Redo", "icons/redo.svg", redo),
-        ("File history", "icons/refresh.svg", None),
+        ("File history", "icons/history.svg", None),
     ];
     for (label, icon, shortcut) in expected {
         let (actual_icon, actual_shortcut) = entry(label);
