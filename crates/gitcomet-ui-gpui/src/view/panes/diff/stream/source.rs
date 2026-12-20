@@ -11,8 +11,8 @@ use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPopoverA
 use crate::view::{StatusSection, StatusSectionEntries};
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_extension_api::{
-    ChangeSource, DiffFile, DiffFileDecorProvider, DiffPaneEvent, DiffPaneEventHandler,
-    DiffPaneOptions, DiffPanePolicy, RepositoryHandle,
+    ChangeSource, DiffFile, DiffFileDecorProvider, DiffHeaderButton, DiffHeaderButtonProvider,
+    DiffPaneEvent, DiffPaneEventHandler, DiffPaneOptions, DiffPanePolicy, RepositoryHandle,
 };
 use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId, StreamOwner};
 use gitcomet_state::model::{
@@ -114,6 +114,7 @@ pub(in crate::view) type FileViewed = Rc<dyn Fn(&DiffTarget, &mut App)>;
 pub(in crate::view) struct HostedOwner {
     pub file_viewed: FileViewed,
     pub file_decor: Option<DiffFileDecorProvider>,
+    pub header_button: Option<DiffHeaderButtonProvider>,
     pub on_event: Option<DiffPaneEventHandler>,
 }
 
@@ -608,6 +609,13 @@ impl StreamSource {
             open,
             close,
         });
+    }
+
+    pub(super) fn header_button(&self, target: &DiffTarget, cx: &App) -> Option<DiffHeaderButton> {
+        let Home::HostedPane(pane) = &self.home else {
+            return None;
+        };
+        pane.owner.header_button.as_ref()?(target, cx)
     }
 
     /// The owner's decoration for a stacked file; a selection stream's

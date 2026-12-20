@@ -19,6 +19,7 @@ pub(in crate::view) struct ChangedFileListView {
     scroll: UniformListScrollHandle,
     render_rows: RenderRows,
     decorate: Option<Decorate>,
+    scrollbar: Option<(&'static str, AppTheme)>,
 }
 
 impl ChangedFileListView {
@@ -35,6 +36,7 @@ impl ChangedFileListView {
             scroll,
             render_rows: Rc::new(render_rows),
             decorate: None,
+            scrollbar: None,
         }
     }
 
@@ -49,6 +51,10 @@ impl ChangedFileListView {
     ) {
         self.row_count = row_count;
         self.decorate = decorate;
+    }
+
+    pub(in crate::view) fn show_scrollbar(&mut self, id: &'static str, theme: AppTheme) {
+        self.scrollbar = Some((id, theme));
     }
 }
 
@@ -65,10 +71,28 @@ impl Render for ChangedFileListView {
         .flex_1()
         .min_h(px(0.0))
         .track_scroll(&self.scroll);
-        restrict_scroll_to_vertical_axis(match &self.decorate {
+        let list = restrict_scroll_to_vertical_axis(match &self.decorate {
             Some(decorate) => decorate(list),
             None => list,
-        })
+        });
+        let Some((id, theme)) = self.scrollbar else {
+            return list.into_any_element();
+        };
+        // Dragging notifies the view that paints the bar. Keep those
+        // notifications local to the rows so list observers stay idle.
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .pr(components::Scrollbar::visible_gutter(
+                &self.scroll,
+                components::ScrollbarAxis::Vertical,
+            ))
+            .flex()
+            .flex_col()
+            .child(list)
+            .child(components::Scrollbar::new(id, self.scroll.clone()).render(theme))
+            .into_any_element()
     }
 }
 
