@@ -46,6 +46,7 @@ pub enum Effect {
     Control(super::ControlEffect),
     Status(super::StatusEffect),
     References(super::ReferenceEffect),
+    WorkspaceOverview(crate::workspace_overview::WorkspaceOverviewEffect),
     GitFlow(super::GitFlowEffect),
     RepoCommand(super::RepoCommandEffect),
     ValidateAuthPrompt {
@@ -422,6 +423,7 @@ impl Effect {
             | Self::ValidateAuthPrompt { .. } => false,
             Self::Status(_)
             | Self::References(_)
+            | Self::WorkspaceOverview(_)
             | Self::GitFlow(_)
             | Self::RepoCommand(_)
             | Self::IndexedHistory(_)

@@ -19,6 +19,9 @@ pull and push mark instead. Repositories restored when GitComet starts wait a
 minute before their first automatic fetch. Fetches continue while the app is minimized.
 Saved workspaces whose windows are closed do not participate.
 
+To fetch every repository in a window at once, use **Fetch all** in the
+[workspace overview](workspace-overview.md).
+
 ## Fetch behavior
 
 Automatic fetch uses the same remote selection, refspecs, and pruning preference

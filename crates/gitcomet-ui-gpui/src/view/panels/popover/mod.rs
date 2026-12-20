@@ -86,6 +86,7 @@ mod terminal_shutdown_confirm;
 mod trash_files_confirm;
 mod unpushed_submodules_confirm;
 mod unsaved_file_edits_confirm;
+mod workspace_overview;
 mod worktree_add_prompt;
 mod worktree_badge_picker;
 mod worktree_picker;
@@ -261,6 +262,7 @@ pub(in super::super) struct PopoverHost {
     error_details_scroll: ScrollHandle,
     error_details_rail_scroll: ScrollHandle,
     keyboard_shortcuts: keyboard_shortcuts::State,
+    workspace_overview: workspace_overview::State,
     /// Explicit 1-based mainline selected in the open merge-commit
     /// cherry-pick or revert confirmation. Reset every time either opens.
     commit_mainline: Option<usize>,
@@ -794,6 +796,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             }
             | PopoverKind::ErrorDetails { .. }
             | PopoverKind::KeyboardShortcuts
+            | PopoverKind::WorkspaceOverview
             | PopoverKind::ForcePushConfirm { .. }
             | PopoverKind::CherryPickCommitConfirm { .. }
             | PopoverKind::InteractiveCherryPickConfirm { .. }
@@ -1332,6 +1335,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::StashPrompt(_) => Some(DIALOG_900_WIDTH),
         PopoverKind::KeyboardShortcuts => Some(keyboard_shortcuts::WIDTH),
+        PopoverKind::WorkspaceOverview => Some(workspace_overview::WIDTH),
         PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
         | PopoverKind::StashBranchPrompt { .. }

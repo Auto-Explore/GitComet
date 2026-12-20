@@ -1456,6 +1456,18 @@ fn failure_label(
     }
 }
 
+/// What a fetch changed, counted from its porcelain lines.
+fn fetch_summary(output: &CommandOutput) -> String {
+    let fetched = gitcomet_core::fetch_summary::FetchSummary::parse(&output.stdout);
+    if fetched.changed_anything() || fetched.rejected > 0 {
+        format!("Fetch: {}", fetched.label())
+    } else if output.stderr.trim().is_empty() && output.stdout.trim().is_empty() {
+        "Fetch: Already up to date".to_string()
+    } else {
+        "Fetch: Synchronized".to_string()
+    }
+}
+
 fn summarize_command(
     command: &RepoCommandKind,
     output: &CommandOutput,
@@ -1501,13 +1513,7 @@ fn summarize_command(
     let summary = match command {
         RepoCommandKind::FetchAll
         | RepoCommandKind::FetchRemote { .. }
-        | RepoCommandKind::FetchRefspecs { .. } => {
-            if output.stderr.trim().is_empty() && output.stdout.trim().is_empty() {
-                "Fetch: Already up to date".to_string()
-            } else {
-                "Fetch: Synchronized".to_string()
-            }
-        }
+        | RepoCommandKind::FetchRefspecs { .. } => fetch_summary(output),
         RepoCommandKind::PruneMergedBranches => "Prune merged branches: Completed".to_string(),
         RepoCommandKind::PruneLocalTags => "Prune local tags: Completed".to_string(),
         RepoCommandKind::RunMaintenance => {
