@@ -215,6 +215,12 @@ pub(in crate::view) fn group_header_row(
         count,
         collapsed,
     } = props;
+    let interaction = crate::view::rows::FileRowInteraction::new(
+        theme,
+        Some(theme.colors.surface.panel),
+        false,
+        false,
+    );
     gpui::div()
         .id(id)
         .debug_selector(move || selector)
@@ -224,11 +230,7 @@ pub(in crate::view) fn group_header_row(
         .items_center()
         .gap(ui_scale.px(4.0))
         .px(ui_scale.px(8.0))
-        .bg(theme.colors.surface.panel)
-        .control_interaction(
-            controls::InteractionStyle::new(theme),
-            controls::InteractionState::default(),
-        )
+        .map(|row| interaction.apply(row))
         .text_size(theme.ui_text(12.0))
         .text_color(theme.colors.foreground.secondary)
         .child(if collapsed { "▸" } else { "▾" })

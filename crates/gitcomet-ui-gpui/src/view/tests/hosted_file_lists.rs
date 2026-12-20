@@ -419,6 +419,44 @@ fn visible_chips_filter_and_follow_their_replacements(cx: &mut gpui::TestAppCont
     assert_eq!(shown(cx, &list), vec!["b.rs"]);
 }
 
+#[gpui::test]
+fn pinned_group_header_covers_the_file_on_hover_and_press(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{painted_control_quads, solid_color};
+
+    let (list, entity, cx) = mount_list(cx, (0..100).map(|n| format!("{n:02}.rs")));
+    cx.update(|_, app| list.set_mode(FileListMode::Grouped, app));
+    draw(cx);
+    let (id, scroll, _) = cx.update(|_, app| entity.read(app).test_parts());
+    scroll.scroll_to_item_strict(1, gpui::ScrollStrategy::Top);
+    draw(cx);
+
+    let sticky = selector(format!("hosted_file_list_{id}_sticky_Modified"));
+    let file = selector(format!("hosted_file_list_{id}_file_00.rs"));
+    let center = cx.debug_bounds(sticky).unwrap().center();
+    assert!(cx.debug_bounds(file).unwrap().contains(&center));
+    let header_fill = |cx: &mut gpui::VisualTestContext| {
+        draw(cx);
+        let fill = painted_control_quads(cx, sticky)
+            .iter()
+            .rev()
+            .find_map(|(background, _)| solid_color(background))
+            .expect("pinned header background");
+        assert_eq!(fill.alpha, 1.0, "the header must hide the file beneath it");
+        fill
+    };
+
+    let resting = header_fill(cx);
+    cx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+    let hovered = header_fill(cx);
+    assert_ne!(hovered, resting);
+    cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_ne!(header_fill(cx), hovered);
+    cx.simulate_mouse_up(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds(file).is_none());
+    assert!(cx.update(|_, app| list.selected(app)).is_none());
+}
+
 /// Custom groups over 100k files: scrolling reads the grouped rows it has,
 /// and only a new grouping revision regroups.
 #[gpui::test]
