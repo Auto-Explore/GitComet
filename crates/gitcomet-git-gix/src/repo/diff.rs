@@ -758,11 +758,22 @@ impl GixRepo {
             gix::filter::plumbing::pipeline::convert::ToGitOutcome::Buffer(&converted)
         } else {
             let file = std::fs::File::open(&full).map_err(Error::from)?;
-            pipeline.convert_to_git(file, path, &index).map_err(|e| {
-                Error::new(ErrorKind::Backend(format!(
-                    "gix worktree-to-git conversion: {e}"
-                )))
-            })?
+            match pipeline.convert_to_git(file, path, &index) {
+                Ok(outcome) => outcome,
+                // A Linux name such as `a:b.txt` (WSL) reads on Windows as a
+                // drive-relative path, which gix's attribute lookup refuses:
+                // the file is shown as it is on disk.
+                Err(_) if reads_as_drive_relative(path) => {
+                    gix::filter::plumbing::pipeline::convert::ToGitOutcome::Unchanged(
+                        std::fs::File::open(&full).map_err(Error::from)?,
+                    )
+                }
+                Err(e) => {
+                    return Err(Error::new(ErrorKind::Backend(format!(
+                        "gix worktree-to-git conversion: {e}"
+                    ))));
+                }
+            }
         };
 
         let mut tmp_file =
@@ -845,7 +856,7 @@ impl GixRepo {
         };
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
-                if self.spec.workdir.join(path).is_dir() {
+                if crate::util::worktree_file_path(&self.spec.workdir, path).is_dir() {
                     return Ok(None);
                 }
 
@@ -2042,11 +2053,28 @@ enum WorktreeEntry {
     Symlink { target: Vec<u8> },
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn only_a_single_letter_before_a_colon_reads_as_a_drive() {
+    assert!(reads_as_drive_relative(Path::new("a:b.txt")));
+    assert!(!reads_as_drive_relative(Path::new("foo:bar.txt")));
+    assert!(!reads_as_drive_relative(Path::new("dir/a:b.txt")));
+}
+
+/// A repository path whose first name, such as `a:b.txt`, Windows parses as
+/// a drive prefix. Only a Linux checkout (WSL) can hold such a name.
+fn reads_as_drive_relative(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(std::path::Component::Prefix(_))
+    )
+}
+
 fn worktree_entry_optional(workdir: &Path, path: &Path) -> Option<WorktreeEntry> {
     let full = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        workdir.join(path)
+        crate::util::worktree_file_path(workdir, path)
     };
     let metadata = std::fs::symlink_metadata(&full).ok()?;
     if metadata.file_type().is_symlink() {
