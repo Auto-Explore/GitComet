@@ -47,16 +47,43 @@ fn end_follows_the_last_file_as_it_loads_until_the_next_scroll(cx: &mut TestAppC
         stream.update(app, |stream, cx| assert!(stream.scroll_key("end", cx)));
     });
     draw_and_drain_test_window(cx);
-    tall_file(cx, &view, "dir/0039.txt");
-    wait_until(cx, "height of the last file", |cx| {
-        let (_, tops) = stream_scroll(cx, &view);
-        tops[40] - tops[39] > px(10000.0)
-    });
+    load_tall_last_file(cx, &view);
     let (top, tops) = stream_scroll(cx, &view);
     let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
     assert!((top + viewport - tops[40]).abs() <= px(1.0));
     scroll_stream_to(cx, &view, top - px(200.0));
     assert_eq!(stream_scroll(cx, &view).0, top - px(200.0));
+}
+
+fn load_tall_last_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
+    tall_file(cx, view, "dir/0039.txt");
+    wait_until(cx, "height of the last file", |cx| {
+        let (_, tops) = stream_scroll(cx, view);
+        tops[40] - tops[39] > px(10000.)
+    });
+}
+
+#[gpui::test]
+fn a_taller_viewport_keeps_the_scroll_anchor_while_files_load(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 40);
+    cx.simulate_resize(gpui::size(px(1250.), px(720.)));
+    draw_and_drain_test_window(cx);
+    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
+    let (_, tops) = stream_scroll(cx, &view);
+    let top = tops[40] - viewport - px(20.);
+    let file = tops.partition_point(|&heading| heading <= top) - 1;
+    let offset = top - tops[file];
+    scroll_stream_to(cx, &view, top);
+    assert_eq!(stream_scroll(cx, &view).0, top);
+
+    // The pane can grow when the viewed file's controls disappear during a read.
+    cx.simulate_resize(gpui::size(px(1250.), px(800.)));
+    draw_and_drain_test_window(cx);
+    assert!(stream_scroll(cx, &view).0 < top);
+    load_tall_last_file(cx, &view);
+    // Files above the viewport may have changed height too.
+    let (now, tops) = stream_scroll(cx, &view);
+    assert_eq!(now - tops[file], offset);
 }
 
 #[gpui::test]

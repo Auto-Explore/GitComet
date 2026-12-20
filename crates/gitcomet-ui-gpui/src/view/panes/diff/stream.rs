@@ -827,6 +827,12 @@ impl DiffStreamView {
     fn note_outside_scroll(&mut self, cx: &App) {
         let scroll = self.scroll.handle();
         let current = -scroll.offset().y;
+        // A taller viewport can make GPUI clamp the offset during layout.
+        // Keep the requested file or End while the remaining files load.
+        if current < self.placed && current == scroll.max_offset().y {
+            self.placed = current;
+            return;
+        }
         if current == self.placed {
             if self.scroll.dragging() {
                 self.cancel_navigation();
