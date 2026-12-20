@@ -67,6 +67,10 @@ impl PreferenceChange {
                 patch.open_next_file_after_last_change = Some(*v)
             }
             Self::CommitMessageAutoWrap(v) => patch.commit_message_auto_wrap = Some(*v),
+            Self::CommitMessageLimits(limits) => {
+                patch.commit_summary_warning = Some(limits.summary_warning);
+                patch.commit_line_limit = Some(limits.line_limit);
+            }
             Self::RemoteMarkdownImagePolicy(v) => {
                 patch.remote_markdown_image_policy = Some(v.key().to_owned())
             }

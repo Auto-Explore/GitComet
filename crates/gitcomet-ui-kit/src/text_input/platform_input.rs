@@ -42,7 +42,7 @@ impl TextInput {
         if !self.accepts_text_input(window, cx) {
             return;
         }
-        let Some(new_text) = self.sanitize_insert_text(new_text) else {
+        let Some(mut new_text) = self.sanitize_insert_text(new_text) else {
             return;
         };
         let range = range_utf16
@@ -50,6 +50,16 @@ impl TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.selection.marked_range.clone())
             .unwrap_or(self.selection.range.clone());
+        if self.commit_message {
+            if origin == EditOrigin::Typed && new_text == "\n" {
+                if range.is_empty() && self.in_summary(range.start) {
+                    self.move_to_description(cx);
+                    return;
+                }
+            } else {
+                self.normalize_commit_insert(range.start, &mut new_text);
+            }
+        }
         if self.edit_alters_protected_range(&range, new_text.as_str()) {
             return;
         }

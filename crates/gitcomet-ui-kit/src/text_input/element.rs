@@ -115,22 +115,28 @@ impl Element for TextElement {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         if input.multiline {
-            let line_count = input.content.snapshot().line_count() as f32;
-            if input.soft_wrap
+            let rows = if input.soft_wrap
                 && let Some(cache) = input.wrap.cache
                 && cache.rows > 0
                 && cache.width > px(0.0)
             {
-                style.size.height = (line_height * cache.rows as f32).into();
+                cache.rows
             } else if input.soft_wrap
                 && let Some(rows) = input.wrap.last_rows
                 && rows > 0
             {
                 // Preserve the previous wrapped row count until the next wrap pass finishes.
-                style.size.height = (line_height * rows as f32).into();
+                rows
             } else {
-                style.size.height = (line_height * line_count).into();
+                input.content.snapshot().line_count()
+            };
+            let mut height = line_height * rows as f32;
+            if input.commit_message {
+                let gap = input.summary_gap(window);
+                height =
+                    (height + gap).max(input.description_top(line_height, gap) + line_height * 3.0);
             }
+            style.size.height = height.into();
         } else {
             style.size.height = line_height.into();
         }
@@ -517,7 +523,7 @@ impl Element for TextElement {
             };
             let mut visible_line_range;
             loop {
-                y_offsets = input.wrap.offsets(line_height);
+                y_offsets = input.wrap.offsets(line_height, input.summary_gap(window));
                 visible_line_range = visible_wrapped_line_range(
                     &y_offsets,
                     line_height,
@@ -744,11 +750,20 @@ impl Element for TextElement {
         SELECTION_QUAD_CAPACITY.with(|painted| {
             painted.set(painted.get() + prepaint.selections.capacity());
         });
-        if let Some(guide_x) = prepaint.guide_x {
+        let guide_top = if self.input.read(cx).commit_message {
+            self.input.update(cx, |input, cx| {
+                input.paint_commit_message(bounds, window, cx)
+            })
+        } else {
+            bounds.top()
+        };
+        if let Some(guide_x) = prepaint.guide_x
+            && guide_top < bounds.bottom()
+        {
             let x = bounds.left() + guide_x - prepaint.scroll_x;
             window.paint_quad(
                 PaintQuad::new(Bounds::from_corners(
-                    point(x, bounds.top()),
+                    point(x, guide_top),
                     point(x + px(1.0), bounds.bottom()),
                 ))
                 .background(self.input.read(cx).style.guide),

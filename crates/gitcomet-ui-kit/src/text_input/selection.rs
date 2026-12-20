@@ -189,6 +189,13 @@ impl TextInput {
 
     pub(super) fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
         self.interaction.arrow_down_pressed = true;
+        if self.commit_message
+            && self.content.snapshot().line_count() == 1
+            && self.row_end(self.cursor_offset()) == self.content.len()
+        {
+            self.move_to_description(cx);
+            return;
+        }
         if let Some((target, preferred_x)) = self.vertical_move_target(
             self.cursor_offset(),
             1.0,
@@ -420,6 +427,15 @@ impl TextInput {
         };
         let caret_point = self.caret_point_for_hit_testing(cursor)?;
         let preferred_x = preferred_x.unwrap_or(caret_point.x);
+        if self.commit_message {
+            let summary_end = self.content.snapshot().line_range(0).end;
+            if direction < 0.0 && self.row_start(cursor) == summary_end + 1 {
+                return Some((summary_end, preferred_x));
+            }
+            if direction > 0.0 && self.row_end(cursor) == summary_end {
+                return Some(((summary_end + 1).min(self.content.len()), preferred_x));
+            }
+        }
         let target = point(preferred_x, caret_point.y + line_height * direction);
         Some((self.index_for_position(target), preferred_x))
     }
@@ -1352,7 +1368,20 @@ impl TextInput {
         cx.stop_propagation();
         window.focus(&self.focus_handle, cx);
         self.show_cursor();
-        let index = self.try_index_for_mouse_position(event.position);
+        let index = if self.commit_message
+            && !event.modifiers.shift
+            && !self.read_only
+            && self.content.snapshot().line_count() == 1
+            && let Some(bounds) = self.current_text_bounds()
+            && event.position.y
+                >= bounds.top()
+                    + self.description_top(self.layout.line_height, self.summary_gap(window))
+        {
+            self.move_to_description(cx);
+            Some(self.cursor_offset())
+        } else {
+            self.try_index_for_mouse_position(event.position)
+        };
         self.interaction.vertical_motion_x = None;
 
         if event.modifiers.shift {
