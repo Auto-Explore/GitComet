@@ -197,6 +197,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(auto_fetch_interval_minutes);
     apply_setting!(recommend_repo_maintenance);
     apply_setting!(follow_submodule_pointers);
+    apply_setting!(git_proxy);
 
     outcome
 }

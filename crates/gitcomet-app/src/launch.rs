@@ -475,6 +475,8 @@ fn install_configured_git_executable_preference(mode: &AppMode) {
     }
 
     let session = gitcomet_state::session::load();
+    // Before any repository opens, so even the first fetch follows it.
+    gitcomet_core::git_network::install_global_proxy(session.git_proxy.unwrap_or_default());
     let _ = select_git_executable_path(session.git_executable_path);
 }
 

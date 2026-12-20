@@ -118,6 +118,8 @@ macro_rules! settings_struct {
             pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
             pub recommend_repo_maintenance: Option<bool>,
             pub follow_submodule_pointers: Option<bool>,
+            /// How Git reaches HTTP remotes; `None` follows the system.
+            pub git_proxy: Option<gitcomet_core::git_network::ProxyPolicy>,
         }
     };
 }
@@ -433,6 +435,8 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     git_executable_path: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
+    git_proxy: Option<gitcomet_core::git_network::ProxyPolicy>,
+    #[serde(default, deserialize_with = "lenient")]
     external_code_editor: Option<ExternalCodeEditorSettingFile>,
     #[serde(default, deserialize_with = "lenient")]
     external_diff_command: Option<String>,
@@ -717,6 +721,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         git_executable_path: file
             .git_executable_path
             .map(|key| path_from_storage_key(&key)),
+        git_proxy: file.git_proxy,
         external_code_editor: external_code_editor_from_file(file.external_code_editor),
         external_diff_command: file.external_diff_command,
         external_merge_command: file.external_merge_command,
@@ -1004,6 +1009,17 @@ pub(crate) fn repository_names(path: &Path) -> BTreeMap<String, String> {
         })
         .unwrap_or_default()
 }
+/// The saved proxy rule of the repository stored under `storage_key`.
+pub(crate) fn repository_proxy(
+    path: &Path,
+    storage_key: &str,
+) -> Option<gitcomet_core::git_network::ProxyPolicy> {
+    load_file(path)?
+        .repository_preferences
+        .remove(storage_key)?
+        .proxy
+}
+
 pub(crate) use repository_preferences::{
     initialize_repository_preferences, persist_repository_preference_updates,
     rekey_repository_preferences,

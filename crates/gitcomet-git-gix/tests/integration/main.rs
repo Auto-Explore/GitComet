@@ -47,6 +47,7 @@ mod patch;
 mod pathspec_api_guard;
 #[cfg(unix)]
 mod provided_credentials;
+mod proxy;
 mod ref_name_confusion;
 mod refs;
 mod refs_api_guard;
