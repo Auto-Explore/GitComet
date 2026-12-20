@@ -239,10 +239,15 @@ fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextM
     ));
     if let Some(local) = repo.local_branch(name) {
         items.push(ContextMenuItem::Separator);
-        let label = if let Some(upstream) = &local.upstream {
+        let label = if let Some(upstream) = local.configured_upstream() {
+            let status = if local.upstream.is_some() {
+                "Tracks"
+            } else {
+                "Missing"
+            };
             details.insert(
                 items.len(),
-                format!("Tracks {}/{}", upstream.remote, upstream.branch).into(),
+                format!("{status} {}/{}", upstream.remote, upstream.branch).into(),
             );
             "Change upstream branch"
         } else {
@@ -372,7 +377,7 @@ fn push_remote_entries(
     // Setting an upstream needs a loaded remote ref. Unlinking also works
     // when the configured upstream has been deleted.
     if let Some(current) = current {
-        if let Some(upstream) = &current.upstream {
+        if let Some(upstream) = current.configured_upstream() {
             items.push(branch_entry(
                 "Unlink upstream branch",
                 "icons/unlink.svg",

@@ -79,15 +79,13 @@ pub(in crate::view) fn fast_forward(
     {
         return Err(format!("Commit or stash local changes in {} first.", path.display()).into());
     }
-    let upstream = match (&local.upstream, &local.publication) {
-        (Some(upstream), _) => upstream,
-        (None, BranchPublication::UpstreamGone(upstream)) if fetch => upstream.as_ref(),
-        (None, BranchPublication::UpstreamGone(_)) => return Err(UPSTREAM_GONE.into()),
-        _ => return Err(NO_UPSTREAM.into()),
-    };
+    let upstream = local.configured_upstream().ok_or(NO_UPSTREAM)?;
     if fetch {
         require_upstream_remote(repo, upstream)?;
     } else {
+        if local.upstream.is_none() {
+            return Err(UPSTREAM_GONE.into());
+        }
         if repo.remote_branches.ready().is_none() {
             return Err(REPOSITORY_LOADING_REASON.into());
         }

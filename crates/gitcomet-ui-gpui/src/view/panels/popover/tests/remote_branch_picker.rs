@@ -204,6 +204,30 @@ fn remote_branch_picker_filters_by_full_remote_branch_name(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn a_pruned_upstream_can_still_be_unlinked(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let branch = "feature/current";
+    let mut repo = untracked_repo(repo_id);
+    let Loadable::Ready(branches) = &mut repo.branches else {
+        unreachable!()
+    };
+    Arc::make_mut(branches)[0].publication = gitcomet_core::domain::BranchPublication::UpstreamGone(
+        Upstream {
+            remote: "mirror".into(),
+            branch: "pruned".into(),
+        }
+        .into(),
+    );
+    let (_view, cx) = open_popover(
+        cx,
+        repo,
+        PopoverKind::upstream_picker(repo_id, branch.into()),
+    );
+    assert!(cx.debug_bounds("upstream_unlink").is_some());
+    assert!(cx.debug_bounds("upstream_create_new").is_none());
+}
+
+#[gpui::test]
 fn untracked_remote_branch_picker_offers_create_new_instead_of_unlink(
     cx: &mut gpui::TestAppContext,
 ) {

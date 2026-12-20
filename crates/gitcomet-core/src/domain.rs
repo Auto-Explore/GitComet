@@ -704,6 +704,16 @@ pub struct Branch {
     pub committed_at: Option<i64>,
 }
 
+impl Branch {
+    /// Also includes a pruned tracking ref, for fetching or changing its configuration.
+    pub fn configured_upstream(&self) -> Option<&Upstream> {
+        self.upstream.as_ref().or(match &self.publication {
+            BranchPublication::UpstreamGone(upstream) => Some(upstream.as_ref()),
+            _ => None,
+        })
+    }
+}
+
 /// What a branch without a live upstream holds that no remote does.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub enum BranchPublication {
