@@ -731,8 +731,19 @@ fn a_stale_remote_lease_cannot_replace_new_remote_commits() {
     git(&fx.work, &["branch", "-f", "topic", "HEAD"]);
     let request = push(&fx, local);
     let remote_tip = advance_remote_topic(&fx, "concurrent");
-    assert!(open(&fx.work).push_branch_to_with_output(&request).is_err());
+    let error = open(&fx.work)
+        .push_branch_to_with_output(&request)
+        .unwrap_err();
     assert_eq!(tip(&fx.remote, "topic"), remote_tip);
+    assert_eq!(tip(&fx.work, "topic"), request.local_tip);
+    let gitcomet_core::error::ErrorKind::Git(failure) = error.kind() else {
+        panic!("expected a structured refusal from Git, got {error}");
+    };
+    let detail = failure.detail().unwrap();
+    assert!(detail.contains("topic"), "{detail}");
+    assert!(detail.contains("Fetch"), "{detail}");
+    assert!(!failure.stdout().is_empty());
+    assert!(!failure.stderr().is_empty());
 }
 
 fn first_push(fx: &Fixture) -> PushBranchTo {

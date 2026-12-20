@@ -561,6 +561,28 @@ fn run_git_with_output_failure_falls_back_to_stdout_when_stderr_is_empty() {
 }
 
 #[test]
+fn porcelain_push_reports_the_stale_branch_in_an_atomic_rejection() {
+    let stdout = b"To /repo.git\n!\t123:refs/heads/main\t[rejected] (atomic push failed)\n\
+        !\t456:refs/heads/topic/one\t[rejected] (stale info)\r\nDone\n";
+    let reason = rejected_push_branch(stdout).unwrap();
+    assert!(reason.contains("topic/one"));
+    assert!(reason.contains("Fetch"));
+    assert!(!reason.contains("/repo.git"));
+}
+
+#[test]
+fn porcelain_push_keeps_other_rejection_reasons_without_suggesting_a_fetch() {
+    let stdout = b"!\t123:refs/heads/main\t[remote rejected] (protected branch)\n";
+    let reason = rejected_push_branch(stdout).unwrap();
+    assert!(reason.contains("protected branch"));
+    assert!(!reason.contains("Fetch"));
+    assert_eq!(
+        rejected_push_branch(b"!\t:refs/tags/v1\t[rejected] (stale info)\n!\tmalformed\n"),
+        None
+    );
+}
+
+#[test]
 fn run_git_failure_adds_gpg_signing_hint() {
     let err = run_git_with_output(failing_command_with_missing_gpg(), "git commit")
         .expect_err("expected failing command");

@@ -198,17 +198,47 @@ pub(crate) fn git_command_failed_error_with_id(
         stderr,
         auth_outcome,
     } = output;
-    let detail = [stderr.as_slice(), stdout.as_slice()]
-        .into_iter()
-        .map(bytes_to_text_preserving_utf8)
-        .map(|text| text.trim().to_string())
-        .find(|text| !text.is_empty())
-        .map(add_git_failure_hint);
-    let detail = detail.map(|detail| add_lfs_failure_hint(detail, id));
+    let mut message = bytes_to_text_preserving_utf8(&stderr);
+    if id == GitFailureId::CommandFailed
+        && label.starts_with("git push ")
+        && let Some(reason) = rejected_push_branch(&stdout)
+    {
+        message = format!("{reason}\n{message}");
+    } else if message.trim().is_empty() {
+        message = bytes_to_text_preserving_utf8(&stdout);
+    }
+    let message = message.trim();
+    let detail = (!message.is_empty())
+        .then(|| add_lfs_failure_hint(add_git_failure_hint(message.to_owned()), id));
     Error::new(ErrorKind::Git(
         GitFailure::new(label, id, status.code(), stdout, stderr, detail)
             .with_auth_outcome(auth_outcome),
     ))
+}
+
+/// With `push --porcelain` the reason is on stdout, while stderr may only
+/// say "failed to push some refs". Prefer the stale ref over collateral
+/// rejections from an atomic push and leave the remote URL out of the hint.
+pub(super) fn rejected_push_branch(stdout: &[u8]) -> Option<String> {
+    let mut rejection = None;
+    for line in bytes_to_text_preserving_utf8(stdout).lines() {
+        let Some((spec, reason)) = line.strip_prefix("!\t").and_then(|s| s.split_once('\t')) else {
+            continue;
+        };
+        let Some((_, branch)) = spec.split_once(":refs/heads/") else {
+            continue;
+        };
+        if branch.is_empty() || reason.is_empty() {
+            continue;
+        }
+        if reason == "[rejected] (stale info)" {
+            return Some(format!(
+                "Remote branch '{branch}' changed. Fetch and review it before pushing again."
+            ));
+        }
+        rejection.get_or_insert_with(|| format!("Push to '{branch}' failed: {reason}"));
+    }
+    rejection
 }
 
 pub(super) fn add_git_failure_hint(mut detail: String) -> String {
