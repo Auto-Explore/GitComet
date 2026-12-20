@@ -376,7 +376,7 @@ jobs:
 
           if [ -n "${APT_GPG_PRIVATE_KEY:-}" ]; then
             key_file="${RUNNER_TEMP}/apt-private-key.asc"
-            if printf '%s' "$APT_GPG_PRIVATE_KEY" | grep -q "BEGIN PGP PRIVATE KEY BLOCK"; then
+            if [[ "$APT_GPG_PRIVATE_KEY" == *"BEGIN PGP PRIVATE KEY BLOCK"* ]]; then
               printf '%s' "$APT_GPG_PRIVATE_KEY" > "$key_file"
             else
               printf '%s' "$APT_GPG_PRIVATE_KEY" | base64 -d > "$key_file"

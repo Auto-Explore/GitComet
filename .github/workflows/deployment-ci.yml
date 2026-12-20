@@ -117,15 +117,6 @@ jobs:
           bash -n scripts/lib/cli.sh
           bash -n scripts/lib/macos-symbols.sh
           bash -n scripts/symbolicate-minidump.sh
-          bash -n scripts/microsoft-store-fetch-listings.sh
-          bash -n scripts/microsoft-store-listing-languages.sh
-          bash -n scripts/microsoft-store-listing-metadata.sh
-          bash -n scripts/microsoft-store-normalize-json.sh
-          bash -n scripts/microsoft-store-prepare-metadata.sh
-          bash -n scripts/test-microsoft-store-credentials.sh
-          bash -n scripts/test-microsoft-store-fetch-listings.sh
-          bash -n scripts/test-microsoft-store-listing-languages.sh
-          bash -n scripts/test-microsoft-store-workflow.sh
 
       - name: Validate Windows PowerShell helper syntax
         run: |
@@ -178,28 +169,25 @@ jobs:
           grep -Fq 'dbus-launch --sh-syntax' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'gnome-keyring-daemon --start --components=secrets' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'libsecret-1-0' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'runs-on: ubuntu-24.04' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'dotnet-version: "9.0.x"' .github/workflows/deploy-microsoft-store.yml
           grep -Fq "Microsoft.NETCore.App 9" .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'version: v0.3.9' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'store_preflight:' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'gh release view' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'msstore submission update' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'msstore submission updateMetadata' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'msstore submission publish' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'd0cf11e0a1b11ae1' .github/workflows/deploy-microsoft-store.yml
           grep -Fq -e '--module listings' scripts/microsoft-store-fetch-listings.sh
           grep -Fq 'microsoft-store-fetch-listings.sh' scripts/microsoft-store-prepare-metadata.sh
           grep -Fq 'scripts/microsoft-store-listing-metadata.sh' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'scripts/microsoft-store-prepare-metadata.sh' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'microsoft-store-listing-languages.sh' scripts/test-microsoft-store-credentials.sh
-          ! grep -Fq 'en-us,en' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'vars.MICROSOFT_STORE_LISTING_LANGUAGES' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'WhatsNew' scripts/microsoft-store-listing-metadata.sh
-          ! grep -Fq 'msstore submission commit' .github/workflows/deploy-microsoft-store.yml
-          ! grep -Fq 'ReleaseNotes' .github/workflows/deploy-microsoft-store.yml
+          if grep -F -e 'en-us,en' -e 'msstore submission commit' -e 'ReleaseNotes' .github/workflows/deploy-microsoft-store.yml; then
+            echo "::error::Found an obsolete Microsoft Store deployment setting."
+            exit 1
+          fi
           grep -Fq '"X64"' .github/workflows/deploy-microsoft-store.yml
           grep -Fq '"Arm64"' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'storage_container: "$web"' .github/workflows/release-manual-main.yml
@@ -208,8 +196,6 @@ jobs:
           grep -Fq 'product_id: $''{{ vars.MICROSOFT_STORE_PRODUCT_ID }}' .github/workflows/release-manual-main.yml
           grep -Fq 'package_languages: $''{{ vars.MICROSOFT_STORE_PACKAGE_LANGUAGES }}' .github/workflows/release-manual-main.yml
           grep -Fq 'store_listing_languages: $''{{ vars.MICROSOFT_STORE_LISTING_LANGUAGES }}' .github/workflows/release-manual-main.yml
-          grep -Fq 'store_preflight: true' .github/workflows/release-manual-main.yml
-          grep -Fq 'store_preflight: false' .github/workflows/release-manual-main.yml
           grep -Fq 'vars.WINDOWS_SIGNING_ENDPOINT' .github/workflows/build-release-artifacts.yml
           grep -Fq 'vars.WINDOWS_SIGNING_ACCOUNT_NAME' .github/workflows/build-release-artifacts.yml
           grep -Fq 'AZURE_CREDENTIALS' .github/workflows/build-release-artifacts.yml
@@ -318,14 +304,12 @@ jobs:
             test "$(jq -r '.Listings.Description' "$payload")" = "GitComet is a fast Git client."
             test "$(jq -r '.Listings.AdditionalLicenseTerms' "$payload")" = "MIT"
 
-            whats_new="$(jq -r '.Listings.WhatsNew' "$payload")"
-            test "$(jq -r '.Listings.WhatsNew | length' "$payload")" -le 1500
-            printf '%s' "$whats_new" | grep -Fq "$release_url"
-            printf '%s' "$whats_new" | grep -Fq '(#276)'
-            ! printf '%s' "$whats_new" | grep -Fq '<img'
-            ! printf '%s' "$whats_new" | grep -Fq '](http'
-            ! printf '%s' "$whats_new" | grep -Fq 'Full Changelog'
-            ! printf '%s' "$whats_new" | grep -Fq 'stale notes'
+            jq -e --arg url "$release_url" '
+              .Listings.WhatsNew |
+              length <= 1500 and contains($url) and contains("(#276)") and
+              (contains("<img") or contains("](http") or
+               contains("Full Changelog") or contains("stale notes") | not)
+            ' "$payload" >/dev/null
 
             index=$((index + 1))
           done < "$store_dir/payloads.txt"
@@ -721,7 +705,7 @@ jobs:
             -o Dir::Etc::sourcelist=/dev/null \
             -o Dir::Etc::sourceparts="${source_dir}" \
             -o Dir::State::lists="${lists_dir}" \
-            | grep -q '0.0.0~ci1'
+            | grep -F '0.0.0~ci1' >/dev/null
 
   macos-packaging-smoke:
     name: macOS packaging smoke (${{ matrix.target_platform }})

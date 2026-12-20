@@ -48,9 +48,7 @@ scripts/test-microsoft-store-fetch-listings.sh
   .github/workflows/deployment-ci.yml \
   .github/workflows/release-manual-main.yml
 
-# Also ShellCheck every embedded command in the Store workflow. SC2129 is a
-# non-functional grouping style suggestion in the input-normalization step.
-"$actionlint_bin" -ignore 'SC2129' .github/workflows/deploy-microsoft-store.yml
+"$actionlint_bin" .github/workflows/deploy-microsoft-store.yml
 
 ruby <<'RUBY'
 require "yaml"

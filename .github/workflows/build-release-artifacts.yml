@@ -730,7 +730,7 @@ jobs:
           api_key_path="${RUNNER_TEMP}/AuthKey_${MACOS_NOTARY_KEY_ID}.p8"
           default_keychain="$(security default-keychain -d user | tr -d '"' | xargs)"
 
-          if base64 --help 2>&1 | grep -q -- '--decode'; then
+          if base64 --help 2>&1 | grep -F -- '--decode' >/dev/null; then
             printf '%s' "$MACOS_SIGNING_CERT_BASE64" | base64 --decode > "$cert_path"
           else
             printf '%s' "$MACOS_SIGNING_CERT_BASE64" | base64 -D > "$cert_path"
