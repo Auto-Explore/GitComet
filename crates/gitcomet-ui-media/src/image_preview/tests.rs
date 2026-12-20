@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod controls;
 mod painting;
+mod swipe;
 
 pub(super) fn source(width: u32, height: u32) -> Arc<Source> {
     let image = image::RgbaImage::from_fn(width, height, |x, y| {
@@ -83,6 +84,7 @@ fn saved_preferences_apply_after_a_preview_subscribed(cx: &mut gpui::TestAppCont
     let saved = Preferences {
         mode: ImageSamplingMode::Pixels,
         filter: ImageSmoothFilter::default(),
+        ..Preferences::default()
     };
     cx.update(|cx| {
         saved.initialize(cx);
@@ -96,6 +98,7 @@ fn preferences_initialize_once_and_notify_all_window_groups(cx: &mut gpui::TestA
         Preferences {
             mode: ImageSamplingMode::parse(Some("smooth")),
             filter: ImageSmoothFilter::parse(Some("hann")),
+            ..Preferences::default()
         }
         .initialize(cx)
     });
@@ -107,12 +110,14 @@ fn preferences_initialize_once_and_notify_all_window_groups(cx: &mut gpui::TestA
             Preferences::current(cx),
             Preferences {
                 mode: ImageSamplingMode::Smooth,
-                filter: ImageSmoothFilter::Hann
+                filter: ImageSmoothFilter::Hann,
+                ..Preferences::default()
             }
         );
         Preferences {
             mode: ImageSamplingMode::Pixels,
             filter: ImageSmoothFilter::Robidoux,
+            ..Preferences::default()
         }
         .set(cx);
     });

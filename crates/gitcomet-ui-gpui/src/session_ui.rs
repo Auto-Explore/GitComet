@@ -8,6 +8,7 @@ use crate::font_preferences::{self, AppFontPreferences, StoredFontPreferences};
 use crate::kit::window_chrome::controls::{self as window_controls, AppWindowControls};
 use crate::ui_scale::{self, AppUiScale};
 use gitcomet_state::session::UiSession;
+use gitcomet_ui_media::image_preview;
 use gpui::{App, Window};
 
 pub(crate) fn appearance_preferences(session: &UiSession) -> AppearancePreferences<'_> {
@@ -24,7 +25,18 @@ pub(crate) fn appearance(session: &UiSession) -> Appearance {
     Appearance::from_preferences(appearance_preferences(session))
 }
 
+/// The saved image preview choices: sampling, compare mode and grid.
+pub(crate) fn image_preferences(session: &UiSession) -> image_preview::Preferences {
+    image_preview::Preferences {
+        mode: image_preview::ImageSamplingMode::parse(session.image_sampling_mode.as_deref()),
+        filter: image_preview::ImageSmoothFilter::parse(session.image_smooth_filter.as_deref()),
+        compare: image_preview::CompareMode::parse(session.image_compare_mode.as_deref()),
+        transparency_grid: session.image_transparency_grid.unwrap_or(false),
+    }
+}
+
 pub(crate) fn initialize_view_preferences(session: &UiSession, cx: &mut App) {
+    image_preferences(session).initialize(cx);
     appearance::initialize(appearance_preferences(session), cx);
     if cx.try_read_global::<ShowMarkerMap>().is_none() {
         gitcomet_ui_kit::globals::set(cx, ShowMarkerMap(session.show_marker_map.unwrap_or(true)));
@@ -95,6 +107,21 @@ mod tests {
             );
             assert!(show_marker_map(cx));
         })
+    }
+
+    #[test]
+    fn a_session_maps_the_saved_image_preview_choices() {
+        let saved = image_preferences(&UiSession {
+            image_sampling_mode: Some("pixels".into()),
+            image_compare_mode: Some("swipe".into()),
+            image_transparency_grid: Some(true),
+            ..Default::default()
+        });
+        assert_eq!(saved.mode, image_preview::ImageSamplingMode::Pixels);
+        assert_eq!(saved.compare, image_preview::CompareMode::Swipe);
+        assert!(saved.transparency_grid);
+        let fresh = image_preferences(&UiSession::default());
+        assert_eq!(fresh, image_preview::Preferences::default());
     }
 
     #[test]

@@ -7,6 +7,130 @@ use gpui::div;
 use gpui::px;
 use std::sync::Arc;
 
+/// The transparency grid's squares, in logical pixels at every zoom.
+pub(super) const GRID_SQUARE: f32 = 8.0;
+
+/// The image's size on screen in device pixels.
+fn output_size(source: &Source, camera: Camera) -> (u32, u32) {
+    (
+        (f64::from(source.dimensions.0) * camera.scale)
+            .round()
+            .max(1.0) as u32,
+        (f64::from(source.dimensions.1) * camera.scale)
+            .round()
+            .max(1.0) as u32,
+    )
+}
+
+/// The darker squares of a checkerboard anchored at `anchor`, clipped to
+/// `area`; the lighter tone fills the whole area beneath them.
+pub(super) fn checker_squares(area: Bounds<Pixels>, anchor: Point<Pixels>) -> Vec<Bounds<Pixels>> {
+    let square = GRID_SQUARE;
+    let span = |from: Pixels, to: Pixels, anchor: Pixels| {
+        let first = ((f32::from(from) - f32::from(anchor)) / square).floor() as i64;
+        let last = ((f32::from(to) - f32::from(anchor)) / square).ceil() as i64;
+        first..last
+    };
+    let mut squares = Vec::new();
+    if area.size.width <= px(0.0) || area.size.height <= px(0.0) {
+        return squares;
+    }
+    for row in span(area.top(), area.bottom(), anchor.y) {
+        for column in span(area.left(), area.right(), anchor.x) {
+            if (row + column).rem_euclid(2) != 0 {
+                continue;
+            }
+            let cell = Bounds::new(
+                gpui::point(
+                    anchor.x + px(column as f32 * square),
+                    anchor.y + px(row as f32 * square),
+                ),
+                gpui::size(px(square), px(square)),
+            )
+            .intersect(&area);
+            if cell.size.width > px(0.0) && cell.size.height > px(0.0) {
+                squares.push(cell);
+            }
+        }
+    }
+    squares
+}
+
+/// `bounds` narrowed to `span`, its edges on device pixels so two spans
+/// meeting at a divider neither overlap nor leave a seam.
+pub(super) fn span_mask(bounds: Bounds<Pixels>, span: Span, dpr: f32) -> Bounds<Pixels> {
+    let (from, to) = span.range();
+    let edge = |fraction: f32, fallback: Pixels| {
+        if fraction <= 0.0 || fraction >= 1.0 {
+            return fallback;
+        }
+        let x = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * fraction;
+        px((x * dpr).round() / dpr)
+    };
+    let left = edge(
+        from,
+        if from >= 1.0 {
+            bounds.right()
+        } else {
+            bounds.left()
+        },
+    );
+    let right = edge(
+        to,
+        if to <= 0.0 {
+            bounds.left()
+        } else {
+            bounds.right()
+        },
+    )
+    .max(left);
+    Bounds::from_corners(
+        gpui::point(left, bounds.top()),
+        gpui::point(right, bounds.bottom()),
+    )
+}
+
+/// Whether `key`'s tile meets `mask`, the part of the view a swipe side shows.
+/// Each side loads only the tiles it shows, so the two share one view's
+/// worth of the budget.
+fn tile_in_mask(
+    key: &TileKey,
+    origin_x: f64,
+    bounds: Bounds<Pixels>,
+    mask: Bounds<Pixels>,
+    dpr: f32,
+) -> bool {
+    let from = f64::from(f32::from(mask.left() - bounds.left()) * dpr);
+    let to = f64::from(f32::from(mask.right() - bounds.left()) * dpr);
+    let left = origin_x + f64::from(key.column * resample::TILE);
+    left < to && left + f64::from(resample::TILE) > from
+}
+
+/// Where the grid goes: the image's on-screen rectangle within `mask`, and
+/// the corner its squares start from.
+fn grid_area(
+    source: &Source,
+    camera: Camera,
+    origin: Point<Pixels>,
+    mask: Bounds<Pixels>,
+    dpr: f32,
+) -> (Bounds<Pixels>, Point<Pixels>) {
+    let output = output_size(source, camera);
+    let size = gpui::size(px(output.0 as f32 / dpr), px(output.1 as f32 / dpr));
+    (mask.intersect(&Bounds::new(origin, size)), origin)
+}
+
+fn paint_grid(
+    window: &mut Window,
+    (area, anchor): (Bounds<Pixels>, Point<Pixels>),
+    (light, dark): (gpui::Rgba, gpui::Rgba),
+) {
+    window.paint_quad(gpui::PaintQuad::new(area).background(light));
+    for square in checker_squares(area, anchor) {
+        window.paint_quad(gpui::PaintQuad::new(square).background(dark));
+    }
+}
+
 fn visible_keys(
     source: &Source,
     frame: usize,
@@ -14,14 +138,7 @@ fn visible_keys(
     view: (f64, f64),
     prefs: Preferences,
 ) -> Vec<TileKey> {
-    let output = (
-        (f64::from(source.dimensions.0) * camera.scale)
-            .round()
-            .max(1.0) as u32,
-        (f64::from(source.dimensions.1) * camera.scale)
-            .round()
-            .max(1.0) as u32,
-    );
+    let output = output_size(source, camera);
     let origin = camera.origin(view);
     let left = (-origin.0).max(0.0).min(f64::from(output.0)) as u32;
     let top = (-origin.1).max(0.0).min(f64::from(output.1)) as u32;
@@ -102,8 +219,13 @@ impl Group {
         &mut self,
         index: usize,
         theme: AppTheme,
+        span: Span,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        // In a swipe the old image's layer only paints; the new image's layer
+        // beneath it takes the pointer for the whole view.
+        let interactive = !matches!(span, Span::Before(_) | Span::Overlay);
+        let grid_tones = (theme.colors.surface.raised, theme.colors.stroke.default);
         let state = cx.entity();
         let painted_state = state.clone();
         let canvas = gpui::canvas(
@@ -129,11 +251,15 @@ impl Group {
                     let input = this.sides[index].input.clone();
                     let camera = this.sides[index].camera;
                     let Some(source) = input.source else {
-                        return (None, Vec::new());
+                        return (None, None, Vec::new());
                     };
-                    let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+                    let hitbox = interactive
+                        .then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
                     let prefs = Preferences::current(cx);
-                    let keys = visible_keys(&source, input.frame, camera, view, prefs);
+                    let mask = span_mask(bounds, span, dpr);
+                    let mut keys = visible_keys(&source, input.frame, camera, view, prefs);
+                    let origin_x = camera.origin(view).0;
+                    keys.retain(|key| tile_in_mask(key, origin_x, bounds, mask, dpr));
                     // Reduced motion or an inactive window holds the frame still.
                     let playing = !this.paused
                         && input.preview.as_ref().is_some_and(|i| i.frame_count() > 1)
@@ -174,6 +300,8 @@ impl Group {
                         px((f32::from(bounds.origin.y) * dpr).round() / dpr
                             + origin.1 as f32 / dpr),
                     );
+                    let grid = (prefs.transparency_grid && span != Span::Overlay)
+                        .then(|| grid_area(&source, camera, origin, mask, dpr));
                     let mut draws = Vec::new();
                     for key in keys {
                         let tile_origin = origin
@@ -194,7 +322,7 @@ impl Group {
                         );
                         let tile_bounds = Bounds::new(tile_origin, tile_size);
                         if !playing && let Some(image) = this.cache.peek(&key) {
-                            draws.push((bounds.intersect(&tile_bounds), tile_bounds, image, 0));
+                            draws.push((mask.intersect(&tile_bounds), tile_bounds, image, 0));
                         } else if let Some(image) = input.preview.as_ref() {
                             // Clip the temporary preview to missing tiles so translucent
                             // pixels never composite on top of a second copy of themselves.
@@ -206,17 +334,20 @@ impl Group {
                                 ),
                             );
                             draws.push((
-                                bounds.intersect(&tile_bounds),
+                                mask.intersect(&tile_bounds),
                                 image_bounds,
                                 image.clone(),
                                 input.frame,
                             ));
                         }
                     }
-                    (Some(hitbox), draws)
+                    (hitbox, grid, draws)
                 })
             },
-            move |_, (hitbox, draws), window, _cx| {
+            move |_, (hitbox, grid, draws), window, _cx| {
+                if let Some(grid) = grid {
+                    paint_grid(window, grid, grid_tones);
+                }
                 for (clip, bounds, image, frame) in draws {
                     // paint_image rounds clipped texture coordinates to integer
                     // texels. Keep the full mapping and clip only the content.
@@ -297,6 +428,15 @@ impl Group {
             },
         )
         .size_full();
+        if !interactive {
+            return div()
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .child(canvas)
+                .into_any_element();
+        }
         div()
             .id(("image_viewport", index))
             .debug_selector(|| "image_viewport".into())

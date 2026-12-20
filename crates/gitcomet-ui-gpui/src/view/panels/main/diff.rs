@@ -408,7 +408,8 @@ impl DiffRenderer {
                             inputs[1 - side] = Input::default();
                         }
                         let present = inputs.each_ref().map(|input| input.source.is_some());
-                        let group = self.prepare_image_preview(inputs, cap, cx);
+                        let group = self.prepare_image_preview(inputs, cap, true, cx);
+                        let swipe = self.image_preview_overlay(&group, single_side, cx);
                         let mut image = |side: usize| {
                             if present[side] {
                                 self.image_preview_viewport(group.clone(), side, cx)
@@ -454,6 +455,8 @@ impl DiffRenderer {
                         };
                         let content = if let Some(side) = single_side {
                             crate::view::rendered_preview::PreviewContent::File(image(side))
+                        } else if let Some(swipe) = swipe {
+                            crate::view::rendered_preview::PreviewContent::File(swipe)
                         } else {
                             crate::view::rendered_preview::PreviewContent::Diff {
                                 old: image(0),

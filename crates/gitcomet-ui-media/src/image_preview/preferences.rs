@@ -5,6 +5,58 @@ use gpui::App;
 pub struct Preferences {
     pub mode: ImageSamplingMode,
     pub filter: ImageSmoothFilter,
+    /// How a two-image diff is shown.
+    pub compare: CompareMode,
+    /// A checkerboard behind the image, so transparent pixels show.
+    pub transparency_grid: bool,
+}
+
+/// How a diff of two images is laid out.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CompareMode {
+    #[default]
+    SideBySide,
+    /// Both images in one place, the old one left of a draggable divider.
+    Swipe,
+    /// The new image drawn over the old one at an opacity the user picks.
+    Onion,
+}
+
+impl CompareMode {
+    pub const ALL: [Self; 3] = [Self::SideBySide, Self::Swipe, Self::Onion];
+
+    /// The value saved in the session file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::SideBySide => "side_by_side",
+            Self::Swipe => "swipe",
+            Self::Onion => "onion",
+        }
+    }
+
+    /// Reads a saved value; anything unknown is side by side.
+    pub fn parse(key: Option<&str>) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|mode| Some(mode.key()) == key)
+            .unwrap_or_default()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SideBySide => "Side by side",
+            Self::Swipe => "Swipe",
+            Self::Onion => "Transparency",
+        }
+    }
+
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::SideBySide => "Show the two images next to each other",
+            Self::Swipe => "Show both images in one place, with a divider you drag between them",
+            Self::Onion => "Draw the new image over the old one, with a slider for its opacity",
+        }
+    }
 }
 gitcomet_ui_kit::observed_global_state!(Preferences);
 
@@ -17,6 +69,8 @@ gitcomet_ui_kit::global_state!(Installed);
 pub enum SamplingChoice {
     Mode(ImageSamplingMode),
     Filter(ImageSmoothFilter),
+    Compare(CompareMode),
+    TransparencyGrid(bool),
 }
 
 impl SamplingChoice {
@@ -32,6 +86,8 @@ impl SamplingChoice {
         match self {
             Self::Mode(mode) => mode.label(),
             Self::Filter(filter) => filter.label(),
+            Self::Compare(compare) => compare.label(),
+            Self::TransparencyGrid(_) => "Transparency grid",
         }
     }
 
@@ -44,6 +100,8 @@ impl SamplingChoice {
         match self {
             Self::Mode(mode) => prefs.mode == mode,
             Self::Filter(filter) => prefs.filter == filter,
+            Self::Compare(compare) => prefs.compare == compare,
+            Self::TransparencyGrid(on) => prefs.transparency_grid == on,
         }
     }
 
@@ -54,6 +112,11 @@ impl SamplingChoice {
         match self {
             Self::Mode(mode) => Preferences { mode, ..prefs },
             Self::Filter(filter) => Preferences { filter, ..prefs },
+            Self::Compare(compare) => Preferences { compare, ..prefs },
+            Self::TransparencyGrid(transparency_grid) => Preferences {
+                transparency_grid,
+                ..prefs
+            },
         }
     }
 }
@@ -79,6 +142,10 @@ impl Preferences {
     }
     pub fn current(cx: &App) -> Self {
         cx.try_read_global::<Self>().copied().unwrap_or_default()
+    }
+    /// Whether `other` samples images differently, so drawn tiles are stale.
+    pub fn resamples(self, other: Self) -> bool {
+        (self.mode, self.filter) != (other.mode, other.filter)
     }
     pub fn label(self) -> String {
         if self.mode == ImageSamplingMode::Pixels {

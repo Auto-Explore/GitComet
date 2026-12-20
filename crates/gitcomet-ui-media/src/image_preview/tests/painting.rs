@@ -217,6 +217,7 @@ impl Render for ZoomLabelProbe {
                 AppTheme::gitcomet_dark(),
                 cx,
                 |_, _, _, _, _, _| {},
+                |_, _, _, _| {},
             ))
             .child(div().flex_1().min_h(px(0.0)).child(ImageViewport {
                 group: self.group.clone(),
