@@ -74,19 +74,30 @@ pub(super) fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gitcomet_core::test_support::UnconfiguredRepository;
+    use gitcomet_core::services::GitBackend as _;
+    use gitcomet_core::test_support::git_fixture::git_command;
+    use gitcomet_git_gix::GixBackend;
 
     #[test]
-    fn scan_reports_nested_repositories_and_stops_when_cancelled() {
+    fn scan_reports_only_openable_nested_repositories_and_stops_when_cancelled() {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(temp.path().join("service/.git")).unwrap();
-        let repo = UnconfiguredRepository::new(temp.path());
-        let found = scan(&repo, temp.path(), &CancellationToken::new()).unwrap();
+        for path in [temp.path().to_path_buf(), temp.path().join("service")] {
+            let output = git_command()
+                .args(["init", "-q"])
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        std::fs::create_dir_all(temp.path().join("empty/.git")).unwrap();
+        let repo = GixBackend.open(temp.path()).unwrap();
+        let found = scan(repo.as_ref(), temp.path(), &CancellationToken::new()).unwrap();
         assert_eq!(found.repos.len(), 1);
         assert_eq!(found.repos[0].relative_path, "service");
+        GixBackend.open(&found.repos[0].root).unwrap();
 
         let cancelled = CancellationToken::new();
         cancelled.cancel();
-        assert!(scan(&repo, temp.path(), &cancelled).is_err());
+        assert!(scan(repo.as_ref(), temp.path(), &cancelled).is_err());
     }
 }

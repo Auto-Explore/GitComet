@@ -38,18 +38,19 @@ own repository. Choose flat tabs to turn the grouping off.
 
 ## What counts
 
-A folder is a repository when it contains a `.git` entry, either a directory
-or the small file a linked worktree or submodule checkout uses. The scan:
+GitComet looks for a `.git` directory or a `.git` file that points to one.
+It checks for `HEAD` and the `objects` and `refs` directories, including
+those shared by linked worktrees. The scan stops at each repository it
+finds. It keeps searching inside folders with empty `.git` directories or
+broken `.git` files.
 
-- goes at most four folder levels deep, where a direct child is level one;
-- reads at most 4,000 folders, then stops and says “Scan stopped after 4,000
-  folders. Some repositories may be missing.”;
-- never follows symbolic links;
-- skips hidden folders, whose names start with a dot, and build and package
-  folders: `node_modules`, `target`, `dist`, `build`, `out`, `vendor`, `Pods`,
-  `venv`, `__pycache__`, `coverage`, `DerivedData` and `tmp`;
-- does not look inside a repository it found;
-- skips folders it cannot read.
+- The scan goes at most four folder levels deep. A direct child is level one.
+- After 4,000 folders, the scan stops and says “Scan stopped after 4,000
+  folders. Some repositories may be missing.”
+- GitComet skips symbolic links, unreadable folders and hidden folders
+  whose names start with a dot.
+- It also skips `node_modules`, `target`, `dist`, `build`, `out`, `vendor`,
+  `Pods`, `venv`, `__pycache__`, `coverage`, `DerivedData` and `tmp`.
 
 The checklist leaves out the parent’s registered submodules, which have their
 own sidebar section, its linked worktrees, and repositories already open in
