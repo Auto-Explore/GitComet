@@ -523,6 +523,20 @@ pub(super) fn activate(
     }
 }
 
+fn title(popover: Option<&PopoverKind>, is_delete: bool, is_rebase_onto: bool) -> &'static str {
+    match popover {
+        Some(PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::FastForward,
+        }) => "Fetch and Fast-Forward Branch",
+        Some(PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::Push,
+        }) => "Push Branch",
+        _ if is_delete => "Delete Branch",
+        _ if is_rebase_onto => "Rebase Onto",
+        _ => "Checkout Branch",
+    }
+}
+
 pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let ui_scale = super::popover_ui_scale(cx);
@@ -546,13 +560,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
             purpose: BranchPickerPurpose::RebaseOnto
         })
     );
-    let title = if is_delete {
-        "Delete Branch"
-    } else if is_rebase_onto {
-        "Rebase Onto"
-    } else {
-        "Checkout Branch"
-    };
+    let title = title(this.popover.as_ref(), is_delete, is_rebase_onto);
 
     let mut menu = div()
         .flex()

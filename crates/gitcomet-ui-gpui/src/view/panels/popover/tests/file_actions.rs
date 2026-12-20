@@ -447,7 +447,7 @@ fn commit_menu_disables_merge_when_repository_is_busy(cx: &mut gpui::TestAppCont
         let index = model
             .items
             .iter()
-            .position(|item| matches!(item, ContextMenuItem::Submenu { label: "Merge", .. }))
+            .position(|item| matches!(item, ContextMenuItem::Submenu { label, .. } if label.as_ref() == "Merge"))
             .unwrap();
         let reason = "Wait for the current Git operation to finish.";
         assert_eq!(model.tooltip(index).map(AsRef::as_ref), Some(reason));

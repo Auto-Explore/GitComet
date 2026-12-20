@@ -319,7 +319,20 @@ fn open_picker_for_a_branch_not_checked_out(
     let (view, cx) = open_popover(
         cx,
         repo,
-        PopoverKind::upstream_picker(repo_id, "topic".to_string()),
+        PopoverKind::BranchMenu {
+            repo_id,
+            target: BranchMenuTarget::local("topic"),
+        },
+    );
+    click(cx, "context_menu_update_or_push_topic");
+    click(cx, "context_menu_set_upstream_branch");
+    assert_eq!(
+        cx.update(|_, app| view
+            .read(app)
+            .popover_host
+            .read(app)
+            .popover_kind_for_tests()),
+        Some(PopoverKind::upstream_picker(repo_id, "topic".into()))
     );
     cx.update(|_window, app| {
         let store = &view.read(app).store;

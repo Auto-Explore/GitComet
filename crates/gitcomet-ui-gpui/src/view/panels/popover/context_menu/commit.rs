@@ -162,6 +162,32 @@ fn repo_commit_is_ancestor_of_head(repo: &RepoState, commit_id: &CommitId) -> bo
     false
 }
 
+/// **Push up to here** for a commit of the current branch.
+fn push_up_to_entry(
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    commit_id: &CommitId,
+) -> Option<ContextMenuItem> {
+    let repo = repo.filter(|repo| {
+        repo.current_local_branch().is_some() && repo_commit_is_ancestor_of_head(repo, commit_id)
+    })?;
+    let offer = crate::view::branch_ops::push_up_to(repo, commit_id);
+    Some(ContextMenuItem::Entry {
+        label: "Push up to here".into(),
+        icon: Some("icons/arrow_up.svg".into()),
+        shortcut: None,
+        disabled_reason: offer.as_ref().err().cloned(),
+        // A disabled entry never runs its action.
+        action: Box::new(match offer {
+            Ok(request) => ContextMenuAction::BranchOp {
+                repo_id,
+                op: gitcomet_state::msg::BranchOp::Push(request),
+            },
+            Err(_) => ContextMenuAction::FetchAll { repo_id },
+        }),
+    })
+}
+
 /// Branch names a commit's menu offers to copy: the local branches pointing at
 /// it, or, when there are none, its remote branches as `remote/branch` (the
 /// same text the branch's own menu copies). Only branches `refs` admits.
@@ -460,6 +486,7 @@ fn model_with_header(
             commit_id: commit_id.clone(),
         }),
     });
+    items.extend(push_up_to_entry(repo_id, repo, commit_id));
     let current_branch = super::super::merge_commit_confirm::merge_commit_destination_label(repo);
     if !is_head_commit {
         let target_label: SharedString = branch_names

@@ -171,6 +171,36 @@ impl PopoverHost {
                 self.close_popover(cx);
             }
             Some(PopoverKind::BranchPicker {
+                purpose: purpose @ (BranchPickerPurpose::FastForward | BranchPickerPurpose::Push),
+            }) => {
+                use gitcomet_state::msg::BranchOp;
+                let push = *purpose == BranchPickerPurpose::Push;
+                let offer = self
+                    .state
+                    .repos
+                    .iter()
+                    .find(|repo| repo.id == repo_id)
+                    .map(|repo| {
+                        if push {
+                            crate::view::branch_ops::push_branch(repo, &name).map(BranchOp::Push)
+                        } else {
+                            crate::view::branch_ops::fast_forward(repo, &name, true)
+                                .map(BranchOp::FastForward)
+                        }
+                    });
+                match offer {
+                    Some(Ok(op)) => {
+                        self.store.dispatch(Msg::BranchOp { repo_id, op });
+                        self.close_popover(cx);
+                    }
+                    // The picker stays open so another branch can be chosen.
+                    Some(Err(reason)) => {
+                        self.push_toast(components::ToastKind::Warning, reason.to_string(), cx);
+                    }
+                    None => self.close_popover(cx),
+                }
+            }
+            Some(PopoverKind::BranchPicker {
                 purpose: BranchPickerPurpose::RebaseOnto,
             }) => {
                 self.open_popover_centered(

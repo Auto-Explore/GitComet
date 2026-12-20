@@ -270,6 +270,7 @@ fn note_opened_repos_for_activation(
 mod app_model;
 mod bottom_panel_providers;
 mod branch_actions;
+mod branch_ops;
 mod branch_sidebar;
 mod caches;
 mod changed_file_list;

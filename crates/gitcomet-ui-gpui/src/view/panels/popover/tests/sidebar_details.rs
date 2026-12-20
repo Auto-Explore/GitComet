@@ -154,10 +154,7 @@ fn worktree_menu_groups_the_attached_branch_actions_under_its_name(cx: &mut gpui
                         .position(|item| {
                             matches!(
                                 item,
-                                ContextMenuItem::Submenu {
-                                    label: "Local branch",
-                                    ..
-                                }
+                                ContextMenuItem::Submenu { label, .. } if label.as_ref() == "Local branch"
                             )
                         })
                         .unwrap();

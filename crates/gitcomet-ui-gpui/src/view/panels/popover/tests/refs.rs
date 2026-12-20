@@ -1373,6 +1373,13 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             })
             .expect("expected branch context menu model");
 
+        let updates = model.submenu(&format!("Update or push “{branch_name}”"));
+        assert_eq!(
+            updates.entry_labels(),
+            ["Fast-forward to upstream", "Fetch and fast-forward", "Push branch"]
+        );
+        assert!(!model.entry_labels().contains(&"Fetch and fast-forward"));
+
         let pull_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,

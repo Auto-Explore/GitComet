@@ -782,6 +782,11 @@ pub(in crate::view) enum ContextMenuAction {
         remote: String,
         name: String,
     },
+    /// Fast-forwards or pushes a branch without checking it out.
+    BranchOp {
+        repo_id: RepoId,
+        op: gitcomet_state::msg::BranchOp,
+    },
     DeleteRemoteTag {
         repo_id: RepoId,
         remote: String,
@@ -797,7 +802,7 @@ enum ContextMenuItem {
     Description(components::ContextMenuText),
     Label(components::ContextMenuText),
     Submenu {
-        label: &'static str,
+        label: SharedString,
         icon: &'static str,
         tone: components::ContextMenuTone,
         menu: std::rc::Rc<ContextMenuModel>,
@@ -820,9 +825,9 @@ enum ContextMenuItem {
 }
 
 impl ContextMenuItem {
-    fn submenu(label: &'static str, icon: &'static str, menu: ContextMenuModel) -> Self {
+    fn submenu(label: impl Into<SharedString>, icon: &'static str, menu: ContextMenuModel) -> Self {
         Self::Submenu {
-            label,
+            label: label.into(),
             icon,
             tone: components::ContextMenuTone::Neutral,
             menu: std::rc::Rc::new(menu),
@@ -915,7 +920,7 @@ impl ContextMenuModel {
             .iter()
             .filter_map(|item| match item {
                 ContextMenuItem::Entry { label, .. } => Some(label.as_ref()),
-                ContextMenuItem::Submenu { label, .. } => Some(*label),
+                ContextMenuItem::Submenu { label, .. } => Some(label.as_ref()),
                 _ => None,
             })
             .collect()
@@ -925,7 +930,7 @@ impl ContextMenuModel {
         self.items
             .iter()
             .find_map(|item| match item {
-                ContextMenuItem::Submenu { label, menu, .. } if *label == name => {
+                ContextMenuItem::Submenu { label, menu, .. } if label.as_ref() == name => {
                     Some(menu.as_ref())
                 }
                 _ => None,

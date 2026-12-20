@@ -33,7 +33,7 @@ struct RowTooltip {
 
 struct Panel {
     parent: usize,
-    label: &'static str,
+    label: SharedString,
     model: Rc<ContextMenuModel>,
     selected: Option<usize>,
     scroll: ScrollHandle,
@@ -84,7 +84,7 @@ fn submenu_width(model: &ContextMenuModel, window: &Window, scale: ui_scale::UiS
                 Some(padding + measure(label.clone()) + hint)
             }
             ContextMenuItem::Submenu { label, .. } => {
-                Some(padding + measure((*label).into()) + scale.px(28.))
+                Some(padding + measure(label.clone()) + scale.px(28.))
             }
             _ => None,
         })
@@ -276,7 +276,7 @@ impl PopoverHost {
             let parent_offset = self.menu_geometry(depth).0.offset().y;
             self.submenus.panels.push(Panel {
                 parent: ix,
-                label,
+                label: label.clone(),
                 model: menu.clone(),
                 selected: if keyboard {
                     menu.first_selectable()
@@ -578,9 +578,9 @@ impl PopoverHost {
                 .min(max_width);
             let room = (limits.right() - row.right()).max(row.left() - limits.left());
             let overlaps = room < width + inset * 2. + request.gap;
-            let label = panel.label;
+            let label = panel.label.clone();
             let back = overlaps.then(|| {
-                components::ContextMenuEntry::new("context_submenu_back", label)
+                components::ContextMenuEntry::new("context_submenu_back", label.clone())
                     .icon(components::ContextMenuIconSlot::Icon(
                         "icons/chevron_left.svg".into(),
                     ))

@@ -305,7 +305,7 @@ fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
     })
     .collect();
     ContextMenuItem::Submenu {
-        label: "Reset",
+        label: "Reset".into(),
         icon: "icons/refresh.svg",
         tone: components::ContextMenuTone::Danger,
         menu: Rc::new(ContextMenuModel::new(entries)),
@@ -316,7 +316,7 @@ fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
 pub(super) enum SelectionKey {
     Entry(std::mem::Discriminant<ContextMenuAction>, SharedString),
     HistoryRef(HistoryMenuRef),
-    Submenu(&'static str, Option<HistoryMenuRef>),
+    Submenu(SharedString, Option<HistoryMenuRef>),
 }
 
 pub(super) fn selection_key(model: &ContextMenuModel, ix: usize) -> Option<SelectionKey> {
@@ -330,7 +330,7 @@ pub(super) fn selection_key(model: &ContextMenuModel, ix: usize) -> Option<Selec
                     _ => None,
                 },
             );
-        return Some(SelectionKey::Submenu(label, target));
+        return Some(SelectionKey::Submenu(label.clone(), target));
     }
     let ContextMenuItem::Entry { label, action, .. } = item else {
         return None;
@@ -1655,11 +1655,12 @@ impl PopoverHost {
             ContextMenuItem::Submenu {
                 label, icon, tone, ..
             } => {
-                let entry = components::ContextMenuEntry::new(("context_menu_entry", ix), *label)
-                    .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
-                    .tone(*tone)
-                    .submenu(self.submenus.expanded(depth, ix));
-                (*label, entry, None, None)
+                let entry =
+                    components::ContextMenuEntry::new(("context_menu_entry", ix), label.clone())
+                        .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
+                        .tone(*tone)
+                        .submenu(self.submenus.expanded(depth, ix));
+                (label.as_ref(), entry, None, None)
             }
             ContextMenuItem::Entry {
                 label,

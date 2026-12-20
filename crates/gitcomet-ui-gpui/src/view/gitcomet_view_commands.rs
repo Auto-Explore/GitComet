@@ -280,6 +280,23 @@ impl GitCometView {
         true
     }
 
+    /// Opens the branch picker that fast-forwards or pushes the chosen branch.
+    fn open_branch_op_picker(
+        &mut self,
+        push: bool,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let purpose = if push {
+            BranchPickerPurpose::Push
+        } else {
+            BranchPickerPurpose::FastForward
+        };
+        if let Some(window) = window {
+            self.open_popover_centered(PopoverKind::BranchPicker { purpose }, window, cx);
+        }
+    }
+
     fn execute_builtin_command(
         &mut self,
         command: Command,
@@ -567,6 +584,9 @@ impl GitCometView {
                         cx,
                     );
                 }
+            }
+            Command::FastForwardBranch | Command::PushBranch => {
+                self.open_branch_op_picker(command == Command::PushBranch, window, cx);
             }
             Command::DeleteBranch => {
                 if let Some(window) = window {
