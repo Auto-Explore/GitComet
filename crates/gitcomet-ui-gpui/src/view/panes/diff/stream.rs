@@ -827,6 +827,12 @@ impl DiffStreamView {
     fn note_outside_scroll(&mut self, cx: &App) {
         let scroll = self.scroll.handle();
         let current = -scroll.offset().y;
+        if self.scroll.take_end_request() && current == scroll.max_offset().y {
+            self.cancel_navigation();
+            self.follow_end = true;
+            self.placed = current;
+            return;
+        }
         // A taller viewport can make GPUI clamp the offset during layout.
         // Keep the requested file or End while the remaining files load.
         if current < self.placed && current == scroll.max_offset().y {
@@ -2064,8 +2070,9 @@ impl Render for DiffStreamView {
             - self.scroll.handle().bounds().size.height)
             .max(px(0.0));
         if placement.requested {
-            self.scroll
-                .settle_thumb(self.scroll.thumb_at(view_top), view_top, max);
+            // A jump can land beyond the old estimates. Use the same
+            // layout for its offset and the thumb's range.
+            self.scroll.settle_thumb(None, view_top, max);
         } else {
             self.scroll.settle_thumb(thumb, view_top, max);
             self.minimap.shift(view_top - scrolled_to);

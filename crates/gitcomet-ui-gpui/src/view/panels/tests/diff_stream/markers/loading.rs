@@ -31,6 +31,21 @@ fn painted_thumb(cx: &mut VisualTestContext) -> Bounds<Pixels> {
 }
 
 #[gpui::test]
+fn revealing_the_first_edit_leaves_room_to_scroll_past_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["a.txt".into(), "b.txt".into()];
+    let old = (0..1000).map(|i| format!("row {i}\n")).collect::<String>();
+    let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| {
+        old.replace("row 500\n", "edited\n")
+    });
+    wait_for_stream(cx, &view, "the first edit", |cx| {
+        stream_scroll(cx, &view).0 > px(8000.)
+    });
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    assert!(painted_thumb(cx).bottom() < bar.bottom() - px(8.));
+}
+
+#[gpui::test]
 fn files_loading_around_the_viewport_move_neither_the_thumb_nor_the_map(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 200);
     let (_, tops) = stream_scroll(cx, &view);

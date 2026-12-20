@@ -47,12 +47,7 @@ fn end_follows_the_last_file_as_it_loads_until_the_next_scroll(cx: &mut TestAppC
         stream.update(app, |stream, cx| assert!(stream.scroll_key("end", cx)));
     });
     draw_and_drain_test_window(cx);
-    load_tall_last_file(cx, &view);
-    let (top, tops) = stream_scroll(cx, &view);
-    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
-    assert!((top + viewport - tops[40]).abs() <= px(1.0));
-    scroll_stream_to(cx, &view, top - px(200.0));
-    assert_eq!(stream_scroll(cx, &view).0, top - px(200.0));
+    assert_follows_last_file(cx, &view);
 }
 
 fn load_tall_last_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
@@ -61,6 +56,15 @@ fn load_tall_last_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>) 
         let (_, tops) = stream_scroll(cx, view);
         tops[40] - tops[39] > px(10000.)
     });
+}
+
+fn assert_follows_last_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
+    load_tall_last_file(cx, view);
+    let (top, tops) = stream_scroll(cx, view);
+    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
+    assert!((top + viewport - tops[40]).abs() <= px(1.0));
+    scroll_stream_to(cx, view, top - px(200.0));
+    assert_eq!(stream_scroll(cx, view).0, top - px(200.0));
 }
 
 #[gpui::test]
@@ -84,6 +88,31 @@ fn a_taller_viewport_keeps_the_scroll_anchor_while_files_load(cx: &mut TestAppCo
     // Files above the viewport may have changed height too.
     let (now, tops) = stream_scroll(cx, &view);
     assert_eq!(now - tops[file], offset);
+}
+
+#[gpui::test]
+fn dragging_to_the_bottom_follows_the_last_file_as_it_loads(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 40);
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    let start = point(bar.right() - px(8.), bar.top() + px(8.));
+    let end = point(start.x, bar.bottom());
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    draw_and_drain_test_window(cx);
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_follows_last_file(cx, &view);
+}
+
+#[gpui::test]
+fn clicking_the_bottom_of_the_track_follows_the_last_file_as_it_loads(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 40);
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    let end = point(bar.right() - px(8.), bar.bottom() - px(6.));
+    cx.simulate_mouse_down(end, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_follows_last_file(cx, &view);
 }
 
 #[gpui::test]
