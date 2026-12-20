@@ -67,7 +67,7 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash -o "$RUNNER_TEMP/actionlint-installer.bash"
           bash "$RUNNER_TEMP/actionlint-installer.bash" 1.7.12 "$RUNNER_TEMP"
-          "$RUNNER_TEMP/actionlint" -color -shellcheck=""
+          "$RUNNER_TEMP/actionlint" -color
 
   audit:
     name: Dependency audit (cargo-audit)

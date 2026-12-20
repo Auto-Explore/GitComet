@@ -119,15 +119,14 @@ jobs:
           bash -n scripts/symbolicate-minidump.sh
 
       - name: Validate Windows PowerShell helper syntax
+        shell: pwsh
         run: |
-          pwsh -NoLogo -NoProfile -Command '
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile("scripts/windows/verify-signed-artifact.ps1", [ref]$null, [ref]$errors) | Out-Null
-            if ($errors.Count -gt 0) {
-              $errors | ForEach-Object { Write-Error $_.Message }
-              exit 1
-            }
-          '
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("scripts/windows/verify-signed-artifact.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
 
       - name: Validate deployment workflow config keys
         run: |
@@ -190,7 +189,7 @@ jobs:
           fi
           grep -Fq '"X64"' .github/workflows/deploy-microsoft-store.yml
           grep -Fq '"Arm64"' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'storage_container: "$web"' .github/workflows/release-manual-main.yml
+          grep -Fq "storage_container: \"\$web\"" .github/workflows/release-manual-main.yml
           grep -Fq 'storage_prefix: "windows"' .github/workflows/release-manual-main.yml
           grep -Fq 'package_base_url: "https://apt.gitcomet.dev/windows"' .github/workflows/release-manual-main.yml
           grep -Fq 'product_id: $''{{ vars.MICROSOFT_STORE_PRODUCT_ID }}' .github/workflows/release-manual-main.yml

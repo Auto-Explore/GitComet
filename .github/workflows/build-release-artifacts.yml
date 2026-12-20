@@ -149,11 +149,13 @@ jobs:
             exit 1
           fi
 
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "deb_revision=$deb_revision" >> "$GITHUB_OUTPUT"
-          echo "rpm_release=$rpm_release" >> "$GITHUB_OUTPUT"
-          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "deb_revision=$deb_revision"
+            echo "rpm_release=$rpm_release"
+            echo "release_id=$release_id"
+          } >> "$GITHUB_OUTPUT"
 
   build_windows:
     name: Build Windows artifacts (${{ matrix.target_platform }})
@@ -752,9 +754,11 @@ jobs:
           printf '%s' "$MACOS_NOTARY_API_KEY_P8" > "$api_key_path"
           chmod 600 "$api_key_path"
 
-          echo "keychain_path=$keychain_path" >> "$GITHUB_OUTPUT"
-          echo "api_key_path=$api_key_path" >> "$GITHUB_OUTPUT"
-          echo "default_keychain=$default_keychain" >> "$GITHUB_OUTPUT"
+          {
+            echo "keychain_path=$keychain_path"
+            echo "api_key_path=$api_key_path"
+            echo "default_keychain=$default_keychain"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Show macOS disk usage before packaging
         run: |
@@ -1114,5 +1118,7 @@ jobs:
             echo "- Release upload attempted: \`${uploaded}\`"
             echo ""
             echo "Files:"
-            ls -1 dist/release | sed 's/^/- `/;s/$/`/'
+            for file in dist/release/*; do
+              echo "- \`${file##*/}\`"
+            done
           } >> "$GITHUB_STEP_SUMMARY"
