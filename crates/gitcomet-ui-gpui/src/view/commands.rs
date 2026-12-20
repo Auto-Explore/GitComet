@@ -72,6 +72,7 @@ commands! {
     InitializeRepository => "initialize-repository",
     CloseRepoTab => "close-repo-tab",
     ReloadRepository => "reload-repository",
+    ScanNestedRepositories => "scan-nested-repositories",
     FetchRef => "fetch-ref",
     FetchAll => "fetch-all",
     ApplyPatch => "apply-patch",
@@ -178,7 +179,8 @@ impl Command {
             | Self::IntegrateGitFlowBranch
             | Self::ContinueGitFlow
             | Self::AbortGitFlow
-            | Self::UndoGitFlowFinish => WorkingTree,
+            | Self::UndoGitFlowFinish
+            | Self::ScanNestedRepositories => WorkingTree,
             Self::CreateBranch
             | Self::DeleteBranch
             | Self::RenameBranch

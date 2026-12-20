@@ -236,6 +236,7 @@ mod clone;
 mod close_reorder;
 mod file_browser_and_misc;
 mod navigation;
+mod nested_tabs;
 mod open_drop;
 mod repo_opened;
 mod resource_budget;

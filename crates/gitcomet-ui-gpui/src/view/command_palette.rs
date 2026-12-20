@@ -603,6 +603,15 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::ScanNestedRepositories.id(),
+        label: "Scan for Nested Repositories",
+        shortcut: Shortcut::None,
+        category: "Repository",
+        keywords: "nested inner sub folder repositories find discover open tabs",
+        requires_repo: true,
+        needs: Needs::WorkingTree,
+    },
+    CommandEntry {
         id: Command::FetchRef.id(),
         label: "Fetch ref",
         shortcut: Shortcut::None,

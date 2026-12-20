@@ -735,6 +735,11 @@ pub enum Msg {
     LoadSubmodules {
         repo_id: RepoId,
     },
+    /// Looks for Git repositories inside this repository's working folder
+    /// that are not its submodules or worktrees.
+    ScanNestedRepositories {
+        repo_id: RepoId,
+    },
     LoadTags {
         repo_id: RepoId,
     },
@@ -1789,6 +1794,10 @@ pub enum InternalMsg {
     SubmodulesLoaded {
         repo_id: RepoId,
         result: Result<Vec<Submodule>, Error>,
+    },
+    NestedRepositoriesScanned {
+        repo_id: RepoId,
+        result: Result<gitcomet_core::nested_repos::NestedScan, Error>,
     },
     LargeFileSupportLoaded {
         repo_id: RepoId,

@@ -23,6 +23,9 @@ impl GitCometView {
         if let Some(check) = self.annex_remote_check_toast() {
             prompts.push(PromptToast::AnnexRemoteCheck(check));
         }
+        if let Some(notice) = self.nested_repos_toast() {
+            prompts.push(PromptToast::NestedRepos(notice));
+        }
         // Last, so it sits nearest the corner: git is waiting for it.
         if let Some(prompt) = self.auth_prompt_toast(window, cx) {
             prompts.push(PromptToast::Auth(prompt));
@@ -97,6 +100,31 @@ impl GitCometView {
                     force: false,
                 });
             }
+            PromptToastAction::NestedReposNotNow { repo_id, revision } => {
+                self.answer_nested_repos(repo_id, revision);
+                cx.notify();
+            }
+            PromptToastAction::NestedReposNeverAsk { repo_id, revision } => {
+                self.never_offer_nested_repos(repo_id, revision);
+                cx.notify();
+            }
+            // Routed through `handle_windowed_prompt_toast_action`.
+            PromptToastAction::ChooseNestedRepos { .. } => {}
+        }
+    }
+
+    /// Answers that open a dialog.
+    pub(super) fn handle_windowed_prompt_toast_action(
+        &mut self,
+        action: PromptToastAction,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match action {
+            PromptToastAction::ChooseNestedRepos { repo_id } => {
+                self.choose_nested_repos(repo_id, window, cx)
+            }
+            other => self.handle_prompt_toast_action(other, cx),
         }
     }
 

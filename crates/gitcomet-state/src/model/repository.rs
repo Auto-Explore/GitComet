@@ -143,6 +143,14 @@ pub struct RepoState {
     pub tags_rev: u64,
     pub remote_tags: Loadable<Arc<Vec<RemoteTag>>>,
     pub remote_tags_rev: u64,
+    /// Repositories inside this one's working folder that are neither its
+    /// submodules nor its worktrees.
+    pub nested_repos: Loadable<Arc<gitcomet_core::nested_repos::NestedScan>>,
+    pub nested_repos_rev: u64,
+    /// The latest scan was asked for, rather than run after opening.
+    pub nested_repos_manual: bool,
+    /// The automatic scan already ran for this tab.
+    pub(crate) nested_scan_auto_started: bool,
     pub remotes: Loadable<Arc<Vec<Remote>>>,
     /// Effective push URL identities read with the remote list.
     pub push_destinations:
@@ -463,6 +471,10 @@ impl RepoState {
             tags_rev: 0,
             remote_tags: Loadable::NotLoaded,
             remote_tags_rev: 0,
+            nested_repos: Loadable::NotLoaded,
+            nested_repos_rev: 0,
+            nested_repos_manual: false,
+            nested_scan_auto_started: false,
             remotes: Loadable::NotLoaded,
             push_destinations: Default::default(),
             ssh_config: Arc::default(),
@@ -905,6 +917,25 @@ impl RepoState {
         self.submodules = submodules;
         self.submodules_rev = self.submodules_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();
+    }
+
+    pub(crate) fn set_nested_repos(
+        &mut self,
+        scan: Loadable<gitcomet_core::nested_repos::NestedScan>,
+    ) {
+        let scan = loadable_into_arc(scan);
+        if self.nested_repos == scan {
+            return;
+        }
+        self.nested_repos = scan;
+        self.nested_repos_rev = self.nested_repos_rev.wrapping_add(1);
+    }
+
+    /// The user asked not to be offered nested repositories after opening.
+    pub fn nested_scan_dismissed(&self) -> bool {
+        self.shared_preferences
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.preferences.nested_scan_dismissed)
     }
 
     pub(crate) fn set_large_file_support(

@@ -484,10 +484,17 @@ struct RepoTabLabel {
     name: SharedString,
     initials_color: Option<gpui::Rgba>,
     checkout: Option<SharedString>,
+    /// "3 sub": how many tabs are grouped under this one.
+    nested: Option<SharedString>,
     tracking: Option<components::RepositoryTracking>,
     status_width: Pixels,
     padding: Pixels,
     natural_width: Pixels,
+}
+
+/// The label for `count` tabs grouped under a parent tab.
+fn nested_tab_badge(count: usize) -> Option<SharedString> {
+    (count > 0).then(|| format!("{count} sub").into())
 }
 
 impl RepoTabsBarView {
@@ -518,6 +525,10 @@ impl RepoTabsBarView {
                 + repo_tab_text_width(suffix.clone(), in_shared_tab, window);
             suffix
         });
+        let nested = nested_tab_badge(self.state.nested_tab_count(repo.id));
+        if let Some(badge) = &nested {
+            width += px(REPO_TAB_LABEL_GAP_PX) + repo_tab_text_width(badge.clone(), false, window);
+        }
         if self.open_terminal_repo_ids.contains(&repo.id) {
             width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
         }
@@ -547,6 +558,7 @@ impl RepoTabsBarView {
             name,
             initials_color,
             checkout,
+            nested,
             tracking,
             status_width,
             padding,
@@ -1363,6 +1375,7 @@ impl RepoTabsBarView {
         let RepoTabLabel {
             name: label,
             checkout,
+            nested,
             ..
         } = measured;
         let keep_suffix = grouped && label.contains('/');
@@ -1417,6 +1430,17 @@ impl RepoTabsBarView {
                         .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
                         .text_color(theme.colors.foreground.secondary)
                         .child(checkout),
+                )
+            })
+            .when_some(nested, |d, nested| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(move || format!("repo_tab_nested_{}", repo_id.0))
+                        .text_size(px(REPO_TAB_FONT_SIZE_PX))
+                        .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(nested),
                 )
             })
             .when(self.open_terminal_repo_ids.contains(&repo_id), |d| {

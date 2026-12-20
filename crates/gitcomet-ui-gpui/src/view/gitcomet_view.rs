@@ -1427,6 +1427,7 @@ impl GitCometView {
             auth_prompt_focus_return: None,
             annex_remote_rejected: None,
             annex_remote_later: Default::default(),
+            nested_repos_answered: Default::default(),
             active_context_menu_invoker: None,
         };
 
