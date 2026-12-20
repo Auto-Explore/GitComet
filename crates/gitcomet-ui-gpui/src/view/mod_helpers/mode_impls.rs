@@ -49,6 +49,22 @@ pub(crate) enum BranchPickerPurpose {
     RebaseOnto,
 }
 
+/// A remote branch picker for the named local branch, acting as `purpose` says.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RemoteBranchPickerSpec {
+    pub(crate) repo_id: RepoId,
+    pub(crate) branch: String,
+    pub(crate) purpose: RemoteBranchPurpose,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum RemoteBranchPurpose {
+    /// Selects or clears the local branch's remote-tracking branch.
+    SetUpstream,
+    /// Pulls the chosen remote branch into the local branch, which is checked out.
+    PullIntoCurrent,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StashPickerPurpose {
     Pop,
@@ -206,11 +222,7 @@ pub(crate) enum PopoverKind {
     BranchPicker {
         purpose: BranchPickerPurpose,
     },
-    /// Selects or clears the remote-tracking branch for the named local branch.
-    UpstreamPicker {
-        repo_id: RepoId,
-        branch: String,
-    },
+    RemoteBranchPicker(RemoteBranchPickerSpec),
     CreateBranchFromRefPrompt {
         repo_id: RepoId,
         target: String,
@@ -814,6 +826,22 @@ pub(crate) enum SubmodulePopoverKind {
 impl PopoverKind {
     pub(crate) fn stash_all() -> Self {
         Self::StashPrompt(StashSeed::All)
+    }
+
+    pub(crate) fn upstream_picker(repo_id: RepoId, branch: String) -> Self {
+        Self::RemoteBranchPicker(RemoteBranchPickerSpec {
+            repo_id,
+            branch,
+            purpose: RemoteBranchPurpose::SetUpstream,
+        })
+    }
+
+    pub(crate) fn pull_into_current_picker(repo_id: RepoId, branch: String) -> Self {
+        Self::RemoteBranchPicker(RemoteBranchPickerSpec {
+            repo_id,
+            branch,
+            purpose: RemoteBranchPurpose::PullIntoCurrent,
+        })
     }
 
     pub(crate) fn remote(repo_id: RepoId, kind: RemotePopoverKind) -> Self {

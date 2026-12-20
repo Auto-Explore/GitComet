@@ -5,9 +5,6 @@ pub(super) fn model(mode: DiffContentMode, stream: Option<bool>) -> ContextMenuM
 
     let mut items = vec![
         ContextMenuItem::Header("Diff mode".into()),
-        ContextMenuItem::Description(
-            "Collapsed hides unchanged sections. Full shows the entire file.".into(),
-        ),
         ContextMenuItem::Separator,
         ContextMenuItem::Entry {
             label: DiffContentMode::Collapsed.label().into(),

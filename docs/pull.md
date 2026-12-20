@@ -4,10 +4,11 @@ Pull integrates one upstream branch and, by default, fetches only that branch; F
 
 ## Branch selection
 
-Pull is available when the checked-out branch's upstream is a fetched branch on a
+The Pull modes need the checked-out branch's upstream to be a fetched branch on a
 named remote. A branch without an upstream, such as one that was never pushed,
-cannot be pulled, even when the remote has a branch of the same name; set its
-upstream first. After **Create new**, push the branch before pulling it. URL and
+cannot use them, even when the remote has a branch of the same name; set its
+upstream first, or use [Pull from remote branch…](#pulling-another-branch). After
+**Create new**, push the branch before pulling it. URL and
 `.` upstreams cannot be pulled from the toolbar, menu, or command palette. When
 Pull is unavailable, its tooltip and palette entry say why.
 
@@ -16,9 +17,9 @@ Pull reads the checked-out branch's current `branch.<name>.remote` and
 unless [fetching every branch](#fetching-every-branch) is on, the full source ref
 explicitly to Git, so the local and upstream branch names may differ.
 
-Pull into current uses its selected repository and `refs/heads/<branch>`.
-Neither action performs a preliminary Fetch All or pruning fetch. Both disable
-pruning even when Git's configuration enables it. Deleted upstreams fail without
+Pull from remote branch… and Pull into current use their selected repository and
+`refs/heads/<branch>`. None of the three performs a preliminary Fetch All or
+pruning fetch, and all disable pruning even when Git's configuration enables it. Deleted upstreams fail without
 retargeting the branch or removing its upstream configuration. Use Fetch All, or
 [fetching every branch](#fetching-every-branch), to refresh other branches; only
 Fetch All prunes stale tracking refs.
@@ -34,13 +35,21 @@ The selected merge, rebase, or fast-forward strategy is preserved. Adjusted
 git-annex branches retain their configured git-annex routing; see
 [Git Annex](git-annex.md).
 
+## Pulling another branch
+
+**Pull from remote branch…** in the Pull menu opens a searchable list of the
+fetched remote branches. Picking one merges it into the checked-out branch without
+checking it out, fast-forwarding when possible. **Pull into current** on a
+branch's sidebar menu does the same for that branch. Both need a checked-out
+branch; neither needs an upstream.
+
 ## Fetching every branch
 
 **Pull fetches every branch of the remote** in Global Settings › Remotes is off by
 default. When it is on, every Pull mode passes only the upstream's remote to Git,
 not the source ref. Git then fetches every ref the remote's fetch refspecs map,
-as `git pull` does, and still integrates only `branch.<name>.merge`. Pull into
-current always fetches only the selected branch.
+as `git pull` does, and still integrates only `branch.<name>.merge`. Pull from
+remote branch… and Pull into current always fetch only the selected branch.
 
 ## Progress and cancellation
 

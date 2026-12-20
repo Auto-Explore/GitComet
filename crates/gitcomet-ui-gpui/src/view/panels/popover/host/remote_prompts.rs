@@ -123,7 +123,7 @@ impl PopoverHost {
             return Some(OPEN_REPO_REASON);
         };
         if let Some(branch) = configure_only_for
-            && !super::super::upstream_picker::local_branch_exists(repo, branch)
+            && !super::super::remote_branch_picker::local_branch_exists(repo, branch)
         {
             return Some(match &repo.branches {
                 Loadable::Loading | Loadable::NotLoaded => "Wait for local branches to load.",

@@ -4,23 +4,29 @@
 use super::*;
 
 impl SidebarRowContext {
+    /// The current and the selected branch draw their icon in their lane's
+    /// colour; other branches keep the muted icon colour.
     fn active_branch_color(
         &self,
         target: &BranchMenuTarget,
         is_head: bool,
         selected: bool,
     ) -> Option<gpui::Rgba> {
-        if is_head {
-            return Some(self.theme.colors.sidebar.accent);
+        if !is_head && !selected {
+            return None;
         }
-        selected.then(|| {
-            self.lane_selection.branch_icon_color(
-                self.theme,
-                &self.lane_colors,
-                target.branch_name(),
-                self.selected_graph_commit.as_ref(),
-            )
-        })
+        // The selected tip's node colour wins: the tip can be shared or hidden.
+        let tip = if selected {
+            self.selected_graph_commit.as_ref()
+        } else {
+            None
+        };
+        Some(self.lane_selection.branch_icon_color(
+            self.theme,
+            &self.lane_colors,
+            target.branch_name(),
+            tip,
+        ))
     }
 }
 

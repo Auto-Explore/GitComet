@@ -92,13 +92,7 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                 return;
             }
             if let DiffCommand::OpenFileHistory { repo, path } = command {
-                // The sidebar lives in the main window, not in a pop-out window.
-                let Ok(root_window) = root.read_with(cx, |root, _| root.window_handle) else {
-                    return;
-                };
-                with_root_in_window(&root, root_window, cx, |root, window, cx| {
-                    root.open_file_history(repo, path, window, cx);
-                });
+                GitCometView::defer_open_file_history(&root, repo, path, cx);
                 return;
             }
             let _ = root.update(cx, |root, cx| dispatch_to_root(root, command, cx));

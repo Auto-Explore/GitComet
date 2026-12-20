@@ -65,10 +65,9 @@ impl<'a> BranchActions<'a> {
         upstream_is_live(self.repo, self.upstream())
     }
 
-    pub fn pull_unavailable(&self) -> Option<&'static str> {
-        if self.annex {
-            None
-        } else if self.repo.is_bare() {
+    /// Why a named branch cannot be pulled into the checked-out one now.
+    pub fn pull_branch_unavailable(&self) -> Option<&'static str> {
+        if self.repo.is_bare() {
             Some(WORKING_TREE_REQUIRED_MESSAGE)
         } else if head_is_detached(self.repo) {
             Some("HEAD is detached — check out a branch first")
@@ -77,6 +76,16 @@ impl<'a> BranchActions<'a> {
             || self.repo.remote_branches.ready().is_none()
         {
             Some(REPOSITORY_LOADING_REASON)
+        } else {
+            None
+        }
+    }
+
+    pub fn pull_unavailable(&self) -> Option<&'static str> {
+        if self.annex {
+            None
+        } else if let Some(reason) = self.pull_branch_unavailable() {
+            Some(reason)
         } else if self.upstream().is_none() {
             Some("Set an upstream for this branch first")
         } else if !self.has_live_upstream() {

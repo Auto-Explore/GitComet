@@ -785,7 +785,7 @@ impl Render for HomeView {
                 empty_text: if filtering {
                     "No matching workspaces."
                 } else {
-                    "No saved workspaces yet. Every window with repositories open is one."
+                    "No saved workspaces."
                 },
             },
             self.rows.workspaces.len(),
@@ -805,7 +805,7 @@ impl Render for HomeView {
                 empty_text: if filtering {
                     "No matching repositories."
                 } else {
-                    "Repositories you open appear here."
+                    "No recent repositories."
                 },
             },
             self.rows.repositories.len(),

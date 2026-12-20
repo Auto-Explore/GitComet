@@ -159,7 +159,6 @@ fn table(
 fn section(
     id: &'static str,
     title: &'static str,
-    hint: &'static str,
     table: SettingsTable,
     theme: AppTheme,
     scale: UiScale,
@@ -169,11 +168,7 @@ fn section(
         .flex_col()
         .min_w(px(0.))
         .child(components::settings_subsection_heading(
-            id,
-            title,
-            Some(hint.into()),
-            theme,
-            scale,
+            id, title, theme, scale,
         ))
         .child(
             div()
@@ -252,7 +247,6 @@ pub(super) fn branches(
     section(
         "git_flow_bases_heading",
         "Base branches",
-        "Long-lived branches. Each one can follow its parent.",
         table,
         theme,
         scale,
@@ -382,7 +376,6 @@ pub(super) fn topics(
     section(
         "git_flow_types_heading",
         "Branch types",
-        "Short-lived branches you start and finish.",
         table,
         theme,
         scale,

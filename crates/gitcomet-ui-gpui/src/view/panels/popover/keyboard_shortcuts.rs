@@ -418,19 +418,8 @@ fn rows(
         return div()
             .debug_selector(|| "shortcut_help_empty".to_string())
             .p(p(32.0))
-            .flex()
-            .flex_col()
-            .gap(p(8.0))
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .child("No shortcuts found"),
-            )
-            .child(
-                div()
-                    .text_color(theme.colors.foreground.secondary)
-                    .child("Try an action, a view, or a key name."),
-            )
+            .font_weight(FontWeight::BOLD)
+            .child("No shortcuts found")
             .into_any_element();
     }
     gpui::list(

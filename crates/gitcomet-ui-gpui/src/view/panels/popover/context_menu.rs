@@ -83,6 +83,20 @@ fn external_diff_entry(
     }
 }
 
+fn file_history_entry(repo_id: RepoId, path: &std::path::Path) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "File history".into(),
+        icon: Some("icons/history.svg".into()),
+        // Ctrl on macOS too: Cmd+H hides the app.
+        shortcut: Some("Ctrl+H".into()),
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::OpenFileHistory {
+            repo_id,
+            path: path.to_path_buf(),
+        }),
+    }
+}
+
 /// The menu entry that compares a commit against the mark named `label`.
 pub(in crate::view) fn compare_with_mark_label(label: &str) -> SharedString {
     format!("Compare with {label}").into()

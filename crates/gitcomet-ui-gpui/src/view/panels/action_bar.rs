@@ -1013,11 +1013,8 @@ impl BarItemOwner for ActionBarView {
                     .open(is_active)
                     .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                         this.open_popover_for_bounds(
-                            (PopoverKind::UpstreamPicker {
-                                repo_id,
-                                branch: local_branch.clone(),
-                            })
-                            .invoked_by(invoker.clone()),
+                            PopoverKind::upstream_picker(repo_id, local_branch.clone())
+                                .invoked_by(invoker.clone()),
                             bounds,
                             window,
                             cx,

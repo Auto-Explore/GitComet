@@ -165,7 +165,6 @@ impl Render for Settings {
             .child(settings_subsection_heading(
                 "files-title",
                 "Changed files",
-                None,
                 theme,
                 scale,
             ))

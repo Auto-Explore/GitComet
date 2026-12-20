@@ -4,6 +4,10 @@ use gpui::{AnyView, App, SharedString, Window, div, px};
 
 const TOOLTIP_CURSOR_OFFSET_X_PX: f32 = 11.0;
 const TOOLTIP_CURSOR_OFFSET_Y_PX: f32 = 17.0;
+/// Widest a tooltip grows before its text wraps.
+pub(crate) const TOOLTIP_MAX_WIDTH_PX: f32 = 480.0;
+/// gpui's default line height (phi), pinned so leading icons can match it.
+const TOOLTIP_LINE_HEIGHT_EM: f32 = 1.618;
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -411,6 +415,12 @@ struct TooltipBubbleView {
 
 impl Render for TooltipBubbleView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        MaxContentWidth(self.bubble(window, cx).into_any_element())
+    }
+}
+
+impl TooltipBubbleView {
+    fn bubble(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> gpui::Div {
         if current_tooltip_dismiss_epoch(cx) != self.epoch {
             return div();
         }
@@ -434,45 +444,72 @@ impl Render for TooltipBubbleView {
         // larger pointer.
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let max_width =
-            (window.viewport_size().width - scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX)).max(px(0.0));
+        let max_width = (window.viewport_size().width - scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX))
+            .min(scaled_px(TOOLTIP_MAX_WIDTH_PX))
+            .max(px(0.0));
         let theme = self.theme;
         if let Some(rich) = &self.rich {
             if rich.is_empty() {
                 return div();
             }
             let icon_size = scaled_px(12.0);
+            let icon_gap = scaled_px(5.0);
+            let line_height = gpui::rems(theme.ui_text(12.0).0 * TOOLTIP_LINE_HEIGHT_EM);
+            let icon = |path: &SharedString, color: gpui::Rgba| {
+                div()
+                    .pr(icon_gap)
+                    .child(crate::icons::svg_icon(path.clone(), color, icon_size))
+            };
+            // Leading icons keep their own column, one text line tall; the
+            // rest of the line is one paragraph, so a long piece wraps as
+            // prose instead of squeezing the pieces beside it.
             let lines = rich.lines.iter().enumerate().map(|(ix, line)| {
+                let text_start = line
+                    .iter()
+                    .position(|piece| matches!(piece, TooltipPiece::Text { .. }))
+                    .unwrap_or(line.len());
+                let (leading, rest) = line.split_at(text_start);
                 div()
                     .flex()
-                    .items_center()
-                    .gap(scaled_px(5.0))
-                    .min_w_0()
+                    .items_start()
                     // The title line stands a little apart from its details.
                     .when(ix == 1, |line| line.mt(scaled_px(2.0)))
-                    .children(line.iter().map(|piece| {
+                    .children(leading.iter().filter_map(|piece| {
                         match piece {
-                            TooltipPiece::Icon { path, color } => {
-                                crate::icons::svg_icon(path.clone(), *color, icon_size)
+                            TooltipPiece::Icon { path, color } => Some(
+                                icon(path, *color)
                                     .flex_none()
-                                    .into_any_element()
-                            }
-                            TooltipPiece::Text { text, tone } => {
-                                let base = div().min_w_0().child(text.clone());
-                                match tone {
-                                    TooltipTone::Normal => base,
-                                    TooltipTone::Title => base
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.colors.foreground.emphasis),
-                                    TooltipTone::Muted => {
-                                        base.text_color(theme.colors.foreground.secondary)
-                                    }
-                                    TooltipTone::Color(color) => base.text_color(*color),
-                                }
-                                .into_any_element()
-                            }
+                                    .flex()
+                                    .items_center()
+                                    .h(line_height),
+                            ),
+                            TooltipPiece::Text { .. } => None,
                         }
                     }))
+                    .child(div().flex_1().min_w_0().line_height(line_height).children(
+                        rest.iter().map(|piece| {
+                            match piece {
+                                TooltipPiece::Icon { path, color } => icon(path, *color)
+                                    .inline_flex()
+                                    .align_middle()
+                                    .into_any_element(),
+                                TooltipPiece::Text { text, tone } => {
+                                    let base = div().inline().child(text.clone());
+                                    match tone {
+                                        TooltipTone::Normal => base,
+                                        TooltipTone::Title => base
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(theme.colors.foreground.emphasis),
+                                        TooltipTone::Muted => {
+                                            base.text_color(theme.colors.foreground.secondary)
+                                        }
+                                        TooltipTone::Color(color) => base.text_color(*color),
+                                    }
+                                    .into_any_element()
+                                }
+                            }
+                        }),
+                    ))
             });
             return div()
                 .max_w(window.viewport_size().width)
@@ -526,6 +563,79 @@ impl Render for TooltipBubbleView {
     }
 }
 
+/// gpui lays a tooltip out at min-content, where text breaks at every word.
+/// This lays the bubble out at max-content instead, so it grows to fit its
+/// text and wraps only at its max width.
+struct MaxContentWidth(gpui::AnyElement);
+
+impl IntoElement for MaxContentWidth {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for MaxContentWidth {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        let size = self.0.layout_as_root(
+            gpui::size(
+                gpui::AvailableSpace::MaxContent,
+                gpui::AvailableSpace::MinContent,
+            ),
+            window,
+            cx,
+        );
+        let style = gpui::Style {
+            size: size.map(Into::into),
+            ..Default::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.prepaint_at(bounds.origin, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn clear_visible_tooltip_text_for_test() {
     VISIBLE_TOOLTIP_TEXT_FOR_TEST.with(|value| {
@@ -537,3 +647,6 @@ pub fn clear_visible_tooltip_text_for_test() {
 pub fn tooltip_text_for_test() -> Option<SharedString> {
     VISIBLE_TOOLTIP_TEXT_FOR_TEST.with(|value| value.borrow().clone())
 }
+
+#[cfg(test)]
+mod tests;

@@ -212,7 +212,7 @@ fn repo_for_popover<'a>(
             | PopoverKind::StashPrompt(StashSeed::Selected { repo_id, .. })
             | PopoverKind::StashPickerPrompt { repo_id, .. }
             | PopoverKind::FileHistoryFilePicker { repo_id }
-            | PopoverKind::UpstreamPicker { repo_id, .. }
+            | PopoverKind::RemoteBranchPicker(RemoteBranchPickerSpec { repo_id, .. })
             | PopoverKind::CreateBranchFromRefPrompt { repo_id, .. }
             | PopoverKind::RenameBranchPrompt { repo_id, .. }
             | PopoverKind::ResetPrompt { repo_id, .. }
@@ -360,7 +360,7 @@ fn hash_repo_for_popover<H: Hasher>(
 
     match popover {
         PopoverKind::BranchPicker { .. }
-        | PopoverKind::UpstreamPicker { .. }
+        | PopoverKind::RemoteBranchPicker(_)
         | PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
         // The pinned list's "Unpin all (N)" reads the live branch lists, so a

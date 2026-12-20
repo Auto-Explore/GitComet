@@ -56,6 +56,7 @@ mod pull_reconcile_prompt;
 mod push_set_upstream_prompt;
 mod rebase_onto_confirm;
 mod remote_add_prompt;
+mod remote_branch_picker;
 mod remote_edit_url_prompt;
 mod remote_remove_confirm;
 mod rename_branch_prompt;
@@ -85,7 +86,6 @@ mod terminal_shutdown_confirm;
 mod trash_files_confirm;
 mod unpushed_submodules_confirm;
 mod unsaved_file_edits_confirm;
-mod upstream_picker;
 mod worktree_add_prompt;
 mod worktree_badge_picker;
 mod worktree_picker;
@@ -211,7 +211,7 @@ pub(in super::super) struct PopoverHost {
     _ui_model_subscription: gpui::Subscription,
     _repo_picker_search_input_subscription: Option<gpui::Subscription>,
     _branch_picker_search_input_subscription: Option<gpui::Subscription>,
-    _upstream_picker_search_input_subscription: Option<gpui::Subscription>,
+    _remote_branch_picker_search_input_subscription: Option<gpui::Subscription>,
     _worktree_picker_search_input_subscription: Option<gpui::Subscription>,
     _worktree_badge_picker_search_input_subscription: Option<gpui::Subscription>,
     _submodule_picker_search_input_subscription: Option<gpui::Subscription>,
@@ -337,7 +337,7 @@ pub(in super::super) struct PopoverHost {
     picker_row_menu_rows: context_menu::RowExtents,
     picker_row_menu_revealed: std::cell::Cell<Option<usize>>,
     branch_picker_selected_index: Option<usize>,
-    upstream_picker_selected_index: Option<usize>,
+    remote_branch_picker_selected_index: Option<usize>,
     worktree_picker_selected_index: Option<usize>,
     worktree_badge_picker_selected_index: Option<usize>,
     /// What another surface hands the Add-worktree dialog. Consumed when that
@@ -352,7 +352,8 @@ pub(in super::super) struct PopoverHost {
     /// every frame. See [`rows_cache`] — a hover moving between rows re-renders
     /// this whole view.
     branch_picker_rows_cache: rows_cache::RowsCache<branch_picker::BranchPickerNavTarget>,
-    upstream_picker_rows_cache: rows_cache::RowsCache<upstream_picker::UpstreamTarget>,
+    remote_branch_picker_rows_cache:
+        rows_cache::RowsCache<remote_branch_picker::RemoteBranchTarget>,
     worktree_badge_picker_rows_cache:
         rows_cache::RowsCache<worktree_badge_picker::WorktreeBadgeRow>,
     repo_picker_rows_cache: rows_cache::RowsCache<repo_picker::RepoPickerEntry>,
@@ -1282,7 +1283,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::BranchPicker {
             purpose: BranchPickerPurpose::Checkout,
         }
-        | PopoverKind::UpstreamPicker { .. } => Some(LARGE_PICKER_WIDTH),
+        | PopoverKind::RemoteBranchPicker(_) => Some(LARGE_PICKER_WIDTH),
         PopoverKind::CommitPrompt { .. }
         | PopoverKind::StashPickerPrompt { .. }
         | PopoverKind::FileHistoryFilePicker { .. }
