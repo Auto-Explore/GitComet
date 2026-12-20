@@ -1,6 +1,6 @@
 use super::{
-    ALREADY_PUBLISHED, CURRENT_BRANCH, NOT_ON_BRANCH, NOTHING_TO_PUSH, Offer, UP_TO_DATE,
-    fast_forward, push_branch, push_up_to,
+    ALREADY_PUBLISHED, CURRENT_BRANCH, NOTHING_TO_PUSH, Offer, UP_TO_DATE, commit_actions,
+    fast_forward, push_branch,
 };
 use crate::view::mod_helpers::REPOSITORY_LOADING_REASON;
 use gitcomet_core::branch_ops::BRANCH_CHANGED;
@@ -199,21 +199,96 @@ fn push_branch_publishes_new_commits_or_sets_an_upstream() {
 #[test]
 fn push_up_to_here_publishes_only_unpublished_commits_of_the_branch() {
     let repo = repo();
-    let request = push_up_to(&repo, &id('c')).unwrap();
+    let request = commit_actions(&repo, &id('c')).push.unwrap().unwrap();
     assert!(request.partial());
     assert_eq!(request.expected_remote_tip, Some(id('b')));
     assert_eq!(request.local_tip, id('d'));
-    assert!(!push_up_to(&repo, &id('d')).unwrap().partial());
+    assert!(
+        !commit_actions(&repo, &id('d'))
+            .push
+            .unwrap()
+            .unwrap()
+            .partial()
+    );
 
-    assert_eq!(reason(push_up_to(&repo, &id('b'))), ALREADY_PUBLISHED);
-    assert_eq!(reason(push_up_to(&repo, &id('a'))), ALREADY_PUBLISHED);
-    assert_eq!(reason(push_up_to(&repo, &id('e'))), NOT_ON_BRANCH);
-    assert_ne!(reason(push_up_to(&repo, &id('b'))), BRANCH_CHANGED);
+    assert_eq!(
+        reason(commit_actions(&repo, &id('b')).push.unwrap()),
+        ALREADY_PUBLISHED
+    );
+    assert_eq!(
+        reason(commit_actions(&repo, &id('a')).push.unwrap()),
+        ALREADY_PUBLISHED
+    );
+    assert!(commit_actions(&repo, &id('e')).push.is_none());
+    assert_ne!(
+        reason(commit_actions(&repo, &id('b')).push.unwrap()),
+        BRANCH_CHANGED
+    );
 
     let mut loading = repo.clone();
     loading.history_state.log = Loadable::Loading;
     assert_eq!(
-        reason(push_up_to(&loading, &id('c'))),
+        reason(commit_actions(&loading, &id('c')).push.unwrap()),
         REPOSITORY_LOADING_REASON
     );
+}
+
+#[test]
+fn deleted_upstreams_do_not_redirect_a_push_to_origin() {
+    let mut repo = repo();
+    let mut local = branch("fresh", 'd', None, 0, 0);
+    local.publication = gitcomet_core::domain::BranchPublication::UpstreamGone;
+    repo.branches = Loadable::Ready(Arc::new(vec![local]));
+    assert_eq!(reason(push_branch(&repo, "fresh")), UPSTREAM_GONE);
+    assert_eq!(reason(fast_forward(&repo, "fresh", true)), UPSTREAM_GONE);
+}
+
+#[test]
+fn a_truncated_history_leaves_membership_to_git() {
+    let mut repo = repo();
+    repo.history_state.log = Loadable::Ready(Arc::new(LogPage {
+        commits: vec![commit('d', Some('e')), commit('c', Some('b'))],
+        next_cursor: None,
+    }));
+    let actions = commit_actions(&repo, &id('c'));
+    assert!(!actions.in_head);
+    assert_eq!(actions.push.unwrap().unwrap().new_tip, id('c'));
+}
+
+#[test]
+fn merge_and_push_follow_second_parents_even_without_a_loaded_page() {
+    use gitcomet_core::domain::HistoryMode;
+    use gitcomet_core::history_index::HistoryIndex;
+    use gitcomet_core::services::{CancellationToken, HistorySnapshot};
+    let mut repo = repo();
+    repo.history_state.log = Loadable::NotLoaded;
+    // d merges a and c. Only the second parent leads to c and then b.
+    repo.history_state.indexed.range_index = Some(
+        HistoryIndex::from_rows(
+            HistorySnapshot("indexed".into()),
+            HistoryMode::FullReachable,
+            20,
+            [0xdd, 0xaa, 0xcc, 0xbb, 0xee]
+                .into_iter()
+                .flat_map(|b| [b; 20])
+                .collect(),
+            vec![0, 2, 2, 3, 3, 3],
+            vec![1, 2, 3],
+            Vec::new(),
+            &CancellationToken::default(),
+        )
+        .unwrap(),
+    );
+    let actions = commit_actions(&repo, &id('c'));
+    assert!(actions.in_head);
+    assert_eq!(actions.push.unwrap().unwrap().new_tip, id('c'));
+    assert_eq!(
+        reason(commit_actions(&repo, &id('b')).push.unwrap()),
+        ALREADY_PUBLISHED
+    );
+    assert_eq!(
+        reason(commit_actions(&repo, &id('a')).push.unwrap()),
+        REMOTE_AHEAD
+    );
+    assert!(commit_actions(&repo, &id('e')).push.is_none());
 }

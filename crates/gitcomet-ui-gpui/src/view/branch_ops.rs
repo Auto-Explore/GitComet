@@ -1,16 +1,16 @@
-//! What updating or publishing a branch without checking it out would do,
-//! read from one snapshot. The backend checks every fact again before it
-//! moves anything, so a stale snapshot can only offer an action that Git then
-//! refuses, never one that loses work.
+//! Branch actions available from the current snapshot. The backend rechecks
+//! the refs and checkout before making changes.
 
 use super::mod_helpers::REPOSITORY_LOADING_REASON;
 use gitcomet_core::branch_ops::{
     DIVERGED, FastForwardBranch, NO_UPSTREAM, PushBranchTo, REMOTE_AHEAD, UPSTREAM_GONE,
 };
-use gitcomet_core::domain::{Branch, CommitId};
-use gitcomet_state::model::{Loadable, RepoState};
+use gitcomet_core::domain::{Branch, BranchPublication, CommitId};
+use gitcomet_core::history_index::MISSING_PARENT;
+use gitcomet_state::model::RepoState;
 use gpui::SharedString;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::OnceCell;
 use std::path::Path;
 
 pub(in crate::view) type Offer<T> = Result<T, SharedString>;
@@ -20,16 +20,12 @@ pub(in crate::view) const CURRENT_BRANCH: &str =
 const UP_TO_DATE: &str = "Already up to date with the upstream.";
 const NOTHING_TO_PUSH: &str = "Nothing to push.";
 const ALREADY_PUBLISHED: &str = "This commit is already published.";
-const NOT_ON_BRANCH: &str = "This commit is not on the current branch.";
 
 fn branch<'a>(repo: &'a RepoState, name: &str) -> Offer<&'a Branch> {
-    let branches = repo
-        .branches
-        .ready()
-        .ok_or(SharedString::from(REPOSITORY_LOADING_REASON))?;
-    branches
-        .iter()
-        .find(|branch| branch.name == name)
+    if repo.branches.ready().is_none() {
+        return Err(REPOSITORY_LOADING_REASON.into());
+    }
+    repo.local_branch(name)
         .ok_or_else(|| format!("The branch {name} no longer exists.").into())
 }
 
@@ -60,12 +56,8 @@ fn checkout<'a>(repo: &'a RepoState, name: &str) -> Offer<Option<&'a Path>> {
 }
 
 fn tracking_tip(repo: &RepoState, remote: &str, branch: &str) -> Option<CommitId> {
-    repo.remote_branches.ready().and_then(|branches| {
-        branches
-            .iter()
-            .find(|candidate| candidate.remote == remote && candidate.name == branch)
-            .map(|candidate| candidate.target.clone())
-    })
+    repo.remote_branch(remote, branch)
+        .map(|branch| branch.target.clone())
 }
 
 /// Moves `name` to its upstream's tip; `fetch` fetches that branch first, so
@@ -86,13 +78,19 @@ pub(in crate::view) fn fast_forward(
     {
         return Err(format!("Commit or stash local changes in {} first.", path.display()).into());
     }
-    let upstream = local.upstream.clone().ok_or(NO_UPSTREAM)?;
+    let upstream = local.upstream.as_ref().ok_or(match local.publication {
+        BranchPublication::UpstreamGone => UPSTREAM_GONE,
+        _ => NO_UPSTREAM,
+    })?;
     if !fetch {
         if repo.remote_branches.ready().is_none() {
             return Err(REPOSITORY_LOADING_REASON.into());
         }
-        if tracking_tip(repo, &upstream.remote, &upstream.branch).is_none() {
-            return Err(UPSTREAM_GONE.into());
+        let tracking = repo
+            .remote_branch(&upstream.remote, &upstream.branch)
+            .ok_or(UPSTREAM_GONE)?;
+        if tracking.target == local.target {
+            return Err(UP_TO_DATE.into());
         }
     }
     if let Some(divergence) = local.divergence {
@@ -107,7 +105,7 @@ pub(in crate::view) fn fast_forward(
         branch: name.to_owned(),
         expected_tip: local.target.clone(),
         expected_worktree: expected_worktree.map(Path::to_path_buf),
-        upstream,
+        upstream: upstream.clone(),
         fetch,
     })
 }
@@ -117,6 +115,9 @@ pub(in crate::view) fn fast_forward(
 fn push_to(repo: &RepoState, local: &Branch, new_tip: CommitId) -> Offer<PushBranchTo> {
     let (remote, remote_branch, set_upstream) = match &local.upstream {
         Some(upstream) => (upstream.remote.clone(), upstream.branch.clone(), false),
+        None if local.publication == BranchPublication::UpstreamGone => {
+            return Err(UPSTREAM_GONE.into());
+        }
         None => {
             let remotes = repo
                 .remotes
@@ -152,6 +153,9 @@ pub(in crate::view) fn push_branch(repo: &RepoState, name: &str) -> Offer<PushBr
         return Err(format!("Checked out in {}.", path.display()).into());
     }
     let request = push_to(repo, local, local.target.clone())?;
+    if request.expected_remote_tip.as_ref() == Some(&local.target) {
+        return Err(NOTHING_TO_PUSH.into());
+    }
     if request.expected_remote_tip.is_some()
         && let Some(divergence) = local.divergence
     {
@@ -165,12 +169,15 @@ pub(in crate::view) fn push_branch(repo: &RepoState, name: &str) -> Offer<PushBr
     Ok(request)
 }
 
-/// Whether `target` is reachable from `from` through the loaded history;
-/// `None` when the walk left the loaded page without finding it.
-fn reaches(
-    parents: &FxHashMap<&CommitId, &[CommitId]>,
-    from: &CommitId,
-    target: &CommitId,
+// Bound work on the UI thread, including for a history index with millions
+// of rows. The push backend always checks ancestry against the repository.
+const MENU_WALK_LIMIT: usize = 16_384;
+
+/// A missing parent or an unfinished walk leaves ancestry unknown.
+fn reaches<N: Copy + Eq + std::hash::Hash, I: Iterator<Item = N>>(
+    from: N,
+    target: N,
+    parents: impl Fn(N) -> Option<I>,
 ) -> Option<bool> {
     let mut seen = FxHashSet::default();
     let mut stack = vec![from];
@@ -182,43 +189,98 @@ fn reaches(
         if !seen.insert(current) {
             continue;
         }
-        match parents.get(current) {
-            Some(next) => stack.extend(next.iter()),
+        if seen.len() > MENU_WALK_LIMIT {
+            return None;
+        }
+        match parents(current) {
+            Some(next) => stack.extend(next),
             None => complete = false,
         }
     }
     complete.then_some(false)
 }
 
-/// Publishes `commit` and its ancestors from the current branch, keeping
-/// newer commits local.
-pub(in crate::view) fn push_up_to(repo: &RepoState, commit: &CommitId) -> Offer<PushBranchTo> {
-    let head = repo
-        .head_branch
-        .ready()
-        .ok_or(SharedString::from(REPOSITORY_LOADING_REASON))?;
-    let local = branch(repo, head)?;
-    let Loadable::Ready(page) = &repo.history_state.log else {
-        return Err(REPOSITORY_LOADING_REASON.into());
+#[derive(Default)]
+pub(in crate::view) struct CommitActions {
+    pub in_head: bool,
+    pub linear_distance: Option<usize>,
+    pub push: Option<Offer<PushBranchTo>>,
+}
+
+/// Share the HEAD walk between Merge and Push up to here. Use the compact
+/// index when it is loaded, otherwise borrow a single page of parent IDs.
+pub(in crate::view) fn commit_actions(repo: &RepoState, commit: &CommitId) -> CommitActions {
+    let Some(head) = repo.head_commit_id() else {
+        return CommitActions::default();
     };
-    let parents: FxHashMap<_, _> = page
-        .commits
-        .iter()
-        .map(|commit| (&commit.id, commit.parent_ids.as_slice()))
-        .collect();
-    if reaches(&parents, &local.target, commit) == Some(false) {
-        return Err(NOT_ON_BRANCH.into());
-    }
-    let request = push_to(repo, local, commit.clone())?;
-    if let Some(remote_tip) = &request.expected_remote_tip {
-        if reaches(&parents, remote_tip, commit) == Some(true) {
-            return Err(ALREADY_PUBLISHED.into());
+    let history = &repo.history_state;
+    let page = history
+        .log
+        .ready()
+        .map(|page| &page.commits[..page.commits.len().min(MENU_WALK_LIMIT)]);
+    let linear = |from: &CommitId, target: &CommitId| {
+        gitcomet_core::squash::linear_first_parent_distance(page?, from, target)
+    };
+    let page_parents = OnceCell::new();
+    let contains = |from: &CommitId, target: &CommitId| {
+        if from == target {
+            return Some(true);
         }
-        if reaches(&parents, commit, remote_tip) == Some(false) {
-            return Err(REMOTE_AHEAD.into());
+        if let Some(index) = &history.indexed.range_index {
+            let start = index.position(from.as_ref())? as u32;
+            let end = index.position(target.as_ref())? as u32;
+            return reaches(start, end, |row| {
+                (row != MISSING_PARENT).then(|| index.parents(row as usize).iter().copied())
+            });
         }
+        let commits = page?;
+        let parents = page_parents.get_or_init(|| {
+            commits
+                .iter()
+                .map(|commit| (&commit.id, commit.parent_ids.as_slice()))
+                .collect::<FxHashMap<_, _>>()
+        });
+        reaches(from, target, |id| parents.get(id).map(|ids| ids.iter()))
+    };
+    // The rebase label needs the distance anyway. On linear history this
+    // also proves membership without a map or an extra walk.
+    let linear_distance = linear(&head, commit);
+    let on_branch = linear_distance
+        .map(|_| true)
+        .or_else(|| contains(&head, commit));
+    let push = repo
+        .current_local_branch()
+        .filter(|local| local.target == head && on_branch != Some(false))
+        .map(|local| {
+            if history.indexed.range_index.is_none() && history.log.ready().is_none() {
+                return Err(REPOSITORY_LOADING_REASON.into());
+            }
+            let request = push_to(repo, local, commit.clone())?;
+            if let Some(remote) = &request.expected_remote_tip {
+                if remote == commit || (remote == &head && on_branch == Some(true)) {
+                    return Err(ALREADY_PUBLISHED.into());
+                }
+                let advances = if page_parents.get().is_none() && linear(commit, remote).is_some() {
+                    Some(true)
+                } else {
+                    contains(commit, remote)
+                };
+                if advances != Some(true) {
+                    if contains(remote, commit) == Some(true) {
+                        return Err(ALREADY_PUBLISHED.into());
+                    }
+                    if advances == Some(false) {
+                        return Err(REMOTE_AHEAD.into());
+                    }
+                }
+            }
+            Ok(request)
+        });
+    CommitActions {
+        in_head: on_branch == Some(true),
+        linear_distance,
+        push,
     }
-    Ok(request)
 }
 
 #[cfg(test)]

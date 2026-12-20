@@ -785,7 +785,7 @@ pub(in crate::view) enum ContextMenuAction {
     /// Fast-forwards or pushes a branch without checking it out.
     BranchOp {
         repo_id: RepoId,
-        op: gitcomet_state::msg::BranchOp,
+        op: Option<gitcomet_state::msg::BranchOp>,
     },
     DeleteRemoteTag {
         repo_id: RepoId,

@@ -1,8 +1,7 @@
 use super::*;
+use crate::view::branch_ops::commit_actions;
 use gitcomet_core::permalink;
 use gitcomet_core::services::{InteractiveRebaseAction, InteractiveRebaseEntry};
-use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::VecDeque;
 
 type InteractiveRebaseSourceColor = (String, u8);
 type MultiCherryPickPlan = (
@@ -117,108 +116,46 @@ fn multi_cherry_pick_plan(
     Some((entries, source_colors))
 }
 
-/// Returns `true` when `commit_id` is already reachable from HEAD — i.e. it is
-/// part of the current branch's history (including HEAD itself). The check walks
-/// the parents of the loaded log page from HEAD. The right-clicked commit is by
-/// construction present in that page, so a path through the page reaching it
-/// proves ancestry; a truncated page can only produce a false negative, which
-/// git corrects at merge time with "Already up to date".
-fn commit_is_ancestor_of_head(this: &PopoverHost, repo_id: RepoId, commit_id: &CommitId) -> bool {
-    let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
-        return false;
-    };
-    repo_commit_is_ancestor_of_head(repo, commit_id)
-}
-
-fn repo_commit_is_ancestor_of_head(repo: &RepoState, commit_id: &CommitId) -> bool {
-    let Some(head) = repo.head_commit_id() else {
-        return false;
-    };
-    if head == *commit_id {
-        return true;
-    }
-    let Loadable::Ready(page) = &repo.history_state.log else {
-        return false;
-    };
-    let mut by_id: FxHashMap<CommitId, &Commit> = FxHashMap::default();
-    for commit in &page.commits {
-        by_id.insert(commit.id.clone(), commit);
-    }
-    let mut seen: FxHashSet<CommitId> = FxHashSet::default();
-    let mut queue: VecDeque<CommitId> = VecDeque::from([head]);
-    while let Some(current) = queue.pop_front() {
-        if current == *commit_id {
-            return true;
-        }
-        if !seen.insert(current.clone()) {
-            continue;
-        }
-        if let Some(commit) = by_id.get(&current) {
-            for parent in &commit.parent_ids {
-                queue.push_back(parent.clone());
-            }
-        }
-    }
-    false
-}
-
-/// **Push up to here** for a commit of the current branch.
 fn push_up_to_entry(
     repo_id: RepoId,
-    repo: Option<&RepoState>,
-    commit_id: &CommitId,
-) -> Option<ContextMenuItem> {
-    let repo = repo.filter(|repo| {
-        repo.current_local_branch().is_some() && repo_commit_is_ancestor_of_head(repo, commit_id)
-    })?;
-    let offer = crate::view::branch_ops::push_up_to(repo, commit_id);
-    Some(ContextMenuItem::Entry {
-        label: "Push up to here".into(),
-        icon: Some("icons/arrow_up.svg".into()),
-        shortcut: None,
-        disabled_reason: offer.as_ref().err().cloned(),
-        // A disabled entry never runs its action.
-        action: Box::new(match offer {
-            Ok(request) => ContextMenuAction::BranchOp {
-                repo_id,
-                op: gitcomet_state::msg::BranchOp::Push(request),
-            },
-            Err(_) => ContextMenuAction::FetchAll { repo_id },
-        }),
-    })
+    offer: crate::view::branch_ops::Offer<gitcomet_core::branch_ops::PushBranchTo>,
+) -> ContextMenuItem {
+    branch_op_entry(
+        repo_id,
+        "Push up to here",
+        "icons/arrow_up.svg",
+        offer.map(gitcomet_state::msg::BranchOp::Push),
+    )
 }
 
-/// Branch names a commit's menu offers to copy: the local branches pointing at
-/// it, or, when there are none, its remote branches as `remote/branch` (the
-/// same text the branch's own menu copies). Only branches `refs` admits.
-fn commit_branch_names_to_copy(
-    this: &PopoverHost,
-    repo_id: RepoId,
+fn commit_summary(repo: &RepoState, id: &CommitId) -> Option<String> {
+    let history = &repo.history_state;
+    let commit = history
+        .indexed
+        .range_index
+        .as_ref()
+        .and_then(|index| {
+            history
+                .indexed
+                .commit(&index.snapshot, index.position(id.as_ref())?)
+        })
+        .or_else(|| {
+            history
+                .log
+                .ready()?
+                .commits
+                .iter()
+                .find(|commit| commit.id == *id)
+        })?;
+    Some(format!("{} — {}", commit.author, commit.summary))
+}
+
+/// Offer remote branch names only when the menu has no local branch to copy.
+fn remote_names_to_copy(
+    repo: &RepoState,
     commit_id: &CommitId,
     refs: &CommitMenuRefs,
 ) -> Vec<String> {
-    let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
-        return Vec::new();
-    };
-    let local: Vec<String> = repo
-        .branches
-        .ready()
-        .map(|branches| {
-            branches
-                .iter()
-                .filter(|branch| {
-                    branch.target == *commit_id
-                        && refs.admits(&HistoryMenuRef::Branch(BranchMenuTarget::local(
-                            &branch.name,
-                        )))
-                })
-                .map(|branch| branch.name.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    if !local.is_empty() {
-        return local;
-    }
     repo.history_remote_branches_iter()
         .filter(|branch| {
             branch.target == *commit_id
@@ -259,25 +196,6 @@ fn model_with_header(
     let short: SharedString = sha.get(0..8).unwrap_or(&sha).to_string().into();
 
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-    let commit_summary = repo
-        .and_then(|r| {
-            if let Some(index) = &r.history_state.indexed.range_index
-                && let Some(row) = index.position(commit_id.as_ref())
-                && let Some(commit) = r.history_state.indexed.commit(&index.snapshot, row)
-            {
-                return Some(format!("{} — {}", commit.author, commit.summary));
-            }
-            match &r.history_state.log {
-                Loadable::Ready(page) => page
-                    .commits
-                    .iter()
-                    .find(|c| c.id == *commit_id)
-                    .map(|c| format!("{} — {}", c.author, c.summary)),
-                _ => None,
-            }
-        })
-        .unwrap_or_default();
-
     let branch_names: Vec<String> = repo
         .and_then(|r| match &r.branches {
             Loadable::Ready(branches) => Some(
@@ -295,23 +213,22 @@ fn model_with_header(
         })
         .unwrap_or_default();
 
-    let header_text: SharedString = match branch_names.as_slice() {
-        [] => format!("Commit {short}").into(),
-        [name] => name.clone().into(),
-        names => names.join(", ").into(),
-    };
+    let first_branch = branch_names.first().cloned();
     let mut items = Vec::new();
     if include_header {
+        let header_text: SharedString = match branch_names.as_slice() {
+            [] => format!("Commit {short}").into(),
+            [name] => name.clone().into(),
+            names => names.join(", ").into(),
+        };
         items.push(ContextMenuItem::Header(
             components::ContextMenuText::new(header_text).max_lines(2),
         ));
-    }
-    if include_header && !commit_summary.is_empty() {
-        items.push(ContextMenuItem::Label(
-            components::ContextMenuText::new(commit_summary).max_lines(4),
-        ));
-    }
-    if include_header {
+        if let Some(summary) = repo.and_then(|repo| commit_summary(repo, commit_id)) {
+            items.push(ContextMenuItem::Label(
+                components::ContextMenuText::new(summary).max_lines(4),
+            ));
+        }
         items.push(ContextMenuItem::Separator);
     }
     let multi_cherry_pick_plan = multi_cherry_pick_plan(this, repo_id, commit_id);
@@ -382,7 +299,13 @@ fn model_with_header(
             disabled_reason: None,
             action: Box::new(ShaKind::Commit.action(commit_id.clone())),
         });
-        let names = commit_branch_names_to_copy(this, repo_id, commit_id, refs);
+        let names = if branch_names.is_empty()
+            && let Some(repo) = repo
+        {
+            remote_names_to_copy(repo, commit_id, refs)
+        } else {
+            branch_names
+        };
         let single = names.len() == 1;
         for name in names {
             items.push(ContextMenuItem::Entry {
@@ -486,15 +409,14 @@ fn model_with_header(
             commit_id: commit_id.clone(),
         }),
     });
-    items.extend(push_up_to_entry(repo_id, repo, commit_id));
+    let actions = repo
+        .map(|repo| commit_actions(repo, commit_id))
+        .unwrap_or_default();
+    items.extend(actions.push.map(|offer| push_up_to_entry(repo_id, offer)));
     let current_branch = super::super::merge_commit_confirm::merge_commit_destination_label(repo);
     if !is_head_commit {
-        let target_label: SharedString = branch_names
-            .first()
-            .map(|s| s.as_str())
-            .unwrap_or(&short)
-            .into();
-        let onto_ref = branch_names.first().cloned().unwrap_or_else(|| sha.clone());
+        let target_label: SharedString = first_branch.as_deref().unwrap_or(&short).into();
+        let onto_ref = first_branch.unwrap_or_else(|| sha.clone());
         let rebase = ContextMenuItem::Entry {
             label: format!("Rebase {current_branch} onto {target_label}").into(),
             icon: Some("icons/arrow_up.svg".into()),
@@ -507,18 +429,7 @@ fn model_with_header(
                 },
             }),
         };
-        let children_count = repo.and_then(|repo| {
-            let head = repo.head_commit_id()?;
-            match &repo.history_state.log {
-                Loadable::Ready(page) => gitcomet_core::squash::linear_first_parent_distance(
-                    &page.commits,
-                    &head,
-                    commit_id,
-                ),
-                _ => None,
-            }
-        });
-        let irebase_label: SharedString = match children_count {
+        let irebase_label: SharedString = match actions.linear_distance {
             Some(count) => {
                 let noun = if count == 1 { "child" } else { "children" };
                 format!("Interactive rebase {count} {noun} of {short}").into()
@@ -546,10 +457,9 @@ fn model_with_header(
         repo,
         &this.state.large_file_settings,
     )
-    .or_else(|| {
-        commit_is_ancestor_of_head(this, repo_id, commit_id)
-            .then_some("This commit is already part of the current history.")
-    });
+    .or(actions
+        .in_head
+        .then_some("This commit is already part of the current history."));
     let mut merge = Vec::new();
     for (label, shortcut, fast_forward) in [
         (
@@ -633,10 +543,7 @@ mod tests {
     fn head_commit_is_its_own_ancestor() {
         let repo = with_log(repo_state(), "a", vec![commit("a", &[])]);
 
-        assert!(repo_commit_is_ancestor_of_head(
-            &repo,
-            &CommitId("a".into())
-        ));
+        assert!(commit_actions(&repo, &CommitId("a".into())).in_head);
     }
 
     #[test]
@@ -648,10 +555,7 @@ mod tests {
             vec![commit("c", &["b"]), commit("b", &["a"]), commit("a", &[])],
         );
 
-        assert!(repo_commit_is_ancestor_of_head(
-            &repo,
-            &CommitId("a".into())
-        ));
+        assert!(commit_actions(&repo, &CommitId("a".into())).in_head);
     }
 
     #[test]
@@ -663,20 +567,14 @@ mod tests {
             vec![commit("b", &["a"]), commit("a", &[])],
         );
 
-        assert!(!repo_commit_is_ancestor_of_head(
-            &repo,
-            &CommitId("x".into())
-        ));
+        assert!(!commit_actions(&repo, &CommitId("x".into())).in_head);
     }
 
     #[test]
     fn no_head_commit_is_not_ancestor() {
         let repo = repo_state();
 
-        assert!(!repo_commit_is_ancestor_of_head(
-            &repo,
-            &CommitId("a".into())
-        ));
+        assert!(!commit_actions(&repo, &CommitId("a".into())).in_head);
     }
 
     #[test]
@@ -687,13 +585,7 @@ mod tests {
             vec![commit("c", &["b"]), commit("b", &[])],
         );
 
-        assert!(repo_commit_is_ancestor_of_head(
-            &repo,
-            &CommitId("b".into())
-        ));
-        assert!(!repo_commit_is_ancestor_of_head(
-            &repo,
-            &CommitId("missing".into())
-        ));
+        assert!(commit_actions(&repo, &CommitId("b".into())).in_head);
+        assert!(!commit_actions(&repo, &CommitId("missing".into())).in_head);
     }
 }

@@ -212,22 +212,6 @@ fn push_view_entries(
 fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextMenuItem {
     use crate::view::branch_ops;
     use gitcomet_state::msg::BranchOp;
-    let entry = |label: &'static str, icon: &'static str, offer: branch_ops::Offer<BranchOp>| {
-        let (disabled_reason, op) = match offer {
-            Ok(op) => (None, Some(op)),
-            Err(reason) => (Some(reason), None),
-        };
-        ContextMenuItem::Entry {
-            label: label.into(),
-            icon: Some(icon.into()),
-            shortcut: None,
-            action: Box::new(match op {
-                Some(op) => ContextMenuAction::BranchOp { repo_id, op },
-                None => ContextMenuAction::FetchAll { repo_id },
-            }),
-            disabled_reason,
-        }
-    };
     let mut items = Vec::new();
     let mut details = FxHashMap::default();
     for (label, fetch) in [
@@ -240,13 +224,15 @@ fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextM
         {
             details.insert(items.len(), format!("Updates {}", path.display()).into());
         }
-        items.push(entry(
+        items.push(branch_op_entry(
+            repo_id,
             label,
             "icons/arrow_down.svg",
             offer.map(BranchOp::FastForward),
         ));
     }
-    items.push(entry(
+    items.push(branch_op_entry(
+        repo_id,
         "Push branch",
         "icons/arrow_up.svg",
         branch_ops::push_branch(repo, name).map(BranchOp::Push),
@@ -756,7 +742,7 @@ mod tests {
                     } => (
                         label.to_string(),
                         disabled_reason.as_ref().map(|reason| reason.to_string()),
-                        matches!(**action, ContextMenuAction::BranchOp { .. }),
+                        matches!(**action, ContextMenuAction::BranchOp { op: Some(_), .. }),
                     ),
                     _ => panic!("only entries"),
                 })

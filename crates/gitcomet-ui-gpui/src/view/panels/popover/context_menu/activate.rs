@@ -1512,7 +1512,9 @@ impl PopoverHost {
                 self.store.dispatch(Msg::DeleteTag { repo_id, name });
             }
             ContextMenuAction::BranchOp { repo_id, op } => {
-                self.store.dispatch(Msg::BranchOp { repo_id, op });
+                if let Some(op) = op {
+                    self.store.dispatch(Msg::BranchOp { repo_id, op });
+                }
             }
             ContextMenuAction::PushTag {
                 repo_id,

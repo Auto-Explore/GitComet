@@ -65,6 +65,24 @@ mod worktree;
 mod worktree_file;
 mod worktree_section;
 
+fn branch_op_entry(
+    repo_id: RepoId,
+    label: &'static str,
+    icon: &'static str,
+    offer: crate::view::branch_ops::Offer<gitcomet_state::msg::BranchOp>,
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: label.into(),
+        icon: Some(icon.into()),
+        shortcut: None,
+        disabled_reason: offer.as_ref().err().cloned(),
+        action: Box::new(ContextMenuAction::BranchOp {
+            repo_id,
+            op: offer.ok(),
+        }),
+    }
+}
+
 fn external_diff_entry(
     repo_id: RepoId,
     target: DiffTarget,
