@@ -21,7 +21,7 @@ pub(in crate::view) struct IRebaseViewState {
     pub(in crate::view) scroll: Option<gpui::ListState>,
     /// (content-hash, item-count) the `scroll` ListState was last synced to.
     pub(in crate::view) list_sig: (u64, usize),
-    /// (ix_a, ix_b, version) — the two data-indices swapped by ▲/▼; drives fade-in animation.
+    /// The two row indices swapped by the move buttons and the fade-in animation version.
     pub(in crate::view) reorder_anim: Option<(usize, usize, u32)>,
 }
 

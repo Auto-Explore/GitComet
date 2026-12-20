@@ -277,8 +277,7 @@ fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
         settings_cx.simulate_click(bounds.center(), Modifiers::default());
         settings_cx.run_until_parked();
     };
-    // Every built-in section has its buttons; Worktrees is first, so its ▲
-    // moves nothing.
+    // Every built-in section has move buttons. Worktrees is already first.
     crate::view::test_support::redraw(&mut settings_cx);
     for section in SidebarSection::DEFAULT_ORDER {
         for way in ["up", "down"] {

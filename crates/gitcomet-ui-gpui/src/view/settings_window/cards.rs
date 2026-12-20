@@ -2131,7 +2131,7 @@ impl SettingsWindowView {
         )
     }
 
-    /// The ▲ and ▼ that move a built-in section, or two blanks of their size
+    /// The buttons that move a built-in section up or down, or two blanks of their size
     /// that keep the other rows' labels in line.
     fn sidebar_section_move_buttons(
         &self,

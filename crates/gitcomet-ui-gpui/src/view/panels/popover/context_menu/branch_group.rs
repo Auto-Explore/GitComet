@@ -58,9 +58,9 @@ pub(super) fn model(
         label: if collapsed { "Expand" } else { "Collapse" }.into(),
         icon: Some(
             if collapsed {
-                "icons/chevron_right.svg"
-            } else {
                 "icons/chevron_down.svg"
+            } else {
+                "icons/chevron_up.svg"
             }
             .into(),
         ),
@@ -72,16 +72,8 @@ pub(super) fn model(
         }),
     });
     for (label, icon, collapsed) in [
-        (
-            "Expand all under here",
-            "icons/arrow_down_to_line.svg",
-            false,
-        ),
-        (
-            "Collapse all under here",
-            "icons/arrow_up_to_line.svg",
-            true,
-        ),
+        ("Expand all under here", "icons/chevron_down.svg", false),
+        ("Collapse all under here", "icons/chevron_up.svg", true),
     ] {
         items.push(ContextMenuItem::Entry {
             label: label.into(),

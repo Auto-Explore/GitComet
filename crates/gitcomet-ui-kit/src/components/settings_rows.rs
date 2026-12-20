@@ -457,11 +457,7 @@ pub fn settings_summary_row_with_value_prefix(
                         .child(value.into()),
                 )
                 .child(div().flex_shrink_0().child(svg_icon(
-                    if expanded {
-                        "icons/chevron_down.svg"
-                    } else {
-                        "icons/arrow_right.svg"
-                    },
+                    crate::file_icons::chevron_icon(expanded),
                     theme.colors.foreground.secondary,
                     ui_scale.px(12.0),
                 ))),

@@ -30,9 +30,9 @@ pub(super) fn model(
                 label: if is_expanded { "Collapse" } else { "Expand" }.into(),
                 icon: Some(
                     if is_expanded {
-                        "icons/chevron_down.svg"
+                        "icons/chevron_up.svg"
                     } else {
-                        "icons/chevron_right.svg"
+                        "icons/chevron_down.svg"
                     }
                     .into(),
                 ),
@@ -45,7 +45,7 @@ pub(super) fn model(
             });
             items.push(ContextMenuItem::Entry {
                 label: "Expand all under here".into(),
-                icon: Some("icons/arrow_down_to_line.svg".into()),
+                icon: Some("icons/chevron_down.svg".into()),
                 shortcut: None,
                 disabled_reason: (filtered_by_search).then_some(
                     "Clear the file search to expand or collapse nested folders.".into(),
@@ -58,7 +58,7 @@ pub(super) fn model(
             });
             items.push(ContextMenuItem::Entry {
                 label: "Collapse all under here".into(),
-                icon: Some("icons/arrow_up_to_line.svg".into()),
+                icon: Some("icons/chevron_up.svg".into()),
                 shortcut: None,
                 disabled_reason: (filtered_by_search).then_some(
                     "Clear the file search to expand or collapse nested folders.".into(),

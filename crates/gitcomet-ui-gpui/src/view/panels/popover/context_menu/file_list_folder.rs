@@ -57,9 +57,9 @@ pub(super) fn model(
         label: if collapsed { "Expand" } else { "Collapse" }.into(),
         icon: Some(
             if collapsed {
-                "icons/chevron_right.svg"
-            } else {
                 "icons/chevron_down.svg"
+            } else {
+                "icons/chevron_up.svg"
             }
             .into(),
         ),
@@ -69,14 +69,14 @@ pub(super) fn model(
     });
     items.push(ContextMenuItem::Entry {
         label: "Expand all under here".into(),
-        icon: Some("icons/arrow_down_to_line.svg".into()),
+        icon: Some("icons/chevron_down.svg".into()),
         shortcut: None,
         disabled_reason: None,
         action: collapse_action(false, true),
     });
     items.push(ContextMenuItem::Entry {
         label: "Collapse all under here".into(),
-        icon: Some("icons/arrow_up_to_line.svg".into()),
+        icon: Some("icons/chevron_up.svg".into()),
         shortcut: None,
         disabled_reason: None,
         action: collapse_action(true, true),

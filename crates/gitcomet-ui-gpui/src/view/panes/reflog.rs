@@ -443,7 +443,6 @@ impl ReflogPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let is_current = entry.index == 0;
         let sha = entry.new_id.as_ref();
         let short_sha: SharedString = sha.get(0..8).unwrap_or(sha).to_owned().into();
         let selector: SharedString = SharedString::from(entry.selector.as_ref());
@@ -482,17 +481,18 @@ impl ReflogPaneView {
                     .selected(is_selected, theme.colors.interaction.selected_background),
             )
             .child({
-                let marker = div()
+                let size = reflog_column(ui_scale, REFLOG_MARKER_COLUMN_PX);
+                div()
                     .id(("reflog_row_marker", entry.index))
-                    .w(reflog_column(ui_scale, REFLOG_MARKER_COLUMN_PX))
+                    .size(size)
                     .flex_none()
-                    .text_color(theme.colors.accent.foreground)
-                    .child(if is_current { "▶" } else { "" });
-                if is_current {
-                    marker.gitcomet_tooltip(theme, "Current HEAD position".into())
-                } else {
-                    marker
-                }
+                    .when(entry.index == 0, |marker| {
+                        let color = theme.colors.accent.foreground;
+                        let icon = svg_icon("icons/chevron_right.svg", color, size);
+                        marker
+                            .child(icon.debug_selector(|| "reflog_head_chevron".into()))
+                            .gitcomet_tooltip(theme, "Current HEAD position".into())
+                    })
             })
             .child(
                 div()

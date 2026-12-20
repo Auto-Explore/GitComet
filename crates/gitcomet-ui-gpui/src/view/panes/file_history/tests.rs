@@ -257,7 +257,25 @@ fn down_moves_to_the_next_row(cx: &mut gpui::TestAppContext) {
     let (f, cx) = setup(cx);
     f.open(cx);
     f.ready(cx, PATH);
+    draw(cx);
+    let first = cx
+        .debug_bounds("picker_prompt_selection_chevron_0")
+        .unwrap();
+    assert!(
+        cx.debug_bounds("picker_prompt_selection_chevron_1")
+            .is_none()
+    );
     f.nav(cx, down());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("picker_prompt_selection_chevron_0")
+            .is_none()
+    );
+    let second = cx
+        .debug_bounds("picker_prompt_selection_chevron_1")
+        .unwrap();
+    assert_eq!(first.left(), second.left());
+    assert!(second.top() > first.top());
     assert_eq!(f.selected(cx), Some(id(1)));
     assert_eq!(f.sent(cx).last(), Some(&show_changes(1)));
 }
@@ -276,6 +294,11 @@ fn a_click_with_a_filter_picks_the_clicked_commit(cx: &mut gpui::TestAppContext)
         .expect("the filtered row is rendered");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     assert_eq!(f.selected(cx), Some(id(7)));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("picker_prompt_selection_chevron_7")
+            .is_some()
+    );
     assert_eq!(f.sent(cx).last(), Some(&show_changes(7)));
 }
 
@@ -576,13 +599,13 @@ fn rows_show_summary_monospace_sha_author_and_date(cx: &mut gpui::TestAppContext
             "Commit 000 touching the file"
         );
         assert_eq!(
-            first.items[0].debug_secondary_part_font_families()[1],
+            first.items[0].debug_secondary_part_font_families()[0],
             Some(crate::view::UI_MONOSPACE_FONT_FAMILY)
         );
         assert!(
             first.items[0]
                 .debug_secondary_text()
-                .contains("00000000  •  Alice  •  ")
+                .starts_with("00000000  •  Alice  •  ")
         );
         assert!(first.items[0].debug_secondary_text().ends_with("ago"));
         pane.set_relative_dates(false, cx);

@@ -676,7 +676,7 @@ pub(super) fn apply_sort(
     cx.notify();
 }
 
-/// The `Sort ▾` toggle that sits at the right edge of the query row.
+/// The Sort menu toggle at the right edge of the query row.
 fn sort_toggle(this: &PopoverHost, cx: &mut gpui::Context<PopoverHost>) -> impl IntoElement {
     let theme = AppTheme::current(cx);
     let ui_scale = super::popover_ui_scale(cx);
