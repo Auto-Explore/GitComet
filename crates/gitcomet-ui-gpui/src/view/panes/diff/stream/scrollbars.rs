@@ -126,7 +126,9 @@ impl ScrollbarDriver for StreamScroll {
         let end = offset.abs() >= max;
         self.end_requested.set(end);
         if end {
-            self.list.set_axis_offset(axis, offset);
+            // GPUI rounds the handle's limit, the list keeps the raw size.
+            self.list
+                .set_axis_offset(axis, -self.handle().max_offset().y);
             return;
         }
         // The scrollbar asks for the thumb's place on the track; the offset

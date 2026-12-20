@@ -46,6 +46,25 @@ fn revealing_the_first_edit_leaves_room_to_scroll_past_it(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn an_edit_clamped_to_the_old_end_allows_scrolling_when_the_next_file_grows(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = viewport::files(cx, 2);
+    load_edit(cx, &view, "dir/0000.txt", 1000, 999);
+    wait_until(cx, "first edit", |cx| {
+        stream_scroll(cx, &view).0 > px(8000.)
+    });
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    assert!(painted_thumb(cx).bottom() >= bar.bottom() - px(8.));
+    load_edit(cx, &view, "dir/0001.txt", 1000, 999);
+    wait_until(cx, "second file", |cx| {
+        let (_, tops) = stream_scroll(cx, &view);
+        tops[2] - tops[1] > px(10000.)
+    });
+    assert!(painted_thumb(cx).bottom() < bar.bottom() - px(8.));
+}
+
+#[gpui::test]
 fn files_loading_around_the_viewport_move_neither_the_thumb_nor_the_map(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 200);
     let (_, tops) = stream_scroll(cx, &view);

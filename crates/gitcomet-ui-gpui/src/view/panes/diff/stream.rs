@@ -976,6 +976,9 @@ impl DiffStreamView {
         });
         let end = tops.last().copied().unwrap_or_default();
         let top = if self.follow_end {
+            // Once at the end, a key that cannot scroll any farther must
+            // not reapply the file we left to get here.
+            self.anchor = None;
             end
         } else {
             anchored.unwrap_or(self.placed)
@@ -2069,12 +2072,15 @@ impl Render for DiffStreamView {
         let max = (tops.last().copied().unwrap_or_default()
             - self.scroll.handle().bounds().size.height)
             .max(px(0.0));
-        if placement.requested {
-            // A jump can land beyond the old estimates. Use the same
-            // layout for its offset and the thumb's range.
-            self.scroll.settle_thumb(None, view_top, max);
-        } else {
-            self.scroll.settle_thumb(thumb, view_top, max);
+        // A jump can land beyond the old estimates, or be clamped to
+        // their end until the next file loads. Give the thumb room to
+        // move past the selection once there is more to read.
+        let was_clamped =
+            self.selection == Selection::HoldFile && thumb == Some(1.) && view_top < max;
+        let hold_thumb = !placement.requested && !was_clamped;
+        self.scroll
+            .settle_thumb(thumb.filter(|_| hold_thumb), view_top, max);
+        if !placement.requested {
             self.minimap.shift(view_top - scrolled_to);
         }
         self.tops = tops.clone();
@@ -2191,6 +2197,10 @@ impl DiffStreamView {
     /// The first pixel shown.
     pub(in crate::view) fn scroll_top(&self) -> Pixels {
         -self.scroll.handle().offset().y
+    }
+
+    pub(in crate::view) fn list_scroll_handle(&self) -> gpui::UniformListScrollHandle {
+        self.scroll.list.clone()
     }
 
     /// Scrolls so `top` is the first pixel shown.

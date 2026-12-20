@@ -63,6 +63,12 @@ fn assert_follows_last_file(cx: &mut VisualTestContext, view: &Entity<GitCometVi
     let (top, tops) = stream_scroll(cx, view);
     let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
     assert!((top + viewport - tops[40]).abs() <= px(1.0));
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+        stream.update(app, |stream, cx| assert!(stream.scroll_key("pagedown", cx)));
+    });
+    draw_and_drain_test_window(cx);
+    assert_eq!(stream_scroll(cx, view).0, top);
     scroll_stream_to(cx, view, top - px(200.0));
     assert_eq!(stream_scroll(cx, view).0, top - px(200.0));
 }
@@ -108,6 +114,14 @@ fn dragging_to_the_bottom_follows_the_last_file_as_it_loads(cx: &mut TestAppCont
 fn clicking_the_bottom_of_the_track_follows_the_last_file_as_it_loads(cx: &mut TestAppContext) {
     let (view, cx) = files(cx, 40);
     let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    // GPUI rounds the scroll limit to two decimals, but the list keeps the
+    // full content height. Exercise a click on a fractional last pixel.
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        let list = stream.list_scroll_handle();
+        let mut state = list.0.borrow_mut();
+        state.last_item_size.as_mut().unwrap().contents.height += px(0.003);
+    });
     let end = point(bar.right() - px(8.), bar.bottom() - px(6.));
     cx.simulate_mouse_down(end, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
