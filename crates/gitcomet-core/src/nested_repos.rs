@@ -6,6 +6,7 @@
 
 use crate::services::CancellationToken;
 use std::collections::{BTreeMap, VecDeque};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// Folder names that never hold a nested repository worth offering: build
@@ -95,11 +96,6 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 /// Walks `root` breadth-first and returns the repositories inside it.
-///
-/// A folder that holds a `.git` entry, a directory or a file, is a repository:
-/// it is reported and not descended into. Symbolic links are never followed,
-/// unreadable folders are skipped, and `root` itself is never reported. A
-/// cancelled scan returns what it found so far, marked truncated.
 pub fn scan_nested_repos(
     root: &Path,
     limits: NestedScanLimits,
@@ -143,7 +139,7 @@ pub fn scan_nested_repos(
             }
             let path = entry.path();
             let child_depth = depth + 1;
-            if path.join(".git").symlink_metadata().is_ok() {
+            if is_repository_root(&path) {
                 let canonical = crate::path_utils::canonicalize_or_original(path.clone());
                 let Some(relative_path) = relative_path(&root, &canonical) else {
                     continue;
@@ -168,6 +164,60 @@ pub fn scan_nested_repos(
     let mut repos: Vec<NestedRepo> = found.into_values().collect();
     repos.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     NestedScan { repos, truncated }
+}
+
+fn is_repository_root(path: &Path) -> bool {
+    repository_storage(path)
+        .is_some_and(|dir| dir.join("objects").is_dir() && dir.join("refs").is_dir())
+}
+
+fn repository_storage(path: &Path) -> Option<PathBuf> {
+    let dot_git = path.join(".git");
+    let entry = dot_git.symlink_metadata().ok()?;
+    let git_dir = if entry.is_dir() {
+        dot_git
+    } else if entry.is_file() {
+        let target = gix_discover::path::from_gitdir_file(&dot_git).ok()?;
+        target.symlink_metadata().ok()?.is_dir().then_some(target)?
+    } else {
+        return None;
+    };
+    if !has_valid_head(&git_dir) {
+        return None;
+    }
+    match read_worktree_path(&git_dir.join("commondir")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(git_dir),
+        Ok(common_dir) => {
+            if entry.is_dir() {
+                read_worktree_path(&git_dir.join("gitdir")).ok()?;
+            }
+            Some(common_dir)
+        }
+        Err(_) => None,
+    }
+}
+
+fn read_worktree_path(path: &Path) -> io::Result<PathBuf> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    gix_discover::path::from_plain_file_relative_to_file(path).ok_or(io::ErrorKind::NotFound)?
+}
+
+fn has_valid_head(git_dir: &Path) -> bool {
+    const HEAD_PREFIX_BYTES: u64 = 256;
+    let Ok(file) = crate::filesystem::open_regular_file(&git_dir.join("HEAD")) else {
+        return false;
+    };
+    let mut head = Vec::new();
+    if file.take(HEAD_PREFIX_BYTES).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    let head = head.trim_ascii_end();
+    if let Some(target) = head.strip_prefix(b"ref:") {
+        return target.trim_ascii_start().starts_with(b"refs/");
+    }
+    matches!(head.len(), 40 | 64) && head.iter().all(u8::is_ascii_hexdigit)
 }
 
 fn relative_path(root: &Path, path: &Path) -> Option<String> {

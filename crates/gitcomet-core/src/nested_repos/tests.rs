@@ -2,7 +2,10 @@ use super::*;
 use std::fs;
 
 fn repo_dir(root: &Path, relative: &str) {
-    fs::create_dir_all(root.join(relative).join(".git")).unwrap();
+    let git_dir = root.join(relative).join(".git");
+    fs::create_dir_all(git_dir.join("objects")).unwrap();
+    fs::create_dir(git_dir.join("refs")).unwrap();
+    fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
 }
 
 fn relative_paths(scan: &NestedScan) -> Vec<&str> {
@@ -20,16 +23,87 @@ fn scan(root: &Path) -> NestedScan {
 fn finds_git_directories_and_git_files_but_not_the_root() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    fs::create_dir(root.join(".git")).unwrap();
+    repo_dir(root, "");
     repo_dir(root, "services/api");
-    fs::create_dir_all(root.join("worktree")).unwrap();
-    fs::write(root.join("worktree/.git"), "gitdir: /elsewhere\n").unwrap();
+    let private = root.join(".git/worktrees/worktree");
+    fs::create_dir_all(&private).unwrap();
+    fs::write(private.join("HEAD"), "ref: refs/heads/topic\n").unwrap();
+    fs::write(private.join("commondir"), "../..\n").unwrap();
+    fs::create_dir(root.join("worktree")).unwrap();
+    fs::write(
+        root.join("worktree/.git"),
+        "gitdir: ../.git/worktrees/worktree\n",
+    )
+    .unwrap();
 
     let found = scan(root);
     assert_eq!(relative_paths(&found), ["services/api", "worktree"]);
     assert!(!found.truncated);
     let canonical = crate::path_utils::canonicalize_or_original(root.join("services/api"));
     assert!(same_path(&found.repos[0].root, &canonical));
+}
+
+#[test]
+fn empty_git_directories_are_not_repositories_and_do_not_hide_descendants() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    repo_dir(root, "");
+    fs::create_dir_all(root.join("desktop/.git")).unwrap();
+    fs::create_dir_all(root.join("infra/.git")).unwrap();
+    assert_eq!(scan(root), NestedScan::default());
+
+    repo_dir(root, "desktop/tools");
+    assert_eq!(relative_paths(&scan(root)), ["desktop/tools"]);
+}
+
+#[test]
+fn ignores_incomplete_git_directories_and_invalid_git_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("partial/.git")).unwrap();
+    fs::write(root.join("partial/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    for (name, contents) in [
+        ("malformed", "not a gitfile\n"),
+        ("missing", "gitdir: ../missing-target\n"),
+        ("incomplete", "gitdir: ../partial/.git\n"),
+    ] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join(".git"), contents).unwrap();
+    }
+    assert_eq!(scan(root), NestedScan::default());
+}
+
+#[test]
+fn a_git_directory_with_shared_storage_needs_a_worktree_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    repo_dir(root, "");
+    let private = root.join("shared/.git");
+    fs::create_dir_all(&private).unwrap();
+    fs::write(private.join("HEAD"), "ref: refs/heads/topic\n").unwrap();
+    fs::write(private.join("commondir"), "../../.git\n").unwrap();
+    assert_eq!(scan(root), NestedScan::default());
+
+    fs::write(private.join("gitdir"), "../.git\n").unwrap();
+    assert_eq!(relative_paths(&scan(root)), ["shared"]);
+}
+
+#[test]
+fn recognizes_symbolic_and_detached_heads_but_skips_broken_ones() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for (name, head) in [
+        ("empty", String::new()),
+        ("garbage", "not a reference".into()),
+        ("short", "a".repeat(12)),
+        ("sha1", "a".repeat(40)),
+        ("sha256", "b".repeat(64)),
+        ("reftable", "ref: refs/heads/.invalid".into()),
+    ] {
+        repo_dir(root, name);
+        fs::write(root.join(name).join(".git/HEAD"), format!("{head}\n")).unwrap();
+    }
+    assert_eq!(relative_paths(&scan(root)), ["reftable", "sha1", "sha256"]);
 }
 
 #[test]
@@ -75,6 +149,16 @@ fn never_follows_symbolic_links() {
     let temp = tempfile::tempdir().unwrap();
     repo_dir(temp.path(), "real");
     std::os::unix::fs::symlink(temp.path().join("real"), temp.path().join("link")).unwrap();
+    fs::create_dir(temp.path().join("alias")).unwrap();
+    std::os::unix::fs::symlink(
+        temp.path().join("real/.git"),
+        temp.path().join("alias/.git"),
+    )
+    .unwrap();
+    let linked = temp.path().join("linked-head/.git");
+    fs::create_dir_all(linked.join("objects")).unwrap();
+    fs::create_dir(linked.join("refs")).unwrap();
+    std::os::unix::fs::symlink(temp.path().join("real/.git/HEAD"), linked.join("HEAD")).unwrap();
     fs::create_dir(temp.path().join("loop")).unwrap();
     std::os::unix::fs::symlink(temp.path(), temp.path().join("loop/back")).unwrap();
     assert_eq!(relative_paths(&scan(temp.path())), ["real"]);
