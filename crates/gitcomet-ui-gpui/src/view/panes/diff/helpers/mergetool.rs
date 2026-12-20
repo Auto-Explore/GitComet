@@ -57,13 +57,20 @@ pub(in crate::view::panes::diff) fn checked_out_conflict_side(
     use std::process::Stdio;
 
     let relative = gitcomet_core::path_utils::validated_repo_relative_path(path)?;
-    let mut hash = gitcomet_core::process::git_command()
-        .current_dir(workdir)
-        .args(["hash-object", "--no-filters", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    // Git inside the distribution for a WSL repository: Windows Git would
+    // refuse its owner, or apply Windows line endings to a Linux checkout.
+    let git = |args: &[&std::ffi::OsStr]| {
+        gitcomet_core::wsl::git_command_in(workdir, args).map_err(std::io::Error::other)
+    };
+    let mut hash = git(&[
+        "hash-object".as_ref(),
+        "--no-filters".as_ref(),
+        "--stdin".as_ref(),
+    ])?
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()?;
     let written = hash.stdin.take().expect("piped stdin").write_all(bytes);
     let oid = git_stdout(hash.wait_with_output()?)?;
     written?;
@@ -80,12 +87,14 @@ pub(in crate::view::panes::diff) fn checked_out_conflict_side(
         }
         filter_path.push(component.as_os_str());
     }
-    let output = gitcomet_core::process::git_command()
-        .current_dir(workdir)
-        .args(["--no-replace-objects", "cat-file", "--filters"])
-        .arg(filter_path)
-        .arg(oid)
-        .output()?;
+    let output = git(&[
+        "--no-replace-objects".as_ref(),
+        "cat-file".as_ref(),
+        "--filters".as_ref(),
+        &filter_path,
+        oid.as_ref(),
+    ])?
+    .output()?;
     git_stdout(output)
 }
 

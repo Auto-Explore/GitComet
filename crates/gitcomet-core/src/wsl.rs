@@ -371,6 +371,12 @@ pub fn git_program(location: &WslLocation) -> String {
         .map_or_else(|| "git".to_owned(), |(_, program)| program.clone())
 }
 
+/// The Linux Git chosen for exactly this repository folder, not inherited.
+pub fn chosen_git_program(location: &WslLocation) -> Option<String> {
+    let programs = git_programs().read().unwrap_or_else(|err| err.into_inner());
+    programs.get(&program_key(location)).cloned()
+}
+
 fn program_key(location: &WslLocation) -> String {
     format!(
         "{}:{}",
@@ -437,6 +443,69 @@ pub fn routed_distro(cmd: &Command) -> Option<String> {
 
 pub fn is_routed(cmd: &Command) -> bool {
     routed_distro(cmd).is_some()
+}
+
+/// The arguments Git itself receives: a routed command's after its
+/// `wsl.exe` prefix, so code that reads a Git command line (its subcommand,
+/// a label) sees the same thing for routed and ordinary commands.
+pub fn git_args(cmd: &Command) -> std::process::CommandArgs<'_> {
+    let mut args = cmd.get_args();
+    if is_routed(cmd) {
+        for _ in 0..ROUTING_ARGS {
+            args.next();
+        }
+    }
+    args
+}
+
+/// The Git program a command starts: the program inside the distribution
+/// for a routed command.
+pub fn git_program_of(cmd: &Command) -> &OsStr {
+    if is_routed(cmd) {
+        cmd.get_args()
+            .nth(ROUTING_ARGS - 1)
+            .unwrap_or(OsStr::new("git"))
+    } else {
+        cmd.get_program()
+    }
+}
+
+/// Git run in `workdir` with `args`, ready to start: inside its distribution
+/// when `workdir` is on the WSL share, with every path translated.
+pub fn git_command_in<I, S>(workdir: &Path, args: I) -> Result<Command, OtherDistroPath>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = match routing_location(workdir) {
+        Some(location) => {
+            let mut command = wsl_git_command(&location);
+            command.arg("-C").arg(workdir);
+            command
+        }
+        None => {
+            let mut command = crate::process::git_command();
+            command.current_dir(workdir);
+            command
+        }
+    };
+    command.args(args);
+    prepare_routed_command(command)
+}
+
+/// Whether `path`, a file on the WSL share, is executable in its
+/// distribution. Windows sees no Linux permissions over the share, so this
+/// asks the distribution; `None` for a path that is not on the share.
+pub fn is_executable_in_distro(path: &Path) -> Option<bool> {
+    let location = routing_location(path)?;
+    let mut command = wsl_command(&location.distro, "test");
+    command
+        .arg("-x")
+        .arg(&location.linux_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    Some(command.status().is_ok_and(|status| status.success()))
 }
 
 fn is_wsl_program(program: &OsStr) -> bool {

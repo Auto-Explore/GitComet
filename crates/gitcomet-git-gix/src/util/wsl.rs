@@ -56,18 +56,20 @@ pub(super) struct WslRoute {
 impl WslRoute {
     pub(super) fn of(cmd: &Command) -> Option<Self> {
         let distro = core_wsl::routed_distro(cmd)?;
-        let program = cmd
-            .get_args()
-            .nth(5)
-            .map_or_else(|| "git".into(), |arg| arg.to_string_lossy().into_owned());
+        let program = core_wsl::git_program_of(cmd).to_string_lossy().into_owned();
         Some(Self { distro, program })
     }
 }
 
+/// `wsl.exe`'s own exit code when it could not start the program; Linux
+/// programs cannot exit with it.
+const WSL_FAILED: i32 = -1;
+
 /// A command's joined output as GitComet shows it. When `wsl.exe` failed
-/// before Git started, it wrote a UTF-16 message to stdout (or stderr): that
-/// message, decoded and explained, becomes stderr. Stdout is only looked at
-/// for a failed command: a successful one may print a UTF-16 file.
+/// before Git started, it wrote a UTF-16 message to stdout or stderr: that
+/// message, decoded and explained, becomes stderr. A successful command keeps
+/// its output, which may be a UTF-16 file; a warning `wsl.exe` printed on the
+/// way is only decoded so it reads as text.
 pub(super) fn explain_wsl_output<E>(
     route: &Option<WslRoute>,
     status: ExitStatus,
@@ -78,32 +80,44 @@ pub(super) fn explain_wsl_output<E>(
     let Some(route) = route else {
         return (stdout, stderr);
     };
-    let message = core_wsl::decode_wsl_message(&stderr).or_else(|| {
-        (!status.success())
-            .then(|| core_wsl::decode_wsl_message(&stdout))
-            .flatten()
-    });
+    if status.success() {
+        let stderr = core_wsl::decode_wsl_message(&stderr).map_or(stderr, String::into_bytes);
+        return (stdout, stderr);
+    }
+    let message =
+        core_wsl::decode_wsl_message(&stderr).or_else(|| core_wsl::decode_wsl_message(&stdout));
     match message {
         Some(message) => (Vec::new(), route.explain(&message)),
+        None if status.code() == Some(WSL_FAILED) && stderr.is_empty() => {
+            (Vec::new(), route.explain(""))
+        }
         None => (stdout, stderr),
     }
 }
 
-/// [`explain_wsl_output`] for a command whose stdout was parsed as it came.
+/// [`explain_wsl_output`] for a command whose stdout was parsed as it came,
+/// so a message `wsl.exe` wrote there is gone: its exit code still says so.
 pub(super) fn explain_wsl_stderr<E>(
     route: &Option<WslRoute>,
+    status: ExitStatus,
     stderr: std::result::Result<Vec<u8>, E>,
 ) -> Vec<u8> {
     let stderr = stderr.unwrap_or_default();
-    match (route, core_wsl::decode_wsl_message(&stderr)) {
-        (Some(route), Some(message)) => route.explain(&message),
-        _ => stderr,
+    let Some(route) = route else {
+        return stderr;
+    };
+    match core_wsl::decode_wsl_message(&stderr) {
+        Some(message) if status.success() => message.into_bytes(),
+        Some(message) => route.explain(&message),
+        None if status.code() == Some(WSL_FAILED) && stderr.is_empty() => route.explain(""),
+        None => stderr,
     }
 }
 
 impl WslRoute {
     fn explain(&self, message: &str) -> Vec<u8> {
-        core_wsl::describe_wsl_failure(&self.distro, &self.program, message).into_bytes()
+        let text = core_wsl::describe_wsl_failure(&self.distro, &self.program, message);
+        text.trim_end().as_bytes().to_vec()
     }
 }
 
@@ -241,6 +255,50 @@ mod tests {
     }
 
     #[test]
+    fn routed_network_commands_are_recognised_for_prompts_and_lfs_progress() {
+        let location = location();
+        for subcommand in ["fetch", "push", "pull", "clone"] {
+            let mut cmd = git_workdir_cmd_at(&location.share_path(), Some(&location));
+            cmd.arg(subcommand);
+            let (cmd, _) = prepare_git_command(cmd).unwrap();
+            assert!(super::super::command_may_require_auth(&cmd), "{subcommand}");
+        }
+        let mut push = git_workdir_cmd_at(&location.share_path(), Some(&location));
+        push.arg("push");
+        let (push, _) = prepare_git_command(push).unwrap();
+        assert!(super::super::trace2::may_transfer_lfs_content(&push));
+        let mut status = git_workdir_cmd_at(&location.share_path(), Some(&location));
+        status.arg("status");
+        let (status, _) = prepare_git_command(status).unwrap();
+        assert!(!super::super::command_may_require_auth(&status));
+        let mut config = git_workdir_cmd_at(&location.share_path(), Some(&location));
+        config.args(["config", "--get", "user.name"]);
+        let (config, _) = prepare_git_command(config).unwrap();
+        assert!(super::super::trace2::command_is_known_hook_free(&config));
+    }
+
+    #[test]
+    fn a_routed_submodule_path_keeps_its_brackets_as_they_are() {
+        let location = location();
+        let routed = git_workdir_cmd_at(&location.share_path(), Some(&location));
+        let path = Path::new("vendor/[z]");
+        assert_eq!(
+            super::super::submodule_script_path(path, &routed),
+            path.as_os_str()
+        );
+        let ordinary = git_workdir_cmd_at(Path::new("/work/repo"), None);
+        let expected = if cfg!(windows) {
+            ".\\vendor/[z]"
+        } else {
+            "vendor/[z]"
+        };
+        assert_eq!(
+            super::super::submodule_script_path(path, &ordinary),
+            std::ffi::OsStr::new(expected)
+        );
+    }
+
+    #[test]
     fn a_folder_outside_wsl_runs_git_as_usual() {
         let cmd = git_workdir_cmd_at(Path::new("/work/repo"), None);
         let (cmd, route) = prepare_git_command(cmd).unwrap();
@@ -300,7 +358,40 @@ mod tests {
         let file = utf16("a UTF-16 file Git printed");
         let (stdout, stderr) =
             explain_wsl_output::<()>(&route, ok, Ok(file.clone()), Ok(Vec::new()));
-        assert_eq!((stdout, stderr), (file, Vec::new()));
+        assert_eq!((stdout, stderr), (file.clone(), Vec::new()));
+        // A warning wsl.exe prints on a successful run keeps Git's output.
+        let warning =
+            utf16("wsl: A localhost proxy configuration was detected but not mirrored into WSL.");
+        let (stdout, stderr) = explain_wsl_output::<()>(
+            &route,
+            ok,
+            Ok(b"git version 2.53.0\n".to_vec()),
+            Ok(warning.clone()),
+        );
+        assert_eq!(stdout, b"git version 2.53.0\n");
+        assert!(
+            String::from_utf8(stderr)
+                .unwrap()
+                .starts_with("wsl: A localhost proxy")
+        );
+        assert_eq!(
+            explain_wsl_stderr::<()>(&route, ok, Ok(warning)),
+            "wsl: A localhost proxy configuration was detected but not mirrored into WSL."
+                .as_bytes()
+        );
+        // A failure of wsl.exe whose message went to a parsed stdout still
+        // says WSL failed, from its exit code.
+        let explained = explain_wsl_stderr::<()>(&route, failed(), Ok(Vec::new()));
+        assert_eq!(
+            String::from_utf8(explained).unwrap(),
+            "WSL could not run Git in Ubuntu."
+        );
+        let (_, stderr) =
+            explain_wsl_output::<()>(&route, failed(), Ok(Vec::new()), Ok(Vec::new()));
+        assert_eq!(
+            String::from_utf8(stderr).unwrap(),
+            "WSL could not run Git in Ubuntu."
+        );
         let (stdout, _) =
             explain_wsl_output::<()>(&None, failed(), Ok(message.clone()), Ok(Vec::new()));
         assert_eq!(stdout, message);

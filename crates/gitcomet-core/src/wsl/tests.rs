@@ -264,6 +264,40 @@ fn a_routed_command_translates_its_paths_and_forwards_its_variables() {
 }
 
 #[test]
+fn code_reading_a_git_command_line_sees_past_the_wsl_prefix() {
+    let location = parse_wsl_path(r"\\wsl.localhost\Ubuntu\home\me\repo").unwrap();
+    let mut routed = wsl_command(&location.distro, "/opt/git/bin/git");
+    routed.args(["-C", "/home/me/repo", "fetch"]);
+    let args: Vec<_> = git_args(&routed).collect();
+    assert_eq!(args, ["-C", "/home/me/repo", "fetch"]);
+    assert_eq!(git_program_of(&routed), "/opt/git/bin/git");
+    let mut plain = Command::new("git");
+    plain.arg("status");
+    assert_eq!(git_args(&plain).collect::<Vec<_>>(), ["status"]);
+    assert_eq!(git_program_of(&plain), "git");
+}
+
+#[cfg(windows)]
+#[test]
+fn git_in_a_share_folder_runs_in_its_distribution() {
+    let command = git_command_in(
+        Path::new(r"\\wsl.localhost\Ubuntu\home\me\repo"),
+        ["cat-file", "--filters"],
+    )
+    .unwrap();
+    assert_eq!(command.get_program(), WSL_EXE);
+    let args: Vec<_> = git_args(&command).collect();
+    assert!(
+        args.windows(2).any(|pair| pair == ["-C", "/home/me/repo"]),
+        "{args:?}"
+    );
+    assert_eq!(args[args.len() - 2..], ["cat-file", "--filters"]);
+    let local = git_command_in(Path::new(r"C:\work"), ["status"]).unwrap();
+    assert_ne!(local.get_program(), WSL_EXE);
+    assert_eq!(local.get_current_dir(), Some(Path::new(r"C:\work")));
+}
+
+#[test]
 fn ordinary_commands_are_left_alone() {
     let mut cmd = Command::new("git");
     cmd.arg(r"C:\Temp\x").env("GIT_DIR", "x");

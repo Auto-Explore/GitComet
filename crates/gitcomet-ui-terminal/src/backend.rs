@@ -277,7 +277,19 @@ pub fn spawn_alacritty_terminal_with_args(
     ];
     if !shell_args.is_empty() {
         // Lets the terminal description cross into a WSL distribution.
-        let names: Vec<String> = env.iter().map(|(name, _)| format!("{name}/u")).collect();
+        // The user's own entries are kept.
+        let mut names: Vec<String> = std::env::var("WSLENV")
+            .ok()
+            .into_iter()
+            .flat_map(|inherited| {
+                inherited
+                    .split(':')
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        names.extend(env.iter().map(|(name, _)| format!("{name}/u")));
         env.push(("WSLENV".to_string(), names.join(":")));
     }
 
