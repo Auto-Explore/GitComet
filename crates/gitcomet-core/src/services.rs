@@ -2188,6 +2188,26 @@ pub trait GitRepository: Send + Sync {
         Ok(last)
     }
 
+    fn fast_forward_branch_with_output(
+        &self,
+        _request: &crate::branch_ops::FastForwardBranch,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "fast-forwarding a branch without checkout",
+        )))
+    }
+
+    /// Publishes a branch tip, or one of its ancestors, through an exact
+    /// lease. Refuses a push that would drop remote commits.
+    fn push_branch_to_with_output(
+        &self,
+        _request: &crate::branch_ops::PushBranchTo,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "pushing a branch without checkout",
+        )))
+    }
+
     fn pull_branch_with_output(&self, _remote: &str, _branch: &str) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "pulling a specific remote branch is not implemented for this backend",
