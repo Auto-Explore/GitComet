@@ -268,7 +268,7 @@ fn linked_worktree_cleanup_needs_exclusive_access_even_when_resuming() {
             finished_locally: None,
         })
     };
-    assert!(!finish(plan.clone()).may_clean_up_worktree());
+    assert!(!finish(plan.clone()).requires_exclusive_worktree_access());
     for step in [
         FlowStep::RemoveWorktree {
             branch: options.branch.clone(),
@@ -280,13 +280,13 @@ fn linked_worktree_cleanup_needs_exclusive_access_even_when_resuming() {
         },
     ] {
         plan.steps[0] = step;
-        assert!(finish(plan.clone()).may_clean_up_worktree());
+        assert!(finish(plan.clone()).requires_exclusive_worktree_access());
     }
     let resume = kind(GitFlowCommandKind::Continue {
         worktree_cleanup: None,
         finished_locally: None,
     });
-    assert!(resume.may_clean_up_worktree());
+    assert!(resume.requires_exclusive_worktree_access());
 }
 
 #[test]

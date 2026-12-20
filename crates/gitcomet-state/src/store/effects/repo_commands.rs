@@ -1,5 +1,5 @@
 use crate::model::{AppState, Loadable, SubmoduleTrustPromptOperation};
-use crate::msg::{InternalMsg, Msg, RepoCommandKind, SubmodulePushCheck};
+use crate::msg::{BranchOp, InternalMsg, Msg, RepoCommandKind, SubmodulePushCheck};
 use crate::msg::{RepoCommandEffect, WorktreeRemoval, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
@@ -13,7 +13,8 @@ use gitcomet_core::services::{
     SubmoduleTrustTarget, TagKind, TagSigning, WorktreeCheckout,
 };
 use gitcomet_core::submodule_push::{
-    SubmodulePushGuard, refuse_unpushed_submodule_pointers_at_head,
+    SubmodulePushGuard, refuse_unpushed_submodule_pointers,
+    refuse_unpushed_submodule_pointers_at_head,
 };
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -232,6 +233,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
         RepoCommandKind::CreateTag { name, target, .. } => format!("{name} at {target}"),
         RepoCommandKind::DeleteTag { name } => name.clone(),
         RepoCommandKind::PushTag { remote, name } => format!("{name} → {remote}"),
+        RepoCommandKind::BranchOp(op) => op.detail(),
         RepoCommandKind::DeleteRemoteTag { remote, name } => format!("{remote}/{name}"),
         RepoCommandKind::AddRemote { name, .. }
         | RepoCommandKind::RemoveRemote { name }
@@ -388,9 +390,7 @@ fn schedule_gated_repo_command<F>(
             let gate = gated.then(|| super::super::mutation_gate::for_repo(repo.as_ref()));
             let (_shared, _exclusive);
             if let Some(gate) = &gate {
-                // A checkout or file save in a linked tab must not run between
-                // validating the worktree and removing or detaching it.
-                if command.may_clean_up_worktree() {
+                if command.requires_exclusive_worktree_access() {
                     _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
                 } else {
                     _shared = gate.read().unwrap_or_else(|error| error.into_inner());
@@ -398,9 +398,19 @@ fn schedule_gated_repo_command<F>(
             }
             let _operation = repo.acquire_operation_lease()?;
             super::super::repository_requirement::check(repo.as_ref(), requirement)?;
-            if command.submodule_push_check() == SubmodulePushCheck::Head {
-                let guard = submodule_push_guard(push_override.as_ref(), command);
-                refuse_unpushed_submodule_pointers_at_head(repo.as_ref(), guard)?;
+            let guard = submodule_push_guard(push_override.as_ref(), command);
+            match command.submodule_push_check() {
+                SubmodulePushCheck::Head => {
+                    refuse_unpushed_submodule_pointers_at_head(repo.as_ref(), guard)?;
+                }
+                SubmodulePushCheck::Tip(tip) => {
+                    refuse_unpushed_submodule_pointers(
+                        repo.as_ref(),
+                        guard,
+                        std::slice::from_ref(tip),
+                    )?;
+                }
+                SubmodulePushCheck::Unchecked | SubmodulePushCheck::FlowPushStep => {}
             }
             run(repo, command)
         },
@@ -2377,6 +2387,32 @@ fn schedule_push_tag(
     );
 }
 
+fn schedule_branch_op(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    op: BranchOp,
+    auth: Option<StagedGitAuth>,
+    push_override: Option<RepoCommandKind>,
+) {
+    schedule_push_command(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        RepoCommandKind::BranchOp(op.clone()),
+        None,
+        push_override,
+        move |repo| {
+            run_with_git_auth(auth, || match &op {
+                BranchOp::FastForward(request) => repo.fast_forward_branch_with_output(request),
+                BranchOp::Push(request) => repo.push_branch_to_with_output(request),
+            })
+        },
+    );
+}
+
 fn schedule_delete_remote_tag(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -3183,6 +3219,15 @@ pub(super) fn schedule(
         RepoCommandEffect::DeleteTag { repo_id, name } => {
             schedule_delete_tag(executor, repos, msg_tx, repo_id, name);
         }
+        RepoCommandEffect::BranchOp { repo_id, op, auth } => schedule_branch_op(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            op,
+            auth,
+            submodule_push_override(thread_state, repo_id),
+        ),
         RepoCommandEffect::PushTag {
             repo_id,
             remote,

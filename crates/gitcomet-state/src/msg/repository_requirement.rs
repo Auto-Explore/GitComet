@@ -221,6 +221,7 @@ impl Msg {
             | Self::CreateTag { repo_id, .. }
             | Self::DeleteTag { repo_id, .. }
             | Self::PushTag { repo_id, .. }
+            | Self::BranchOp { repo_id, .. }
             | Self::DeleteRemoteTag { repo_id, .. }
             | Self::AddRemote { repo_id, .. }
             | Self::RemoveRemote { repo_id, .. }

@@ -3,8 +3,9 @@
 use super::repository_operations::apply_effect_with_state_for_test;
 use super::*;
 use crate::model::{SubmodulePushOverride, UnpushedSubmodulesAnswer, UnpushedSubmodulesPrompt};
-use crate::msg::{GitFlowCommandKind, GitFlowRun, InternalMsg, RepoCommandEffect};
+use crate::msg::{BranchOp, GitFlowCommandKind, GitFlowRun, InternalMsg, RepoCommandEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::branch_ops::PushBranchTo;
 use gitcomet_core::domain::SubmodulePointer;
 use gitcomet_core::services::{ForcePushLease, GitHooks, SafePushAfterCommitTarget};
 use gitcomet_core::submodule_push::UnpushedSubmodulePointers;
@@ -24,6 +25,7 @@ fn head() -> CommitId {
 /// it records each push that reaches Git.
 struct UnpushedSubmoduleRepo {
     inner: DummyRepo,
+    checked_tips: Arc<Mutex<Vec<CommitId>>>,
     pushes: Arc<Mutex<Vec<String>>>,
     submodule_push_fails: bool,
 }
@@ -149,7 +151,11 @@ impl GitRepository for UnpushedSubmoduleRepo {
     }
     fn unpushed_submodule_pointers(&self, tips: &[CommitId]) -> Result<Vec<SubmodulePointer>> {
         assert!(!tips.is_empty(), "the check names what it pushes");
+        self.checked_tips.lock().unwrap().extend_from_slice(tips);
         Ok(vec![pointer()])
+    }
+    fn push_branch_to_with_output(&self, request: &PushBranchTo) -> Result<CommandOutput> {
+        self.record(format!("push {}", request.new_tip))
     }
     fn push_with_output(&self) -> Result<CommandOutput> {
         self.record("push".to_string())
@@ -191,6 +197,7 @@ impl GitRepository for UnpushedSubmoduleRepo {
 struct Fixture {
     repos: RepositoryRuntimes,
     state: AppState,
+    checked_tips: Arc<Mutex<Vec<CommitId>>>,
     pushes: Arc<Mutex<Vec<String>>>,
 }
 
@@ -198,11 +205,13 @@ const REPO: RepoId = RepoId(1);
 
 fn fixture_with(submodule_push_fails: bool) -> Fixture {
     let pushes = Arc::new(Mutex::new(Vec::new()));
+    let checked_tips = Arc::new(Mutex::new(Vec::new()));
     let mut repos = RepositoryRuntimes::default();
     repos.attach_repository_for_test(
         REPO,
         Arc::new(UnpushedSubmoduleRepo {
             inner: DummyRepo::new("/tmp/app"),
+            checked_tips: Arc::clone(&checked_tips),
             pushes: Arc::clone(&pushes),
             submodule_push_fails,
         }),
@@ -220,6 +229,7 @@ fn fixture_with(submodule_push_fails: bool) -> Fixture {
     Fixture {
         repos,
         state,
+        checked_tips,
         pushes,
     }
 }
@@ -353,6 +363,32 @@ fn every_guarded_push_stops_before_git_and_opens_the_prompt() {
             "the prompt says it, not an error banner"
         );
     }
+}
+
+#[test]
+fn a_partial_push_checks_and_retries_only_the_selected_commit() {
+    let mut fixture = fixture();
+    let selected = CommitId("b".repeat(40).into());
+    let op = BranchOp::Push(PushBranchTo {
+        remote: "origin".into(),
+        remote_branch: "topic".into(),
+        expected_remote_tip: Some(CommitId("a".repeat(40).into())),
+        new_tip: selected.clone(),
+        local_branch: "topic".into(),
+        local_tip: head(),
+        set_upstream: false,
+    });
+    fixture.run_msg(Msg::BranchOp {
+        repo_id: REPO,
+        op: op.clone(),
+    });
+    assert_eq!(fixture.prompt().push, RepoCommandKind::BranchOp(op));
+    assert!(fixture.pushes().is_empty());
+
+    fixture.answer(UnpushedSubmodulesAnswer::PushAnyway);
+    assert_eq!(fixture.pushes(), vec![format!("push {selected}")]);
+    assert_eq!(*fixture.checked_tips.lock().unwrap(), vec![selected]);
+    assert_eq!(fixture.state.submodule_push_override, None);
 }
 
 #[test]

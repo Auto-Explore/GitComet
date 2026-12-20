@@ -99,7 +99,7 @@ pub use message::{
 };
 pub(crate) use repo_command_kind::SubmodulePushCheck;
 pub(crate) use repo_command_kind::worktree_checkout_label;
-pub use repo_command_kind::{MergetoolRequest, RepoCommandKind};
+pub use repo_command_kind::{BranchOp, MergetoolRequest, RepoCommandKind};
 pub use repo_external_change::{ChangedPaths, MAX_CHANGED_PATHS, RepoExternalChange};
 pub use repo_path::RepoPath;
 pub use repo_path_list::RepoPathList;

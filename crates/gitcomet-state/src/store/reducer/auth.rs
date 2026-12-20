@@ -493,6 +493,7 @@ pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKi
             annotated,
         },
         RepoCommandKind::DeleteTag { name } => Msg::DeleteTag { repo_id, name },
+        RepoCommandKind::BranchOp(op) => Msg::BranchOp { repo_id, op },
         RepoCommandKind::PushTag { remote, name } => Msg::PushTag {
             repo_id,
             remote,

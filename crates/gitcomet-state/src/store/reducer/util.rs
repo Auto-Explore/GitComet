@@ -1317,6 +1317,20 @@ fn sequencer_operation_label(output: &CommandOutput, error: Option<&Error>) -> &
 
 /// How a push ended, from its stderr. One that sets an upstream (`-u`, or
 /// `push.autoSetupRemote`) exits 0 when only saving the upstream failed.
+fn branch_op_summary(op: &crate::msg::BranchOp, output: &CommandOutput) -> String {
+    use crate::msg::BranchOp;
+    match op {
+        BranchOp::FastForward(request) if output.stdout.contains("already up to date") => {
+            format!("Branch {}: Already up to date", request.branch)
+        }
+        BranchOp::FastForward(request) => format!(
+            "Branch {}: Fast-forwarded to {}/{}",
+            request.branch, request.upstream.remote, request.upstream.branch
+        ),
+        BranchOp::Push(_) => format!("{}: Pushed", op.detail()),
+    }
+}
+
 fn push_outcome(output: &CommandOutput) -> &'static str {
     if output.stderr.contains(UPSTREAM_CONFIG_WRITE_FAILED) {
         "Pushed, but the upstream was not saved"
@@ -1358,6 +1372,7 @@ fn failure_label(
         RepoCommandKind::DeleteRemoteBranch { .. } => "Delete remote branch",
         RepoCommandKind::DeleteRemoteBranches { .. } => "Delete remote branches",
         RepoCommandKind::PushTag { .. } => "Push tag",
+        RepoCommandKind::BranchOp(op) => op.label(),
         RepoCommandKind::DeleteRemoteTag { .. } => "Delete remote tag",
         RepoCommandKind::Reset { .. } => "Reset",
         RepoCommandKind::SquashCommits { .. } => "Squash",
@@ -1578,6 +1593,7 @@ fn summarize_command(
         RepoCommandKind::DeleteRemoteTag { remote, name } => {
             format!("Tag {name} on {remote}: Deleted")
         }
+        RepoCommandKind::BranchOp(op) => branch_op_summary(op, output),
         RepoCommandKind::CheckoutConflict { side, .. } => match side {
             ConflictSide::Ours => "Resolved using ours".to_string(),
             ConflictSide::Theirs => "Resolved using theirs".to_string(),

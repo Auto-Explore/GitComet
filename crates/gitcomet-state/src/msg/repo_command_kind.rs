@@ -28,12 +28,64 @@ pub(crate) fn worktree_checkout_label(checkout: &WorktreeCheckout) -> String {
     }
 }
 
+/// Updating or publishing a branch without checking it out.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BranchOp {
+    FastForward(gitcomet_core::branch_ops::FastForwardBranch),
+    Push(gitcomet_core::branch_ops::PushBranchTo),
+}
+
+impl BranchOp {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::FastForward(request) if request.fetch => "Fetch and fast-forward",
+            Self::FastForward(_) => "Fast-forward",
+            Self::Push(request) if request.partial() => "Push up to commit",
+            Self::Push(_) => "Push branch",
+        }
+    }
+
+    /// What the command log and toasts name.
+    pub fn detail(&self) -> String {
+        match self {
+            Self::FastForward(request) => format!(
+                "{} ← {}/{}",
+                request.branch, request.upstream.remote, request.upstream.branch
+            ),
+            Self::Push(request) => format!(
+                "{} → {}/{}",
+                if request.partial() {
+                    request
+                        .new_tip
+                        .as_ref()
+                        .get(..10)
+                        .unwrap_or(request.new_tip.as_ref())
+                } else {
+                    request.local_branch.as_str()
+                },
+                request.remote,
+                request.remote_branch
+            ),
+        }
+    }
+
+    pub(crate) fn pushes(&self) -> bool {
+        matches!(self, Self::Push(_))
+    }
+
+    pub(crate) fn fetches(&self) -> bool {
+        matches!(self, Self::FastForward(request) if request.fetch)
+    }
+}
+
 /// Where a command runs the unpushed-submodule check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SubmodulePushCheck {
+pub(crate) enum SubmodulePushCheck<'a> {
     Unchecked,
     /// Before Git runs, on the commits HEAD would publish.
     Head,
+    /// The branch tip or earlier commit selected for this push.
+    Tip(&'a CommitId),
     /// In the Git Flow runner's push step, on the branches it publishes.
     FlowPushStep,
 }
@@ -270,11 +322,12 @@ pub enum RepoCommandKind {
         command: gitcomet_core::large_files::LargeFileCommand,
     },
     GitFlow(super::GitFlowCommandKind),
+    BranchOp(BranchOp),
 }
 
 impl RepoCommandKind {
     /// Whether the push runs the unpushed-submodule check first, and where.
-    pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck {
+    pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck<'_> {
         use super::GitFlowCommandKind as Flow;
         match self {
             Self::Push
@@ -283,6 +336,7 @@ impl RepoCommandKind {
             | Self::ForcePush
             | Self::ForcePushWithLease { .. }
             | Self::PushSetUpstream { .. } => SubmodulePushCheck::Head,
+            Self::BranchOp(BranchOp::Push(request)) => SubmodulePushCheck::Tip(&request.new_tip),
             Self::GitFlow(
                 Flow::Start { .. }
                 | Flow::Finish { .. }
@@ -299,6 +353,7 @@ impl RepoCommandKind {
                 | Flow::DiscardRecord
                 | Flow::Undo,
             )
+            | Self::BranchOp(BranchOp::FastForward(_))
             | Self::FetchAll
             | Self::FetchRemote { .. }
             | Self::FetchRefspecs { .. }
@@ -405,6 +460,7 @@ impl RepoCommandKind {
                     | Self::AddRemote { .. }
                     | Self::RemoveRemote { .. }
                     | Self::SetRemoteUrl { .. }
+                    | Self::BranchOp(_)
             )
             || matches!(self, Self::LargeFile { command } if command.pulls() || command.pushes())
     }
@@ -439,7 +495,8 @@ impl RepoCommandKind {
             | Self::ExportPatch { .. }
             | Self::AddWorktree { .. }
             | Self::RemoveWorktree { .. }
-            | Self::ForceRemoveWorktree { .. } => Repository,
+            | Self::ForceRemoveWorktree { .. }
+            | Self::BranchOp(_) => Repository,
             Self::Reset { mode, .. } => match mode {
                 ResetMode::Soft => Repository,
                 ResetMode::Mixed | ResetMode::Hard => WorkingTree,
@@ -556,14 +613,23 @@ impl RepoCommandKind {
             | Self::RemoveWorktree { .. }
             | Self::ForceRemoveWorktree { .. }
             | Self::StageHunk
-            | Self::UnstageHunk => false,
+            | Self::UnstageHunk
+            | Self::BranchOp(_) => false,
             Self::LargeFile { command } => command.writes_worktree(),
             Self::GitFlow(command) => command.changes_head(),
         }
     }
 
-    pub(crate) fn may_clean_up_worktree(&self) -> bool {
+    pub(crate) fn fast_forward_worktree(&self) -> Option<&PathBuf> {
         match self {
+            Self::BranchOp(BranchOp::FastForward(request)) => request.expected_worktree.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn requires_exclusive_worktree_access(&self) -> bool {
+        match self {
+            Self::BranchOp(BranchOp::FastForward(_)) => true,
             Self::RemoveWorktree { .. } | Self::ForceRemoveWorktree { .. } => true,
             // Continue reads the remaining steps from disk after taking the gate.
             Self::GitFlow(super::GitFlowCommandKind::Continue { .. }) => true,
@@ -631,8 +697,10 @@ impl RepoCommandKind {
             | Self::DeleteRemoteBranch { .. }
             | Self::DeleteRemoteBranches { .. }
             | Self::PushTag { .. }
-            | Self::DeleteRemoteTag { .. } => false,
-            Self::Pull { .. }
+            | Self::DeleteRemoteTag { .. }
+            | Self::BranchOp(BranchOp::Push(_)) => false,
+            Self::BranchOp(BranchOp::FastForward(_))
+            | Self::Pull { .. }
             | Self::PullBranch { .. }
             | Self::MergeRef { .. }
             | Self::SquashRef { .. }
@@ -692,7 +760,7 @@ impl RepoCommandKind {
                 | Self::PruneMergedBranches
                 | Self::Pull { .. }
                 | Self::PullBranch { .. }
-        )
+        ) || matches!(self, Self::BranchOp(op) if op.fetches())
     }
 
     /// Commands long enough to deserve a progress card with git's meters.
@@ -756,6 +824,7 @@ impl RepoCommandKind {
             Self::ApplyWorktreePatch { .. } => "Apply worktree patch",
             Self::LargeFile { command } => command.label(),
             Self::GitFlow(command) => command.label(),
+            Self::BranchOp(op) => op.label(),
         }
     }
 }
