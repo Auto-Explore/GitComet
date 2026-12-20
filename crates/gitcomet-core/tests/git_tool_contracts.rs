@@ -2,8 +2,9 @@ use gitcomet_core::test_support::git_tool::{
     commit_all, configure_difftool_command, configure_difftool_selection,
     configure_difftool_trust_exit_code, configure_mergetool_command, configure_mergetool_selection,
     configure_mergetool_trust_exit_code, has_unmerged_entries_for_path, init_repo, output_text,
-    run_git, run_git_capture, run_git_capture_with_env, run_git_with_stdin_and_env,
-    setup_overlapping_conflict, shell_quote, write_file,
+    run_git, run_git_capture, run_git_capture_with_display, run_git_capture_with_env,
+    run_git_with_stdin, run_git_with_stdin_and_env, setup_overlapping_conflict, shell_quote,
+    write_file,
 };
 use std::fs;
 use std::path::Path;
@@ -35,6 +36,14 @@ fn run_git_expect_failure(repo: &Path, args: &[&str]) -> Output {
         String::from_utf8_lossy(&output.stderr)
     );
     output
+}
+
+/// Create a mergetool command that echoes a marker to stderr and resolves
+/// the conflict by copying $REMOTE to $MERGED. This simulates a successful
+/// merge tool and allows tests to detect which tool was selected by checking
+/// for the marker in the combined output.
+fn mergetool_marker_cmd(marker: &str) -> String {
+    format!("echo TOOL={marker} >&2; cat \"$REMOTE\" > \"$MERGED\"")
 }
 
 fn configure_recording_mergetool(repo: &Path, tool: &str, log_path: &Path) {
@@ -746,6 +755,251 @@ fn git_mergetool_o_flag_overrides_diff_order_file() {
 }
 
 #[test]
+fn git_mergetool_gui_default_auto_prefers_gui_tool_when_display_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+    write_file(repo, "file.txt", "base\n");
+    commit_all(repo, "base");
+
+    run_git(repo, &["checkout", "-b", "feature"]);
+    write_file(repo, "file.txt", "remote\n");
+    commit_all(repo, "feature change");
+
+    run_git(repo, &["checkout", "main"]);
+    write_file(repo, "file.txt", "local\n");
+    commit_all(repo, "main change");
+
+    let output = run_git_capture(repo, &["merge", "feature"]);
+    assert!(!output.status.success(), "expected merge conflict");
+
+    // Configure two tools with distinct markers.
+    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
+    configure_mergetool_trust_exit_code(repo, "cli", true);
+    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
+    configure_mergetool_trust_exit_code(repo, "gui", true);
+    configure_mergetool_selection(repo, "cli", Some("gui"), Some("auto"));
+
+    // With DISPLAY set, guiDefault=auto should select the GUI tool.
+    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], Some(":99"));
+    let text = output_text(&output);
+    assert!(
+        text.contains("TOOL=gui"),
+        "expected gui tool selection with DISPLAY set\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_gui_default_auto_prefers_cli_tool_without_display() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+    write_file(repo, "file.txt", "base\n");
+    commit_all(repo, "base");
+
+    run_git(repo, &["checkout", "-b", "feature"]);
+    write_file(repo, "file.txt", "remote\n");
+    commit_all(repo, "feature change");
+
+    run_git(repo, &["checkout", "main"]);
+    write_file(repo, "file.txt", "local\n");
+    commit_all(repo, "main change");
+
+    let output = run_git_capture(repo, &["merge", "feature"]);
+    assert!(!output.status.success(), "expected merge conflict");
+
+    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
+    configure_mergetool_trust_exit_code(repo, "cli", true);
+    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
+    configure_mergetool_trust_exit_code(repo, "gui", true);
+    configure_mergetool_selection(repo, "cli", Some("gui"), Some("auto"));
+
+    // Without DISPLAY, guiDefault=auto should select the CLI tool.
+    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], None);
+    let text = output_text(&output);
+    assert!(
+        text.contains("TOOL=cli"),
+        "expected cli tool selection without DISPLAY\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_gui_default_true_prefers_gui_tool_without_display() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    setup_overlapping_conflict(repo);
+
+    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
+    configure_mergetool_trust_exit_code(repo, "cli", true);
+    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
+    configure_mergetool_trust_exit_code(repo, "gui", true);
+    configure_mergetool_selection(repo, "cli", Some("gui"), Some("true"));
+
+    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], None);
+    let text = output_text(&output);
+    assert!(output.status.success(), "git mergetool failed\n{text}");
+    assert!(
+        text.contains("TOOL=gui"),
+        "expected gui tool selection when guiDefault=true\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_gui_default_false_prefers_cli_tool_with_display() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    setup_overlapping_conflict(repo);
+
+    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
+    configure_mergetool_trust_exit_code(repo, "cli", true);
+    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
+    configure_mergetool_trust_exit_code(repo, "gui", true);
+    configure_mergetool_selection(repo, "cli", Some("gui"), Some("false"));
+
+    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], Some(":99"));
+    let text = output_text(&output);
+    assert!(output.status.success(), "git mergetool failed\n{text}");
+    assert!(
+        text.contains("TOOL=cli"),
+        "expected regular tool selection when guiDefault=false\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_gui_flag_overrides_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+    write_file(repo, "file.txt", "base\n");
+    commit_all(repo, "base");
+
+    run_git(repo, &["checkout", "-b", "feature"]);
+    write_file(repo, "file.txt", "remote\n");
+    commit_all(repo, "feature change");
+
+    run_git(repo, &["checkout", "main"]);
+    write_file(repo, "file.txt", "local\n");
+    commit_all(repo, "main change");
+
+    let output = run_git_capture(repo, &["merge", "feature"]);
+    assert!(!output.status.success(), "expected merge conflict");
+
+    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
+    configure_mergetool_trust_exit_code(repo, "cli", true);
+    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
+    configure_mergetool_trust_exit_code(repo, "gui", true);
+    // guiDefault=false, but --gui flag should override.
+    configure_mergetool_selection(repo, "cli", Some("gui"), Some("false"));
+
+    let output = run_git_capture_with_display(repo, &["mergetool", "--gui", "--no-prompt"], None);
+    let text = output_text(&output);
+    assert!(
+        text.contains("TOOL=gui"),
+        "expected --gui to force gui tool selection\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_no_gui_flag_overrides_gui_default_true() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+    write_file(repo, "file.txt", "base\n");
+    commit_all(repo, "base");
+
+    run_git(repo, &["checkout", "-b", "feature"]);
+    write_file(repo, "file.txt", "remote\n");
+    commit_all(repo, "feature change");
+
+    run_git(repo, &["checkout", "main"]);
+    write_file(repo, "file.txt", "local\n");
+    commit_all(repo, "main change");
+
+    let output = run_git_capture(repo, &["merge", "feature"]);
+    assert!(!output.status.success(), "expected merge conflict");
+
+    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
+    configure_mergetool_trust_exit_code(repo, "cli", true);
+    configure_mergetool_command(repo, "gui", &mergetool_marker_cmd("gui"));
+    configure_mergetool_trust_exit_code(repo, "gui", true);
+    // guiDefault=true, but --no-gui flag should override.
+    configure_mergetool_selection(repo, "cli", Some("gui"), Some("true"));
+
+    let output =
+        run_git_capture_with_display(repo, &["mergetool", "--no-gui", "--no-prompt"], Some(":99"));
+    let text = output_text(&output);
+    assert!(
+        text.contains("TOOL=cli"),
+        "expected --no-gui to force regular tool selection\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_gui_fallback_when_no_guitool_configured() {
+    // When --gui is specified but no merge.guitool is configured,
+    // git falls back to merge.tool.
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+    write_file(repo, "file.txt", "base\n");
+    commit_all(repo, "base");
+
+    run_git(repo, &["checkout", "-b", "feature"]);
+    write_file(repo, "file.txt", "remote\n");
+    commit_all(repo, "feature change");
+
+    run_git(repo, &["checkout", "main"]);
+    write_file(repo, "file.txt", "local\n");
+    commit_all(repo, "main change");
+
+    let output = run_git_capture(repo, &["merge", "feature"]);
+    assert!(!output.status.success(), "expected merge conflict");
+
+    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
+    configure_mergetool_trust_exit_code(repo, "cli", true);
+    // Only merge.tool set, no merge.guitool.
+    configure_mergetool_selection(repo, "cli", None, None);
+
+    let output =
+        run_git_capture_with_display(repo, &["mergetool", "--gui", "--no-prompt"], Some(":99"));
+    let text = output_text(&output);
+    // Git falls back to merge.tool when no guitool is configured.
+    assert!(
+        text.contains("TOOL=cli"),
+        "expected fallback to merge.tool when no guitool configured\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_gui_default_true_fallback_when_no_guitool_configured() {
+    // Even with guiDefault=true, git mergetool should fall back to merge.tool
+    // if no merge.guitool is configured.
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    setup_overlapping_conflict(repo);
+
+    configure_mergetool_command(repo, "cli", &mergetool_marker_cmd("cli"));
+    configure_mergetool_trust_exit_code(repo, "cli", true);
+    // Only merge.tool set, no merge.guitool — but guiDefault=true.
+    configure_mergetool_selection(repo, "cli", None, Some("true"));
+
+    let output = run_git_capture_with_display(repo, &["mergetool", "--no-prompt"], Some(":99"));
+    let text = output_text(&output);
+    assert!(
+        text.contains("TOOL=cli"),
+        "expected fallback to merge.tool with guiDefault=true and no merge.guitool\n{text}"
+    );
+}
+
+#[test]
 fn git_mergetool_nonexistent_tool_reports_error() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
@@ -838,5 +1092,140 @@ fn git_mergetool_absent_tool_reports_cmd_not_set_error() {
     assert!(
         absent_diag || has_unmerged_entries_for_path(repo, "file.txt"),
         "expected missing-tool diagnostics or unresolved conflict to remain\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_delete_delete_conflict_handling() {
+    // When both branches delete the same file, git mergetool handles
+    // this without invoking the external tool. The file just needs to
+    // be staged as deleted.
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+    write_file(repo, "to_delete.txt", "content\n");
+    write_file(repo, "keep.txt", "kept\n");
+    commit_all(repo, "base");
+
+    run_git(repo, &["checkout", "-b", "feature"]);
+    run_git(repo, &["rm", "to_delete.txt"]);
+    // Also modify keep.txt to create a real merge (not fast-forward).
+    write_file(repo, "keep.txt", "feature version\n");
+    commit_all(repo, "feature: delete file and modify keep");
+
+    run_git(repo, &["checkout", "main"]);
+    run_git(repo, &["rm", "to_delete.txt"]);
+    write_file(repo, "keep.txt", "main version\n");
+    commit_all(repo, "main: delete file and modify keep");
+
+    let merge_output = run_git_capture(repo, &["merge", "feature"]);
+    // Depending on git version, both-deleted might auto-resolve or conflict.
+    // If the merge succeeds (both-deleted auto-resolved), skip the mergetool test.
+    if merge_output.status.success() {
+        // Both-deleted auto-resolved by git — verify file is gone.
+        assert!(
+            !repo.join("to_delete.txt").exists(),
+            "expected deleted file to stay deleted after merge"
+        );
+        return;
+    }
+
+    // Configure mergetool and attempt to resolve.
+    configure_mergetool_command(repo, "gitcomet", &mergetool_marker_cmd("gitcomet"));
+    configure_mergetool_trust_exit_code(repo, "gitcomet", true);
+    configure_mergetool_selection(repo, "gitcomet", None, None);
+
+    let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
+    let _text = output_text(&output);
+
+    // After mergetool, the deleted file should not exist in the working tree.
+    // Git handles delete/delete internally (may prompt for d/m/a choices,
+    // or auto-resolve when both sides agree on deletion).
+    assert!(
+        !repo.join("to_delete.txt").exists(),
+        "expected both-deleted file to be removed after mergetool"
+    );
+}
+
+#[test]
+fn git_mergetool_keep_backup_delete_delete_no_errors() {
+    // Parity with git t7610: "mergetool produces no errors when keepBackup is used"
+    //
+    // When both branches rename a file from the same path to different
+    // destinations, git sees a delete/delete conflict at the original path.
+    // With keepBackup=true, resolving via "d" (delete) should produce NO
+    // errors on stderr and the original directory should be cleaned up.
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+
+    // Create a file inside a nested directory: a/a/file.txt
+    fs::create_dir_all(repo.join("a/a")).unwrap();
+    write_file(repo, "a/a/file.txt", "one\ntwo\n3\n4\n");
+    commit_all(repo, "base file");
+
+    // Branch move-to-b: rename a/a/file.txt -> b/b/file.txt (with edit)
+    run_git(repo, &["checkout", "-b", "move-to-b"]);
+    fs::create_dir_all(repo.join("b/b")).unwrap();
+    run_git(repo, &["mv", "a/a/file.txt", "b/b/file.txt"]);
+    write_file(repo, "b/b/file.txt", "one\ntwo\n4\n");
+    commit_all(repo, "move to b");
+
+    // Branch move-to-c: rename a/a/file.txt -> c/c/file.txt (with edit)
+    run_git(repo, &["checkout", "main"]);
+    run_git(repo, &["checkout", "-b", "move-to-c"]);
+    fs::create_dir_all(repo.join("c/c")).unwrap();
+    run_git(repo, &["mv", "a/a/file.txt", "c/c/file.txt"]);
+    write_file(repo, "c/c/file.txt", "one\ntwo\n3\n");
+    commit_all(repo, "move to c");
+
+    // Merge move-to-b into move-to-c → creates delete/delete at a/a/file.txt
+    let merge_output = run_git_capture(repo, &["merge", "move-to-b"]);
+    if merge_output.status.success() {
+        // Git auto-resolved the rename/rename — skip this test.
+        return;
+    }
+
+    // Configure mergetool with keepBackup=true (the setting under test).
+    configure_mergetool_command(repo, "gitcomet", &mergetool_marker_cmd("gitcomet"));
+    configure_mergetool_trust_exit_code(repo, "gitcomet", true);
+    run_git(repo, &["config", "merge.tool", "gitcomet"]);
+    run_git(repo, &["config", "mergetool.prompt", "false"]);
+    run_git(repo, &["config", "mergetool.keepBackup", "true"]);
+
+    // Resolve with "d" (delete) for the delete/delete conflict at the
+    // original path, and "d" again for any rename/rename prompts git may
+    // present. Pipe enough answers for all prompts git may ask.
+    let output = run_git_with_stdin(repo, &["mergetool", "--no-prompt"], "d\nd\nd\nd\n");
+
+    // Key assertion: stderr must be empty (no errors from keepBackup
+    // interacting with delete/delete cleanup).
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Filter out git's own informational messages (e.g. "Merging:") —
+    // only assert that no error lines are present.
+    let error_lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| {
+            let l = line.trim();
+            // Skip empty lines and known git informational output.
+            !l.is_empty()
+                && !l.starts_with("Merging")
+                && !l.starts_with("Normal merge")
+                && !l.starts_with("Deleted merge")
+                && !l.starts_with("TOOL=")
+        })
+        .collect();
+    assert!(
+        error_lines.is_empty(),
+        "expected no errors on stderr with keepBackup=true for delete/delete conflict\nstderr lines: {error_lines:?}\nfull stderr:\n{stderr}"
+    );
+
+    // The original directory "a" should have been cleaned up.
+    // (Git removes it when the file inside is deleted.)
+    assert!(
+        !repo.join("a/a/file.txt").exists(),
+        "expected original file a/a/file.txt to be gone after delete resolution"
     );
 }

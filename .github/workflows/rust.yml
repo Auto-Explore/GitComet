@@ -187,6 +187,8 @@ jobs:
             python3 scripts/ci/run.py doc --context "$context" || result=1
           done
           exit "$result"
+      - name: Check Git tools on all Linux display profiles
+        run: python3 scripts/ci/run.py display --display-target git
       - uses: ./.github/actions/ci-finish
         if: always()
         with:

@@ -158,6 +158,18 @@ Run the same commands with
 `--context example` to check the downstream extension product in its separate
 feature context. Recompile a context after changing its code.
 
+Put tests that use Git and fixture scripts alone in
+[`git_tool_contracts`](crates/gitcomet-core/tests/git_tool_contracts.rs).
+Both `core` and `workspace` run them. Tests that launch GitComet belong in
+[`crates/gitcomet/tests`](crates/gitcomet/tests) so CI exercises both app builds.
+
+The Linux display checks need Git support for `difftool.guiDefault` and
+`mergetool.guiDefault`. To reproduce them, compile `workspace` followed by `app`
+and run `python3 scripts/ci/run.py display`. The last app build supplies the
+executable. Combined CI runs `display --display-target git` with `core` and
+`app` in the headless job and `display --display-target ui` with `workspace`
+in the native Ubuntu job.
+
 Large unit-test suites use private child modules. Tests move with the code they
 test, including into a new crate: use [inventory.py](scripts/ci/inventory.py) to
 snapshot the compiled harnesses before and after the change, then compare names

@@ -1029,6 +1029,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["compile", "test", "watcher-stress", "doc", "display", "command"])
     parser.add_argument("--context", choices=CONTEXTS, default="workspace")
+    parser.add_argument("--display-target", choices=["all", "git", "ui"], default="all",
+                        help="For display checks, all uses workspace and app, git uses core and app, "
+                             "and ui uses workspace")
     parser.add_argument("--cargo-profile", default="ci-test")
     parser.add_argument("--name", default="command")
     parser.add_argument("--iterations", type=int, default=10, help="Independent watcher-stress repetitions")
@@ -1072,11 +1075,13 @@ def main():
         for name, values in DISPLAY_PROFILES.items():
             env = dict(zip(["DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"], values))
             print(f"Display profile: {name}: {env}", flush=True)
-            # Keep the headless app context; the workspace already includes the
-            # UI's default features and its complete test suite.
-            for target in ("mergetool_git_integration", "difftool_git_integration"):
-                smoke("app", target, "gui_default", env=env)
-            smoke("workspace", "gitcomet_ui_gpui", "smoke_tests::component_rendering::smoke_view_renders_without_panicking", exact=True, env=env)
+            if args.display_target in ("all", "git"):
+                context = "workspace" if args.display_target == "all" else "core"
+                smoke(context, "git_tool_contracts", "gui_default", env=env)
+                smoke("app", "difftool_git_integration", "gui_default", env=env)
+            if args.display_target in ("all", "ui"):
+                smoke("workspace", "gitcomet_ui_gpui",
+                      "smoke_tests::component_rendering::smoke_view_renders_without_panicking", exact=True, env=env)
     else:
         command = extra[1:] if extra[:1] == ["--"] else extra
         if not command:

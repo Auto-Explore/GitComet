@@ -22,7 +22,7 @@ import threading
 import time
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import boundaries
 import cache
@@ -2325,15 +2325,52 @@ No writable second Windows volume; cross-volume assertion skipped
             self.assertEqual((Path(directory) / "python-default.log").read_text().strip(), sys.executable)
             self.assertEqual((Path(directory) / "python-explicit.log").read_text().strip(), "chosen")
 
-    def test_display_profiles_reuse_workspace_ui_and_headless_app(self):
-        with patch.object(sys, "argv", ["run.py", "display"]), patch.object(runner, "smoke") as smoke:
-            runner.main()
-        self.assertEqual(smoke.call_count, 9)
-        for index, values in enumerate(runner.DISPLAY_PROFILES.values()):
-            calls = smoke.call_args_list[index * 3:index * 3 + 3]
-            self.assertEqual([call.args[0] for call in calls], ["app", "app", "workspace"])
-            self.assertEqual(calls[2].args[1], "gitcomet_ui_gpui")
-            self.assertEqual(calls[2].kwargs["env"]["XDG_CURRENT_DESKTOP"], values[3])
+    def test_only_combined_ci_reuses_the_ubuntu_x64_rust_checks(self):
+        def job(workflow, name):
+            body = workflow.split(f"\n  {name}:\n", 1)[1]
+            return re.split(r"^  [\w-]+:\n", body, maxsplit=1, flags=re.MULTILINE)[0]
+
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        ci = (workflows / "ci.yml").read_text(encoding="utf-8")
+        rust = (workflows / "rust.yml").read_text(encoding="utf-8")
+        platforms = (workflows / "cross-platform-tests.yml").read_text(encoding="utf-8")
+        reusable, manual = platforms.split("  workflow_dispatch:\n")
+        self.assertIn("rust-checks-included: true", job(ci, "platforms"))
+        self.assertRegex(reusable, r"rust-checks-included:\n(?:        [^\n]+\n)*?        default: false")
+        self.assertNotIn("rust-checks-included:", manual.split("\njobs:")[0])
+
+        helpers = "unittest discover -s scripts/ci "
+        self.assertIn(helpers, job(rust, "fmt"))
+        self.assertIn("run.py display --display-target git", job(rust, "headless"))
+        steps = job(platforms, "native").split("\n      - ")
+        helper_step, = [step for step in steps if helpers in step]
+        app_step, = [step for step in steps if step.rstrip().endswith("run.py compile --context app")]
+        display_step, = [step for step in steps if 'run.py display --display-target "$DISPLAY_TARGET"' in step]
+        self.assertIn("if: matrix.name != 'ubuntu22-x64' || !inputs.rust-checks-included", helper_step)
+        self.assertIn("if: success() && matrix.name == 'ubuntu22-x64' && !inputs.rust-checks-included", app_step)
+        self.assertIn("if: success() && matrix.name == 'ubuntu22-x64'\n", display_step)
+        self.assertIn("DISPLAY_TARGET: ${{ inputs.rust-checks-included && 'ui' || 'all' }}", display_step)
+
+    def test_display_profiles_keep_all_checks_in_combined_and_standalone_ci(self):
+        def display(*args):
+            with patch.object(sys, "argv", ["run.py", "display", *args]), patch.object(runner, "smoke") as smoke:
+                runner.main()
+            return smoke.call_args_list
+
+        standalone, git, ui = [], [], []
+        self.assertEqual(set(runner.DISPLAY_PROFILES), {"x11-gnome", "wayland-gnome", "wayland-kde"})
+        for values in runner.DISPLAY_PROFILES.values():
+            env = dict(zip(("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"), values))
+            diff = call("app", "difftool_git_integration", "gui_default", env=env)
+            render = call("workspace", "gitcomet_ui_gpui",
+                          "smoke_tests::component_rendering::smoke_view_renders_without_panicking", exact=True, env=env)
+            standalone.extend([call("workspace", "git_tool_contracts", "gui_default", env=env), diff, render])
+            git.extend([call("core", "git_tool_contracts", "gui_default", env=env), diff])
+            ui.append(render)
+        self.assertEqual(display(), standalone)
+        self.assertEqual(display("--display-target", "all"), standalone)
+        self.assertEqual(display("--display-target", "git"), git)
+        self.assertEqual(display("--display-target", "ui"), ui)
 
 
 def fake_check_output(args, **kwargs):

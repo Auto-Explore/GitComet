@@ -67,6 +67,7 @@ jobs:
   platforms:
     uses: ./.github/workflows/cross-platform-tests.yml
     with:
+      rust-checks-included: true
       cold-cache: ${{ inputs.cold-cache || false }}
       test-schedule: ${{ inputs.test-schedule || 'serial' }}
       fixture-timings: ${{ inputs.fixture-timings || false }}
