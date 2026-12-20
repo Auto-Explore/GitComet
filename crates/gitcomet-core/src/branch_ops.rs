@@ -17,6 +17,7 @@ pub struct FastForwardBranch {
     pub branch: String,
     /// The branch tip the user saw.
     pub expected_tip: CommitId,
+    /// The checkout shown to the user. An absent path requires a free branch.
     pub expected_worktree: Option<PathBuf>,
     pub upstream: Upstream,
     /// Fetch the upstream branch, and only it, first.
@@ -25,16 +26,8 @@ pub struct FastForwardBranch {
 
 impl FastForwardBranch {
     /// The fetch that refreshes only this upstream's tracking ref.
-    pub fn refspec(&self) -> String {
-        let Upstream { remote, branch } = &self.upstream;
-        format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
-    }
-
-    pub fn tracking_ref(&self) -> String {
-        format!(
-            "refs/remotes/{}/{}",
-            self.upstream.remote, self.upstream.branch
-        )
+    pub fn refspec(&self, tracking_ref: &str) -> String {
+        format!("+refs/heads/{}:{tracking_ref}", self.upstream.branch)
     }
 }
 
@@ -43,6 +36,8 @@ impl FastForwardBranch {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct PushBranchTo {
     pub remote: String,
+    /// Captured push URLs when the backend provides them, also checked on retry.
+    pub expected_destinations: Option<crate::tag_push::PushDestinations>,
     pub remote_branch: String,
     /// The remote branch's tip as last fetched; `None` requires it absent.
     pub expected_remote_tip: Option<CommitId>,
@@ -79,9 +74,8 @@ mod tests {
             fetch: true,
         };
         assert_eq!(
-            request.refspec(),
-            "+refs/heads/feature/topic:refs/remotes/origin/feature/topic"
+            request.refspec("refs/remotes/cache/topic"),
+            "+refs/heads/feature/topic:refs/remotes/cache/topic"
         );
-        assert_eq!(request.tracking_ref(), "refs/remotes/origin/feature/topic");
     }
 }

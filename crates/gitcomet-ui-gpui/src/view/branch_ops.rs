@@ -134,6 +134,7 @@ fn push_to(repo: &RepoState, local: &Branch, new_tip: CommitId) -> Offer<PushBra
         return Err(REPOSITORY_LOADING_REASON.into());
     }
     Ok(PushBranchTo {
+        expected_destinations: repo.push_destinations.get(&remote).copied(),
         expected_remote_tip: tracking_tip(repo, &remote, &remote_branch),
         remote,
         remote_branch,

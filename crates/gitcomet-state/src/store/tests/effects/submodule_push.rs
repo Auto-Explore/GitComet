@@ -371,6 +371,7 @@ fn a_partial_push_checks_and_retries_only_the_selected_commit() {
     let selected = CommitId("b".repeat(40).into());
     let op = BranchOp::Push(PushBranchTo {
         remote: "origin".into(),
+        expected_destinations: None,
         remote_branch: "topic".into(),
         expected_remote_tip: Some(CommitId("a".repeat(40).into())),
         new_tip: selected.clone(),

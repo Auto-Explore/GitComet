@@ -1,6 +1,8 @@
-use super::GixRepo;
+use super::pull::{unique_tracking_ref, upstream_matches};
+use super::remotes::{UpstreamBranch, push_destinations, write_branch_upstream_config};
+use super::{GixRepo, object_id_from_commit_id, oid_to_arc_str};
 use crate::util::{
-    git_workdir_cmd_for, run_git_capture, run_git_with_output, validate_hex_commit_id,
+    git_workdir_cmd_for, push_read_only_diff_flags, run_git_capture, run_git_with_output,
     validate_ref_like_arg,
 };
 use gitcomet_core::branch_ops::{
@@ -9,136 +11,198 @@ use gitcomet_core::branch_ops::{
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CommandOutput, RefUpdate, RemoteRefUpdate, Result};
+use std::path::Path;
 
 fn refused(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Backend(message.into()))
 }
 
+fn validate_branch(name: &str) -> Result<()> {
+    validate_ref_like_arg(name, "branch name")?;
+    gix::refs::FullName::try_from(format!("refs/heads/{name}"))
+        .map_err(|error| refused(format!("Invalid branch name: {error}")))?;
+    Ok(())
+}
+
+fn direct_tip(refs: &crate::refs::RefsView<'_>, name: &str) -> Result<Option<CommitId>> {
+    match refs.find_exact(name)?.map(|record| record.target) {
+        Some(gix::refs::Target::Object(id)) => Ok(Some(CommitId(oid_to_arc_str(&id)))),
+        Some(gix::refs::Target::Symbolic(_)) => Err(refused(format!(
+            "{name} is a symbolic reference. Select a branch instead."
+        ))),
+        None => Ok(None),
+    }
+}
+
+fn check_local_branch(
+    repo: &gix::Repository,
+    refs: &crate::refs::RefsView<'_>,
+    branch: &str,
+    tip: &CommitId,
+    upstream: Option<&Upstream>,
+) -> Result<()> {
+    let local_ref = format!("refs/heads/{branch}");
+    if direct_tip(refs, &local_ref)?.as_ref() != Some(tip)
+        || !upstream_matches(repo, branch, upstream)?
+    {
+        return Err(refused(BRANCH_CHANGED));
+    }
+    Ok(())
+}
+
+fn tracking_branch(
+    repo: &gix::Repository,
+    refs: &crate::refs::RefsView<'_>,
+    upstream: &Upstream,
+) -> Result<(String, Option<CommitId>)> {
+    validate_ref_like_arg(&upstream.remote, "remote name")?;
+    validate_branch(&upstream.branch)?;
+    let tracking = unique_tracking_ref(repo, upstream)?;
+    if !tracking.starts_with("refs/remotes/") {
+        return Err(refused(
+            "The upstream must map to a remote-tracking branch.",
+        ));
+    }
+    let tip = direct_tip(refs, &tracking)?;
+    Ok((tracking, tip))
+}
+
+fn check_linked_checkout(
+    repo: &gix::Repository,
+    path: &Path,
+    request: &FastForwardBranch,
+) -> Result<()> {
+    if crate::refs::operation_state(repo)?.is_some()
+        || repo.git_dir().join("sequencer").try_exists()?
+    {
+        return Err(refused(format!(
+            "Finish the Git operation in {} first.",
+            path.display()
+        )));
+    }
+    let reference = format!("refs/heads/{}", request.branch);
+    if !crate::refs::head_name(repo)?.is_some_and(|name| name.as_bstr() == reference.as_str())
+        || !upstream_matches(repo, &request.branch, Some(&request.upstream))?
+    {
+        return Err(refused(BRANCH_CHANGED));
+    }
+    let mut status = git_workdir_cmd_for(path);
+    push_read_only_diff_flags(&mut status);
+    status.args([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ]);
+    if !run_git_capture(status, "git status in linked worktree")?.is_empty() {
+        return Err(refused(format!(
+            "Commit or stash local changes in {} first.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 impl GixRepo {
-    /// The commit `reference` names, or `None` when it does not exist.
-    fn resolve_commit(&self, reference: &str) -> Result<Option<CommitId>> {
-        let mut cmd = self.git_workdir_cmd();
-        cmd.args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
-            .arg(format!("{reference}^{{commit}}"));
-        Ok(run_git_capture(cmd, "git rev-parse branch tip")
-            .ok()
-            .map(|id| id.trim().to_owned())
-            .filter(|id| !id.is_empty())
-            .map(|id| CommitId(id.into())))
-    }
-
-    fn local_tip(&self, branch: &str) -> Result<CommitId> {
-        self.resolve_commit(&format!("refs/heads/{branch}"))?
-            .ok_or_else(|| refused(format!("The branch {branch} no longer exists.")))
-    }
-
-    fn check_fast_forward_target(&self, request: &FastForwardBranch) -> Result<()> {
-        let branch = &request.branch;
-        let holder = self.branch_holder_impl(branch)?;
-        if holder
-            .as_ref()
-            .is_some_and(|path| self.is_own_workdir(path))
+    fn check_fast_forward_target(
+        &self,
+        repo: &gix::Repository,
+        refs: &crate::refs::RefsView<'_>,
+        request: &FastForwardBranch,
+    ) -> Result<()> {
+        let holder = self.unique_branch_holder(repo, &request.branch)?;
+        if let Some((path, _)) = &holder
+            && self.is_own_workdir(path)
         {
             return Err(refused(
                 "This branch is checked out here. Pull to update it instead.",
             ));
         }
-        if holder != request.expected_worktree {
+        if holder.as_ref().map(|(path, _)| path) != request.expected_worktree.as_ref() {
             return Err(refused(BRANCH_CHANGED));
         }
-        if let Some(path) = holder {
-            let repo = crate::open::open_worktree_repo(&path).map_err(|error| {
-                crate::open::map_open_error(error, "open linked worktree", &path)
-            })?;
-            if crate::refs::operation_state(&repo)?.is_some()
-                || repo.git_dir().join("sequencer").try_exists()?
-            {
-                return Err(refused(format!(
-                    "Finish the Git operation in {} first.",
-                    path.display()
-                )));
-            }
-            if self
-                .list_worktrees_impl()?
-                .iter()
-                .filter(|tree| tree.branch.as_ref() == Some(branch))
-                .count()
-                != 1
-            {
-                return Err(refused(
-                    "The branch must be checked out in exactly one worktree.",
-                ));
-            }
-            let mut status = git_workdir_cmd_for(&path);
-            status.args([
-                "--no-optional-locks",
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--untracked-files=normal",
-                "--ignore-submodules=none",
-            ]);
-            if !run_git_capture(status, "git status in linked worktree")?.is_empty() {
-                return Err(refused(format!(
-                    "Commit or stash local changes in {} first.",
-                    path.display()
-                )));
-            }
-            let reference = format!("refs/heads/{branch}");
-            if !crate::refs::head_name(&repo)?
-                .is_some_and(|name| name.as_bstr() == reference.as_str())
-                || super::remotes::configured_upstream_for(&repo, reference.as_bytes()).as_ref()
-                    != Some(&request.upstream)
-            {
-                return Err(refused(BRANCH_CHANGED));
-            }
+        if let Some((path, linked)) = holder {
+            check_linked_checkout(&linked, &path, request)?;
         }
-        if self.local_tip(branch)? != request.expected_tip {
-            return Err(refused(BRANCH_CHANGED));
-        }
-        Ok(())
+        check_local_branch(
+            repo,
+            refs,
+            &request.branch,
+            &request.expected_tip,
+            Some(&request.upstream),
+        )
+    }
+
+    fn fetch_branch_upstream(
+        &self,
+        request: &FastForwardBranch,
+    ) -> Result<(String, CommandOutput)> {
+        let repo = self.reopen_repo()?;
+        let refs = crate::refs::view(&repo)?;
+        self.check_fast_forward_target(&repo, &refs, request)?;
+        let (tracking, _) = tracking_branch(&repo, &refs, &request.upstream)?;
+        let refspec = request.refspec(&tracking);
+        let remote = &request.upstream.remote;
+        let mut cmd = self.git_workdir_cmd();
+        cmd.args([
+            "fetch",
+            "--progress",
+            "--no-prune",
+            "--no-prune-tags",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--refmap=",
+            "--",
+            remote,
+            &refspec,
+        ]);
+        let label = format!("git fetch --refmap= {remote} {refspec}");
+        Ok((tracking, run_git_with_output(cmd, &label)?))
     }
 
     pub(super) fn fast_forward_branch_impl(
         &self,
         request: &FastForwardBranch,
     ) -> Result<CommandOutput> {
-        let FastForwardBranch {
-            branch,
-            expected_tip,
-            expected_worktree,
-            upstream: Upstream { remote, .. },
-            fetch,
-        } = request;
-        validate_ref_like_arg(branch, "branch name")?;
-        validate_ref_like_arg(remote, "remote name")?;
-        validate_ref_like_arg(&request.upstream.branch, "upstream branch")?;
-        validate_hex_commit_id(expected_tip)?;
-        if *fetch {
-            self.check_fast_forward_target(request)?;
-        }
-        let mut output = if *fetch {
-            self.fetch_refspecs_with_output_impl(remote, &[request.refspec()])?
+        validate_branch(&request.branch)?;
+        let (fetched, mut output) = if request.fetch {
+            let (tracking, output) = self.fetch_branch_upstream(request)?;
+            (Some(tracking), output)
         } else {
-            CommandOutput::empty_success("fast-forward without fetch")
+            (
+                None,
+                CommandOutput::empty_success("fast-forward without fetch"),
+            )
         };
-        let new_tip = self
-            .resolve_commit(&request.tracking_ref())?
-            .ok_or_else(|| refused(UPSTREAM_GONE))?;
-        if new_tip == *expected_tip {
-            self.check_fast_forward_target(request)?;
+        let repo = self.reopen_repo()?;
+        let (tracking, tip) =
+            tracking_branch(&repo, &crate::refs::view(&repo)?, &request.upstream)?;
+        if fetched.is_some_and(|name| name != tracking) {
+            return Err(refused(BRANCH_CHANGED));
+        }
+        let new_tip = tip.ok_or_else(|| refused(UPSTREAM_GONE))?;
+        let branch = &request.branch;
+        let expected = &request.expected_tip;
+        let advances = expected != &new_tip && self.commit_is_ancestor_impl(expected, &new_tip)?;
+        // Re-read the local tip after the ancestry walk. In particular, a
+        // linked merge runs against HEAD and cannot take an expected old ID.
+        self.check_fast_forward_target(&repo, &crate::refs::view(&repo)?, request)?;
+        if !advances {
+            if expected != &new_tip && !self.commit_is_ancestor_impl(&new_tip, expected)? {
+                return Err(refused(DIVERGED));
+            }
             output
                 .stdout
                 .push_str(&format!("{branch} is already up to date.\n"));
             return Ok(output);
         }
-        if !self.commit_is_ancestor_impl(expected_tip, &new_tip)? {
-            return Err(refused(DIVERGED));
-        }
-        self.check_fast_forward_target(request)?;
-        if let Some(path) = expected_worktree {
+        if let Some(path) = &request.expected_worktree {
             let mut cmd = git_workdir_cmd_for(path);
             cmd.args([
+                "-c",
+                "submodule.recurse=false",
                 "merge",
                 "--ff-only",
                 "--no-edit",
@@ -152,75 +216,113 @@ impl GixRepo {
             output.stdout.push_str(&merged.stdout);
             output.stderr.push_str(&merged.stderr);
         } else {
-            self.update_refs_impl(&[RefUpdate {
-                reference: format!("refs/heads/{branch}"),
-                expected: Some(expected_tip.clone()),
+            let reference = format!("refs/heads/{branch}");
+            let update = RefUpdate {
+                reference,
+                expected: Some(expected.clone()),
                 new: new_tip.clone(),
-            }])
-            .map_err(|error| {
-                if self.local_tip(branch).ok().as_ref() != Some(expected_tip) {
+            };
+            if let Err(error) = self.update_refs_impl(std::slice::from_ref(&update)) {
+                let current = direct_tip(&crate::refs::view(&repo)?, &update.reference)?;
+                return Err(if current.as_ref() != Some(expected) {
                     refused(BRANCH_CHANGED)
                 } else {
                     error
-                }
-            })?;
+                });
+            }
         }
         output.stdout.push_str(&format!(
-            "Fast-forwarded {branch} to {}.\n",
-            &new_tip.as_ref()[..new_tip.as_ref().len().min(10)]
+            "Fast-forwarded {branch} to {:.10}.\n",
+            new_tip.as_ref()
         ));
         Ok(output)
     }
 
+    fn check_push_target(&self, request: &PushBranchTo, destination: &Upstream) -> Result<()> {
+        validate_branch(&request.local_branch)?;
+        let repo = self.reopen_repo()?;
+        let refs = crate::refs::view(&repo)?;
+        check_local_branch(
+            &repo,
+            &refs,
+            &request.local_branch,
+            &request.local_tip,
+            (!request.set_upstream).then_some(destination),
+        )?;
+        let (_, tracking_tip) = tracking_branch(&repo, &refs, destination)?;
+        if request.expected_remote_tip != tracking_tip {
+            return Err(refused("The remote-tracking branch changed. Try again."));
+        }
+        if let Some(expected) = request.expected_destinations {
+            let remote = repo.find_remote(request.remote.as_str()).ok();
+            if remote.as_ref().map(push_destinations) != Some(expected) {
+                return Err(refused(
+                    "The push destinations changed. Check the remote and try again.",
+                ));
+            }
+        }
+        if object_id_from_commit_id(&request.new_tip, repo.object_hash()).is_none() {
+            return Err(refused("Select a commit by its full ID."));
+        }
+        Ok(())
+    }
+
     pub(super) fn push_branch_to_impl(&self, request: &PushBranchTo) -> Result<CommandOutput> {
-        let PushBranchTo {
-            remote,
-            remote_branch,
-            expected_remote_tip,
-            new_tip,
-            local_branch,
-            local_tip,
-            set_upstream,
-        } = request;
-        validate_ref_like_arg(remote, "remote name")?;
-        validate_ref_like_arg(remote_branch, "remote branch")?;
-        validate_ref_like_arg(local_branch, "branch name")?;
-        validate_hex_commit_id(new_tip)?;
-        validate_hex_commit_id(local_tip)?;
-        if self.local_tip(local_branch)? != *local_tip {
-            return Err(refused(BRANCH_CHANGED));
+        let destination = Upstream {
+            remote: request.remote.clone(),
+            branch: request.remote_branch.clone(),
+        };
+        self.check_push_target(request, &destination)?;
+        let new_tip = &request.new_tip;
+        if request.partial() && !self.commit_is_ancestor_impl(new_tip, &request.local_tip)? {
+            return Err(refused(format!(
+                "That commit is not on {}.",
+                request.local_branch
+            )));
         }
-        if new_tip != local_tip && !self.commit_is_ancestor_impl(new_tip, local_tip)? {
-            return Err(refused(format!("That commit is not on {local_branch}.")));
-        }
-        if let Some(remote_tip) = expected_remote_tip {
-            validate_hex_commit_id(remote_tip)?;
+        if let Some(remote_tip) = &request.expected_remote_tip {
             if remote_tip == new_tip {
                 return Err(refused("That commit is already published."));
             }
-            // A lease alone would overwrite a remote branch the local one
-            // no longer contains.
             if !self.commit_is_ancestor_impl(remote_tip, new_tip)? {
                 return Err(refused(REMOTE_AHEAD));
             }
         }
         let mut output = self.push_refs_impl(
-            remote,
+            &request.remote,
             &[RemoteRefUpdate::Branch {
-                branch: remote_branch.clone(),
-                expected: expected_remote_tip.clone(),
+                branch: request.remote_branch.clone(),
+                expected: request.expected_remote_tip.clone(),
                 new: new_tip.clone(),
             }],
             false,
         )?;
-        if *set_upstream {
-            let upstream = Upstream {
-                remote: remote.clone(),
-                branch: remote_branch.clone(),
-            };
-            let set = self.set_upstream_branch_with_output_impl(local_branch, &upstream)?;
-            output.stdout.push_str(&set.stdout);
-            output.stderr.push_str(&set.stderr);
+        if request.set_upstream {
+            let result = self.reopen_repo().and_then(|repo| {
+                check_local_branch(
+                    &repo,
+                    &crate::refs::view(&repo)?,
+                    &request.local_branch,
+                    &request.local_tip,
+                    None,
+                )?;
+                write_branch_upstream_config(
+                    &repo,
+                    &request.local_branch,
+                    &destination,
+                    UpstreamBranch::FirstPush,
+                )
+            });
+            if let Err(error) = result {
+                super::remotes_push::report_unsaved_upstream(
+                    &mut output,
+                    &request.local_branch,
+                    &destination,
+                    error,
+                );
+            }
+        } else {
+            self.clear_pending_upstream_if_matches(&request.local_branch, &destination);
         }
         Ok(output)
     }

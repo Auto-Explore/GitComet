@@ -25,6 +25,7 @@ fn fast_forward(fetch: bool) -> BranchOp {
 
 fn push(new_tip: char) -> BranchOp {
     BranchOp::Push(PushBranchTo {
+        expected_destinations: None,
         remote: "origin".into(),
         remote_branch: "topic".into(),
         expected_remote_tip: Some(commit('a')),

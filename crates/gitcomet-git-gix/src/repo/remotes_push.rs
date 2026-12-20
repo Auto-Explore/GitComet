@@ -104,6 +104,22 @@ fn safe_push_ref_display(remote: &str, branch: &str) -> String {
     format!("{remote}/{branch}")
 }
 
+pub(super) fn report_unsaved_upstream(
+    output: &mut CommandOutput,
+    branch: &str,
+    upstream: &Upstream,
+    error: Error,
+) {
+    if !output.stderr.is_empty() && !output.stderr.ends_with('\n') {
+        output.stderr.push('\n');
+    }
+    output.stderr.push_str(&format!(
+        "{UPSTREAM_CONFIG_WRITE_FAILED}: {error}\n\
+         hint: run `git branch --set-upstream-to={}/{} {branch}`\n",
+        upstream.remote, upstream.branch
+    ));
+}
+
 impl GixRepo {
     pub(super) fn push_set_upstream_with_output_impl(
         &self,
@@ -307,15 +323,7 @@ impl GixRepo {
                 UpstreamBranch::Published,
             )
         }) {
-            // Like `git push --set-upstream`: the push stands and says what failed.
-            if !output.stderr.is_empty() && !output.stderr.ends_with('\n') {
-                output.stderr.push('\n');
-            }
-            output.stderr.push_str(&format!(
-                "{UPSTREAM_CONFIG_WRITE_FAILED}: {error}\n\
-                 hint: run `git branch --set-upstream-to={}/{} {}`\n",
-                upstream.remote, upstream.branch, target.local_branch
-            ));
+            report_unsaved_upstream(&mut output, &target.local_branch, &upstream, error);
         }
         Ok(output)
     }
