@@ -223,8 +223,19 @@ impl Followed<'_> {
     }
 
     fn scroll_into(&mut self, path: &str) {
-        let top = self.top_of(path) + px(1.0);
         let stream = self.stream();
+        // Estimated heights can clamp the scroll to an earlier file. Wait
+        // for the live sections only, as the scroll itself loads distant files.
+        self.settle("the live sections' rows", |followed| {
+            followed.cx.update(|_, app| {
+                stream
+                    .read(app)
+                    .loaded_renderers()
+                    .iter()
+                    .all(|renderer| renderer.read(app).stream_file_loaded())
+            })
+        });
+        let top = self.top_of(path) + px(1.0);
         self.cx
             .update(|_, app| stream.update(app, |stream, cx| stream.scroll_to(top, cx)));
         let viewed = unstaged(path);
