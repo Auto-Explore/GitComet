@@ -453,14 +453,15 @@ Pin the branch you want from its remote’s section.
 to show its section again, or off to hide it. When every section is hidden,
 the sidebar says so and offers a button that opens that page.
 
-The arrows at the left of a built-in section on that page move it up or down.
-The new order applies to the **Branches** tab and the minimized sidebar in
-every repository and window. **Reset order** puts the built-in sections back
-in their default order: Worktrees, Local Branches, Remote Branches,
-Submodules, git-annex, Stashes and Tags.
+Use the arrows beside a section to move it up or down. This also works for
+sections added by extensions in an open repository. The order applies to the
+**Branches** tab and the minimized sidebar in every repository and window.
+GitComet remembers it across restarts.
 
-A section added by an extension stays before or after the built-in section it
-belongs with, so it moves with that section.
+**Reset order** restores Worktrees, Local Branches, Remote Branches,
+Submodules, git-annex, Stashes and Tags to their original order. Each
+extension's sections return to their default positions. A section that
+replaces a built-in section always occupies that section's position.
 
 ## Stashes, submodules and tags in the sidebar
 

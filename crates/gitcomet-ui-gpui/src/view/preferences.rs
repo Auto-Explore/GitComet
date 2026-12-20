@@ -461,8 +461,6 @@ impl Default for MaintenancePreferences {
     }
 }
 
-/// Which sections the branch sidebar leaves out in every repository, and
-/// the order it shows the built-in ones in.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct SidebarPreferences {
     /// Keys of the hidden sections; every other section shows.

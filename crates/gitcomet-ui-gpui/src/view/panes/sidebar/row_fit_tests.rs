@@ -890,6 +890,22 @@ impl gitcomet_extension_api::Extension for Extended {
 }
 
 #[gpui::test]
+fn contributed_header_chevrons_align_like_builtin_ones(cx: &mut gpui::TestAppContext) {
+    let mut fit = Fit::open_with(cx, vec![Box::new(Extended::default())]);
+    let worktrees = fit.row(|row| matches!(row, BranchSidebarRow::WorktreesHeader { .. }));
+    let agents = fit.row(|row| matches!(row, BranchSidebarRow::ContributionHeader { .. }));
+    for width in [501.0, 280.0] {
+        fit.at(width);
+        let mut placement = |ix| {
+            let count = fit.whole(format!("sidebar_section_count_{ix}"));
+            let toggle = fit.whole(format!("sidebar_header_toggle_{ix}"));
+            (toggle.top() - count.top(), toggle.size)
+        };
+        assert_eq!(placement(agents), placement(worktrees));
+    }
+}
+
+#[gpui::test]
 fn wrapped_extension_buttons_leave_the_tab_order(cx: &mut gpui::TestAppContext) {
     let count = Rc::new(Cell::new(0));
     let mut fit = Fit::open_with(cx, vec![Box::new(Extended(count.clone()))]);

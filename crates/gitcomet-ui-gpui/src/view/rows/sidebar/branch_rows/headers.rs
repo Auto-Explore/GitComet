@@ -283,9 +283,13 @@ impl SidebarPaneView {
             .interactive_row(row_style, row_state)
             .child(
                 ctx.section_label(ix, title, fold.count).child(
-                    ctx.section_toggle_slot(ix, fold.collapsed)
+                    div()
                         .id(("sidebar_section_toggle", ix))
+                        .flex_none()
                         .h_full()
+                        .flex()
+                        .items_center()
+                        .child(ctx.section_toggle_slot(ix, fold.collapsed))
                         .on_activate(
                             false,
                             controls::ControlActivation::Nested,

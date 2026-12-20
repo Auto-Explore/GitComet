@@ -31,8 +31,6 @@ pub struct UiSession {
     /// Keys of the sidebar sections hidden in every repository. A section is
     /// shown unless its key is here, so one added later starts visible.
     pub sidebar_hidden_sections: BTreeSet<String>,
-    /// Keys of the sidebar's built-in sections in the user's order; empty
-    /// follows the default order.
     pub sidebar_section_order: Vec<String>,
     pub repo_sidebar_collapsed_items: BTreeMap<PathBuf, BTreeSet<String>>,
     pub repo_sidebar_pinned_branches: BTreeMap<PathBuf, BTreeSet<String>>,

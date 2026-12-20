@@ -1395,7 +1395,8 @@ fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::Test
             .update(|app| hidden_sections::known_contributed_sections(app)),
         [hidden_sections::HideableSection {
             key,
-            title: "Coding agents".into()
+            title: "Coding agents".into(),
+            placement: Some(gitcomet_extension_api::SidebarPlacement::End),
         }]
     );
 }

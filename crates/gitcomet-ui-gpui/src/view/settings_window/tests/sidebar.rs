@@ -1,10 +1,7 @@
-//! Settings > Sidebar: the switches that hide and restore sidebar sections,
-//! and the buttons that order the built-in ones.
-
 use super::*;
 use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
 use crate::view::branch_sidebar::{self, BranchSidebarRow, EmptySection, SidebarSection};
-use crate::view::panes::section_preferences;
+use crate::view::panes::{hidden_sections::move_section, section_preferences};
 use crate::view::preferences::SidebarPreferences;
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
 use std::collections::BTreeSet;
@@ -231,17 +228,19 @@ fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
                 .sidebar_pane
                 .read(app)
                 .sidebar_preferences()
-                .section_order;
+                .section_order
+                .clone();
             let other = other
                 .read_with(app, |view, app| {
                     view.sidebar_pane
                         .read(app)
                         .sidebar_preferences()
                         .section_order
+                        .clone()
                 })
                 .unwrap();
             let settings = settings
-                .read_with(app, |view, _| view.sidebar_sections.section_order)
+                .read_with(app, |view, _| view.sidebar_sections.section_order.clone())
                 .unwrap();
             assert_eq!(main, other, "both main windows agree");
             assert_eq!(main, settings, "and Settings shows what they have");
@@ -301,7 +300,13 @@ fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
         &mut settings_cx,
         format!("settings_window_sidebar_move_down_{worktrees_key}"),
     );
-    let moved = SectionOrder::default().moved(worktrees, SectionMove::Down);
+    let moved = move_section(
+        &SectionOrder::default(),
+        worktrees.storage_key(),
+        SectionMove::Down,
+        &[],
+        &BTreeSet::new(),
+    );
     assert_eq!(order_everywhere(cx), moved);
     assert_eq!(
         listed_sections(cx, &main_view)[..2],
@@ -403,6 +408,79 @@ fn click_selector(settings_cx: &mut gpui::VisualTestContext, selector: String) {
 }
 
 #[gpui::test]
+fn the_sidebar_page_moves_an_empty_extension_section_and_resets_it(cx: &mut gpui::TestAppContext) {
+    use gitcomet_extension_api::{
+        BuiltinSection, Extension, ExtensionId, Registrar, Registry, SidebarPlacement,
+        SidebarProvider, SidebarSectionRows, SlotSignal,
+    };
+    struct Agents;
+    impl Extension for Agents {
+        fn id(&self) -> ExtensionId {
+            ExtensionId::new("com.example.agents").unwrap()
+        }
+
+        fn register(&self, registrar: &mut Registrar) {
+            registrar.sidebar_provider(
+                "agents",
+                SidebarProvider::new(SlotSignal::default(), |_, _| {
+                    vec![
+                        SidebarSectionRows::new("agents", "Coding agents", Vec::new())
+                            .with_placement(SidebarPlacement::After(BuiltinSection::Worktrees))
+                            .with_empty_caption(""),
+                    ]
+                }),
+            );
+        }
+    }
+
+    cx.update(|app| {
+        crate::view::extension_host::install(Registry::build(vec![Box::new(Agents)]).unwrap(), app)
+    });
+    let (main, cx) = main_window(cx);
+    cx.update(|_, app| crate::view::extension_host::window_opened(&main, app));
+    let (settings, mut page) = sidebar_page(cx);
+    let initial = listed_sections(cx, &main);
+    let key = &initial[1];
+    assert!(key.starts_with("section:extension:com.example.agents"));
+    let up = format!("settings_window_sidebar_move_up_{key}");
+    let down = format!("settings_window_sidebar_move_down_{key}");
+    click_selector(&mut page, up.clone());
+    assert_eq!(listed_sections(cx, &main)[0], *key);
+    let saved = sidebar_everywhere(cx, &main, settings).section_order;
+    assert_eq!(saved.keys()[0], *key);
+    assert_eq!(SectionOrder::from_keys(&saved.keys()), saved);
+    cx.update(|_, app| {
+        let items = main
+            .read(app)
+            .sidebar_pane
+            .read(app)
+            .collapsed_sidebar_items();
+        assert_eq!(items[0].title.as_ref(), "Coding agents");
+    });
+    click_selector(&mut page, up);
+    assert_eq!(listed_sections(cx, &main)[0], *key);
+    click_selector(&mut page, down.clone());
+    assert_eq!(listed_sections(cx, &main), initial);
+    assert!(
+        sidebar_everywhere(cx, &main, settings)
+            .section_order
+            .is_default()
+    );
+    click_selector(&mut page, down);
+    assert_eq!(listed_sections(cx, &main)[2], *key);
+    click_selector(&mut page, "settings_window_sidebar_reset_order".into());
+    assert_eq!(listed_sections(cx, &main), initial);
+    let tags = SidebarSection::Tags.storage_key();
+    click_selector(&mut page, format!("settings_window_sidebar_move_up_{tags}"));
+    assert_eq!(listed_sections(cx, &main)[initial.len() - 2], tags);
+    click_selector(
+        &mut page,
+        format!("settings_window_sidebar_move_down_{tags}"),
+    );
+    assert_eq!(listed_sections(cx, &main), initial);
+}
+
+#[gpui::test]
 fn hiding_a_section_from_its_menu_keeps_a_custom_order(cx: &mut gpui::TestAppContext) {
     let (main_view, cx) = main_window(cx);
     let (settings, mut settings_cx) = sidebar_page(cx);
@@ -413,7 +491,13 @@ fn hiding_a_section_from_its_menu_keeps_a_custom_order(cx: &mut gpui::TestAppCon
             SidebarSection::Worktrees.storage_key()
         ),
     );
-    let custom = SectionOrder::default().moved(SidebarSection::Worktrees, SectionMove::Down);
+    let custom = move_section(
+        &SectionOrder::default(),
+        SidebarSection::Worktrees.storage_key(),
+        SectionMove::Down,
+        &[],
+        &BTreeSet::new(),
+    );
     assert_eq!(
         sidebar_everywhere(cx, &main_view, settings).section_order,
         custom

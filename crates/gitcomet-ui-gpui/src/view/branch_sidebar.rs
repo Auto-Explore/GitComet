@@ -28,6 +28,7 @@ const SUBMODULES_SECTION_KEY: &str = "section:submodules";
 const ANNEX_SECTION_KEY: &str = "section:annex";
 const STASH_SECTION_KEY: &str = "section:stash";
 const TAGS_SECTION_KEY: &str = "section:tags";
+pub(in crate::view) const EXTENSION_SECTION_KEY_PREFIX: &str = "section:extension:";
 const EXPANDED_DEFAULT_SECTION_PREFIX: &str = "expanded:";
 const FOLDED_SECTION_PREFIX: &str = "folded:";
 const REMOTE_HEADER_GROUP_PREFIX: &str = "group:remote-header:";
@@ -1829,7 +1830,7 @@ pub(super) fn flyout_sidebar_rows(
 }
 
 pub(super) fn is_top_level_collapse_key(key: &str) -> bool {
-    key.starts_with("section:extension:")
+    key.starts_with(EXTENSION_SECTION_KEY_PREFIX)
         || matches!(
             key.strip_prefix(EXPANDED_DEFAULT_SECTION_PREFIX)
                 .unwrap_or(key),
