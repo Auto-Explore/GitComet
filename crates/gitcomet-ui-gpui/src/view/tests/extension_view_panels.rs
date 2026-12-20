@@ -85,6 +85,31 @@ impl Extension for Panels {
                     .with_view(ViewTarget::Extension(id("inspect")))
                     .opens_with_view(),
             )
+            .details_tab(
+                "diff",
+                DetailsTabDescriptor::new("Diff", |context, _, cx| {
+                    let reply = cx.new(|cx| Reply(components::TextInput::single_line("Reply", cx)));
+                    let anchor = DiffScrollAnchor {
+                        side: DiffLineSide::New,
+                        line: 1,
+                    };
+                    let pane = context
+                        .window
+                        .create_snapshot_pane(
+                            DiffSnapshot::new("a.rs", "old\n", "new\n"),
+                            DiffPaneOptions {
+                                file_decor: Some(std::rc::Rc::new(move |_, _| DiffFileDecor {
+                                    views: vec![DiffHostedView::block(anchor, reply.clone())],
+                                    ..Default::default()
+                                })),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                        .unwrap();
+                    cx.new(|_| Wrapped(pane.view())).into()
+                }),
+            )
             .panel_tab(
                 PanelArea::Sidebar,
                 "inspect-files",
@@ -95,12 +120,22 @@ impl Extension for Panels {
     }
 }
 
-/// An extension's own view around a markdown view.
+/// An extension's own view around a host pane.
 struct Wrapped(gpui::AnyView);
 
 impl gpui::Render for Wrapped {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         div().size_full().child(self.0.clone())
+    }
+}
+
+struct Reply(gpui::Entity<components::TextInput>);
+
+impl gpui::Render for Reply {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "inline_reply".into())
+            .child(self.0.clone())
     }
 }
 
@@ -311,6 +346,109 @@ fn clicking_between_the_sidebars_tabs_and_a_contributed_one(cx: &mut gpui::TestA
     assert!(!shows(cx, "panels_files"));
     click(cx, "sidebar_tab_extension_0");
     assert!(shows(cx, "panels_files"));
+}
+
+fn shortcut_target(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<gpui::Entity<DiffRenderer>> {
+    cx.update(|window, app| view.read(app).diff_shortcut_target(window, app))
+}
+
+#[gpui::test]
+fn diff_shortcuts_follow_the_visible_extension_details_tab(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_view(cx);
+    cx.update(|_, app| crate::app::bind_app_keys_for_test(app));
+    click(cx, "repository_view_1");
+    assert!(shortcut_target(&view, cx).is_none());
+    click(cx, "details_tab_4");
+    let diff = shortcut_target(&view, cx).expect("hosted diff in Details");
+    assert_ne!(diff, test_support::diff_renderer(cx, &view));
+    cx.update(|window, app| window.focus(&view.read(app).repository_view_focus.clone(), app));
+    cx.simulate_keystrokes("f6");
+    cx.run_until_parked();
+    assert!(cx.update(|window, app| diff.read(app).diff_panel_focus_handle.is_focused(window)));
+    cx.simulate_keystrokes("shift-f6");
+    cx.run_until_parked();
+    assert!(cx.update(|window, app| view.read(app).repository_view_focus.is_focused(window)));
+    cx.simulate_keystrokes("secondary-f");
+    cx.run_until_parked();
+    assert!(cx.update(|_, app| diff.read(app).diff_search_active));
+    click(cx, "details_tab_3");
+    assert!(shortcut_target(&view, cx).is_none());
+    click(cx, "details_tab_4");
+    assert_eq!(shortcut_target(&view, cx), Some(diff));
+    cx.update(|_, app| view.update(app, |root, cx| root.set_details_collapsed(true, cx)));
+    test_support::redraw(cx);
+    assert!(shortcut_target(&view, cx).is_none());
+    click(cx, "repository_view_history");
+    assert_eq!(
+        shortcut_target(&view, cx),
+        Some(test_support::diff_renderer(cx, &view))
+    );
+}
+
+#[gpui::test]
+fn a_reply_in_the_details_diff_keeps_its_keys(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_view(cx);
+    cx.update(|_, app| {
+        crate::app::bind_app_keys_for_test(app);
+        crate::app::bind_text_input_keys_for_test(app);
+        crate::app::install_global_diff_navigation_actions_for_test(app);
+        crate::app::install_global_diff_shortcut_fallback_for_test(app);
+    });
+    click(cx, "repository_view_1");
+    click(cx, "details_tab_4");
+    let diff = shortcut_target(&view, cx).unwrap();
+    click(cx, "inline_reply");
+    assert!(cx.update(|window, app| diff.read(app).hosted_view_focused(window, app)));
+    let selection =
+        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| diff.read(app).diff_selection_anchor);
+    let before = selection(cx);
+    for key in ["f7", "shift-f7", "f2", "f3"] {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert_eq!(
+            selection(cx),
+            before,
+            "{key} moved the diff behind the reply"
+        );
+    }
+    cx.simulate_keystrokes("secondary-f");
+    cx.run_until_parked();
+    assert!(!cx.update(|_, app| diff.read(app).diff_search_active));
+    assert!(cx.update(|window, app| diff.read(app).hosted_view_focused(window, app)));
+    cx.update(|window, app| window.focus(&view.read(app).repository_view_focus.clone(), app));
+    cx.simulate_keystrokes("f7");
+    cx.run_until_parked();
+    assert_ne!(
+        selection(cx),
+        before,
+        "F7 should navigate from the repository view"
+    );
+}
+
+#[gpui::test]
+fn beside_history_the_details_diff_takes_shortcuts_only_while_focused(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_view(cx);
+    cx.update(|_, app| crate::app::bind_app_keys_for_test(app));
+    click(cx, "details_tab_4");
+    let history = test_support::diff_renderer(cx, &view);
+    cx.update(|window, app| {
+        let focus = view.read(app).preferred_main_focus(app).unwrap();
+        window.focus(&focus, app);
+    });
+    assert_eq!(shortcut_target(&view, cx), Some(history.clone()));
+    cx.simulate_keystrokes("f6");
+    cx.run_until_parked();
+    let diff = shortcut_target(&view, cx).expect("focused Details diff");
+    assert_ne!(diff, history);
+    assert!(cx.update(|window, app| diff.read(app).diff_panel_focus_handle.is_focused(window)));
+    cx.simulate_keystrokes("shift-f6");
+    cx.run_until_parked();
+    assert_eq!(shortcut_target(&view, cx), Some(history));
 }
 
 #[gpui::test]

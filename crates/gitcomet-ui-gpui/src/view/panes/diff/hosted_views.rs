@@ -253,8 +253,24 @@ fn hosted_view_frame(content: AnyView, width: Option<Pixels>, text: &TextStyle) 
 /// is inside, and its presses neither focus the diff nor start a selection
 /// in it.
 fn keeps_its_input(frame: gpui::Stateful<Div>, focus: &gpui::FocusHandle) -> gpui::Stateful<Div> {
+    use crate::kit::search_keys::{
+        TextInputDiffNextSearchMatchOrChange, TextInputDiffPrevSearchMatchOrChange,
+    };
+
+    // Text inputs dispatch these actions to the surrounding diff before the
+    // window gets a chance to check which view owns the keyboard.
+    fn stop<T>(_: &T, _: &mut Window, cx: &mut App) {
+        cx.stop_propagation();
+    }
+
     frame
         .track_focus(focus)
+        .on_action(stop::<crate::view::TextInputDiffPrevFile>)
+        .on_action(stop::<crate::view::TextInputDiffNextFile>)
+        .on_action(stop::<TextInputDiffPrevSearchMatchOrChange>)
+        .on_action(stop::<TextInputDiffNextSearchMatchOrChange>)
+        .on_action(stop::<crate::view::TextInputDiffPrevChange>)
+        .on_action(stop::<crate::view::TextInputDiffNextChange>)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }

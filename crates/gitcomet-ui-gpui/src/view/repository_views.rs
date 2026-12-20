@@ -1022,7 +1022,12 @@ impl GitCometView {
             .id("details_tab_strip")
             .debug_selector(|| "details_tab_strip".to_string());
         let body = match active {
-            Some(view) => div().flex_1().min_h(px(0.0)).child(view).into_any_element(),
+            Some(view) => div()
+                .flex_1()
+                .min_h(px(0.0))
+                .track_focus(&self.extension_window.as_ref()?.details_tab_focus)
+                .child(view)
+                .into_any_element(),
             None => details(),
         };
         Some(
