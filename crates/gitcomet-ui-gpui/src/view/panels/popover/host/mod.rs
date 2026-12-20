@@ -923,6 +923,7 @@ impl PopoverHost {
             rebase_reword_description_input,
             rebase_reword_description_scroll,
             git_flow: git_flow::GitFlowForms::default(),
+            shelf: shelf::State::new(),
         }
     }
 
@@ -2343,6 +2344,10 @@ impl PopoverHost {
                         .read_with(cx, |i, _| i.focus_handle());
                     window.focus(&focus, cx);
                 }
+                PopoverKind::Repo {
+                    repo_id,
+                    kind: RepoPopoverKind::Shelf(shelf_kind),
+                } => shelf::open(self, *repo_id, shelf_kind, window, cx),
                 PopoverKind::Repo {
                     repo_id,
                     kind: RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(prompt)),

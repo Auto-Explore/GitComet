@@ -539,6 +539,9 @@ impl SidebarPaneView {
             SidebarSection::Worktrees => loaded(&repo.worktrees),
             SidebarSection::Submodules => loaded(&repo.submodules),
             SidebarSection::Stashes => loaded(&repo.stashes),
+            // A local folder read with the stashes: only a load under way
+            // can still bring matches.
+            SidebarSection::Shelf => !matches!(repo.shelf.entries, Loadable::Loading),
             SidebarSection::Tags => loaded(&repo.tags),
             SidebarSection::Annex => loaded(&repo.large_file_support),
         };
@@ -849,6 +852,7 @@ impl SidebarPaneView {
                 ))
             }
             CollapsedSidebarSection::Builtin(SidebarSection::Annex)
+            | CollapsedSidebarSection::Builtin(SidebarSection::Shelf)
             | CollapsedSidebarSection::Builtin(SidebarSection::Tags)
             | CollapsedSidebarSection::Files
             | CollapsedSidebarSection::Contributed(_) => None,
@@ -891,6 +895,7 @@ impl SidebarPaneView {
                         "There is no current stash in this list."
                     }
                     CollapsedSidebarSection::Builtin(SidebarSection::Tags)
+                    | CollapsedSidebarSection::Builtin(SidebarSection::Shelf)
                     | CollapsedSidebarSection::Builtin(SidebarSection::Annex)
                     | CollapsedSidebarSection::Contributed(_) => {
                         "This section does not support locating a current item."

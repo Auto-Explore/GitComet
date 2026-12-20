@@ -13,4 +13,5 @@ pub mod model;
 pub mod msg;
 pub mod name_summary;
 pub mod session;
+pub mod shelf;
 pub mod store;

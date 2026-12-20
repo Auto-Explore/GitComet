@@ -247,6 +247,26 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::ShelfLoaded {
+                repo_id,
+                request,
+                result,
+            } => f
+                .debug_struct("ShelfLoaded")
+                .field("repo_id", repo_id)
+                .field("request", request)
+                .field("entries", &result.as_ref().map(Vec::len))
+                .finish(),
+            InternalMsg::ShelfPatchLoaded {
+                repo_id,
+                request,
+                result,
+            } => f
+                .debug_struct("ShelfPatchLoaded")
+                .field("repo_id", repo_id)
+                .field("request", request)
+                .field("bytes", &result.as_ref().map(String::len))
+                .finish(),
             InternalMsg::StashesLoaded { repo_id, result } => f
                 .debug_struct("StashesLoaded")
                 .field("repo_id", repo_id)

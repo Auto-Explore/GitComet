@@ -282,6 +282,8 @@ pub enum BuiltinSection {
     Submodules,
     Annex,
     Stashes,
+    /// Changes set aside as patches, apart from the stash.
+    Shelf,
     Tags,
 }
 

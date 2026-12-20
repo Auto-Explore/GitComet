@@ -181,7 +181,7 @@ impl SectionOrder {
 mod tests {
     use super::*;
     use crate::view::panes::hidden_sections::move_section;
-    use SidebarSection::{Annex, Local, Remote, Stashes, Submodules, Tags, Worktrees};
+    use SidebarSection::{Annex, Local, Remote, Shelf, Stashes, Submodules, Tags, Worktrees};
 
     fn moved(order: &SectionOrder, section: SidebarSection, way: SectionMove) -> SectionOrder {
         move_section(order, section.storage_key(), way, &[], &Default::default())
@@ -205,7 +205,9 @@ mod tests {
 
     #[test]
     fn a_saved_order_reads_back_as_saved() {
-        let saved = [Tags, Stashes, Annex, Submodules, Remote, Local, Worktrees];
+        let saved = [
+            Tags, Shelf, Stashes, Annex, Submodules, Remote, Local, Worktrees,
+        ];
         let order = SectionOrder::from_keys(&keys(&saved));
         assert_eq!(order.sections(), saved);
         assert_eq!(order.keys(), keys(&saved));
@@ -224,16 +226,21 @@ mod tests {
 
     #[test]
     fn a_missing_section_goes_back_after_its_default_predecessor() {
-        // Saved before Submodules existed: it returns after Remote.
+        // Saved before Submodules and the Shelf existed: they return after
+        // Remote and Stashes.
         let saved = [Tags, Worktrees, Local, Remote, Annex, Stashes];
         assert_eq!(
             SectionOrder::from_keys(&keys(&saved)).sections(),
-            [Tags, Worktrees, Local, Remote, Submodules, Annex, Stashes]
+            [
+                Tags, Worktrees, Local, Remote, Submodules, Annex, Stashes, Shelf
+            ]
         );
         // With no predecessor saved, it goes first.
         assert_eq!(
             SectionOrder::from_keys(&keys(&[Tags, Local])).sections(),
-            [Worktrees, Tags, Local, Remote, Submodules, Annex, Stashes]
+            [
+                Worktrees, Tags, Local, Remote, Submodules, Annex, Stashes, Shelf
+            ]
         );
     }
 
@@ -245,7 +252,7 @@ mod tests {
         saved.insert(2, "section:extension:test/second".into());
         let order = SectionOrder::from_keys(&saved);
         let moved = order.moved(Tags.storage_key(), SectionMove::Up, &defaults, &defaults);
-        saved.swap(7, 8);
+        saved.swap(8, 9);
         assert_eq!(moved.keys(), saved);
         let shown = [
             BuiltinSection::LocalBranches,
