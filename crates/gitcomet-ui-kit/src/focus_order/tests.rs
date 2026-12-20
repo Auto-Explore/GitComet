@@ -249,6 +249,39 @@ fn a_scope_without_fields_keeps_focus_where_it_was(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tab_visits_both_commit_message_sections_before_leaving_the_field(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, &[0, 0, 0], true);
+    let message = cx.update(|_, app| {
+        let message = app.new(|cx| TextInput::commit_message(crate::TextInputChrome::None, cx));
+        view.update(app, |view, cx| {
+            view.form[1] = message.clone();
+            cx.notify();
+        });
+        message
+    });
+    focus(cx, |app| message.read(app).focus_handle());
+    cx.simulate_input("Fix");
+    press(cx, "tab");
+    assert_focused(cx, |app| message.read(app).focus_handle(), "description");
+    cx.update(|_, app| assert_eq!(message.read(app).commit_message_text(), "Fix"));
+    cx.simulate_input("First\nLast");
+    press(cx, "shift-tab");
+    assert_focused(cx, |app| message.read(app).focus_handle(), "summary");
+    cx.update(|_, app| assert_eq!(message.read(app).cursor_offset(), 3));
+    press(cx, "shift-tab");
+    assert_focused(cx, |app| view.read(app).handle(0, app), "previous field");
+    press(cx, "tab");
+    press(cx, "tab");
+    cx.update(|_, app| {
+        let message = message.read(app);
+        assert_eq!(message.cursor_offset(), 4);
+        assert_eq!(message.commit_message_text(), "Fix\n\nFirst\nLast");
+    });
+    press(cx, "tab");
+    assert_focused(cx, |app| view.read(app).handle(2, app), "next field");
+}
+
+#[gpui::test]
 fn inputs_that_keep_tab_report_or_type_it(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, &[0], false);
     cx.update(|_, app| {

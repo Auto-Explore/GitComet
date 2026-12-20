@@ -1,5 +1,6 @@
 use super::editing::{EditOrigin, EditSelection};
 use super::*;
+use crate::focus_order::{FocusNext, FocusPrevious};
 
 impl TextInput {
     pub fn commit_message(chrome: TextInputChrome, cx: &mut Context<Self>) -> Self {
@@ -106,6 +107,33 @@ impl TextInput {
             && (text[end..].starts_with("\n\n") || end + 1 == text.len())
         {
             text.remove(end);
+        }
+    }
+
+    pub(super) fn tab_to_description(
+        &mut self,
+        _: &FocusNext,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.in_summary(self.cursor_offset()) {
+            self.move_to_description(cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    pub(super) fn shift_tab_to_summary(
+        &mut self,
+        _: &FocusPrevious,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end = self.content.snapshot().line_range(0).end;
+        if self.cursor_offset() > end {
+            self.set_cursor_offset(end, cx);
+        } else {
+            cx.propagate();
         }
     }
 
