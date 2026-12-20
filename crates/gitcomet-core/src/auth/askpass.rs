@@ -43,6 +43,9 @@ const GITCOMET_ASKPASS_PROMPT_INPUT_ENV: &str = "GITCOMET_ASKPASS_PROMPT_INPUT";
 pub struct AskPassScript {
     _dir: tempfile::TempDir,
     path: PathBuf,
+    /// The POSIX script, for Git running inside a WSL distribution, which
+    /// cannot start a `.cmd`. The same file as `path` outside Windows.
+    posix_path: PathBuf,
     prompt_input_path: PathBuf,
     host_prompt_log_path: PathBuf,
     passphrase_prompt_log_path: PathBuf,
@@ -335,6 +338,13 @@ pub fn create_askpass_script() -> std::io::Result<AskPassScript> {
     ));
 
     fs::write(&path, askpass_script_contents())?;
+    let posix_path = if cfg!(windows) {
+        let posix_path = path.with_extension("sh");
+        fs::write(&posix_path, UNIX_ASKPASS_SCRIPT)?;
+        posix_path
+    } else {
+        path.clone()
+    };
     fs::write(&prompt_input_path, b"")?;
     fs::write(&host_prompt_log_path, b"")?;
     fs::write(&passphrase_prompt_log_path, b"")?;
@@ -352,6 +362,7 @@ pub fn create_askpass_script() -> std::io::Result<AskPassScript> {
     Ok(AskPassScript {
         _dir: dir,
         path,
+        posix_path,
         prompt_input_path,
         host_prompt_log_path,
         passphrase_prompt_log_path,
@@ -375,8 +386,13 @@ fn configure_prompt_env(
     askpass: &AskPassScript,
     session_cache: bool,
 ) {
-    cmd.env("GIT_ASKPASS", &askpass.path);
-    cmd.env("SSH_ASKPASS", &askpass.path);
+    let script = if crate::wsl::is_routed(cmd) {
+        &askpass.posix_path
+    } else {
+        &askpass.path
+    };
+    cmd.env("GIT_ASKPASS", script);
+    cmd.env("SSH_ASKPASS", script);
     cmd.env("SSH_ASKPASS_REQUIRE", "force");
     cmd.env(RESPONSE_LOG_ENV, &askpass.response_log_path);
     cmd.env_remove(TARGET_PROMPT_ENV);

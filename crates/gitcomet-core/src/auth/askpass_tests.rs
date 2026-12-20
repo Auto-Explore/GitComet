@@ -750,3 +750,23 @@ fn non_ascii_prompts_survive_a_fresh_console_code_page() {
         AuthOutcome::NeedsInput(challenge(prompt)),
     );
 }
+
+#[test]
+fn git_inside_wsl_is_given_the_posix_helper_it_can_run() {
+    let askpass = create_askpass_script().expect("askpass helper");
+    let helper = |cmd: &Command| {
+        cmd.get_envs()
+            .find(|(name, _)| *name == "GIT_ASKPASS")
+            .and_then(|(_, value)| value)
+            .map(std::path::PathBuf::from)
+            .unwrap()
+    };
+    let mut routed = crate::wsl::wsl_command("Ubuntu", "git");
+    configure_git_auth_prompt(&mut routed, None, &askpass);
+    let posix = helper(&routed);
+    assert_eq!(posix.extension().and_then(|ext| ext.to_str()), Some("sh"));
+    assert_eq!(std::fs::read(&posix).unwrap(), UNIX_ASKPASS_SCRIPT);
+    let mut ordinary = Command::new("git");
+    configure_git_auth_prompt(&mut ordinary, None, &askpass);
+    assert_eq!(helper(&ordinary), askpass.path());
+}

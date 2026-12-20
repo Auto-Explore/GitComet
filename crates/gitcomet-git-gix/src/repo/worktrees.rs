@@ -54,6 +54,12 @@ impl GixRepo {
             cancellation,
         )?;
         let mut worktrees = parse_git_worktree_list_porcelain_z(&output)?;
+        // Git in a WSL distribution lists Linux paths.
+        let location = self.wsl_location();
+        for worktree in &mut worktrees {
+            let path = std::mem::take(&mut worktree.path);
+            worktree.path = crate::util::host_path(location.as_ref(), path);
+        }
         cancellation.check_cancelled()?;
         let repo = self.repo();
         if let Some(primary) = worktrees.first_mut()

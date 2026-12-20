@@ -763,8 +763,12 @@ impl RepoTabsBarView {
         } else {
             ""
         };
+        // Where Git runs, for a repository inside a WSL distribution.
+        let wsl = gitcomet_core::wsl::routing_location(&repo.spec.workdir)
+            .map(|location| format!("\n{}", gitcomet_core::wsl::display_label(&location)))
+            .unwrap_or_default();
         format!(
-            "{}\n{detail}{freshness}",
+            "{}{wsl}\n{detail}{freshness}",
             path_display::home_relative_display(&repo.spec.workdir)
         )
         .into()
