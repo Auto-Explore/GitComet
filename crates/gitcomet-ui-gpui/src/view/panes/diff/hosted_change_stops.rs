@@ -18,7 +18,7 @@ impl DiffRenderer {
     /// last ones sent. Runs after the body is laid out, so its rows are the
     /// ones the stops are counted over.
     pub(in crate::view) fn report_hosted_change_stops(&mut self, cx: &mut gpui::Context<Self>) {
-        if matches!(&self.input, DiffPaneInput::Snapshot { .. }) {
+        if matches!(&self.input, DiffPaneInput::Snapshot { .. }) || self.stream_body().is_some() {
             return;
         }
         let Some(decor) = self.hosted_decor.as_ref() else {

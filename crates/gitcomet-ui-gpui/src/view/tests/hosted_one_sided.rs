@@ -191,14 +191,19 @@ fn one_sided_hosted_comparisons_fill_the_pane_and_keep_line_actions(
         let host = view.read(app).extension_window.as_ref().unwrap().host();
         let repository = host.active_repository(app).unwrap().unwrap();
         let clicked = clicks.clone();
+        let on_gutter_click: gitcomet_extension_api::DiffGutterAction =
+            std::rc::Rc::new(move |side, line, _| clicked.borrow_mut().push((side, line)));
         let pane = host
             .create_diff_pane(
                 &repository,
                 target("a.rs"),
                 DiffPaneOptions {
                     layout: DiffLayout::Split,
-                    on_gutter_click: Some(std::rc::Rc::new(move |side, line, _| {
-                        clicked.borrow_mut().push((side, line))
+                    file_decor: Some(std::rc::Rc::new(move |_, _| {
+                        gitcomet_extension_api::DiffFileDecor {
+                            on_gutter_click: Some(on_gutter_click.clone()),
+                            ..Default::default()
+                        }
                     })),
                     ..Default::default()
                 },

@@ -234,7 +234,7 @@ impl FileListController {
     }
 
     /// Changes when the buckets would: the shown files or the grouping.
-    fn grouping_key(&self) -> u64 {
+    pub(in crate::view) fn grouping_key(&self) -> u64 {
         let mut hasher = rustc_hash::FxHasher::default();
         self.projection_key().hash(&mut hasher);
         if let Grouping::Custom { groups, labels } = &self.grouping {

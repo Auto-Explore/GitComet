@@ -110,25 +110,17 @@ impl MainPaneView {
         let diff_stream = cx.new(|cx| {
             super::diff::stream::DiffStreamView::new(
                 cx.weak_entity(),
-                store.clone(),
+                super::diff::stream::source::StreamSource::selection(
+                    store.clone(),
+                    &diff_environment,
+                    state.clone(),
+                ),
                 diff_environment,
-                state.clone(),
                 theme,
                 view_mode,
             )
         });
-        diff_renderer.update(cx, |pane, cx| {
-            cx.subscribe(
-                &diff_stream,
-                |pane, _, _: &super::diff::stream::StreamBarChanged, cx| {
-                    if pane.stream_body().is_some() {
-                        cx.notify();
-                    }
-                },
-            )
-            .detach();
-            pane.stream.view = Some(diff_stream.clone());
-        });
+        diff_renderer.update(cx, |pane, cx| pane.attach_stream(diff_stream.clone(), cx));
         let mut pane = Self {
             diff_renderer,
             diff_stream,

@@ -52,9 +52,7 @@ pub struct DiffSession {
     /// The complete diff state, shared with the built-in pane.
     pub diff_state: crate::model::DiffState,
     pub(crate) patch_side: Option<DiffPreviewTextSide>,
-    /// Opened by the diff stream's window, not by a hosted pane: only these
-    /// share the stream's encoding override.
-    pub(crate) in_stream: bool,
+    pub(crate) stream_owner: Option<StreamOwner>,
     /// Once requested, blame follows subsequent reloads and retargets.
     pub(crate) blame_requested: bool,
     /// An external change during a load requests one more load on completion.
@@ -90,7 +88,7 @@ impl DiffSession {
                 ..Default::default()
             },
             patch_side: None,
-            in_stream: false,
+            stream_owner: None,
             blame_requested: false,
             refresh_queued: false,
             pending: DiffSessionLoads::default(),
@@ -165,6 +163,18 @@ impl DiffSession {
                         ..
                     }
             )
+    }
+
+    pub fn stream_owner(&self) -> Option<StreamOwner> {
+        self.stream_owner
+    }
+
+    pub(crate) fn is_stream_section(&self) -> bool {
+        self.stream_owner.is_some()
+    }
+
+    pub(crate) fn shares_selection_stream_override(&self) -> bool {
+        self.stream_owner == Some(StreamOwner::Selection)
     }
 
     pub fn is_loading(&self) -> bool {
@@ -376,6 +386,12 @@ impl Refreshable for ChangeListSession {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StreamOwner {
+    Selection,
+    HostedPane,
+}
+
 #[derive(Debug)]
 pub enum DiffStreamMsg {
     SetMode {
@@ -384,6 +400,7 @@ pub enum DiffStreamMsg {
     Window {
         repo_id: RepoId,
         lifetime: u64,
+        owner: StreamOwner,
         open: Vec<(DiffViewId, DiffTarget)>,
         close: Vec<DiffViewId>,
     },

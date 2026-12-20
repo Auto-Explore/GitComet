@@ -492,13 +492,18 @@ impl DiffMenu {
     pub(super) fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
         match self {
             Self::Actions => diff_actions::model(host, cx),
-            Self::ContentMode => diff_content_mode_settings::model(
-                host.diff_menu_renderer().read(cx).diff_content_mode,
-                (!host.showing_stash_prompt()).then_some(
-                    host.state.diff_selection_mode
-                        == gitcomet_state::model::DiffSelectionMode::Stream,
-                ),
-            ),
+            Self::ContentMode => {
+                let pane = host.diff_menu_renderer().read(cx);
+                let pane_can_stream =
+                    pane.stream.attached.is_some() && !host.showing_stash_prompt();
+                diff_content_mode_settings::model(
+                    pane.diff_content_mode,
+                    pane_can_stream.then_some(
+                        host.state.diff_selection_mode
+                            == gitcomet_state::model::DiffSelectionMode::Stream,
+                    ),
+                )
+            }
             Self::Placement => diff_placement::model(host, cx),
         }
     }
