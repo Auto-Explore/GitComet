@@ -30,7 +30,7 @@ pub(in crate::view) use bar::StreamBarChanged;
 use controls::SectionDisplay;
 use gitcomet_core::diff_engine::DiffEngine;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
-use gitcomet_extension_api::DiffPaneOptions;
+use gitcomet_extension_api::DiffFile;
 use gitcomet_state::diff_session::DiffViewId;
 use gitcomet_state::model::{AppState, Loadable};
 use gitcomet_state::msg::ChangedPaths;
@@ -41,7 +41,7 @@ use gpui::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use search::StreamSearch;
-use source::{ChangedList, ListMemo, StreamSource, WorktreeRevisions};
+use source::{ChangedList, Closed, ListMemo, StreamSource, WorktreeRevisions};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -120,6 +120,8 @@ struct LiveSection {
     view: DiffViewId,
     renderer: Entity<DiffRenderer>,
     edits: super::marker_map::EditIndex,
+    /// The file whose decoration the renderer holds, once its owner gave it.
+    decorated: Option<DiffTarget>,
     _observer: gpui::Subscription,
 }
 
@@ -136,7 +138,7 @@ impl StreamSection {
         self.entry.key.extension().is_none() && std::mem::take(&mut self.display.picture)
     }
 
-    fn unload(&mut self, cx: &App) -> Option<DiffViewId> {
+    fn unload(&mut self, cx: &App) -> Option<Closed> {
         let live = self.live.take()?;
         let pane = live.renderer.read(cx);
         self.display.annotation_width = Some(pane.annotate_column_width);
@@ -144,7 +146,10 @@ impl StreamSection {
         if !urls.is_empty() {
             self.approved_images = Some(Arc::clone(urls));
         }
-        Some(live.view)
+        Some(Closed {
+            view: live.view,
+            released: live.decorated,
+        })
     }
 }
 
@@ -291,7 +296,7 @@ impl DiffStreamView {
         cx.notify();
     }
 
-    fn suspend_for_editor(&mut self, cx: &App) -> bool {
+    fn suspend_for_editor(&mut self, cx: &mut App) -> bool {
         if !self.source.suspended_for_editor() {
             return false;
         }
@@ -303,7 +308,7 @@ impl DiffStreamView {
                 .drain(..)
                 .filter_map(|ix| self.sections[ix].unload(cx))
                 .collect();
-            self.source.open_close(Vec::new(), closed);
+            self.source.open_close(Vec::new(), closed, cx);
             self.seen_request = None;
             self.active = self.source.file_the_editor_returns_to();
             self.selection = Selection::ResumingEditor;
@@ -559,8 +564,8 @@ impl DiffStreamView {
         if key.as_ref() != self.source.key() {
             self.minimap.reset();
             self.scroll.forget_thumb();
-            let closed = self.close_all();
-            self.source.switch_to(key, closed);
+            let closed = self.close_all(cx);
+            self.source.switch_to(key, closed, cx);
             self.shown.clear();
             self.worktree = None;
             self.listed = None;
@@ -587,16 +592,19 @@ impl DiffStreamView {
             return;
         };
         self.listed = Some(memo);
-        let (open, close) = self.rebuild_sections(entries);
-        self.source.open_close(open, close);
+        let (open, closed) = self.rebuild_sections(entries, cx);
+        self.source.open_close(open, closed, cx);
     }
 
     /// Makes the sections follow `entries`, keeping each file's section by
-    /// path. Returns the sessions to retarget and the ones to close.
+    /// path. Returns the sessions to retarget and the sections closed. A
+    /// retargeted section lets go of its old file's decoration and asks for
+    /// its new one's.
     fn rebuild_sections(
         &mut self,
         entries: Vec<StreamEntry>,
-    ) -> (Vec<(DiffViewId, DiffTarget)>, Vec<DiffViewId>) {
+        cx: &mut Context<Self>,
+    ) -> (Vec<(DiffViewId, DiffTarget)>, Vec<Closed>) {
         #[cfg(test)]
         {
             self.list_rebuilds += 1;
@@ -616,7 +624,7 @@ impl DiffStreamView {
             .map(|section| (section.entry.key.clone(), section))
             .collect();
         let mut open = Vec::new();
-        let mut close = Vec::new();
+        let mut retargeted_live = Vec::new();
         for entry in entries {
             let section = match previous.remove(&entry.key) {
                 Some(mut section) => {
@@ -651,6 +659,14 @@ impl DiffStreamView {
                         section.approved_images = None;
                         if let Some(view) = section.view() {
                             open.push((view, entry.target.clone()));
+                        }
+                        if let Some(live) = &mut section.live {
+                            if let Some(file) = live.decorated.take() {
+                                self.source.released(file, cx);
+                            }
+                            live.renderer
+                                .update(cx, |pane, cx| pane.set_file_decor(Default::default(), cx));
+                            retargeted_live.push(entry.key.clone());
                         }
                     }
                     section.entry = entry;
@@ -715,8 +731,16 @@ impl DiffStreamView {
         if self.sections.is_empty() {
             self.source.emptied();
         }
-        close.extend(previous.values().filter_map(StreamSection::view));
-        (open, close)
+        for key in retargeted_live {
+            if let Some(ix) = self.section_ix(&key) {
+                self.ask_for_decor(ix, cx);
+            }
+        }
+        let closed = previous
+            .into_values()
+            .filter_map(|mut section| section.unload(cx))
+            .collect();
+        (open, closed)
     }
 
     fn section_ix(&self, key: &std::path::Path) -> Option<usize> {
@@ -1121,6 +1145,12 @@ impl DiffStreamView {
         }
     }
 
+    /// Whether focus is inside a stacked file's hosted view.
+    pub(in crate::view) fn hosted_view_focused(&self, window: &Window, cx: &App) -> bool {
+        self.live_renderers()
+            .any(|renderer| renderer.read(cx).hosted_view_focused(window, cx))
+    }
+
     pub(in crate::view) fn viewed_text_renderer(&self) -> Option<Entity<DiffRenderer>> {
         let section = self.sections.get(self.viewed_section())?;
         if self.placeholder(section).is_some() || section.display.uses_media_viewport() {
@@ -1190,15 +1220,76 @@ impl DiffStreamView {
         true
     }
 
-    fn close_all(&mut self) -> Vec<DiffViewId> {
+    fn close_all(&mut self, cx: &App) -> Vec<Closed> {
         self.scroll.clear_drag();
         self.live.clear();
         self.positions.clear();
         self.dimensions = None;
         self.sections
             .drain(..)
-            .filter_map(|section| section.view())
+            .filter_map(|mut section| section.unload(cx))
             .collect()
+    }
+
+    /// Asks the owner for section `ix`'s decoration once nothing is being
+    /// drawn, and gives it to the section if it still shows that file.
+    fn ask_for_decor(&self, ix: usize, cx: &mut Context<Self>) {
+        if self.source.file_decor().is_none() {
+            return;
+        }
+        let section = &self.sections[ix];
+        let Some(view) = section.view() else {
+            return;
+        };
+        let (key, target) = (section.entry.key.clone(), section.entry.target.clone());
+        let stream = cx.weak_entity();
+        cx.defer(move |cx| {
+            let Ok(Some(provider)) = stream.read_with(cx, |stream, _| {
+                stream
+                    .section_live_on(&key, view, &target)
+                    .and_then(|_| stream.source.file_decor())
+            }) else {
+                return;
+            };
+            let decor = provider(&DiffFile::Target(target.clone()), cx).into();
+            let _ = stream.update(cx, |stream, cx| {
+                let Some(ix) = stream.section_live_on(&key, view, &target) else {
+                    return;
+                };
+                if let Some(live) = &mut stream.sections[ix].live {
+                    live.decorated = Some(target);
+                    live.renderer
+                        .update(cx, |pane, cx| pane.set_file_decor(decor, cx));
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    /// The section at `key`, while it is still the load under `view` of
+    /// `target`.
+    fn section_live_on(
+        &self,
+        key: &std::path::Path,
+        view: DiffViewId,
+        target: &DiffTarget,
+    ) -> Option<usize> {
+        let ix = self.section_ix(key)?;
+        let section = &self.sections[ix];
+        (section.view() == Some(view)
+            && section.entry.target == *target
+            && section.entry.target.old_file_path() == target.old_file_path())
+        .then_some(ix)
+    }
+
+    /// Asks again for the decoration of the loaded section showing `target`.
+    pub(in crate::view) fn refresh_file(&self, target: &DiffTarget, cx: &mut Context<Self>) {
+        if let Some((ix, section)) = self.section_showing(target)
+            && section.live.is_some()
+            && section.entry.target.old_file_path() == target.old_file_path()
+        {
+            self.ask_for_decor(ix, cx);
+        }
     }
 
     fn section_renderer(
@@ -1210,13 +1301,9 @@ impl DiffStreamView {
         cx: &mut Context<Self>,
     ) -> Option<Entity<DiffRenderer>> {
         let binding = self.source.binding(view)?;
-        let policy = self.source.section_policy();
-        let options = DiffPaneOptions {
-            policy,
-            ..DiffPaneOptions::default()
-        };
+        let options = self.source.section_options();
         let mut services = self.environment.services.clone();
-        services.store.bind(binding, policy);
+        services.store.bind(binding, options.policy);
         let input = self.source.session_input(binding);
         let init = DiffRendererInit {
             theme: self.theme,
@@ -1278,7 +1365,8 @@ impl DiffStreamView {
         let wanted = visible.start.saturating_sub(LOADED_MARGIN)
             ..(visible.end + LOADED_MARGIN).min(self.sections.len());
         let mut open = Vec::new();
-        let mut close = Vec::new();
+        let mut closed = Vec::new();
+        let mut loaded = Vec::new();
         let scan = self.search_window();
         for position in (0..self.live.len()).rev() {
             let ix = self.live[position];
@@ -1286,9 +1374,7 @@ impl DiffStreamView {
                 && (!wanted.contains(&ix) || self.placeholder(&self.sections[ix]).is_some())
             {
                 self.live.remove(position);
-                if let Some(view) = self.sections[ix].unload(cx) {
-                    close.push(view);
-                }
+                closed.extend(self.sections[ix].unload(cx));
             }
         }
         let before = (wanted.start..visible.start).rev();
@@ -1316,13 +1402,18 @@ impl DiffStreamView {
                 view,
                 renderer,
                 edits: super::marker_map::EditIndex::default(),
+                decorated: None,
                 _observer,
             }));
             let position = self.live.partition_point(|&other| other < ix);
             self.live.insert(position, ix);
             open.push((view, section.entry.target.clone()));
+            loaded.push(ix);
         }
-        self.source.open_close(open, close);
+        self.source.open_close(open, closed, cx);
+        for ix in loaded {
+            self.ask_for_decor(ix, cx);
+        }
     }
 
     /// Records the rows each live section draws.
@@ -1333,6 +1424,10 @@ impl DiffStreamView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        for renderer in self.live_renderers() {
+            renderer.update(cx, |pane, cx| pane.sync_hosted_row_height(window, cx));
+            super::measure_hosted_views(renderer, window, cx);
+        }
         let nearby = self.nearby_sections();
         let map = crate::session_ui::show_marker_map(cx);
         let requested = self.reveal.as_ref().or(self

@@ -7,8 +7,9 @@ use crate::view::hosted::file_list::FileListView;
 use crate::view::panes::diff::stream::DiffStreamView;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_extension_api::{
-    DiffLineRange, DiffPaneEvent, FileList, FileListFilterChip, FileListGroups, FileListMode,
-    FileListSort, FileListVisible,
+    DiffAnnotation, DiffAnnotations, DiffFile, DiffFileDecor, DiffFileDecorProvider,
+    DiffHostedView, DiffInset, DiffLineRange, DiffPaneEvent, DiffScrollAnchor, FileList,
+    FileListFilterChip, FileListGroups, FileListMode, FileListSort, FileListVisible,
 };
 use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId, StreamOwner};
 use gitcomet_state::model::DiffSelectionMode;
@@ -53,6 +54,7 @@ fn repository_of_five_edited_files() -> tempfile::TempDir {
 
 struct Followed<'a> {
     _dir: tempfile::TempDir,
+    holder: gpui::Entity<PaneHolder>,
     store: AppStore,
     view: gpui::Entity<GitCometView>,
     cx: &'a mut gpui::VisualTestContext,
@@ -63,6 +65,16 @@ struct Followed<'a> {
 }
 
 fn follow_the_list(cx: &mut gpui::TestAppContext, policy: DiffPanePolicy) -> Followed<'_> {
+    follow_the_list_decorated(cx, policy, None)
+}
+
+/// [`follow_the_list`], the pane decorating each file with what
+/// `file_decor` gives.
+fn follow_the_list_decorated(
+    cx: &mut gpui::TestAppContext,
+    policy: DiffPanePolicy,
+    file_decor: Option<DiffFileDecorProvider>,
+) -> Followed<'_> {
     let (dir, store, view, app_cx) =
         open_repository_in(cx, Arc::new(TestBackend), repository_of_five_edited_files());
     app_cx.update(|_, app| {
@@ -94,6 +106,7 @@ fn follow_the_list(cx: &mut gpui::TestAppContext, policy: DiffPanePolicy) -> Fol
                 DiffPaneOptions {
                     policy,
                     on_event: Some(Rc::new(move |event, _| seen.borrow_mut().push(event))),
+                    file_decor,
                     ..DiffPaneOptions::default()
                 },
                 app,
@@ -106,8 +119,9 @@ fn follow_the_list(cx: &mut gpui::TestAppContext, policy: DiffPanePolicy) -> Fol
         mode: DiffSelectionMode::Stream,
     });
     let shown = pane.view();
-    let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(shown));
+    let (holder, cx) = cx.add_window_view(move |_, _| PaneHolder(shown));
     let mut followed = Followed {
+        holder,
         _dir: dir,
         store,
         view,
@@ -409,8 +423,17 @@ fn set_target_while_streaming_scrolls_to_the_file_in_the_streams_own_sessions(
         from <= top && top < to && !followed.pane_is_loading()
     });
 
+    let not_change_stops = |followed: &Followed| {
+        followed
+            .events
+            .borrow()
+            .iter()
+            .filter(|event| !matches!(event, DiffPaneEvent::ChangeStops(_)))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        *followed.events.borrow(),
+        not_change_stops(&followed),
         vec![
             DiffPaneEvent::TargetChanged(Some(unstaged(FILES[1]))),
             DiffPaneEvent::Loaded,
@@ -432,7 +455,7 @@ fn set_target_while_streaming_scrolls_to_the_file_in_the_streams_own_sessions(
         .cx
         .update(|_, app| pane.set_target(unstaged(FILES[1]), app));
     followed.draw();
-    assert_eq!(followed.events.borrow().len(), 2);
+    assert_eq!(not_change_stops(&followed).len(), 2);
 }
 
 #[gpui::test]
@@ -574,4 +597,476 @@ fn stacked_files_offer_stage_by_the_panes_policy_and_never_edit(cx: &mut gpui::T
             .is_none()
     });
     assert!(followed.cx.debug_bounds("diff_stream_file_edit").is_none());
+}
+
+/// A note under a stacked file's line, with a reply box.
+struct Note {
+    path: String,
+    input: gpui::Entity<components::TextInput>,
+}
+
+impl Render for Note {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let path = self.path.clone();
+        div()
+            .w_full()
+            .child(format!("Note on {}", self.path))
+            .child(
+                div()
+                    .debug_selector(move || format!("note_input_{path}"))
+                    .child(self.input.clone()),
+            )
+    }
+}
+
+/// An owner decorating each stacked file from its own records: line 1
+/// annotated and noted under, a note view under line 2, and gutter clicks
+/// recorded with the file they were made for. It reads the pane, its stream
+/// and their renderers whenever it is asked, which panics while any of them
+/// is being drawn.
+#[derive(Clone, Default)]
+struct StackOwner {
+    pane: Rc<RefCell<Option<gpui::Entity<DiffPaneView>>>>,
+    asked: Rc<RefCell<Vec<DiffTarget>>>,
+    notes: Rc<RefCell<std::collections::BTreeMap<String, gpui::Entity<Note>>>>,
+    /// Files given a second view under line 3.
+    second_note: Rc<RefCell<std::collections::BTreeSet<String>>>,
+    clicks: Rc<RefCell<Vec<(String, DiffLineSide, u32)>>>,
+}
+
+impl StackOwner {
+    fn provider(&self) -> DiffFileDecorProvider {
+        let owner = self.clone();
+        Rc::new(move |file, app| owner.decor_of(file, app))
+    }
+
+    fn decor_of(&self, file: &DiffFile, app: &mut App) -> DiffFileDecor {
+        if let Some(pane) = self.pane.borrow().as_ref() {
+            let pane = pane.read(app);
+            if let Some(stream) = pane.stream_for_test() {
+                for renderer in stream.read(app).loaded_renderers() {
+                    let _ = renderer.read(app).hosted_row_height();
+                }
+            }
+        }
+        let DiffFile::Target(target) = file else {
+            return DiffFileDecor::default();
+        };
+        self.asked.borrow_mut().push(target.clone());
+        let path = target.file_path().unwrap().display().to_string();
+        let note = self
+            .notes
+            .borrow_mut()
+            .entry(path.clone())
+            .or_insert_with(|| {
+                let shown = path.clone();
+                app.new(|cx| Note {
+                    path: shown,
+                    input: components::TextInput::single_line("Reply", cx),
+                })
+            })
+            .clone();
+        let on_new = |line| DiffScrollAnchor {
+            side: DiffLineSide::New,
+            line,
+        };
+        let mut views = vec![DiffHostedView::block(on_new(2), note)];
+        if self.second_note.borrow().contains(&path) {
+            let second = app.new(|cx| Note {
+                path: format!("{path}_second"),
+                input: components::TextInput::single_line("Reply", cx),
+            });
+            views.push(DiffHostedView::block(on_new(3), second));
+        }
+        let (clicks, clicked) = (self.clicks.clone(), path.clone());
+        DiffFileDecor {
+            annotations: DiffAnnotations::new()
+                .with(
+                    DiffLineSide::New,
+                    1,
+                    DiffAnnotation::new(gpui::red()).with_label(path.clone()),
+                )
+                .into(),
+            insets: vec![DiffInset::new(
+                DiffLineSide::New,
+                1,
+                [format!("note on {path}").into()],
+            )],
+            views,
+            on_gutter_click: Some(Rc::new(move |side, line, _| {
+                clicks.borrow_mut().push((clicked.clone(), side, line))
+            })),
+            ..DiffFileDecor::default()
+        }
+    }
+
+    fn asked_for(&self, path: &str) -> usize {
+        self.asked
+            .borrow()
+            .iter()
+            .filter(|target| **target == unstaged(path))
+            .count()
+    }
+}
+
+fn follow_the_list_for<'a>(cx: &'a mut gpui::TestAppContext, owner: &StackOwner) -> Followed<'a> {
+    let followed = follow_the_list_decorated(cx, DiffPanePolicy::default(), Some(owner.provider()));
+    *owner.pane.borrow_mut() = Some(followed.pane_entity());
+    followed
+}
+
+impl Followed<'_> {
+    fn released(&self) -> Vec<DiffTarget> {
+        self.events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                DiffPaneEvent::FileReleased(DiffFile::Target(target)) => Some(target.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The renderer and session id of `path`'s loaded section.
+    fn section_of(&mut self, path: &str) -> (gpui::Entity<DiffRenderer>, u64) {
+        let ix = self
+            .streamed()
+            .iter()
+            .position(|key| key == Path::new(path))
+            .expect("a streamed file");
+        let stream = self.stream();
+        self.cx.update(|_, app| {
+            let stream = stream.read(app);
+            let view = stream
+                .loaded_sections()
+                .into_iter()
+                .find(|(at, _)| *at == ix)
+                .map(|(_, view)| view.0)
+                .expect("a loaded section");
+            let renderer = stream.file_renderer(&unstaged(path)).cloned().unwrap();
+            (renderer, view)
+        })
+    }
+
+    fn decorated(&mut self, path: &str) -> bool {
+        let (renderer, _) = self.section_of(path);
+        self.cx
+            .update(|_, app| renderer.read(app).hosted_view_states() > 0)
+    }
+}
+
+/// Each stacked file shows its own decoration: its note in an inset row as
+/// tall as its lines, its view under line 2, and a gutter whose click
+/// reaches the handler made for that file.
+#[gpui::test]
+fn each_stacked_file_shows_its_own_decoration_and_runs_its_own_gutter_click(
+    cx: &mut gpui::TestAppContext,
+) {
+    let owner = StackOwner::default();
+    let mut followed = follow_the_list_for(cx, &owner);
+    followed.settle("the first files decorated", |followed| {
+        followed.decorated(FILES[0]) && followed.decorated(FILES[1])
+    });
+
+    for path in [FILES[0], FILES[1]] {
+        followed.scroll_into(path);
+        let (renderer, id) = followed.section_of(path);
+        let note = owner.notes.borrow()[path].clone();
+        let line = followed
+            .cx
+            .debug_bounds(selector(format!("hosted_diff_{id}_row_0")))
+            .expect("line 1");
+        let inset = followed
+            .cx
+            .debug_bounds(selector(format!("hosted_diff_{id}_row_1")))
+            .expect("the note under line 1");
+        assert!(inset.size.height > px(0.0), "{path}");
+        assert_eq!(inset.size.height, line.size.height, "{path}");
+        let (rows, listed) = followed.cx.update(|_, app| {
+            renderer.update(app, |pane, _| {
+                (pane.diff_visible_len(), pane.diff_list_len())
+            })
+        });
+        assert!(listed >= rows + 2, "{path}: the note's row and the view's");
+        let frame = format!("hosted_diff_{id}_view_{}", note.entity_id().as_u64());
+        assert!(
+            followed.cx.debug_bounds(selector(frame)).is_some(),
+            "{path}: its own view"
+        );
+        click_with(
+            followed.cx,
+            selector(format!("hosted_diff_{id}_gutter_0")),
+            Default::default(),
+        );
+        followed.cx.run_until_parked();
+    }
+    assert_eq!(
+        *owner.clicks.borrow(),
+        vec![
+            (FILES[0].to_string(), DiffLineSide::New, 1),
+            (FILES[1].to_string(), DiffLineSide::New, 1),
+        ]
+    );
+}
+
+/// A stacked file scrolled out of memory lets go of its decoration and is
+/// asked for again when it loads again; a refresh asks again and lets go of
+/// nothing; letting go of the list lets go of every stacked file. Every
+/// decoration given is let go of once, but the one a refresh replaced and
+/// the one the pane then shows its viewed file alone with.
+#[gpui::test]
+fn stacked_files_let_go_of_their_decoration_when_unloaded_but_not_on_refresh(
+    cx: &mut gpui::TestAppContext,
+) {
+    let owner = StackOwner::default();
+    let mut followed = follow_the_list_for(cx, &owner);
+    followed.settle("the first file decorated", |followed| {
+        followed.decorated(FILES[0])
+    });
+    followed.scroll_into(FILES[4]);
+    followed.settle("the first files let go of", |followed| {
+        followed.released().contains(&unstaged(FILES[0]))
+            && followed.released().contains(&unstaged(FILES[1]))
+    });
+    let released_of = |followed: &Followed, path: &str| {
+        followed
+            .released()
+            .iter()
+            .filter(|target| **target == unstaged(path))
+            .count()
+    };
+    assert!(followed.decorated(FILES[4]));
+    assert_eq!(
+        released_of(&followed, FILES[4]) + 1,
+        owner.asked_for(FILES[4]),
+        "the last file holds the decoration it was last given"
+    );
+    let (released, asked) = (followed.released().len(), owner.asked_for(FILES[4]));
+
+    let pane = followed.pane.clone();
+    followed
+        .cx
+        .update(|_, app| pane.refresh_file(&DiffFile::Target(unstaged(FILES[4])), app));
+    followed.draw();
+    assert_eq!(owner.asked_for(FILES[4]), asked + 1);
+    assert_eq!(
+        followed.released().len(),
+        released,
+        "a refresh lets go of nothing"
+    );
+
+    let asked_for_the_first = owner.asked_for(FILES[0]);
+    let stream = followed.stream();
+    followed
+        .cx
+        .update(|_, app| stream.update(app, |stream, cx| stream.scroll_to(px(0.0), cx)));
+    followed.settle("the first file asked for again", |_| {
+        owner.asked_for(FILES[0]) == asked_for_the_first + 1
+    });
+
+    followed.cx.update(|_, app| pane.set_file_list(None, app));
+    followed.settle("the pane's file alone", |followed| {
+        followed.cx.debug_bounds("diff_stream").is_none()
+    });
+    let viewed = followed.target().expect("the viewed file");
+    for path in FILES {
+        let target = unstaged(path);
+        let given = owner
+            .asked
+            .borrow()
+            .iter()
+            .filter(|t| **t == target)
+            .count();
+        let let_go = followed.released().iter().filter(|t| **t == target).count();
+        let held = usize::from(target == viewed);
+        let replaced_by_the_refresh = usize::from(path == FILES[4]);
+        assert_eq!(given, let_go + held + replaced_by_the_refresh, "{path}");
+    }
+}
+
+/// A refresh of a stacked file replaces its decoration in place: the view
+/// still in it keeps its entity and frame, and the focus, caret and text
+/// of the input in it.
+#[gpui::test]
+fn a_view_kept_across_refresh_file_in_a_stacked_file_keeps_its_entity_and_focus(
+    cx: &mut gpui::TestAppContext,
+) {
+    let owner = StackOwner::default();
+    let mut followed = follow_the_list_for(cx, &owner);
+    followed.settle("the first file decorated", |followed| {
+        followed.decorated(FILES[0])
+    });
+    followed.cx.update(|window, app| {
+        window.activate();
+        app.bind_keys([
+            gpui::KeyBinding::new("left", crate::kit::Left, Some("TextInput")),
+            gpui::KeyBinding::new("right", crate::kit::Right, Some("TextInput")),
+        ])
+    });
+    followed.scroll_into(FILES[0]);
+    let note = owner.notes.borrow()[FILES[0]].clone();
+    let input = followed.cx.update(|_, app| note.read(app).input.clone());
+    click_with(
+        followed.cx,
+        selector(format!("note_input_{}", FILES[0])),
+        Default::default(),
+    );
+    followed.cx.simulate_keystrokes("a space b left");
+    followed.draw();
+    let (renderer, id) = followed.section_of(FILES[0]);
+    let input_focus = followed.cx.update(|_, app| input.read(app).focus_handle());
+    let frame = followed
+        .cx
+        .update(|_, app| renderer.read(app).hosted_view_focus(note.entity_id()));
+    assert!(frame.is_some());
+    assert!(
+        followed
+            .cx
+            .update(|window, _| input_focus.is_focused(window))
+    );
+    let released = followed.released().len();
+
+    owner.second_note.borrow_mut().insert(FILES[0].to_string());
+    let pane = followed.pane.clone();
+    followed
+        .cx
+        .update(|_, app| pane.refresh_file(&DiffFile::Target(unstaged(FILES[0])), app));
+    followed.settle("the second note shown", |followed| {
+        followed
+            .cx
+            .update(|_, app| renderer.read(app).hosted_view_states())
+            == 2
+    });
+
+    assert_eq!(
+        followed.released().len(),
+        released,
+        "a refresh lets go of nothing"
+    );
+    assert!(
+        followed
+            .cx
+            .debug_bounds(selector(format!(
+                "hosted_diff_{id}_view_{}",
+                note.entity_id().as_u64()
+            )))
+            .is_some()
+    );
+    assert_eq!(
+        followed
+            .cx
+            .update(|_, app| renderer.read(app).hosted_view_focus(note.entity_id())),
+        frame
+    );
+    followed.cx.update(|window, app| {
+        assert!(input_focus.is_focused(window));
+        assert!(renderer.read(app).hosted_view_focused(window, app));
+    });
+    followed.cx.simulate_keystrokes("c");
+    followed.draw();
+    assert_eq!(
+        followed
+            .cx
+            .update(|_, app| input.read(app).text().to_string()),
+        "a cb"
+    );
+}
+
+/// Each stacked file sends its own change stops, tagged with it, once it is
+/// drawn.
+#[gpui::test]
+fn each_stacked_file_sends_its_own_change_stops(cx: &mut gpui::TestAppContext) {
+    let mut followed = follow_the_list(cx, DiffPanePolicy::default());
+    let stops_of = |followed: &Followed, path: &str| {
+        followed
+            .events
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                DiffPaneEvent::ChangeStops(stops) if stops.target == unstaged(path) => {
+                    Some(stops.count)
+                }
+                _ => None,
+            })
+    };
+    followed.settle("the first file's stops", |followed| {
+        stops_of(followed, FILES[0]).is_some()
+    });
+    followed.scroll_into(FILES[1]);
+    followed.settle("the second file's stops", |followed| {
+        stops_of(followed, FILES[1]).is_some()
+    });
+    assert_eq!(stops_of(&followed, FILES[0]), Some(1));
+    assert_eq!(stops_of(&followed, FILES[1]), Some(1));
+}
+
+/// Dropping a pane while it streams lets go of every stacked file's
+/// decoration it holds: each decoration given is let go of once, but the
+/// one a refresh replaced.
+#[gpui::test]
+fn dropping_a_streaming_pane_lets_go_of_every_stacked_files_decoration(
+    cx: &mut gpui::TestAppContext,
+) {
+    let owner = StackOwner::default();
+    let mut followed = follow_the_list_for(cx, &owner);
+    followed.settle("the first files decorated", |followed| {
+        followed.decorated(FILES[0]) && followed.decorated(FILES[1])
+    });
+    let pane = followed.pane.clone();
+    followed
+        .cx
+        .update(|_, app| pane.refresh_file(&DiffFile::Target(unstaged(FILES[0])), app));
+    followed.draw();
+    drop(pane);
+    *owner.pane.borrow_mut() = None;
+    let Followed {
+        cx,
+        pane,
+        holder,
+        events,
+        ..
+    } = followed;
+    drop(pane);
+    cx.update(|_, app| {
+        let empty: gpui::AnyView = app.new(|_| gpui::Empty).into();
+        holder.update(app, |holder, cx| {
+            holder.0 = empty;
+            cx.notify();
+        })
+    });
+    let given_and_let_go = |path: &str| {
+        let target = unstaged(path);
+        let given = owner
+            .asked
+            .borrow()
+            .iter()
+            .filter(|t| **t == target)
+            .count();
+        let let_go = events
+            .borrow()
+            .iter()
+            .filter(|event| {
+                matches!(event, DiffPaneEvent::FileReleased(DiffFile::Target(t)) if *t == target)
+            })
+            .count();
+        let replaced_by_the_refresh = usize::from(path == FILES[0]);
+        (given, let_go + replaced_by_the_refresh)
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while FILES.iter().any(|path| {
+        let (given, let_go) = given_and_let_go(path);
+        given != let_go
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the releases"
+        );
+        cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(owner.asked_for(FILES[1]) > 0);
 }

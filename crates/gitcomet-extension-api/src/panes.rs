@@ -10,18 +10,19 @@
 //! whole-comparison patches display and search all files; their repeated
 //! line numbers cannot be addressed by the side/line API.
 //!
-//! A pane decorates its file with what its owner's
+//! A pane decorates each file it shows with what its owner's
 //! [`DiffPaneOptions::file_decor`] gives for that file ([`DiffFileDecor`]):
 //! annotations, insets, hosted views, row decorations, the gutter and
 //! annotation clicks, and the selection and context actions. The pane asks
-//! when it opens the file, outside any draw and outside the owner's own
-//! update, and holds the answer while it keeps the file. When it lets go
-//! (the pane retargeted, a new snapshot, the target closed, the pane
-//! dropped) it sends [`DiffPaneEvent::FileReleased`].
-//! [`DiffPane::refresh_file`] asks again for the file the pane holds and
-//! replaces its decoration in place: a hosted view whose entity is in the
-//! new decoration keeps its state, size and focus, and no `FileReleased` is
-//! sent.
+//! when it opens the file, or loads a stacked file, outside any draw and
+//! outside the owner's own update, and holds the answer while it keeps the
+//! file. When it lets go (the pane retargeted, a new snapshot, the target
+//! closed, a stacked file scrolled out of memory or out of the list, the
+//! list let go of, the pane dropped) it sends
+//! [`DiffPaneEvent::FileReleased`]. [`DiffPane::refresh_file`] asks again
+//! for a file the pane holds and replaces its decoration in place: a hosted
+//! view whose entity is in the new decoration keeps its state, size and
+//! focus, and no `FileReleased` is sent.
 //!
 //! A repository pane given a file list ([`DiffPane::set_file_list`]) shows
 //! every file of that list in one scroller while the user's "Scroll through
@@ -42,10 +43,15 @@
 //!   [`DiffPane::scroll_anchor`] read it. A selection made in another file
 //!   makes that file the viewed one before
 //!   [`DiffPaneEvent::SelectionChanged`] reports it.
-//! - Decoration, change stops, [`DiffPane::selected_bytes`] and
-//!   [`DiffPane::search_matches`] belong to the pane's single file and are
-//!   not shown or sent for the stacked files.
-//!   Staging follows the pane's [`DiffPanePolicy`]; no stacked file offers
+//! - Each stacked file is decorated as a file of its own, from the
+//!   decoration given for it, and sends [`DiffPaneEvent::ChangeStops`] for
+//!   itself once it is drawn. The selection actions shown are the viewed
+//!   file's. A stacked file draws its block and end-of-line views but not
+//!   its [`DiffPlacement::Over`] views, and its annotations show beside
+//!   their rows but not on the scrollbar.
+//! - [`DiffPane::selected_bytes`] and [`DiffPane::search_matches`] belong to
+//!   the pane's single file and are not answered for the stacked files.
+//! - Staging follows the pane's [`DiffPanePolicy`]; no stacked file offers
 //!   Edit.
 //!
 //! Turning the setting off, or taking the list away, shows the viewed file
@@ -528,9 +534,10 @@ pub enum DiffPaneEvent {
     FileViewed(DiffTarget),
     Loaded,
     Error(SharedString),
-    /// The shown target's change stops, once its rows are built, and again
-    /// whenever their number or the one the cursor is on changes. Failed
-    /// diff loads and snapshot panes send no change stops.
+    /// A file's change stops, once its rows are built and drawn, and again
+    /// whenever their number or the one the cursor is on changes: the shown
+    /// target's, or each stacked file's while the pane streams a list.
+    /// Failed diff loads and snapshot panes send no change stops.
     ChangeStops(DiffChangeStops),
     /// The pane let go of the decoration it was given for this file, as the
     /// module documentation describes. Never sent for
@@ -538,8 +545,8 @@ pub enum DiffPaneEvent {
     FileReleased(DiffFile),
 }
 
-/// A file a pane decorates: a repository pane's target, or a snapshot
-/// pane's one file.
+/// A file a pane decorates: a repository pane's target or a stacked file of
+/// the list it streams, or a snapshot pane's one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DiffFile {
@@ -795,9 +802,10 @@ impl DiffPane {
     }
 
     /// Asks the owner's [`DiffPaneOptions::file_decor`] again for `file`,
-    /// the file the pane holds or is opening, and replaces its decoration in
-    /// place, as the module documentation describes. Any other file is left
-    /// alone: it is asked for when the pane opens it.
+    /// the file the pane holds or is opening or a loaded stacked file, and
+    /// replaces its decoration in place, as the module documentation
+    /// describes. Any other file is left alone: it is asked for when the
+    /// pane opens or loads it.
     pub fn refresh_file(&self, file: &DiffFile, cx: &mut App) {
         self.0.refresh_file(file, cx)
     }

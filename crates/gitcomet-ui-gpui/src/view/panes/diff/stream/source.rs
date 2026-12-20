@@ -10,7 +10,10 @@ use crate::view::panes::diff::input::DiffPaneInput;
 use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPopoverAnchor};
 use crate::view::{StatusSection, StatusSectionEntries};
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatusKind};
-use gitcomet_extension_api::{ChangeSource, DiffPanePolicy, RepositoryHandle};
+use gitcomet_extension_api::{
+    ChangeSource, DiffFile, DiffFileDecorProvider, DiffPaneEvent, DiffPaneEventHandler,
+    DiffPaneOptions, DiffPanePolicy, RepositoryHandle,
+};
 use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId, StreamOwner};
 use gitcomet_state::model::{
     AppState, DiffSelectionMode, Loadable, RepoId, RepoState, StreamScope,
@@ -107,6 +110,13 @@ pub(super) struct WorktreeRevisions {
 
 pub(in crate::view) type FileViewed = Rc<dyn Fn(&DiffTarget, &mut App)>;
 
+/// What a hosted pane's owner is asked and told about its stacked files.
+pub(in crate::view) struct HostedOwner {
+    pub file_viewed: FileViewed,
+    pub file_decor: Option<DiffFileDecorProvider>,
+    pub on_event: Option<DiffPaneEventHandler>,
+}
+
 struct HostedPane {
     store: std::sync::Weak<AppStore>,
     repository: RepositoryHandle,
@@ -114,7 +124,13 @@ struct HostedPane {
     list: Option<WeakEntity<FileListView>>,
     selected: Option<DiffTarget>,
     request: u64,
-    file_viewed: FileViewed,
+    owner: HostedOwner,
+}
+
+/// A section's session to close, and the file whose decoration it held.
+pub(super) struct Closed {
+    pub view: DiffViewId,
+    pub released: Option<DiffTarget>,
 }
 
 enum Home {
@@ -122,7 +138,7 @@ enum Home {
         store: Arc<AppStore>,
         store_policy: DiffPanePolicy,
     },
-    HostedPane(HostedPane),
+    HostedPane(Box<HostedPane>),
 }
 
 type ToggleStageAt = Rc<dyn Fn(Point<Pixels>, &mut App)>;
@@ -164,18 +180,18 @@ impl StreamSource {
         state: Arc<AppState>,
         repository: RepositoryHandle,
         policy: DiffPanePolicy,
-        file_viewed: FileViewed,
+        owner: HostedOwner,
     ) -> Self {
         Self {
-            home: Home::HostedPane(HostedPane {
+            home: Home::HostedPane(Box::new(HostedPane {
                 store,
                 repository,
                 policy,
                 list: None,
                 selected: None,
                 request: 0,
-                file_viewed,
-            }),
+                owner,
+            })),
             commands: environment.services.commands.clone(),
             state,
             key: None,
@@ -285,9 +301,10 @@ impl StreamSource {
     pub(super) fn switch_to(
         &mut self,
         key: Option<StreamKey>,
-        sessions_of_the_stream_left: Vec<DiffViewId>,
+        sections_of_the_stream_left: Vec<Closed>,
+        cx: &mut App,
     ) {
-        self.open_close(Vec::new(), sessions_of_the_stream_left);
+        self.open_close(Vec::new(), sections_of_the_stream_left, cx);
         self.key = key;
     }
 
@@ -505,7 +522,7 @@ impl StreamSource {
 
     fn tell_the_hosted_panes_owner(&self, target: &DiffTarget, cx: &mut App) {
         if let Home::HostedPane(pane) = &self.home {
-            let (file_viewed, target) = (pane.file_viewed.clone(), target.clone());
+            let (file_viewed, target) = (pane.owner.file_viewed.clone(), target.clone());
             cx.defer(move |cx| file_viewed(&target, cx));
         }
     }
@@ -556,7 +573,21 @@ impl StreamSource {
         self.commands.defer(command, cx);
     }
 
-    pub(super) fn open_close(&self, open: Vec<(DiffViewId, DiffTarget)>, close: Vec<DiffViewId>) {
+    /// Opens and closes sections' sessions, and tells the owner of each
+    /// file whose decoration a closed section let go of.
+    pub(super) fn open_close(
+        &self,
+        open: Vec<(DiffViewId, DiffTarget)>,
+        closed: Vec<Closed>,
+        cx: &mut App,
+    ) {
+        let mut close = Vec::with_capacity(closed.len());
+        for Closed { view, released } in closed {
+            close.push(view);
+            if let Some(file) = released {
+                self.released(file, cx);
+            }
+        }
         let Some(key) = &self.key else {
             return;
         };
@@ -577,6 +608,37 @@ impl StreamSource {
             open,
             close,
         });
+    }
+
+    /// The owner's decoration for a stacked file; a selection stream's
+    /// files have none.
+    pub(super) fn file_decor(&self) -> Option<DiffFileDecorProvider> {
+        match &self.home {
+            Home::Selection { .. } => None,
+            Home::HostedPane(pane) => pane.owner.file_decor.clone(),
+        }
+    }
+
+    /// Tells the owner a section let go of `file`'s decoration.
+    pub(super) fn released(&self, file: DiffTarget, cx: &mut App) {
+        if let Home::HostedPane(pane) = &self.home
+            && let Some(handler) = pane.owner.on_event.clone()
+        {
+            cx.defer(move |cx| handler(DiffPaneEvent::FileReleased(DiffFile::Target(file)), cx));
+        }
+    }
+
+    /// A section's options: its policy, and the owner's events for a
+    /// hosted pane's files, so each sends its own change stops.
+    pub(super) fn section_options(&self) -> DiffPaneOptions {
+        DiffPaneOptions {
+            policy: self.section_policy(),
+            on_event: match &self.home {
+                Home::Selection { .. } => None,
+                Home::HostedPane(pane) => pane.owner.on_event.clone(),
+            },
+            ..DiffPaneOptions::default()
+        }
     }
 
     pub(super) fn emptied(&self) {

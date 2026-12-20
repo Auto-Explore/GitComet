@@ -9,7 +9,9 @@
 //! removes it; a flag on a noted line shows who wrote the note instead. A
 //! selection can also be discussed in a view of the example's own under it,
 //! with a reply box and a button closing it. A file's notes and discussions
-//! go once the pane lets go of the file. The
+//! go once the pane lets go of the file. While "Scroll through all files"
+//! is on, the current pane stacks the list's files, each with its own
+//! decoration, and the file scrolled to is the current one. The
 //! current pane can pop out into a window of its own and comes back when
 //! that window closes. Its action-bar context names the comparison and marks
 //! the repository reviewed. When the repository has linked worktrees, the
@@ -228,6 +230,7 @@ impl ChangesView {
                 let _ = owner.update(cx, |this, cx| match event {
                     DiffPaneEvent::TargetChanged(None) => this.close_empty_side_diff(cx),
                     DiffPaneEvent::FileReleased(file) => this.forget_file(&file),
+                    DiffPaneEvent::FileViewed(target) => this.view_file(&target, cx),
                     _ => {}
                 });
             })),
@@ -357,6 +360,17 @@ impl ChangesView {
             self.notes.remove(path);
             self.discussions.remove(path);
         }
+    }
+
+    /// Makes the file scrolled to in the current pane's stack the current
+    /// one, as a pick does without moving it to the previous pane.
+    fn view_file(&mut self, target: &DiffTarget, cx: &mut Context<Self>) {
+        self.current_path = target.file_path().map(Path::to_path_buf);
+        if let Some(current) = &self.current {
+            current.set_bar(self.current_bar(cx), cx);
+        }
+        self.show_legend(cx);
+        cx.notify();
     }
 
     /// Has the current pane decorate `path` again from the records of it.
@@ -491,6 +505,9 @@ impl ChangesView {
             self.current_path = target.file_path().map(Path::to_path_buf);
             let options = self.current_options(cx);
             self.current = self.pane(target, options, cx);
+            if let (Some(current), Ok(list)) = (&self.current, &self.list) {
+                current.set_file_list(Some(list), cx);
+            }
             cx.notify();
             return;
         };

@@ -684,7 +684,11 @@ impl DiffPaneView {
                     state,
                     repository.clone(),
                     self.options.policy,
-                    file_viewed,
+                    crate::view::panes::diff::stream::source::HostedOwner {
+                        file_viewed,
+                        file_decor: self.options.file_decor.clone(),
+                        on_event: self.options.on_event.clone(),
+                    },
                 );
                 let (environment, theme) = (self.environment.clone(), self.host.theme(cx));
                 let stream = cx.new(|cx| {
@@ -960,6 +964,10 @@ impl DiffPaneView {
             .is_some_and(|wanted| is_same_file(wanted, file))
         {
             self.ask_for_decor(file.clone(), cx);
+        }
+        if let (Some(followed), DiffFile::Target(target)) = (&self.stream, file) {
+            let stream = followed.stream.clone();
+            stream.update(cx, |stream, cx| stream.refresh_file(target, cx));
         }
     }
 
