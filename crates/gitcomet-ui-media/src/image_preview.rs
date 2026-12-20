@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "benchmarks")]
 pub mod benchmarks;
 mod cache;
+mod comparison;
 mod controls;
 mod filter;
 mod onion;
@@ -26,12 +27,12 @@ pub mod svg;
 mod swipe;
 mod viewport;
 use cache::{Cache, TileKey};
+pub use comparison::overlay_viewport;
 pub use controls::{Choose, OpenMenu, apply_menu_zoom, toolbar, viewport};
 pub use filter::{ImageSamplingMode, ImageSmoothFilter};
 pub use preferences::{CompareMode, Preferences, SamplingChoice};
 pub use source::Source;
 pub use source::{limit_decoder, raster_format};
-pub use swipe::overlay_viewport;
 use viewport::Camera;
 
 #[derive(Clone, Default)]
@@ -85,7 +86,7 @@ pub struct Group {
     cap_fit: bool,
     dragging: Option<(usize, Point<Pixels>)>,
     zoom_wheel: gitcomet_ui_kit::zoom_wheel::ZoomWheel,
-    swipe: swipe::Swipe,
+    overlay: comparison::Overlay,
 }
 
 /// Which part of a viewport's width a side paints, as fractions from its left
@@ -181,7 +182,11 @@ impl Group {
                 }
             }
             prefs = next;
-            this.swipe.compare = next.compare;
+            if this.overlay.mode != next.compare {
+                this.overlay.mode = next.compare;
+                this.overlay.dragging = false;
+                this.dragging = None;
+            }
             cx.notify();
         })
         .detach();
@@ -217,7 +222,7 @@ impl Group {
             cap_fit: false,
             dragging: None,
             zoom_wheel: Default::default(),
-            swipe: swipe::Swipe::new(prefs.compare, cx),
+            overlay: comparison::Overlay::new(prefs.compare, cx),
         }
     }
 
@@ -235,7 +240,7 @@ impl Group {
             self.paused = false;
             self.dragging = None;
             self.zoom_wheel = Default::default();
-            self.swipe.reset();
+            self.overlay.reset();
             self.active = inputs.iter().position(|i| i.source.is_some()).unwrap_or(0);
         }
         let mut changed = reset;
@@ -285,7 +290,7 @@ impl Group {
     }
 
     fn view_size(&self, index: usize) -> (f64, f64) {
-        if !self.linked || self.overlaid() {
+        if !self.linked || self.active_overlay().is_some() {
             return self.sides[index].device_size;
         }
         self.sides
@@ -305,7 +310,7 @@ impl Group {
         let mut camera = self.sides[if linked { self.active } else { index }].camera;
         camera.layout(view, natural, self.cap_fit);
         if linked {
-            let overlay = self.overlaid();
+            let overlay = self.active_overlay().is_some();
             for side in &mut self.sides {
                 if overlay {
                     side.device_size = view;
@@ -409,7 +414,7 @@ impl Group {
     /// Whether every side uses one camera: linked, or two images in one
     /// place, which always share it.
     pub fn shares_camera(&self) -> bool {
-        self.linked || self.overlaid()
+        self.linked || self.active_overlay().is_some()
     }
     pub fn comparison(&self) -> bool {
         self.sides

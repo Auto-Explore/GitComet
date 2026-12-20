@@ -20,9 +20,8 @@ fn discrete_controls_use_the_interaction_kit() {
             release_gestures: &[],
             primary_press: &[
                 "diagram_preview/surface.rs",
-                "image_preview/onion.rs",
+                "image_preview/comparison.rs",
                 "image_preview/surface.rs",
-                "image_preview/swipe.rs",
             ],
             context_press: &[],
         },

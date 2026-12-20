@@ -35,7 +35,7 @@ impl Media {
         };
         let images = cx.new(Group::new);
         images.update(cx, |group, cx| {
-            group.allow_swipe(true, cx);
+            group.allow_overlay(true, cx);
             group.set_inputs(
                 "gallery".into(),
                 [

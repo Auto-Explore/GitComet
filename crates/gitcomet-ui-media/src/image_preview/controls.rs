@@ -310,7 +310,7 @@ pub fn toolbar<V: 'static>(
         state.paused,
         state.overlay_pair().is_some(),
     );
-    let overlaid = state.overlaid();
+    let overlaid = state.active_overlay().is_some();
     let prefs = Preferences::current(cx);
     let controls = Controls {
         group,
@@ -337,7 +337,7 @@ pub fn toolbar<V: 'static>(
     if raster {
         strip = strip.child(controls.chip(
             "image_sampling",
-            Preferences::current(cx).label(),
+            prefs.label(),
             "Image sampling · Applies to all files and windows",
             Control::Menu(ImageMenu::Sampling),
             cx,

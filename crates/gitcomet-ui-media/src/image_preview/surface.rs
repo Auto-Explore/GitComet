@@ -151,7 +151,7 @@ impl Group {
     }
 
     fn detail_budget(&self, index: usize, view: Bounds<f64>, span: Span, animate: bool) -> usize {
-        let Some((old, new)) = self.overlay_pair().filter(|_| self.overlaid()) else {
+        let Some((old, new)) = self.active_overlay() else {
             let count = self
                 .sides
                 .iter()
@@ -169,7 +169,7 @@ impl Group {
         let other_span = match span {
             Span::Before(x) => Span::After(x),
             Span::After(x) => Span::Before(x),
-            Span::Full if self.swipe.opacity == 0. || self.swipe.opacity == 1. => {
+            Span::Full if self.overlay.opacity == 0. || self.overlay.opacity == 1. => {
                 return TILE_COUNT;
             }
             Span::Overlay | Span::Full => Span::Full,
@@ -336,6 +336,10 @@ impl Group {
                 .child(canvas)
                 .into_any_element();
         }
+        let warning = self.sides[index]
+            .error
+            .as_ref()
+            .filter(|_| self.active_overlay().is_none());
         div()
             .id(("image_viewport", index))
             .debug_selector(|| "image_viewport".into())
@@ -402,7 +406,7 @@ impl Group {
                 cx.stop_propagation();
             }))
             .child(canvas)
-            .when_some(self.sides[index].error.clone(), |d, error| {
+            .when_some(warning, |d, error| {
                 d.child(
                     div()
                         .absolute()

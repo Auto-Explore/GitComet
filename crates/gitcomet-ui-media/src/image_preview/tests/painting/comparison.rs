@@ -1,4 +1,5 @@
 use super::{AppTheme, Group, Harness, Input, Preferences, SceneCapture, Zoom, source};
+use crate::image_preview::comparison::Slider;
 use crate::image_preview::{CompareMode, Source, overlay_viewport};
 use gpui::context::AppContextEntity as _;
 use gpui::{
@@ -100,7 +101,7 @@ fn transparency_fades_each_complete_image_and_drops_the_invisible_layer_at_the_e
     });
     let group = cx.new(|cx| {
         let mut group = Group::new(cx);
-        group.allow_swipe(true, cx);
+        group.allow_overlay(true, cx);
         let input = |width| Input {
             source: Some(source(width, 64)),
             preview: Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
@@ -126,7 +127,9 @@ fn transparency_fades_each_complete_image_and_drops_the_invisible_layer_at_the_e
         })
         .unwrap();
     for (opacity, expected_widths) in [(0., vec![384.]), (1., vec![96.]), (0.5, vec![96., 384.])] {
-        group.update(&mut cx, |group, cx| group.set_opacity(opacity, cx));
+        group.update(&mut cx, |group, cx| {
+            group.set_slider(Slider::Opacity, opacity, cx)
+        });
         let dpr = cx
             .update_window(window.into(), |_, window, cx| {
                 let _ = window.draw(cx);
@@ -178,7 +181,7 @@ fn a_4k_swipe_uses_spare_tiles_and_skips_the_short_edge_of_the_other_image() {
     });
     let group = cx.new(|cx| {
         let mut group = Group::new(cx);
-        group.allow_swipe(true, cx);
+        group.allow_overlay(true, cx);
         group.set_inputs(
             "4k".into(),
             super::super::inputs(&source(120, 68), &source(18, 68)),
@@ -204,7 +207,9 @@ fn a_4k_swipe_uses_spare_tiles_and_skips_the_short_edge_of_the_other_image() {
         (0.14, [10, 5]),
         (0., [0, 10]),
     ] {
-        group.update(&mut cx, |group, cx| group.set_divider(divider, cx));
+        group.update(&mut cx, |group, cx| {
+            group.set_slider(Slider::Divider, divider, cx)
+        });
         cx.update_window(window.into(), |_, window, cx| {
             let _ = window.draw(cx);
             let state = group.read(cx);

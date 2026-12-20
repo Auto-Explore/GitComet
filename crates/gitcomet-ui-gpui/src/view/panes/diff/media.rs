@@ -76,19 +76,18 @@ impl DiffRenderer {
         });
     }
 
-    /// `swipe` says whether the caller lays out a swipe of two images.
     pub(in crate::view) fn prepare_image_preview(
         &mut self,
         inputs: [Input; 3],
         cap_fit: bool,
-        swipe: bool,
+        allow_overlay: bool,
         cx: &mut gpui::Context<Self>,
     ) -> Entity<Group> {
         let group = self.image_preview_group.clone();
         self.image_preview_active = inputs.iter().any(|input| input.source.is_some());
         let target = self.image_target();
         group.update(cx, |group, cx| {
-            group.allow_swipe(swipe, cx);
+            group.allow_overlay(allow_overlay, cx);
             group.set_inputs(target, inputs, cap_fit, cx)
         });
         group
