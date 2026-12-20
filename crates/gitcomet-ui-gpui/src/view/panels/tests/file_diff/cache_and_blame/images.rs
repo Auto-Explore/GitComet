@@ -699,3 +699,71 @@ fn image_preview_lifecycle_invalid_svg_path_keeps_the_unavailable_placeholder(
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+#[gpui::test]
+fn swipe_and_transparency_replace_side_by_side_only_for_a_diff_of_two_images(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::image_preview::{CompareMode, Preferences};
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let dir = tempfile::tempdir().unwrap();
+    let png = |width, height, pixel| {
+        let image = image::RgbaImage::from_pixel(width, height, image::Rgba(pixel));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    };
+    let (old, new) = (png(48, 32, [255, 0, 0, 255]), png(64, 40, [0, 0, 255, 128]));
+    let show = |cx: &mut gpui::VisualTestContext, rev, old: Option<&[u8]>| {
+        seed_file_image_diff_state_with_rev(
+            cx,
+            &view,
+            gitcomet_state::model::RepoId(201),
+            dir.path(),
+            std::path::Path::new("icon.png"),
+            rev,
+            old,
+            Some(&new),
+        );
+        wait_for_file_image_diff_cache(cx, &view, "swipe image cache", |pane| {
+            pane.file_image_diff_cache_complete
+        });
+        draw_and_drain_test_window(cx);
+    };
+    show(cx, 1, Some(&old));
+    assert!(cx.debug_bounds("image_compare").is_some());
+    assert!(cx.debug_bounds("image_grid").is_some());
+    assert!(cx.debug_bounds("image_swipe").is_none());
+
+    let bounds = cx
+        .debug_bounds("image_compare_swipe")
+        .expect("swipe segment");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.update(|_, app| Preferences::current(app).compare),
+        CompareMode::Swipe
+    );
+    assert!(cx.debug_bounds("image_swipe").is_some());
+    assert!(cx.debug_bounds("image_swipe_divider").is_some());
+    assert!(
+        cx.debug_bounds("image_link").is_none(),
+        "a swipe always shares one camera"
+    );
+
+    let bounds = cx
+        .debug_bounds("image_compare_onion")
+        .expect("transparency segment");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("image_onion").is_some());
+    assert!(cx.debug_bounds("image_onion_opacity").is_some());
+    assert!(cx.debug_bounds("image_swipe").is_none());
+
+    // An added image has one side: no switch, and no swipe.
+    show(cx, 2, None);
+    assert!(cx.debug_bounds("image_compare").is_none());
+    assert!(cx.debug_bounds("image_onion").is_none());
+    assert!(cx.debug_bounds("image_grid").is_some());
+}

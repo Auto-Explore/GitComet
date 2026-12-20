@@ -50,6 +50,7 @@ impl Render for ComparisonControls {
                 theme,
                 cx,
                 |_, _, _, _, _, _| {},
+                |_, _, _, _| {},
             ))
     }
 }
@@ -104,6 +105,7 @@ fn linked_toolbar_controls_fit_narrow_panes(cx: &mut gpui::TestAppContext) {
         Preferences {
             mode: ImageSamplingMode::Smooth,
             filter: ImageSmoothFilter::Robidoux,
+            ..Preferences::default()
         }
         .set(app);
         group.update(app, |group, cx| {

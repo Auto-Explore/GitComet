@@ -145,6 +145,45 @@ If the visible image exceeds the 64 MiB tile cache, central tiles retain full
 detail and peripheral areas use the smaller preview. Reducing the pane size
 allows the entire view to fit within that budget.
 
+### Swipe and Transparency
+
+A diff of two images has a **Side by side / Swipe / Transparency** switch in the
+bottom bar.
+
+Swipe shows both images in the same place: the old image left of a vertical
+divider, labeled A (before), and the new image right of it, labelled B (after).
+Drag the divider to reveal more of one or the other, so a shifted icon or a
+color change shows as the divider crosses it. Click the divider, then use the
+Left and Right arrow keys to move it in 2% steps, or Home and End to move it to
+an edge. Double-click it to center it again.
+
+Transparency draws the new image over the old one in the same place. The
+slider at the bottom sets the new image's opacity: at 0% only A (before) shows,
+at 100% only B (after). Drag it or click a point on it, use the Left and Right
+arrow keys to change it in 5% steps or Home and End to go to either end, and
+double-click it to return to 50%.
+
+In both, zoom and pan always act on both images together, so there is no unlink
+control. Fit uses the larger of the two images. Images of different sizes are
+aligned at their top-left corners at the same scale. In Swipe each side loads
+only the tiles it shows, so the two share one view's tile budget. Each new file
+starts with the divider centered and the opacity at 50%.
+
+Added and deleted images, image files and conflict previews have no switch and
+always show side by side. Animated images keep their shared pause state in
+Swipe and Transparency.
+
+### Transparency grid
+
+**Transparency grid on** draws a checkerboard behind the image, so transparent
+areas can be told apart from white or black ones. Its squares stay 8 points wide
+at every zoom. It applies to image files, diffs and conflict previews, raster and
+SVG alike. In Transparency it shows under the old image only, so it does not
+dim what you compare.
+
+The Side by side / Swipe / Transparency choice and the transparency grid are shared across
+windows and repositories and survive restart.
+
 ## Diagram previews
 
 Mermaid files (`.mmd`, `.mermaid`) and Mermaid code blocks in Markdown previews

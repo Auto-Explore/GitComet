@@ -13,6 +13,8 @@ pub struct UiSettings {
     pub ui_scale_percent: Option<u32>,
     pub image_sampling_mode: Option<String>,
     pub image_smooth_filter: Option<String>,
+    pub image_compare_mode: Option<String>,
+    pub image_transparency_grid: Option<bool>,
     pub window_controls_mode: Option<String>,
     pub windows_renderer: Option<String>,
     pub browser_open_target: Option<String>,
@@ -201,6 +203,8 @@ pub(super) fn apply_ui_settings(
     apply_setting!(ui_scale_percent);
     apply_setting!(image_sampling_mode);
     apply_setting!(image_smooth_filter);
+    apply_setting!(image_compare_mode);
+    apply_setting!(image_transparency_grid);
     apply_setting!(window_controls_mode);
     apply_setting!(windows_renderer);
     apply_setting!(browser_open_target);

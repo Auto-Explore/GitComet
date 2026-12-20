@@ -35,6 +35,7 @@ impl Media {
         };
         let images = cx.new(Group::new);
         images.update(cx, |group, cx| {
+            group.allow_swipe(true, cx);
             group.set_inputs(
                 "gallery".into(),
                 [
@@ -123,11 +124,25 @@ impl Media {
         ))
     }
 
+    fn choose(&mut self, choice: SamplingChoice, _: &mut Window, cx: &mut Context<Self>) {
+        choice.apply(Preferences::current(cx)).set(cx);
+        cx.notify();
+    }
+
     fn comparison(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
-        let toolbar = image_preview::toolbar(self.images.clone(), theme, cx, Self::open_menu);
-        let content = PreviewContent::Diff {
-            old: image_preview::viewport(self.images.clone(), 0, theme, cx, Self::open_menu),
-            new: image_preview::viewport(self.images.clone(), 1, theme, cx, Self::open_menu),
+        let toolbar = image_preview::toolbar(
+            self.images.clone(),
+            theme,
+            cx,
+            Self::open_menu,
+            Self::choose,
+        );
+        let content = match image_preview::overlay_viewport(self.images.clone(), theme, cx) {
+            Some(swipe) => PreviewContent::File(swipe),
+            None => PreviewContent::Diff {
+                old: image_preview::viewport(self.images.clone(), 0, theme, cx, Self::open_menu),
+                new: image_preview::viewport(self.images.clone(), 1, theme, cx, Self::open_menu),
+            },
         };
         let comparison = rendered_preview::render("artwork", content, theme, scale.percent());
         div()
@@ -180,7 +195,7 @@ impl Render for Media {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         column()
-            .child(section(theme, "Image comparison", "Compare the bundled app icon and vector logo. Change sampling or zoom, then unlink the views to pan them separately.", self.comparison(theme, scale, cx)))
+            .child(section(theme, "Image comparison", "Compare the bundled app icon, which has transparent corners, with the larger vector logo. Change sampling or zoom, unlink the views to pan them separately, switch to Swipe or Transparency and drag the divider or the opacity slider, and turn on the transparency grid.", self.comparison(theme, scale, cx)))
             .child(section(theme, "Diagram preview", "Switch between the Mermaid source and its rendered diagram.", self.diagram(theme, scale, cx)))
             .children(self.options(theme, scale, window, cx))
     }

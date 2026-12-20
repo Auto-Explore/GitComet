@@ -21,6 +21,7 @@ enum Control {
     Zoom(Zoom),
     Link,
     Pause,
+    Choose(SamplingChoice),
 }
 
 #[derive(Clone)]
@@ -53,11 +54,15 @@ pub fn apply_menu_zoom(zoom: Zoom, window: &Window, cx: &mut App) {
 pub type OpenMenu<V> =
     fn(&mut V, ImageMenu, SharedString, Point<Pixels>, &mut Window, &mut gpui::Context<V>);
 
+/// Applies a preference the toolbar changed, and saves it.
+pub type Choose<V> = fn(&mut V, SamplingChoice, &mut Window, &mut gpui::Context<V>);
+
 struct Controls<V: 'static> {
     group: Entity<Group>,
     side: Option<usize>,
     theme: AppTheme,
     open_menu: OpenMenu<V>,
+    choose: Option<Choose<V>>,
 }
 
 impl<V: 'static> Controls<V> {
@@ -73,6 +78,7 @@ impl<V: 'static> Controls<V> {
         let side = self.side;
         let theme = self.theme;
         let open_menu = self.open_menu;
+        let choose = self.choose;
         let id: SharedString = side
             .map_or_else(|| name.to_string(), |side| format!("{name}_{side}"))
             .into();
@@ -128,6 +134,11 @@ impl<V: 'static> Controls<V> {
                     Control::Zoom(zoom) => group.update(cx, |group, cx| {
                         group.zoom_side(side.unwrap_or(group.active), zoom, cx);
                     }),
+                    Control::Choose(choice) => {
+                        if let Some(choose) = choose {
+                            choose(this, choice, window, cx);
+                        }
+                    }
                     Control::Link | Control::Pause => group.update(cx, |group, cx| match action {
                         Control::Link => group.toggle_linked(cx),
                         _ => group.toggle_paused(cx),
@@ -211,7 +222,7 @@ pub fn viewport<V: 'static>(
     cx: &mut gpui::Context<V>,
     open_menu: OpenMenu<V>,
 ) -> AnyElement {
-    let independent = !group.read(cx).linked && group.read(cx).comparison();
+    let independent = !group.read(cx).shares_camera() && group.read(cx).comparison();
     let image = ImageViewport {
         group: group.clone(),
         side,
@@ -225,6 +236,7 @@ pub fn viewport<V: 'static>(
         side: Some(side),
         theme,
         open_menu,
+        choose: None,
     };
     div()
         .size_full()
@@ -248,25 +260,64 @@ pub fn viewport<V: 'static>(
         .into_any_element()
 }
 
+/// The compare mode switch, for a preview of exactly two images.
+fn compare_switch<V: 'static>(
+    current: CompareMode,
+    theme: AppTheme,
+    choose: Choose<V>,
+    cx: &mut gpui::Context<V>,
+) -> AnyElement {
+    let scale = gitcomet_ui_kit::ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
+    CompareMode::ALL
+        .into_iter()
+        .fold(
+            gitcomet_ui_kit::components::SegmentedControl::new("image_compare"),
+            |control, mode| {
+                control.segment(
+                    gitcomet_ui_kit::components::Segment::new(
+                        format!("image_compare_{}", mode.key()),
+                        mode.label(),
+                    )
+                    .selected(mode == current)
+                    .tooltip(mode.tooltip(), Vec::new()),
+                )
+            },
+        )
+        .render(theme, scale, cx, move |this, index, window, cx| {
+            choose(
+                this,
+                SamplingChoice::Compare(CompareMode::ALL[index]),
+                window,
+                cx,
+            );
+        })
+        .into_any_element()
+}
+
 pub fn toolbar<V: 'static>(
     group: Entity<Group>,
     theme: AppTheme,
     cx: &mut gpui::Context<V>,
     open_menu: OpenMenu<V>,
+    choose: Choose<V>,
 ) -> AnyElement {
     let state = group.read(cx);
-    let (raster, comparison, linked, animated, paused) = (
+    let (raster, comparison, linked, animated, paused, pair) = (
         state.raster(),
         state.comparison(),
-        state.linked,
+        state.shares_camera(),
         state.animated(),
         state.paused,
+        state.overlay_pair().is_some(),
     );
+    let overlaid = state.overlaid();
+    let prefs = Preferences::current(cx);
     let controls = Controls {
         group,
         side: None,
         theme,
         open_menu,
+        choose: Some(choose),
     };
     let scaled_px = gitcomet_ui_kit::ui_scale::scaler(
         gitcomet_ui_kit::ui_scale::UiScale::current(cx).percent(),
@@ -292,10 +343,14 @@ pub fn toolbar<V: 'static>(
             cx,
         ));
     }
+    if pair {
+        strip = strip.child(compare_switch(prefs.compare, theme, choose, cx));
+    }
     if linked || !comparison {
         strip = strip.child(controls.zoom_controls(cx));
     }
-    if comparison {
+    // Two images in one place share one camera, so there is nothing to unlink.
+    if comparison && !overlaid {
         strip = strip.child(
             controls.chip(
                 "image_link",
@@ -315,6 +370,25 @@ pub fn toolbar<V: 'static>(
             ),
         );
     }
+    let grid = prefs.transparency_grid;
+    strip = strip.child(
+        controls.chip(
+            "image_grid",
+            if grid {
+                "Transparency grid on"
+            } else {
+                "Transparency grid off"
+            }
+            .into(),
+            if grid {
+                "Hide the checkerboard behind transparent pixels · Applies to all files and windows"
+            } else {
+                "Show a checkerboard behind transparent pixels · Applies to all files and windows"
+            },
+            Control::Choose(SamplingChoice::TransparencyGrid(!grid)),
+            cx,
+        ),
+    );
     // Reduced motion never advances frames, so there is nothing to pause.
     if animated && !cx.reduce_motion() {
         strip = strip.child(controls.chip(
