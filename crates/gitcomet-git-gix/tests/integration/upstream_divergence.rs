@@ -1,5 +1,5 @@
 use crate::git_cli::run_git;
-use gitcomet_core::domain::{BranchPublication, UpstreamDivergence};
+use gitcomet_core::domain::{BranchPublication, Upstream, UpstreamDivergence};
 use gitcomet_core::services::GitBackend;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -340,7 +340,16 @@ fn deleted_upstream_reads_as_gone_without_a_count() {
         branch_publications(&work_repo),
         [
             ("main".to_owned(), BranchPublication::NotMeasured),
-            ("merged".to_owned(), BranchPublication::UpstreamGone),
+            (
+                "merged".to_owned(),
+                BranchPublication::UpstreamGone(
+                    Upstream {
+                        remote: "origin".into(),
+                        branch: "merged".into(),
+                    }
+                    .into()
+                )
+            ),
         ]
     );
 }

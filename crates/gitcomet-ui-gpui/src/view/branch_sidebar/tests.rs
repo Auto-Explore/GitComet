@@ -1048,7 +1048,13 @@ fn branch_tooltips_say_the_rows_marks_in_words() {
         "topic\n0123456\nNo upstream\n3 commits only on this computer"
     );
     let gone = Branch {
-        publication: BranchPublication::UpstreamGone,
+        publication: BranchPublication::UpstreamGone(
+            Upstream {
+                remote: "origin".into(),
+                branch: "topic".into(),
+            }
+            .into(),
+        ),
         ..never_pushed
     };
     assert_eq!(
@@ -1316,7 +1322,18 @@ fn local_branch_rows_mark_unpushed_commits_and_deleted_upstreams() {
             None,
             BranchPublication::Unpushed { commits: 4 },
         ),
-        branch("pushed-once", false, None, BranchPublication::UpstreamGone),
+        branch(
+            "pushed-once",
+            false,
+            None,
+            BranchPublication::UpstreamGone(
+                Upstream {
+                    remote: "origin".into(),
+                    branch: "pushed-once".into(),
+                }
+                .into(),
+            ),
+        ),
         branch(
             "settled",
             false,

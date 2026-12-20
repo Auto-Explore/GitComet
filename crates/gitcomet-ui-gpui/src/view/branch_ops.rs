@@ -1,6 +1,7 @@
 //! Branch actions available from the current snapshot. The backend rechecks
 //! the refs and checkout before making changes.
 
+use super::branch_actions::require_upstream_remote;
 use super::mod_helpers::REPOSITORY_LOADING_REASON;
 use gitcomet_core::branch_ops::{
     DIVERGED, FastForwardBranch, NO_UPSTREAM, PushBranchTo, REMOTE_AHEAD, UPSTREAM_GONE,
@@ -78,11 +79,15 @@ pub(in crate::view) fn fast_forward(
     {
         return Err(format!("Commit or stash local changes in {} first.", path.display()).into());
     }
-    let upstream = local.upstream.as_ref().ok_or(match local.publication {
-        BranchPublication::UpstreamGone => UPSTREAM_GONE,
-        _ => NO_UPSTREAM,
-    })?;
-    if !fetch {
+    let upstream = match (&local.upstream, &local.publication) {
+        (Some(upstream), _) => upstream,
+        (None, BranchPublication::UpstreamGone(upstream)) if fetch => upstream.as_ref(),
+        (None, BranchPublication::UpstreamGone(_)) => return Err(UPSTREAM_GONE.into()),
+        _ => return Err(NO_UPSTREAM.into()),
+    };
+    if fetch {
+        require_upstream_remote(repo, upstream)?;
+    } else {
         if repo.remote_branches.ready().is_none() {
             return Err(REPOSITORY_LOADING_REASON.into());
         }
@@ -92,13 +97,13 @@ pub(in crate::view) fn fast_forward(
         if tracking.target == local.target {
             return Err(UP_TO_DATE.into());
         }
-    }
-    if let Some(divergence) = local.divergence {
-        if divergence.ahead > 0 && divergence.behind > 0 {
-            return Err(DIVERGED.into());
-        }
-        if !fetch && divergence.behind == 0 {
-            return Err(UP_TO_DATE.into());
+        if let Some(divergence) = local.divergence {
+            if divergence.behind == 0 {
+                return Err(UP_TO_DATE.into());
+            }
+            if divergence.ahead > 0 {
+                return Err(DIVERGED.into());
+            }
         }
     }
     Ok(FastForwardBranch {
@@ -114,8 +119,11 @@ pub(in crate::view) fn fast_forward(
 /// (`origin` when there is one) as a new upstream.
 fn push_to(repo: &RepoState, local: &Branch, new_tip: CommitId) -> Offer<PushBranchTo> {
     let (remote, remote_branch, set_upstream) = match &local.upstream {
-        Some(upstream) => (upstream.remote.clone(), upstream.branch.clone(), false),
-        None if local.publication == BranchPublication::UpstreamGone => {
+        Some(upstream) => {
+            require_upstream_remote(repo, upstream)?;
+            (upstream.remote.clone(), upstream.branch.clone(), false)
+        }
+        None if matches!(local.publication, BranchPublication::UpstreamGone(_)) => {
             return Err(UPSTREAM_GONE.into());
         }
         None => {

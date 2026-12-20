@@ -752,7 +752,6 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let diverged = gitcomet_core::branch_ops::DIVERGED.to_owned();
         assert_eq!(
             entries("local-x"),
             [
@@ -761,7 +760,7 @@ mod tests {
                     Some(gitcomet_core::branch_ops::UPSTREAM_GONE.into()),
                     false
                 ),
-                ("Fetch and fast-forward".into(), Some(diverged), false),
+                ("Fetch and fast-forward".into(), None, true),
                 ("Push branch".into(), None, true),
                 ("Change upstream branch".into(), None, false),
             ]

@@ -60,7 +60,7 @@ fn repo() -> RepoState {
         branch("ahead", 'c', Some("ahead"), 1, 0),
         branch("diverged", 'c', Some("diverged"), 1, 1),
         branch("current", 'a', Some("current"), 0, 0),
-        branch("gone", 'a', Some("gone"), 0, 1),
+        branch("pending", 'a', Some("pending"), 0, 1),
         branch("fresh", 'a', None, 0, 0),
         branch("held", 'a', Some("held"), 0, 1),
     ]));
@@ -117,7 +117,11 @@ fn fast_forward_names_why_it_cannot_run() {
     assert!(ff("behind", true).unwrap().fetch);
 
     assert_eq!(reason(ff("main", false)), CURRENT_BRANCH);
-    assert_eq!(reason(ff("diverged", true)), DIVERGED);
+    assert_eq!(reason(ff("diverged", false)), DIVERGED);
+    assert!(
+        ff("diverged", true).is_ok(),
+        "the remote may have merged our tip"
+    );
     for fetch in [true, false] {
         assert_eq!(
             ff("held", fetch).unwrap().expected_worktree,
@@ -125,8 +129,8 @@ fn fast_forward_names_why_it_cannot_run() {
         );
     }
     assert_eq!(reason(ff("fresh", true)), NO_UPSTREAM);
-    assert_eq!(reason(ff("gone", false)), UPSTREAM_GONE);
-    assert!(ff("gone", true).is_ok(), "a fetch may find it");
+    assert_eq!(reason(ff("pending", false)), UPSTREAM_GONE);
+    assert!(ff("pending", true).is_ok(), "a fetch may find it");
     assert_eq!(reason(ff("ahead", false)), UP_TO_DATE);
     assert_eq!(reason(ff("current", false)), UP_TO_DATE);
     assert!(ff("current", true).is_ok(), "a fetch may bring commits");
@@ -187,8 +191,8 @@ fn push_branch_publishes_new_commits_or_sets_an_upstream() {
         "Checked out in /tmp/ws/held."
     );
     assert!(
-        push_branch(&repo, "gone").is_ok(),
-        "its upstream is recreated"
+        push_branch(&repo, "pending").is_ok(),
+        "a pending upstream can be published"
     );
 
     let mut lonely = repo.clone();
@@ -237,10 +241,36 @@ fn push_up_to_here_publishes_only_unpublished_commits_of_the_branch() {
 fn deleted_upstreams_do_not_redirect_a_push_to_origin() {
     let mut repo = repo();
     let mut local = branch("fresh", 'd', None, 0, 0);
-    local.publication = gitcomet_core::domain::BranchPublication::UpstreamGone;
+    let upstream = Upstream {
+        remote: "origin".into(),
+        branch: "review/pruned".into(),
+    };
+    local.publication =
+        gitcomet_core::domain::BranchPublication::UpstreamGone(upstream.clone().into());
     repo.branches = Loadable::Ready(Arc::new(vec![local]));
     assert_eq!(reason(push_branch(&repo, "fresh")), UPSTREAM_GONE);
-    assert_eq!(reason(fast_forward(&repo, "fresh", true)), UPSTREAM_GONE);
+    assert_eq!(reason(fast_forward(&repo, "fresh", false)), UPSTREAM_GONE);
+    assert_eq!(
+        fast_forward(&repo, "fresh", true).unwrap().upstream,
+        upstream
+    );
+}
+
+#[test]
+fn push_waits_for_the_named_remote_and_its_destination_snapshot() {
+    let mut repo = repo();
+    repo.remotes = Loadable::Loading;
+    assert_eq!(
+        reason(push_branch(&repo, "ahead")),
+        REPOSITORY_LOADING_REASON
+    );
+    assert_eq!(
+        reason(commit_actions(&repo, &id('c')).push.unwrap()),
+        REPOSITORY_LOADING_REASON
+    );
+    repo.remotes = Loadable::Ready(Arc::new(vec![]));
+    assert!(reason(push_branch(&repo, "ahead")).contains("unavailable"));
+    assert!(reason(commit_actions(&repo, &id('c')).push.unwrap()).contains("unavailable"));
 }
 
 #[test]

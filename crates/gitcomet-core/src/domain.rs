@@ -705,14 +705,15 @@ pub struct Branch {
 }
 
 /// What a branch without a live upstream holds that no remote does.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub enum BranchPublication {
     /// Not measured: the branch tracks a live upstream, the repository has no
     /// remote branch, or the walk failed.
     #[default]
     NotMeasured,
-    /// The configured upstream's remote branch is gone, often after a merge.
-    UpstreamGone,
+    /// The tracking ref is missing. Keep its configured destination available
+    /// for a targeted fetch without exposing a live [`Branch::upstream`].
+    UpstreamGone(Arc<Upstream>),
     /// No upstream. `commits` are reachable from the branch and from no
     /// remote branch.
     Unpushed { commits: usize },

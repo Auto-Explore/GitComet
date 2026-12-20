@@ -2,7 +2,7 @@ use crate::git_cli::{git_command, git_output, run_checked, stdout_text};
 use gitcomet_core::branch_ops::{
     BRANCH_CHANGED, DIVERGED, FastForwardBranch, PushBranchTo, REMOTE_AHEAD,
 };
-use gitcomet_core::domain::{CommitId, Upstream};
+use gitcomet_core::domain::{BranchPublication, CommitId, Upstream};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
 use gitcomet_core::test_support::git_fixture::append_config;
@@ -138,6 +138,36 @@ fn fetch_and_fast_forward_moves_only_that_branch() {
         "only the upstream's tracking ref is fetched"
     );
     assert_eq!(git(&fx.work, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn fetch_restores_the_configured_upstream_after_pruning() {
+    let fx = fixture();
+    git(&fx.work, &["branch", "-m", "topic", "local"]);
+    git(&fx.work, &["update-ref", "-d", "refs/remotes/origin/topic"]);
+    let remote_tip = advance_remote_topic(&fx, "recreated");
+    let repo = open(&fx.work);
+    let branch = repo
+        .list_branches(&CancellationToken::new())
+        .unwrap()
+        .into_iter()
+        .find(|branch| branch.name == "local")
+        .unwrap();
+    assert_eq!(branch.upstream, None);
+    let BranchPublication::UpstreamGone(upstream) = branch.publication else {
+        panic!("expected a pruned tracking ref");
+    };
+    assert_eq!(upstream.branch, "topic");
+    repo.fast_forward_branch_with_output(&FastForwardBranch {
+        branch: branch.name,
+        expected_tip: branch.target,
+        expected_worktree: None,
+        upstream: (*upstream).clone(),
+        fetch: true,
+    })
+    .unwrap();
+    assert_eq!(tip(&fx.work, "local"), remote_tip);
+    assert_eq!(tip(&fx.work, "origin/topic"), remote_tip);
 }
 
 #[test]
