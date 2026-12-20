@@ -77,6 +77,8 @@ pub struct SharedRepositoryPreferences {
     /// The last "Also delete the remote branch" choice of a Git Flow finish,
     /// by branch type.
     pub flow_delete_remote: BTreeMap<String, bool>,
+    /// "Don't ask again" for nested repositories found after opening.
+    pub nested_scan_dismissed: bool,
 }
 
 impl Default for SharedRepositoryPreferences {
@@ -91,6 +93,7 @@ impl Default for SharedRepositoryPreferences {
             show_ignored_files: false,
             history_hidden_remotes: BTreeSet::new(),
             flow_delete_remote: BTreeMap::new(),
+            nested_scan_dismissed: false,
         }
     }
 }
@@ -126,6 +129,7 @@ pub enum RepositoryPreferenceUpdate {
         type_id: String,
         delete: bool,
     },
+    NestedScanDismissed(bool),
 }
 
 fn read_custom_name<'de, D: serde::Deserializer<'de>>(
@@ -181,6 +185,9 @@ impl SharedRepositoryPreferences {
             }
             RepositoryPreferenceUpdate::FlowDeleteRemote { type_id, delete } => {
                 self.flow_delete_remote.insert(type_id.clone(), *delete);
+            }
+            RepositoryPreferenceUpdate::NestedScanDismissed(dismissed) => {
+                self.nested_scan_dismissed = *dismissed;
             }
         }
     }

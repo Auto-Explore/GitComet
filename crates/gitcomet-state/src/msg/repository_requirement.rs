@@ -162,6 +162,7 @@ impl Msg {
             | Self::SelectWorktreeUncommitted { repo_id, .. }
             | Self::LoadRefMetadata { repo_id, .. }
             | Self::LoadSubmodules { repo_id, .. }
+            | Self::ScanNestedRepositories { repo_id, .. }
             | Self::LoadTags { repo_id, .. }
             | Self::LoadRemoteTags { repo_id, .. }
             | Self::RefreshBranches { repo_id, .. }

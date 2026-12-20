@@ -39,6 +39,25 @@ pub(in crate::view) enum PromptToastAction {
     DismissForceDeleteBranch(ForceDeleteBranchPrompt),
     ForceRemoveWorktree(ForceRemoveWorktreePrompt),
     DismissForceRemoveWorktree(ForceRemoveWorktreePrompt),
+    /// Open the checklist of the repositories found inside `repo_id`.
+    ChooseNestedRepos {
+        repo_id: RepoId,
+    },
+    NestedReposNotNow {
+        repo_id: RepoId,
+        revision: u64,
+    },
+    NestedReposNeverAsk {
+        repo_id: RepoId,
+        revision: u64,
+    },
+}
+
+impl PromptToastAction {
+    /// Answers that open a dialog, so the root view needs its window.
+    pub(in crate::view) fn needs_window(&self) -> bool {
+        matches!(self, Self::ChooseNestedRepos { .. })
+    }
 }
 
 /// A question the user has to answer before something can go on.
@@ -49,6 +68,7 @@ pub(in crate::view) enum PromptToast {
     StartupCrashReport(StartupCrashReportToast),
     ForceDeleteBranch(ForceDeleteBranchToast),
     ForceRemoveWorktree(ForceRemoveWorktreeToast),
+    NestedRepos(NestedReposToast),
 }
 
 /// A credential, passphrase, PIN or host key git is waiting for.
@@ -103,6 +123,18 @@ pub(in crate::view) struct AnnexRemoteCheckToast {
     pub(in crate::view) configuration: String,
     /// The user said it is not their location: offer to remove it.
     pub(in crate::view) rejecting: bool,
+}
+
+/// Repositories found inside the active repository's working folder.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct NestedReposToast {
+    pub(in crate::view) repo_id: RepoId,
+    pub(in crate::view) revision: u64,
+    pub(in crate::view) parent_name: SharedString,
+    pub(in crate::view) count: usize,
+    pub(in crate::view) truncated: bool,
+    /// The scan ran after opening, so the user may turn it off.
+    pub(in crate::view) offer_never: bool,
 }
 
 /// The previous session ended in a crash; offer to report it.
@@ -213,6 +245,7 @@ impl PromptToast {
                 "prompt_toast_force_remove_worktree",
                 offer.prompt.generation,
             ),
+            Self::NestedRepos(notice) => ("prompt_toast_nested_repos", notice.revision),
         }
     }
 
@@ -236,6 +269,7 @@ impl PromptToast {
             Self::ForceRemoveWorktree(offer) => {
                 format!("force_remove_worktree_toast_{}", offer.prompt.generation).into()
             }
+            Self::NestedRepos(_) => "nested_repos_notice".into(),
         }
     }
 
@@ -248,6 +282,7 @@ impl PromptToast {
             Self::Auth(_) | Self::AnnexRemoteCheck(_) | Self::StartupCrashReport(_) => {
                 components::ToastKind::Warning
             }
+            Self::NestedRepos(_) => components::ToastKind::Success,
         }
     }
 }
@@ -493,6 +528,9 @@ impl ToastHost {
             PromptToast::ForceRemoveWorktree(offer) => {
                 self.render_force_remove_worktree(offer, theme, ui_scale_percent, cx)
             }
+            PromptToast::NestedRepos(notice) => {
+                self.render_nested_repos(notice, theme, ui_scale_percent, cx)
+            }
         };
         let id = prompt.card_id();
         let selector = id.clone();
@@ -680,6 +718,68 @@ impl ToastHost {
             configuration,
         ))
         .child(prompt_buttons(ui_scale_percent, [confirm, not_mine, later]))
+    }
+
+    fn render_nested_repos(
+        &self,
+        notice: &NestedReposToast,
+        theme: AppTheme,
+        ui_scale_percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let repo_id = notice.repo_id;
+        let revision = notice.revision;
+        let not_now = self.prompt_button(
+            "nested_repos_not_now",
+            if notice.count == 0 { "OK" } else { "Not now" },
+            components::ButtonStyle::Outlined,
+            PromptToastAction::NestedReposNotNow { repo_id, revision },
+            theme,
+            cx,
+        );
+        let choose = (notice.count > 0).then(|| {
+            self.prompt_button(
+                "nested_repos_choose",
+                "Choose",
+                components::ButtonStyle::Filled,
+                PromptToastAction::ChooseNestedRepos { repo_id },
+                theme,
+                cx,
+            )
+        });
+        let never = notice.offer_never.then(|| {
+            self.prompt_button(
+                "nested_repos_never",
+                "Don\u{2019}t ask again for this repository",
+                components::ButtonStyle::Outlined,
+                PromptToastAction::NestedReposNeverAsk { repo_id, revision },
+                theme,
+                cx,
+            )
+        });
+        let title = match notice.count {
+            0 => format!("No repositories found inside {}", notice.parent_name),
+            1 => format!("1 repository found inside {}", notice.parent_name),
+            count => format!("{count} repositories found inside {}", notice.parent_name),
+        };
+        let subtitle = if notice.count == 0 {
+            "Submodules, worktrees and repositories already open are not listed."
+        } else {
+            "Choose the ones to open as tabs. Nothing on disk changes."
+        };
+        prompt_form(theme, title, subtitle)
+            .when(notice.truncated, |form| {
+                form.child(prompt_details(
+                    theme,
+                    ui_scale_percent,
+                    "nested_repos_truncated",
+                    crate::view::nested_repos::NESTED_SCAN_TRUNCATED,
+                ))
+            })
+            .child(prompt_buttons(
+                ui_scale_percent,
+                choose.into_iter().chain([not_now]).chain(never),
+            ))
     }
 
     fn render_startup_crash_report(

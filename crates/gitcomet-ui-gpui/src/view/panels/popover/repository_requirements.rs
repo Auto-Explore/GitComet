@@ -112,6 +112,7 @@ impl PopoverKind {
             | Self::RepoTabMenu { .. }
             | Self::RepoTabGroupMenu(_)
             | Self::CloseRepoGroupConfirm(_)
+            | Self::NestedReposChoice(_)
             | Self::AppMenu
             | Self::AddRepoMenu
             | Self::TerminalShutdownConfirm(_)
@@ -277,6 +278,7 @@ impl PopoverHost {
             | ContextMenuAction::CheckoutConflictSideSelectionOrPath { repo_id, .. }
             | ContextMenuAction::LaunchMergetool { repo_id, .. }
             | ContextMenuAction::UpdateSubmodules { repo_id }
+            | ContextMenuAction::ScanNestedRepositories { repo_id }
             | ContextMenuAction::LoadSubmodule { repo_id, .. }
             | ContextMenuAction::UpdateSubmoduleToRecorded { repo_id, .. }
             | ContextMenuAction::PullBranch { repo_id, .. }

@@ -390,6 +390,8 @@ mod markdown_interaction;
 mod menu_presentation;
 mod mod_helpers;
 mod native_transfers;
+mod nested_repos;
+pub(in crate::view) use nested_repos::NestedReposChoice;
 mod open_source_licenses_data;
 mod operation_progress;
 mod pane_store;

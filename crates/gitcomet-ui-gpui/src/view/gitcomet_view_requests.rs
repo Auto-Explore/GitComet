@@ -44,6 +44,12 @@ pub(in crate::view) enum RootRequest {
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
     },
     CloseRepoGroup(std::sync::Arc<super::RepoGroupClose>),
+    /// Open the repositories chosen from a nested-repository checklist,
+    /// leaving `parent` active.
+    OpenNestedRepos {
+        parent: RepoId,
+        paths: Vec<PathBuf>,
+    },
     CloseRepos {
         repo_ids: Vec<RepoId>,
         activate_after: Option<RepoId>,
@@ -275,6 +281,9 @@ impl GitCometView {
             }
             RootRequest::ShowRepositoryCanvas => self.show_repository_canvas(cx),
             RootRequest::OpenRepoPath(path) => self.open_repo_path(path, cx),
+            RootRequest::OpenNestedRepos { parent, paths } => {
+                self.open_nested_repos(parent, paths, cx)
+            }
             RootRequest::CloseRepoGroup(group) => self.request_close_repo_group(group, cx),
             RootRequest::CloseRepos {
                 repo_ids,
@@ -342,7 +351,9 @@ impl GitCometView {
                 self.install_linux_desktop_integration(cx)
             }
             RootRequest::Toast(kind, message) => self.push_toast(kind, message, cx),
-            RootRequest::PromptToast(action) => self.handle_prompt_toast_action(action, cx),
+            RootRequest::PromptToast(action) if !action.needs_window() => {
+                self.handle_prompt_toast_action(action, cx)
+            }
             RootRequest::RefreshActiveRepo => {
                 self.refresh_active_repo(Instant::now(), REFRESH_CLICK_THROTTLE);
                 self.push_toast(
@@ -444,6 +455,9 @@ impl GitCometView {
                 self.perform_close_action(action, window, cx)
             }
             RootRequest::OpenPopoverCentered(kind) => self.open_popover_centered(kind, window, cx),
+            RootRequest::PromptToast(action) => {
+                self.handle_windowed_prompt_toast_action(action, window, cx)
+            }
             RootRequest::OpenPopoverAt(kind, anchor) => {
                 self.open_popover_at(kind, anchor, window, cx)
             }

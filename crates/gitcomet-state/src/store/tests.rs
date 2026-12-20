@@ -245,6 +245,7 @@ mod git_flow_start;
 mod history_hidden_refs;
 mod linked_commit;
 mod maintenance;
+mod nested_repos;
 mod prepared_inputs;
 mod reducer_diagnostics;
 mod repo_management;

@@ -838,6 +838,8 @@ impl PopoverHost {
             worktree_badge_picker_search_input: None,
             submodule_picker_search_input: None,
             picker_prompt_scroll: ScrollHandle::new(),
+            nested_repos_unchecked: FxHashSet::default(),
+            nested_repos_row_focus: Vec::new(),
             clone_repo_url_input,
             clone_repo_parent_dir_input,
             create_tag_input,
@@ -1848,6 +1850,7 @@ impl PopoverHost {
                     | PopoverKind::RevertCommitConfirm { .. }
                     | PopoverKind::ApplyFileChangeConfirm { .. }
                     | PopoverKind::CloseRepoGroupConfirm(_)
+                    | PopoverKind::NestedReposChoice(_)
             ) {
             window
                 .focused(cx)
@@ -2038,6 +2041,11 @@ impl PopoverHost {
                 PopoverKind::KeyboardShortcuts => keyboard_shortcuts::open(self, window, cx),
                 PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm => {
                     self.picker_prompt_scroll.set_offset(Default::default());
+                    window.focus(self.tab_scope.container(), cx);
+                }
+                PopoverKind::NestedReposChoice(choice) => {
+                    let choice = choice.clone();
+                    self.reset_nested_repos_choice(&choice, cx);
                     window.focus(self.tab_scope.container(), cx);
                 }
                 PopoverKind::ErrorDetails { toast_id } => {

@@ -1101,7 +1101,12 @@ pub(super) fn set_active_repo(
 ) -> Vec<Effect> {
     let mut effects = SetActiveRepoEffects::new();
     fill_set_active_repo_inline(inputs, state, repo_id, false, &mut effects);
-    effects.into_vec()
+    let mut effects = effects.into_vec();
+    // A tab that opened in the background scans once it is first shown.
+    if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        effects.extend(super::nested_repos::automatic_scan_effect(repo_state));
+    }
+    effects
 }
 
 /// With the sidebar in Files mode, activating a repo (or its open completing)
@@ -1745,6 +1750,7 @@ pub(super) fn repo_opened_ok(
         if let Some(effect) = super::effects::request_large_file_support_effect(repo_state) {
             effects.push(effect);
         }
+        effects.extend(super::nested_repos::automatic_scan_effect(repo_state));
         effects.extend(super::git_flow::request_load(repo_state));
         if should_refresh_worktrees {
             append_ensure_sidebar_data_effects(repo_state, &mut effects);

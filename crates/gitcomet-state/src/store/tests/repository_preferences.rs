@@ -705,6 +705,11 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
         main_id,
         RepositoryPreferenceUpdate::CustomName(Some("Project".into())),
     );
+    update(
+        &first,
+        main_id,
+        RepositoryPreferenceUpdate::NestedScanDismissed(true),
+    );
     let expected = SharedRepositoryPreferences {
         custom_name: Some("Project".into()),
         history_mode: HistoryMode::FirstParent,
@@ -719,6 +724,7 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
             ("feature".into(), false),
             ("hotfix".into(), true),
         ]),
+        nested_scan_dismissed: true,
     };
     wait_until("all tabs and windows share all preferences", || {
         [

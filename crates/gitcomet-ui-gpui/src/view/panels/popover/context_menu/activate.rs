@@ -1066,6 +1066,9 @@ impl PopoverHost {
             ContextMenuAction::PruneMergedBranches { repo_id } => {
                 self.store.dispatch(Msg::PruneMergedBranches { repo_id });
             }
+            ContextMenuAction::ScanNestedRepositories { repo_id } => {
+                self.store.dispatch(Msg::ScanNestedRepositories { repo_id });
+            }
             ContextMenuAction::PruneLocalTags { repo_id } => {
                 self.store.dispatch(Msg::PruneLocalTags { repo_id });
             }
