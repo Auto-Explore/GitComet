@@ -44,7 +44,7 @@ fn slider(
         .border_color(if focused {
             theme.colors.interaction.focus_ring
         } else {
-            gpui::Rgba::default()
+            gpui::rgba(0)
         })
         .cursor(gpui::CursorStyle::PointingHand)
         .child(rail(1.0, theme.colors.stroke.control))
@@ -63,9 +63,9 @@ fn slider(
                         .top(height / 2.0 - knob / 2.0)
                         .size(knob)
                         .rounded_full()
-                        .bg(theme.colors.surface.raised)
+                        .bg(theme.colors.foreground.primary)
                         .border_1()
-                        .border_color(theme.colors.stroke.control),
+                        .border_color(theme.colors.surface.raised),
                 ),
         )
         .gitcomet_tooltip(theme, SLIDER_TOOLTIP.into())
@@ -80,7 +80,13 @@ pub(super) fn render(
     cx: &mut gpui::Context<Group>,
 ) -> gpui::Stateful<gpui::Div> {
     let opacity = group.overlay.opacity;
-    let root = if opacity == 0. || opacity == 1. {
+    let layers = div()
+        .relative()
+        .flex_1()
+        .min_h(px(0.))
+        .w_full()
+        .overflow_hidden();
+    let layers = if opacity == 0. || opacity == 1. {
         let (shown, hidden) = if opacity == 0. {
             (old, new)
         } else {
@@ -89,9 +95,10 @@ pub(super) fn render(
         if !group.sides[hidden].requested.is_empty() {
             group.sides[hidden].cancel();
         }
-        root.child(group.render_viewport(shown, theme, Span::Full, cx))
+        layers.child(group.render_viewport(shown, theme, Span::Full, cx))
     } else {
-        root.child(group.render_viewport(old, theme, Span::Full, cx))
+        layers
+            .child(group.render_viewport(old, theme, Span::Full, cx))
             .child(
                 div()
                     .absolute()
@@ -108,10 +115,8 @@ pub(super) fn render(
     );
     let track = slider(group, window, theme, scaled_px, cx);
     let controls = div()
-        .absolute()
-        .bottom(scaled_px(6.))
-        .left_0()
-        .right_0()
+        .w_full()
+        .flex_none()
         .px(scaled_px(6.))
         .flex()
         .justify_center()
@@ -152,5 +157,9 @@ pub(super) fn render(
                         )
                 })),
         );
-    root.child(controls)
+    root.flex()
+        .flex_col()
+        .gap(scaled_px(6.))
+        .child(layers)
+        .child(controls)
 }

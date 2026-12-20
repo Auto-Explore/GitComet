@@ -266,6 +266,11 @@ fn the_comparison_controls_fit_a_narrow_pane(cx: &mut gpui::TestAppContext) {
         );
     }
     let track = window.debug_bounds("image_onion_opacity").unwrap();
+    let image = window.debug_bounds("image_viewport").unwrap();
+    assert!(
+        image.bottom() <= track.top(),
+        "the slider must not cover the image"
+    );
     assert!(
         track.size.width >= px(72.),
         "leave room to drag, got {track:?}"
@@ -306,6 +311,43 @@ fn the_last_arrow_step_reaches_the_exact_end_of_each_slider(cx: &mut gpui::TestA
             0.,
             "{mode:?} left"
         );
+    }
+}
+
+#[gpui::test]
+fn pan_and_zoom_work_on_both_halves_of_an_overlay(cx: &mut gpui::TestAppContext) {
+    let (group, window) = swipe_window(cx, 2, true);
+    for mode in [CompareMode::Swipe, CompareMode::Onion] {
+        window.update(|_, cx| set_compare(mode, cx));
+        redraw(window);
+        for half in [0.25, 0.75] {
+            let view = window.debug_bounds("image_viewport").unwrap();
+            let start = point(view.left() + view.size.width * half, view.center().y);
+            window.simulate_click(start, Modifiers::default());
+            window.simulate_keystrokes("1");
+            window.update(|_, cx| {
+                let state = group.read(cx);
+                assert!(!state.sides[0].camera.fit, "{mode:?} at {half}");
+                assert_eq!(state.sides[1].camera.scale, 1.);
+                group.update(cx, |group, cx| group.zoom(Zoom::Scale(8.), None, cx));
+            });
+            redraw(window);
+            let before = window.update(|_, cx| group.read(cx).sides[0].camera.center);
+            let end = point(start.x + px(25.), start.y + px(4.));
+            window.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            window.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+            window.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+            window.update(|_, cx| {
+                let state = group.read(cx);
+                let a = state.sides[0].camera.center;
+                assert_ne!(before, a, "{mode:?} at {half}");
+                assert_eq!(state.sides[1].camera.center, a);
+                assert_eq!(state.overlay.divider, 0.5);
+                assert_eq!(state.overlay.opacity, 0.5);
+                group.update(cx, |group, cx| group.zoom(Zoom::Fit, None, cx));
+            });
+            redraw(window);
+        }
     }
 }
 

@@ -130,10 +130,10 @@ fn transparency_fades_each_complete_image_and_drops_the_invisible_layer_at_the_e
         group.update(&mut cx, |group, cx| {
             group.set_slider(Slider::Opacity, opacity, cx)
         });
-        let dpr = cx
+        let viewport = cx
             .update_window(window.into(), |_, window, cx| {
                 let _ = window.draw(cx);
-                window.scale_factor()
+                group.read(cx).sides[0].device_size
             })
             .unwrap();
         cx.capture_screenshot(window.into()).unwrap();
@@ -154,8 +154,8 @@ fn transparency_fades_each_complete_image_and_drops_the_invisible_layer_at_the_e
                 quads.iter().any(|q| {
                     q.order > groups[0].order
                         && q.order < groups[1].order
-                        && q.bounds.size.width.0 == 420. * dpr
-                        && q.bounds.size.height.0 == 200. * dpr
+                        && q.bounds.size.width.0 == viewport.0 as f32
+                        && q.bounds.size.height.0 == viewport.1 as f32
                         && q.background == AppTheme::gitcomet_dark().colors.surface.canvas.into()
                 }),
                 "the new layer must cover transparent and missing pixels before the fade"
