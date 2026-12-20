@@ -49,15 +49,18 @@ pub(crate) fn run_git(repo: &Path, args: &[&str]) {
     run_checked(&mut git_cmd(repo), args);
 }
 
+const TEST_COMMITS: &[(&str, &str)] = &[
+    ("user.email", "you@example.com"),
+    ("user.name", "You"),
+    ("commit.gpgsign", "false"),
+];
+
 pub(crate) fn configure_test_commits(repo: &Path) {
-    gitcomet_core::test_support::git_fixture::append_config(
-        repo,
-        &[
-            ("user.email", "you@example.com"),
-            ("user.name", "You"),
-            ("commit.gpgsign", "false"),
-        ],
-    );
+    gitcomet_core::test_support::git_fixture::append_config(repo, TEST_COMMITS);
+}
+
+pub(crate) fn configure_submodule_test_commits(checkout: &Path) {
+    gitcomet_core::test_support::git_fixture::append_submodule_config(checkout, TEST_COMMITS);
 }
 
 pub(crate) fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) {

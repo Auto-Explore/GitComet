@@ -11,6 +11,7 @@ use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 
 mod file_lists;
+mod parent_message;
 mod review;
 mod review_search;
 
@@ -155,6 +156,9 @@ pub(in super::super) struct DetailsPaneView {
 
     pub(in super::super) commit_message_editor: Entity<CommitMessageEditor>,
     pub(in super::super) commit_message_readout: Entity<CommitMessageReadout>,
+    /// A submodule tab's commit recorded in its parent: the message and
+    /// whether each tab records at all.
+    pub(in super::super) parent_message: parent_message::ParentMessage,
     pub(in super::super) commit_details_message_input: Entity<components::TextInput>,
     /// The editable message while [`Self::commit_reword`] is set.
     pub(in super::super) commit_reword_message_editor: Entity<CommitMessageEditor>,
@@ -351,6 +355,16 @@ impl DetailsPaneView {
             repo.repository_mode.hash(&mut hasher);
             repo.staged_status_cache_rev().hash(&mut hasher);
             repo.submodules_rev.hash(&mut hasher);
+            // A submodule tab's commit form shows what its parent records and
+            // the parent's other staged files, and whether a linked commit runs.
+            if let Some(tab) = state.submodule_parent_tab(repo.id) {
+                tab.hash(&mut hasher);
+                if let Some(parent) = state.repos.iter().find(|r| r.id == tab.parent) {
+                    parent.staged_status_cache_rev().hash(&mut hasher);
+                    parent.submodules_rev.hash(&mut hasher);
+                }
+                state.linked_commit.is_some().hash(&mut hasher);
+            }
             // Counts arrive after the list is drawn; without these the pane
             // never repaints for them.
             repo.staged_line_stats_rev.hash(&mut hasher);
@@ -467,7 +481,6 @@ impl DetailsPaneView {
         let commit_message_auto_wrap = preferences.staging.commit_message_auto_wrap;
         let ui_scale_percent = preferences.appearance.ui_scale_percent;
         let date_time_format = preferences.appearance.date_time_format;
-        let timezone = preferences.appearance.timezone;
         let show_timezone = preferences.appearance.show_timezone;
         let state = Arc::clone(&ui_model.read(cx).state);
         let initial_fingerprint =
@@ -607,7 +620,7 @@ impl DetailsPaneView {
             ui_scale_percent,
             appearance_metrics: crate::appearance::current(cx),
             date_time_format,
-            timezone,
+            timezone: preferences.appearance.timezone,
             show_timezone,
             _ui_model_subscription: subscription,
             _commit_reword_message_subscription: commit_reword_subscription,
@@ -654,6 +667,7 @@ impl DetailsPaneView {
             commit_scroll,
             commit_message_editor,
             commit_message_readout,
+            parent_message: parent_message::ParentMessage::new(cx),
             commit_details_message_input,
             commit_reword_message_editor,
             commit_reword_message_readout,
@@ -1086,6 +1100,27 @@ impl DetailsPaneView {
         cx.notify();
     }
 
+    /// Keeps the messages typed in the `leaving` tab and shows the entering
+    /// tab's parent message; the commit message is restored separately.
+    fn switch_message_drafts(
+        &mut self,
+        leaving: Option<RepoId>,
+        entering: Option<RepoId>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let pre_amend_draft = self.pre_amend_draft.take();
+        if let Some(leaving) = leaving {
+            let current: SharedString = pre_amend_draft
+                .unwrap_or_else(|| self.commit_message_editor.read(cx).text(cx).into());
+            if current.is_empty() {
+                self.commit_message_drafts.remove(&leaving);
+            } else {
+                self.commit_message_drafts.insert(leaving, current);
+            }
+        }
+        self.parent_message.switch_tab(leaving, entering, cx);
+    }
+
     /// Follows dispatched commits to their result. Runs on every snapshot,
     /// before the store drops the result entries. Returns whether it changed
     /// something.
@@ -1102,7 +1137,11 @@ impl DetailsPaneView {
             }
             let result = pending.advance(next);
             if result == Some(true) {
-                if self.state.active_repo == Some(*repo_id) {
+                let active = self.state.active_repo == Some(*repo_id);
+                if let Some(sent) = &pending.parent_message {
+                    changed |= self.parent_message.clear_sent(*repo_id, active, sent, cx);
+                }
+                if active {
                     let unchanged = self.commit_message_editor.read(cx).text(cx).trim()
                         == pending.message.as_ref();
                     // A message edited while the amend ran is kept for
@@ -1280,6 +1319,7 @@ impl DetailsPaneView {
         self.advance_commit_reword_submission(cx);
         self.commit_message_drafts
             .retain(|repo_id, _| self.state.repos.iter().any(|repo| repo.id == *repo_id));
+        self.parent_message.retain_open(&self.state);
 
         // Nothing renders a worktree's file list once its row is deselected, and
         // the derived inputs are one entry per changed file -- worth releasing
@@ -1362,16 +1402,7 @@ impl DetailsPaneView {
         if switched_repo {
             self.commit_amend_enabled = false;
             self.pending_amend_prefill = None;
-            let pre_amend_draft = self.pre_amend_draft.take();
-            if let Some(prev_repo_id) = prev_active_repo_id {
-                let current: SharedString = pre_amend_draft
-                    .unwrap_or_else(|| self.commit_message_editor.read(cx).text(cx).into());
-                if current.is_empty() {
-                    self.commit_message_drafts.remove(&prev_repo_id);
-                } else {
-                    self.commit_message_drafts.insert(prev_repo_id, current);
-                }
-            }
+            self.switch_message_drafts(prev_active_repo_id, next_repo_id, cx);
 
             self.unstaged_scroll
                 .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
@@ -1569,6 +1600,20 @@ impl DetailsPaneView {
             },
         )
         .detach();
+    }
+
+    /// Deferred, so a caller inside the root view's update can open one.
+    pub(in super::super) fn open_popover_centered(
+        &mut self,
+        kind: impl Into<PopoverRequest>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverCentered(kind.into()),
+            window,
+            cx,
+        );
     }
 
     pub(in super::super) fn open_popover_at(

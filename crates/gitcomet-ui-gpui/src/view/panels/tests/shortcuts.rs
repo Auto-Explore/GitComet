@@ -562,6 +562,7 @@ fn simple_worktree_repo(
                         path,
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),

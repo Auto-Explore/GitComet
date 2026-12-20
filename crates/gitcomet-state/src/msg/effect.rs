@@ -341,12 +341,30 @@ pub enum Effect {
     DiscardWorktreeChangesPaths {
         repo_id: RepoId,
         paths: Vec<PathBuf>,
+        submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    },
+    UpdateSubmoduleToRecorded {
+        repo_id: RepoId,
+        path: PathBuf,
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
     },
     Commit {
         repo_id: RepoId,
         request: crate::model::CommitRequest,
         identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
         auth: Option<StagedGitAuth>,
+        /// Stashed before the commit. A sign-in retry has none: the stash ran.
+        shelve: Option<crate::model::SubmoduleShelve>,
+    },
+    /// Commits the submodule at `path` in `repo_id` alone, or records it again
+    /// in the commit that recorded it.
+    RecordSubmoduleCommit {
+        repo_id: RepoId,
+        path: PathBuf,
+        record: crate::model::SubmoduleRecord,
+        hooks: gitcomet_core::services::GitHooks,
+        identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
     },
 
     PreviewTagPush {
@@ -460,7 +478,9 @@ impl Effect {
             | Self::UnstagePaths { .. }
             | Self::DiscardWorktreeChangesPath { .. }
             | Self::DiscardWorktreeChangesPaths { .. }
+            | Self::UpdateSubmoduleToRecorded { .. }
             | Self::Commit { .. }
+            | Self::RecordSubmoduleCommit { .. }
             | Self::PreviewTagPush { .. }
             | Self::LoadInteractiveRebaseSetup { .. }
             | Self::LoadInteractiveCherryPickMessages { .. }

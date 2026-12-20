@@ -9,7 +9,9 @@ fn status_actions_close_only_matching_diffs_after_success() {
         RepoActionKind::UnstagePath,
         RepoActionKind::UnstagePaths,
         RepoActionKind::DiscardWorktreeChangesPath,
-        RepoActionKind::DiscardWorktreeChangesPaths,
+        RepoActionKind::DiscardWorktreeChangesPaths(
+            gitcomet_core::submodule_checkout::DiscardTarget::Index,
+        ),
     ] {
         let action_area = match action {
             RepoActionKind::UnstagePath | RepoActionKind::UnstagePaths => DiffArea::Staged,
@@ -61,12 +63,13 @@ fn status_actions_close_only_matching_diffs_after_success() {
                                     path: paths[0].clone(),
                                 }
                             }
-                            RepoActionKind::DiscardWorktreeChangesPaths => {
-                                Msg::DiscardWorktreeChangesPaths {
-                                    repo_id: RepoId(1),
-                                    paths: paths.clone(),
-                                }
-                            }
+                            RepoActionKind::DiscardWorktreeChangesPaths(
+                                gitcomet_core::submodule_checkout::DiscardTarget::Index,
+                            ) => Msg::DiscardWorktreeChangesPaths {
+                                repo_id: RepoId(1),
+                                paths: paths.clone(),
+                                target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
+                            },
                             _ => unreachable!(),
                         };
                         let effects = reduce(
@@ -92,7 +95,10 @@ fn status_actions_close_only_matching_diffs_after_success() {
                             && !content_preview
                             && action_area == selected_area
                             && !(paths.is_empty()
-                                && action == RepoActionKind::DiscardWorktreeChangesPaths)
+                                && action
+                                    == RepoActionKind::DiscardWorktreeChangesPaths(
+                                        gitcomet_core::submodule_checkout::DiscardTarget::Index,
+                                    ))
                             && (paths.is_empty() || paths.contains(&PathBuf::from("shown.rs")));
                         let diff = &state.repos[0].diff_state;
                         assert_eq!(
@@ -122,6 +128,7 @@ fn discarding_staged_files_closes_only_removed_additions() {
                     path: "shown.rs".into(),
                     kind,
                     conflict: None,
+                    submodule: None,
                 }]));
                 state.repos[0].worktree_status =
                     Loadable::Ready(Arc::new(if has_worktree_changes {
@@ -129,6 +136,7 @@ fn discarding_staged_files_closes_only_removed_additions() {
                             path: "shown.rs".into(),
                             kind: FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         }]
                     } else {
                         vec![]
@@ -138,7 +146,9 @@ fn discarding_staged_files_closes_only_removed_additions() {
                 finish_status_action(
                     &mut state,
                     RepoId(1),
-                    RepoActionKind::DiscardWorktreeChangesPaths,
+                    RepoActionKind::DiscardWorktreeChangesPaths(
+                        gitcomet_core::submodule_checkout::DiscardTarget::Index,
+                    ),
                     paths,
                     true,
                 );

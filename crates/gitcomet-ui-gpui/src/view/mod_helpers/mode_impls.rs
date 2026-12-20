@@ -160,6 +160,45 @@ pub(in crate::view) struct RepoGroupCloseTab {
     pub(in crate::view) label: SharedString,
 }
 
+/// The commit form's question before a commit in `repo_id` that would leave
+/// changes in first-level `submodules` behind. Its answers commit that tab.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct SubmoduleLeaveBehindPrompt {
+    pub(crate) repo_id: RepoId,
+    pub(crate) submodules: Vec<std::path::PathBuf>,
+    /// The commit message's first line, for the stash message.
+    pub(crate) subject: String,
+    pub(crate) push_after_commit: bool,
+    /// The whole message when the command palette's Commit asked; `None`
+    /// when the commit form did, whose message stays in the form.
+    pub(crate) palette_message: Option<String>,
+}
+
+impl SubmoduleLeaveBehindPrompt {
+    /// The question before committing `message` in `repo_id`, which would
+    /// leave the changes in `submodules` behind.
+    pub(crate) fn new(
+        repo_id: RepoId,
+        submodules: Vec<std::path::PathBuf>,
+        message: &str,
+        push_after_commit: bool,
+        palette_message: Option<String>,
+    ) -> Self {
+        Self {
+            repo_id,
+            submodules,
+            subject: message
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .to_string(),
+            push_after_commit,
+            palette_message,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
@@ -314,6 +353,10 @@ pub(crate) enum PopoverKind {
     },
     ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt),
     ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
+    UnpushedSubmodulesConfirm(gitcomet_state::model::UnpushedSubmodulesPrompt),
+    LinkedPushConfirm(gitcomet_state::model::LinkedPushPrompt),
+    SubmoduleCheckoutConfirm(gitcomet_state::model::SubmoduleCheckoutPrompt),
+    SubmoduleLeaveBehindConfirm(SubmoduleLeaveBehindPrompt),
     TrashFilesConfirm {
         repo_id: RepoId,
         lifetime: u64,

@@ -26,6 +26,7 @@ use gitcomet_core::services::{
     GitRepository, MergeOptions, PullFetchScope, PullMode, RemoteRefUpdate,
     RepositoryOperationLease, ResetMode, Result, SequencerState, TagKind,
 };
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -216,6 +217,7 @@ pub(crate) fn finish_with(
         repo,
         &FlowOptions::Finish(options),
         &plan.expect("the plan has no blockers"),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     )
 }
@@ -239,6 +241,7 @@ pub(crate) fn completed(outcome: Result<FlowOutcome>) -> CommandOutput {
 pub(crate) fn continued(repo: &Path) -> CommandOutput {
     completed(continue_operation(
         open(repo).as_ref(),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     ))
 }
@@ -503,7 +506,15 @@ fn a_conflicting_merge_pauses_and_continue_completes_it() {
         options.method = MergeMethod::MergeCommit;
     });
     let (options, plan) = (FlowOptions::Finish(options), plan.unwrap());
-    let run = || execute(opened.as_ref(), &options, &plan, &CancellationToken::new());
+    let run = || {
+        execute(
+            opened.as_ref(),
+            &options,
+            &plan,
+            SubmodulePushGuard::Check,
+            &CancellationToken::new(),
+        )
+    };
 
     stopped_at_conflicts(run());
     assert_eq!(paused(repo), Some(FlowPause::Merge));
@@ -603,7 +614,12 @@ fn after_an_abort_cut_off_past_its_journal_only_abort_goes_on() {
         snapshot(repo).paused,
         Some(PausedOperation::Aborting { .. })
     ));
-    let error = continue_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap_err();
+    let error = continue_operation(
+        open(repo).as_ref(),
+        SubmodulePushGuard::Check,
+        &CancellationToken::new(),
+    )
+    .unwrap_err();
     assert_eq!(refusal(error), FlowRefusal::AbortUnfinished);
     assert_eq!(rev(repo, "main"), main);
     assert!(!repo.join(".git/MERGE_HEAD").exists());
@@ -706,6 +722,7 @@ fn a_finish_stops_before_any_change_when_the_branch_moved_after_the_preview() {
         opened.as_ref(),
         &FlowOptions::Finish(options),
         &plan.unwrap(),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     )
     .unwrap_err();
@@ -749,6 +766,7 @@ fn a_finish_stops_before_any_change_when_its_target_moved_after_the_preview() {
         opened.as_ref(),
         &FlowOptions::Finish(options),
         &plan.unwrap(),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     )
     .unwrap_err();
@@ -991,7 +1009,12 @@ impl GitRepository for CutOff {
         fetch_all(&self, prune: bool) -> Result<CommandOutput>;
         pull(&self, mode: PullMode, scope: PullFetchScope) -> Result<CommandOutput>;
         push_with_output(&self) -> Result<CommandOutput>;
-        discard_worktree_changes(&self, paths: &[&Path]) -> Result<()>;
+        discard_worktree_changes_with_submodules(
+            &self,
+            paths: &[&Path],
+            policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            target: gitcomet_core::submodule_checkout::DiscardTarget
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport>;
     }
 }
 
@@ -1265,6 +1288,7 @@ fn only_an_unreadable_record_is_discarded() {
         opened.as_ref(),
         &FlowOptions::Finish(options),
         &plan.unwrap(),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     ));
     assert_eq!(
@@ -1283,7 +1307,12 @@ fn a_plain_conflicting_merge_is_not_a_paused_finish() {
     assert!(!git_output(repo, &["merge", "feature/x"]).status.success());
 
     assert_eq!(snapshot(repo).paused, None);
-    let error = continue_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap_err();
+    let error = continue_operation(
+        open(repo).as_ref(),
+        SubmodulePushGuard::Check,
+        &CancellationToken::new(),
+    )
+    .unwrap_err();
     assert_eq!(refusal(error), FlowRefusal::NothingPaused);
     assert!(repo.join(".git/MERGE_HEAD").exists());
 }
@@ -1306,7 +1335,12 @@ fn a_finish_paused_in_one_worktree_is_invisible_in_another() {
 
     assert_eq!(paused(&linked), Some(FlowPause::Merge));
     assert_eq!(snapshot(repo).paused, None);
-    let error = continue_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap_err();
+    let error = continue_operation(
+        open(repo).as_ref(),
+        SubmodulePushGuard::Check,
+        &CancellationToken::new(),
+    )
+    .unwrap_err();
     assert_eq!(refusal(error), FlowRefusal::NothingPaused);
 }
 
@@ -1585,6 +1619,7 @@ fn a_new_edit_in_the_target_worktree_blocks_finish_before_moving_any_ref() {
         source.as_ref(),
         &FlowOptions::Finish(options),
         &confirmed,
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     );
     assert!(matches!(
@@ -1613,6 +1648,7 @@ fn finish_in_the_target_tab_preserves_a_newly_paused_source_worktree() {
         open(repo).as_ref(),
         &FlowOptions::Finish(options),
         &plan.unwrap(),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     );
     assert!(result.is_err());
@@ -1712,7 +1748,12 @@ fn continue_reports_the_worktree_it_removed_or_detached_after_a_conflict() {
         let repo = &fixture.repo;
         let worktree = paused_linked_finish(repo, remove);
         let path = PathBuf::from(git_stdout(&worktree, &["rev-parse", "--show-toplevel"]).trim());
-        let outcome = continue_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap();
+        let outcome = continue_operation(
+            open(repo).as_ref(),
+            SubmodulePushGuard::Check,
+            &CancellationToken::new(),
+        )
+        .unwrap();
         let expected = if remove {
             WorktreeCleanup::Removed(path)
         } else {
@@ -1730,7 +1771,11 @@ fn continue_never_removes_a_worktree_that_switched_branches_during_a_conflict() 
     let repo = &fixture.repo;
     let worktree = paused_linked_finish(repo, true);
     run_git(&worktree, &["checkout", "-qb", "unrelated"]);
-    let result = continue_operation(open(repo).as_ref(), &CancellationToken::new());
+    let result = continue_operation(
+        open(repo).as_ref(),
+        SubmodulePushGuard::Check,
+        &CancellationToken::new(),
+    );
     assert_eq!(head_branch(&worktree), "unrelated");
     assert!(exists(repo, "feature/x"));
     assert!(result.is_err());
@@ -1744,7 +1789,11 @@ fn continue_leaves_a_branch_with_new_commits_checked_out_and_intact() {
         let worktree = paused_linked_finish(repo, remove);
         commit(&worktree, "other.txt", "extra\n", "another fix");
         let latest = rev(&worktree, "HEAD");
-        let result = continue_operation(open(repo).as_ref(), &CancellationToken::new());
+        let result = continue_operation(
+            open(repo).as_ref(),
+            SubmodulePushGuard::Check,
+            &CancellationToken::new(),
+        );
         assert!(result.is_err());
         assert_eq!(head_branch(&worktree), "feature/x");
         assert_eq!(rev(repo, "feature/x"), latest);

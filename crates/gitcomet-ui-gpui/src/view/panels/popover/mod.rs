@@ -46,6 +46,7 @@ pub(in crate::view) mod git_flow;
 mod hook_activity;
 mod interactive_cherry_pick_confirm;
 mod keyboard_shortcuts;
+mod linked_push_confirm;
 mod menu_layer;
 mod merge_abort_confirm;
 mod merge_commit_confirm;
@@ -75,12 +76,15 @@ mod stash_prompt;
 mod submenus;
 mod submodule_add_prompt;
 mod submodule_change_pointer_prompt;
+mod submodule_checkout_confirm;
+mod submodule_leave_behind_confirm;
 mod submodule_picker;
 mod submodule_remove_confirm;
 mod submodule_trust_confirm;
 mod tag_push;
 mod terminal_shutdown_confirm;
 mod trash_files_confirm;
+mod unpushed_submodules_confirm;
 mod unsaved_file_edits_confirm;
 mod worktree_add_prompt;
 mod worktree_badge_picker;
@@ -799,6 +803,10 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::ForceDeleteBranchConfirm(_)
             | PopoverKind::DeleteBranchesConfirm { .. }
             | PopoverKind::ForceRemoveWorktreeConfirm(_)
+            | PopoverKind::UnpushedSubmodulesConfirm(_)
+            | PopoverKind::LinkedPushConfirm(_)
+            | PopoverKind::SubmoduleCheckoutConfirm(_)
+            | PopoverKind::SubmoduleLeaveBehindConfirm(_)
             | PopoverKind::DiscardChangesConfirm { .. }
             | PopoverKind::DiscardFolderChangesConfirm { .. }
             | PopoverKind::AddToGitignorePrompt { .. }
@@ -1187,6 +1195,10 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)
         | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::ForceRemoveWorktreeConfirm(_)
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_)
+        | PopoverKind::SubmoduleCheckoutConfirm(_)
+        | PopoverKind::SubmoduleLeaveBehindConfirm(_)
         | PopoverKind::PullReconcilePrompt { .. }
         | PopoverKind::RebaseOntoConfirm { .. }
         | PopoverKind::RebaseReword { .. }
@@ -1306,9 +1318,13 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         }
         PopoverKind::MergeAbortConfirm { .. } => Some(DIALOG_360_WIDTH),
         PopoverKind::ForceRemoveWorktreeConfirm(_) => Some(DIALOG_460_WIDTH),
-        PopoverKind::PullReconcilePrompt { .. } | PopoverKind::AddToGitignorePrompt { .. } => {
-            Some(DIALOG_440_WIDTH)
+        PopoverKind::SubmoduleCheckoutConfirm(_) | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {
+            Some(DIALOG_540_WIDTH)
         }
+        PopoverKind::PullReconcilePrompt { .. }
+        | PopoverKind::AddToGitignorePrompt { .. }
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_) => Some(DIALOG_440_WIDTH),
         PopoverKind::AppMenu => Some(APP_MENU_WIDTH),
         PopoverKind::AddRepoMenu => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::TerminalShutdownConfirm(_)

@@ -56,9 +56,11 @@ pub(super) fn panel(
                         repo_id,
                         path: paths.remove(0),
                     }),
-                    _ => this
-                        .store
-                        .dispatch(Msg::DiscardWorktreeChangesPaths { repo_id, paths }),
+                    _ => this.store.dispatch(Msg::DiscardWorktreeChangesPaths {
+                        repo_id,
+                        paths,
+                        target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
+                    }),
                 }
                 this.close_popover(cx);
             }),

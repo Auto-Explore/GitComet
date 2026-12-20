@@ -43,6 +43,8 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
                     status: SubmoduleStatus::UpToDate,
                     branch: None,
                     url: None,
+                    nested: false,
+                    sync: None,
                 })
                 .collect()
         } else {

@@ -64,7 +64,7 @@ impl DiffRenderer {
             Msg::DiscardWorktreeChangesPath { repo_id, path } => {
                 (*repo_id == repo.id && path == open).then_some(OpenFileChange::WholeFile)
             }
-            Msg::DiscardWorktreeChangesPaths { repo_id, paths } => {
+            Msg::DiscardWorktreeChangesPaths { repo_id, paths, .. } => {
                 (*repo_id == repo.id && paths.contains(open)).then_some(OpenFileChange::WholeFile)
             }
             _ => None,

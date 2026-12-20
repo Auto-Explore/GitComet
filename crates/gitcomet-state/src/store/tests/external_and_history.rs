@@ -1736,6 +1736,7 @@ fn status_loaded_replans_a_selected_file_that_lost_a_side() {
             path: path.clone(),
             kind,
             conflict: None,
+            submodule: None,
         }]),
     };
     let land = |repos: &mut RepositoryRuntimes, state: &mut AppState, kind| {
@@ -2827,6 +2828,7 @@ fn line_stats_completion_replays_one_pending_refresh_then_settles() {
             path: PathBuf::from("changed.txt"),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
     })));
     state.repos[0].loads_in_flight.invalidate_line_stats();

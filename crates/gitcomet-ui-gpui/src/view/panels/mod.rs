@@ -611,6 +611,11 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         path: std::path::PathBuf,
     },
+    /// The guarded checkout of a first-level submodule's recorded commit.
+    UpdateSubmoduleToRecorded {
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+    },
     LoadStashes {
         repo_id: RepoId,
     },

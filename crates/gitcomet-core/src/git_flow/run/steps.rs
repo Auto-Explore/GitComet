@@ -12,6 +12,7 @@ use crate::services::{
     BranchUpdate, CommandOutput, MergeFastForward, MergeOptions, RefUpdate, RemoteRefUpdate,
     Result, TagKind, WorktreeCheckout,
 };
+use crate::submodule_push::refuse_unpushed_submodule_pointers;
 use std::path::{Path, PathBuf};
 
 fn local_branch_ref(branch: &str) -> String {
@@ -417,6 +418,7 @@ impl Run<'_> {
         delete: Option<&RemoteDelete>,
     ) -> Result<CommandOutput> {
         let mut updates = Vec::with_capacity(branches.len() + 2);
+        let mut tips = Vec::with_capacity(branches.len());
         for pushed in branches {
             let new = self.expected_tip(&pushed.branch);
             let actual = self.tip(&pushed.branch)?;
@@ -433,12 +435,14 @@ impl Run<'_> {
                     pushed.branch
                 ))));
             }
+            tips.push(new.clone());
             updates.push(RemoteRefUpdate::Branch {
                 branch: pushed.branch.clone(),
                 expected: pushed.expected.clone(),
                 new: new.clone(),
             });
         }
+        refuse_unpushed_submodule_pointers(self.repo, self.submodule_guard, &tips)?;
         if let Some(tag) = tag {
             let actual = self.repo.git_flow_tag_object(tag)?;
             let Some(new) = self

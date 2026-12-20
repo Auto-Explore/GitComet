@@ -24,6 +24,7 @@ fn review_unlocked_annex_stats_skip_payload_reads_on_every_refresh() {
         path: "asset.bin".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }];
     take_worktree_reads_for_tests();
     for _ in 0..2 {
@@ -89,6 +90,7 @@ fn unstaged_lfs_payloads_never_start_the_clean_filter() {
         path: path.into(),
         kind,
         conflict: None,
+        submodule: None,
     });
     let repo = open_repo(dir);
     take_worktree_reads_for_tests();
@@ -521,6 +523,7 @@ fn line_stats_do_not_run_annex_filters_on_ordinary_files() {
         path: "notes.txt".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }];
     let stats = repo
         .line_stats_for_entries_impl(&entries, &CancellationToken::new())
@@ -1501,11 +1504,13 @@ fn a_file_gone_before_its_read_has_unknown_counts() {
             path: "tracked.txt".into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         },
         FileStatus {
             path: "untracked.txt".into(),
             kind: FileStatusKind::Untracked,
             conflict: None,
+            submodule: None,
         },
     ];
 

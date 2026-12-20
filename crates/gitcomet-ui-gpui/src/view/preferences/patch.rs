@@ -116,6 +116,7 @@ impl PreferenceChange {
                 patch.auto_fetch_interval_minutes = Some(v.interval);
             }
             Self::MaintenanceRecommendations(v) => patch.recommend_repo_maintenance = Some(*v),
+            Self::SubmoduleSettings(v) => patch.follow_submodule_pointers = Some(v.follow_pointers),
             Self::GitActivityAutoOpen(v) => patch.git_activity_auto_open = Some(*v),
             Self::Terminal(v) => v.apply_to_ui_settings(&mut patch),
             Self::GitRuntime(runtime) => {

@@ -464,6 +464,7 @@ fn choosing_a_commit_or_file_hides_the_overlay_but_a_reload_does_not(
             path: PathBuf::from("a.txt"),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         unstaged: Arc::default(),
     }));

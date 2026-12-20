@@ -366,6 +366,7 @@ fn file_status(path: &str, kind: FileStatusKind) -> FileStatus {
         path: PathBuf::from(path),
         kind,
         conflict: None,
+        submodule: None,
     }
 }
 
@@ -453,7 +454,7 @@ fn commit_options_carry_the_hook_choice_to_commit_and_amend() {
                 } else {
                     GitHooks::Run
                 };
-                match options.msg(repo_id, "message".to_string()) {
+                match options.msg(repo_id, "message".to_string(), None, None) {
                     Msg::Commit {
                         repo_id: id,
                         request:
@@ -470,6 +471,17 @@ fn commit_options_carry_the_hook_choice_to_commit_and_amend() {
                     }
                     other => panic!("expected a commit message, got {other:?}"),
                 }
+                let shelve = gitcomet_state::model::SubmoduleShelve {
+                    paths: vec!["vendor/lib".into()],
+                    message: "Shelved".into(),
+                };
+                assert!(
+                    matches!(
+                        options.msg(repo_id, "message".to_string(), Some(shelve.clone()), None),
+                        Msg::CommitShelvingSubmodules { shelve: sent, .. } if sent == shelve
+                    ),
+                    "{options:?}"
+                );
             }
         }
     }

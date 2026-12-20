@@ -724,7 +724,13 @@ impl GitRepository for StoppedOperationRepo {
     fn push_with_output(&self) -> gitcomet_core::services::Result<CommandOutput> {
         unused()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> gitcomet_core::services::Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> gitcomet_core::services::Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport>
+    {
         unused()
     }
 }

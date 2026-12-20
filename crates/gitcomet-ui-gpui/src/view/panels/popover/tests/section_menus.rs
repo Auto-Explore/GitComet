@@ -121,6 +121,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
                         path: "a.txt".into(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -832,6 +833,8 @@ fn submodule(status: SubmoduleStatus) -> Submodule {
         status,
         branch: Some("main".into()),
         url: Some("https://example.com/lib.git".into()),
+        nested: false,
+        sync: None,
     }
 }
 
@@ -900,9 +903,15 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     );
     assert!(description(&mismatch).contains("differs from the one this repository records"));
     assert!(matches!(
-        entry(&mismatch, "Check out recorded commit").2,
-        ContextMenuAction::LoadSubmodule { repo_id: REPO, .. }
+        entry(&mismatch, "Update to recorded commit").2,
+        ContextMenuAction::UpdateSubmoduleToRecorded { repo_id: REPO, path } if path.as_os_str() == "vendor/lib"
     ));
+    assert!(
+        !mismatch
+            .entry_labels()
+            .contains(&"Check out recorded commit")
+    );
+    assert_eq!(status_lines(&mismatch), ["Head mismatch"]);
     assert!(matches!(
         entry(&mismatch, "Copy URL").2,
         ContextMenuAction::CopyText { subject: "Submodule URL", text } if text == "https://example.com/lib.git"
@@ -942,6 +951,80 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     let (disabled, reason, _) = entry(&unloaded, "Reveal in file manager");
     assert!(disabled);
     assert_eq!(reason.map(AsRef::as_ref), Some("Load the submodule first"));
+}
+
+fn status_lines(model: &ContextMenuModel) -> Vec<String> {
+    model
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ContextMenuItem::Label(label) => Some(AsRef::<str>::as_ref(label).to_owned()),
+            _ => None,
+        })
+        .skip(1)
+        .collect()
+}
+
+#[gpui::test]
+fn a_submodule_menu_words_its_status_as_the_sidebar_row_does(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{SubmoduleDrift, SubmoduleSync};
+    let menu = |cx: &mut gpui::TestAppContext, listed: Submodule| {
+        menu_model(
+            cx,
+            |repo| repo.submodules = Loadable::Ready(Arc::new(vec![listed.clone()])),
+            PopoverKind::submodule(
+                REPO,
+                SubmodulePopoverKind::Menu {
+                    path: "vendor/lib".into(),
+                },
+            ),
+        )
+    };
+    let behind = menu(
+        cx,
+        Submodule {
+            sync: Some(SubmoduleSync {
+                drift: Some(SubmoduleDrift {
+                    ahead: 0,
+                    behind: 2,
+                }),
+                has_inner_changes: true,
+            }),
+            ..submodule(SubmoduleStatus::HeadMismatch)
+        },
+    );
+    assert_eq!(status_lines(&behind), ["2 behind, changes"]);
+    let changed = menu(
+        cx,
+        Submodule {
+            checked_out_head: Some(CommitId("1111111aaaa".into())),
+            sync: Some(SubmoduleSync {
+                drift: Some(SubmoduleDrift::default()),
+                has_inner_changes: true,
+            }),
+            ..submodule(SubmoduleStatus::UpToDate)
+        },
+    );
+    assert_eq!(status_lines(&changed), ["Changes"]);
+    assert!(
+        !changed
+            .entry_labels()
+            .contains(&"Update to recorded commit"),
+        "already at the recorded commit"
+    );
+    // The guarded update reaches first-level checkouts only.
+    let nested = menu(
+        cx,
+        Submodule {
+            nested: true,
+            ..submodule(SubmoduleStatus::HeadMismatch)
+        },
+    );
+    assert!(matches!(
+        entry(&nested, "Check out recorded commit").2,
+        ContextMenuAction::LoadSubmodule { repo_id: REPO, .. }
+    ));
+    assert!(!nested.entry_labels().contains(&"Update to recorded commit"));
 }
 
 /// Every section header menu, with its section's key and title.

@@ -267,6 +267,16 @@ impl PopoverHost {
             PopoverKind::ForceRemoveWorktreeConfirm(prompt) => {
                 force_remove_worktree_confirm::panel(self, prompt, cx)
             }
+            PopoverKind::LinkedPushConfirm(prompt) => linked_push_confirm::panel(self, prompt, cx),
+            PopoverKind::UnpushedSubmodulesConfirm(prompt) => {
+                unpushed_submodules_confirm::panel(self, prompt, cx)
+            }
+            PopoverKind::SubmoduleCheckoutConfirm(prompt) => {
+                submodule_checkout_confirm::panel(self, prompt, cx)
+            }
+            PopoverKind::SubmoduleLeaveBehindConfirm(prompt) => {
+                submodule_leave_behind_confirm::panel(self, prompt, cx)
+            }
             PopoverKind::TrashFilesConfirm {
                 repo_id,
                 lifetime,

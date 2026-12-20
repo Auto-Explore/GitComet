@@ -343,6 +343,7 @@ fn select_diff_for_untracked_file_skips_patch_diff_and_loads_file_preview() {
             path: PathBuf::from("report.json"),
             kind: FileStatusKind::Untracked,
             conflict: None,
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -406,6 +407,7 @@ fn select_diff_for_deleted_file_replaced_by_directory_loads_deleted_preview() {
             path: PathBuf::from("report.json"),
             kind: FileStatusKind::Deleted,
             conflict: None,
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -618,6 +620,7 @@ fn select_diff_for_conflicted_file_skips_patch_and_file_diff_loads() {
             path: PathBuf::from("index.html"),
             kind: FileStatusKind::Conflicted,
             conflict: Some(FileConflictKind::BothModified),
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -690,6 +693,7 @@ fn select_diff_for_conflicted_svg_prefers_conflict_loader_over_preview_effects()
             path: PathBuf::from("icon.svg"),
             kind: FileStatusKind::Conflicted,
             conflict: Some(FileConflictKind::BothModified),
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));

@@ -167,8 +167,14 @@ impl GitRepository for RecordedGitlinkRepository {
         self.inner.push_with_output()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        self.inner.discard_worktree_changes(_paths)
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.inner
+            .discard_worktree_changes_with_submodules(_paths, policy, target)
     }
 }
 
@@ -197,6 +203,7 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
             path: path.clone(),
             kind: FileStatusKind::Deleted,
             conflict: None,
+            submodule: None,
         }]),
         unstaged: Arc::default(),
     })));
@@ -387,6 +394,7 @@ fn selected_status(kind: FileStatusKind) -> Vec<FileStatus> {
         path: PathBuf::from("vendor/submodule"),
         kind,
         conflict: None,
+        submodule: None,
     }]
 }
 
@@ -1081,6 +1089,7 @@ fn cancelled_action_uses_its_inner_log_refresh_without_an_extra_head_query() {
             false,
             true,
             InternalMsg::CommitFinished {
+                shelve: None,
                 request: crate::model::CommitRequest {
                     message: String::new(),
                     amend: false,

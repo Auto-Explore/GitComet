@@ -10,6 +10,7 @@ use gitcomet_core::git_flow::run::{
     FlowOutcome, FlowRefusal, abort_operation, continue_operation, undo_finish,
 };
 use gitcomet_core::services::CancellationToken;
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use gitcomet_core::test_support::script::write_executable;
 use std::fs;
 use std::path::Path;
@@ -91,7 +92,14 @@ fn neither_recovery_command_takes_over_a_different_merge_on_the_same_branch() {
     run_git(repo, &["merge", "--no-ff", "--no-commit", "unrelated"]);
     let head = rev(repo, "MERGE_HEAD");
     let opened = open(repo);
-    assert!(continue_operation(opened.as_ref(), &CancellationToken::new()).is_err());
+    assert!(
+        continue_operation(
+            opened.as_ref(),
+            SubmodulePushGuard::Check,
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
     assert!(abort_operation(opened.as_ref(), &CancellationToken::new()).is_err());
     assert_eq!(rev(repo, "MERGE_HEAD"), head);
     assert_eq!(paused(repo), Some(FlowPause::Merge));
@@ -141,7 +149,14 @@ fn an_unrelated_merge_cannot_be_consumed_by_continue_after_a_push_failure() {
     run_git(repo, &["merge", "--no-ff", "--no-commit", "unrelated"]);
     let head = rev(repo, "MERGE_HEAD");
     let remote = rev(&fixture.remote, "develop");
-    assert!(continue_operation(open(repo).as_ref(), &CancellationToken::new()).is_err());
+    assert!(
+        continue_operation(
+            open(repo).as_ref(),
+            SubmodulePushGuard::Check,
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
     assert_eq!(rev(repo, "MERGE_HEAD"), head);
     assert_eq!(rev(&fixture.remote, "develop"), remote);
     assert_eq!(paused(repo), Some(FlowPause::Push));
@@ -224,7 +239,11 @@ fn continue_does_not_count_an_unrelated_commit_as_a_squash() {
     run_git(repo, &["reset", "--hard", "HEAD"]);
     commit(repo, "unrelated", "new work\n", "unrelated");
     let before = rev(repo, "develop");
-    let result = continue_operation(open(repo).as_ref(), &CancellationToken::new());
+    let result = continue_operation(
+        open(repo).as_ref(),
+        SubmodulePushGuard::Check,
+        &CancellationToken::new(),
+    );
     assert!(result.is_err(), "{result:?}");
     assert_eq!(rev(repo, "feature/x"), tip);
     assert_eq!(rev(repo, "develop"), before);
@@ -307,7 +326,7 @@ fn only_a_reviewed_push_may_replace_a_newer_remote_tip() {
     handle
         .store_git_flow_operation(Some(&legacy.to_string()))
         .unwrap();
-    let result = continue_operation(handle.as_ref(), &token).unwrap();
+    let result = continue_operation(handle.as_ref(), SubmodulePushGuard::Check, &token).unwrap();
     assert_eq!(rev(&fixture.remote, "develop"), remote);
     assert!(matches!(result, FlowOutcome::PushFailed { .. }));
 
@@ -325,7 +344,11 @@ fn retry_does_not_publish_new_local_work() {
     let before = rev(&fixture.remote, "develop");
     commit(repo, "new", "private\n", "unrelated");
     let local = rev(repo, "develop");
-    let _ = continue_operation(open(repo).as_ref(), &CancellationToken::new());
+    let _ = continue_operation(
+        open(repo).as_ref(),
+        SubmodulePushGuard::Check,
+        &CancellationToken::new(),
+    );
     assert_eq!(rev(&fixture.remote, "develop"), before);
     assert_eq!(rev(repo, "develop"), local);
     assert_eq!(paused(repo), Some(FlowPause::Push));
@@ -338,7 +361,11 @@ fn retry_does_not_publish_a_replacement_tag_on_the_same_commit() {
     let original = rev(repo, "v1.4");
     run_git(repo, &["tag", "-fam", "replacement", "v1.4", "main"]);
     assert_ne!(rev(repo, "v1.4"), original);
-    let _ = continue_operation(open(repo).as_ref(), &CancellationToken::new());
+    let _ = continue_operation(
+        open(repo).as_ref(),
+        SubmodulePushGuard::Check,
+        &CancellationToken::new(),
+    );
     assert!(!exists(&fixture.remote, "v1.4"));
     assert_eq!(paused(repo), Some(FlowPause::Push));
 }
@@ -488,7 +515,11 @@ fn cleanup_will_not_delete_an_unmerged_branch_if_the_destination_was_reset() {
         fs::remove_file(lock).unwrap();
         assert_ne!(rev(repo, "develop"), before);
         run_git(repo, &["reset", "--hard", &before]);
-        let result = continue_operation(open(repo).as_ref(), &CancellationToken::new());
+        let result = continue_operation(
+            open(repo).as_ref(),
+            SubmodulePushGuard::Check,
+            &CancellationToken::new(),
+        );
         assert!(exists(repo, "feature/x"), "{method:?} {result:?}");
         assert_eq!(rev(repo, "feature/x"), tip);
         assert_eq!(

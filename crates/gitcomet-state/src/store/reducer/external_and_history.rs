@@ -977,11 +977,20 @@ pub(super) fn repo_paths_action_finished(
     paths: RepoPathList,
     result: Result<(), Error>,
 ) -> Vec<Effect> {
+    if super::submodule_checkout::open_prompt_if_blocked(state, repo_id, action, &paths, &result) {
+        return finish_repo_action(
+            inputs,
+            state,
+            repo_id,
+            action,
+            RepoActionCompletion::ExpectedNoop,
+        );
+    }
     if result.is_ok() {
         if matches!(
             action,
             RepoActionKind::DiscardWorktreeChangesPath
-                | RepoActionKind::DiscardWorktreeChangesPaths
+                | RepoActionKind::DiscardWorktreeChangesPaths(_)
         ) {
             diff_selection::clear_diff_selection_after_discard(state, repo_id, paths.as_slice());
         } else if let Some(area) = action.status_diff_area() {

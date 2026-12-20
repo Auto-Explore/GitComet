@@ -1847,6 +1847,7 @@ fn rewordable_repo(
             path: "src/lib.rs".into(),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]
     } else {
         Vec::new()
@@ -2034,6 +2035,7 @@ fn commit_reword_blocker_explains_ineligible_commits() {
         path: "notes.txt".into(),
         kind,
         conflict: None,
+        submodule: None,
     };
     assert_eq!(
         blocker(&with_status(

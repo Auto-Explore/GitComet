@@ -218,6 +218,8 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             },
             branch: None,
             url: None,
+            nested: false,
+            sync: None,
         });
     }
     repo.submodules = Loadable::Ready(Arc::new(submodules_vec));
@@ -541,6 +543,7 @@ pub(crate) fn build_synthetic_status_entries(entries: usize, area: DiffArea) -> 
             path,
             kind,
             conflict: None,
+            submodule: None,
         });
     }
     items
@@ -556,6 +559,7 @@ pub(crate) fn build_synthetic_partially_staged_entries(entries: usize) -> Vec<Fi
             )),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         });
     }
     items
@@ -598,6 +602,7 @@ pub(crate) fn build_synthetic_status_entries_mixed_depth(entries: usize) -> Vec<
             path,
             kind,
             conflict: None,
+            submodule: None,
         });
     }
     items

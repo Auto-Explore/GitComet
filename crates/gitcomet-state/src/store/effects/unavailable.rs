@@ -541,9 +541,17 @@ pub(super) fn send_unavailable_git_effect_result(
             runtime,
             &send,
         ),
-        Effect::DiscardWorktreeChangesPaths { repo_id, .. } => send_repo_action_unavailable(
+        Effect::DiscardWorktreeChangesPaths {
+            repo_id, target, ..
+        } => send_repo_action_unavailable(
             repo_id,
-            RepoActionKind::DiscardWorktreeChangesPaths,
+            RepoActionKind::DiscardWorktreeChangesPaths(target),
+            runtime,
+            &send,
+        ),
+        Effect::UpdateSubmoduleToRecorded { repo_id, .. } => send_repo_action_unavailable(
+            repo_id,
+            RepoActionKind::UpdateSubmoduleToRecorded,
             runtime,
             &send,
         ),
@@ -563,12 +571,22 @@ pub(super) fn send_unavailable_git_effect_result(
             }))
         }
         Effect::Commit {
-            repo_id, request, ..
+            repo_id,
+            request,
+            shelve,
+            ..
         } => send(Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             repo_id,
             request,
+            shelve,
             result: Err(git_unavailable_error(runtime)),
         })),
+        Effect::RecordSubmoduleCommit { repo_id, .. } => {
+            send(Msg::Internal(crate::msg::InternalMsg::SubmoduleRecorded {
+                repo_id,
+                result: Err(git_unavailable_error(runtime)),
+            }))
+        }
         Effect::PreviewTagPush {
             repo_id,
             request,

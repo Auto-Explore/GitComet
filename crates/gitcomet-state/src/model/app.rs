@@ -133,6 +133,22 @@ impl Default for MaintenanceSettings {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SubmoduleSettings {
+    /// After a checkout, pull, hard reset or stash apply moves a first-level
+    /// submodule's recorded commit, check the submodule out there too when it
+    /// was in sync before. Git's own `submodule.recurse` takes precedence.
+    pub follow_pointers: bool,
+}
+
+impl Default for SubmoduleSettings {
+    fn default() -> Self {
+        Self {
+            follow_pointers: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileBrowserSettings {
     /// Active file browsing follows the selected history row.
     pub follow_selected_commit: bool,
@@ -205,6 +221,16 @@ pub struct AppState {
     /// Every force prompt has a distinct generation, so a refusal that
     /// repeats the last one is still a new prompt.
     pub force_remove_worktree_prompt_generation: u64,
+    pub unpushed_submodules_prompt: Option<UnpushedSubmodulesPrompt>,
+    pub unpushed_submodules_prompt_generation: u64,
+    pub submodule_push_override: Option<SubmodulePushOverride>,
+    /// The linked commit in progress; one at a time.
+    pub linked_commit: Option<super::LinkedCommit>,
+    pub linked_push_prompt: Option<super::LinkedPushPrompt>,
+    pub linked_push_prompt_generation: u64,
+    pub submodule_checkout_prompt: Option<SubmoduleCheckoutPrompt>,
+    pub submodule_checkout_prompt_generation: u64,
+    pub submodule_settings: SubmoduleSettings,
     pub submodule_trust_prompt: Option<SubmoduleTrustPromptState>,
     /// A submodule trust check is running in the background. Set the moment the
     /// add/update/load is triggered and cleared when the check resolves, so the
@@ -346,6 +372,16 @@ impl AppState {
         }
     }
 
+    /// The folder name `repo_id`'s tab shows, for prompts and notices.
+    pub fn repo_name(&self, repo_id: RepoId) -> Option<String> {
+        let repo = self.repos.iter().find(|repo| repo.id == repo_id)?;
+        let workdir = &repo.spec.workdir;
+        Some(workdir.file_name().map_or_else(
+            || workdir.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        ))
+    }
+
     /// Queues a notification for the window.
     pub fn push_notification(&mut self, notification: AppNotification) {
         self.notifications_seq = self.notifications_seq.wrapping_add(1);
@@ -423,6 +459,53 @@ pub struct ForceRemoveWorktreePrompt {
     pub blocker: gitcomet_core::error::WorktreeRemovalBlocker,
 }
 
+/// A push stopped because its commits record submodule commits the
+/// submodules' remotes do not have. Either answer runs `push` again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnpushedSubmodulesPrompt {
+    pub generation: u64,
+    pub repo_id: RepoId,
+    pub pointers: Vec<gitcomet_core::domain::SubmodulePointer>,
+    pub push: crate::msg::RepoCommandKind,
+}
+
+/// The push "Push anyway" started, which skips the unpushed-submodule check,
+/// as does its sign-in retry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubmodulePushOverride {
+    pub repo_id: RepoId,
+    pub push: crate::msg::RepoCommandKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnpushedSubmodulesAnswer {
+    PushSubmodulesFirst,
+    PushAnyway,
+}
+
+/// A submodule checkout the guard stopped: one answer runs `operation`
+/// again with the policy the user picked.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubmoduleCheckoutPrompt {
+    pub generation: u64,
+    pub repo_id: RepoId,
+    pub operation: SubmoduleCheckoutOperation,
+    pub risks: Vec<gitcomet_core::submodule_checkout::SubmoduleCheckoutRisk>,
+}
+
+/// What moves a first-level submodule's checkout to its pointer.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum SubmoduleCheckoutOperation {
+    /// Discarding these paths in the parent restores a submodule pointer to
+    /// `target`.
+    Discard {
+        paths: Vec<PathBuf>,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    },
+    /// Checking a submodule out at the commit its parent records.
+    UpdateToRecorded { path: PathBuf },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BranchExistsPromptState {
     pub repo_id: RepoId,
@@ -457,6 +540,7 @@ pub enum AuthRetryOperation {
     Commit {
         repo_id: RepoId,
         request: CommitRequest,
+        shelve: Option<crate::model::SubmoduleShelve>,
     },
     Clone {
         url: String,

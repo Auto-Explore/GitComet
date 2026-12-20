@@ -38,6 +38,17 @@ pub fn append_config(repo: &Path, values: &[(&str, &str)]) {
     append_config_file(&repo.join(".git/config"), values);
 }
 
+/// As `append_config`, for a fresh submodule checkout, whose `.git` file names
+/// the directory that holds its config.
+pub fn append_submodule_config(checkout: &Path, values: &[(&str, &str)]) {
+    let gitfile = fs::read_to_string(checkout.join(".git")).expect("read submodule .git file");
+    let gitdir = gitfile
+        .trim_end()
+        .strip_prefix("gitdir: ")
+        .expect("a submodule .git file");
+    append_config_file(&checkout.join(gitdir).join("config"), values);
+}
+
 /// As `append_config`, for the config path of a bare fixture repository.
 pub fn append_config_file(path: &Path, values: &[(&str, &str)]) {
     let _timer = FixtureTimer::new("config", "write");

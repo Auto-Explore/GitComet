@@ -10,6 +10,7 @@ fn modified(path: &str) -> FileStatus {
         path: PathBuf::from(path),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }
 }
 
@@ -206,6 +207,7 @@ fn a_viewed_conflict_card_leaves_the_stream_without_a_selected_file() {
                 path: PathBuf::from("conflicted.rs"),
                 kind: FileStatusKind::Conflicted,
                 conflict: None,
+                submodule: None,
             },
         ]),
     })));
@@ -314,6 +316,8 @@ fn submodule_stream_state() -> AppState {
         status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     state
 }
@@ -662,6 +666,7 @@ fn an_operation_that_closes_the_diff_ends_the_stream() {
         (
             "commit",
             Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+                shelve: None,
                 repo_id: REPO,
                 request: crate::model::CommitRequest {
                     message: "commit".to_string(),

@@ -975,6 +975,16 @@ pub(super) struct WindowStartupWork {
     pub(super) large_file_tools: super::large_file_tools_probe::LargeFileToolsProbeOwner,
 }
 
+/// Submodule prompts the state opened, waiting for the next render, which
+/// has a `Window` to open them in.
+#[derive(Default)]
+pub(super) struct PendingSubmodulePrompts {
+    pub(super) unpushed: Option<gitcomet_state::model::UnpushedSubmodulesPrompt>,
+    pub(super) linked_push: Option<gitcomet_state::model::LinkedPushPrompt>,
+    pub(super) checkout: Option<gitcomet_state::model::SubmoduleCheckoutPrompt>,
+    pub(super) trust: Option<gitcomet_state::model::SubmoduleTrustPromptState>,
+    pub(super) trust_check: Option<gitcomet_state::model::SubmoduleTrustCheckState>,
+}
 pub struct GitCometView {
     pub(super) store: Arc<AppStore>,
     pub(super) state: Arc<AppState>,
@@ -1173,10 +1183,7 @@ pub struct GitCometView {
     pub(super) pending_force_delete_branch_centered: bool,
     pub(super) pending_force_remove_worktree_prompt:
         Option<gitcomet_state::model::ForceRemoveWorktreePrompt>,
-    pub(super) pending_submodule_trust_prompt:
-        Option<gitcomet_state::model::SubmoduleTrustPromptState>,
-    pub(super) pending_submodule_trust_check:
-        Option<gitcomet_state::model::SubmoduleTrustCheckState>,
+    pub(super) pending_submodule_prompts: PendingSubmodulePrompts,
     /// Hook chains queued to open once render has a `Window`. A chain is
     /// identified by the outer Git operation, so pre- and post-hooks from one
     /// command share the same presentation lifecycle.

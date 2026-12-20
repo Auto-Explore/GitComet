@@ -76,6 +76,7 @@ fn status(paths: &[&str]) -> RepoStatus {
                     path: PathBuf::from(path),
                     kind: FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 })
                 .collect(),
         ),

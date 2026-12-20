@@ -1537,6 +1537,23 @@ impl PopoverHost {
                 prompt: prompt.clone(),
             });
         }
+        if let Some(PopoverKind::UnpushedSubmodulesConfirm(prompt)) = self.popover.as_ref() {
+            self.store.dispatch(Msg::DismissUnpushedSubmodulesPrompt {
+                prompt: prompt.clone(),
+            });
+        }
+        // Closing the push stopped prompt keeps both commits local.
+        if let Some(PopoverKind::LinkedPushConfirm(prompt)) = self.popover.as_ref() {
+            self.store.dispatch(Msg::AnswerLinkedPushPrompt {
+                prompt: prompt.clone(),
+                choice: gitcomet_state::model::LinkedPushChoice::KeepLocal,
+            });
+        }
+        if let Some(PopoverKind::SubmoduleCheckoutConfirm(prompt)) = self.popover.as_ref() {
+            self.store.dispatch(Msg::DismissSubmoduleCheckoutPrompt {
+                prompt: prompt.clone(),
+            });
+        }
         if let Some(PopoverKind::ForceDeleteBranchConfirm(prompt)) = self.popover.as_ref() {
             self.store.dispatch(Msg::DismissForceDeleteBranchPrompt {
                 prompt: prompt.clone(),

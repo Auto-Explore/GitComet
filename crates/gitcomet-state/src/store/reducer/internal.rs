@@ -478,6 +478,12 @@ pub(super) fn reduce(
             action,
             result,
         } => external_and_history::repo_action_finished(inputs, state, repo_id, action, result),
+        InternalMsg::SubmoduleCheckoutReported { repo_id, report } => {
+            super::submodule_checkout::checkout_reported(inputs, state, repo_id, report)
+        }
+        InternalMsg::SubmodulePointersFollowed { repo_id, report } => {
+            super::submodule_checkout::pointers_followed(inputs, state, repo_id, report)
+        }
         InternalMsg::RepoPathsActionFinished {
             repo_id,
             action,
@@ -509,20 +515,51 @@ pub(super) fn reduce(
         InternalMsg::CommitFinished {
             repo_id,
             request,
+            shelve,
             result,
-        } => auth::commit_finished(inputs, repos, state, repo_id, request, result),
+        } => {
+            let finished = result.clone();
+            let mut effects =
+                auth::commit_finished(inputs, repos, state, repo_id, request, shelve, result);
+            effects.extend(super::linked_commit::child_commit_finished(
+                inputs, state, repo_id, &finished,
+            ));
+            effects
+        }
+        InternalMsg::SubmoduleRecorded { repo_id, result } => {
+            super::linked_commit::recorded(inputs, repos, state, repo_id, result)
+        }
         InternalMsg::SafePushAfterCommitFinished {
             repo_id,
             context,
             auth,
             result,
-        } => auth::safe_push_after_commit_finished(
-            inputs, repos, state, repo_id, context, auth, result,
-        ),
+        } => {
+            let finished = result.clone();
+            let effects = auth::safe_push_after_commit_finished(
+                inputs, repos, state, repo_id, context, auth, result,
+            );
+            super::linked_commit::safe_push_finished(inputs, state, repo_id, &finished);
+            effects
+        }
         InternalMsg::RepoCommandFinished {
             repo_id,
             command,
             result,
-        } => auth::repo_command_finished(inputs, repos, id_alloc, state, repo_id, command, result),
+        } => {
+            let (finished, finished_result) = (command.clone(), result.clone());
+            let mut effects = auth::repo_command_finished(
+                inputs, repos, id_alloc, state, repo_id, command, result,
+            );
+            effects.extend(super::linked_commit::command_finished(
+                inputs,
+                repos,
+                state,
+                repo_id,
+                &finished,
+                &finished_result,
+            ));
+            effects
+        }
     }
 }

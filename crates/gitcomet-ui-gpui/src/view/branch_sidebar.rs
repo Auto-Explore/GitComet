@@ -511,6 +511,8 @@ pub(super) enum BranchSidebarRow {
         checked_out_head: Option<CommitId>,
         /// The branch it has checked out; `None` when detached or not loaded.
         branch: Option<SharedString>,
+        nested: bool,
+        sync: Option<gitcomet_core::domain::SubmoduleSync>,
     },
     /// git-annex: the repositories and special remotes content can live in.
     AnnexHeader {
@@ -1391,6 +1393,8 @@ fn hash_branch_sidebar_submodule_source<H: Hasher>(repo: &RepoState, hasher: &mu
             submodule.recorded_head.hash(hasher);
             submodule.checked_out_head.hash(hasher);
             submodule.branch.hash(hasher);
+            submodule.nested.hash(hasher);
+            submodule.sync.hash(hasher);
             match submodule.status {
                 SubmoduleStatus::UpToDate => 0u8.hash(hasher),
                 SubmoduleStatus::NotInitialized => 1u8.hash(hasher),
@@ -2182,6 +2186,8 @@ fn push_submodule_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<Bran
                         recorded_head: submodule.recorded_head.clone(),
                         checked_out_head: submodule.checked_out_head.clone(),
                         branch: submodule.branch.as_deref().map(SharedString::new),
+                        nested: submodule.nested,
+                        sync: submodule.sync,
                     });
                 }
             }

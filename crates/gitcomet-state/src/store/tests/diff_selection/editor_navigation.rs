@@ -792,11 +792,13 @@ fn open_file_content_skips_conflict_path_during_browse() {
         path: path.clone(),
         kind: FileStatusKind::Conflicted,
         conflict: Some(FileConflictKind::BothModified),
+        submodule: None,
     }]));
     repo_state.worktree_status = Loadable::Ready(Arc::new(vec![FileStatus {
         path: path.clone(),
         kind: FileStatusKind::Conflicted,
         conflict: Some(FileConflictKind::BothModified),
+        submodule: None,
     }]));
     state.repos.push(repo_state);
     state.active_repo = Some(RepoId(1));

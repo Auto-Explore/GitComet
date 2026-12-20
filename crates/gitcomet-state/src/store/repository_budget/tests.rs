@@ -176,6 +176,7 @@ fn pending_operation_prompts_pin_only_their_repository_until_dismissed() {
             },
         },
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id: id,
             request: crate::model::CommitRequest {
                 message: "message".into(),
@@ -342,4 +343,28 @@ fn only_read_failures_with_typed_descriptor_errors_request_recovery() {
         }),
         None
     );
+}
+
+#[test]
+fn a_linked_commit_pins_its_submodule_and_parent_tabs_until_it_ends() {
+    let (mut state, mut runtimes, _) = visited_repos(6);
+    state.linked_commit = Some(crate::model::LinkedCommit {
+        child: RepoId(2),
+        parent: RepoId(1),
+        path: "vendor/lib".into(),
+        parent_message: "Update vendor/lib".into(),
+        push: true,
+        hooks: gitcomet_core::services::GitHooks::Run,
+        stage: crate::model::LinkedCommitStage::PushStopped,
+        child_commit: None,
+        parent_commit: None,
+    });
+    park_inactive(&mut state, &mut runtimes, SystemTime::now());
+    assert!(runtimes.has_repository(&RepoId(1)));
+    assert!(runtimes.has_repository(&RepoId(2)));
+    assert!(!runtimes.has_repository(&RepoId(3)));
+    state.linked_commit = None;
+    park_inactive(&mut state, &mut runtimes, SystemTime::now());
+    assert!(!runtimes.has_repository(&RepoId(1)));
+    assert!(!runtimes.has_repository(&RepoId(2)));
 }

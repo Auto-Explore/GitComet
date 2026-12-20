@@ -9,7 +9,7 @@ use super::{
 use crate::test_support::{
     git_expect_failure, git_output, git_success, init_test_repo, open_repo, write_file,
 };
-use gitcomet_core::domain::{FileConflictKind, FileStatus, FileStatusKind};
+use gitcomet_core::domain::{FileConflictKind, FileStatus, FileStatusKind, SubmoduleChanges};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -196,6 +196,7 @@ fn file_status(path: &str, kind: FileStatusKind) -> FileStatus {
         path: PathBuf::from(path),
         kind,
         conflict: None,
+        submodule: None,
     }
 }
 
@@ -253,6 +254,7 @@ fn conflicted_file_status(path: &str, conflict: FileConflictKind) -> FileStatus 
         path: PathBuf::from(path),
         kind: FileStatusKind::Conflicted,
         conflict: Some(conflict),
+        submodule: None,
     }
 }
 
@@ -581,6 +583,38 @@ fn porcelain_gitlink_record_maps_committed_unstaged_modification() {
     assert_eq!(unstaged.len(), 1);
     assert_eq!(unstaged[0].path, PathBuf::from("chess3"));
     assert_eq!(unstaged[0].kind, FileStatusKind::Modified);
+    assert_eq!(
+        unstaged[0].submodule,
+        Some(SubmoduleChanges {
+            commit_changed: true,
+            tracked_changes: false,
+            untracked: false,
+        })
+    );
+}
+
+#[test]
+fn porcelain_gitlink_record_says_what_changed_inside() {
+    let changes = |sub: &str| {
+        let mut unstaged = Vec::new();
+        let record = format!(
+            "1 .M {sub} 160000 160000 160000 1111111111111111111111111111111111111111 1111111111111111111111111111111111111111 lib"
+        );
+        apply_porcelain_v2_gitlink_status_record(record.as_bytes(), &mut Vec::new(), &mut unstaged)
+            .unwrap();
+        unstaged[0].submodule
+    };
+    let changed = |commit_changed, tracked_changes, untracked| {
+        Some(SubmoduleChanges {
+            commit_changed,
+            tracked_changes,
+            untracked,
+        })
+    };
+    assert_eq!(changes("S.M."), changed(false, true, false));
+    assert_eq!(changes("S..U"), changed(false, false, true));
+    assert_eq!(changes("SCMU"), changed(true, true, true));
+    assert_eq!(changes("N..."), None);
 }
 
 #[test]
@@ -600,7 +634,14 @@ fn porcelain_gitlink_record_maps_conflicted_status_chars_to_both_lanes() {
     );
     assert_eq!(
         unstaged,
-        vec![file_status("chess3", FileStatusKind::Conflicted)]
+        vec![FileStatus {
+            submodule: Some(SubmoduleChanges {
+                commit_changed: true,
+                tracked_changes: false,
+                untracked: false,
+            }),
+            ..file_status("chess3", FileStatusKind::Conflicted)
+        }]
     );
 }
 
@@ -1676,6 +1717,7 @@ fn merge_unmerged_conflicts_marks_the_first_entry_or_appends() {
         path: PathBuf::from(path),
         kind,
         conflict: None,
+        submodule: None,
     };
     let mut unstaged = vec![
         entry("a.txt", FileStatusKind::Modified),
@@ -1728,6 +1770,7 @@ fn timing_merge_unmerged_conflicts() {
                 path: PathBuf::from(format!("src/module_{}/file_{ix}.rs", ix % 97)),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect();
         // Half the conflicts are listed as modified, half are missing.

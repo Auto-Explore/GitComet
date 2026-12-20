@@ -3,12 +3,17 @@
     reason = "checks whether a submodule is checked out while its menu is built"
 )]
 use super::*;
-use gitcomet_core::domain::{Submodule, SubmoduleStatus};
+use gitcomet_core::domain::{Submodule, SubmoduleStatus, SubmoduleSync};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct SubmoduleMenuState {
     pub(super) open_path: Option<std::path::PathBuf>,
     pub(super) status: Option<SubmoduleStatus>,
+    /// How the checkout stands, for the status line the sidebar row shows.
+    pub(super) sync: Option<SubmoduleSync>,
+    /// Listed inside another submodule, which the guarded update does not
+    /// reach.
+    pub(super) nested: bool,
     pub(super) can_open: bool,
     pub(super) show_load: bool,
 }
@@ -52,6 +57,8 @@ fn state_and_listing<'a>(
         .and_then(|repo| repo.submodules.ready())
         .and_then(|submodules| submodules.iter().find(|submodule| submodule.path == path));
     let status = listed.map(|submodule| submodule.status);
+    let sync = listed.and_then(|submodule| submodule.sync);
+    let nested = listed.is_some_and(|submodule| submodule.nested);
 
     let fallback_initialized = fallback_submodule_initialized(open_path.as_deref());
     let initialized = status.map_or(
@@ -65,21 +72,40 @@ fn state_and_listing<'a>(
     let state = SubmoduleMenuState {
         open_path,
         status,
+        sync,
+        nested,
         can_open,
         show_load,
     };
     (state, listed)
 }
 
-pub(super) fn status_label(status: Option<SubmoduleStatus>) -> Option<&'static str> {
-    match status {
-        Some(SubmoduleStatus::NotInitialized) => Some("Not loaded"),
-        Some(SubmoduleStatus::HeadMismatch) => Some("Head mismatch"),
-        Some(SubmoduleStatus::MergeConflict) => Some("Conflict"),
-        Some(SubmoduleStatus::MissingMapping) => Some("Missing mapping"),
-        Some(SubmoduleStatus::Unknown(_)) => Some("Unknown"),
-        Some(SubmoduleStatus::UpToDate) | None => None,
-    }
+/// The menu's status line, in the sidebar row's words ("2 ahead",
+/// "Changes").
+pub(super) fn status_label(state: &SubmoduleMenuState) -> Option<SharedString> {
+    crate::view::submodule_state::submodule_state(state.status?, state.sync)
+        .map(|state| state.menu_line)
+}
+
+/// A first-level checkout off its recorded commit goes back through the
+/// guarded update, which asks before it overwrites work in it.
+fn update_to_recorded_entry(
+    state: &SubmoduleMenuState,
+    repo_id: RepoId,
+    path: &std::path::Path,
+) -> Option<ContextMenuItem> {
+    (state.status == Some(SubmoduleStatus::HeadMismatch) && !state.nested).then(|| {
+        ContextMenuItem::Entry {
+            label: "Update to recorded commit".into(),
+            icon: Some("icons/arrow_down_to_line.svg".into()),
+            shortcut: Some("U".into()),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::UpdateSubmoduleToRecorded {
+                repo_id,
+                path: path.to_path_buf(),
+            }),
+        }
+    })
 }
 
 /// What a status means for the submodule, under its name in the menu.
@@ -126,7 +152,7 @@ pub(super) fn model(
     items.push(ContextMenuItem::Label(
         components::ContextMenuText::path_single_line(path.display().to_string()),
     ));
-    if let Some(status_label) = status_label(state.status) {
+    if let Some(status_label) = status_label(&state) {
         items.push(ContextMenuItem::Label(status_label.into()));
     }
     if let Some(description) = status_description(state.status) {
@@ -145,10 +171,11 @@ pub(super) fn model(
     });
     // Why nothing in the submodule's folder can be opened yet.
 
+    items.extend(update_to_recorded_entry(&state, repo_id, path));
     // Loading runs `git submodule update --init` for this path, which also
-    // moves a mismatched checkout back to the recorded commit.
+    // moves a nested mismatched checkout back to the recorded commit.
     let load_label = match state.status {
-        Some(SubmoduleStatus::HeadMismatch) => Some("Check out recorded commit"),
+        Some(SubmoduleStatus::HeadMismatch) if state.nested => Some("Check out recorded commit"),
         _ if state.show_load => Some("Load submodule"),
         _ => None,
     };

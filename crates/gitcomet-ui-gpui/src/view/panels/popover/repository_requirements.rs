@@ -96,6 +96,10 @@ impl PopoverKind {
             | Self::ForcePushConfirm { .. }
             | Self::ForceDeleteBranchConfirm(_)
             | Self::ForceRemoveWorktreeConfirm(_)
+            | Self::UnpushedSubmodulesConfirm(_)
+            | Self::LinkedPushConfirm(_)
+            | Self::SubmoduleCheckoutConfirm(_)
+            | Self::SubmoduleLeaveBehindConfirm(_)
             | Self::PullPicker
             | Self::PushPicker
             | Self::CommitFileSortMenu { .. }
@@ -245,6 +249,7 @@ impl PopoverHost {
             | ContextMenuAction::LaunchMergetool { repo_id, .. }
             | ContextMenuAction::UpdateSubmodules { repo_id }
             | ContextMenuAction::LoadSubmodule { repo_id, .. }
+            | ContextMenuAction::UpdateSubmoduleToRecorded { repo_id, .. }
             | ContextMenuAction::PullBranch { repo_id, .. }
             | ContextMenuAction::MergeRef { repo_id, .. }
             | ContextMenuAction::SquashRef { repo_id, .. }

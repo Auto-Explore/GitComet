@@ -8,7 +8,7 @@ use crate::util::{
     run_git_parsed_stdout_cancellable,
 };
 use gitcomet_core::domain::{
-    FileConflictKind, FileStatus, FileStatusKind, RepoStatus, UpstreamDivergence,
+    FileConflictKind, FileStatus, FileStatusKind, RepoStatus, SubmoduleChanges, UpstreamDivergence,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -478,6 +478,7 @@ fn merge_unmerged_conflicts(
                 path,
                 kind: FileStatusKind::Conflicted,
                 conflict: Some(conflict_kind),
+                submodule: None,
             }),
         }
     }
@@ -639,7 +640,13 @@ fn sort_and_dedup_status_entries(entries: &mut Vec<FileStatus>) {
             .cmp(&b.path)
             .then_with(|| kind_priority(b.kind).cmp(&kind_priority(a.kind)))
     });
-    entries.dedup_by(|a, b| a.path == b.path);
+    entries.dedup_by(|later, kept| {
+        let same = later.path == kept.path;
+        if same {
+            kept.submodule = kept.submodule.or(later.submodule);
+        }
+        same
+    });
 }
 
 fn remove_conflicted_paths_from_staged(
@@ -1280,6 +1287,7 @@ fn collect_index_worktree_status_entry<U>(
                     path,
                     kind,
                     conflict,
+                    submodule: None,
                 },
             );
         }
@@ -1306,6 +1314,7 @@ fn collect_index_worktree_status_entry<U>(
                     path,
                     kind,
                     conflict: None,
+                    submodule: None,
                 },
             );
         }
@@ -1341,6 +1350,7 @@ fn collect_index_worktree_status_entry<U>(
                     path,
                     kind,
                     conflict: None,
+                    submodule: None,
                 },
             );
         }
@@ -1366,6 +1376,7 @@ fn push_rewrite_into_service_area(
             path,
             kind: FileStatusKind::Deleted,
             conflict: None,
+            submodule: None,
         },
     );
     Ok(())
@@ -1422,6 +1433,7 @@ fn collect_tree_index_change(
         path,
         kind,
         conflict: None,
+        submodule: None,
     });
     Ok(())
 }
@@ -1487,6 +1499,7 @@ fn push_status_entry(entries: &mut Vec<FileStatus>, path: PathBuf, kind: FileSta
         path,
         kind,
         conflict: None,
+        submodule: None,
     });
 }
 
@@ -1504,7 +1517,7 @@ fn apply_porcelain_v2_gitlink_status_record(
     }
 
     let xy = parts.next().unwrap_or_default();
-    let _sub = parts.next();
+    let sub = parts.next().unwrap_or_default();
     let m_head = parts.next().unwrap_or_default();
     let m_index = parts.next().unwrap_or_default();
     let m_worktree = parts.next().unwrap_or_default();
@@ -1529,10 +1542,28 @@ fn apply_porcelain_v2_gitlink_status_record(
         push_status_entry(staged, path.clone(), kind);
     }
     if let Some(kind) = map_porcelain_v2_status_char(y) {
-        push_status_entry(unstaged, path, kind);
+        unstaged.push(FileStatus {
+            path,
+            kind,
+            conflict: None,
+            submodule: submodule_changes_field(sub),
+        });
     }
 
     Ok(())
+}
+
+/// A porcelain v2 `<sub>` field: `N...` for a file, `S<c><m><u>` for a
+/// submodule.
+pub(super) fn submodule_changes_field(sub: &[u8]) -> Option<SubmoduleChanges> {
+    let [b'S', commit, tracked, untracked] = sub else {
+        return None;
+    };
+    Some(SubmoduleChanges {
+        commit_changed: *commit == b'C',
+        tracked_changes: *tracked == b'M',
+        untracked: *untracked == b'U',
+    })
 }
 
 /// Queries Git runs at once for gitlink status, and the paths one must have
@@ -1584,23 +1615,23 @@ fn gitlink_status_output(
     }
 }
 
-/// Whether the submodule checked out at `path` makes its gitlink modified,
-/// from its status read as Git prints it: a checkout can hold any number of
-/// changed files, and none of them is kept. Unanswered counts as unchanged,
-/// as with [`gitlink_status_output`].
-fn checkout_modified(
+/// What changed in the submodule checked out at `path`, `None` when its
+/// gitlink is unmodified, from its status read as Git prints it: a checkout
+/// can hold any number of changed files, and none of them is kept.
+/// Unanswered counts as unchanged, as with [`gitlink_status_output`].
+fn checkout_changes(
     workdir: &Path,
     path: &Path,
     recorded: gix::ObjectId,
     cancellation: &CancellationToken,
-) -> Result<bool> {
+) -> Result<Option<SubmoduleChanges>> {
     cancellation.check_cancelled()?;
     let command = gitlink_status_command(workdir, GitlinkAsk::Checkout(path));
     let read = move |stdout| {
-        checkout_is_modified(std::io::BufReader::new(stdout), &recorded).map_err(Error::from)
+        read_checkout_changes(std::io::BufReader::new(stdout), &recorded).map_err(Error::from)
     };
     match run_git_parsed_stdout_cancellable(command, GITLINK_STATUS, false, cancellation, read) {
-        Err(err) if matches!(err.kind(), ErrorKind::Git(_)) => Ok(false),
+        Err(err) if matches!(err.kind(), ErrorKind::Git(_)) => Ok(None),
         result => result,
     }
 }
@@ -1651,28 +1682,37 @@ fn gitlink_status_command(workdir: &Path, ask: GitlinkAsk<'_>) -> std::process::
     }
 }
 
-/// Whether a submodule's own status makes its gitlink modified, as Git
-/// decides it: another commit is checked out than `recorded`, or anything in
-/// it is changed, conflicted or untracked. An unborn HEAD matches any commit.
-/// Reads `status` to its end either way, so that Git finishes.
-fn checkout_is_modified(
+/// What a submodule's own status says changed, as Git decides whether its
+/// gitlink is modified: another commit is checked out than `recorded`, or
+/// anything in it is changed, conflicted or untracked. An unborn HEAD
+/// matches any commit. `None` when nothing changed. Reads `status` to its end
+/// either way, so that Git finishes.
+fn read_checkout_changes(
     status: impl std::io::BufRead,
     recorded: &gix::hash::oid,
-) -> std::io::Result<bool> {
-    let mut modified = false;
+) -> std::io::Result<Option<SubmoduleChanges>> {
+    let mut changes = SubmoduleChanges::default();
     for line in status.split(b'\n') {
         let line = line?;
-        modified = modified
-            || match line.first() {
-                Some(b'1' | b'2' | b'u' | b'?') => true,
-                Some(b'#') => line
+        match line.first() {
+            Some(kind @ (b'1' | b'2' | b'u')) => {
+                // As Git reads a nested submodule's record (`T XY SSSS`):
+                // one holding only untracked files is untracked content.
+                let sub = line.get(5..9).unwrap_or_default();
+                changes.untracked |= sub.first() == Some(&b'S') && sub.get(3) == Some(&b'U');
+                changes.tracked_changes |= *kind != b'1' || sub != b"S..U";
+            }
+            Some(b'?') => changes.untracked = true,
+            Some(b'#') => {
+                changes.commit_changed |= line
                     .strip_prefix(b"# branch.oid ")
                     .and_then(|head| gix::ObjectId::from_hex(head).ok())
-                    .is_some_and(|head| head != recorded),
-                _ => false,
-            };
+                    .is_some_and(|head| head != recorded);
+            }
+            _ => {}
+        }
     }
-    Ok(modified)
+    Ok((changes != SubmoduleChanges::default()).then_some(changes))
 }
 
 /// Submodule checkouts asked at once: each answer is a short process.
@@ -1697,22 +1737,23 @@ const REPOSITORY_ABOVE_ENV: [&str; 13] = [
     "GIT_COMMON_DIR",
 ];
 
-/// The checkouts whose gitlink is modified. Git's status of this repository
-/// would run the same `git status` in each, one after another, after loading
-/// this repository's whole index in every query.
+/// The checkouts whose gitlink is modified, with what changed in each.
+/// Git's status of this repository would run the same `git status` in each,
+/// one after another, after loading this repository's whole index in every
+/// query.
 fn modified_checkouts(
     workdir: &Path,
     checkouts: &[(PathBuf, gix::ObjectId)],
     cancellation: &CancellationToken,
-) -> Result<Vec<PathBuf>> {
+) -> Result<Vec<(PathBuf, SubmoduleChanges)>> {
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let check = || -> Result<Vec<PathBuf>> {
+    let check = || -> Result<Vec<(PathBuf, SubmoduleChanges)>> {
         let mut modified = Vec::new();
         while let Some((path, recorded)) =
             checkouts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
         {
-            if checkout_modified(workdir, path, *recorded, cancellation)? {
-                modified.push(path.clone());
+            if let Some(changes) = checkout_changes(workdir, path, *recorded, cancellation)? {
+                modified.push((path.clone(), changes));
             }
         }
         Ok(modified)
@@ -1802,7 +1843,7 @@ struct GitlinkOutputs {
     /// What each query of this repository printed.
     records: Vec<Result<Option<Vec<u8>>>>,
     /// The checkouts asked directly whose gitlink is modified.
-    modified: Result<Vec<PathBuf>>,
+    modified: Result<Vec<(PathBuf, SubmoduleChanges)>>,
 }
 
 impl GitlinkOutputs {
@@ -1899,8 +1940,13 @@ fn apply_gitlink_outputs(
     staged: &mut Vec<FileStatus>,
     unstaged: &mut Vec<FileStatus>,
 ) -> Result<()> {
-    for path in outputs.modified? {
-        push_status_entry(unstaged, path, FileStatusKind::Modified);
+    for (path, changes) in outputs.modified? {
+        unstaged.push(FileStatus {
+            path,
+            kind: FileStatusKind::Modified,
+            conflict: None,
+            submodule: Some(changes),
+        });
     }
     for output in outputs.records {
         let Some(output) = output? else {

@@ -24,7 +24,12 @@ fn local_submodule_config_entries(repo: &Path) -> Vec<String> {
         .collect()
 }
 
-fn add_submodule_raw(parent_repo: &Path, sub_repo: &Path, path: &Path, name: Option<&str>) {
+pub(crate) fn add_submodule_raw(
+    parent_repo: &Path,
+    sub_repo: &Path,
+    path: &Path,
+    name: Option<&str>,
+) {
     let mut cmd = git_cmd(parent_repo);
     cmd.arg("-c")
         .arg("protocol.file.allow=always")
@@ -92,7 +97,7 @@ fn create_stale_submodule_git_dir(
     );
 }
 
-fn init_repo_with_seed(repo: &Path, file: &str, contents: &str, message: &str) {
+pub(crate) fn init_repo_with_seed(repo: &Path, file: &str, contents: &str, message: &str) {
     init_repository(repo, |repo| {
         run_git(repo, &["init", "-b", "master"]);
         append_config(
@@ -127,7 +132,7 @@ fn submodule_integration_test_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn setup_submodule_test() -> MutexGuard<'static, ()> {
+pub(crate) fn setup_submodule_test() -> MutexGuard<'static, ()> {
     let guard = submodule_integration_test_lock();
     test_git_env::ensure_initialized();
     guard

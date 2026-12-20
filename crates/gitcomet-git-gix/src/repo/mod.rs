@@ -18,6 +18,10 @@ use gitcomet_core::services::{
     SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
     SubmoduleTrustTarget, WorktreeCheckout,
 };
+use gitcomet_core::submodule_checkout::{
+    DiscardTarget, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleFollowReport,
+    SubmodulePointerSnapshot,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -90,6 +94,7 @@ mod shared_ranges;
 mod signatures;
 mod stash;
 mod status;
+mod submodule_sync;
 mod submodules;
 mod tags;
 mod text_attributes;
@@ -2457,10 +2462,97 @@ impl GitRepository for GixRepo {
         self.remove_submodule_with_output_impl(path)
     }
 
+    fn unpushed_submodule_pointers(
+        &self,
+        tips: &[CommitId],
+    ) -> Result<Vec<gitcomet_core::domain::SubmodulePointer>> {
+        let _operation = self.operation_lease()?;
+        if self.repository_mode_impl()? == gitcomet_core::domain::RepositoryMode::Bare {
+            return Ok(Vec::new());
+        }
+        self.unpushed_submodule_pointers_impl(tips)
+    }
+
+    fn push_submodule_commit_with_output(
+        &self,
+        pointer: &gitcomet_core::domain::SubmodulePointer,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.push_submodule_commit_with_output_impl(pointer)
+    }
+
+    fn record_submodule_commit(
+        &self,
+        path: &Path,
+        message: &str,
+        identity: Option<&gitcomet_core::commit_identity::CommitIdentity>,
+        hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.record_submodule_commit_impl(path, message, identity, hooks)
+    }
+
+    fn amend_submodule_record(
+        &self,
+        path: &Path,
+        expected_head: &CommitId,
+        identity: Option<&gitcomet_core::commit_identity::CommitIdentity>,
+        hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.amend_submodule_record_impl(path, expected_head, identity, hooks)
+    }
+
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: SubmoduleCheckoutPolicy,
+        target: DiscardTarget,
+    ) -> Result<SubmoduleCheckoutReport> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.discard_worktree_changes_with_submodules_impl(paths, policy, target)
+    }
+
     fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.discard_worktree_changes_impl(paths)
+        self.discard_worktree_changes_with_submodules_impl(
+            paths,
+            SubmoduleCheckoutPolicy::Guarded,
+            DiscardTarget::Index,
+        )
+        .and_then(|report| report.failure().map_or(Ok(()), Err))
+    }
+
+    fn update_submodule_to_recorded(
+        &self,
+        path: &Path,
+        policy: SubmoduleCheckoutPolicy,
+    ) -> Result<SubmoduleCheckoutReport> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.update_submodule_to_recorded_impl(path, policy)
+    }
+
+    fn submodule_pointer_snapshot(&self) -> Result<Option<SubmodulePointerSnapshot>> {
+        let _operation = self.operation_lease()?;
+        if self.repository_mode_impl()? == gitcomet_core::domain::RepositoryMode::Bare {
+            return Ok(None);
+        }
+        self.submodule_pointer_snapshot_impl()
+    }
+
+    fn follow_submodule_pointers(
+        &self,
+        snapshot: &SubmodulePointerSnapshot,
+    ) -> Result<SubmoduleFollowReport> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.follow_submodule_pointers_impl(snapshot)
     }
 }
 

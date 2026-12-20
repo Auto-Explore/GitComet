@@ -536,7 +536,12 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -760,7 +765,12 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -1004,7 +1014,12 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -1260,7 +1275,12 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -1510,7 +1530,12 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             unimplemented!()
         }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            _paths: &[&Path],
+            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            _target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
             unimplemented!()
         }
     }
@@ -2684,6 +2709,8 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::DiscardWorktreeChangesPaths {
                 repo_id,
                 paths: vec![PathBuf::from("b.txt"), PathBuf::from("a.txt")],
+                submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+                target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
             },
             1,
         ),
@@ -2692,6 +2719,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 repo_id,
                 identity: None,
                 auth: None,
+                shelve: None,
                 request: crate::model::CommitRequest {
                     amend: false,
                     message: "msg".to_string(),
@@ -2706,6 +2734,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 repo_id,
                 identity: None,
                 auth: None,
+                shelve: None,
                 request: crate::model::CommitRequest {
                     amend: true,
                     message: "msg".to_string(),

@@ -36,6 +36,9 @@ mod indexed_history;
 mod internal;
 #[cfg(test)]
 mod line_stats_tests;
+mod linked_commit;
+#[cfg(test)]
+mod linked_commit_tests;
 mod loads;
 pub(super) mod maintenance;
 #[cfg(test)]
@@ -50,6 +53,11 @@ mod reword;
 mod sequencer;
 mod settings;
 mod stash;
+mod submodule_checkout;
+mod submodule_push;
+mod submodule_status;
+#[cfg(test)]
+mod submodule_status_tests;
 mod submodule_trust;
 #[cfg(test)]
 pub(super) mod test_inputs;
@@ -994,6 +1002,7 @@ fn reduce_inner(
         Msg::SetLargeFileSettings(settings) => settings::set_large_file_settings(state, settings),
         Msg::SetHistoryHiddenRefs(filter) => settings::set_history_hidden_refs(state, filter),
         Msg::SetMaintenanceSettings(settings) => maintenance::set_settings(state, settings),
+        Msg::SetSubmoduleSettings(settings) => submodule_checkout::set_settings(state, settings),
         Msg::SetFileBrowserSettings(settings) => {
             effects::set_file_browser_settings(state, settings)
         }
@@ -1563,6 +1572,29 @@ fn reduce_inner(
             }
             Vec::new()
         }
+        Msg::AnswerUnpushedSubmodulesPrompt { prompt, answer } => {
+            submodule_push::answer(inputs, repos, id_alloc, state, prompt, answer)
+        }
+        Msg::AnswerSubmoduleCheckoutPrompt { prompt, policy } => {
+            submodule_checkout::answer(state, prompt, policy)
+        }
+        Msg::DismissSubmoduleCheckoutPrompt { prompt } => {
+            submodule_checkout::dismiss(state, &prompt);
+            Vec::new()
+        }
+        Msg::UpdateSubmoduleToRecorded { repo_id, path } => {
+            submodule_checkout::update_to_recorded(state, repo_id, path)
+        }
+        Msg::DismissUnpushedSubmodulesPrompt { prompt } => {
+            submodule_push::dismiss(state, &prompt);
+            linked_commit::unpushed_prompt_dismissed(state, prompt.repo_id);
+            Vec::new()
+        }
+        Msg::PushSubmodules {
+            repo_id,
+            pointers,
+            then,
+        } => submodule_push::push_submodules(repos, state, repo_id, pointers, then),
         Msg::AddSubmodule {
             repo_id,
             url,
@@ -1644,9 +1676,18 @@ fn reduce_inner(
             begin_local_action(state, repo_id);
             vec![Effect::DiscardWorktreeChangesPath { repo_id, path }]
         }
-        Msg::DiscardWorktreeChangesPaths { repo_id, paths } => {
+        Msg::DiscardWorktreeChangesPaths {
+            repo_id,
+            paths,
+            target,
+        } => {
             begin_local_action(state, repo_id);
-            vec![Effect::DiscardWorktreeChangesPaths { repo_id, paths }]
+            vec![Effect::DiscardWorktreeChangesPaths {
+                repo_id,
+                paths,
+                submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+                target,
+            }]
         }
         Msg::SaveWorktreeFile {
             repo_id,
@@ -1716,7 +1757,21 @@ fn reduce_inner(
                 RepoCommandEffect::AppendGitattributesRule { repo_id, rule },
             )]
         }
-        Msg::Commit { repo_id, request } => auth::commit(state, repo_id, request),
+        Msg::Commit { repo_id, request } => auth::commit(state, repo_id, request, None),
+        Msg::CommitShelvingSubmodules {
+            repo_id,
+            request,
+            shelve,
+        } => auth::commit(state, repo_id, request, Some(shelve)),
+        Msg::CommitLinked {
+            child,
+            request,
+            parent_message,
+            shelve,
+        } => linked_commit::commit(inputs, state, child, request, &parent_message, shelve),
+        Msg::AnswerLinkedPushPrompt { prompt, choice } => {
+            linked_commit::answer_push_prompt(inputs, repos, state, prompt, choice)
+        }
         Msg::SafePushAfterCommit { repo_id, context } => {
             match annex_takeover(inputs, repos, state, repo_id, false) {
                 Some(effects) => effects,

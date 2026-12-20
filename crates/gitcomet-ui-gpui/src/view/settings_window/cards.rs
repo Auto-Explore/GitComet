@@ -881,6 +881,43 @@ impl SettingsWindowView {
                     }),
                 ),
             )
+            .children(self.follow_submodule_pointers_rows(no_separator, theme, cx))
+    }
+
+    /// The setting that moves submodules after a checkout, and its help.
+    fn follow_submodule_pointers_rows(
+        &self,
+        no_separator: gpui::Rgba,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> [AnyElement; 2] {
+        [
+            self.toggle_row(
+                "settings_window_follow_submodule_pointers",
+                "Move submodules to their new commits",
+                self.follow_submodule_pointers,
+                theme,
+            )
+            .border_color(no_separator)
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_follow_submodule_pointers(!this.follow_submodule_pointers, cx);
+                }),
+            )
+            .into_any_element(),
+            div()
+                .debug_selector(|| "settings_window_follow_submodule_pointers_help".to_string())
+                .px_2()
+                .pb_2()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(
+                    "When a checkout (Create branch and checkout too), pull, merge, hard reset, or stash apply, pop or branch changes the commit a repository records for a submodule, check that submodule out at the new commit if it matched the old one. A submodule with uncommitted changes stays where it is. Skipped when Git's submodule.recurse is set, since Git moves submodules itself.",
+                )
+                .into_any_element(),
+        ]
     }
 
     fn diff_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {

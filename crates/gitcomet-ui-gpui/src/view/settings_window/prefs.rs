@@ -1330,6 +1330,25 @@ impl SettingsWindowView {
         }
     }
 
+    pub(super) fn set_follow_submodule_pointers(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.follow_submodule_pointers == enabled {
+            return;
+        }
+
+        self.follow_submodule_pointers = enabled;
+        self.save_and_broadcast(
+            PreferenceChange::SubmoduleSettings(gitcomet_state::model::SubmoduleSettings {
+                follow_pointers: enabled,
+            }),
+            cx,
+        );
+        cx.notify();
+    }
+
     pub(super) fn set_recommend_repo_maintenance(
         &mut self,
         enabled: bool,

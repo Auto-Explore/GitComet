@@ -257,8 +257,14 @@ impl GitRepository for ControlledRewordRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         self.fallback.push_with_output()
     }
-    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
-        self.fallback.discard_worktree_changes(paths)
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.fallback
+            .discard_worktree_changes_with_submodules(paths, policy, target)
     }
 }
 

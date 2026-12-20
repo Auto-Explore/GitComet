@@ -3,7 +3,7 @@ use crate::model::{
     BranchExistsPromptState, CommitRequest, ConflictFileLoadMode, DefaultTagType,
     FileBrowserSettings, ForceDeleteBranchPrompt, ForceRemoveWorktreePrompt,
     GitOperationOuterOutcome, MaintenanceSettings, RemoteSettings, RepoId, SidebarDataRequest,
-    SidebarMode,
+    SidebarMode, SubmoduleShelve, UnpushedSubmodulesAnswer, UnpushedSubmodulesPrompt,
 };
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::conflict_session::ConflictSession;
@@ -89,7 +89,9 @@ pub enum RepoActionKind {
     UnstagePath,
     UnstagePaths,
     DiscardWorktreeChangesPath,
-    DiscardWorktreeChangesPaths,
+    /// The pointer a submodule among the paths goes back to.
+    DiscardWorktreeChangesPaths(gitcomet_core::submodule_checkout::DiscardTarget),
+    UpdateSubmoduleToRecorded,
     Stash,
     ApplyStash,
     PopStash,
@@ -146,7 +148,8 @@ impl RepoActionKind {
             | Self::UnstagePath
             | Self::UnstagePaths
             | Self::DiscardWorktreeChangesPath
-            | Self::DiscardWorktreeChangesPaths
+            | Self::DiscardWorktreeChangesPaths(_)
+            | Self::UpdateSubmoduleToRecorded
             | Self::Stash
             | Self::ApplyStash
             | Self::PopStash
@@ -173,7 +176,8 @@ impl RepoActionKind {
             | Self::CherryPickCommit
             | Self::CreateBranchAndCheckout
             | Self::DiscardWorktreeChangesPath
-            | Self::DiscardWorktreeChangesPaths
+            | Self::DiscardWorktreeChangesPaths(_)
+            | Self::UpdateSubmoduleToRecorded
             | Self::Stash
             | Self::ApplyStash
             | Self::PopStash
@@ -201,9 +205,10 @@ impl RepoActionKind {
             Self::DeleteBranch | Self::ForceDeleteBranch | Self::DeleteBranches => "Delete branch",
             Self::StagePath | Self::StagePaths => "Stage",
             Self::UnstagePath | Self::UnstagePaths => "Unstage",
-            Self::DiscardWorktreeChangesPath | Self::DiscardWorktreeChangesPaths => {
+            Self::DiscardWorktreeChangesPath | Self::DiscardWorktreeChangesPaths(_) => {
                 "Discard changes"
             }
+            Self::UpdateSubmoduleToRecorded => "Update submodule",
             Self::Stash => "Stash",
             Self::ApplyStash => "Apply stash",
             Self::PopStash => "Pop stash",
@@ -484,6 +489,7 @@ pub enum Msg {
     },
     SetRemoteSettings(RemoteSettings),
     SetMaintenanceSettings(MaintenanceSettings),
+    SetSubmoduleSettings(crate::model::SubmoduleSettings),
     SetFileBrowserSettings(FileBrowserSettings),
     SetLargeFileSettings(crate::model::LargeFileSettings),
     /// The resolved hidden-refs setting; every all-branches walk leaves these out.
@@ -993,6 +999,33 @@ pub enum Msg {
     DismissForceRemoveWorktreePrompt {
         prompt: ForceRemoveWorktreePrompt,
     },
+    AnswerUnpushedSubmodulesPrompt {
+        prompt: UnpushedSubmodulesPrompt,
+        answer: UnpushedSubmodulesAnswer,
+    },
+    DismissUnpushedSubmodulesPrompt {
+        prompt: UnpushedSubmodulesPrompt,
+    },
+    /// Runs the stopped checkout again with the policy the user picked.
+    AnswerSubmoduleCheckoutPrompt {
+        prompt: crate::model::SubmoduleCheckoutPrompt,
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+    },
+    DismissSubmoduleCheckoutPrompt {
+        prompt: crate::model::SubmoduleCheckoutPrompt,
+    },
+    /// Checks a first-level submodule out at the commit its parent records,
+    /// guarded against losing work in it.
+    UpdateSubmoduleToRecorded {
+        repo_id: RepoId,
+        path: PathBuf,
+    },
+    /// Pushes each submodule commit, then runs `then` again.
+    PushSubmodules {
+        repo_id: RepoId,
+        pointers: Vec<SubmodulePointer>,
+        then: Box<super::RepoCommandKind>,
+    },
     AddSubmodule {
         repo_id: RepoId,
         url: String,
@@ -1062,6 +1095,8 @@ pub enum Msg {
     DiscardWorktreeChangesPaths {
         repo_id: RepoId,
         paths: Vec<PathBuf>,
+        /// The pointer a submodule among `paths` goes back to.
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
     },
     SaveWorktreeFile {
         repo_id: RepoId,
@@ -1104,6 +1139,27 @@ pub enum Msg {
     Commit {
         repo_id: RepoId,
         request: CommitRequest,
+    },
+    /// `Commit`, after stashing the changes in the submodules `shelve` names
+    /// in the commit's own step; a failed stash commits nothing.
+    CommitShelvingSubmodules {
+        repo_id: RepoId,
+        request: CommitRequest,
+        shelve: SubmoduleShelve,
+    },
+    /// Commits in the submodule tab `child`, then records the new commit in
+    /// its parent's tab alone with `parent_message`; with push after commit,
+    /// pushes the submodule first and the parent after it. `shelve` stashes
+    /// the submodule's own submodules first, as `CommitShelvingSubmodules`.
+    CommitLinked {
+        child: RepoId,
+        request: CommitRequest,
+        parent_message: String,
+        shelve: Option<SubmoduleShelve>,
+    },
+    AnswerLinkedPushPrompt {
+        prompt: crate::model::LinkedPushPrompt,
+        choice: crate::model::LinkedPushChoice,
     },
     SafePushAfterCommit {
         repo_id: RepoId,
@@ -1859,6 +1915,18 @@ pub enum InternalMsg {
         action: RepoActionKind,
         result: Result<(), Error>,
     },
+    /// What a discard or update did to submodule checkouts, sent before the
+    /// action finishes.
+    SubmoduleCheckoutReported {
+        repo_id: RepoId,
+        report: gitcomet_core::submodule_checkout::SubmoduleCheckoutReport,
+    },
+    /// Submodules that followed (or could not follow) their moved pointer
+    /// after a checkout, pull, hard reset or stash apply.
+    SubmodulePointersFollowed {
+        repo_id: RepoId,
+        report: gitcomet_core::submodule_checkout::SubmoduleFollowReport,
+    },
     /// Carries the affected paths so the reducer can retire their status diffs
     /// only after a successful stage, unstage, or discard.
     RepoPathsActionFinished {
@@ -1888,6 +1956,13 @@ pub enum InternalMsg {
     CommitFinished {
         repo_id: RepoId,
         request: CommitRequest,
+        /// What the commit shelved first; a sign-in retry shelves it again.
+        shelve: Option<SubmoduleShelve>,
+        result: Result<CommitOperationOutcome, Error>,
+    },
+    /// A linked commit's parent recorded, or recorded again, its submodule.
+    SubmoduleRecorded {
+        repo_id: RepoId,
         result: Result<CommitOperationOutcome, Error>,
     },
     SafePushAfterCommitFinished {

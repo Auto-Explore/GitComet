@@ -14,6 +14,7 @@ fn reconcile_status_multi_selection_prunes_missing_paths_and_anchors() {
             path: a.clone(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
     };
 

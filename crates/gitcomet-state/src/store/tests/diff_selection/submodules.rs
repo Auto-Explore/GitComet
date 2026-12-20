@@ -90,6 +90,7 @@ fn select_diff_for_checked_out_submodule_marker_loads_summary_before_submodules_
             path: submodule_path,
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -454,6 +455,7 @@ fn repo_with_open_inline_submodule_diff() -> (RepoState, PathBuf, DiffTarget, Di
             path: parent_path.clone(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -464,6 +466,8 @@ fn repo_with_open_inline_submodule_diff() -> (RepoState, PathBuf, DiffTarget, Di
         status: SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo_state.set_diff_target(Some(parent_target.clone()));
     repo_state.diff_state.submodule_summary = Loadable::Ready(Arc::new(SubmoduleDiffSummary {
@@ -850,6 +854,7 @@ fn reloading_an_identical_submodule_summary_keeps_the_arc_and_revision() {
             path: path.clone(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -860,6 +865,8 @@ fn reloading_an_identical_submodule_summary_keeps_the_arc_and_revision() {
         status: SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo_state.set_diff_target(Some(target.clone()));
     state.repos.push(repo_state);
@@ -962,6 +969,7 @@ fn reloading_an_identical_submodule_summary_rereads_the_patch_without_rebuilding
             path: path.clone(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -972,6 +980,8 @@ fn reloading_an_identical_submodule_summary_rereads_the_patch_without_rebuilding
         status: SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo_state.set_diff_target(Some(target.clone()));
     repo_state.diff_state.submodule_summary = Loadable::Ready(Arc::new(summary()));
@@ -1119,6 +1129,7 @@ fn reloading_an_identical_submodule_summary_does_not_re_read_a_range_entry() {
             path: path.clone(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         staged: std::sync::Arc::new(vec![]),
     })));
@@ -1129,6 +1140,8 @@ fn reloading_an_identical_submodule_summary_does_not_re_read_a_range_entry() {
         status: SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo_state.set_diff_target(Some(target.clone()));
     repo_state.diff_state.submodule_summary = Loadable::Ready(Arc::new(summary()));

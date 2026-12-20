@@ -30,6 +30,7 @@ fn stream_state(paths: &[String], selected: &str) -> Arc<AppState> {
                         path: path.into(),
                         kind: FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),
@@ -808,6 +809,7 @@ fn a_conflicted_file_is_a_card_with_resolve_not_a_loaded_diff(cx: &mut gpui::Tes
                             FileStatusKind::Modified
                         },
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),
