@@ -757,23 +757,7 @@ impl GixRepo {
             converted = worktree_encoding_to_git(repo, &index, path, &full, &attributes)?;
             gix::filter::plumbing::pipeline::convert::ToGitOutcome::Buffer(&converted)
         } else {
-            let file = std::fs::File::open(&full).map_err(Error::from)?;
-            match pipeline.convert_to_git(file, path, &index) {
-                Ok(outcome) => outcome,
-                // A Linux name such as `a:b.txt` (WSL) reads on Windows as a
-                // drive-relative path, which gix's attribute lookup refuses:
-                // the file is shown as it is on disk.
-                Err(_) if reads_as_drive_relative(path) => {
-                    gix::filter::plumbing::pipeline::convert::ToGitOutcome::Unchanged(
-                        std::fs::File::open(&full).map_err(Error::from)?,
-                    )
-                }
-                Err(e) => {
-                    return Err(Error::new(ErrorKind::Backend(format!(
-                        "gix worktree-to-git conversion: {e}"
-                    ))));
-                }
-            }
+            worktree_file_to_git(&mut pipeline, path, &full, &index)?
         };
 
         let mut tmp_file =
@@ -2059,6 +2043,30 @@ fn only_a_single_letter_before_a_colon_reads_as_a_drive() {
     assert!(reads_as_drive_relative(Path::new("a:b.txt")));
     assert!(!reads_as_drive_relative(Path::new("foo:bar.txt")));
     assert!(!reads_as_drive_relative(Path::new("dir/a:b.txt")));
+}
+
+/// The working-tree file at `full` in its Git form, through `pipeline`.
+fn worktree_file_to_git<'a>(
+    pipeline: &'a mut gix::filter::Pipeline<'_>,
+    path: &Path,
+    full: &Path,
+    index: &gix::index::State,
+) -> Result<gix::filter::plumbing::pipeline::convert::ToGitOutcome<'a, std::fs::File>> {
+    let file = std::fs::File::open(full).map_err(Error::from)?;
+    match pipeline.convert_to_git(file, path, index) {
+        Ok(outcome) => Ok(outcome),
+        // A Linux name such as `a:b.txt` (WSL) reads on Windows as a
+        // drive-relative path, which gix's attribute lookup refuses: the
+        // file is shown as it is on disk.
+        Err(_) if reads_as_drive_relative(path) => Ok(
+            gix::filter::plumbing::pipeline::convert::ToGitOutcome::Unchanged(
+                std::fs::File::open(full).map_err(Error::from)?,
+            ),
+        ),
+        Err(e) => Err(Error::new(ErrorKind::Backend(format!(
+            "gix worktree-to-git conversion: {e}"
+        )))),
+    }
 }
 
 /// A repository path whose first name, such as `a:b.txt`, Windows parses as
