@@ -674,11 +674,17 @@ anyone sees them. Merge commits work too.
 Both pushes refuse to drop commits. When the loaded history shows that a
 commit is already published or that the remote has commits the push would
 drop, the menu explains why the action is disabled. GitComet checks ancestry
-again before pushing, even when only part of the history has loaded.
+again before pushing, even when only part of the history has loaded. This
+check uses the parents recorded in each commit because local replacements
+and grafts stay in your repository.
 If the branch, upstream or push destinations change, reopen the menu.
 If the remote branch has moved since your last fetch, fetch again and
 integrate its changes before retrying. Git runs `pre-push` hooks, including
 Git LFS uploads.
+
+If Git is configured with `push.recurseSubmodules=only`, it skips the
+parent repository. GitComet asks you to change that setting before
+publishing a branch.
 
 ## Unpushed submodule commits
 

@@ -107,6 +107,18 @@ fn check_linked_checkout(
 }
 
 impl GixRepo {
+    /// The lease checks the current tip. Use the actual parents for the
+    /// ancestry check because local replacements and grafts stay behind.
+    fn is_ancestor_without_replacements(
+        &self,
+        ancestor: &CommitId,
+        descendant: &CommitId,
+    ) -> Result<bool> {
+        let mut cmd = self.git_workdir_cmd();
+        cmd.arg("--no-replace-objects").env("GIT_GRAFT_FILE", "");
+        Self::check_commit_ancestry(cmd, ancestor, descendant)
+    }
+
     fn check_fast_forward_target(
         &self,
         repo: &gix::Repository,
@@ -183,8 +195,12 @@ impl GixRepo {
         };
         let new_tip = tip.ok_or_else(|| refused(UPSTREAM_GONE))?;
         let expected = &request.expected_tip;
-        let advances = expected != &new_tip && self.commit_is_ancestor_impl(expected, &new_tip)?;
-        if !advances && expected != &new_tip && !self.commit_is_ancestor_impl(&new_tip, expected)? {
+        let advances =
+            expected != &new_tip && self.is_ancestor_without_replacements(expected, &new_tip)?;
+        if !advances
+            && expected != &new_tip
+            && !self.is_ancestor_without_replacements(&new_tip, expected)?
+        {
             return Err(refused(DIVERGED));
         }
 
@@ -285,6 +301,16 @@ impl GixRepo {
         if object_id_from_commit_id(&request.new_tip, repo.object_hash()).is_none() {
             return Err(refused("Select a commit by its full ID."));
         }
+        // Git can exit successfully without publishing the branch in this mode.
+        if repo
+            .config_snapshot()
+            .string("push.recurseSubmodules")
+            .is_some_and(|mode| mode.eq_ignore_ascii_case(b"only"))
+        {
+            return Err(refused(
+                "Git is set to push submodules only. Change push.recurseSubmodules to push this branch.",
+            ));
+        }
         Ok(())
     }
 
@@ -295,7 +321,9 @@ impl GixRepo {
         };
         self.check_push_target(request, &destination)?;
         let new_tip = &request.new_tip;
-        if request.partial() && !self.commit_is_ancestor_impl(new_tip, &request.local_tip)? {
+        if request.partial()
+            && !self.is_ancestor_without_replacements(new_tip, &request.local_tip)?
+        {
             return Err(refused(format!(
                 "That commit is not on {}.",
                 request.local_branch
@@ -305,7 +333,7 @@ impl GixRepo {
             if remote_tip == new_tip {
                 return Err(refused("That commit is already published."));
             }
-            if !self.commit_is_ancestor_impl(remote_tip, new_tip)? {
+            if !self.is_ancestor_without_replacements(remote_tip, new_tip)? {
                 return Err(refused(REMOTE_AHEAD));
             }
         }

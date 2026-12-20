@@ -689,6 +689,38 @@ fn a_push_refuses_to_drop_remote_commits_or_push_foreign_commits() {
 }
 
 #[test]
+fn a_local_replacement_cannot_turn_a_divergent_push_into_a_fast_forward() {
+    let fx = fixture();
+    let local = commit(&fx.work, "local.txt", "local");
+    git(&fx.work, &["branch", "-f", "topic", "HEAD"]);
+    let remote = advance_remote_topic(&fx, "published");
+    git(&fx.work, &["fetch", "-q", "origin"]);
+    git(&fx.work, &["replace", "--graft", "topic", "origin/topic"]);
+
+    let request = push(&fx, local.clone());
+    let result = open(&fx.work).push_branch_to_with_output(&request);
+    assert_eq!(tip(&fx.remote, "topic"), remote);
+    assert_eq!(tip(&fx.work, "topic"), local);
+    assert!(error_text(result).contains(REMOTE_AHEAD));
+}
+
+#[test]
+fn a_local_graft_cannot_turn_divergent_branches_into_a_fast_forward() {
+    let fx = fixture();
+    let local = commit(&fx.work, "local.txt", "local");
+    git(&fx.work, &["branch", "-f", "topic", "HEAD"]);
+    let remote = advance_remote_topic(&fx, "published");
+    git(&fx.work, &["fetch", "-q", "origin"]);
+    let info = fx.work.join(".git/info");
+    fs::create_dir_all(&info).unwrap();
+    fs::write(info.join("grafts"), format!("{remote} {local}\n")).unwrap();
+
+    let result = open(&fx.work).fast_forward_branch_with_output(&fast_forward(&fx, false));
+    assert_eq!(tip(&fx.work, "topic"), local);
+    assert!(error_text(result).contains(DIVERGED));
+}
+
+#[test]
 fn a_stale_push_cannot_publish_to_the_previous_upstream() {
     let fx = fixture();
     let local = commit(&fx.work, "next", "unpublished");
@@ -771,6 +803,31 @@ fn a_new_remote_branch_can_become_the_upstream() {
         git(&fx.work, &["rev-parse", "--abbrev-ref", "fresh@{upstream}"]),
         "origin/fresh"
     );
+}
+
+#[test]
+fn a_submodule_only_push_cannot_set_an_unpublished_branch_as_upstream() {
+    let fx = fixture();
+    let request = first_push(&fx);
+    git(&fx.work, &["config", "push.recurseSubmodules", "only"]);
+    let repo = open(&fx.work);
+    let result = repo.push_branch_to_with_output(&request);
+    assert!(
+        !git_output(&fx.remote, &["rev-parse", "--verify", "refs/heads/fresh"])
+            .status
+            .success()
+    );
+    assert!(
+        !git_output(&fx.work, &["config", "branch.fresh.remote"])
+            .status
+            .success()
+    );
+    assert!(error_text(result).contains("push.recurseSubmodules"));
+
+    git(&fx.work, &["config", "push.recurseSubmodules", "check"]);
+    repo.push_branch_to_with_output(&request).unwrap();
+    assert_eq!(tip(&fx.remote, "fresh"), request.new_tip);
+    assert_eq!(tip(&fx.work, "fresh@{upstream}"), request.new_tip);
 }
 
 #[test]
