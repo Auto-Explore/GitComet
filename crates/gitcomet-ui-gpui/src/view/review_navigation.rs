@@ -93,7 +93,7 @@ impl GitCometView {
         }
     }
 
-    fn panel_focus_order(&self, cx: &App) -> Vec<FocusHandle> {
+    fn panel_focus_order(&self, window: &Window, cx: &App) -> Vec<FocusHandle> {
         let mut handles = Vec::new();
         let append = |handles: &mut Vec<FocusHandle>, placement: SidePanelPlacement| {
             let Some(owner) = self.panel_owner() else {
@@ -119,8 +119,18 @@ impl GitCometView {
         append(&mut handles, SidePanelPlacement::SplitLeft);
         handles.extend(self.mounted_main_focus(cx));
         append(&mut handles, SidePanelPlacement::SplitRight);
-        if !self.details_collapsed && self.active_details_view().is_none() {
-            handles.extend(self.details_pane.read(cx).visible_review_focus_handles());
+        if !self.details_collapsed {
+            if self.active_details_view().is_none() {
+                handles.extend(self.details_pane.read(cx).visible_review_focus_handles());
+            } else if let Some(extensions) = &self.extension_window
+                && let Some(pane) = extensions.diff_pane_for_keys(
+                    |child| extensions.details_tab_focus.contains(child, window),
+                    window,
+                    cx,
+                )
+            {
+                handles.push(pane.read(cx).diff_panel_focus_handle.clone());
+            }
         }
         append(&mut handles, SidePanelPlacement::RightEdge);
         handles
@@ -272,7 +282,7 @@ impl GitCometView {
                 }
             }
             ReviewNavigation::Cycle(backwards) => {
-                let handles = self.panel_focus_order(cx);
+                let handles = self.panel_focus_order(window, cx);
                 let fallback = self.main_fallback_focus(cx);
                 let current = handles
                     .iter()

@@ -2576,11 +2576,10 @@ impl GitCometView {
         );
     }
 
-    /// The diff the diff keys (F1–F4, F7, Alt+Up/Down) act on: History's,
-    /// unless an extension's canvas overlay covers it or an extension's
-    /// repository view is selected. Then it is the hosted diff pane inside
-    /// that overlay or view the user is engaged with, and with none there the
-    /// keys do nothing, rather than move History's hidden selection.
+    /// Diff keys follow the active extension view or overlay, leaving hidden
+    /// History alone. A visible Details diff joins its repository view and
+    /// takes precedence beside History only while focused. Inline editors
+    /// keep their own keys.
     pub(super) fn diff_shortcut_target(
         &self,
         window: &Window,
@@ -2609,14 +2608,19 @@ impl GitCometView {
                     .visible(owner)
                     .find(|(_, panel)| panel.focus.contains_focused(window, cx))
             });
-            if scope.is_some() || focused.is_some() {
+            let details = (!self.details_collapsed).then_some(&extensions.details_tab_focus);
+            let focused_scope = focused
+                .map(|(_, panel)| &panel.focus)
+                .or_else(|| details.filter(|focus| focus.contains_focused(window, cx)));
+            if scope.is_some() || focused_scope.is_some() {
                 let in_scope = |focus: &FocusHandle| {
                     let contains =
                         |handle: &FocusHandle| handle == focus || handle.contains(focus, window);
-                    if let Some((_, panel)) = focused {
-                        return contains(&panel.focus);
+                    if let Some(region) = focused_scope {
+                        return contains(region);
                     }
                     scope.is_some_and(contains)
+                        || (matches!(slot, MainSlot::View(_)) && details.is_some_and(contains))
                         || owner.is_some_and(|owner| {
                             panels
                                 .visible(owner)
@@ -2624,7 +2628,8 @@ impl GitCometView {
                         })
                 };
                 if let Some(renderer) = extensions.diff_pane_for_keys(in_scope, window, cx) {
-                    return Some(renderer);
+                    return (!renderer.read(cx).hosted_view_focused(window, cx))
+                        .then_some(renderer);
                 }
                 if focused.is_some_and(|(_, panel)| panel.view_id != self.diff_renderer.entity_id())
                 {
@@ -2707,11 +2712,8 @@ impl GitCometView {
         });
     }
 
-    /// Cmd/Ctrl+F outside the side panes opens the search of the diff the
-    /// diff keys act on ([`Self::diff_shortcut_target`]): History's find or
-    /// diff search, or the hosted diff pane in the extension view or overlay
-    /// over History. With no pane there it opens nothing, rather than
-    /// History's hidden find, and the key goes on to the focused view.
+    /// Cmd/Ctrl+F follows [`Self::diff_shortcut_target`]. If there is no
+    /// diff to search, the key goes on to the focused view.
     pub(super) fn open_main_slot_search(
         &mut self,
         window: &mut Window,
