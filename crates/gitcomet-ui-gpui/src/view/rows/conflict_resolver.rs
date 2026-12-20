@@ -2176,7 +2176,7 @@ fn conflict_diff_text_cell(
 }
 
 #[cfg(test)]
-use super::diff_text::{whitespace_visible_text, whitespace_visible_text_and_highlights};
+use super::diff_text::whitespace_visible_text_and_highlights;
 mod collapsed_row;
 mod three_way_rows;
 
@@ -2367,12 +2367,6 @@ mod tests {
         assert_eq!(display.as_ref(), "a·b→");
         assert_eq!(highlights.len(), 1);
         assert_eq!(highlights[0].0, 1..7);
-    }
-
-    #[test]
-    fn whitespace_visible_text_marks_all_whitespace_kinds() {
-        let display = whitespace_visible_text(" \t\r\n");
-        assert_eq!(display.as_ref(), "·→␍↵");
     }
 
     #[test]

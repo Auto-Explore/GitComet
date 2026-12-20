@@ -158,6 +158,18 @@ Run the same commands with
 `--context example` to check the downstream extension product in its separate
 feature context. Recompile a context after changing its code.
 
+Put tests that use Git and fixture scripts alone in
+[`git_tool_contracts`](crates/gitcomet-core/tests/git_tool_contracts.rs).
+Both `core` and `workspace` run them. Tests that launch GitComet belong in
+[`crates/gitcomet/tests`](crates/gitcomet/tests) so CI exercises both app builds.
+
+The Linux display checks need Git support for `difftool.guiDefault` and
+`mergetool.guiDefault`. To reproduce them, compile `workspace` followed by `app`
+and run `python3 scripts/ci/run.py display`. The last app build supplies the
+executable. Combined CI runs `display --display-target git` with `core` and
+`app` in the headless job and `display --display-target ui` with `workspace`
+in the native Ubuntu job.
+
 Large unit-test suites use private child modules. Tests move with the code they
 test, including into a new crate: use [inventory.py](scripts/ci/inventory.py) to
 snapshot the compiled harnesses before and after the change, then compare names
@@ -219,7 +231,9 @@ those two builds. Doctests run separately in native CI.
 
 The [Source coverage workflow](.github/workflows/source-coverage.yml) runs on
 Ubuntu 24.04 on pushes to `main` and can be started manually. It requires
-git-annex, Git LFS and the syntax corpus for their integration tests. Its job
+git-annex, Git LFS and the syntax corpus for their integration tests. It fetches
+the full history and sets `GITCOMET_REQUIRE_MERGE_HISTORY=1` so the merge
+extraction regression must find a non-trivial case. Its job
 summary shows the counts and its coverage artifact includes the HTML and LCOV
 reports. The latest run's test logs, including any runtime skip reasons, are
 in `target/source-coverage-diagnostics/`. CI uploads these logs in the

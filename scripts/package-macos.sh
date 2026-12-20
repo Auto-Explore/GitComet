@@ -160,7 +160,7 @@ if [[ -n "$symbols_out" ]]; then
   else
     symbols_abs="${repo_root}/${symbols_out}"
   fi
-  extract_macos_symbols
+  extract_macos_symbols "$symbols_abs"
 fi
 
 if [[ "$out_dir" = /* ]]; then

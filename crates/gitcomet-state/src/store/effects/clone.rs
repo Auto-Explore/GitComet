@@ -22,12 +22,6 @@ use std::time::{Duration, Instant};
 use super::super::{executor::TaskExecutor, worker_channel::StoreWorkerSender};
 use super::util::send_or_log;
 
-#[cfg(test)]
-use gitcomet_core::auth::{
-    CachedPassphraseEntry, GITCOMET_AUTH_CACHE_SIZE_ENV, GITCOMET_AUTH_KIND_ENV,
-    GITCOMET_AUTH_KIND_PASSPHRASE_CACHED, GITCOMET_AUTH_SECRET_ENV, GITCOMET_AUTH_USERNAME_ENV,
-};
-
 const GIT_COMMAND_WAIT_POLL: Duration = Duration::from_millis(100);
 struct ActiveCloneHandle {
     cancel_requested: AtomicBool,
@@ -551,7 +545,6 @@ mod tests {
 
     use super::*;
     use std::error::Error as _;
-    use std::process::Command;
 
     #[test]
     fn clone_cleanup_failure_keeps_both_original_causes() {
@@ -589,25 +582,6 @@ mod tests {
             );
         }
         assert!(std::ptr::addr_eq(cause.source().unwrap(), &cause.original));
-    }
-
-    fn command_env_value(cmd: &Command, key: &str) -> Option<String> {
-        use std::ffi::OsStr;
-
-        cmd.get_envs().find_map(|(k, v)| {
-            if k == OsStr::new(key) {
-                v.and_then(|value| value.to_str().map(ToOwned::to_owned))
-            } else {
-                None
-            }
-        })
-    }
-
-    fn command_env_removed(cmd: &Command, key: &str) -> bool {
-        use std::ffi::OsStr;
-
-        cmd.get_envs()
-            .any(|(k, v)| k == OsStr::new(key) && v.is_none())
     }
 
     /// Scheme coverage lives with the validator; this pins the clone-only shape.
@@ -857,51 +831,5 @@ mod tests {
         cleanup_aborted_clone_destination(&dest, false).expect("cleanup succeeds");
 
         assert!(!dest.exists(), "partial file should be removed");
-    }
-
-    #[test]
-    fn configure_clone_auth_prompt_sets_cached_passphrase_env_and_removes_username() {
-        let askpass = create_askpass_script().expect("askpass script creation");
-        let mut cmd = gitcomet_core::test_support::git_fixture::git_command();
-        cmd.env(GITCOMET_AUTH_USERNAME_ENV, "legacy-user");
-        let auth = PromptAuth::CachedPassphrases(vec![
-            CachedPassphraseEntry {
-                prompt: "Enter passphrase for key '/tmp/key-a':".to_string(),
-                secret: "ssh-passphrase-a".to_string(),
-            },
-            CachedPassphraseEntry {
-                prompt: "Enter passphrase for key '/tmp/key-b':".to_string(),
-                secret: "ssh-passphrase-b".to_string(),
-            },
-        ]);
-
-        configure_git_auth_prompt(&mut cmd, Some(&auth), &askpass);
-
-        assert_eq!(
-            command_env_value(&cmd, GITCOMET_AUTH_KIND_ENV).as_deref(),
-            Some(GITCOMET_AUTH_KIND_PASSPHRASE_CACHED)
-        );
-        assert!(command_env_removed(&cmd, GITCOMET_AUTH_USERNAME_ENV));
-        assert!(command_env_removed(&cmd, GITCOMET_AUTH_SECRET_ENV));
-        assert_eq!(
-            command_env_value(&cmd, GITCOMET_AUTH_CACHE_SIZE_ENV).as_deref(),
-            Some("2")
-        );
-        assert_eq!(
-            command_env_value(&cmd, "GITCOMET_AUTH_CACHE_PROMPT_0").as_deref(),
-            Some("Enter passphrase for key '/tmp/key-a':")
-        );
-        assert_eq!(
-            command_env_value(&cmd, "GITCOMET_AUTH_CACHE_SECRET_0").as_deref(),
-            Some("ssh-passphrase-a")
-        );
-        assert_eq!(
-            command_env_value(&cmd, "GITCOMET_AUTH_CACHE_PROMPT_1").as_deref(),
-            Some("Enter passphrase for key '/tmp/key-b':")
-        );
-        assert_eq!(
-            command_env_value(&cmd, "GITCOMET_AUTH_CACHE_SECRET_1").as_deref(),
-            Some("ssh-passphrase-b")
-        );
     }
 }

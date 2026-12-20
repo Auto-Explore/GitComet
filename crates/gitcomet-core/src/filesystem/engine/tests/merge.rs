@@ -215,10 +215,12 @@ fn a_partial_staging_write_or_failed_install_preserves_the_original() {
 #[test]
 fn a_failed_restore_preserves_both_files_and_names_the_recovery_directory() {
     let directory = tempfile::tempdir().unwrap();
+    let backups = canonical_path(directory.path()).unwrap().join("backups");
+    fs::create_dir(&backups).unwrap();
     let path = directory.path().join("file");
     fs::write(&path, b"original").unwrap();
     let version = DiskVersion::read(&path).unwrap();
-    let mut service = Filesystem::with_storage_candidates(vec![directory.path().join("backups")]);
+    let mut service = Filesystem::with_storage_candidates(vec![backups.clone()]);
     let error = service
         .save_file_with(
             &path,
@@ -241,7 +243,7 @@ fn a_failed_restore_preserves_both_files_and_names_the_recovery_directory() {
         .unwrap()
         .0;
     let recovery = Path::new(recovery);
-    assert!(recovery.starts_with(canonical_path(directory.path()).unwrap()));
+    assert!(recovery.starts_with(&backups), "{recovery:?}");
     assert_eq!(fs::read(recovery.join("item")).unwrap(), b"original");
     assert!(recovery.join("recovery.log").is_file());
 }

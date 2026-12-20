@@ -404,6 +404,8 @@ fn t6403_merge_lf_conflict_markers() {
     let result = merge_file(base, ours, theirs, &default_opts());
     assert!(!result.is_clean());
     assert!(result.output.contains("<<<<<<<\n"));
+    assert!(result.output.contains("=======\n"));
+    assert!(result.output.contains(">>>>>>>\n"));
     assert!(!result.output.contains("\r\n"));
 }
 

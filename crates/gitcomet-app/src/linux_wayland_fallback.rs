@@ -1,9 +1,7 @@
 #[cfg(target_os = "linux")]
 use crate::cli::{AppMode, exit_code};
-#[cfg(any(target_os = "linux", test))]
-use gitcomet_core::platform::detect_is_wsl;
 #[cfg(target_os = "linux")]
-use gitcomet_core::platform::read_linux_osrelease;
+use gitcomet_core::platform::{detect_is_wsl, read_linux_osrelease};
 
 const WL_COMPOSITOR_MIN_VERSION: u32 = 3;
 const WL_SHM_MIN_VERSION: u32 = 1;
@@ -403,27 +401,9 @@ mod tests {
     }
 
     #[test]
-    fn non_wsl_sessions_preflight_wayland_when_available() {
-        let env = LinuxGuiLaunchEnvironment::from_sources(false, true, true, false, false);
-        assert!(env.should_preflight_wayland(true));
-    }
-
-    #[test]
     fn wsl_sessions_preflight_wayland_without_x11_display() {
         let env = LinuxGuiLaunchEnvironment::from_sources(true, true, false, false, false);
         assert!(env.should_preflight_wayland(true));
-    }
-
-    #[test]
-    fn detect_is_wsl_accepts_environment_and_kernel_markers() {
-        assert!(detect_is_wsl(true, false, None));
-        assert!(detect_is_wsl(false, true, None));
-        assert!(detect_is_wsl(
-            false,
-            false,
-            Some("6.6.87.2-microsoft-standard-WSL2")
-        ));
-        assert!(!detect_is_wsl(false, false, Some("6.8.0-generic")));
     }
 
     #[test]

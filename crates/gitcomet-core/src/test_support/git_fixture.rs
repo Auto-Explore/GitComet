@@ -20,6 +20,32 @@ pub fn git_command() -> Command {
     command
 }
 
+/// Give each test thread a private Git home. Dropping the thread also removes the
+/// directory, including when nextest runs only one test in a process.
+pub fn apply_isolated_git_config_env(cmd: &mut Command) {
+    thread_local! {
+        static CONFIG: tempfile::TempDir = {
+            let root = tempfile::tempdir().expect("create isolated git config tempdir");
+            fs::create_dir(root.path().join("home")).expect("create isolated HOME directory");
+            fs::create_dir(root.path().join("xdg"))
+                .expect("create isolated XDG_CONFIG_HOME directory");
+            fs::write(root.path().join("global.gitconfig"), "")
+                .expect("create isolated global git config file");
+            root
+        };
+    }
+
+    CONFIG.with(|root| {
+        cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.path().join("global.gitconfig"))
+            .env("HOME", root.path().join("home"))
+            .env("XDG_CONFIG_HOME", root.path().join("xdg"))
+            .env_remove("GIT_CONFIG_SYSTEM")
+            .env("LC_ALL", "C")
+            .env("LANG", "C");
+    });
+}
+
 /// Exercise Git's user-defined tool registration without scanning every
 /// installed third-party tool. Keep the empty directory alive until Git exits.
 pub fn capture_tool_help(command: &mut std::process::Command, mode: &str) -> std::process::Output {

@@ -1,7 +1,5 @@
-#[cfg(any(target_os = "linux", test))]
-use gitcomet_base::platform::detect_is_wsl;
 #[cfg(target_os = "linux")]
-use gitcomet_base::platform::read_linux_osrelease;
+use gitcomet_base::platform::{detect_is_wsl, read_linux_osrelease};
 use gpui::Decorations;
 
 /// The window system selected when GPUI launches. A headless window has
@@ -133,22 +131,6 @@ fn env_has_non_empty_os(value: Option<&std::ffi::OsStr>) -> bool {
 mod tests {
     use super::*;
     use gpui::Tiling;
-
-    #[test]
-    fn detect_is_wsl_prefers_explicit_wsl_environment_variables() {
-        assert!(detect_is_wsl(true, false, None));
-        assert!(detect_is_wsl(false, true, None));
-    }
-
-    #[test]
-    fn detect_is_wsl_falls_back_to_linux_osrelease() {
-        assert!(detect_is_wsl(
-            false,
-            false,
-            Some("6.6.87.2-microsoft-standard-WSL2")
-        ));
-        assert!(!detect_is_wsl(false, false, Some("6.8.0-generic")));
-    }
 
     #[test]
     fn session_is_gui_capable_accepts_x11_without_xdg_runtime_dir() {

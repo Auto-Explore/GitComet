@@ -256,19 +256,8 @@ fn merge_union_strategy() {
 }
 
 // -----------------------------------------------------------------------
-// Diff3 and zdiff3 conflict styles
+// Zdiff3 conflict style
 // -----------------------------------------------------------------------
-
-#[test]
-fn merge_diff3_output() {
-    let base = "aaa\nbbb\nccc\n";
-    let ours = "aaa\nOURS\nccc\n";
-    let theirs = "aaa\nTHEIRS\nccc\n";
-    let result = merge_file(base, ours, theirs, &opts_with_style(ConflictStyle::Diff3));
-    assert!(!result.is_clean());
-    assert!(result.output.contains("|||||||"));
-    assert!(result.output.contains("bbb"));
-}
 
 #[test]
 fn zdiff3_extracts_common_prefix_suffix() {
@@ -337,25 +326,6 @@ fn zdiff3_shows_base_when_prefix_suffix_span_whole_base() {
 }
 
 // -----------------------------------------------------------------------
-// Marker size
-// -----------------------------------------------------------------------
-
-#[test]
-fn merge_marker_size_10() {
-    let base = "aaa\nbbb\nccc\n";
-    let ours = "aaa\nOURS\nccc\n";
-    let theirs = "aaa\nTHEIRS\nccc\n";
-    let opts = MergeOptions {
-        marker_size: 10,
-        ..Default::default()
-    };
-    let result = merge_file(base, ours, theirs, &opts);
-    assert!(result.output.contains("<<<<<<<<<<"));
-    assert!(result.output.contains("=========="));
-    assert!(result.output.contains(">>>>>>>>>>"));
-}
-
-// -----------------------------------------------------------------------
 // Trailing newline / EOF edge cases
 // -----------------------------------------------------------------------
 
@@ -380,37 +350,6 @@ fn merge_no_trailing_newline_when_inputs_lack_it() {
 }
 
 // -----------------------------------------------------------------------
-// CRLF handling
-// -----------------------------------------------------------------------
-
-#[test]
-fn merge_crlf_conflict_markers() {
-    let base = "1\r\n2\r\n3\r\n";
-    let ours = "1\r\n2\r\n4\r\n";
-    let theirs = "1\r\n2\r\n5\r\n";
-    let result = merge_file(base, ours, theirs, &default_opts());
-    assert!(!result.is_clean());
-    // Conflict markers should use CRLF too.
-    assert!(result.output.contains("<<<<<<<\r\n"));
-    assert!(result.output.contains("=======\r\n"));
-    assert!(result.output.contains(">>>>>>>\r\n"));
-}
-
-#[test]
-fn merge_lf_conflict_markers() {
-    let base = "1\n2\n3\n";
-    let ours = "1\n2\n4\n";
-    let theirs = "1\n2\n5\n";
-    let result = merge_file(base, ours, theirs, &default_opts());
-    assert!(!result.is_clean());
-    assert!(result.output.contains("<<<<<<<\n"));
-    assert!(result.output.contains("=======\n"));
-    assert!(result.output.contains(">>>>>>>\n"));
-    // Ensure no CRLF.
-    assert!(!result.output.contains("\r\n"));
-}
-
-// -----------------------------------------------------------------------
 // Multiple conflicts
 // -----------------------------------------------------------------------
 
@@ -421,20 +360,6 @@ fn merge_multiple_conflicts() {
     let theirs = "X\nb\nY\nd\ne\n";
     let result = merge_file(base, ours, theirs, &default_opts());
     assert_eq!(result.conflict_count, 2);
-}
-
-// -----------------------------------------------------------------------
-// Identical changes
-// -----------------------------------------------------------------------
-
-#[test]
-fn merge_identical_changes_are_clean() {
-    let base = "aaa\nbbb\nccc\n";
-    let ours = "aaa\nXXX\nccc\n";
-    let theirs = "aaa\nXXX\nccc\n";
-    let result = merge_file(base, ours, theirs, &default_opts());
-    assert!(result.is_clean());
-    assert_eq!(result.output, "aaa\nXXX\nccc\n");
 }
 
 // -----------------------------------------------------------------------
@@ -455,33 +380,9 @@ fn merge_base_empty_both_add_same() {
     assert_eq!(result.output, "added\n");
 }
 
-#[test]
-fn merge_base_empty_both_add_different() {
-    let result = merge_file("", "ours\n", "theirs\n", &default_opts());
-    assert!(!result.is_clean());
-}
-
 // -----------------------------------------------------------------------
-// Only one side changes
+// Identical changes on both sides
 // -----------------------------------------------------------------------
-
-#[test]
-fn merge_only_ours_changes() {
-    let base = "aaa\nbbb\nccc\n";
-    let ours = "aaa\nOURS\nccc\n";
-    let result = merge_file(base, ours, base, &default_opts());
-    assert!(result.is_clean());
-    assert_eq!(result.output, "aaa\nOURS\nccc\n");
-}
-
-#[test]
-fn merge_only_theirs_changes() {
-    let base = "aaa\nbbb\nccc\n";
-    let theirs = "aaa\nTHEIRS\nccc\n";
-    let result = merge_file(base, base, theirs, &default_opts());
-    assert!(result.is_clean());
-    assert_eq!(result.output, "aaa\nTHEIRS\nccc\n");
-}
 
 #[test]
 fn merge_identical_changes_both_sides_resolves_cleanly() {

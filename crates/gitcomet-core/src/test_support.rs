@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 pub mod child_test;
 pub mod git_fixture;
+pub mod git_tool;
 #[cfg(unix)]
 pub mod localized_git;
 pub mod script;

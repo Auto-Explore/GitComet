@@ -211,7 +211,7 @@ format_metric_value() {
   local value="$2"
 
   case "$metric" in
-    criterion.*_ns|criterion.mean_ns|criterion.median_ns)
+    criterion.*_ns)
       format_duration_ns "${value}"
       ;;
     sidecar:*_bytes)
