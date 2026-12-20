@@ -1325,6 +1325,11 @@ class CacheTests(unittest.TestCase):
                 self.assertNotIn("workflow_dispatch", gate)
         ci = (github / "workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("github.event_name == 'workflow_dispatch' && github.run_id || github.ref", ci)
+        complete = ci.split("  complete:\n", 1)[1]
+        self.assertIn("PRUNE_CACHES: ${{ inputs.cold-cache != true && github.event_name == 'push'", complete)
+        for operation in ("actions/checkout@", "scripts/ci/report.py caches --prune"):
+            step, = [block for block in complete.split("\n      - ") if operation in block]
+            self.assertIn("if: always() && env.PRUNE_CACHES == 'true'", step)
 
     def test_build_experiments_are_manual_and_packing_stays_local(self):
         github = Path(__file__).resolve().parents[2] / ".github"

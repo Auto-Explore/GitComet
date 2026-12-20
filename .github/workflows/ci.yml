@@ -90,8 +90,11 @@ jobs:
     permissions:
       contents: read
       actions: write
+    env:
+      PRUNE_CACHES: ${{ inputs.cold-cache != true && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: always() && env.PRUNE_CACHES == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # report.py imports cache.py, which needs tomllib (3.11+); the runner's system Python is 3.10.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -102,7 +105,7 @@ jobs:
         run: |
           python3 -c 'import json, os; results = json.loads(os.environ["CI_RESULTS"]); assert set(results) == {"rust", "platforms", "benchmarks"}; failed = {k:v["result"] for k,v in results.items() if v["result"] != "success"}; assert not failed, failed'
       - name: Retire obsolete validation caches
-        if: always() && inputs.cold-cache != true && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: always() && env.PRUNE_CACHES == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/report.py caches --prune
