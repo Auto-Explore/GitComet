@@ -320,6 +320,7 @@ fn a_missing_registration_never_schedules_a_forced_checkout_removal() {
         detached: true,
         last_activity: None,
         missing: true,
+        locked: None,
     }]));
     assert!(!repo.worktree_status_is_stale(&path));
     let effects = dispatch(

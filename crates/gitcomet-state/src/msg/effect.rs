@@ -48,6 +48,7 @@ pub enum Effect {
     References(super::ReferenceEffect),
     GitFlow(super::GitFlowEffect),
     RepoCommand(super::RepoCommandEffect),
+    WorktreeOps(crate::worktree_ops::WorktreeOpsEffect),
     ValidateAuthPrompt {
         generation: u64,
         challenge: gitcomet_core::auth::AuthChallenge,
@@ -424,6 +425,7 @@ impl Effect {
             | Self::References(_)
             | Self::GitFlow(_)
             | Self::RepoCommand(_)
+            | Self::WorktreeOps(_)
             | Self::IndexedHistory(_)
             | Self::DiffSession(_)
             | Self::HistoryAuthors(_)

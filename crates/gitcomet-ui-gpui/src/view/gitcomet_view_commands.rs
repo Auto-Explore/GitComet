@@ -813,11 +813,50 @@ impl GitCometView {
                     );
                 }
             }
+            Command::UpdateWorktreeFromMain | Command::LockWorktree | Command::UnlockWorktree => {
+                self.run_worktree_command(command, window, cx);
+            }
             Command::Blame => {
                 self.set_annotate_enabled(!self.annotate_enabled, cx);
             }
             Command::Back => self.dispatch_global_nav(false, cx),
             Command::Forward => self.dispatch_global_nav(true, cx),
+        }
+    }
+}
+
+impl GitCometView {
+    /// The palette's worktree commands act on the tab's own worktree, which
+    /// the command's palette row has already found to be a linked one.
+    fn run_worktree_command(
+        &mut self,
+        command: Command,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        let (repo_id, path) = (repo.id, repo.spec.workdir.clone());
+        let kind = match command {
+            Command::UnlockWorktree => {
+                self.store.dispatch(Msg::WorktreeOps(
+                    gitcomet_state::worktree_ops::WorktreeOpsMsg::Unlock { repo_id, path },
+                ));
+                return;
+            }
+            Command::LockWorktree => WorktreePopoverKind::Lock { path },
+            _ => WorktreePopoverKind::Update { path },
+        };
+        if let Some(window) = window {
+            self.open_popover_centered(
+                PopoverKind::Repo {
+                    repo_id,
+                    kind: RepoPopoverKind::Worktree(kind),
+                },
+                window,
+                cx,
+            );
         }
     }
 }

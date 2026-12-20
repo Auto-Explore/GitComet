@@ -337,6 +337,9 @@ impl SidebarPaneView {
                 "folder missing",
                 theme.colors.sidebar.warning,
             ))
+        } else if listed.is_some_and(|worktree| worktree.locked.is_some()) {
+            // Its reason is in the row's details.
+            Some(ctx.state_note(state_selector, "locked", theme.colors.sidebar.foreground))
         } else if detached {
             Some(ctx.state_note(state_selector, "detached", theme.colors.sidebar.foreground))
         } else {

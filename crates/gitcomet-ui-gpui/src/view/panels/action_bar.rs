@@ -1700,6 +1700,7 @@ mod tests {
                 detached: true,
                 last_activity: None,
                 missing: false,
+                locked: None,
             }]));
         state.repos[0].worktrees_rev += 1;
         let listed = ActionBarView::notify_fingerprint(&state);

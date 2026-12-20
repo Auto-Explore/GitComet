@@ -539,6 +539,7 @@ fn listed_checkout(path: &str, branch: &str) -> Worktree {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }
 }
 

@@ -224,6 +224,10 @@ pub(in crate::view) enum DetailLine {
     /// changes no row.
     Changes,
     LastActivity,
+    /// A linked worktree's commits against the main worktree's branch.
+    MainCounts(SharedString),
+    /// A locked worktree, with its reason (empty when none was given).
+    Locked(SharedString),
     /// The other worktree a local branch is checked out in.
     CheckedOutIn(PathBuf),
     Remote(SharedString),
@@ -397,6 +401,8 @@ pub(super) struct WorktreeFacts {
     dirty: bool,
     missing: bool,
     has_activity: bool,
+    locked: Option<SharedString>,
+    main_counts: Option<SharedString>,
 }
 
 impl WorktreeFacts {
@@ -422,6 +428,10 @@ impl WorktreeFacts {
             dirty,
             missing: listed.is_some_and(|tree| tree.missing),
             has_activity: listed.is_some_and(|tree| tree.last_activity.is_some()),
+            locked: listed.and_then(|tree| tree.locked.clone()).map(Into::into),
+            main_counts: listed
+                .and_then(|tree| main_counts_label(repo, tree))
+                .map(Into::into),
         })
     }
 }
@@ -469,6 +479,12 @@ pub(in crate::view) fn item_details(
             }
             if worktree.dirty {
                 lines.push(DetailLine::Changes);
+            }
+            if let Some(counts) = &worktree.main_counts {
+                lines.push(DetailLine::MainCounts(counts.clone()));
+            }
+            if let Some(reason) = &worktree.locked {
+                lines.push(DetailLine::Locked(reason.clone()));
             }
             if worktree.has_activity {
                 lines.push(DetailLine::LastActivity);
@@ -585,3 +601,28 @@ pub(in crate::view) fn item_details(
 
 #[cfg(test)]
 mod tests;
+
+/// "N behind main · M ahead of main", for a linked worktree with counts.
+pub(in crate::view) fn main_counts_label(
+    repo: &RepoState,
+    worktree: &gitcomet_core::domain::Worktree,
+) -> Option<String> {
+    let Loadable::Ready(worktrees) = &repo.worktrees else {
+        return None;
+    };
+    let counts = repo
+        .worktree_ops
+        .main_divergence
+        .as_ref()?
+        .for_worktree(worktrees, worktree)?;
+    let main = worktrees.first()?.branch.as_deref().unwrap_or("main");
+    Some(match (counts.behind, counts.ahead) {
+        (0, 0) => format!("Same as {main}"),
+        (behind, 0) => format!("{behind} behind {main}"),
+        (0, ahead) => format!("{ahead} ahead of {main}"),
+        (behind, ahead) => format!("{behind} behind {main} · {ahead} ahead of {main}"),
+    })
+}
+
+pub(in crate::view) const MAIN_COUNTS_TOOLTIP: &str =
+    "Commits compared with the main worktree's branch, not with this branch's upstream.";

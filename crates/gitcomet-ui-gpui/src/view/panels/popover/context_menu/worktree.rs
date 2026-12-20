@@ -25,13 +25,15 @@ pub(super) fn row_model(
             super::branch::worktree_submenu(this, repo_id, name, path),
         )
     });
-    model(
+    model_with_ops(
         repo_id,
         path,
         branch,
         this.external_editor_available(),
         location_available,
         stale,
+        super::super::worktree_ops::menu_entries(this, repo_id, path),
+        super::super::worktree_ops::locked(this, repo_id, path),
     )
 }
 
@@ -50,6 +52,7 @@ pub(super) fn copy_path_entry(path: &std::path::Path) -> ContextMenuItem {
     }
 }
 
+#[cfg(test)]
 fn model(
     repo_id: RepoId,
     path: &std::path::Path,
@@ -57,6 +60,29 @@ fn model(
     editor_available: bool,
     location_available: Option<bool>,
     stale: bool,
+) -> ContextMenuModel {
+    model_with_ops(
+        repo_id,
+        path,
+        branch,
+        editor_available,
+        location_available,
+        stale,
+        Vec::new(),
+        false,
+    )
+}
+
+/// `ops`: the compare, update and lock entries; `locked` disables Remove.
+fn model_with_ops(
+    repo_id: RepoId,
+    path: &std::path::Path,
+    branch: Option<(&str, ContextMenuModel)>,
+    editor_available: bool,
+    location_available: Option<bool>,
+    stale: bool,
+    ops: Vec<ContextMenuItem>,
+    locked: bool,
 ) -> ContextMenuModel {
     let mut items = vec![ContextMenuItem::Header("Worktree".into())];
     items.push(ContextMenuItem::Label(
@@ -112,13 +138,18 @@ fn model(
         ));
         name.to_owned()
     });
+    menu.items.extend(ops);
     let extension_slot = menu.items.len();
     menu.items.push(ContextMenuItem::Separator);
     menu.items.push(ContextMenuItem::Entry {
         label: "Remove worktree".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled_reason: stale.then(|| STALE_WORKTREE_STATUS.into()),
+        disabled_reason: if stale {
+            Some(STALE_WORKTREE_STATUS.into())
+        } else {
+            locked.then(|| super::super::worktree_ops::UNLOCK_FIRST.into())
+        },
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::worktree(
                 repo_id,

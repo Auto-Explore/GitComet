@@ -227,6 +227,9 @@ pub(super) fn reduce(
         InternalMsg::RemoteTagsLoaded { repo_id, result } => {
             effects::remote_tags_loaded(inputs, state, repo_id, result)
         }
+        InternalMsg::WorktreeOps { repo_id, reply } => {
+            super::worktree_ops::reply(inputs, id_alloc, state, repo_id, reply)
+        }
         InternalMsg::StashesLoaded { repo_id, result } => {
             effects::stashes_loaded(inputs, state, repo_id, result)
         }

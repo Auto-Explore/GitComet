@@ -152,6 +152,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Configurable automatic background fetch across open workspaces ([docs](docs/automatic-fetch.md))
   - Pull and push marks on every repository tab, selected or not ([docs](docs/appearance-and-push.md#pull-and-push-marks-on-tabs))
   - Worktrees, branching, and full history, without agent checkpoints and other tool refs ([docs](docs/hidden-refs.md))
+  - Linked worktrees compared with the main worktree, updated from its branch in one step, and locked ([docs](docs/worktrees.md))
   - Git Flow: set up, start, finish, update and integrate branches, with Undo, on repositories git-flow AVH or git-flow-next set up ([docs](docs/git-flow.md))
   - Bare repository browsing and conversion ([docs](docs/bare-repositories.md))
   - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)

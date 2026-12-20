@@ -90,6 +90,7 @@ fn repo() -> RepoState {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.history_state.log = Loadable::Ready(Arc::new(LogPage {
         commits: vec![

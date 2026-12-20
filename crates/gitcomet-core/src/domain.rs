@@ -828,6 +828,8 @@ pub struct Worktree {
     /// with or without the rest of the directory, so `git worktree prune` or
     /// a remove would clear it.
     pub missing: bool,
+    /// `git worktree lock`: `Some("")` when locked without a reason.
+    pub locked: Option<String>,
 }
 
 /// Uncommitted-change counts for one linked worktree, gathered by opening a

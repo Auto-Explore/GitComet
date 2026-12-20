@@ -3248,6 +3248,7 @@ mod checkout_picker {
                 detached: false,
                 last_activity: None,
                 missing: false,
+                locked: None,
             }]));
             let (view, cx) = open_checkout_picker(cx, repo, repo_id);
             for purpose in [BranchPickerPurpose::FastForward, BranchPickerPurpose::Push] {
@@ -4674,6 +4675,7 @@ fn branch_exists_dialog_notes_worktree_holding_the_branch(cx: &mut gpui::TestApp
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }];
     let (_view, cx, _repo, _store) =
         open_rename_collision_prompt(cx, "rename-collision-worktree-note", "old", worktrees);

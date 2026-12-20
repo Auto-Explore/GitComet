@@ -423,6 +423,7 @@ pub(in crate::store) fn park_repository(repo: &mut RepoState, repos: &mut Reposi
     repo.set_remote_tags(Loadable::NotLoaded);
     repo.set_remote_branches(Loadable::NotLoaded);
     repo.set_stashes(Loadable::NotLoaded);
+    repo.worktree_ops.reset();
     repo.set_reflog(Loadable::NotLoaded);
     repo.set_ref_metadata(Loadable::NotLoaded);
     repos.retire(&repo.id);

@@ -396,6 +396,45 @@ impl SidebarRowContext {
         ))
     }
 
+    /// A linked worktree's counts against the main worktree, or its lock.
+    fn worktree_ops_line(&self, row: gpui::Div, ix: usize, line: &DetailLine) -> gpui::Div {
+        let theme = self.theme;
+        let primary = theme.colors.sidebar.foreground;
+        let secondary = theme.colors.sidebar.secondary;
+        let warning = theme.colors.sidebar.warning;
+        match line {
+            DetailLine::MainCounts(counts) => row
+                .child(self.details_icon("icons/git_compare.svg", secondary))
+                .child(
+                    self.cut(counts.clone(), primary)
+                        .id(("sidebar_details_main_counts", ix))
+                        .debug_selector(|| format!("sidebar_details_{ix}_main_counts"))
+                        .gitcomet_tooltip(
+                            theme,
+                            crate::view::sidebar_details::MAIN_COUNTS_TOOLTIP.into(),
+                        ),
+                ),
+            DetailLine::Locked(reason) => {
+                let why = "Git will not prune, move or remove it until it is unlocked.";
+                row.child(self.details_icon("icons/lock.svg", warning))
+                    .child(self.status(
+                        ("sidebar_details_locked", ix),
+                        "Locked",
+                        if reason.is_empty() {
+                            why.to_owned()
+                        } else {
+                            format!("Locked: {reason}\n{why}")
+                        },
+                        primary,
+                    ))
+                    .when(!reason.is_empty(), |row| {
+                        row.child(self.cut(format!(" · {reason}"), secondary))
+                    })
+            }
+            _ => row,
+        }
+    }
+
     fn detail_line_element(
         &self,
         ix: usize,
@@ -442,6 +481,9 @@ impl SidebarRowContext {
             DetailLine::Upstream(fact) => self.upstream_line(row, ix, fact),
             DetailLine::Changes => self.worktree_changes_line(row, ix, changes.unwrap_or_default()),
             DetailLine::LastActivity => self.last_activity_line(row, ix, last_activity),
+            DetailLine::MainCounts(_) | DetailLine::Locked(_) => {
+                self.worktree_ops_line(row, ix, line)
+            }
             DetailLine::CheckedOutIn(path) => row
                 .child(self.details_icon(WORKTREE_ICON_PATH, secondary))
                 .child(self.kept("Checked out in ", secondary))

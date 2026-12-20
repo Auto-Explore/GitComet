@@ -731,6 +731,7 @@ mod tests {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }]));
         repo
     }
@@ -911,6 +912,7 @@ mod tests {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }]));
         assert_eq!(
             worktree_add_request(
@@ -958,6 +960,7 @@ mod tests {
             detached: true,
             last_activity: None,
             missing: false,
+            locked: None,
         }]));
         assert_eq!(
             worktree_add_request(
