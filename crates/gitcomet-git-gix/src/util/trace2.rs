@@ -62,7 +62,7 @@ impl Trace2Monitor {
 pub(super) fn command_is_known_hook_free(cmd: &Command) -> bool {
     // Explicit custom executables may be wrappers that run their own hooks,
     // even if their file name happens to be git.exe.
-    if cmd.get_program() != "git" {
+    if gitcomet_core::wsl::git_program_of(cmd) != "git" {
         return false;
     }
     let Some((subcommand, mut args)) = git_subcommand(cmd, true) else {

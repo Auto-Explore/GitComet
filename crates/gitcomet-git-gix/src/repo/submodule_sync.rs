@@ -602,7 +602,8 @@ impl GixRepo {
                 .arg("update")
                 .arg("--checkout")
                 .arg("--");
-            push_literal_paths(&mut update, [submodule_script_path(&row.path)]);
+            let script_path = submodule_script_path(&row.path, &update);
+            push_literal_paths(&mut update, [script_path]);
             run_git_simple(update, "git submodule update --checkout")
         };
         // The checkout stayed where it was, so the changes kept for the move

@@ -543,6 +543,7 @@ fn map_porcelain_v2_status_char_maps_supported_values() {
         ('M', Some(FileStatusKind::Modified)),
         ('T', Some(FileStatusKind::Modified)),
         ('A', Some(FileStatusKind::Added)),
+        ('C', Some(FileStatusKind::Added)),
         ('D', Some(FileStatusKind::Deleted)),
         ('R', Some(FileStatusKind::Renamed)),
         ('U', Some(FileStatusKind::Conflicted)),

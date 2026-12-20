@@ -23,16 +23,19 @@ impl WslGitField {
     /// The field for a repository on the WSL share; `None` for any other.
     pub(super) fn new(workdir: &Path, cx: &mut gpui::Context<RepositoryWindow>) -> Option<Self> {
         let location = wsl::wsl_location(workdir)?;
-        let program = wsl::git_program(&location);
-        let saved = if program == "git" {
-            String::new()
+        // This repository's own choice; one made for a folder above it
+        // applies while the field is empty, which the placeholder says.
+        let saved = wsl::chosen_git_program(&location).unwrap_or_default();
+        let effective = wsl::git_program(&location);
+        let placeholder = if effective == "git" {
+            "git, from the distribution's PATH".to_owned()
         } else {
-            program
+            format!("{effective}, chosen for a folder above this one")
         };
         let input = cx.new(|cx| {
             let mut input = components::TextInput::new(
                 components::TextInputOptions {
-                    placeholder: "git, from the distribution's PATH".into(),
+                    placeholder: placeholder.into(),
                     ..Default::default()
                 },
                 cx,

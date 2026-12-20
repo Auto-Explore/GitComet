@@ -370,7 +370,7 @@ pub struct GitInvocation<'a> {
 }
 
 pub fn git_invocation(cmd: &Command, strict: bool) -> Option<GitInvocation<'_>> {
-    let mut arguments = cmd.get_args();
+    let mut arguments = crate::wsl::git_args(cmd);
     let mut directory = None;
     while let Some(argument) = arguments.next() {
         match argument.to_str()? {

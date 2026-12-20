@@ -528,9 +528,9 @@ pub(super) fn require_idle_checkout(
         "MERGE_HEAD",
     ]);
     let marker = run_git_capture_cancellable(marker_cmd, "git merge marker", cancellation)?;
-    if repo.sequencer_state(cancellation)? != SequencerState::None
-        || Path::new(marker.trim()).exists()
-    {
+    let location = gitcomet_core::wsl::routing_location(path);
+    let marker = crate::util::host_path(location.as_ref(), marker.trim().into());
+    if repo.sequencer_state(cancellation)? != SequencerState::None || marker.exists() {
         return Err(failed(format!(
             "Finish the current Git operation in {} first.",
             path.display()
