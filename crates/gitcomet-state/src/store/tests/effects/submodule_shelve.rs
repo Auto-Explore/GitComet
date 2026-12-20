@@ -7,11 +7,19 @@ use super::*;
 use crate::model::{CommitRequest, SubmoduleShelve};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::services::{CommitOperationOutcome, PullFetchScope};
+use gitcomet_core::test_support::git_fixture;
 
 const REPO: RepoId = RepoId(9540);
+const FIXTURE_CONFIG: &[(&str, &str)] = &[
+    ("user.name", "Test"),
+    ("user.email", "test@example.com"),
+    ("commit.gpgsign", "false"),
+    ("core.autocrlf", "false"),
+    ("core.eol", "lf"),
+];
 
 fn git_out(repo: &Path, args: &[&str]) -> String {
-    let output = gitcomet_core::test_support::git_fixture::git_command()
+    let output = git_fixture::git_command()
         .current_dir(repo)
         .args(args)
         .output()
@@ -23,14 +31,7 @@ fn git_out(repo: &Path, args: &[&str]) -> String {
 fn init(repo: &Path, file: &str) {
     fs::create_dir_all(repo).unwrap();
     run_git(repo, &["init", "-q", "-b", "main"]);
-    gitcomet_core::test_support::git_fixture::append_config(
-        repo,
-        &[
-            ("user.name", "Test"),
-            ("user.email", "test@example.com"),
-            ("commit.gpgsign", "false"),
-        ],
-    );
+    git_fixture::append_config(repo, FIXTURE_CONFIG);
     fs::write(repo.join(file), "seed\n").unwrap();
     run_git(repo, &["add", file]);
     run_git(repo, &["commit", "-qm", "seed"]);
@@ -40,7 +41,7 @@ fn init(repo: &Path, file: &str) {
 /// `notes.txt` is new there, and `parent.txt` is staged in the parent.
 fn fixture() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = canonicalize_or_original(dir.path().to_path_buf());
     let (child, parent) = (root.join("child"), root.join("parent"));
     init(&child, "child.txt");
     init(&parent, "parent.txt");
@@ -57,8 +58,10 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
         ],
     );
     run_git(&parent, &["commit", "-qm", "add child"]);
-    fs::write(parent.join("mods/child/child.txt"), "edited\n").unwrap();
-    fs::write(parent.join("mods/child/notes.txt"), "untracked\n").unwrap();
+    let checkout = parent.join("mods/child");
+    git_fixture::append_submodule_config(&checkout, FIXTURE_CONFIG);
+    fs::write(checkout.join("child.txt"), "edited\n").unwrap();
+    fs::write(checkout.join("notes.txt"), "untracked\n").unwrap();
     fs::write(parent.join("parent.txt"), "staged\n").unwrap();
     run_git(&parent, &["add", "parent.txt"]);
     (dir, parent)
