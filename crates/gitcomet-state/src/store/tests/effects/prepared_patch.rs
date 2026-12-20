@@ -478,9 +478,7 @@ fn a_running_pull_refuses_a_reviewed_apply_but_a_fetch_does_not() {
         let label = format!("{remote:?}");
         *remote_release.0.lock().unwrap() = false;
         schedule(Effect::RepoCommand(remote));
-        remote_started_rx
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap();
+        wait_for_remote_call(&remote_started_rx);
         schedule(Effect::RepoCommand(
             crate::msg::RepoCommandEffect::ApplyPreparedDiffPatch {
                 repo_id,

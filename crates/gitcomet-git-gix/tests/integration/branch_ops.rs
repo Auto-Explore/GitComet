@@ -120,6 +120,8 @@ fn error_text<T: std::fmt::Debug>(result: gitcomet_core::services::Result<T>) ->
 #[test]
 fn fetch_and_fast_forward_moves_only_that_branch() {
     let fx = fixture();
+    let fetch_head = fx.work.join(".git/FETCH_HEAD");
+    fs::write(&fetch_head, b"previous fetch\n").unwrap();
     let remote_tip = advance_remote_topic(&fx, "two");
     let main_before = tip(&fx.work, "main");
     git(&fx.other, &["checkout", "-q", "main"]);
@@ -138,6 +140,23 @@ fn fetch_and_fast_forward_moves_only_that_branch() {
         "only the upstream's tracking ref is fetched"
     );
     assert_eq!(git(&fx.work, &["status", "--porcelain"]), "");
+    assert_eq!(fs::read(fetch_head).unwrap(), b"previous fetch\n");
+}
+
+#[test]
+fn a_prepared_update_refuses_a_replaced_tracking_tip() {
+    let fx = fixture();
+    advance_remote_topic(&fx, "fetched");
+    let repo = open(&fx.work);
+    let request = fast_forward(&fx, true);
+    let update = repo.prepare_branch_fast_forward(&request).unwrap();
+    let other = commit(&fx.work, "unrelated", "not the fetched tip");
+    git(
+        &fx.work,
+        &["update-ref", "refs/remotes/origin/topic", other.as_ref()],
+    );
+    assert!(error_text(update()).contains(BRANCH_CHANGED));
+    assert_eq!(tip(&fx.work, "topic"), request.expected_tip);
 }
 
 #[test]

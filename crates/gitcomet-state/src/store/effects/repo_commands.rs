@@ -2349,6 +2349,30 @@ fn schedule_branch_op(
     auth: Option<StagedGitAuth>,
     thread_state: &Arc<RwLock<Arc<AppState>>>,
 ) {
+    if matches!(&op, BranchOp::FastForward(request) if request.fetch) {
+        // A fetch can wait on credentials. Keep other worktrees writable
+        // until we can revalidate and apply the update in one critical section.
+        return schedule_repo_command_task(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            RepoCommandKind::BranchOp(op),
+            None,
+            move |repo, command| {
+                let requirement = command.repository_requirement();
+                let RepoCommandKind::BranchOp(BranchOp::FastForward(request)) = command else {
+                    unreachable!("scheduled a branch fast-forward")
+                };
+                let update = run_with_git_auth(auth, || repo.prepare_branch_fast_forward(request))?;
+                let gate = super::super::mutation_gate::for_repo(repo.as_ref());
+                let _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
+                let _operation = repo.acquire_operation_lease()?;
+                super::super::repository_requirement::check(repo.as_ref(), requirement)?;
+                update()
+            },
+        );
+    }
     let push_override = if matches!(op, BranchOp::Push(_)) {
         submodule_push_override(thread_state, repo_id)
     } else {

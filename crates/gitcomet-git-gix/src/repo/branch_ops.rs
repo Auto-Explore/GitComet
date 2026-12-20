@@ -10,7 +10,9 @@ use gitcomet_core::branch_ops::{
 };
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::{CommandOutput, RefUpdate, RemoteRefUpdate, Result};
+use gitcomet_core::services::{
+    CommandOutput, PreparedFastForward, RefUpdate, RemoteRefUpdate, Result,
+};
 use std::path::Path;
 
 fn refused(message: impl Into<String>) -> Error {
@@ -137,12 +139,9 @@ impl GixRepo {
     fn fetch_branch_upstream(
         &self,
         request: &FastForwardBranch,
-    ) -> Result<(String, CommandOutput)> {
-        let repo = self.reopen_repo()?;
-        let refs = crate::refs::view(&repo)?;
-        self.check_fast_forward_target(&repo, &refs, request)?;
-        let (tracking, _) = tracking_branch(&repo, &refs, &request.upstream)?;
-        let refspec = request.refspec(&tracking);
+        tracking: &str,
+    ) -> Result<CommandOutput> {
+        let refspec = request.refspec(tracking);
         let remote = &request.upstream.remote;
         let mut cmd = self.git_workdir_cmd();
         cmd.args([
@@ -159,45 +158,67 @@ impl GixRepo {
             &refspec,
         ]);
         let label = format!("git fetch --refmap= {remote} {refspec}");
-        Ok((tracking, run_git_with_output(cmd, &label)?))
+        run_git_with_output(cmd, &label)
     }
 
-    pub(super) fn fast_forward_branch_impl(
-        &self,
-        request: &FastForwardBranch,
-    ) -> Result<CommandOutput> {
+    pub(super) fn prepare_branch_fast_forward_impl<'a>(
+        &'a self,
+        request: &'a FastForwardBranch,
+    ) -> Result<PreparedFastForward<'a>> {
         validate_branch(&request.branch)?;
-        let (fetched, mut output) = if request.fetch {
-            let (tracking, output) = self.fetch_branch_upstream(request)?;
-            (Some(tracking), output)
+        let repo = self.reopen_repo()?;
+        let refs = crate::refs::view(&repo)?;
+        if request.fetch {
+            self.check_fast_forward_target(&repo, &refs, request)?;
+        }
+        let (tracking, tip) = tracking_branch(&repo, &refs, &request.upstream)?;
+        let (tip, mut output) = if request.fetch {
+            let output = self.fetch_branch_upstream(request, &tracking)?;
+            (direct_tip(&crate::refs::view(&repo)?, &tracking)?, output)
         } else {
             (
-                None,
+                tip,
                 CommandOutput::empty_success("fast-forward without fetch"),
             )
         };
-        let repo = self.reopen_repo()?;
-        let (tracking, tip) =
-            tracking_branch(&repo, &crate::refs::view(&repo)?, &request.upstream)?;
-        if fetched.is_some_and(|name| name != tracking) {
-            return Err(refused(BRANCH_CHANGED));
-        }
         let new_tip = tip.ok_or_else(|| refused(UPSTREAM_GONE))?;
-        let branch = &request.branch;
         let expected = &request.expected_tip;
         let advances = expected != &new_tip && self.commit_is_ancestor_impl(expected, &new_tip)?;
-        // Re-read the local tip after the ancestry walk. In particular, a
-        // linked merge runs against HEAD and cannot take an expected old ID.
-        self.check_fast_forward_target(&repo, &crate::refs::view(&repo)?, request)?;
-        if !advances {
-            if expected != &new_tip && !self.commit_is_ancestor_impl(&new_tip, expected)? {
-                return Err(refused(DIVERGED));
-            }
-            output
-                .stdout
-                .push_str(&format!("{branch} is already up to date.\n"));
-            return Ok(output);
+        if !advances && expected != &new_tip && !self.commit_is_ancestor_impl(&new_tip, expected)? {
+            return Err(refused(DIVERGED));
         }
+
+        // Reopen after waiting for the gate. Another fetch, checkout, or save
+        // may have completed while we were fetching or walking the history.
+        Ok(Box::new(move || {
+            let _operation = self.operation_lease()?;
+            let repo = self.reopen_repo()?;
+            let refs = crate::refs::view(&repo)?;
+            let (current_ref, current_tip) = tracking_branch(&repo, &refs, &request.upstream)?;
+            if current_ref != tracking || current_tip.as_ref() != Some(&new_tip) {
+                return Err(refused(BRANCH_CHANGED));
+            }
+            self.check_fast_forward_target(&repo, &refs, request)?;
+            if advances {
+                self.apply_branch_fast_forward(&repo, request, &new_tip, &mut output)?;
+            } else {
+                output
+                    .stdout
+                    .push_str(&format!("{} is already up to date.\n", request.branch));
+            }
+            Ok(output)
+        }))
+    }
+
+    fn apply_branch_fast_forward(
+        &self,
+        repo: &gix::Repository,
+        request: &FastForwardBranch,
+        new_tip: &CommitId,
+        output: &mut CommandOutput,
+    ) -> Result<()> {
+        let branch = &request.branch;
+        let expected = &request.expected_tip;
         if let Some(path) = &request.expected_worktree {
             let mut cmd = git_workdir_cmd_for(path);
             cmd.args([
@@ -223,7 +244,7 @@ impl GixRepo {
                 new: new_tip.clone(),
             };
             if let Err(error) = self.update_refs_impl(std::slice::from_ref(&update)) {
-                let current = direct_tip(&crate::refs::view(&repo)?, &update.reference)?;
+                let current = direct_tip(&crate::refs::view(repo)?, &update.reference)?;
                 return Err(if current.as_ref() != Some(expected) {
                     refused(BRANCH_CHANGED)
                 } else {
@@ -235,7 +256,7 @@ impl GixRepo {
             "Fast-forwarded {branch} to {:.10}.\n",
             new_tip.as_ref()
         ));
-        Ok(output)
+        Ok(())
     }
 
     fn check_push_target(&self, request: &PushBranchTo, destination: &Upstream) -> Result<()> {

@@ -1016,13 +1016,19 @@ struct RecordingCheckoutRepo {
     /// Reported by `current_branch`; unsupported when `None`.
     current_branch: Option<String>,
     prepared_barrier: Option<PreparedPatchBarrier>,
-    /// Holds `fetch_all` and `pull` until released.
+    /// Holds a network operation until released.
     remote_barrier: Option<PreparedPatchBarrier>,
 }
 
 struct PreparedPatchBarrier {
     started: std::sync::mpsc::Sender<()>,
     release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+fn wait_for_remote_call(started: &std::sync::mpsc::Receiver<()>) {
+    started
+        .recv_timeout(Duration::from_secs(3))
+        .expect("the remote operation to start");
 }
 
 impl RecordingCheckoutRepo {
@@ -1292,6 +1298,18 @@ impl GitRepository for RecordingCheckoutRepo {
     fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
         self.remote_call("fetch")
     }
+    fn prepare_branch_fast_forward<'a>(
+        &'a self,
+        request: &'a gitcomet_core::branch_ops::FastForwardBranch,
+    ) -> Result<gitcomet_core::services::PreparedFastForward<'a>> {
+        assert!(request.fetch);
+        let output = self.remote_call("fetch topic")?;
+        Ok(Box::new(move || {
+            assert!(super::mutation_gate::for_repo(self).try_read().is_err());
+            self.record("update topic".into());
+            Ok(output)
+        }))
+    }
     fn pull(
         &self,
         _mode: PullMode,
@@ -1423,6 +1441,7 @@ fn run_effect_with_fixture(
     msg_rx
 }
 
+mod branch_ops;
 mod cancellation;
 mod interactive_load_tests;
 mod load_scheduling;
