@@ -1,0 +1,3 @@
+# Follow shared helpers relative to each script, including when linting one file.
+source-path=SCRIPTDIR
+external-sources=true
