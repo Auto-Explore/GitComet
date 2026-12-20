@@ -124,7 +124,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 539 
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/live_syntax.rs::refresh_conflict_resolved_output_syntax 226 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::recompute_conflict_resolved_outline_and_provenance_incremental 300 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::ensure_file_diff_cache_attempt 344 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::ensure_file_markdown_preview_cache 150 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::rebuild_diff_cache 238 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/syntax_documents.rs::refresh_file_diff_syntax_documents 160 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search.rs::diff_search_scan_current_view_general 177 -

@@ -112,7 +112,7 @@ impl DiffRenderer {
                 editor: Some(editor),
             });
         }
-        if self.review_diff_is_loading() && self.diff_visible_len() == 0 {
+        if self.review_diff_is_loading() && !self.has_visible_diff_rows() {
             return None;
         }
         Some(self.capture_columns(target, None))
