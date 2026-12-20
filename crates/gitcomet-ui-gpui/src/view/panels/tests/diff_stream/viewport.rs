@@ -47,16 +47,86 @@ fn end_follows_the_last_file_as_it_loads_until_the_next_scroll(cx: &mut TestAppC
         stream.update(app, |stream, cx| assert!(stream.scroll_key("end", cx)));
     });
     draw_and_drain_test_window(cx);
-    tall_file(cx, &view, "dir/0039.txt");
+    assert_follows_last_file(cx, &view);
+}
+
+fn load_tall_last_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
+    tall_file(cx, view, "dir/0039.txt");
     wait_until(cx, "height of the last file", |cx| {
-        let (_, tops) = stream_scroll(cx, &view);
-        tops[40] - tops[39] > px(10000.0)
+        let (_, tops) = stream_scroll(cx, view);
+        tops[40] - tops[39] > px(10000.)
     });
-    let (top, tops) = stream_scroll(cx, &view);
+}
+
+fn assert_follows_last_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
+    load_tall_last_file(cx, view);
+    let (top, tops) = stream_scroll(cx, view);
     let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
     assert!((top + viewport - tops[40]).abs() <= px(1.0));
-    scroll_stream_to(cx, &view, top - px(200.0));
-    assert_eq!(stream_scroll(cx, &view).0, top - px(200.0));
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+        stream.update(app, |stream, cx| assert!(stream.scroll_key("pagedown", cx)));
+    });
+    draw_and_drain_test_window(cx);
+    assert_eq!(stream_scroll(cx, view).0, top);
+    scroll_stream_to(cx, view, top - px(200.0));
+    assert_eq!(stream_scroll(cx, view).0, top - px(200.0));
+}
+
+#[gpui::test]
+fn a_taller_viewport_keeps_the_scroll_anchor_while_files_load(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 40);
+    cx.simulate_resize(gpui::size(px(1250.), px(720.)));
+    draw_and_drain_test_window(cx);
+    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
+    let (_, tops) = stream_scroll(cx, &view);
+    let top = tops[40] - viewport - px(20.);
+    let file = tops.partition_point(|&heading| heading <= top) - 1;
+    let offset = top - tops[file];
+    scroll_stream_to(cx, &view, top);
+    assert_eq!(stream_scroll(cx, &view).0, top);
+
+    // The pane can grow when the viewed file's controls disappear during a read.
+    cx.simulate_resize(gpui::size(px(1250.), px(800.)));
+    draw_and_drain_test_window(cx);
+    assert!(stream_scroll(cx, &view).0 < top);
+    load_tall_last_file(cx, &view);
+    // Files above the viewport may have changed height too.
+    let (now, tops) = stream_scroll(cx, &view);
+    assert_eq!(now - tops[file], offset);
+}
+
+#[gpui::test]
+fn dragging_to_the_bottom_follows_the_last_file_as_it_loads(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 40);
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    let start = point(bar.right() - px(8.), bar.top() + px(8.));
+    let end = point(start.x, bar.bottom());
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    draw_and_drain_test_window(cx);
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_follows_last_file(cx, &view);
+}
+
+#[gpui::test]
+fn clicking_the_bottom_of_the_track_follows_the_last_file_as_it_loads(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 40);
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    // GPUI rounds the scroll limit to two decimals, but the list keeps the
+    // full content height. Exercise a click on a fractional last pixel.
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        let list = stream.list_scroll_handle();
+        let mut state = list.0.borrow_mut();
+        state.last_item_size.as_mut().unwrap().contents.height += px(0.003);
+    });
+    let end = point(bar.right() - px(8.), bar.bottom() - px(6.));
+    cx.simulate_mouse_down(end, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_follows_last_file(cx, &view);
 }
 
 #[gpui::test]

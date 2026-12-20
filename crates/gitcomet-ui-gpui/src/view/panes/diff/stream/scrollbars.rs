@@ -21,6 +21,7 @@ pub(super) struct StreamScroll {
     pub(super) list: UniformListScrollHandle,
     drag: Rc<Cell<Option<ThumbDrag>>>,
     thumb: Rc<Cell<Option<ThumbTrack>>>,
+    end_requested: Rc<Cell<bool>>,
 }
 
 impl StreamScroll {
@@ -29,6 +30,7 @@ impl StreamScroll {
             list: UniformListScrollHandle::new(),
             drag: Rc::default(),
             thumb: Rc::default(),
+            end_requested: Rc::default(),
         }
     }
 
@@ -52,6 +54,11 @@ impl StreamScroll {
 
     pub(super) fn forget_thumb(&self) {
         self.thumb.set(None);
+        self.end_requested.set(false);
+    }
+
+    pub(super) fn take_end_request(&self) -> bool {
+        self.end_requested.take()
     }
 
     pub(super) fn handle(&self) -> gpui::ScrollHandle {
@@ -114,6 +121,16 @@ impl ScrollbarDriver for StreamScroll {
             self.list.set_axis_offset(axis, offset);
             return;
         };
+        // A click or drag to the end should follow the last file as it
+        // loads, even if the old thumb was held there as the range grew.
+        let end = offset.abs() >= max;
+        self.end_requested.set(end);
+        if end {
+            // GPUI rounds the handle's limit, the list keeps the raw size.
+            self.list
+                .set_axis_offset(axis, -self.handle().max_offset().y);
+            return;
+        }
         // The scrollbar asks for the thumb's place on the track; the offset
         // under that place comes from the same map that draws the thumb.
         let top = track.offset(offset.abs() / max);
