@@ -861,7 +861,8 @@ impl Render for FileListView {
                     Rc::new(move |list: gpui::UniformList| list.with_decoration(sticky.clone()))
                         as _
                 }),
-            )
+            );
+            body.show_scrollbar("hosted_file_list_scrollbar", theme);
         });
         div()
             .id(("hosted_file_list", self.view_id.0))

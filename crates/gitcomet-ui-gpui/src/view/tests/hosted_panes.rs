@@ -3817,6 +3817,32 @@ fn grouped_file_lists_pin_the_current_group_without_replanning(cx: &mut gpui::Te
     };
     draw(cx);
     let (id, scroll, builds) = cx.update(|_window, app| list_view.read(app).test_parts());
+    let bar = cx.debug_bounds("hosted_file_list_scrollbar").unwrap();
+    let header = cx
+        .debug_bounds(selector(format!("hosted_file_list_{id}_header")))
+        .unwrap();
+    assert_eq!(bar.top(), header.bottom());
+    assert!(bar.size.height > px(0.));
+    let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _observation = cx.update(|_, app| {
+        let changes = changes.clone();
+        list.observe(move |_| changes.set(changes.get() + 1), app)
+            .unwrap()
+    });
+    let start = gpui::point(bar.center().x, bar.top() + px(8.));
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(
+        bar.center(),
+        Some(gpui::MouseButton::Left),
+        Default::default(),
+    );
+    draw(cx);
+    cx.simulate_mouse_up(bar.center(), gpui::MouseButton::Left, Default::default());
+    draw(cx);
+    assert!(scroll.0.borrow().base_handle.offset().y < px(0.));
+    assert_eq!(changes.get(), 0, "dragging the bar only scrolls the rows");
+    scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+    draw(cx);
     assert!(
         cx.debug_bounds(selector(format!("hosted_file_list_{id}_group_Added")))
             .is_some()
