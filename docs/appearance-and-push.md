@@ -656,23 +656,29 @@ tags untouched.
 
 ## Push a branch or part of one
 
-Right-click a local branch that is not checked out, open **Update or push**
-with that branch's name, and choose **Push branch** to publish it to its
-upstream without checking it out. A branch with no
-upstream goes to `origin`, or the first remote, under its own name and gets
-that branch as its upstream. The palette's **Push Branch** asks which branch to
-push.
+Right-click a local branch that no worktree has checked out. Open **Update
+or push** with that branch's name and choose **Push branch** to publish it
+to its upstream. The command palette's **Push Branch** opens a branch picker.
+
+For a branch without an upstream, GitComet pushes under the same name to
+`origin` if available, or to the first remote. It then saves that upstream.
+If saving fails, the commits are already on the remote. Use **Set upstream
+branch** to finish linking the branch. If a previously configured upstream
+has disappeared, use **Change upstream branch** to switch or unlink it.
 
 To publish only part of the current branch, right-click one of its commits in
 the history and choose **Push up to here**. GitComet pushes that commit and
 its ancestors and keeps newer commits local, so you can finish them before
 anyone sees them. Merge commits work too.
 
-Both pushes refuse to drop commits. The item is disabled, with the reason, when
-the remote branch has commits the push does not contain, when there is nothing
-new to push, or when the commit is already published. The push names the remote
-tip it expects, so a remote that moved since your last fetch rejects it instead
-of losing work. `pre-push` hooks, including Git LFS uploads, run as for any push.
+Both pushes refuse to drop commits. When the loaded history shows that a
+commit is already published or that the remote has commits the push would
+drop, the menu explains why the action is disabled. GitComet checks ancestry
+again before pushing, even when only part of the history has loaded.
+If the branch, upstream or push destinations change, reopen the menu.
+If the remote branch has moved since your last fetch, fetch again and
+integrate its changes before retrying. Git runs `pre-push` hooks, including
+Git LFS uploads.
 
 ## Unpushed submodule commits
 
