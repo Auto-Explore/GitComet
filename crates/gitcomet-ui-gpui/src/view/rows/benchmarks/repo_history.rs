@@ -578,6 +578,8 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 recorded_head,
                 checked_out_head,
                 branch,
+                nested,
+                sync,
             } => {
                 let path_len = path
                     .to_str()
@@ -585,11 +587,12 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 let path_label = path_display::path_display_shared_fast(path.as_path());
                 path_len.hash(&mut h);
                 path_label.len().hash(&mut h);
-                // The badge, tooltip and icon colour are built from these.
                 status.hash(&mut h);
                 recorded_head.hash(&mut h);
                 checked_out_head.hash(&mut h);
                 branch.hash(&mut h);
+                nested.hash(&mut h);
+                sync.hash(&mut h);
             }
             BranchSidebarRow::StashItem {
                 stash,

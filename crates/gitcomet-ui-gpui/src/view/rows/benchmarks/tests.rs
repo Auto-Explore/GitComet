@@ -785,31 +785,50 @@ fn branch_sidebar_hash_distinguishes_counts_in_a_folded_section() {
 /// change must not be invisible to the measurement that exists to see it.
 #[test]
 fn branch_sidebar_row_hash_separates_submodule_rows_by_what_they_draw() {
-    use gitcomet_core::domain::{CommitId, SubmoduleStatus};
+    use gitcomet_core::domain::{CommitId, SubmoduleStatus, SubmoduleSync};
 
-    let row = |status, checked_out: Option<&str>| BranchSidebarRow::SubmoduleItem {
-        path: std::path::PathBuf::from("vendor/lib"),
-        status,
-        recorded_head: CommitId("aaaa".into()),
-        checked_out_head: checked_out.map(|id| CommitId(id.into())),
-        branch: None,
+    let hash = |status, checked_out: Option<&str>, nested, sync| {
+        hash_branch_sidebar_rows(&[BranchSidebarRow::SubmoduleItem {
+            path: std::path::PathBuf::from("vendor/lib"),
+            status,
+            recorded_head: CommitId("aaaa".into()),
+            checked_out_head: checked_out.map(|id| CommitId(id.into())),
+            branch: None,
+            nested,
+            sync,
+        }])
     };
-    let base = hash_branch_sidebar_rows(&[row(SubmoduleStatus::UpToDate, Some("aaaa"))]);
+    let base = hash(SubmoduleStatus::UpToDate, Some("aaaa"), false, None);
 
     assert_ne!(
         base,
-        hash_branch_sidebar_rows(&[row(SubmoduleStatus::MergeConflict, Some("aaaa"))]),
+        hash(SubmoduleStatus::MergeConflict, Some("aaaa"), false, None),
         "the status drives the badge, the icon colour and the tooltip"
     );
     assert_ne!(
         base,
-        hash_branch_sidebar_rows(&[row(SubmoduleStatus::UpToDate, Some("bbbb"))]),
+        hash(SubmoduleStatus::UpToDate, Some("bbbb"), false, None),
         "the checked-out head drives the mismatch tooltip"
     );
     assert_ne!(
         base,
-        hash_branch_sidebar_rows(&[row(SubmoduleStatus::UpToDate, None)]),
+        hash(SubmoduleStatus::UpToDate, None, false, None),
         "and so does having no checked-out head at all"
+    );
+    assert_ne!(
+        hash(SubmoduleStatus::HeadMismatch, Some("bbbb"), false, None),
+        hash(SubmoduleStatus::HeadMismatch, Some("bbbb"), true, None),
+        "nested submodules offer a different checkout action"
+    );
+    let clean = SubmoduleSync::default();
+    let dirty = SubmoduleSync {
+        has_inner_changes: true,
+        ..clean
+    };
+    assert_ne!(
+        hash(SubmoduleStatus::UpToDate, Some("aaaa"), false, Some(clean)),
+        hash(SubmoduleStatus::UpToDate, Some("aaaa"), false, Some(dirty)),
+        "the badge shows changes inside an otherwise up-to-date submodule"
     );
 }
 
