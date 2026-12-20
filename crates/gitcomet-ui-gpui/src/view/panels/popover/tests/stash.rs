@@ -1,3 +1,4 @@
+mod commit_selected;
 mod external;
 mod images;
 mod layout;

@@ -26,6 +26,7 @@ pub(crate) fn appearance(session: &UiSession) -> Appearance {
 
 pub(crate) fn initialize_view_preferences(session: &UiSession, cx: &mut App) {
     appearance::initialize(appearance_preferences(session), cx);
+    crate::view::initialize_commit_mode(session, cx);
     if cx.try_read_global::<ShowMarkerMap>().is_none() {
         gitcomet_ui_kit::globals::set(cx, ShowMarkerMap(session.show_marker_map.unwrap_or(true)));
     }

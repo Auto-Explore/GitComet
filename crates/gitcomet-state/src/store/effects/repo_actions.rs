@@ -1188,6 +1188,7 @@ pub(super) fn schedule_commit(
 ) {
     let context = commit_context(&request.message, request.hooks);
     let (message, amend, hooks) = (request.message.clone(), request.amend, request.hooks);
+    let selection = request.selection.clone();
     let finished_shelve = shelve.as_ref().map(|(_, shelve)| shelve.clone());
     let stranded_tx = msg_tx.clone();
     schedule_repo_action_with_result(
@@ -1217,7 +1218,9 @@ pub(super) fn schedule_commit(
                 None => Vec::new(),
             };
             let result = run_with_git_auth(auth, || {
-                if amend {
+                if let Some(selection) = &selection {
+                    repo.commit_selected(selection, &message, identity.as_ref(), hooks, amend)
+                } else if amend {
                     repo.commit_amend_with_hooks(&message, identity.as_ref(), hooks)
                 } else {
                     repo.commit_with_hooks(&message, identity.as_ref(), hooks)

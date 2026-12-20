@@ -1719,7 +1719,29 @@ impl GitRepository for GixRepo {
     ) -> Result<gitcomet_core::stash::StashSnapshot> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.stash_snapshot_impl(cancellation, None)
+        self.stash_snapshot_impl(cancellation, None, stash::Purpose::Stash)
+    }
+
+    fn commit_selection_snapshot(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::stash::StashSnapshot> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.stash_snapshot_impl(cancellation, None, stash::Purpose::Commit)
+    }
+
+    fn commit_selected(
+        &self,
+        selection: &gitcomet_core::stash::CommitSelection,
+        message: &str,
+        identity: Option<&gitcomet_core::commit_identity::CommitIdentity>,
+        hooks: GitHooks,
+        amend: bool,
+    ) -> Result<CommitOperationOutcome> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.commit_selected_impl(selection, message, identity, hooks, amend)
     }
 
     fn stash_create_selected(

@@ -1819,6 +1819,25 @@ fn promote_recent_repo_matches_the_file_at_the_cap() {
 }
 
 #[test]
+fn persist_ui_settings_round_trips_the_commit_mode() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    assert_eq!(load_from_path(&path).commit_mode, None);
+    persist_ui_settings_to_path(
+        UiSettings {
+            commit_mode: Some("selected".to_string()),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .expect("persist commit mode");
+    assert_eq!(
+        load_from_path(&path).commit_mode.as_deref(),
+        Some("selected")
+    );
+}
+
+#[test]
 fn persist_ui_settings_round_trips_repo_picker_collapsed_sections() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();

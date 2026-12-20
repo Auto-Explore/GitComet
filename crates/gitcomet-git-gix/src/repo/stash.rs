@@ -1,4 +1,5 @@
 mod cleanup;
+mod commit;
 mod index;
 mod snapshot;
 
@@ -11,6 +12,7 @@ use gitcomet_core::stash::{
     StashBlob, StashDiff, StashFile, StashOutcome, StashRequest, StashSelection,
 };
 use index::TemporaryIndex;
+pub(in crate::repo) use snapshot::Purpose;
 use snapshot::{stale, worktree_blob};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -222,7 +224,7 @@ impl GixRepo {
             Default::default(),
         )
         .map_err(failure)?;
-        self.validate_stash(request)?;
+        self.validate_stash(request, Purpose::Stash)?;
         let edits = self.prepare_stash_edits(request)?;
         let branch = self
             .current_branch_name()?
@@ -238,7 +240,7 @@ impl GixRepo {
             &message,
         )?;
         let cleanup = self.prepare_stash_cleanup(&index, &edits, &mut lock)?;
-        self.validate_stash(request)?;
+        self.validate_stash(request, Purpose::Stash)?;
         let mut store = self.git_workdir_cmd();
         store.args(["stash", "store", "-m", &message, &id]);
         run_git_simple(store, "git stash store")?;

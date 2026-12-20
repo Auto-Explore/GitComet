@@ -50,6 +50,9 @@ impl CommandEntry {
 pub(crate) enum Needs {
     Nothing,
     WorkingTree,
+    /// No merge, rebase, cherry-pick, revert or conflict in the way of a
+    /// commit of ticked changes.
+    SelectedCommit,
     ExternalEditor,
     Merge,
     /// A rebase, apply, cherry-pick, or revert in progress.
@@ -104,6 +107,8 @@ pub(crate) struct PaletteContext {
     /// A sequencer command is running, so Continue/Abort would be refused.
     pub(crate) sequencer_busy: bool,
     pub(crate) unresolved_conflicts: bool,
+    /// Why a commit of ticked changes cannot start, from the commit form.
+    pub(crate) selected_commit_unavailable: Option<&'static str>,
     /// Why each tag-push mode is unavailable, indexed by `TagPushMode::index`.
     /// Computed by the push menu's own logic so the two cannot disagree.
     pub(crate) push_with_tags_unavailable: [Option<&'static str>; 2],
@@ -150,6 +155,7 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
         Needs::WorkingTree => ctx
             .is_bare
             .then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE),
+        Needs::SelectedCommit => ctx.selected_commit_unavailable,
         Needs::ExternalEditor => (!ctx.external_editor)
             .then_some("Choose an external code editor in Global Settings first"),
         Needs::Merge => (!ctx.merging).then_some("Only available while a merge is in progress"),
@@ -244,6 +250,15 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         keywords: "",
         requires_repo: true,
         needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::CommitSelected.id(),
+        label: "Commit Selected Changes…",
+        shortcut: Shortcut::None,
+        category: "Commit",
+        keywords: "partial pick hunks lines files without staging",
+        requires_repo: true,
+        needs: Needs::SelectedCommit,
     },
     CommandEntry {
         id: Command::StageAll.id(),

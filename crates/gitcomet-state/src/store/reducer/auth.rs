@@ -847,6 +847,7 @@ pub(super) fn commit_finished(
     result: Result<CommitOperationOutcome, Error>,
 ) -> Vec<Effect> {
     let outcome = result.as_ref().ok().cloned();
+    let staging_note = outcome.as_ref().and_then(|o| o.staging_note.clone());
     let push_after_commit = outcome.is_some() && request.push_after_commit;
     let auth_prompt = result
         .as_ref()
@@ -861,6 +862,16 @@ pub(super) fn commit_finished(
         request.amend,
         auth_prompt.is_some(),
     );
+    if let Some(note) = staging_note
+        && let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
+    {
+        super::util::push_diagnostic(
+            inputs,
+            repo_state,
+            crate::model::DiagnosticKind::Error,
+            note,
+        );
+    }
     // A commit started while this one ran keeps its pending slot.
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
         && repo_state.pending.commit_retry.as_ref() == Some(&request)

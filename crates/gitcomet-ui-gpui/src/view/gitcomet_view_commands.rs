@@ -280,6 +280,27 @@ impl GitCometView {
         true
     }
 
+    /// Opens the dialog Commit Changes or Commit Selected Changes asks for.
+    fn open_commit_popover(
+        &mut self,
+        command: Command,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let (Some(repo_id), Some(window)) = (self.active_repo_id(), window) else {
+            return;
+        };
+        let kind = match command {
+            Command::CommitSelected => PopoverKind::StashPrompt(super::StashSeed::Commit {
+                repo_id,
+                push_after: false,
+                message: self.details_pane.read(cx).commit_form_message(cx),
+            }),
+            _ => PopoverKind::CommitPrompt { repo_id },
+        };
+        self.open_popover_centered(kind, window, cx);
+    }
+
     fn execute_builtin_command(
         &mut self,
         command: Command,
@@ -663,12 +684,8 @@ impl GitCometView {
                     );
                 }
             }
-            Command::Commit => {
-                if let Some(repo_id) = self.active_repo_id()
-                    && let Some(window) = window
-                {
-                    self.open_popover_centered(PopoverKind::CommitPrompt { repo_id }, window, cx);
-                }
+            Command::Commit | Command::CommitSelected => {
+                self.open_commit_popover(command, window, cx)
             }
             Command::ApplyPatch => {
                 let Some(repo_id) = self.active_repo_id() else {

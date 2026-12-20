@@ -151,6 +151,7 @@ mod tests {
                     amend,
                     push_after_commit: false,
                     hooks: gitcomet_core::services::GitHooks::Run,
+                    selection: None,
                 },
             },
         }
@@ -284,6 +285,7 @@ mod tests {
             amend: true,
             push_after_commit: false,
             hooks: gitcomet_core::services::GitHooks::Run,
+            selection: None,
         });
         assert_eq!(p.advance(&state_with(repo)), Some(false));
         assert!(!p.settled());

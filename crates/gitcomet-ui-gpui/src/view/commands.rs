@@ -34,6 +34,7 @@ macro_rules! commands {
 
 commands! {
     Commit => "commit",
+    CommitSelected => "commit-selected",
     StageAll => "stage-all",
     UnstageAll => "unstage-all",
     CreateBranch => "create-branch",
@@ -150,6 +151,7 @@ impl Command {
         use gitcomet_core::domain::RepositoryRequirement::{Repository, WorkingTree};
         match self {
             Self::Commit
+            | Self::CommitSelected
             | Self::StageAll
             | Self::UnstageAll
             | Self::CheckoutBranch

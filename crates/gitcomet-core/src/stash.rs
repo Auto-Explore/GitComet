@@ -35,6 +35,25 @@ pub struct StashRequest {
     pub selected: BTreeMap<PathBuf, StashSelection>,
 }
 
+/// Ticked changes for a commit that leaves the rest of the staging area
+/// alone. It uses the selective stash's snapshot and per-file selection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitSelection {
+    pub snapshot: Arc<StashSnapshot>,
+    pub selected: BTreeMap<PathBuf, StashSelection>,
+}
+
+impl CommitSelection {
+    /// The same choice as a stash request, which shares its checks.
+    pub fn as_stash_request(&self) -> StashRequest {
+        StashRequest {
+            message: String::new(),
+            snapshot: Arc::clone(&self.snapshot),
+            selected: self.selected.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StashOutcome {
     Created,

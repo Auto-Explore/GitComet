@@ -33,6 +33,7 @@ pub struct UiSettings {
     pub file_list_layout: Option<String>,
     pub file_list_sort: Option<String>,
     pub repo_picker_sort: Option<String>,
+    pub commit_mode: Option<String>,
     /// Whole replacement set — the repository picker owns it and always writes
     /// every collapsed section it knows about.
     pub repo_picker_collapsed_sections: Option<BTreeSet<String>>,
@@ -219,6 +220,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(file_list_layout);
     apply_setting!(file_list_sort);
     apply_setting!(repo_picker_sort);
+    apply_setting!(commit_mode);
     // Owned by the repository picker (`repo_picker::persist_collapsed_sections`).
     apply_setting!(repo_picker_collapsed_sections);
     apply_setting!(sidebar_hidden_sections);

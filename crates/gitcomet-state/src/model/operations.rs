@@ -236,6 +236,9 @@ pub struct CommitRequest {
     pub push_after_commit: bool,
     /// Kept by the push after this commit.
     pub hooks: gitcomet_core::services::GitHooks,
+    /// Commit only these ticked changes, leaving the rest of the staging area
+    /// alone. `None` commits the staging area as it is.
+    pub selection: Option<Arc<gitcomet_core::stash::CommitSelection>>,
 }
 
 /// Changes to tracked files in first-level submodules that a commit stashes

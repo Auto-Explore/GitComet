@@ -88,13 +88,19 @@ impl PopoverHost {
         let request = self.store.repository_read(state.repo_id, state.lifetime);
         let cancellation = state.cancellation.clone();
         let previous = Arc::clone(&draft.snapshot);
+        let commit = state.commit.is_some();
         cx.spawn(async move |host, cx| {
             let Some(notice) = request
                 .run(cancellation.clone(), move |repository, token| {
                     let Some(repo) = repository else {
                         return Some(Notice::Unavailable("Repository unavailable.".into()));
                     };
-                    match repo.stash_snapshot(token) {
+                    let snapshot = if commit {
+                        repo.commit_selection_snapshot(token)
+                    } else {
+                        repo.stash_snapshot(token)
+                    };
+                    match snapshot {
                         Ok(snapshot) => Notice::compare(&previous, snapshot),
                         Err(error) => Some(Notice::Unavailable(error.to_string())),
                     }

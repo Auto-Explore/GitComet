@@ -8,12 +8,13 @@ use super::{
     AppTheme, CheckState, DiffArea, DiffRenderer, Entity, Loadable, Msg, PopoverHost, StashSeed,
     Window, cancel_button, components, dialog_size::DialogSize, div, popover_title, px,
 };
+use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::panes::diff::helpers::state::DiffEngineOverride;
 use crate::view::preferences::DiffPreferences;
 use crate::view::svg_icon;
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::services::CancellationToken;
-use gitcomet_core::stash::{StashOutcome, StashRequest, StashSnapshot};
+use gitcomet_core::stash::{CommitSelection, StashOutcome, StashRequest, StashSnapshot};
 use gitcomet_state::model::{AppState, RepoId, RepoState};
 use gitcomet_state::msg::StashSubmission;
 use gpui::prelude::*;
@@ -25,9 +26,16 @@ use std::sync::Arc;
 
 const STASH_IN_PROGRESS: &str = "Wait for the stash to finish.";
 
+/// Set when the checklist picks changes to commit instead of to stash.
+#[derive(Clone, Copy)]
+struct CommitTarget {
+    push_after: bool,
+}
+
 pub(super) struct StashPromptState {
     repo_id: RepoId,
     lifetime: u64,
+    commit: Option<CommitTarget>,
     cancellation: CancellationToken,
     draft: Loadable<Draft>,
     pub(super) submitting: bool,
@@ -73,10 +81,31 @@ impl PopoverHost {
         cx: &mut gpui::Context<Self>,
     ) {
         self.popover_anchor = Some(super::PopoverAnchor::Centered);
+        let (commit, message) = match &seed {
+            StashSeed::Commit {
+                push_after,
+                message,
+                ..
+            } => (
+                Some(CommitTarget {
+                    push_after: *push_after,
+                }),
+                message.clone(),
+            ),
+            _ => (None, String::new()),
+        };
         self.stash_message_input.update(cx, |input, cx| {
             input.set_read_only(false, cx);
             input.clear_transient_key_presses();
-            input.set_text("", cx);
+            input.set_placeholder(
+                if commit.is_some() {
+                    "Commit message"
+                } else {
+                    "Stash name"
+                },
+                cx,
+            );
+            input.set_text(message, cx);
             cx.notify();
         });
         let focus = self
@@ -95,6 +124,7 @@ impl PopoverHost {
         self.stash_prompt = Some(Box::new(StashPromptState {
             repo_id,
             lifetime,
+            commit,
             cancellation: cancellation.clone(),
             draft: Loadable::Loading,
             submitting: false,
@@ -106,8 +136,11 @@ impl PopoverHost {
             let Some(result) = request
                 .run(cancellation.clone(), move |repo, token| {
                     let repo = repo.ok_or_else(|| "Repository unavailable.".to_string())?;
-                    repo.stash_snapshot(token)
-                        .map_err(|error| error.to_string())
+                    match commit {
+                        Some(_) => repo.commit_selection_snapshot(token),
+                        None => repo.stash_snapshot(token),
+                    }
+                    .map_err(|error| error.to_string())
                 })
                 .await
             else {
@@ -170,6 +203,12 @@ impl PopoverHost {
         if repo.local_actions_in_flight != 0 || repo.git_operation_in_flight() {
             return Some("Wait for the current Git operation to finish.");
         }
+        let commit = state.commit.is_some();
+        if commit
+            && let Some(reason) = crate::view::panels::layout::selected_commit_unavailable(repo)
+        {
+            return Some(reason);
+        }
         let draft = match &state.draft {
             Loadable::Loading | Loadable::NotLoaded => return Some("Wait for changes to load."),
             Loadable::Error(_) => {
@@ -181,15 +220,27 @@ impl PopoverHost {
             return Some(reason);
         }
         if draft.snapshot.files.is_empty() {
-            return Some("There are no changes to stash.");
+            return Some(if commit {
+                "There are no changes to commit."
+            } else {
+                "There are no changes to stash."
+            });
         }
-        draft.selection.disabled_reason().or_else(|| {
-            self.stash_message_input
-                .read(cx)
-                .text()
-                .trim()
-                .is_empty()
-                .then_some("Enter a stash message.")
+        let selection = draft
+            .selection
+            .disabled_reason()
+            .map(|reason| match reason {
+                "Select changes." if commit => "Select changes to commit.",
+                "Select changes." => "Select changes to stash.",
+                reason => reason,
+            });
+        selection.or_else(|| {
+            let empty = self.stash_message_input.read(cx).text().trim().is_empty();
+            empty.then_some(if commit {
+                "Enter a commit message."
+            } else {
+                "Enter a stash message."
+            })
         })
     }
 
@@ -246,8 +297,13 @@ impl PopoverHost {
             })
         {
             state.error = Some(format!(
-                "Save or discard unsaved edits to {} before stashing.",
-                path.display()
+                "Save or discard unsaved edits to {} before {}.",
+                path.display(),
+                if state.commit.is_some() {
+                    "committing"
+                } else {
+                    "stashing"
+                }
             ));
             cx.notify();
             return;
@@ -255,6 +311,23 @@ impl PopoverHost {
         let Some(selected) = draft.selection.selected() else {
             return;
         };
+        if let Some(target) = state.commit {
+            let request = RootRequest::CommitSelected {
+                repo_id,
+                push_after: target.push_after,
+                message: self.stash_message_input.read(cx).text().trim().to_owned(),
+                selection: Arc::new(CommitSelection {
+                    snapshot: Arc::clone(&draft.snapshot),
+                    selected,
+                }),
+            };
+            let root_view = self.root_view.clone();
+            self.close_popover_and_restore_focus(window, cx);
+            cx.defer(move |cx| {
+                let _ = root_view.request(request, None, cx);
+            });
+            return;
+        }
         let request = Arc::new(StashRequest {
             message: self.stash_message_input.read(cx).text().trim().to_owned(),
             snapshot: Arc::clone(&draft.snapshot),
@@ -359,6 +432,21 @@ pub(super) fn panel(
     let (width, height) = SIZE.resolve(window, cx);
     let state = this.stash_prompt.as_deref();
     let submitting = state.is_some_and(|state| state.submitting);
+    let commit = state.and_then(|state| state.commit);
+    let (title, go_label) = match commit {
+        Some(target) => (
+            "Commit selected changes",
+            this.details_pane
+                .read(cx)
+                .commit_options_for(target.push_after)
+                .button_text()
+                .0,
+        ),
+        None => (
+            "Create stash",
+            if submitting { "Stashing…" } else { "Stash" },
+        ),
+    };
     let body = match state.map(|state| (state, &state.draft)) {
         Some((state, Loadable::Ready(draft))) => {
             if let Some(repo) = state.repo(&this.state) {
@@ -384,7 +472,7 @@ pub(super) fn panel(
                 .items_center()
                 .justify_between()
                 .pr_1()
-                .child(popover_title(theme, "Create stash"))
+                .child(popover_title(theme, title))
                 .child(
                     components::Button::new("stash_close", "")
                         .start_slot(svg_icon(
@@ -432,17 +520,14 @@ pub(super) fn panel(
                         }),
                 )
                 .child(
-                    components::Button::new(
-                        "stash_go",
-                        if submitting { "Stashing…" } else { "Stash" },
-                    )
-                    .focus_handle(this.stash_focus.submit.clone())
-                    .separated_end_slot(super::hotkey_hint(theme, "stash_go_hint", "Enter"))
-                    .style(components::ButtonStyle::Filled)
-                    .disabled_reason(disabled_reason)
-                    .on_click(theme, cx, |this, _e, window, cx| {
-                        this.submit_stash(window, cx);
-                    }),
+                    components::Button::new("stash_go", go_label)
+                        .focus_handle(this.stash_focus.submit.clone())
+                        .separated_end_slot(super::hotkey_hint(theme, "stash_go_hint", "Enter"))
+                        .style(components::ButtonStyle::Filled)
+                        .disabled_reason(disabled_reason)
+                        .on_click(theme, cx, |this, _e, window, cx| {
+                            this.submit_stash(window, cx);
+                        }),
                 ),
         )
 }

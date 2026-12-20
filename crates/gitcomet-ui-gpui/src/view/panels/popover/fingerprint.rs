@@ -209,7 +209,9 @@ fn repo_for_popover<'a>(
 
             // Popovers that carry an explicit repo id.
             PopoverKind::CommitPrompt { repo_id }
-            | PopoverKind::StashPrompt(StashSeed::Selected { repo_id, .. })
+            | PopoverKind::StashPrompt(
+                StashSeed::Selected { repo_id, .. } | StashSeed::Commit { repo_id, .. },
+            )
             | PopoverKind::StashPickerPrompt { repo_id, .. }
             | PopoverKind::FileHistoryFilePicker { repo_id }
             | PopoverKind::RemoteBranchPicker(RemoteBranchPickerSpec { repo_id, .. })

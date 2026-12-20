@@ -148,6 +148,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
 - **Includes**:
   - Full local-first desktop workflow
   - Git remotes, [branch-scoped Pull](docs/pull.md), push, staging, commits
+  - Commit ticked files, hunks or lines without staging them first ([docs](docs/commit-selected-changes.md))
   - Configurable automatic background fetch across open workspaces ([docs](docs/automatic-fetch.md))
   - Worktrees, branching, and full history, without agent checkpoints and other tool refs ([docs](docs/hidden-refs.md))
   - Git Flow: set up, start, finish, update and integrate branches, with Undo, on repositories git-flow AVH or git-flow-next set up ([docs](docs/git-flow.md))

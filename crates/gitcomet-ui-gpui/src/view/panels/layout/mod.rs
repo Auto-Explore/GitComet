@@ -10,6 +10,7 @@ mod commit_card;
 mod commit_details;
 mod commit_form;
 mod commit_metadata;
+mod commit_mode;
 mod commit_reword;
 mod comparison;
 mod file_lists;
@@ -20,6 +21,10 @@ mod worktree_uncommitted;
 // Free helpers the sibling modules and the tests share.
 pub(in crate::view) use commit_form::{CommitOptions, submodules_left_behind};
 use commit_metadata::*;
+pub(crate) use commit_mode::initialize_commit_mode;
+pub(in crate::view) use commit_mode::selected_commit_unavailable;
+#[cfg(test)]
+pub(in crate::view) use commit_mode::{CommitMode, CommitModeSetting};
 pub(in crate::view) use commit_reword::commit_reword_availability;
 #[cfg(test)]
 pub(in crate::view) use commit_reword::commit_reword_blocker;

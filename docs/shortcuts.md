@@ -71,6 +71,7 @@ that chord (AltGr-S is `ś` on Polish), the shortcut does not run.
 | Pull | `Cmd-Option-Down` | None | Uses the configured upstream. Available from the palette and buttons. |
 | Push | `Cmd-Option-Up` | None | Opens upstream setup when required. Available from the palette and buttons. |
 | Open commit dialog | `Cmd-Option-Enter` | `Ctrl-Alt-Enter` | Review and submit in the dialog; `Cmd-Enter` / `Ctrl-Enter` still submits from the commit message input. |
+| Commit selected changes | None | None | Opens [Commit selected changes](commit-selected-changes.md) with staged changes ticked. Available from the palette, the commit form in Selected mode, and the changes panel's right-click menu. |
 | Stage all changes | `Cmd-Option-S` | `Ctrl-Alt-S` | Unresolved conflict markers still require confirmation. |
 | Unstage all changes | `Cmd-Option-U` | `Ctrl-Alt-U` | |
 | Create branch | `Cmd-Option-N` | `Ctrl-Alt-N` | Opens the branch creation dialog. |

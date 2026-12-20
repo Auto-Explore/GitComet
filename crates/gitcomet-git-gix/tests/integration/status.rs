@@ -532,6 +532,7 @@ struct ConflictStageFixture {
 }
 
 mod bare_repository;
+mod commit_selected;
 mod conflicts_and_mergetool;
 mod repository_operations;
 mod selective_stash;

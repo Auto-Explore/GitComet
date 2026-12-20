@@ -430,6 +430,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
         amend: false,
         push_after_commit: false,
         hooks: gitcomet_core::services::GitHooks::Run,
+        selection: None,
     });
 
     reduce(
@@ -443,6 +444,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
                 amend: false,
                 push_after_commit: false,
                 hooks: gitcomet_core::services::GitHooks::Run,
+                selection: None,
             },
             repo_id,
             result: Err(auth_error(
@@ -464,7 +466,8 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
                 message: "ship it".to_string(),
                 amend: false,
                 push_after_commit: false,
-                hooks: gitcomet_core::services::GitHooks::Run
+                hooks: gitcomet_core::services::GitHooks::Run,
+                selection: None,
             }
         }
     );
@@ -481,6 +484,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
         amend: true,
         push_after_commit: false,
         hooks: gitcomet_core::services::GitHooks::Skip,
+        selection: None,
     });
 
     reduce(
@@ -494,6 +498,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
                 amend: true,
                 push_after_commit: false,
                 hooks: gitcomet_core::services::GitHooks::Skip,
+                selection: None,
             },
             repo_id,
             result: Err(auth_error(
@@ -515,7 +520,8 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
                 message: "fixup".to_string(),
                 amend: true,
                 push_after_commit: false,
-                hooks: gitcomet_core::services::GitHooks::Skip
+                hooks: gitcomet_core::services::GitHooks::Skip,
+                selection: None,
             }
         }
     );
@@ -534,12 +540,14 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
         amend: false,
         push_after_commit: false,
         hooks: gitcomet_core::services::GitHooks::Skip,
+        selection: None,
     };
     state.repos[0].pending.commit_retry = Some(CommitRequest {
         message: "second".to_string(),
         amend: true,
         push_after_commit: false,
         hooks: gitcomet_core::services::GitHooks::Run,
+        selection: None,
     });
 
     reduce(
@@ -807,6 +815,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
                 amend: false,
                 push_after_commit: false,
                 hooks: gitcomet_core::services::GitHooks::Run,
+                selection: None,
             },
         },
     });
@@ -836,6 +845,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
             amend: false,
             push_after_commit: false,
             hooks: gitcomet_core::services::GitHooks::Run,
+            selection: None,
         })
     );
 
@@ -853,6 +863,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
                 amend: true,
                 push_after_commit: false,
                 hooks: gitcomet_core::services::GitHooks::Skip,
+                selection: None,
             },
         },
     });
@@ -885,6 +896,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
             amend: true,
             push_after_commit: false,
             hooks: gitcomet_core::services::GitHooks::Skip,
+            selection: None,
         })
     );
 }
@@ -1950,6 +1962,7 @@ fn a_shelving_commits_sign_in_retry_shelves_again() {
         amend: false,
         push_after_commit: true,
         hooks: gitcomet_core::services::GitHooks::Run,
+        selection: None,
     };
     let shelve = crate::model::SubmoduleShelve {
         paths: vec![std::path::PathBuf::from("vendor/lib")],

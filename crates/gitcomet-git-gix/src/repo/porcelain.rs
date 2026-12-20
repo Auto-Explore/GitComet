@@ -1245,8 +1245,29 @@ impl GixRepo {
         amend: bool,
         hooks: GitHooks,
     ) -> Result<()> {
+        self.commit_from_index_impl(message, identity, amend, hooks, None)
+    }
+
+    /// `git commit`, from the index file at `index` instead of the
+    /// repository's own when one is given.
+    pub(super) fn commit_from_index_impl(
+        &self,
+        message: &str,
+        identity: Option<&gitcomet_core::commit_identity::CommitIdentity>,
+        amend: bool,
+        hooks: GitHooks,
+        index: Option<&Path>,
+    ) -> Result<()> {
         let merge_in_progress = self.merge_in_progress_for_commit()?;
         let mut cmd = self.git_workdir_cmd();
+        if let Some(index) = index {
+            cmd.env("GIT_INDEX_FILE", index).args([
+                "-c",
+                "core.splitIndex=false",
+                "-c",
+                "core.fsmonitor=false",
+            ]);
+        }
         cmd.arg("commit");
         if amend {
             self.refuse_amending_annex_adjustment()?;
@@ -1317,6 +1338,7 @@ impl GixRepo {
             local_branch,
             pre_head,
             post_head: self.head_commit_id_impl()?,
+            staging_note: None,
         })
     }
 }

@@ -1095,6 +1095,7 @@ fn cancelled_action_uses_its_inner_log_refresh_without_an_extra_head_query() {
                     amend: false,
                     push_after_commit: false,
                     hooks: gitcomet_core::services::GitHooks::Run,
+                    selection: None,
                 },
                 repo_id: RepoId(1),
                 result: Err(cancelled()),

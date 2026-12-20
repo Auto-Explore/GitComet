@@ -42,6 +42,14 @@ pub(in crate::view) enum RootRequest {
         push_after_commit: bool,
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
     },
+    /// The checklist's answer: commit only `selection` in `repo_id` with
+    /// `message`.
+    CommitSelected {
+        repo_id: RepoId,
+        push_after: bool,
+        message: String,
+        selection: std::sync::Arc<gitcomet_core::stash::CommitSelection>,
+    },
     CloseRepoGroup(std::sync::Arc<super::RepoGroupClose>),
     CloseRepos {
         repo_ids: Vec<RepoId>,
@@ -420,6 +428,16 @@ impl GitCometView {
                 self.details_pane.update(cx, |pane, cx| {
                     let _ =
                         pane.commit_past_submodule_guard(repo_id, push_after_commit, shelve, cx);
+                });
+            }
+            RootRequest::CommitSelected {
+                repo_id,
+                push_after,
+                message,
+                selection,
+            } => {
+                self.details_pane.update(cx, |pane, cx| {
+                    let _ = pane.commit_selected(repo_id, push_after, message, selection, cx);
                 });
             }
             RootRequest::MirrorBranchFilter { query, options } => self

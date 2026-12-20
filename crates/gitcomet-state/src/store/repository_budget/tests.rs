@@ -183,6 +183,7 @@ fn pending_operation_prompts_pin_only_their_repository_until_dismissed() {
                 amend: false,
                 push_after_commit: false,
                 hooks: gitcomet_core::services::GitHooks::Run,
+                selection: None,
             },
         },
     ] {

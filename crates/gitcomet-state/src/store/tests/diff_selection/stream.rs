@@ -673,6 +673,7 @@ fn an_operation_that_closes_the_diff_ends_the_stream() {
                     amend: false,
                     push_after_commit: false,
                     hooks: gitcomet_core::services::GitHooks::Run,
+                    selection: None,
                 },
                 result: Ok(gitcomet_core::services::CommitOperationOutcome::default()),
             }),

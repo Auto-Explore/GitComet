@@ -103,19 +103,44 @@ fn staged_renames(
     Ok(renames)
 }
 
+/// What a snapshot is taken for; a commit may start before the first commit.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::repo) enum Purpose {
+    Stash,
+    Commit,
+}
+
+impl Purpose {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Stash => "stashing",
+            Self::Commit => "committing",
+        }
+    }
+}
+
 impl GixRepo {
     pub(in crate::repo) fn stash_snapshot_impl(
         &self,
         cancellation: &CancellationToken,
         restrict: Option<&StashRequest>,
+        purpose: Purpose,
     ) -> Result<StashSnapshot> {
         let repo = self.repo();
-        let head = crate::repo::history::gix_head_id_or_none(&repo)?
-            .ok_or_else(|| failure("Create an initial commit before stashing changes."))?;
+        let head = match crate::repo::history::gix_head_id_or_none(&repo)? {
+            Some(head) => Some(head),
+            None if purpose == Purpose::Commit => None,
+            None => {
+                return Err(failure("Create an initial commit before stashing changes."));
+            }
+        };
         let status = self.status_cancellable_impl(cancellation)?;
         let index = status::current_index(&repo)?;
         if index.entries().iter().any(|e| e.stage_raw() != 0) {
-            return Err(failure("Resolve conflicts before stashing changes."));
+            return Err(failure(format!(
+                "Resolve conflicts before {} changes.",
+                purpose.verb()
+            )));
         }
         let mut files = BTreeMap::<PathBuf, StashFile>::new();
         let included = |p: &Path| restrict.is_none_or(|r| r.selected.contains_key(p));
@@ -125,9 +150,10 @@ impl GixRepo {
         for entry in status.unstaged.iter().filter(|s| included(&s.path)) {
             files.entry(entry.path.clone()).or_default().unstaged = Some(entry.kind);
         }
-        if files
-            .values()
-            .any(|f| f.staged == Some(FileStatusKind::Renamed))
+        if let Some(head) = head
+            && files
+                .values()
+                .any(|f| f.staged == Some(FileStatusKind::Renamed))
         {
             let mut renames = staged_renames(&repo, head)?;
             for (path, file) in &mut files {
@@ -160,7 +186,7 @@ impl GixRepo {
                     )
                 }) {
                     return Err(failure(format!(
-                        "Cannot safely stash {} with its current index flags.",
+                        "Cannot safely use {} with its current index flags.",
                         path.display()
                     )));
                 }
@@ -169,8 +195,9 @@ impl GixRepo {
                     && file.worktree.is_some()
                 {
                     return Err(failure(format!(
-                        "Move the ignored file at {} before stashing its staged deletion.",
-                        path.display()
+                        "Move the ignored file at {} before {} its staged deletion.",
+                        path.display(),
+                        purpose.verb()
                     )));
                 }
             }
@@ -178,14 +205,16 @@ impl GixRepo {
         for path in nested {
             files.remove(&path);
         }
+        let head = head.unwrap_or_else(|| repo.object_hash().null());
         Ok(StashSnapshot {
             head: CommitId(oid_to_arc_str(&head)),
             files,
         })
     }
 
-    pub(super) fn validate_stash(&self, request: &StashRequest) -> Result<()> {
-        let current = self.stash_snapshot_impl(&CancellationToken::new(), Some(request))?;
+    pub(super) fn validate_stash(&self, request: &StashRequest, purpose: Purpose) -> Result<()> {
+        let current =
+            self.stash_snapshot_impl(&CancellationToken::new(), Some(request), purpose)?;
         if current.head != request.snapshot.head {
             return Err(failure("HEAD changed since the stash was prepared."));
         }

@@ -119,6 +119,7 @@ fn a_submodule_commit_is_recorded_in_the_parent_with_the_parents_identity() {
             amend: false,
             push_after_commit: false,
             hooks: GitHooks::Run,
+            selection: None,
         },
         parent_message: "Bump child".into(),
         shelve: None,

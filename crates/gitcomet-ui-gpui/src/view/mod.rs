@@ -449,6 +449,7 @@ pub use mod_helpers::{
     FocusedMergetoolLabels, FocusedMergetoolViewConfig, GitCometView, GitCometViewConfig,
     GitCometViewMode, InitialRepositoryLaunchMode, StartupCrashReport, WorkspaceBootstrap,
 };
+pub(crate) use panels::initialize_commit_mode;
 use panels::{
     ActionBarView, BottomStatusBarView, CommitMenuRefs, HistoryMenuRef, PopoverHost,
     PopoverHostInit, RepoTabsBarView, action_bar_density, action_bar_height,

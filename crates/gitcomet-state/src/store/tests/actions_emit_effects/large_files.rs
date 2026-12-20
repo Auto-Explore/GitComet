@@ -588,11 +588,13 @@ fn review_commit_and_amend_push_wait_for_running_push() {
             amend,
             push_after_commit: true,
             hooks: gitcomet_core::services::GitHooks::Run,
+            selection: None,
         });
         let result = Ok(gitcomet_core::services::CommitOperationOutcome {
             local_branch: Some("adjusted/main(unlocked)".into()),
             pre_head: None,
             post_head: Some(CommitId("2222222222222222222222222222222222222222".into())),
+            staging_note: None,
         });
         let message = InternalMsg::CommitFinished {
             shelve: None,
@@ -601,6 +603,7 @@ fn review_commit_and_amend_push_wait_for_running_push() {
                 amend,
                 push_after_commit: true,
                 hooks: gitcomet_core::services::GitHooks::Run,
+                selection: None,
             },
             repo_id,
             result,
@@ -964,6 +967,7 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
         amend: false,
         push_after_commit: true,
         hooks: gitcomet_core::services::GitHooks::Run,
+        selection: None,
     });
     let effects = reduce(
         &mut repos,
@@ -976,12 +980,14 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
                 amend: false,
                 push_after_commit: true,
                 hooks: gitcomet_core::services::GitHooks::Run,
+                selection: None,
             },
             repo_id,
             result: Ok(gitcomet_core::services::CommitOperationOutcome {
                 local_branch: context.local_branch.clone(),
                 pre_head: None,
                 post_head: context.post_head.clone(),
+                staging_note: None,
             }),
         }),
     );

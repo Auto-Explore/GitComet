@@ -549,6 +549,9 @@ pub struct CommitOperationOutcome {
     pub local_branch: Option<String>,
     pub pre_head: Option<CommitId>,
     pub post_head: Option<CommitId>,
+    /// Set when the commit exists but the staging area could not be brought
+    /// up to date after it. The commit must not be retried.
+    pub staging_note: Option<String>,
 }
 
 /// What [`GitRepository::reword_commit_with_output`] did.
@@ -1696,6 +1699,32 @@ pub trait GitRepository: Send + Sync {
         Err(Error::new(ErrorKind::Unsupported("selective stash")))
     }
     fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>>;
+
+    /// The changes a selected commit picks from: [`Self::stash_snapshot`],
+    /// also before the first commit, when `head` is the null id.
+    fn commit_selection_snapshot(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::stash::StashSnapshot> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit selected changes",
+        )))
+    }
+    /// Commits only the ticked changes, or adds them to the last commit with
+    /// `amend`. Other staged entries stay staged and the working folder is
+    /// never written. Refuses when the files changed since the snapshot.
+    fn commit_selected(
+        &self,
+        _selection: &crate::stash::CommitSelection,
+        _message: &str,
+        _identity: Option<&crate::commit_identity::CommitIdentity>,
+        _hooks: GitHooks,
+        _amend: bool,
+    ) -> Result<CommitOperationOutcome> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit selected changes",
+        )))
+    }
 
     /// Apply the captured stash commit even if the reflog changes during the operation.
     fn stash_apply(&self, commit: &CommitId) -> Result<()>;

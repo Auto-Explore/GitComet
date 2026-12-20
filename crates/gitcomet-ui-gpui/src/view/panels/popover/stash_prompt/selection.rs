@@ -128,6 +128,13 @@ impl Selection {
                     }
                 }
             }
+            StashSeed::Commit { .. } => {
+                for (path, file) in &snapshot.files {
+                    if file.staged.is_some() {
+                        selection.set_area(path, file, DiffArea::Staged, true, None);
+                    }
+                }
+            }
         }
         selection
     }
@@ -153,7 +160,7 @@ impl Selection {
 
     pub fn disabled_reason(&self) -> Option<&'static str> {
         if self.files.is_empty() {
-            return Some("Select changes to stash.");
+            return Some("Select changes.");
         }
         if !self.errors.is_empty() {
             return Some("Some selected changes could not be read. Refresh or deselect them.");

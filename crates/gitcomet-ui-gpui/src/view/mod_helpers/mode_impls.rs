@@ -133,13 +133,20 @@ pub(crate) enum StashSeed {
         area: DiffArea,
         paths: gitcomet_state::msg::RepoPathList,
     },
+    /// The same checklist, choosing changes to commit in `repo_id` with
+    /// `message` instead of changes to stash. Staged changes start ticked.
+    Commit {
+        repo_id: RepoId,
+        push_after: bool,
+        message: String,
+    },
 }
 
 impl StashSeed {
     pub(crate) fn repository(&self, active: Option<RepoId>) -> Option<RepoId> {
         match self {
             Self::All => active,
-            Self::Selected { repo_id, .. } => Some(*repo_id),
+            Self::Selected { repo_id, .. } | Self::Commit { repo_id, .. } => Some(*repo_id),
         }
     }
 }

@@ -998,6 +998,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
         amend: false,
         push_after_commit: true,
         hooks: gitcomet_core::services::GitHooks::Run,
+        selection: None,
     });
 
     let effects = reduce(
@@ -1011,12 +1012,14 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
                 amend: false,
                 push_after_commit: true,
                 hooks: gitcomet_core::services::GitHooks::Run,
+                selection: None,
             },
             repo_id,
             result: Ok(gitcomet_core::services::CommitOperationOutcome {
                 local_branch: Some("main".to_string()),
                 pre_head: Some(CommitId("1111111111111111111111111111111111111111".into())),
                 post_head: Some(CommitId("2222222222222222222222222222222222222222".into())),
+                staging_note: None,
             }),
         }),
     );
@@ -1041,6 +1044,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
         amend: false,
         push_after_commit: true,
         hooks: gitcomet_core::services::GitHooks::Run,
+        selection: None,
     });
 
     let effects = reduce(
@@ -1054,6 +1058,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
                 amend: false,
                 push_after_commit: true,
                 hooks: gitcomet_core::services::GitHooks::Run,
+                selection: None,
             },
             repo_id,
             result: Err(Error::new(ErrorKind::Backend("commit boom".to_string()))),
@@ -1089,6 +1094,7 @@ fn a_finished_commit_pushes_by_its_own_request_not_the_latest_one() {
         amend: false,
         push_after_commit: true,
         hooks: GitHooks::Skip,
+        selection: None,
     };
     for request in [
         first.clone(),
@@ -1097,6 +1103,7 @@ fn a_finished_commit_pushes_by_its_own_request_not_the_latest_one() {
             amend: false,
             push_after_commit: false,
             hooks: GitHooks::Run,
+            selection: None,
         },
     ] {
         reduce(
@@ -1119,6 +1126,7 @@ fn a_finished_commit_pushes_by_its_own_request_not_the_latest_one() {
                 local_branch: Some("main".to_string()),
                 pre_head: Some(CommitId("1111111111111111111111111111111111111111".into())),
                 post_head: Some(CommitId("2222222222222222222222222222222222222222".into())),
+                staging_note: None,
             }),
         }),
     );
@@ -1171,6 +1179,7 @@ fn skipped_hooks_follow_the_commit_to_the_push_after_it() {
                 message: "wip".to_string(),
                 push_after_commit: true,
                 hooks: GitHooks::Skip,
+                selection: None,
             },
         },
     );
@@ -1207,12 +1216,14 @@ fn skipped_hooks_follow_the_commit_to_the_push_after_it() {
                 message: "wip".to_string(),
                 push_after_commit: true,
                 hooks: GitHooks::Skip,
+                selection: None,
             },
             repo_id,
             result: Ok(gitcomet_core::services::CommitOperationOutcome {
                 local_branch: Some("main".to_string()),
                 pre_head: Some(CommitId("1111111111111111111111111111111111111111".into())),
                 post_head: Some(CommitId("2222222222222222222222222222222222222222".into())),
+                staging_note: None,
             }),
         }),
     );

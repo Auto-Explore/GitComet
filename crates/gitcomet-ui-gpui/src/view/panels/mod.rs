@@ -1098,6 +1098,8 @@ pub(in crate::view) use layout::commit_reword_availability;
 #[cfg(test)]
 pub(in crate::view) use layout::commit_reword_blocker;
 pub(in crate::view) use layout::commit_reword_submittable;
+pub(crate) use layout::initialize_commit_mode;
+pub(in crate::view) use layout::selected_commit_unavailable;
 pub(super) use popover::{PopoverHost, PopoverHostInit};
 #[cfg(feature = "benchmarks")]
 pub(in crate::view) use popover::{benchmark_branch_checkout_rows, benchmark_workspace_rows};

@@ -1,5 +1,6 @@
 //! The commit message form: submit gating, submission, and the commit box.
 
+use super::commit_mode::{CommitMode, selected_commit_disabled_reason};
 use super::*;
 use crate::view::pending_commit::PendingCommit;
 use gitcomet_core::domain::short_commit_id;
@@ -9,9 +10,9 @@ use gitcomet_state::model::SubmoduleParentTab;
 /// The commit options a submit carries.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct CommitOptions {
-    pub(super) amend: bool,
-    pub(super) push_after: bool,
-    pub(super) skip_hooks: bool,
+    pub(in crate::view) amend: bool,
+    pub(in crate::view) push_after: bool,
+    pub(in crate::view) skip_hooks: bool,
 }
 
 impl CommitOptions {
@@ -24,11 +25,24 @@ impl CommitOptions {
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
         parent_message: Option<String>,
     ) -> Msg {
+        self.selected_msg(repo_id, message, shelve, parent_message, None)
+    }
+
+    /// [`Self::msg`], committing only `selection` when there is one.
+    pub(in crate::view) fn selected_msg(
+        self,
+        repo_id: RepoId,
+        message: String,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        parent_message: Option<String>,
+        selection: Option<std::sync::Arc<gitcomet_core::stash::CommitSelection>>,
+    ) -> Msg {
         let request = gitcomet_state::model::CommitRequest {
             message,
             amend: self.amend,
             push_after_commit: self.push_after,
             hooks: GitHooks::from_skip(self.skip_hooks),
+            selection,
         };
         if let Some(parent_message) = parent_message {
             return Msg::CommitLinked {
@@ -50,7 +64,7 @@ impl CommitOptions {
 
     /// The commit button's label and tooltip. Skipped hooks show on the button
     /// itself, since the choice outlasts the commit it was made for.
-    pub(super) fn button_text(self) -> (&'static str, &'static str) {
+    pub(in crate::view) fn button_text(self) -> (&'static str, &'static str) {
         match (self.amend, self.push_after, self.skip_hooks) {
             (false, false, false) => ("Commit", "Commit staged changes"),
             (false, true, false) => ("Commit & Push", "Commit staged changes and push"),
@@ -201,18 +215,34 @@ impl DetailsPaneView {
     }
 
     fn commit_form_disabled_reason(&self, message: &str) -> Option<&'static str> {
+        self.disabled_reason_for(CommitMode::Staged, Some(message))
+    }
+
+    /// Why the form cannot commit in `mode`. Selected mode checks `message`
+    /// only when it is given.
+    pub(super) fn disabled_reason_for(
+        &self,
+        mode: CommitMode,
+        message: Option<&str>,
+    ) -> Option<&'static str> {
         let Some(repo) = self.active_repo() else {
             return Some(OPEN_REPO_REASON);
         };
         if repo.is_bare() {
             return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
         }
-        commit_disabled_reason(
-            repo,
-            self.pending_commits.contains_key(&repo.id),
-            self.commit_amend_enabled,
-            message,
-        )
+        let pending = self.pending_commits.contains_key(&repo.id);
+        match mode {
+            CommitMode::Staged => commit_disabled_reason(
+                repo,
+                pending,
+                self.commit_amend_enabled,
+                message.unwrap_or_default(),
+            ),
+            CommitMode::Selected => {
+                selected_commit_disabled_reason(repo, pending, self.commit_amend_enabled, message)
+            }
+        }
     }
 
     pub(super) fn can_submit_commit(&self, message: &str) -> bool {
@@ -231,6 +261,15 @@ impl DetailsPaneView {
         let Some(repo) = self.active_repo() else {
             return false;
         };
+        if self.effective_commit_mode(cx) == CommitMode::Selected {
+            if self
+                .disabled_reason_for(CommitMode::Selected, None)
+                .is_none()
+            {
+                self.open_commit_selection(push_after_commit, window, cx);
+            }
+            return false;
+        }
         let message = self.commit_message_editor.read(cx).text(cx);
         if !self.can_submit_commit(&message) {
             return false;
@@ -265,12 +304,27 @@ impl DetailsPaneView {
         shelve: Option<gitcomet_state::model::SubmoduleShelve>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.dispatch_commit_with(push_after_commit, shelve, None, cx)
+    }
+
+    /// Commits the form's message, only `selection` when there is one.
+    pub(super) fn dispatch_commit_with(
+        &mut self,
+        push_after_commit: bool,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        selection: Option<std::sync::Arc<gitcomet_core::stash::CommitSelection>>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         let Some(repo_id) = self.active_repo_id() else {
             return false;
         };
         let message = self.commit_message_editor.read(cx).text(cx);
         let options = self.commit_options(push_after_commit);
-        if !self.can_submit_commit(&message) {
+        let mode = match selection {
+            Some(_) => CommitMode::Selected,
+            None => CommitMode::Staged,
+        };
+        if self.disabled_reason_for(mode, Some(&message)).is_some() {
             return false;
         }
 
@@ -283,14 +337,20 @@ impl DetailsPaneView {
         );
         pending.parent_message = parent_message.clone().map(SharedString::from);
         self.pending_commits.insert(repo_id, pending);
-        self.store.dispatch(options.msg(
+        self.store.dispatch(options.selected_msg(
             repo_id,
             message.trim().to_string(),
             shelve,
             parent_message,
+            selection,
         ));
         cx.notify();
         true
+    }
+
+    /// The options a commit from the form uses now.
+    pub(in crate::view) fn commit_options_for(&self, push_after: bool) -> CommitOptions {
+        self.commit_options(push_after)
     }
 
     fn commit_options(&self, push_after: bool) -> CommitOptions {
@@ -336,8 +396,7 @@ impl DetailsPaneView {
         let commit_in_flight = self
             .active_repo()
             .is_some_and(|repo| repo.commit_in_flight > 0);
-        let disabled_reason =
-            self.commit_form_disabled_reason(&self.commit_message_editor.read(cx).text(cx));
+        let (mode, disabled_reason) = self.commit_button_state(cx);
         let repo_key = self.active_repo_id().map(|id| id.0).unwrap_or(0);
         let icon_color = theme.colors.accent.foreground;
         let icon = |path: &'static str| svg_icon(path, icon_color, scaled_px(14.0));
@@ -346,8 +405,8 @@ impl DetailsPaneView {
         };
         let options = self.commit_options(false);
         let amend = options.amend;
-        let (commit_label, commit_tooltip) = options.button_text();
-        let (push_label, push_tooltip) = self.commit_options(true).button_text();
+        let (commit_label, commit_tooltip) = mode.button_text(options);
+        let (push_label, push_tooltip) = mode.button_text(self.commit_options(true));
         // Looked up once for the toggle, the parent message and the tooltips.
         let parent_record = self.form_parent_record();
         let child = self.active_repo_id();
@@ -539,6 +598,7 @@ impl DetailsPaneView {
             .flex()
             .flex_col()
             .gap_2()
+            .child(self.commit_mode_switch(cx))
             .child(message_card)
             .when_some(parent_card, |form, card| form.child(card))
             .child(

@@ -297,6 +297,7 @@ impl GitCometView {
             }),
             sequencer_busy: repo.is_some_and(|repo| repo.sequencer_actions_in_flight > 0),
             unresolved_conflicts: repo.is_some_and(|repo| repo.has_unstaged_conflicts),
+            selected_commit_unavailable: repo.and_then(super::panels::selected_commit_unavailable),
             push_with_tags_unavailable: [tags; 2],
             remote_web_page_unavailable: repo
                 .filter(|_| wanted(Needs::RemoteWebPage))

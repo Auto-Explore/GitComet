@@ -47,6 +47,7 @@ fn request(message: &str, push: bool) -> CommitRequest {
         amend: false,
         push_after_commit: push,
         hooks: GitHooks::Skip,
+        selection: None,
     }
 }
 
@@ -55,6 +56,7 @@ fn outcome(head: &str) -> CommitOperationOutcome {
         local_branch: Some("main".into()),
         pre_head: Some(CommitId(format!("{head}-before").into())),
         post_head: Some(CommitId(head.into())),
+        staging_note: None,
     }
 }
 

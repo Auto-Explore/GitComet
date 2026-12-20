@@ -463,6 +463,7 @@ fn commit_options_carry_the_hook_choice_to_commit_and_amend() {
                                 amend: sent_amend,
                                 push_after_commit,
                                 hooks,
+                                selection: None,
                             },
                     } => {
                         assert_eq!(sent_amend, amend, "{options:?}");
@@ -870,4 +871,130 @@ fn status_section_action_selection_prefers_explicit_selection_over_active_row() 
         }
     );
     assert_eq!(action_selection.popover_path(), None);
+}
+
+#[test]
+fn commit_mode_keys_round_trip_and_unknown_keys_mean_staged() {
+    use super::commit_mode::CommitMode;
+    for mode in CommitMode::ALL {
+        assert_eq!(CommitMode::parse(Some(mode.key())), mode);
+    }
+    assert_eq!(CommitMode::parse(Some("index")), CommitMode::Staged);
+    assert_eq!(CommitMode::parse(None), CommitMode::Staged);
+}
+
+#[gpui::test]
+fn the_saved_commit_mode_seeds_the_shared_setting_once(cx: &mut gpui::TestAppContext) {
+    use super::commit_mode::{CommitMode, chosen_commit_mode, initialize_commit_mode};
+    cx.update(|app| {
+        let saved = |key: &str| gitcomet_state::session::UiSession {
+            commit_mode: Some(key.to_string()),
+            ..Default::default()
+        };
+        initialize_commit_mode(&saved("selected"), app);
+        assert_eq!(chosen_commit_mode(app), CommitMode::Selected);
+        // Another window opening later keeps the choice already in force.
+        initialize_commit_mode(&saved("staged"), app);
+        assert_eq!(chosen_commit_mode(app), CommitMode::Selected);
+    });
+}
+
+#[gpui::test]
+fn selected_mode_commits_unstaged_changes_but_a_merge_or_conflict_forces_staged(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::commit_mode::{CommitMode, CommitModeSetting};
+    let unstaged_only = || {
+        repo_with_status(RepoStatus {
+            staged: Arc::new(Vec::new()),
+            unstaged: Arc::new(vec![file_status("edit.txt", FileStatusKind::Modified)]),
+        })
+    };
+    let mut merging = unstaged_only();
+    merging.merge_commit_message = Loadable::Ready(Some("Merge branch 'topic'".into()));
+    let conflicted = repo_with_status(RepoStatus {
+        staged: Arc::new(Vec::new()),
+        unstaged: Arc::new(vec![file_status("both.txt", FileStatusKind::Conflicted)]),
+    });
+    let clean = repo_with_status(RepoStatus {
+        staged: Arc::new(Vec::new()),
+        unstaged: Arc::new(Vec::new()),
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
+    let cases = [
+        (unstaged_only(), CommitMode::Selected, None),
+        (
+            merging,
+            CommitMode::Staged,
+            Some("Selected changes is off during a merge"),
+        ),
+        (
+            conflicted,
+            CommitMode::Staged,
+            Some("Resolve conflicts before committing selected changes."),
+        ),
+        (
+            clean,
+            CommitMode::Selected,
+            Some("There are no changes to commit."),
+        ),
+    ];
+    for (repo, effective, reason) in cases {
+        cx.update(|_window, app| {
+            gitcomet_ui_kit::globals::set(app, CommitModeSetting(CommitMode::Selected));
+            let pane = view.read(app).details_pane.clone();
+            pane.update(app, |pane, cx| {
+                pane.state = Arc::new(AppState {
+                    active_repo: Some(repo.id),
+                    repos: vec![repo.clone()],
+                    ..AppState::test_default()
+                });
+                assert_eq!(pane.effective_commit_mode(cx), effective);
+                let actual = pane.disabled_reason_for(CommitMode::Selected, None);
+                match reason {
+                    Some(reason) => assert!(
+                        actual.is_some_and(|actual| actual.starts_with(reason)),
+                        "{actual:?}"
+                    ),
+                    None => assert_eq!(actual, None),
+                }
+                if effective == CommitMode::Selected {
+                    // Staged mode still wants staged changes.
+                    assert!(!pane.can_submit_commit("message"));
+                }
+            });
+        });
+    }
+}
+
+#[gpui::test]
+fn a_checklist_answer_for_a_tab_no_longer_active_commits_nothing(cx: &mut gpui::TestAppContext) {
+    let repo = repo_with_status(RepoStatus {
+        staged: Arc::new(Vec::new()),
+        unstaged: Arc::new(vec![file_status("edit.txt", FileStatusKind::Modified)]),
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
+    cx.update(|_window, app| {
+        let pane = view.read(app).details_pane.clone();
+        pane.update(app, |pane, cx| {
+            pane.state = Arc::new(AppState {
+                active_repo: Some(repo.id),
+                repos: vec![repo],
+                ..AppState::test_default()
+            });
+            let selection = Arc::new(gitcomet_core::stash::CommitSelection {
+                snapshot: Arc::new(gitcomet_core::stash::StashSnapshot {
+                    head: CommitId("1111".into()),
+                    files: Default::default(),
+                }),
+                selected: Default::default(),
+            });
+            let other_tab = RepoId(2);
+            assert!(!pane.commit_selected(other_tab, false, "late".into(), selection, cx));
+            assert!(pane.pending_commits.is_empty());
+            assert_eq!(pane.commit_form_message(cx), "");
+        });
+    });
 }

@@ -544,6 +544,9 @@ Click **Stash** to save the checked changes and remove them locally. Unchecked
 edits stay in place. If you later apply the stash while the same file still
 has local edits, Git can refuse to overwrite them.
 
+The same checklist can commit the ticked changes instead. See
+[Commit selected changes](commit-selected-changes.md).
+
 ## Rows that extensions add
 
 Each row an extension adds fits on one line. The icon and name come first,

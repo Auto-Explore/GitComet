@@ -229,20 +229,14 @@ pub(super) fn model(
                 }),
             }),
         };
-        items.push(ContextMenuItem::Entry {
-            label: format!("Stash selected changes ({selected_count})").into(),
-            icon: Some(crate::view::icons::STASH_ICON_PATH.into()),
-            shortcut: None,
-            disabled_reason: (paths.is_empty())
-                .then_some("Select at least one change to stash.".into()),
-            action: Box::new(ContextMenuAction::OpenPopover {
-                kind: PopoverKind::StashPrompt(StashSeed::Selected {
-                    repo_id,
-                    area,
-                    paths: paths.clone(),
-                }),
-            }),
-        });
+        items.extend(stash_and_commit_entries(
+            this,
+            repo_id,
+            repo,
+            area,
+            paths.clone(),
+            cx,
+        ));
     }
 
     // Unstaged lists only: Discard shares Ctrl/Cmd+U with the staged list's
@@ -331,6 +325,47 @@ pub(super) fn model(
         items.push(delete_entry(this, repo, area, paths, use_selection));
     }
     ContextMenuModel::new(items).with_extension_slot(extension_slot)
+}
+
+/// Stash the picked changes, or commit picked changes, from the checklist.
+fn stash_and_commit_entries(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    area: DiffArea,
+    paths: RepoPathList,
+    cx: &gpui::Context<PopoverHost>,
+) -> [ContextMenuItem; 2] {
+    let stash = ContextMenuItem::Entry {
+        label: format!("Stash selected changes ({})", paths.len()).into(),
+        icon: Some(crate::view::icons::STASH_ICON_PATH.into()),
+        shortcut: None,
+        disabled_reason: (paths.is_empty())
+            .then_some("Select at least one change to stash.".into()),
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::StashPrompt(StashSeed::Selected {
+                repo_id,
+                area,
+                paths,
+            }),
+        }),
+    };
+    let commit = ContextMenuItem::Entry {
+        label: "Commit selected changes…".into(),
+        icon: Some("icons/check.svg".into()),
+        shortcut: None,
+        disabled_reason: repo
+            .and_then(crate::view::panels::layout::selected_commit_unavailable)
+            .map(Into::into),
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::StashPrompt(StashSeed::Commit {
+                repo_id,
+                push_after: false,
+                message: this.details_pane.read(cx).commit_form_message(cx),
+            }),
+        }),
+    };
+    [stash, commit]
 }
 
 fn delete_entry(
