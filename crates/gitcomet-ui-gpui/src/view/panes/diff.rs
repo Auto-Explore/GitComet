@@ -28,6 +28,7 @@ mod preview;
 mod review_navigation;
 mod row_selection;
 mod scroll;
+mod search_landing;
 pub(in crate::view) mod services;
 pub(in crate::view) mod stream;
 pub(in crate::view) use preview::{
@@ -39,6 +40,7 @@ pub(in crate::view) mod submodule_summary;
 mod surface;
 mod text_format;
 pub(in crate::view) use file_place::FileList;
+pub(in crate::view) use search_landing::SearchLanding;
 pub(in crate::view) use text_format::TextEncodingMenuState;
 
 // The editor's free functions are exercised directly by the panel tests; the

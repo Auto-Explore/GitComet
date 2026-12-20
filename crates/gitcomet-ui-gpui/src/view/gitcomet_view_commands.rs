@@ -5,9 +5,9 @@ use super::{
     AnnexPopoverKind, AnnexPrompt, BranchPickerPurpose, CloseWindow, DecreaseUiScale, DiffArea,
     DiffPlacement, DiffViewMode, GitCometView, GitFlowPopoverKind, IncreaseUiScale, Loadable, Msg,
     NewWindow, OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoId,
-    RepoPopoverKind, ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit,
-    Window, WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
-    head_is_detached, preference_sync, push_request,
+    RepoPopoverKind, ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleDeepSearch,
+    ToggleRevealCommit, Window, WorktreePopoverKind, command_palette, components,
+    head_branch_has_live_upstream, head_is_detached, preference_sync, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::panels::popover::git_flow::availability as git_flow_availability;
@@ -413,9 +413,9 @@ impl GitCometView {
             Command::OpenActiveViewSearch => {
                 cx.defer(|cx| cx.dispatch_action(&OpenActiveViewSearch))
             }
-            // Routed through the action so this takes the same path — and the
-            // same availability gate — as the hotkey.
+            // Through the actions: the hotkeys' path and availability gate.
             Command::RevealCommit => cx.defer(|cx| cx.dispatch_action(&ToggleRevealCommit)),
+            Command::DeepSearch => cx.defer(|cx| cx.dispatch_action(&ToggleDeepSearch)),
             // The app-level `CheckForUpdates` and `InitializeRepository` actions
             // only have handlers on macOS, so these call what the menus call.
             Command::CheckForUpdates => self.check_for_updates_manually(cx),

@@ -953,7 +953,7 @@ fn remove_repo(
     retire::retire_repository(state, repos, repo_id);
     let closed_repo = state.repos.remove(removed_repo_ix);
     state.bump_repo_tabs_rev();
-    closed_repo.history_state.cancel_pending_reads();
+    closed_repo.cancel_pending_reads();
     let mut recent = Vec::new();
     if record_recent && !closed_repo.is_provisional_external_drop_open() {
         recent.push(RecentRepoChange::Promote(closed_repo.spec.workdir));
@@ -1048,7 +1048,7 @@ pub(super) fn close_repos(
     state.repos.retain(|repo| {
         let keep = !close_ids.contains(&repo.id);
         if !keep {
-            repo.history_state.cancel_pending_reads();
+            repo.cancel_pending_reads();
         }
         keep
     });
@@ -1809,7 +1809,7 @@ fn discard_failed_repo_open(
         let adjacent_repo = was_active
             .then(|| state.adjacent_after_close(repo_id))
             .flatten();
-        state.repos[ix].history_state.cancel_pending_reads();
+        state.repos[ix].cancel_pending_reads();
         state.repos.remove(ix);
         state.bump_repo_tabs_rev();
         if was_active {

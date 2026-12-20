@@ -77,6 +77,7 @@ pub(super) fn has_unfinished_operation(repo: &RepoState) -> bool {
         || matches!(repo.auto_fetch.status, AutoFetchStatus::Running)
         || repo.diff_state.edit_mode
         || repo.conflict_state.conflict_session.is_some()
+        || repo.deep_search.is_running()
 }
 
 pub(super) fn cold_repositories(

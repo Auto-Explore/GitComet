@@ -990,12 +990,10 @@ impl AppStore {
                 TaskExecutor::shared_for_store(StoreExecutorPool::Signatures, 1);
             let session_persist_executor =
                 TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
-            // Find scans read all of history, so each window gets its own.
             #[allow(unused_mut)]
-            let mut history_find_executor: std::sync::LazyLock<TaskExecutor> =
-                std::sync::LazyLock::new(|| {
-                    TaskExecutor::named(crate::history_find::HISTORY_FIND_THREAD, 1)
-                });
+            let mut history_find_executor = executor::history_find_queue();
+            #[allow(unused_mut)]
+            let mut deep_search_executor = executor::deep_search_queue();
             #[allow(unused_mut)]
             let mut store_filesystem_executor = scope.own_queue();
             let filesystem_executor = match store_filesystem_executor.as_ref() {
@@ -1156,6 +1154,7 @@ impl AppStore {
                         metadata_executor: &metadata_executor,
                         signature_executor: &signature_executor,
                         history_find_executor: &history_find_executor,
+                        deep_search_executor: &deep_search_executor,
                         session_persist_executor: &session_persist_executor,
                         filesystem_executor,
                     },
@@ -1275,13 +1274,13 @@ impl AppStore {
             drop(command_rx);
             repos.clear();
             for repo in &thread_state.read().unwrap_or_else(|e| e.into_inner()).repos {
-                repo.history_state.cancel_pending_reads();
+                repo.cancel_pending_reads();
             }
             repo_monitors.stop_all();
             #[cfg(any(test, feature = "test-support"))]
             {
                 repo_load_executor.join_workers();
-                for executor in [&mut interactive_executor, &mut worktree_scan_executor, &mut history_find_executor]
+                for executor in [&mut interactive_executor, &mut worktree_scan_executor, &mut history_find_executor, &mut deep_search_executor]
                     .into_iter()
                     .chain(store_filesystem_executor.as_mut())
                     .filter_map(std::sync::LazyLock::get_mut)

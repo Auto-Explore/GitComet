@@ -17,7 +17,8 @@ use super::{
     RenderedPreviewKind, RenderedPreviewMode, RepoId, UniformListScrollHandle, point, px,
 };
 
-/// Scroll state shared across file previews, reloads and the Edit toggle.
+/// Scroll state shared across file previews, reloads, the Edit toggle and
+/// Deep search landings.
 #[derive(Default)]
 pub(in crate::view) struct FileScrollState {
     /// Rendered previews restore a pixel offset. Text views hold a source line.
@@ -26,6 +27,8 @@ pub(in crate::view) struct FileScrollState {
     pub(in crate::view) preview_list: DiffListBuilt,
     /// The editor's place, read before Cancel blanks the buffer.
     pub(in crate::view) leaving_editor: Option<FilePlace>,
+    /// A Deep search hit waiting for its file to be on screen.
+    pub(in crate::view) landing: Option<super::SearchLanding>,
 }
 
 /// The top of a file view: a source line, and how far past its top the

@@ -151,6 +151,7 @@ actions!(
         ToggleCommandPalette,
         CommandPaletteDismiss,
         ToggleRevealCommit,
+        ToggleDeepSearch,
         LocateFileInExplorer,
         OpenRemoteInBrowser,
         FocusNextReviewPane,
@@ -319,6 +320,7 @@ mod large_file_card;
 #[cfg(any(test, target_os = "linux", target_os = "freebsd"))]
 mod linux_desktop_integration;
 use gitcomet_markdown as markdown_preview;
+mod deep_search;
 mod markdown_disclosures;
 mod markdown_interaction;
 mod menu_presentation;

@@ -281,6 +281,7 @@ impl Msg {
             | Self::DiffSession(..)
             | Self::HistoryAuthors(..)
             | Self::HistoryFind(..)
+            | Self::DeepSearch(..)
             | Self::OpenRepo(..)
             | Self::OpenRepoFromExternalDrop(..)
             | Self::AcknowledgeRepoOpenFailures { .. }

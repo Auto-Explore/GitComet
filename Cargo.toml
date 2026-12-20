@@ -182,6 +182,8 @@ gix-quote = "0.10.2"
 gix-validate = "0.13.2"
 hmac = "0.13.0"
 glob = "0.3.4"
+# Deep search include/exclude patterns; from ripgrep, shares its regex stack.
+globset = { version = "0.4.22", default-features = false }
 gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
 gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", features = ["font-kit"] }
 gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }

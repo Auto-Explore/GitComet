@@ -288,6 +288,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::DiffSession(message) => diff_session(message),
         Msg::HistoryAuthors(..) => PLAIN,
         Msg::HistoryFind(..) => PLAIN,
+        Msg::DeepSearch(..) => PLAIN,
         Msg::OpenRepo(..) => GIT.control().prepares(PATHS_AND_QUERIES),
         Msg::OpenRepoFromExternalDrop(..) => GIT.control().prepares(PATHS_AND_QUERIES),
         Msg::AcknowledgeRepoOpenFailures { .. } => PLAIN,

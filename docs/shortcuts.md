@@ -32,6 +32,7 @@ These shortcuts apply in the normal GitComet window.
 | Open a repository | `Cmd-O` | `Ctrl-O` | |
 | Open a workspace | `Cmd-Shift-R` | `Ctrl-Shift-R` | Lists saved workspaces. In an empty window the chosen workspace opens there; otherwise its own window is focused or opened. Also in the command palette and the app menu. |
 | Go to a commit | `Cmd-G` | `Ctrl-G` | Opens the Go to dialog. Accepts a full or short SHA (4+ characters, unique), a branch, a tag, or any revision such as `HEAD~3`; matches are exact. In an embedded terminal the shell keeps `Ctrl-G`. |
+| Deep search | `Cmd-Shift-F` | `Ctrl-Shift-F` | Searches file paths, file contents, commit messages and the lines commits changed, in this worktree or all of them. Typing searches everything but commit changes; Enter adds them. Escape hides the dialog and the search goes on: the status bar shows its progress, and clicking it brings the results back. See [Deep search](deep-search.md). |
 | Toggle open and recently closed repositories | `Ctrl-Shift-A`, `Cmd-Shift-A`, `Cmd-Shift-O`, `Cmd-Option-O` | `Ctrl-Shift-A`, `Ctrl-Shift-O` | In an embedded terminal on Windows/Linux, `Ctrl-Shift-A` keeps its terminal “Select All” behavior. |
 | Open active repository in external code editor | `Cmd-Shift-E` | `Ctrl-Shift-E` | Only active when an external code editor is configured. |
 | Show the open file in the file explorer | `Cmd-Shift-L` | `Ctrl-Shift-L` | Switches the sidebar to Files, expands the folders leading to the file, and scrolls it into view. |
@@ -57,7 +58,7 @@ Additional window-management shortcuts:
 ## Repository and layout shortcuts
 
 These shortcuts apply in a normal repository window, including from text inputs.
-They are inactive while a menu, dialog, command palette, Go to dialog, or recent-documents picker is open.
+They are inactive while a menu, dialog, command palette, Go to dialog, Deep search dialog, or recent-documents picker is open.
 A focused embedded terminal keeps these keys for its shell or TUI, except for the
 terminal toggle and shortcut cheat sheet (use their shifted terminal variants on Windows/Linux). Repository availability checks and confirmations
 are the same as when running the corresponding command from the palette.
@@ -67,7 +68,6 @@ that chord (AltGr-S is `ś` on Polish), the shortcut does not run.
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
 | Reload repository | `Cmd-R`, `F5` | `Ctrl-R`, `F5` | |
-| Fetch all remotes | `Cmd-Shift-F` | `Ctrl-Shift-F` | |
 | Pull | `Cmd-Option-Down` | None | Uses the configured upstream. Available from the palette and buttons. |
 | Push | `Cmd-Option-Up` | None | Opens upstream setup when required. Available from the palette and buttons. |
 | Open commit dialog | `Cmd-Option-Enter` | `Ctrl-Alt-Enter` | Review and submit in the dialog; `Cmd-Enter` / `Ctrl-Enter` still submits from the commit message input. |

@@ -3,6 +3,7 @@ use gitcomet_core::domain::{CommitId, LogScope};
 use gitcomet_core::history_index::HistoryIndexBuilder;
 use gitcomet_core::services::HistorySnapshot;
 use gitcomet_core::text_search::TextSearchOptions;
+use std::time::Instant;
 
 #[test]
 #[ignore = "manual cache remap measurement"]

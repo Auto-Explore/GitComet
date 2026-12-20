@@ -53,7 +53,8 @@ A tab keeps its backend while any of these hold:
   - a pull, a push, a push-after-commit safety check or a commit;
   - a worktree, sequencer or local action;
   - adding a submodule, maintenance, bare conversion or an automatic fetch;
-  - file editing or a conflict session.
+  - file editing or a conflict session;
+  - a running [Deep search](deep-search.md).
 - A pending continuation that resumes without activating the tab:
   - an authentication prompt;
   - a branch or worktree confirmation;

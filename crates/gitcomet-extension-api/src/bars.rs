@@ -40,6 +40,9 @@ pub enum BuiltinBarItem {
     Stash,
     SidebarToggle,
     FilesystemProgress,
+    /// A running or finished Deep search: its progress, and the way back to
+    /// its results.
+    DeepSearch,
     DetailsToggle,
     HookActivity,
     Documents,
@@ -65,7 +68,7 @@ impl BuiltinBarItem {
             Self::RepositoryViews | Self::Terminal | Self::CreateBranch | Self::Stash => {
                 ActionBarEnd
             }
-            Self::SidebarToggle | Self::FilesystemProgress => StatusBarStart,
+            Self::SidebarToggle | Self::FilesystemProgress | Self::DeepSearch => StatusBarStart,
             Self::DetailsToggle
             | Self::HookActivity
             | Self::Documents

@@ -712,6 +712,37 @@ impl GitCometView {
         }
     }
 
+    /// Pushes the snapshot into the Go to and Deep search dialogs.
+    fn sync_modal_dialogs(&mut self, cx: &mut gpui::Context<Self>) {
+        let active_repo_id = self.state.active_repo;
+        // The lookup only feeds the dialog's result row, and the dialog clears
+        // its query when it opens — so copying it on every snapshot while the
+        // dialog is closed would buy nothing.
+        let commit_lookup = self
+            .reveal_commit_open
+            .then(|| {
+                self.active_repo()
+                    .map(|repo| repo.history_state.commit_lookup.clone())
+            })
+            .flatten();
+        self.reveal_commit_dialog.update(cx, |dialog, cx| {
+            dialog.sync_from_state(active_repo_id, commit_lookup.as_ref(), cx);
+        });
+        let state = Arc::clone(&self.state);
+        let active_repo = state
+            .active_repo
+            .and_then(|id| state.repos.iter().find(|r| r.id == id));
+        self.deep_search_dialog.update(cx, |dialog, cx| {
+            dialog.sync_from_state(
+                active_repo_id,
+                active_repo.map(|repo| repo.spec.workdir.as_path()),
+                active_repo.map(|repo| &repo.deep_search),
+                active_repo.map_or(&[], |repo| repo.deep_search_history()),
+                cx,
+            );
+        });
+    }
+
     pub(super) fn apply_state_snapshot(
         &mut self,
         next: Arc<AppState>,
@@ -848,20 +879,7 @@ impl GitCometView {
                 palette.set_context(context, cx);
             });
         }
-        let active_repo_id = self.state.active_repo;
-        // The lookup only feeds the dialog's result row, and the dialog clears
-        // its query when it opens — so copying it on every snapshot while the
-        // dialog is closed would buy nothing.
-        let commit_lookup = self
-            .reveal_commit_open
-            .then(|| {
-                self.active_repo()
-                    .map(|repo| repo.history_state.commit_lookup.clone())
-            })
-            .flatten();
-        self.reveal_commit_dialog.update(cx, |dialog, cx| {
-            dialog.sync_from_state(active_repo_id, commit_lookup.as_ref(), cx);
-        });
+        self.sync_modal_dialogs(cx);
         match (self.sidebar_collapsed_before_merge_view, merge_view_active) {
             (None, true) => {
                 self.sidebar_collapsed_before_merge_view = Some(self.sidebar_collapsed);

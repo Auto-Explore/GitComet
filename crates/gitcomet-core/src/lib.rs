@@ -10,6 +10,7 @@ pub mod command_words;
 pub mod conflict_labels;
 pub mod conflict_output;
 pub mod conflict_session;
+pub mod deep_search;
 pub mod diff;
 pub mod diff_engine;
 pub mod domain;

@@ -3,6 +3,7 @@ mod clone;
 mod commit_details;
 mod conflict_load;
 mod control;
+mod deep_search;
 mod diff_session;
 mod file_history;
 mod filesystem_targets;
@@ -67,6 +68,9 @@ pub(super) struct EffectExecutors<'a> {
     /// Whole-history find scans, one worker per store: one window's scan
     /// must not hold up another's.
     pub(super) history_find_executor: &'a std::sync::LazyLock<TaskExecutor>,
+    /// Deep searches, per store. Each search runs its own parallel readers;
+    /// these threads only coordinate, so two tabs can search at once.
+    pub(super) deep_search_executor: &'a std::sync::LazyLock<TaskExecutor>,
     /// Disk writes and explorer mutations, in submission order.
     pub(super) filesystem_executor: &'a std::sync::LazyLock<TaskExecutor>,
 }
@@ -375,6 +379,7 @@ pub(super) fn schedule_effect(
                 history_find::schedule(history_find_executor, repos, msg_tx, work, cancellation);
             }
         }
+        Effect::DeepSearch(work) => deep_search::schedule(executors, repos, msg_tx, work),
         Effect::IndexedHistory(work) => {
             let repo_id = work.repo_id();
             if let Some((msg_tx, cancellation)) =

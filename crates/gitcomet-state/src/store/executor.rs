@@ -47,6 +47,25 @@ pub(super) fn repo_load_worker_threads() -> usize {
     default_worker_threads().saturating_sub(1).clamp(1, 2)
 }
 
+/// Whole-history find scans: each window gets its own, started on first use.
+pub(super) fn history_find_queue() -> std::sync::LazyLock<TaskExecutor> {
+    std::sync::LazyLock::new(|| TaskExecutor::named(crate::history_find::HISTORY_FIND_THREAD, 1))
+}
+
+/// Deep searches, per store. Each search runs its own parallel readers; these
+/// threads only coordinate, so two tabs can search at once.
+pub(super) fn deep_search_queue() -> std::sync::LazyLock<TaskExecutor> {
+    std::sync::LazyLock::new(|| {
+        static NAME: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+                "{}-deep-search",
+                gitcomet_core::identity::current().executable_name()
+            )
+        });
+        TaskExecutor::named(&NAME, 2)
+    })
+}
+
 pub(super) fn interactive_queue() -> std::sync::LazyLock<TaskExecutor> {
     std::sync::LazyLock::new(|| {
         static NAME: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {

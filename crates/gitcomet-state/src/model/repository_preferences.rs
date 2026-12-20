@@ -77,7 +77,12 @@ pub struct SharedRepositoryPreferences {
     /// The last "Also delete the remote branch" choice of a Git Flow finish,
     /// by branch type.
     pub flow_delete_remote: BTreeMap<String, bool>,
+    /// Deep search queries, most recent first.
+    pub deep_search_history: Vec<String>,
 }
+
+/// How many Deep search queries a repository remembers.
+pub const DEEP_SEARCH_HISTORY_LEN: usize = 50;
 
 impl Default for SharedRepositoryPreferences {
     fn default() -> Self {
@@ -91,6 +96,7 @@ impl Default for SharedRepositoryPreferences {
             show_ignored_files: false,
             history_hidden_remotes: BTreeSet::new(),
             flow_delete_remote: BTreeMap::new(),
+            deep_search_history: Vec::new(),
         }
     }
 }
@@ -126,6 +132,8 @@ pub enum RepositoryPreferenceUpdate {
         type_id: String,
         delete: bool,
     },
+    /// A Deep search query to put first in the history.
+    DeepSearchQuery(String),
 }
 
 fn read_custom_name<'de, D: serde::Deserializer<'de>>(
@@ -181,6 +189,11 @@ impl SharedRepositoryPreferences {
             }
             RepositoryPreferenceUpdate::FlowDeleteRemote { type_id, delete } => {
                 self.flow_delete_remote.insert(type_id.clone(), *delete);
+            }
+            RepositoryPreferenceUpdate::DeepSearchQuery(query) => {
+                self.deep_search_history.retain(|seen| seen != query);
+                self.deep_search_history.insert(0, query.clone());
+                self.deep_search_history.truncate(DEEP_SEARCH_HISTORY_LEN);
             }
         }
     }

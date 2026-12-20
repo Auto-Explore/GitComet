@@ -1405,7 +1405,7 @@ pub(super) struct Routing {
 impl GitCometView {
     /// The bar draws the Documents button's state. Notified by id: the bar's
     /// own buttons reach these methods from inside its update.
-    fn notify_bottom_status_bar(&self, cx: &mut gpui::Context<Self>) {
+    pub(in crate::view) fn notify_bottom_status_bar(&self, cx: &mut gpui::Context<Self>) {
         gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
     }
 

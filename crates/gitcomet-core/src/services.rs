@@ -2462,6 +2462,21 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Runs a deep search, reporting results and progress to `sink` as they
+    /// are found, in a stable order: paths, commit messages, file contents,
+    /// then commit changes. Returns once every requested source is done.
+    fn deep_search(
+        &self,
+        _request: &crate::deep_search::DeepSearchRequest,
+        cancellation: &CancellationToken,
+        _sink: &mut dyn FnMut(crate::deep_search::DeepSearchEvent),
+    ) -> Result<()> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "deep search is not implemented for this backend",
+        )))
+    }
+
     /// The working directory as it is on disk, not `HEAD`'s tree.
     fn list_worktree_files(&self) -> Result<Vec<FileEntry>> {
         Err(Error::new(ErrorKind::Unsupported(

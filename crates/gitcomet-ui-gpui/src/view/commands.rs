@@ -95,6 +95,7 @@ commands! {
     NextRepoTab => "next-repo-tab",
     LocateFileInExplorer => "locate-file-in-explorer",
     RevealCommit => "reveal-commit",
+    DeepSearch => "deep-search",
     PreviousCommit => "previous-commit",
     NextCommit => "next-commit",
     OpenActiveViewSearch => "open-active-view-search",
@@ -219,6 +220,7 @@ impl Command {
             | Self::NextRepoTab
             | Self::LocateFileInExplorer
             | Self::RevealCommit
+            | Self::DeepSearch
             | Self::PreviousCommit
             | Self::NextCommit
             | Self::OpenActiveViewSearch

@@ -8,14 +8,14 @@ use std::time::Duration;
 /// gix reads an atomic interrupt flag while walking clean files, when its
 /// iterator emits no items at which we could otherwise check cancellation.
 /// Watching the token also includes cancellation inherited from its parent.
-pub(super) struct StatusCancellation {
-    pub(super) interrupt: Arc<AtomicBool>,
+pub(in crate::repo) struct StatusCancellation {
+    pub(in crate::repo) interrupt: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl StatusCancellation {
-    pub(super) fn new(cancellation: &CancellationToken) -> Result<Self> {
+    pub(in crate::repo) fn new(cancellation: &CancellationToken) -> Result<Self> {
         cancellation.check_cancelled()?;
         let interrupt = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));

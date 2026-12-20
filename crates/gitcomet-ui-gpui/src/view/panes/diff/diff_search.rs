@@ -2349,6 +2349,11 @@ impl DiffRenderer {
     }
 
     fn diff_search_match_on_line(&self, anchor: DiffScrollAnchor) -> Option<usize> {
+        // A preview's source rows are the file's lines.
+        if self.diff_surface().body == DiffBody::FilePreview {
+            let source = anchor.line.checked_sub(1)? as usize;
+            return self.diff_search_match_at_source(source);
+        }
         // A raw patch has no reverse line index. Only read its matched rows.
         if !self.lists_file_diff_rows() {
             return self
@@ -2363,6 +2368,11 @@ impl DiffRenderer {
         };
         let row = lines.get(anchor.line.checked_sub(1)? as usize)?;
         let source = self.diff_source_visible_ix_for_mapped_ix(row)?;
+        self.diff_search_match_at_source(source)
+    }
+
+    /// The first match on source row `source`, if it has one.
+    fn diff_search_match_at_source(&self, source: usize) -> Option<usize> {
         let start = self.diff_visual_ix_for_source_visible_ix(source);
         let ix = self.diff_search_matches.partition_point(|&row| row < start);
         let &row = self.diff_search_matches.get(ix)?;
@@ -2483,6 +2493,25 @@ impl DiffRenderer {
             self.stream.scroll_request = None;
         }
         (!self.diff_search_result_pending()).then_some(self.diff_search_matches.len())
+    }
+
+    /// Arms the search with `query` and focuses its match on `anchor`'s line,
+    /// as landing on a Deep search hit does.
+    pub(super) fn diff_search_reveal(
+        &mut self,
+        query: SharedString,
+        options: DiffSearchOptions,
+        anchor: DiffScrollAnchor,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let previous = std::mem::replace(&mut self.diff_search_query, query.clone());
+        self.diff_search_options = options;
+        self.diff_search_active = true;
+        self.diff_search_input
+            .update(cx, |input, cx| input.set_text(query.to_string(), cx));
+        self.clear_diff_text_query_overlay_cache();
+        self.diff_search_pending_finalize = DiffSearchFinalizeMode::RevealLine(anchor);
+        self.diff_search_queue_recompute(previous, true, cx);
     }
 
     /// Drops the stream's query from this file.

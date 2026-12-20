@@ -129,6 +129,7 @@ pub struct RepoState {
     pub bare_mode_conversion: BareModeConversionState,
     pub head_commit: Option<CommitId>,
     pub history_state: HistoryState,
+    pub deep_search: crate::deep_search::DeepSearchState,
     pub reword: super::RewordState,
     pub head_branch: Loadable<String>,
     pub detached_head_commit: Option<CommitId>,
@@ -445,6 +446,7 @@ impl RepoState {
             bare_mode_conversion: BareModeConversionState::Idle,
             head_commit: None,
             history_state: HistoryState::default(),
+            deep_search: Default::default(),
             reword: super::RewordState::default(),
             head_branch: Loadable::NotLoaded,
             detached_head_commit: None,
@@ -926,6 +928,20 @@ impl RepoState {
             .flow_delete_remote
             .get(type_id)
             .copied()
+    }
+
+    /// Stops the reads a closing or parked tab no longer wants: history's
+    /// side loads and the Deep search.
+    pub(crate) fn cancel_pending_reads(&self) {
+        self.history_state.cancel_pending_reads();
+        self.deep_search.cancellation.cancel();
+    }
+
+    /// This repository's Deep search queries, most recent first.
+    pub fn deep_search_history(&self) -> &[String] {
+        self.shared_preferences.as_ref().map_or(&[], |snapshot| {
+            snapshot.preferences.deep_search_history.as_slice()
+        })
     }
 
     pub(crate) fn set_git_flow_facts(&mut self, facts: Option<super::GitFlowFacts>) {

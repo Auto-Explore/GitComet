@@ -232,6 +232,9 @@ impl GitCometView {
         if self.reveal_commit_open {
             self.close_reveal_commit(window, cx);
         }
+        if self.deep_search_open(cx) {
+            self.close_deep_search(window, cx);
+        }
         self.dismiss_hover_popovers(cx);
         self.command_palette_open = true;
         let restore_focus = window
@@ -402,12 +405,7 @@ impl GitCometView {
         }
         // Two scrim-backed modals never stack; closing first also hands back
         // the focus the dialog returns to.
-        if self.command_palette_open {
-            self.close_command_palette(window, cx);
-        }
-        if self.reveal_commit_open {
-            self.close_reveal_commit(window, cx);
-        }
+        self.close_scrim_modals(window, cx);
         let request = PopoverRequest::from(PopoverKind::KeyboardShortcuts);
         let request = match window.focused(cx) {
             Some(focus) => request.returning_focus_to(focus),
@@ -420,6 +418,9 @@ impl GitCometView {
         // See `open_command_palette`: two stacked modal scrims are never right.
         if self.command_palette_open {
             self.close_command_palette(window, cx);
+        }
+        if self.deep_search_open(cx) {
+            self.close_deep_search(window, cx);
         }
         self.dismiss_hover_popovers(cx);
         self.reveal_commit_open = true;
@@ -479,6 +480,34 @@ impl GitCometView {
         super::panels::ShaKind::Commit.copy(&commit_id, self.window_handle.window_id(), cx);
     }
 
+    /// The Go to and Deep search dialogs. Both hold the store themselves: they
+    /// dispatch from inside the root's own updates.
+    #[allow(clippy::type_complexity)]
+    fn modal_dialogs(
+        repo_id: Option<RepoId>,
+        root: &WeakEntity<Self>,
+        store: &Arc<AppStore>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> (
+        Entity<reveal_commit::RevealCommitView>,
+        Entity<deep_search::DeepSearchView>,
+    ) {
+        let reveal = cx.new(|cx| {
+            reveal_commit::RevealCommitView::new(
+                repo_id,
+                root.clone(),
+                Arc::clone(store),
+                window,
+                cx,
+            )
+        });
+        let search = cx.new(|cx| {
+            deep_search::DeepSearchView::new(repo_id, root.clone(), Arc::clone(store), window, cx)
+        });
+        (reveal, search)
+    }
+
     pub(crate) fn toggle_reveal_commit(
         &mut self,
         window: &mut Window,
@@ -501,6 +530,7 @@ impl GitCometView {
         self.is_overlay_open(cx)
             || self.command_palette_open
             || self.reveal_commit_open
+            || self.deep_search_open(cx)
             || self.window_gated
     }
 
@@ -516,6 +546,7 @@ impl GitCometView {
         self.is_overlay_open(cx)
             || self.command_palette_open
             || self.reveal_commit_open
+            || self.deep_search_open(cx)
             || self.document_picker_open(cx)
             || self.window_gated
     }
@@ -1044,15 +1075,8 @@ impl GitCometView {
             )
         });
 
-        let reveal_commit_dialog = cx.new(|cx| {
-            reveal_commit::RevealCommitView::new(
-                initial_state.active_repo,
-                weak_view.clone(),
-                Arc::clone(&store),
-                window,
-                cx,
-            )
-        });
+        let (reveal_commit_dialog, deep_search_dialog) =
+            Self::modal_dialogs(initial_state.active_repo, &weak_view, &store, window, cx);
 
         let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
             let now = Instant::now();
@@ -1309,6 +1333,7 @@ impl GitCometView {
             command_palette_open: false,
             reveal_commit_dialog,
             reveal_commit_open: false,
+            deep_search_dialog,
             pre_palette_focus: None,
             focused_diff_pane,
             focused_mergetool_bootstrap,
@@ -2200,6 +2225,7 @@ impl GitCometView {
             || self.is_overlay_open(cx)
             || self.command_palette_open
             || self.reveal_commit_open
+            || self.deep_search_open(cx)
         {
             return;
         }
@@ -2362,12 +2388,7 @@ impl GitCometView {
             }
             RemoteWebRequest::Choose(_) => {
                 // Never stack the picker's scrim on another modal's.
-                if self.command_palette_open {
-                    self.close_command_palette(window, cx);
-                }
-                if self.reveal_commit_open {
-                    self.close_reveal_commit(window, cx);
-                }
+                self.close_scrim_modals(window, cx);
                 self.open_popover_centered(picker, window, cx);
             }
             unavailable => {

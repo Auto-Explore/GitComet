@@ -2157,6 +2157,7 @@ impl Render for KeyBindingProbe {
             .on_action(record_action_listener!(crate::view::HistoryFindPrevious))
             .on_action(record_action_listener!(crate::view::ToggleCommandPalette))
             .on_action(record_action_listener!(crate::view::ToggleRevealCommit))
+            .on_action(record_action_listener!(crate::view::ToggleDeepSearch))
             .on_action(record_action_listener!(crate::view::LocateFileInExplorer))
             .on_action(record_action_listener!(crate::view::OpenRemoteInBrowser))
             .on_action(cx.listener(
@@ -2224,7 +2225,6 @@ fn repository_command_shortcuts_resolve_from_views_and_text_inputs(cx: &mut gpui
         ("secondary-shift-s", "stash"),
         ("secondary-r", "reload-repository"),
         ("f5", "reload-repository"),
-        ("secondary-shift-f", "fetch-all"),
         #[cfg(target_os = "macos")]
         ("cmd-alt-f", "git-flow-next-action"),
         #[cfg(not(target_os = "macos"))]
@@ -2885,6 +2885,7 @@ fn app_keybindings_resolve_expected_actions(cx: &mut gpui::TestAppContext) {
         ),
         ("secondary-p", crate::view::ToggleCommandPalette.name()),
         ("secondary-g", crate::view::ToggleRevealCommit.name()),
+        ("secondary-shift-f", crate::view::ToggleDeepSearch.name()),
         (
             "secondary-shift-l",
             crate::view::LocateFileInExplorer.name(),

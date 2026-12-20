@@ -262,6 +262,10 @@ pub(crate) fn reveal_commit_is_open(view: &GitCometView, app: &App) -> bool {
     dialog_open
 }
 
+pub(crate) fn deep_search_is_open(view: &GitCometView, app: &App) -> bool {
+    view.deep_search_open(app)
+}
+
 /// `(scrolled, max_scroll)` of the repository tab strip, in pixels.
 pub(crate) fn repo_tab_scroll(view: &GitCometView, app: &App) -> (Pixels, Pixels) {
     view.repo_tabs_bar.read(app).tab_scroll_for_tests()

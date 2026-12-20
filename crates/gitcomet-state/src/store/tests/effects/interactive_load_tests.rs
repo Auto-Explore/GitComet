@@ -60,6 +60,7 @@ fn visible_history_and_diff_content_finish_while_repository_loads_are_blocked() 
         metadata_executor: &occupied,
         signature_executor: &occupied,
         history_find_executor: &unused,
+        deep_search_executor: &unused,
         filesystem_executor: &unused,
     };
     let range = |seq, priority, cancellation| {

@@ -59,6 +59,7 @@ mod blame;
 mod comparison;
 mod config;
 mod conflict_stages;
+mod deep_search;
 mod diff;
 mod difftool;
 mod discard;
@@ -2339,6 +2340,16 @@ impl GitRepository for GixRepo {
             return Ok(Vec::new());
         }
         self.list_submodules_cancellable_impl(cancellation)
+    }
+
+    fn deep_search(
+        &self,
+        request: &gitcomet_core::deep_search::DeepSearchRequest,
+        cancellation: &CancellationToken,
+        sink: &mut dyn FnMut(gitcomet_core::deep_search::DeepSearchEvent),
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.deep_search_impl(request, cancellation, sink)
     }
 
     fn list_worktree_files(&self) -> Result<Vec<FileEntry>> {

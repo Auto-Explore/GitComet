@@ -59,6 +59,7 @@ pub enum Effect {
     DiffSession(crate::diff_session::DiffSessionEffect),
     HistoryAuthors(crate::history_authors::HistoryAuthorsEffect),
     HistoryFind(crate::history_find::HistoryFindEffect),
+    DeepSearch(crate::deep_search::DeepSearchEffect),
 
     OpenRepo {
         repo_id: RepoId,
@@ -407,6 +408,7 @@ impl Effect {
             | Self::DiffSession(_)
             | Self::HistoryAuthors(_)
             | Self::HistoryFind(_)
+            | Self::DeepSearch(_)
             | Self::OpenRepo { .. }
             | Self::LoadLog { .. }
             | Self::LoadStashes { .. }

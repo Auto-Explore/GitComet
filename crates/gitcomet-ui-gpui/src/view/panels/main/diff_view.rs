@@ -2242,6 +2242,7 @@ impl DiffRenderer {
         // What the pane shows, as every other question about it answers it.
         let surface = self.diff_surface();
         self.settle_held_place();
+        self.apply_search_landing(cx);
         let stream = (surface.body == DiffBody::Stream)
             .then(|| self.stream_body().cloned())
             .flatten();

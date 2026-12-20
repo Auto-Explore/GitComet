@@ -12,6 +12,18 @@ pub(crate) fn toggle_active_window_fullscreen(cx: &mut App) {
     }
 }
 
+/// The Go to and Deep search chords reach the window even with nothing focused
+/// inside it: the same reason the palette has an app-level handler alongside
+/// its window one.
+fn install_dialog_actions(cx: &mut App) {
+    cx.on_action(|_: &crate::view::ToggleRevealCommit, cx| {
+        cx.defer(toggle_reveal_commit_in_active_window);
+    });
+    cx.on_action(|_: &crate::view::ToggleDeepSearch, cx| {
+        cx.defer(toggle_deep_search_in_active_window);
+    });
+}
+
 pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
     install_global_diff_shortcut_fallback(cx);
     install_global_diff_navigation_actions(cx);
@@ -89,11 +101,7 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
         let backend = Arc::clone(&command_palette_backend);
         cx.defer(move |cx| toggle_command_palette_in_active_existing_or_new_window(cx, backend));
     });
-    // Reaches the window even with nothing focused inside it — the same reason
-    // the palette needs an app-level handler alongside its window one.
-    cx.on_action(|_: &crate::view::ToggleRevealCommit, cx| {
-        cx.defer(toggle_reveal_commit_in_active_window);
-    });
+    install_dialog_actions(cx);
     cx.on_action(|_: &LocateFileInExplorer, cx| {
         cx.defer(locate_file_in_active_or_existing_normal_window);
     });
@@ -350,6 +358,7 @@ pub(super) fn bind_app_keys(cx: &mut App) {
         KeyBinding::new("secondary-p", ToggleCommandPalette, None),
         KeyBinding::new("secondary-shift-p", ToggleCommandPalette, None),
         KeyBinding::new("secondary-g", crate::view::ToggleRevealCommit, None),
+        KeyBinding::new("secondary-shift-f", crate::view::ToggleDeepSearch, None),
         KeyBinding::new("secondary-shift-l", LocateFileInExplorer, None),
         KeyBinding::new("secondary-k", OpenRemoteInBrowser, None),
         KeyBinding::new("secondary-w", Close, None),

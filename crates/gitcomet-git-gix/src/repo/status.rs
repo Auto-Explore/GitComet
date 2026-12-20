@@ -28,7 +28,7 @@ mod cancellation_tests;
 #[path = "status/refresh_tests.rs"]
 mod refresh_tests;
 
-use cancellation::StatusCancellation;
+pub(in crate::repo) use cancellation::StatusCancellation;
 
 pub(super) fn overlapping_index_path<'a>(
     requested: &FxHashSet<&Path>,

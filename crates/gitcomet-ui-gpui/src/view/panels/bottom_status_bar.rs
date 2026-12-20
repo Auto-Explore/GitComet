@@ -1,8 +1,11 @@
+mod deep_search;
+
 use super::bar_items::{self, BarItemOwner, BarItems, ExtensionBarItem, RelocatedBarItems};
 use super::*;
 use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use deep_search::deep_search_summary;
 use gitcomet_extension_api::{BarItemLocation, BuiltinBarItem};
 
 /// Slimmer than the tab-bar slot the bottom bar used to borrow; it hosts the
@@ -111,8 +114,10 @@ impl BottomStatusBarView {
             let filesystem_changed = next.filesystem.pending.len()
                 != this.state.filesystem.pending.len()
                 || next.filesystem.progress != this.state.filesystem.progress;
+            let deep_search_changed =
+                deep_search_summary(&this.state) != deep_search_summary(&next);
             this.state = next;
-            if next_summary != previous_summary || filesystem_changed {
+            if next_summary != previous_summary || filesystem_changed || deep_search_changed {
                 cx.notify();
             }
         });
@@ -163,6 +168,46 @@ impl BottomStatusBarView {
     ) {
         self.edition_strip = view;
         cx.notify();
+    }
+
+    /// The long-running work the bar reports: file operations, and the
+    /// tab's Deep search.
+    fn push_progress_items(
+        &self,
+        items: &mut BarItems,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let filesystem_pending = self
+            .root_view
+            .upgrade()
+            .is_some_and(|root| root.read(cx).file_operations.has_pending());
+        if filesystem_pending {
+            items.push(
+                BuiltinBarItem::FilesystemProgress,
+                components::Button::new(
+                    "filesystem_progress",
+                    self.state
+                        .filesystem
+                        .progress
+                        .as_ref()
+                        .map(|progress| {
+                            format!(
+                                "Files: {}/{} · Cancel",
+                                progress.completed_items, progress.total_items
+                            )
+                        })
+                        .unwrap_or_else(|| "Files: waiting · Cancel".into()),
+                )
+                .borderless()
+                .on_click(theme, cx, |this, _, _, cx| {
+                    let _ =
+                        this.root_view
+                            .request(RootRequest::CancelFilesystemOperations, None, cx);
+                }),
+            );
+        }
+        items.push_some(BuiltinBarItem::DeepSearch, self.deep_search_item(theme, cx));
     }
 
     fn hook_activity_summary(state: &AppState) -> (Option<RepoId>, usize, bool) {
@@ -253,10 +298,6 @@ impl BarItemOwner for BottomStatusBarView {
         cx: &mut gpui::Context<Self>,
     ) -> BarItems {
         let theme = AppTheme::current(cx);
-        let filesystem_pending = self
-            .root_view
-            .upgrade()
-            .is_some_and(|root| root.read(cx).file_operations.has_pending());
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
 
@@ -581,31 +622,7 @@ impl BarItemOwner for BottomStatusBarView {
 
         let mut items = BarItems::new(cx);
         items.push(BuiltinBarItem::SidebarToggle, sidebar_toggle);
-        if filesystem_pending {
-            items.push(
-                BuiltinBarItem::FilesystemProgress,
-                components::Button::new(
-                    "filesystem_progress",
-                    self.state
-                        .filesystem
-                        .progress
-                        .as_ref()
-                        .map(|progress| {
-                            format!(
-                                "Files: {}/{} · Cancel",
-                                progress.completed_items, progress.total_items
-                            )
-                        })
-                        .unwrap_or_else(|| "Files: waiting · Cancel".into()),
-                )
-                .borderless()
-                .on_click(theme, cx, |this, _, _, cx| {
-                    let _ =
-                        this.root_view
-                            .request(RootRequest::CancelFilesystemOperations, None, cx);
-                }),
-            );
-        }
+        self.push_progress_items(&mut items, theme, cx);
         items.extensions(&self.extension_items, &self.active_view);
         items.push(BuiltinBarItem::DetailsToggle, details_toggle);
         items.push(BuiltinBarItem::HookActivity, hook_activity_button);

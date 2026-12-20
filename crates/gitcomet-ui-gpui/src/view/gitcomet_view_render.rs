@@ -246,7 +246,10 @@ impl Render for GitCometView {
             if !self.history_refs_hover_host.read(cx).is_item_menu_open() {
                 self.close_history_refs_hover(cx);
             }
-            if self.command_palette_open || self.reveal_commit_open || self.document_picker_open(cx)
+            if self.command_palette_open
+                || self.reveal_commit_open
+                || self.deep_search_open(cx)
+                || self.document_picker_open(cx)
             {
                 self.tooltip_host.update(cx, |host, cx| {
                     host.clear_tooltip(cx);
@@ -389,6 +392,12 @@ impl Render for GitCometView {
                     cx.stop_propagation();
                 }),
             )
+            .on_action(cx.listener(|this, _: &ToggleDeepSearch, window, cx| {
+                // Claimed either way, as Go to is, so the app-level handler
+                // cannot toggle the dialog a second time.
+                this.toggle_deep_search(window, cx);
+                cx.stop_propagation();
+            }))
             .on_action(cx.listener(|this, _: &ToggleRevealCommit, window, cx| {
                 // The availability gate lives in `toggle_reveal_commit`, which
                 // the app-level handler reaches too. Claiming the action either
@@ -560,6 +569,7 @@ impl GitCometView {
             .child(self.command_palette.clone())
             .child(self.document_picker.clone())
             .child(stable_overlay_view(self.reveal_commit_dialog.clone()))
+            .child(stable_overlay_view(self.deep_search_dialog.clone()))
             .children(self.popover_and_toast_layers(cx))
             .child(stable_overlay_view(self.tooltip_host.clone()))
     }

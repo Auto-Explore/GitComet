@@ -20,7 +20,7 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const MISSING: u64 = u64::MAX;
 const REPORT_INTERVAL: Duration = Duration::from_millis(100);
@@ -153,7 +153,7 @@ impl HistoryFindCache {
         let mut decoded = None;
         let mut matches = Vec::new();
         let mut pending = Vec::new();
-        let mut last_report = Instant::now();
+        let mut throttle = crate::report_throttle::ReportThrottle::new(REPORT_INTERVAL);
         for (visited, (row, known)) in rows.enumerate() {
             if visited.is_multiple_of(HISTORY_BLOCK_SIZE) {
                 cancellation.check_cancelled()?;
@@ -171,14 +171,11 @@ impl HistoryFindCache {
             {
                 pending.push(row as u32);
             }
-            if pending.len() == CHUNK_ROWS
-                || (!pending.is_empty() && last_report.elapsed() >= REPORT_INTERVAL)
-            {
+            if pending.len() == CHUNK_ROWS || (!pending.is_empty() && throttle.due()) {
                 cancellation.check_cancelled()?;
                 let rows: Arc<[u32]> = std::mem::take(&mut pending).into();
                 report(rows.clone(), false);
                 matches.push(rows);
-                last_report = Instant::now();
             }
         }
         cancellation.check_cancelled()?;

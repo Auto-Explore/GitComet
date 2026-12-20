@@ -73,6 +73,7 @@ pub(super) fn send_unavailable_git_effect_result(
     let send = |msg| util::send_or_log(msg_tx, msg);
     let unavailable =
         |repo_id, action| send_repo_action_unavailable(repo_id, action, runtime, &send);
+    let failed = || git_unavailable_error(runtime);
 
     match effect {
         Effect::Status(work) => send(Msg::Internal(work.failed(git_unavailable_error(runtime)))),
@@ -104,12 +105,9 @@ pub(super) fn send_unavailable_git_effect_result(
                 send(Msg::DiffSession(reply));
             }
         }
-        Effect::HistoryAuthors(work) => send(Msg::HistoryAuthors(
-            work.failed(git_unavailable_error(runtime)),
-        )),
-        Effect::HistoryFind(work) => send(Msg::HistoryFind(
-            work.failed(git_unavailable_error(runtime)),
-        )),
+        Effect::HistoryAuthors(work) => send(Msg::HistoryAuthors(work.failed(failed()))),
+        Effect::HistoryFind(work) => send(Msg::HistoryFind(work.failed(failed()))),
+        Effect::DeepSearch(work) => send(Msg::DeepSearch(work.failed(failed()))),
         Effect::LoadLog {
             repo_id,
             seq,
