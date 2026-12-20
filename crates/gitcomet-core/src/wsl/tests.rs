@@ -298,6 +298,42 @@ fn git_in_a_share_folder_runs_in_its_distribution() {
 }
 
 #[test]
+fn windows_opens_linux_names_through_the_shares_substitute_characters() {
+    let workdir = Path::new(r"\\wsl.localhost\Ubuntu\home\me\repo");
+    let open = |relative: &str| share_file_path(workdir, Path::new(relative));
+    assert_eq!(
+        open("docs/a:b?.txt"),
+        Some(PathBuf::from(
+            "\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\me\\repo\\docs\\a\u{F03A}b\u{F03F}.txt"
+        ))
+    );
+    assert_eq!(
+        open(r#"x*"<>|.txt"#).unwrap().file_name().unwrap(),
+        "x\u{F02A}\u{F022}\u{F03C}\u{F03E}\u{F07C}.txt"
+    );
+    // Verbatim, so Windows keeps a trailing dot or space.
+    assert!(
+        open("notes.")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with(r"repo\notes.")
+    );
+    assert_eq!(
+        share_file_path(
+            Path::new(r"\\?\UNC\wsl$\Ubuntu\home\me\repo\"),
+            Path::new("f")
+        ),
+        Some(PathBuf::from(r"\\?\UNC\wsl$\Ubuntu\home\me\repo\f"))
+    );
+    assert_eq!(open("../escape"), None);
+    assert_eq!(
+        share_file_path(Path::new(r"C:\work"), Path::new("a.txt")),
+        None
+    );
+}
+
+#[test]
 fn ordinary_commands_are_left_alone() {
     let mut cmd = Command::new("git");
     cmd.arg(r"C:\Temp\x").env("GIT_DIR", "x");

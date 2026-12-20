@@ -170,6 +170,13 @@ pub(crate) fn absolute_git_path(workdir: &Path, flag: &str) -> Result<PathBuf> {
     Ok(host_path(location.as_ref(), printed.trim().into()))
 }
 
+/// The path Windows opens for `relative`, a repository path, in the working
+/// tree at `workdir`: on the WSL share it reaches Linux names Windows
+/// forbids (see [`core_wsl::share_file_path`]); elsewhere a plain join.
+pub(crate) fn worktree_file_path(workdir: &Path, relative: &Path) -> PathBuf {
+    core_wsl::share_file_path(workdir, relative).unwrap_or_else(|| workdir.join(relative))
+}
+
 /// A path Git in a distribution printed, as Windows opens it; other paths
 /// and every path outside a distribution stay as they are.
 pub(crate) fn host_path(location: Option<&WslLocation>, path: PathBuf) -> PathBuf {

@@ -493,6 +493,42 @@ where
     prepare_routed_command(command)
 }
 
+/// The path Windows opens for `relative`, a repository path, in the working
+/// tree at `workdir` on the WSL share; `None` elsewhere. The share shows a
+/// Linux name with a character Windows forbids (`: * ? " < > |`) with that
+/// character moved to U+F000 and up, so the path names it that way. The path
+/// is verbatim (`\\?\UNC\…`), so a name ending in a dot or a space keeps it.
+pub fn share_file_path(workdir: &Path, relative: &Path) -> Option<PathBuf> {
+    wsl_location(workdir)?;
+    let root = workdir.to_str()?.replace('/', "\\");
+    let root = root
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| root.strip_prefix(r"\\"))?
+        .trim_end_matches('\\');
+    let mut full = format!(r"\\?\UNC\{root}");
+    for component in relative.to_str()?.split(['/', '\\']) {
+        match component {
+            "" => continue,
+            "." | ".." => return None,
+            name => {
+                full.push('\\');
+                full.extend(name.chars().map(share_char));
+            }
+        }
+    }
+    Some(PathBuf::from(full))
+}
+
+/// How the WSL share shows a character Windows forbids in a file name.
+fn share_char(ch: char) -> char {
+    match ch {
+        ':' | '*' | '?' | '"' | '<' | '>' | '|' => {
+            char::from_u32(0xF000 + u32::from(ch)).unwrap_or(ch)
+        }
+        other => other,
+    }
+}
+
 /// Whether `path`, a file on the WSL share, is executable in its
 /// distribution. Windows sees no Linux permissions over the share, so this
 /// asks the distribution; `None` for a path that is not on the share.
