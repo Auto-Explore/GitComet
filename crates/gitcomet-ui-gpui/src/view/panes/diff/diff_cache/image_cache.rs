@@ -912,21 +912,18 @@ impl DiffRenderer {
             return;
         };
 
-        let diff_target_for_task = diff_target.clone();
-        let file_content_signature = file
-            .as_ref()
-            .map(|file| file_image_diff_signature(file.as_ref()));
         let same_repo_and_target = self.file_image_diff_cache_repo_id == Some(repo_id)
-            && self.file_image_diff_cache_target == Some(diff_target.clone())
+            && self.file_image_diff_cache_target.as_ref() == Some(&diff_target)
             && self.file_image_diff_cache_path.as_ref() == Some(&expected_abs_path);
 
         if same_repo_and_target && self.file_image_diff_cache_rev == diff_file_rev {
             return;
         }
 
+        let payload = file.map(|file| (file_image_diff_signature(&file), file));
         if same_repo_and_target
-            && let Some(signature) = file_content_signature
-            && self.file_image_diff_cache_content_signature == Some(signature)
+            && let Some((signature, _)) = &payload
+            && self.file_image_diff_cache_content_signature == Some(*signature)
         {
             if self.file_image_diff_cache_inflight.is_none() {
                 self.file_image_diff_cache_rev = diff_file_rev;
@@ -936,14 +933,12 @@ impl DiffRenderer {
 
         self.file_image_diff_cache_repo_id = Some(repo_id);
         self.file_image_diff_cache_rev = diff_file_rev;
-        self.file_image_diff_cache_target = Some(diff_target);
+        self.file_image_diff_cache_target = Some(diff_target.clone());
         self.reset_file_image_diff_cache_data(cx);
 
-        let Some(file) = file else {
+        let Some((content_signature, file)) = payload else {
             return;
         };
-        let content_signature =
-            file_content_signature.unwrap_or_else(|| file_image_diff_signature(file.as_ref()));
 
         self.file_image_diff_cache_seq = self.file_image_diff_cache_seq.wrapping_add(1);
         let seq = self.file_image_diff_cache_seq;
@@ -973,7 +968,7 @@ impl DiffRenderer {
                     }
                     if this.file_image_diff_cache_repo_id != Some(repo_id)
                         || this.file_image_diff_cache_rev != diff_file_rev
-                        || this.file_image_diff_cache_target != Some(diff_target_for_task.clone())
+                        || this.file_image_diff_cache_target.as_ref() != Some(&diff_target)
                     {
                         return;
                     }
