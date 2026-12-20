@@ -22,6 +22,12 @@ impl DiffStreamView {
             None => DiffViewport::stream_offset(target, into),
         };
         saved.expanded = self.shown.contains(&section.entry.key);
+        let visible = self.visible_at(top, top + self.scroll.handle().bounds().size.height);
+        saved.blame_files = self.sections[visible]
+            .iter()
+            .filter(|section| section.display.shows_blame())
+            .map(|section| section.entry.target.clone())
+            .collect();
         Some(saved)
     }
 
@@ -39,6 +45,16 @@ impl DiffStreamView {
             && self.shown.insert(key.clone())
         {
             self.dimensions = None;
+        }
+        for target in &saved.blame_files {
+            if let Some((ix, section)) = self.section_showing(target)
+                && section.display.annotate.is_none()
+            {
+                let section = &mut self.sections[ix];
+                section.display.annotate = Some(true);
+                section.forget_measurement();
+                self.dimensions = None;
+            }
         }
         self.cancel_navigation();
         self.follow_end = false;

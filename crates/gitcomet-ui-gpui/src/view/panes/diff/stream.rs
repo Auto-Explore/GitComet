@@ -556,7 +556,7 @@ impl DiffStreamView {
         pane.set_diff_show_line_numbers(preferences.show_line_numbers, cx);
         pane.set_diff_engine_default(preferences.engine, cx);
         pane.set_annotate_enabled(
-            display.annotate
+            display.shows_blame()
                 && !display.uses_media_viewport()
                 && !pane.is_markdown_preview_active(),
             cx,

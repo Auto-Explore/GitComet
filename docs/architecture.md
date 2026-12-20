@@ -410,6 +410,8 @@ The window supplies scroll sync, wrap, line numbers, the diff engine, the defaul
 
 The blame column stays beside the code during horizontal scrolling. The current block's annotation stays at the top of the visible rows until the next block takes its place. Its resize grip sits halfway down the visible part of that file, between the pinned heading and the end of the visible rows. Each file keeps its own column width when it scrolls out of view.
 
+In History, clicking a Blame message selects its commit. The two icons open the file before the change or at that commit, following renames. For a local change, the prior revision is its base. The [pane store](../crates/gitcomet-ui-gpui/src/view/pane_store.rs) routes these actions from any live section of the current History stream, including a file outside the selection. A historical preview uses the single-file Blame preference. Back restores Blame for the files that were visible. A newer choice in the same stream takes precedence.
+
 **Search.** Each loaded section searches the query on a worker and highlights its own matches. The stream scans up to eight more files at once, with a combined budget of 5,000 changed lines when line counts are available. Larger diffs are read individually. Known pictures and rendered diagrams outside the viewport need no search session. The bar reports the focused match, total matches and number of matching files (`QuickSearchStatus::Stream`). A step past a file's last match selects the next file with a match.
 
 What a search reads of each kind of file:

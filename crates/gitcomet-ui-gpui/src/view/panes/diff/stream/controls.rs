@@ -45,7 +45,7 @@ pub(super) struct SectionDisplay {
     pub(super) layout: Option<DiffViewMode>,
     pub(super) content: Option<DiffContentMode>,
     pub(super) preview: RenderedPreviewModes,
-    pub(super) annotate: bool,
+    pub(super) annotate: Option<bool>,
     pub(super) annotation_width: Option<f32>,
     kind: Option<RenderedPreviewKind>,
     pub(super) picture: bool,
@@ -58,6 +58,10 @@ impl SectionDisplay {
             picture: should_bypass_text_file_preview_for_path(path),
             ..Self::default()
         }
+    }
+
+    pub(super) fn shows_blame(self) -> bool {
+        self.annotate.unwrap_or(false)
     }
 
     pub(super) fn uses_media_viewport(self) -> bool {
@@ -301,7 +305,7 @@ impl DiffStreamView {
                 if renderer.read(cx).displays_converted_payload() {
                     return false;
                 }
-                section.display.annotate = !section.display.annotate;
+                section.display.annotate = Some(!section.display.shows_blame());
             }
             Action::LoadImages => {
                 renderer.update(cx, |pane, cx| pane.approve_all_remote_markdown_images(cx));
@@ -549,7 +553,10 @@ impl DiffStreamView {
                 && section
                     .renderer()
                     .is_some_and(|r| r.read(cx).displays_converted_payload());
-            let item = make_item(action, section.display.annotate && action == Action::Blame);
+            let item = make_item(
+                action,
+                section.display.shows_blame() && action == Action::Blame,
+            );
             items.push(if disabled {
                 item.disabled(true)
                     .with_tooltip(crate::view::DiffRenderer::CONVERTED_BLAME_REASON)

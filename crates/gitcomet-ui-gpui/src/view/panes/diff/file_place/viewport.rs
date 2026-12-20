@@ -12,6 +12,7 @@ pub(in crate::view) struct DiffViewport {
     pub(in crate::view) target: DiffTarget,
     streamed: bool,
     pub(in crate::view::panes::diff) expanded: bool,
+    pub(in crate::view::panes::diff) blame_files: Vec<DiffTarget>,
     primary: Column,
     left: Option<Column>,
     editor: Option<FilePlace>,
@@ -56,6 +57,7 @@ impl DiffViewport {
             target,
             streamed: true,
             expanded: false,
+            blame_files: Vec::new(),
             primary: Column {
                 offset: point(px(0.), -into),
                 line: None,
@@ -101,6 +103,7 @@ impl DiffRenderer {
                 target,
                 streamed: false,
                 expanded: false,
+                blame_files: Vec::new(),
                 primary: Column {
                     offset: self.file_editor_scroll.offset(),
                     line: None,
@@ -153,6 +156,7 @@ impl DiffRenderer {
             target,
             streamed: section.is_some(),
             expanded: false,
+            blame_files: Vec::new(),
             primary: column(primary, false),
             left: split.then(|| column(self.diff_list_handles()[0], true)),
             editor: None,

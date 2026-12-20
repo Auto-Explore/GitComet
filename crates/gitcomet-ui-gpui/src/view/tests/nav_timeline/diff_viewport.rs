@@ -9,6 +9,8 @@ use gitcomet_state::msg::Msg;
 use gpui::{Entity, Pixels, TestAppContext, VisualTestContext, point, px};
 use std::sync::Arc;
 
+mod blame;
+
 const REPO: RepoId = RepoId(1);
 
 fn open(
@@ -39,12 +41,22 @@ fn open(
         })
         .collect::<String>();
     std::fs::write(dir.path().join("a.rs"), text).unwrap();
+    show_changes(cx, &view, &store, stream);
+    (dir, view, cx)
+}
+
+fn show_changes(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+    store: &gitcomet_state::store::AppStore,
+    stream: bool,
+) {
     let mut state = (*store.snapshot()).clone();
     let repo = &mut state.repos[0];
     let git = store.repository(repo.id, repo.lifetime()).unwrap();
     repo.status = Loadable::Ready(Arc::new(git.status(&Default::default()).unwrap()));
     store.replace_snapshot_for_test(Arc::new(state));
-    settle(&view, cx);
+    settle(view, cx);
     cx.update(|_, app| {
         view.update(app, |root, cx| {
             root.set_diff_content_mode(DiffContentMode::Full, cx);
@@ -54,8 +66,7 @@ fn open(
             root.set_diff_stream(stream, cx);
         })
     });
-    select(cx, &view, "a.rs");
-    (dir, view, cx)
+    select(cx, view, "a.rs");
 }
 
 fn select(cx: &mut VisualTestContext, view: &Entity<GitCometView>, path: &str) {
