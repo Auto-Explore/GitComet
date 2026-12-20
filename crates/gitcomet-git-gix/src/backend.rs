@@ -92,6 +92,7 @@ impl GixBackend {
             cancellation.check_cancelled()?;
         }
 
+        crate::util::check_wsl_git(workdir)?;
         crate::repo::bare::recover_before_open(workdir, cancellation)?;
         let workdir = strip_windows_verbatim_prefix(workdir.canonicalize().map_err(|error| {
             Error::from(error).with_context("canonicalize repository", Some(workdir))
@@ -182,6 +183,7 @@ impl GitBackend for GixBackend {
     }
 
     fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
+        crate::util::check_wsl_git(workdir)?;
         let workdir = strip_windows_verbatim_prefix(workdir.canonicalize()?);
         let repo = crate::open::open_worktree_repo(&workdir)
             .map_err(|error| crate::open::map_open_error(error, "repository settings", &workdir))?;

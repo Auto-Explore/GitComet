@@ -157,6 +157,9 @@ settings_struct! {
         pub external_code_editor: Option<ExternalCodeEditorSetting>,
         pub external_diff_command: Option<String>,
         pub external_merge_command: Option<String>,
+        /// The Linux Git chosen for a repository inside a WSL distribution, by
+        /// the repository's share path.
+        pub wsl_git_programs: BTreeMap<String, String>,
     }
 }
 
@@ -438,6 +441,12 @@ pub(crate) struct UiSessionFile {
     external_diff_command: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     external_merge_command: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    wsl_git_programs: BTreeMap<String, String>,
     #[serde(default, deserialize_with = "lenient_map")]
     repository_preferences: BTreeMap<String, crate::model::SharedRepositoryPreferences>,
     #[serde(default, deserialize_with = "lenient")]
@@ -720,6 +729,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         external_code_editor: external_code_editor_from_file(file.external_code_editor),
         external_diff_command: file.external_diff_command,
         external_merge_command: file.external_merge_command,
+        wsl_git_programs: file.wsl_git_programs,
     }
 }
 

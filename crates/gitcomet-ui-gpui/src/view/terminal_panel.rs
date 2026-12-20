@@ -304,9 +304,9 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) -> Option<TerminalInstance> {
         let window_id = 0u64;
-        let spawned = match resolve_embedded_shell_program()
-            .and_then(|shell| spawn_alacritty_terminal(&shell, workdir, window_id))
-        {
+        let spawned = match embedded_shell_for(workdir).and_then(|(shell, args)| {
+            spawn_alacritty_terminal_with_args(&shell, args, workdir, window_id)
+        }) {
             Ok(spawned) => spawned,
             Err(err) => {
                 self.push_toast(
@@ -1566,6 +1566,24 @@ impl Drop for GitCometView {
                 }
             }
         }
+    }
+}
+
+/// The shell for a repository's terminal: inside its WSL distribution, at
+/// the repository folder, for a repository on the WSL share; else the
+/// embedded shell.
+fn embedded_shell_for(workdir: &std::path::Path) -> Result<(PathBuf, Vec<String>), String> {
+    match gitcomet_core::wsl::routing_location(workdir) {
+        Some(location) => Ok((
+            PathBuf::from(gitcomet_core::wsl::WSL_EXE),
+            vec![
+                "-d".into(),
+                location.distro,
+                "--cd".into(),
+                location.linux_path,
+            ],
+        )),
+        None => resolve_embedded_shell_program().map(|shell| (shell, Vec::new())),
     }
 }
 

@@ -622,6 +622,11 @@ impl GixRepo {
         util_git_workdir_cmd_for(&self.spec.workdir)
     }
 
+    /// The WSL distribution Git runs in for this repository, if any.
+    pub(super) fn wsl_location(&self) -> Option<gitcomet_core::wsl::WslLocation> {
+        gitcomet_core::wsl::routing_location(&self.spec.workdir)
+    }
+
     /// A thread-local handle for one operation.
     ///
     /// Deliberately without gix's decoded-object cache: that cache copies every

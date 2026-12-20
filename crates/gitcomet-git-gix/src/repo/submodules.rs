@@ -1721,7 +1721,9 @@ fn git_config_get_bool_global(trust_root: &Path, key: &str) -> Result<Option<boo
         .arg("--get")
         .arg(key);
 
-    let output = cmd.output().map_err(Error::from)?;
+    let output = crate::util::prepare_wsl_command(cmd)?
+        .output()
+        .map_err(Error::from)?;
 
     if output.status.success() {
         let value = bytes_to_text_preserving_utf8(&output.stdout);
