@@ -161,18 +161,6 @@ impl DiffRenderer {
         ))
     }
 
-    /// The two images as one swipe view, when that is the saved mode and the
-    /// diff shows both sides.
-    pub(in crate::view) fn image_preview_overlay(
-        &self,
-        group: &Entity<Group>,
-        single_side: Option<usize>,
-        cx: &App,
-    ) -> Option<AnyElement> {
-        single_side.is_none().then_some(())?;
-        image_preview::overlay_viewport(group.clone(), self.theme, cx)
-    }
-
     pub(in crate::view) fn image_preview_viewport(
         &self,
         group: Entity<Group>,
