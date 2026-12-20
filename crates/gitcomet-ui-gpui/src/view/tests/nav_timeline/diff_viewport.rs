@@ -96,36 +96,23 @@ fn wait_for_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>, path: 
     });
 }
 
+fn split_scrolls(pane: &crate::view::panes::diff::DiffRenderer) -> [gpui::ScrollHandle; 2] {
+    [&pane.diff_scroll, &pane.diff_split_right_scroll]
+        .map(|column| column.0.borrow().base_handle.clone())
+}
+
 fn offsets(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> [Pixels; 2] {
     let renderer = diff_renderer(cx, view);
-    cx.update(|_, app| {
-        let pane = renderer.read(app);
-        [
-            pane.diff_scroll.0.borrow().base_handle.offset().y,
-            pane.diff_split_right_scroll
-                .0
-                .borrow()
-                .base_handle
-                .offset()
-                .y,
-        ]
-    })
+    cx.update(|_, app| split_scrolls(renderer.read(app)).map(|column| column.offset().y))
 }
 
 fn scroll(cx: &mut VisualTestContext, view: &Entity<GitCometView>, y: [Pixels; 2]) {
     let renderer = diff_renderer(cx, view);
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            pane.diff_scroll
-                .0
-                .borrow()
-                .base_handle
-                .set_offset(point(px(0.), y[0]));
-            pane.diff_split_right_scroll
-                .0
-                .borrow()
-                .base_handle
-                .set_offset(point(px(0.), y[1]));
+            for (column, offset) in split_scrolls(pane).iter().zip(y) {
+                column.set_offset(point(px(0.), offset));
+            }
             cx.notify();
         });
     });
@@ -391,13 +378,7 @@ fn split_columns_keep_their_own_horizontal_offsets(cx: &mut TestAppContext) {
     let pane = diff_renderer(cx, &view);
     let y = -(row_pitch(cx, &view) * 201. + px(3.));
     scroll(cx, &view, [y, y]);
-    let columns = cx.update(|_, app| {
-        let pane = pane.read(app);
-        [
-            pane.diff_scroll.0.borrow().base_handle.clone(),
-            pane.diff_split_right_scroll.0.borrow().base_handle.clone(),
-        ]
-    });
+    let columns = cx.update(|_, app| split_scrolls(pane.read(app)));
     let x = [px(-113.), px(-223.)];
     for (column, x) in columns.iter().zip(x) {
         assert!(column.max_offset().x > -x);
@@ -451,6 +432,64 @@ fn back_restores_a_rendered_markdown_diff(cx: &mut TestAppContext) {
     step(&view, cx, false);
     wait(cx);
     assert_eq!(document.offset().y, px(-2179.));
+}
+
+#[gpui::test]
+fn preview_search_reveals_its_match_after_back(cx: &mut TestAppContext) {
+    let (dir, view, cx) = open(cx, false);
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    let path = "preview.txt";
+    std::fs::write(
+        dir.path().join(path),
+        format!("{}needle\n", "row\n".repeat(480)),
+    )
+    .unwrap();
+    show_changes(cx, &view, &store, false);
+    select(cx, &view, path);
+    let renderer = diff_renderer(cx, &view);
+    let scroll = cx.update(|_, app| {
+        renderer
+            .read(app)
+            .worktree_preview_scroll
+            .0
+            .borrow()
+            .base_handle
+            .clone()
+    });
+    let wait = |cx: &mut VisualTestContext| {
+        draw_until(cx, &view, &store, "long file preview", |cx| {
+            cx.update(|_, app| renderer.read(app).is_file_preview_active())
+                && scroll.max_offset().y > px(5000.)
+        });
+    };
+    wait(cx);
+    scroll.set_offset(point(px(0.), px(-1247.)));
+    redraw(cx);
+    select(cx, &view, "b.rs");
+    wait_for_file(cx, &view, "b.rs");
+    step(&view, cx, false);
+    wait(cx);
+    assert_eq!(scroll.offset().y, px(-1247.));
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.diff_search_active = true;
+            pane.diff_search_input
+                .update(cx, |input, cx| input.set_text("needle", cx));
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.diff_search_recompute_matches_and_scroll_to_first();
+            cx.notify();
+        });
+    });
+    redraw(cx);
+    assert_eq!(
+        cx.update(|_, app| renderer.read(app).diff_search_current_match_row()),
+        Some(480)
+    );
+    assert_eq!(scroll.offset().y, -scroll.max_offset().y);
 }
 
 #[gpui::test]
@@ -533,9 +572,10 @@ fn the_active_short_file_at_the_end_survives_history_navigation(cx: &mut TestApp
     let (dir, view, cx) = open(cx, false);
     wait_for_file(cx, &view, "a.rs");
     let file = dir.path().join("b.rs");
-    std::fs::write(&file, "before\n").unwrap();
+    let wide = "wide ".repeat(120);
+    std::fs::write(&file, format!("before {wide}\n")).unwrap();
     crate::test_support::git(dir.path(), &["add", "b.rs"]);
-    std::fs::write(&file, "after\n").unwrap();
+    std::fs::write(&file, format!("after {wide}\n")).unwrap();
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_stream(true, cx)));
     settle(&view, cx);
     select(cx, &view, "b.rs");
@@ -565,7 +605,21 @@ fn the_active_short_file_at_the_end_survives_history_navigation(cx: &mut TestApp
             )
         })
     };
+    let target = DiffTarget::working_tree("b.rs".into(), DiffArea::Unstaged);
+    let columns = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| {
+            let pane = stream.read(app).file_renderer(&target).unwrap().read(app);
+            split_scrolls(pane)
+        })
+    };
     measured(cx);
+    let x = [px(-113.), px(-223.)];
+    for (column, x) in columns(cx).iter().zip(x) {
+        assert!(column.max_offset().x > -x);
+        column.set_offset(point(x, px(0.)));
+    }
+    redraw(cx);
+    assert_eq!(columns(cx).map(|handle| handle.offset().x), x);
     let at_end = position(cx);
     assert_eq!(at_end.0, Some((1, 2)));
     assert!(at_end.1 < px(0.));
@@ -573,11 +627,11 @@ fn the_active_short_file_at_the_end_survives_history_navigation(cx: &mut TestApp
     step(&view, cx, true);
     measured(cx);
     assert_eq!(position(cx), at_end);
+    assert_eq!(columns(cx).map(|handle| handle.offset().x), x);
     step(&view, cx, false);
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_stream(false, cx)));
     settle(&view, cx);
     step(&view, cx, true);
-    let target = DiffTarget::working_tree("b.rs".into(), DiffArea::Unstaged);
     assert_eq!(
         store.snapshot().repos[0].diff_state.diff_target.as_ref(),
         Some(&target)

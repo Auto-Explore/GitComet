@@ -15,9 +15,7 @@ impl DiffStreamView {
         let into = top - *self.tops.get(ix)?;
         let target = section.entry.target.clone();
         let pane = section.renderer().map(|renderer| renderer.read(cx));
-        let mut saved = match pane
-            .filter(|pane| into >= px(0.) && pane.rendered_diff_target() == Some(&target))
-        {
+        let mut saved = match pane.filter(|pane| pane.rendered_diff_target() == Some(&target)) {
             Some(pane) => pane.capture_columns(target, Some((into, pitch))),
             None => DiffViewport::stream_offset(target, into),
         };

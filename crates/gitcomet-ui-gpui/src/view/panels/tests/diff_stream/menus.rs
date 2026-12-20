@@ -147,6 +147,49 @@ fn the_line_menu_shortcut_edits_its_own_streamed_file(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn exiting_the_editor_keeps_the_file_opened_from_its_heading(cx: &mut gpui::TestAppContext) {
+    use super::sections::choose_heading_action;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["first.txt".to_owned(), "second.txt".to_owned()];
+    let (view, cx) =
+        super::markers::changed_files(cx, dir.path(), &paths, "base\n", |_| "edited\n".into());
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    let loaded = |cx: &mut VisualTestContext| {
+        super::wait_for_stream(cx, &view, "both files rendered", |cx| {
+            cx.update(|_, app| {
+                let stream = stream.read(app);
+                paths.iter().all(|path| {
+                    stream.file_is_loaded(
+                        &DiffTarget::working_tree(path.into(), DiffArea::Unstaged),
+                        app,
+                    )
+                })
+            })
+        });
+        draw_and_drain_test_window(cx);
+        super::drain_store_worker(&view, cx);
+    };
+    let [first, second] = paths.each_ref().map(Path::new);
+    loaded(cx);
+    assert_eq!(selected_path(cx, &view).as_deref(), Some(first));
+    choose_heading_action(cx, "diff_stream_section_path_1");
+    choose_heading_action(cx, "context_menu_edit_file");
+    super::wait_for_stream(cx, &view, "editing second.txt", |cx| {
+        cx.debug_bounds("diff_title_text").is_some()
+            && cx.update(|_, app| view.read(app).state.repos[0].diff_state.edit_mode)
+    });
+    assert_eq!(selected_path(cx, &view).as_deref(), Some(second));
+    choose_heading_action(cx, "diff_title_text");
+    choose_heading_action(cx, "context_menu_exit_editing");
+    loaded(cx);
+    assert_eq!(
+        cx.update(|_, app| stream.read(app).file_position()),
+        Some((1, 2))
+    );
+    assert_eq!(selected_path(cx, &view).as_deref(), Some(second));
+}
+
+#[gpui::test]
 fn the_heading_menu_discards_only_its_file_even_inside_a_multi_selection(
     cx: &mut gpui::TestAppContext,
 ) {

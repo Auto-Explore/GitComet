@@ -333,7 +333,11 @@ impl DiffStreamView {
             return false;
         }
         if self.listed.is_some() {
-            self.history = self.capture_viewport(cx).map(Box::new);
+            let target = self.source.editor_return_target();
+            self.history = self
+                .capture_viewport(cx)
+                .filter(|saved| Some(&saved.target) == target)
+                .map(Box::new);
             self.listed = None;
             self.minimap.reset();
             self.scroll.clear_drag();
@@ -344,7 +348,7 @@ impl DiffStreamView {
                 .collect();
             self.source.open_close(Vec::new(), closed, cx);
             self.seen_request = None;
-            self.active = self.source.file_the_editor_returns_to();
+            self.active = target.and_then(DiffTarget::file_path).map(PathBuf::from);
             self.selection = Selection::ResumingEditor;
             self.landing = None;
             self.focus_step = None;

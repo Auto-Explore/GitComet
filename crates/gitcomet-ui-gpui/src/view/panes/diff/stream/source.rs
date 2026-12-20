@@ -339,12 +339,9 @@ impl StreamSource {
                 .is_some_and(|repo| repo.lifetime() == key.lifetime && repo.diff_state.edit_mode)
     }
 
-    pub(super) fn file_the_editor_returns_to(&self) -> Option<PathBuf> {
+    pub(super) fn editor_return_target(&self) -> Option<&DiffTarget> {
         self.selection_walk()?;
-        self.repo()
-            .and_then(|repo| repo.diff_state.edit_return_view.as_ref())
-            .and_then(|view| view.target.file_path())
-            .map(PathBuf::from)
+        Some(&self.repo()?.diff_state.edit_return_view.as_ref()?.target)
     }
 
     pub(super) fn title(&self, file_count: usize) -> SharedString {

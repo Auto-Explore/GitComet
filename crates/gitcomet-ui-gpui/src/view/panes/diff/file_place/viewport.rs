@@ -164,10 +164,9 @@ impl DiffRenderer {
     }
 
     fn viewport_line(&self, list: FileList, pitch: Pixels, y: Pixels, old: bool) -> Option<Line> {
-        if pitch <= px(0.) || self.is_markdown_preview_active() {
+        if y < px(0.) || pitch <= px(0.) || self.is_markdown_preview_active() {
             return None;
         }
-        let y = y.max(px(0.));
         let top = (y / pitch).floor() as usize;
         // A hunk heading or an inserted view may precede the first source row.
         (top..top.saturating_add(8)).find_map(|index| {
