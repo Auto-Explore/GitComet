@@ -1017,7 +1017,7 @@ impl super::GixRepo {
     /// runs the assistant until stopped, so it outlives the command runner's
     /// timeout. A thread reaps it when it exits.
     fn spawn_annex_webapp(&self) -> Result<CommandOutput> {
-        let mut cmd = self.git_annex(&["webapp"]);
+        let mut cmd = crate::util::prepare_wsl_command(self.git_annex(&["webapp"]))?;
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());

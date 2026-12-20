@@ -24,6 +24,14 @@ in this mode.
 | Launch without GUI environment variables | Launch fails with a clear X11 / Wayland / WSLg message |
 | Open a repo from the distro filesystem | Repo opens normally |
 | Open a WSL 2 share in the Windows build | The change list refreshes on request and on window focus. [Smoke test](#windows-build-on-a-wsl-2-share) |
+| Open a WSL 2 share with no `safe.directory` entry | It opens. The tab tooltip shows **WSL2 (*distribution*)**. [Git inside WSL](#git-inside-wsl-from-the-windows-build) |
+| Status of a WSL 2 repository with an executable script and a symbolic link | Neither file is listed as modified |
+| Commit in a WSL 2 repository with a `pre-commit` hook | The hook runs inside the distribution |
+| Fetch a WSL 2 repository over HTTPS and over SSH | The distribution's credential helper and SSH keys are used. A prompt that GitComet answers still appears in GitComet |
+| Interactive rebase in a WSL 2 repository | The plan applies, including rewording |
+| Open the terminal for a WSL 2 repository | A shell in the distribution opens in the repository folder |
+| Open a repository from a distribution that is stopped | The distribution starts and the repository opens after a short wait |
+| Open a repository from a distribution that is not installed | Only that repository fails, with a message naming the distribution |
 | Open a repo from `/mnt/c/...` | Best-effort behavior; note any slowdown or path issues |
 | Trigger "Open Repository" | Native picker opens, or GitComet falls back to manual path entry |
 | Open external URLs or file locations | Linux openers work via `xdg-open`, `gio open`, or `wslview` under WSL |
@@ -37,18 +45,16 @@ in this mode.
 When GitComet opens a repository through `\\wsl.localhost\<distro>` or `\\wsl$\<distro>`, Windows does not reliably receive native file notifications for edits made inside WSL.
 
 1. In a WSL 2 shell, create a disposable repository and print its Windows path.
+   Use your home folder: `/tmp` is emptied when the distribution stops.
 
    ```bash
-   watch_repo=$(mktemp -d /tmp/gitcomet-watch.XXXXXX)
+   watch_repo=$(mktemp -d ~/gitcomet-watch.XXXXXX)
    git init -q "$watch_repo"
    wslpath -w "$watch_repo"
    ```
 
-   In Windows PowerShell, check the printed path with `git -C '<printed path>' status` before opening GitComet.
-   If Git reports dubious ownership, verify that this is the disposable checkout you just created.
-   Trust only that checkout using the exact `safe.directory` value Git prints, including any `%(prefix)` portion.
-   If you added a global entry for this test, remove it afterwards with
-   `git config --global --fixed-value --unset-all safe.directory '<same value>'`.
+   GitComet runs Git inside the distribution for this path, so it needs no
+   `safe.directory` entry.
 
 2. Open the printed path in the Windows build. The empty **Unstaged** list (**Untracked** in split view) should have a crossed-out eye and a **Refresh** button. Hover over the eye and check that the tooltip explains the WSL limitation.
 3. In the same shell, schedule a file creation and return to GitComet before it runs.
@@ -62,9 +68,43 @@ When GitComet opens a repository through `\\wsl.localhost\<distro>` or `\\wsl$\<
 5. In the WSL shell, run `mv "$watch_repo/manual-refresh.txt" "$watch_repo/focus-refresh.txt"`.
 6. Refocus GitComet and check that the new name replaces the old one automatically. Only the button click should show the refresh toast.
 
-The WSL share detection and refresh controls are in
+The WSL share detection is in [`wsl.rs`](../crates/gitcomet-core/src/wsl.rs). The refresh controls are in
 [`watch.rs`](../crates/gitcomet-state/src/model/watch.rs) and
 [`status_view.rs`](../crates/gitcomet-ui-gpui/src/view/panels/layout/status_view.rs).
+
+## Git inside WSL from the Windows build
+
+GitComet runs Git for a repository on the WSL share inside its distribution
+([details](wsl-repositories.md)). Use the repository from the smoke test above,
+or create one in your home folder.
+
+1. In the WSL shell, add an executable script, a symbolic link and a hook:
+
+   ```bash
+   cd "$watch_repo"
+   printf '#!/bin/sh\necho hi\n' > run.sh && chmod +x run.sh && ln -s run.sh link
+   git add -A && git commit -qm init
+   printf '#!/bin/sh\ntouch hook-ran\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+   ```
+
+2. Open the repository in the Windows build. Check that the tab tooltip shows
+   **WSL2 (*distribution*)** and that neither `run.sh` nor `link` is listed as
+   modified.
+3. Edit `run.sh`, stage it and commit. Check that `hook-ran` appears as an
+   untracked file: the hook ran inside the distribution.
+4. Add a remote, then fetch over HTTPS and over SSH. Check that the
+   distribution's credential helper and SSH agent are used.
+5. Start an interactive rebase that rewords a commit. Check that the new
+   message is applied.
+6. Open the terminal panel. Check that it is a Linux shell in the repository
+   folder.
+7. In **Repository Settings → General**, set **Linux Git** to a path that does
+   not exist and save. Fetch, and check that the error names that program.
+   Clear the field and save again.
+8. Run `wsl --terminate <distribution>`, then refresh. The repository should
+   come back after a short wait. Open a copy of the share path with a
+   distribution name that does not exist. Only that repository should fail,
+   with a message naming the distribution.
 
 ## External diff keyboard focus
 

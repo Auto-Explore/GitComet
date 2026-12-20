@@ -625,3 +625,70 @@ fn save_from_repository_window_updates_preferences_and_clears_draft(cx: &mut gpu
         );
     }
 }
+
+#[gpui::test]
+fn a_repository_inside_wsl_chooses_its_linux_git_and_others_do_not_offer_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, settings, ordinary) = fixture();
+    let workdir = PathBuf::from(r"\\wsl.localhost\Ubuntu-Test\home\me\wsl-git-field");
+    let location = gitcomet_core::wsl::wsl_location(&workdir).unwrap();
+    let target = RepositorySettingsTarget {
+        key: gitcomet_state::model::RepositoryKey::Worktree(workdir.clone()),
+        workdir: workdir.clone(),
+        linked: false,
+        custom_name: None,
+    };
+    cx.update(|app| show(settings.clone(), ordinary, app));
+    let plain = cx.update(|app| windows(app)[0]);
+    let mut plain_cx = gpui::VisualTestContext::from_window(*plain.deref(), cx);
+    redraw(&mut plain_cx);
+    assert!(plain_cx.debug_bounds("repository_wsl_git_input").is_none());
+
+    cx.update(|app| show(settings, target, app));
+    let handle = cx.update(|app| {
+        windows(app)
+            .into_iter()
+            .find(|window| *window != plain)
+            .unwrap()
+    });
+    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    redraw(&mut editor);
+    assert!(editor.debug_bounds("repository_wsl_git_input").is_some());
+    handle
+        .update(&mut editor, |view, _, cx| {
+            assert!(!view.dirty(cx));
+            let field = view.wsl_git.as_ref().unwrap();
+            field
+                .input
+                .update(cx, |input, cx| input.set_text("/opt/git/bin/git", cx));
+        })
+        .unwrap();
+    editor.run_until_parked();
+    redraw(&mut editor);
+    handle
+        .update(&mut editor, |view, _, cx| assert!(view.dirty(cx)))
+        .unwrap();
+    click_with(
+        &mut editor,
+        "repository_wsl_git_save",
+        gpui::Modifiers::none(),
+    );
+    editor.run_until_parked();
+    assert_eq!(
+        gitcomet_core::wsl::git_program(&location),
+        "/opt/git/bin/git"
+    );
+    handle
+        .update(&mut editor, |view, _, cx| {
+            assert!(!view.dirty(cx));
+            view.wsl_git
+                .as_ref()
+                .unwrap()
+                .input
+                .update(cx, |input, cx| input.set_text("", cx));
+            view.save_wsl_git(cx);
+        })
+        .unwrap();
+    assert_eq!(gitcomet_core::wsl::git_program(&location), "git");
+}
