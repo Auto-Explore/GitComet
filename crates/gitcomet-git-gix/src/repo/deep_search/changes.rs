@@ -7,6 +7,9 @@
 //! match, once per search, and the answer is kept by object id. A blob is the
 //! new side of one commit and the old side of the next, so that halves the
 //! reads, and a pair where neither side matches is skipped without a diff.
+//! Only a side with a match is read at all. Which matching lines changed is
+//! then found by counting them on each side ([`changed_lines`]); a line diff
+//! runs only when counting cannot tell.
 
 use super::emit::Emitter;
 use super::history::{CommitEntry, commit_record, find_commit};
@@ -24,14 +27,24 @@ use rustc_hash::FxHashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// Commits a worker claims at a time: small, since one commit can touch
+/// Commits a worker claims at a time: few, since one commit can touch
 /// thousands of files.
-const CHANGE_BLOCK_COMMITS: usize = 8;
+const CHANGE_BLOCK_COMMITS: usize = 32;
 const MEMO_SHARDS: usize = 64;
+/// Blobs the memo remembers before it starts forgetting, about 100 MB. A
+/// history the size of the Linux kernel changes several million blobs.
+const MEMO_CAPACITY: usize = 4 << 20;
+
+/// A memo key: the object id's first 20 bytes, all of a SHA-1 id and ample
+/// for a SHA-256 one. Smaller than `ObjectId`, which is sized for SHA-256.
+type MemoKey = [u8; 20];
 
 /// Whether a blob contains a match, by object id, shared by every worker.
+///
+/// Bounded: a shard that fills up is emptied. Forgetting only costs a
+/// second read of a blob, never a wrong answer.
 struct BlobMemo {
-    shards: Vec<Mutex<FxHashMap<gix::ObjectId, bool>>>,
+    shards: Vec<Mutex<FxHashMap<MemoKey, bool>>>,
 }
 
 impl BlobMemo {
@@ -41,23 +54,32 @@ impl BlobMemo {
         }
     }
 
-    fn shard(&self, id: &gix::oid) -> &Mutex<FxHashMap<gix::ObjectId, bool>> {
-        &self.shards[id.as_bytes()[0] as usize % MEMO_SHARDS]
+    fn key(id: &gix::oid) -> MemoKey {
+        let mut key = [0; 20];
+        let bytes = id.as_bytes();
+        let len = bytes.len().min(key.len());
+        key[..len].copy_from_slice(&bytes[..len]);
+        key
+    }
+
+    fn shard(&self, key: &MemoKey) -> std::sync::MutexGuard<'_, FxHashMap<MemoKey, bool>> {
+        self.shards[key[0] as usize % MEMO_SHARDS]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     fn get(&self, id: &gix::oid) -> Option<bool> {
-        self.shard(id)
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(id)
-            .copied()
+        let key = Self::key(id);
+        self.shard(&key).get(&key).copied()
     }
 
-    fn insert(&self, id: gix::ObjectId, matches: bool) {
-        self.shard(&id)
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, matches);
+    fn insert(&self, id: &gix::oid, matches: bool) {
+        let key = Self::key(id);
+        let mut shard = self.shard(&key);
+        if shard.len() >= MEMO_CAPACITY / MEMO_SHARDS {
+            shard.clear();
+        }
+        shard.insert(key, matches);
     }
 }
 
@@ -107,7 +129,7 @@ pub(super) fn search_changes(
         context.workers,
         context.cancellation,
         || Worker {
-            repo: owner.repo(),
+            repo: context.worker_repo(owner),
             commit: Vec::new(),
             trees: Default::default(),
             blobs: Default::default(),
@@ -152,11 +174,18 @@ fn search_commit(
         if !old_matches && !new_matches {
             continue;
         }
-        // The memo can answer without reading, so make sure both sides are
-        // loaded before diffing.
-        if !load_blob(&worker.repo, file.old, &mut worker.blobs[0])
-            || !load_blob(&worker.repo, file.new, &mut worker.blobs[1])
+        // Only a side with a match is read: a side without one holds none of
+        // the matching lines, so it cannot hide a change to them. The memo can
+        // answer without reading, so load what is needed here.
+        if (old_matches && !load_blob(&worker.repo, file.old, &mut worker.blobs[0]))
+            || (new_matches && !load_blob(&worker.repo, file.new, &mut worker.blobs[1]))
         {
+            continue;
+        }
+        let old: &[u8] = if old_matches { &worker.blobs[0] } else { &[] };
+        let new: &[u8] = if new_matches { &worker.blobs[1] } else { &[] };
+        let lines = changed_lines(context, old, new);
+        if lines.is_empty() {
             continue;
         }
         if record.is_none() {
@@ -169,14 +198,11 @@ fn search_commit(
             Some(path_buf(file.path.as_ref())),
             record.clone(),
         );
-        push_changed_lines(
-            context,
-            &worker.blobs[0],
-            &worker.blobs[1],
-            old_matches,
-            new_matches,
-            chunk,
-        );
+        for (side, line, text) in lines {
+            scan_lines(&context.matcher, text, line, |scan| {
+                chunk.push_hit(scan.line, Some(side), scan.text, scan.matches);
+            });
+        }
         chunk.end_group();
     }
     Ok(())
@@ -282,7 +308,7 @@ fn blob_matches(
     }
     let matches =
         read_blob(repo, &id, buffer) && !looks_binary(buffer) && context.matcher.is_match(buffer);
-    memo.insert(id, matches);
+    memo.insert(&id, matches);
     matches
 }
 
@@ -307,56 +333,88 @@ fn read_blob(repo: &gix::Repository, id: &gix::oid, buffer: &mut Vec<u8>) -> boo
     }
 }
 
-/// Pushes the matching removed and added lines between `old` and `new`, hunk
-/// by hunk. A side whose blob has no match is not tested line by line.
-fn push_changed_lines(
+/// A changed line with a match: its side, 1-based number and text.
+type ChangedLine<'a> = (DeepSearchChangeSide, u32, &'a [u8]);
+
+/// The lines with a match that `old` to `new` removed or added, removed
+/// first. `old` or `new` is empty when it has no match (or no file).
+///
+/// Most of the time no line diff is needed: a matching line whose text the
+/// other side lacks was removed or added, and a text both sides hold equally
+/// often stayed, or only moved. A line diff runs only when some matching text
+/// is on both sides a different number of times, to tell which copies changed.
+fn changed_lines<'a>(
     context: &SearchContext<'_>,
-    old: &[u8],
-    new: &[u8],
-    old_matches: bool,
-    new_matches: bool,
-    chunk: &mut DeepSearchChunk,
-) {
-    let mut push = |side: DeepSearchChangeSide, line: u32, text: &[u8]| {
-        scan_lines(&context.matcher, text, line, |scan| {
-            chunk.push_hit(scan.line, Some(side), scan.text, scan.matches);
+    old: &'a [u8],
+    new: &'a [u8],
+) -> Vec<ChangedLine<'a>> {
+    let matcher = &context.matcher;
+    let mut counts: FxHashMap<&'a [u8], [u32; 2]> = FxHashMap::default();
+    let mut lines: [Vec<(u32, &'a [u8])>; 2] = Default::default();
+    for (side, buffer) in [old, new].into_iter().enumerate() {
+        scan_lines(matcher, buffer, 1, |scan| {
+            let text = rebase(buffer, scan.text);
+            counts.entry(text).or_default()[side] += 1;
+            lines[side].push((scan.line, text));
         });
-    };
-    // One side empty: every line of the other side changed.
-    if old.is_empty() || new.is_empty() {
-        if old_matches {
-            push(DeepSearchChangeSide::Removed, 1, old);
-        }
-        if new_matches {
-            push(DeepSearchChangeSide::Added, 1, new);
-        }
-        return;
     }
+    if counts
+        .values()
+        .any(|&[before, after]| before > 0 && after > 0 && before != after)
+    {
+        return diffed_lines(context, old, new);
+    }
+    let [removed, added] = lines;
+    let absent = |text: &[u8], other: usize| counts[text][other] == 0;
+    removed
+        .into_iter()
+        .filter(|(_, text)| absent(text, 1))
+        .map(|(line, text)| (DeepSearchChangeSide::Removed, line, text))
+        .chain(
+            added
+                .into_iter()
+                .filter(|(_, text)| absent(text, 0))
+                .map(|(line, text)| (DeepSearchChangeSide::Added, line, text)),
+        )
+        .collect()
+}
+
+/// `part`, a slice of `buffer` lent for a shorter while, as a slice of
+/// `buffer` itself.
+fn rebase<'a>(buffer: &'a [u8], part: &[u8]) -> &'a [u8] {
+    let start = part.as_ptr() as usize - buffer.as_ptr() as usize;
+    &buffer[start..start + part.len()]
+}
+
+/// The matching lines in the hunks of a line diff between `old` and `new`.
+fn diffed_lines<'a>(
+    context: &SearchContext<'_>,
+    old: &'a [u8],
+    new: &'a [u8],
+) -> Vec<ChangedLine<'a>> {
     use gix::diff::blob::InternedInput;
-    let input = InternedInput::new(old, new);
-    let diff = gix::diff::blob::Diff::compute(gix::diff::blob::Algorithm::Histogram, &input);
     fn line_text(text: &[u8]) -> &[u8] {
         let text = text.strip_suffix(b"\n").unwrap_or(text);
         text.strip_suffix(b"\r").unwrap_or(text)
     }
+    let input = InternedInput::new(old, new);
+    let diff = gix::diff::blob::Diff::compute(gix::diff::blob::Algorithm::Histogram, &input);
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
     for hunk in diff.hunks() {
-        if old_matches {
-            for ix in hunk.before.clone() {
-                push(
-                    DeepSearchChangeSide::Removed,
-                    ix + 1,
-                    line_text(input.interner[input.before[ix as usize]]),
-                );
+        for ix in hunk.before.clone() {
+            let text = line_text(input.interner[input.before[ix as usize]]);
+            if context.matcher.is_match(text) {
+                removed.push((DeepSearchChangeSide::Removed, ix + 1, text));
             }
         }
-        if new_matches {
-            for ix in hunk.after.clone() {
-                push(
-                    DeepSearchChangeSide::Added,
-                    ix + 1,
-                    line_text(input.interner[input.after[ix as usize]]),
-                );
+        for ix in hunk.after.clone() {
+            let text = line_text(input.interner[input.after[ix as usize]]);
+            if context.matcher.is_match(text) {
+                added.push((DeepSearchChangeSide::Added, ix + 1, text));
             }
         }
     }
+    removed.append(&mut added);
+    removed
 }

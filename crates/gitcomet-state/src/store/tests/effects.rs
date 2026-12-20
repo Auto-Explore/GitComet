@@ -1402,6 +1402,7 @@ fn run_effect_with_fixture(
 }
 
 mod cancellation;
+mod deep_search;
 mod interactive_load_tests;
 mod load_scheduling;
 mod open_file_at_commit;

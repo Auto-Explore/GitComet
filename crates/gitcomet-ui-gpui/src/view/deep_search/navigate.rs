@@ -112,8 +112,9 @@ impl GitCometView {
                 let Some(commit) = open.commit else {
                     return;
                 };
+                let tab = self.tab_for_history_hit(repo_id, &open.worktree);
                 self.show_repository_canvas(cx);
-                self.reveal_commit_in_history(repo_id, commit, cx);
+                self.reveal_commit_in_history(tab, commit, cx);
             }
             DeepSearchSource::Change => {
                 let (Some(commit), Some(path)) = (open.commit.clone(), open.path.clone()) else {
@@ -123,22 +124,41 @@ impl GitCometView {
                     Some(DeepSearchChangeSide::Removed) => DiffLineSide::Old,
                     _ => DiffLineSide::New,
                 };
-                // The commit's change opens in the tab that searched: every
-                // worktree shares its history.
+                // The commit's change opens in the tab that read that
+                // history: the searching tab, or in a workspace search the
+                // tab of the repository the commit belongs to.
+                let tab = self.tab_for_history_hit(repo_id, &open.worktree);
                 let mut landing = open.clone();
-                landing.worktree = self
-                    .active_repo()
-                    .map(|repo| repo.spec.workdir.clone())
-                    .unwrap_or(landing.worktree);
+                if let Some(repo) = self.state.repos.iter().find(|repo| repo.id == tab) {
+                    landing.worktree = repo.spec.workdir.clone();
+                }
                 self.land_deep_search_hit(&landing, side, cx);
                 self.show_repository_canvas(cx);
-                self.reveal_commit_in_history(repo_id, commit.clone(), cx);
+                self.reveal_commit_in_history(tab, commit.clone(), cx);
                 self.store.dispatch(Msg::SelectDiff {
-                    repo_id,
+                    repo_id: tab,
                     target: DiffTarget::commit(commit, path),
                 });
             }
         }
+    }
+
+    /// The tab to show a commit hit in: the tab whose checkout read it,
+    /// brought to the front, or this tab when that one is gone.
+    fn tab_for_history_hit(&self, repo_id: RepoId, worktree: &std::path::Path) -> RepoId {
+        let Some(tab) = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo.spec.workdir == worktree)
+            .map(|repo| repo.id)
+        else {
+            return repo_id;
+        };
+        if tab != repo_id {
+            self.store.dispatch(Msg::SetActiveRepo { repo_id: tab });
+        }
+        tab
     }
 
     /// Opens `path` from the worktree at `worktree`: in this tab when it is

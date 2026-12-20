@@ -139,6 +139,26 @@ fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Delta-base cache shared out among a search's workers. gix gives each
+/// handle 96 MiB by default, which a pool of workers would multiply; on a
+/// large history a share of a few MiB searches as fast as 96 MiB does.
+const PACK_CACHE_BUDGET: usize = 64 * 1024 * 1024;
+
+impl SearchContext<'_> {
+    /// A handle for one of this search's workers, with its share of the
+    /// delta-base cache.
+    pub(super) fn worker_repo(&self, owner: &GixRepo) -> gix::Repository {
+        let mut repo = owner.repo();
+        let limit = PACK_CACHE_BUDGET / self.workers.max(1);
+        repo.objects.set_pack_cache(move || {
+            Box::new(gix::odb::pack::cache::lru::StaticLinkedList::<64>::new(
+                limit,
+            ))
+        });
+        repo
+    }
+}
+
 /// All cores but one, so the UI and the store stay responsive.
 fn worker_count() -> usize {
     std::thread::available_parallelism()

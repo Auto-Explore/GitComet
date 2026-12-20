@@ -1,17 +1,48 @@
-//! Deep search state, one search per repository tab.
+//! Deep search state: one search per repository tab, and one per window
+//! across every open repository (the workspace search).
 //!
 //! A search runs on the store's deep-search worker and streams chunks back.
 //! Results only grow while a search lasts, so readers can resume after the
-//! chunks they have seen. A running search pins its tab against parking,
-//! and finished results survive parking: they are not cheap to reload.
+//! chunks they have seen. A running tab search pins its tab against parking,
+//! and finished results survive parking: they are not cheap to reload. A
+//! workspace search pins nothing: it reads a parked repository through a
+//! handle of its own.
 
 use crate::model::RepoId;
 use gitcomet_core::deep_search::{
     DeepSearchChunk, DeepSearchEvent, DeepSearchProgress, DeepSearchQuery, DeepSearchRequest,
-    DeepSearchSource,
+    DeepSearchSource, DeepSearchSources,
 };
 use gitcomet_core::services::{CancellationToken, Result};
+use std::path::Path;
 use std::sync::Arc;
+
+/// Whose search a message is about.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum DeepSearchScope {
+    /// A repository tab's own search.
+    Repository(RepoId),
+    /// The window's search across every open repository.
+    Workspace,
+}
+
+/// One repository a search reads, in order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeepSearchTarget {
+    pub repo_id: RepoId,
+    pub workdir: Arc<Path>,
+    /// Whether to read its history. Tabs of one repository share their
+    /// history, so only the first of them reads it.
+    pub history: bool,
+}
+
+/// A repository a workspace search has moved on to.
+#[derive(Clone, Debug)]
+pub struct DeepSearchTargetStart {
+    pub index: usize,
+    pub workdir: Arc<Path>,
+    pub sources: DeepSearchSources,
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum DeepSearchStatus {
@@ -59,6 +90,12 @@ pub struct DeepSearchState {
     pub warnings: Arc<Vec<String>>,
     /// Whether this search only looked where the previous one found matches.
     pub refined: bool,
+    /// Repositories this search reads: one for a tab's search.
+    pub targets: usize,
+    /// Repositories finished, and the one being read with what it reads.
+    pub targets_done: usize,
+    pub current_target: Option<Arc<Path>>,
+    pub current_sources: Option<DeepSearchSources>,
     /// Bumped on every change, so views can skip unchanged snapshots.
     pub rev: u64,
     pub(crate) seq: u64,
@@ -75,18 +112,38 @@ impl DeepSearchState {
         self.seq
     }
 
-    /// The source being read now: the first requested one not yet done.
-    pub fn current_source(&self) -> Option<DeepSearchSource> {
+    /// What the repository being read is searched for.
+    fn reading(&self) -> Option<DeepSearchSources> {
         let query = self.query.as_ref()?;
-        DeepSearchSource::ALL
-            .into_iter()
-            .find(|source| query.sources.includes(*source) && !self.sources_done[source.index()])
+        Some(self.current_sources.unwrap_or(query.sources))
     }
 
-    /// Overall progress, 0.0 to 1.0: each requested source counts equally,
-    /// except commit changes, which take far longer and count as three.
+    /// The source being read now: the first requested one not yet done.
+    pub fn current_source(&self) -> Option<DeepSearchSource> {
+        let sources = self.reading()?;
+        DeepSearchSource::ALL
+            .into_iter()
+            .find(|source| sources.includes(*source) && !self.sources_done[source.index()])
+    }
+
+    /// Whether this search reads more than one repository.
+    pub fn is_workspace(&self) -> bool {
+        self.targets > 1
+    }
+
+    /// Overall progress, 0.0 to 1.0. Each repository counts equally, and
+    /// within one each requested source does, except commit changes, which
+    /// take far longer and count as three.
     pub fn fraction(&self) -> f32 {
-        let Some(query) = &self.query else {
+        let target = self.target_fraction();
+        if self.targets <= 1 {
+            return target;
+        }
+        ((self.targets_done as f32 + target) / self.targets as f32).clamp(0.0, 1.0)
+    }
+
+    fn target_fraction(&self) -> f32 {
+        let Some(sources) = self.reading() else {
             return 0.0;
         };
         let weight = |source: DeepSearchSource| match source {
@@ -95,7 +152,7 @@ impl DeepSearchState {
         };
         let (mut done, mut total) = (0.0f32, 0.0f32);
         for source in DeepSearchSource::ALL {
-            if !query.sources.includes(source) {
+            if !sources.includes(source) {
                 continue;
             }
             total += weight(source);
@@ -114,6 +171,8 @@ impl DeepSearchState {
                 };
         }
         if total == 0.0 {
+            // Nothing to read here: a repository whose history another tab
+            // reads, searched only for what it never asked for.
             0.0
         } else {
             (done / total).clamp(0.0, 1.0)
@@ -144,6 +203,8 @@ impl DeepSearchState {
 /// What a worker reports between two publications.
 #[derive(Clone, Debug, Default)]
 pub struct DeepSearchUpdate {
+    /// The repository this update moves on to, before anything else in it.
+    pub started: Option<DeepSearchTargetStart>,
     pub chunks: Vec<DeepSearchChunk>,
     pub progress: Vec<DeepSearchProgress>,
     pub done: Vec<DeepSearchSource>,
@@ -152,7 +213,8 @@ pub struct DeepSearchUpdate {
 
 impl DeepSearchUpdate {
     pub fn is_empty(&self) -> bool {
-        self.chunks.is_empty()
+        self.started.is_none()
+            && self.chunks.is_empty()
             && self.progress.is_empty()
             && self.done.is_empty()
             && self.warnings.is_empty()
@@ -182,27 +244,27 @@ impl DeepSearchUpdate {
 
 #[derive(Debug)]
 pub enum DeepSearchMsg {
-    /// Start a search, replacing the tab's previous one. An empty query
+    /// Start a search, replacing the scope's previous one. An empty query
     /// clears the results instead.
     Start {
-        repo_id: RepoId,
+        scope: DeepSearchScope,
         query: DeepSearchQuery,
     },
     /// Stop the running search and keep what it found.
-    Cancel { repo_id: RepoId },
+    Cancel { scope: DeepSearchScope },
     /// Stop and forget the results.
-    Clear { repo_id: RepoId },
+    Clear { scope: DeepSearchScope },
     /// Put a query first in the repository's search history.
     Remember { repo_id: RepoId, text: String },
     /// Results and progress from the worker.
     Update {
-        repo_id: RepoId,
+        scope: DeepSearchScope,
         seq: u64,
         update: DeepSearchUpdate,
     },
     /// The worker is done, successfully or not.
     Finished {
-        repo_id: RepoId,
+        scope: DeepSearchScope,
         seq: u64,
         result: Result<()>,
     },
@@ -210,9 +272,11 @@ pub enum DeepSearchMsg {
 
 #[derive(Clone, Debug)]
 pub struct DeepSearchEffect {
-    pub repo_id: RepoId,
+    pub scope: DeepSearchScope,
     pub seq: u64,
     pub request: DeepSearchRequest,
+    /// The repositories to read, in order.
+    pub targets: Vec<DeepSearchTarget>,
     /// Results of the search this one refines; the worker narrows the
     /// request to where they found anything.
     pub previous: Option<Arc<DeepSearchResults>>,
@@ -222,7 +286,7 @@ pub struct DeepSearchEffect {
 impl DeepSearchEffect {
     pub fn failed(self, error: gitcomet_core::error::Error) -> DeepSearchMsg {
         DeepSearchMsg::Finished {
-            repo_id: self.repo_id,
+            scope: self.scope,
             seq: self.seq,
             result: Err(error),
         }

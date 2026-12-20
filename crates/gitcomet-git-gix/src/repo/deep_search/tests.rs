@@ -298,6 +298,92 @@ fn commit_changes_report_added_and_removed_lines_newest_first() {
     );
 }
 
+fn changed(workdir: &Path, text: &str) -> Vec<(String, u32, Option<DeepSearchChangeSide>, String)> {
+    search(workdir, query(text, sources(false, false, false, true)))
+        .found
+        .into_iter()
+        .map(|found| (found.commit.unwrap(), found.line, found.side, found.snippet))
+        .collect()
+}
+
+#[test]
+fn commit_changes_skip_matching_lines_a_commit_left_alone_or_only_moved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path();
+    init_test_repo(workdir);
+    commit_file(workdir, "a.txt", "needle one\nplain\n", "base");
+    // Both sides match, but the matching line is untouched.
+    commit_file(
+        workdir,
+        "a.txt",
+        "needle one\nplain edited\n",
+        "edit elsewhere",
+    );
+    // The matching line moves down without changing.
+    commit_file(workdir, "a.txt", "plain edited\nneedle one\n", "move");
+    // One matching line changes, another is added.
+    commit_file(
+        workdir,
+        "a.txt",
+        "plain edited\nneedle two\nneedle three\n",
+        "rewrite",
+    );
+
+    let side = |side| Some(side);
+    assert_eq!(
+        changed(workdir, "needle"),
+        vec![
+            (
+                "rewrite".into(),
+                2,
+                side(DeepSearchChangeSide::Removed),
+                "needle one".into()
+            ),
+            (
+                "rewrite".into(),
+                2,
+                side(DeepSearchChangeSide::Added),
+                "needle two".into()
+            ),
+            (
+                "rewrite".into(),
+                3,
+                side(DeepSearchChangeSide::Added),
+                "needle three".into()
+            ),
+            (
+                "base".into(),
+                1,
+                side(DeepSearchChangeSide::Added),
+                "needle one".into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn commit_changes_diff_a_matching_line_whose_copies_changed_in_number() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path();
+    init_test_repo(workdir);
+    commit_file(workdir, "a.txt", "a\nneedle\nb\nc\n", "base");
+    // A second copy of the same matching line: only the new copy changed.
+    commit_file(workdir, "a.txt", "a\nneedle\nb\nneedle\nc\n", "copy");
+
+    let found = changed(workdir, "needle");
+    assert_eq!(
+        found[0],
+        (
+            "copy".into(),
+            4,
+            Some(DeepSearchChangeSide::Added),
+            "needle".into()
+        )
+    );
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[1].0, "base");
+}
+
 #[test]
 fn commit_changes_cover_root_commits_and_deleted_files() {
     let tmp = tempfile::tempdir().unwrap();

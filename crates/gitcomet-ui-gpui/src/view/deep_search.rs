@@ -18,7 +18,9 @@ use gitcomet_core::deep_search::{
     DeepSearchSources, TextSearchOptions,
 };
 use gitcomet_core::domain::CommitId;
-use gitcomet_state::deep_search::{DeepSearchMsg, DeepSearchState, DeepSearchStatus};
+use gitcomet_state::deep_search::{
+    DeepSearchMsg, DeepSearchScope, DeepSearchState, DeepSearchStatus,
+};
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::Msg;
 use gitcomet_state::store::AppStore;
@@ -106,6 +108,28 @@ impl DeepSearchDraft {
         }
     }
 
+    /// Whether only history is read: no source reads the worktree's files,
+    /// and at least one reads commits.
+    pub(in crate::view) fn history_only(&self) -> bool {
+        let sources = self.sources;
+        !sources.paths && !sources.contents && (sources.messages || sources.changes)
+    }
+
+    /// History only reads commit messages and commit changes and leaves the
+    /// worktree's files alone; turning it off restores the default sources.
+    pub(in crate::view) fn set_history_only(&mut self, on: bool) {
+        self.sources = if on {
+            DeepSearchSources {
+                paths: false,
+                contents: false,
+                messages: true,
+                changes: true,
+            }
+        } else {
+            DeepSearchSources::default()
+        };
+    }
+
     /// Whether the scope filters differ from the defaults, so the dialog
     /// shows them without being asked.
     pub(in crate::view) fn filters_changed(&self) -> bool {
@@ -166,7 +190,11 @@ pub(crate) struct DeepSearchView {
     show_filters: bool,
     /// The query text is not a valid pattern; nothing was started.
     pattern_error: Option<SharedString>,
+    /// The search the dialog shows: the workspace search while the scope is
+    /// the workspace, else the tab's.
     search: DeepSearchState,
+    tab_search: DeepSearchState,
+    workspace_search: DeepSearchState,
     rows: ResultRows,
     /// Show only one source's results.
     source_filter: Option<DeepSearchSource>,
@@ -233,6 +261,8 @@ impl DeepSearchView {
             show_filters: false,
             pattern_error: None,
             search: DeepSearchState::default(),
+            tab_search: DeepSearchState::default(),
+            workspace_search: DeepSearchState::default(),
             rows: ResultRows::default(),
             source_filter: None,
             selected: None,
@@ -247,13 +277,31 @@ impl DeepSearchView {
         self.open
     }
 
-    /// Push the active repository and its search in from the store. Called on
-    /// every snapshot, so it returns early when nothing moved.
+    /// Picks a reach as its segmented control does.
+    #[cfg(test)]
+    pub(crate) fn choose_reach_for_test(
+        &mut self,
+        reach: DeepSearchReach,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.edit_draft(|draft| draft.reach = reach, window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reach_for_test(&self) -> DeepSearchReach {
+        self.draft.reach
+    }
+
+    /// Push the active repository, its search and the workspace search in
+    /// from the store. Called on every snapshot, so it returns early when
+    /// nothing moved.
     pub(crate) fn sync_from_state(
         &mut self,
         repo_id: Option<RepoId>,
         workdir: Option<&std::path::Path>,
-        search: Option<&DeepSearchState>,
+        tab: Option<&DeepSearchState>,
+        workspace: &DeepSearchState,
         history: &[String],
         cx: &mut gpui::Context<Self>,
     ) {
@@ -264,19 +312,22 @@ impl DeepSearchView {
             }
         }
         let repo_changed = self.repo_id != repo_id;
-        let search_changed = match search {
-            Some(search) => search.rev != self.search.rev || repo_changed,
-            None => self.search.query.is_some() || repo_changed,
+        let tab_changed = match tab {
+            Some(search) => search.rev != self.tab_search.rev || repo_changed,
+            None => self.tab_search.query.is_some() || repo_changed,
         };
-        if !repo_changed && !search_changed {
+        let workspace_changed = workspace.rev != self.workspace_search.rev;
+        if !tab_changed && !workspace_changed {
             return;
         }
         self.repo_id = repo_id;
         self.workdir = workdir.map(std::path::Path::to_path_buf);
-        self.search = search.cloned().unwrap_or_default();
-        if repo_changed {
+        self.tab_search = tab.cloned().unwrap_or_default();
+        self.workspace_search = workspace.clone();
+        self.show_scope();
+        if repo_changed && !self.in_workspace() {
             // Each repository has its own search: show the new one's, as the
-            // dialog would on opening there.
+            // dialog would on opening there. The workspace search stays.
             self.adopt_search_query(cx);
             self.selected = None;
         }
@@ -284,6 +335,40 @@ impl DeepSearchView {
         if self.open {
             cx.notify();
         }
+    }
+
+    /// Whether the scope is every open repository.
+    fn in_workspace(&self) -> bool {
+        self.draft.reach == DeepSearchReach::Workspace
+    }
+
+    fn scope(&self) -> Option<DeepSearchScope> {
+        if self.in_workspace() {
+            Some(DeepSearchScope::Workspace)
+        } else {
+            self.repo_id.map(DeepSearchScope::Repository)
+        }
+    }
+
+    /// Shows the search of the scope the draft names.
+    fn show_scope(&mut self) {
+        self.search = if self.in_workspace() {
+            self.workspace_search.clone()
+        } else {
+            self.tab_search.clone()
+        };
+    }
+
+    /// Switches to the workspace search and its query, as the status bar's
+    /// item does while it shows that search.
+    pub(crate) fn show_workspace(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.in_workspace() || self.workspace_search.query.is_none() {
+            return;
+        }
+        self.search = self.workspace_search.clone();
+        self.adopt_search_query(cx);
+        self.selected = None;
+        self.sync_rows();
     }
 
     /// Takes the text and scope of the tab's search into the inputs.
@@ -488,7 +573,7 @@ impl DeepSearchView {
     fn start(&mut self, full: bool, cx: &mut gpui::Context<Self>) {
         self.settle = None;
         self.full = full;
-        let Some(repo_id) = self.repo_id else {
+        let Some(scope) = self.scope() else {
             return;
         };
         let query = self.draft.query(self.text.as_ref(), full);
@@ -507,7 +592,7 @@ impl DeepSearchView {
         self.scroll_handle
             .scroll_to_item(0, gpui::ScrollStrategy::Top);
         self.store
-            .dispatch(Msg::DeepSearch(DeepSearchMsg::Start { repo_id, query }));
+            .dispatch(Msg::DeepSearch(DeepSearchMsg::Start { scope, query }));
         cx.notify();
     }
 
@@ -518,7 +603,13 @@ impl DeepSearchView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let was_workspace = self.in_workspace();
         edit(&mut self.draft);
+        if was_workspace != self.in_workspace() {
+            self.show_scope();
+            self.selected = None;
+            self.sync_rows();
+        }
         let full = self.full;
         self.start(full, cx);
         self.refocus_query(window, cx);
@@ -530,9 +621,9 @@ impl DeepSearchView {
     }
 
     fn cancel(&mut self, cx: &mut gpui::Context<Self>) {
-        if let Some(repo_id) = self.repo_id {
+        if let Some(scope) = self.scope() {
             self.store
-                .dispatch(Msg::DeepSearch(DeepSearchMsg::Cancel { repo_id }));
+                .dispatch(Msg::DeepSearch(DeepSearchMsg::Cancel { scope }));
         }
         cx.notify();
     }

@@ -68,8 +68,11 @@ pub(in crate::view) enum RootRequest {
         row: super::nav_timeline::NavigationRow,
     },
     CancelFilesystemOperations,
-    /// The status bar's Deep search item: bring its results back.
-    OpenDeepSearch,
+    /// The status bar's Deep search item: bring its results back, the
+    /// workspace search's when it shows that one.
+    OpenDeepSearch {
+        workspace: bool,
+    },
     /// The Deep search dialog closed, on a hit to show or on nothing.
     DeepSearchDidClose(Option<Box<super::deep_search::DeepSearchOpen>>),
     FocusDiffPanel,
@@ -461,7 +464,13 @@ impl GitCometView {
                 self.toggle_document_picker(bounds, window, cx)
             }
             RootRequest::ToggleShortcutHelp => self.toggle_shortcut_help(window, cx),
-            RootRequest::OpenDeepSearch => self.open_deep_search(window, cx),
+            RootRequest::OpenDeepSearch { workspace } => {
+                if workspace {
+                    self.deep_search_dialog
+                        .update(cx, |dialog, cx| dialog.show_workspace(cx));
+                }
+                self.open_deep_search(window, cx)
+            }
             RootRequest::FocusDiffPanel => self.focus_diff_panel(window, cx),
             RootRequest::FocusDiffPanelInWindow => self.focus_diff_panel_in_window(window, cx),
             RootRequest::FocusHistoryPanel => {

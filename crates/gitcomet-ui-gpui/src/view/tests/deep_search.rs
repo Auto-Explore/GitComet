@@ -2,6 +2,8 @@
 //! typing starts.
 
 use super::*;
+use gitcomet_core::deep_search::DeepSearchReach;
+use gitcomet_state::model::Loadable;
 
 fn deep_search_is_open(
     cx: &mut gpui::VisualTestContext,
@@ -138,4 +140,81 @@ fn typing_starts_the_tabs_search_and_escape_keeps_it(cx: &mut gpui::TestAppConte
             .to_owned()
     });
     assert_eq!(shown, "needle", "reopening shows the tab's search");
+}
+
+#[gpui::test]
+fn the_workspace_scope_searches_the_window_and_stays_across_tab_switches(
+    cx: &mut gpui::TestAppContext,
+) {
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    let (store, events) = AppStore::new_test(Arc::clone(&backend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    install_app_shortcuts_for_test(cx, Arc::clone(&backend));
+    let mut state = AppState {
+        active_repo: Some(RepoId(1)),
+        git_runtime: available_git_runtime_state(),
+        ..AppState::test_default()
+    };
+    for ix in 1..=2 {
+        let mut repo = RepoState::new_opening(
+            RepoId(ix),
+            RepoSpec {
+                workdir: PathBuf::from(format!("/tmp/deep-search-workspace-{ix}")),
+            },
+        );
+        repo.open = Loadable::Ready(());
+        state.repos.push(repo);
+    }
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
+
+    open_deep_search(cx, &view);
+    let dialog = cx.update(|_window, app| view.read(app).deep_search_dialog.clone());
+    cx.update(|window, app| {
+        dialog.update(app, |dialog, cx| {
+            dialog.choose_reach_for_test(DeepSearchReach::Workspace, window, cx)
+        })
+    });
+    cx.simulate_input("needle");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
+    wait_until("the workspace search reaches the store", || {
+        store
+            .snapshot()
+            .workspace_search
+            .query
+            .as_ref()
+            .is_some_and(|query| query.text == "needle")
+    });
+    let snapshot = store.snapshot();
+    assert_eq!(
+        snapshot.workspace_search.query.as_ref().unwrap().reach,
+        DeepSearchReach::Workspace
+    );
+    assert!(
+        snapshot
+            .repos
+            .iter()
+            .all(|repo| repo.deep_search.query.is_none()),
+        "a workspace search leaves the tabs' own searches alone"
+    );
+
+    // Another tab comes to the front: the dialog keeps the workspace search.
+    let mut next = (*store.snapshot()).clone();
+    next.active_repo = Some(RepoId(2));
+    store.replace_snapshot_for_test(Arc::new(next));
+    sync_view_snapshot(cx, &view);
+    let (reach, text) = cx.update(|_window, app| {
+        let dialog = dialog.read(app);
+        (
+            dialog.reach_for_test(),
+            dialog.query_input.read(app).text().to_owned(),
+        )
+    });
+    assert_eq!(reach, DeepSearchReach::Workspace);
+    assert_eq!(text, "needle");
 }

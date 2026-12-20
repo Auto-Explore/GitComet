@@ -54,7 +54,8 @@ A tab keeps its backend while any of these hold:
   - a worktree, sequencer or local action;
   - adding a submodule, maintenance, bare conversion or an automatic fetch;
   - file editing or a conflict session;
-  - a running [Deep search](deep-search.md).
+  - a running [Deep search](deep-search.md) of that tab. A workspace search
+    pins nothing: it reads a parked tab's repository through a handle of its own.
 - A pending continuation that resumes without activating the tab:
   - an authentication prompt;
   - a branch or worktree confirmation;

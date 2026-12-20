@@ -104,6 +104,10 @@ impl DeepSearchView {
                         .unwrap_or_default();
                     format!("Searching {}{counted}", source.label().to_lowercase())
                 });
+                let reading = match (reading, self.workspace_place()) {
+                    (Some(reading), Some(place)) => Some(format!("{place} · {reading}")),
+                    (reading, place) => reading.or(place),
+                };
                 match reading {
                     Some(reading) => format!("{reading} · {found}").into(),
                     None => found.into(),
@@ -124,6 +128,26 @@ impl DeepSearchView {
             DeepSearchStatus::Cancelled => format!("Stopped · {found}").into(),
             DeepSearchStatus::Failed(error) => format!("Search failed: {error}").into(),
         }
+    }
+
+    /// Which repository a workspace search is reading: its folder and its
+    /// place in the order.
+    fn workspace_place(&self) -> Option<String> {
+        let search = &self.search;
+        if !search.is_workspace() {
+            return None;
+        }
+        let name = search
+            .current_target
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Some(format!(
+            "{name} ({} of {})",
+            (search.targets_done + 1).min(search.targets),
+            search.targets
+        ))
     }
 
     fn render_query_row(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
@@ -194,6 +218,16 @@ impl DeepSearchView {
         let scale = ui_scale::UiScale::current(cx);
         let scaled_px = crate::ui_scale::scaler(scale);
         let sources = self.draft.sources;
+        let history_only = self.draft.history_only();
+        let history_button = components::Button::new("deep_search_history_only", "History only")
+            .selected(history_only)
+            .tooltip(
+                "Search only commits: their messages and the lines they changed, not the \
+                 worktree's current files",
+            )
+            .on_click(theme, cx, move |this, _, window, cx| {
+                this.edit_draft(|d| d.set_history_only(!history_only), window, cx);
+            });
         let source_buttons = SOURCE_TOGGLES.map(|(source, label, tooltip)| {
             let id: SharedString = format!("deep_search_source_{}", source.index()).into();
             components::Button::new(id, label)
@@ -212,11 +246,15 @@ impl DeepSearchView {
                 components::Segment::new("deep_search_reach_all", "All worktrees")
                     .selected(self.draft.reach == DeepSearchReach::AllWorktrees),
             )
+            .segment(
+                components::Segment::new("deep_search_reach_workspace", "Workspace")
+                    .selected(self.draft.reach == DeepSearchReach::Workspace),
+            )
             .render(theme, scale, cx, |this, ix, window, cx| {
-                let reach = if ix == 0 {
-                    DeepSearchReach::CurrentWorktree
-                } else {
-                    DeepSearchReach::AllWorktrees
+                let reach = match ix {
+                    0 => DeepSearchReach::CurrentWorktree,
+                    1 => DeepSearchReach::AllWorktrees,
+                    _ => DeepSearchReach::Workspace,
                 };
                 this.edit_draft(|d| d.reach = reach, window, cx);
             });
@@ -233,6 +271,14 @@ impl DeepSearchView {
             .gap(scaled_px(4.0))
             .px(scaled_px(14.0))
             .py(scaled_px(6.0))
+            .child(history_button)
+            .child(
+                div()
+                    .w(px(1.0))
+                    .h(scaled_px(16.0))
+                    .mx(scaled_px(4.0))
+                    .bg(theme.colors.stroke.subtle),
+            )
             .children(source_buttons)
             .child(div().flex_1())
             .child(reach)

@@ -155,6 +155,8 @@ pub struct NavigationPublication(pub(crate) CancellationToken);
 #[derive(Clone, Debug, Default)]
 pub struct AppState {
     pub filesystem: FilesystemState,
+    /// The window's Deep search across every open repository.
+    pub workspace_search: crate::deep_search::DeepSearchState,
     /// Recent failed opens remain observable after their provisional tab is removed.
     pub repository_open_failures:
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,
@@ -236,6 +238,14 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Stops every search and history scan the window has running.
+    pub(crate) fn cancel_pending_reads(&self) {
+        self.workspace_search.cancellation.cancel();
+        for repo in &self.repos {
+            repo.cancel_pending_reads();
+        }
+    }
+
     pub(crate) fn bump_repo_tabs_rev(&mut self) {
         self.repo_tabs_rev = self.repo_tabs_rev.wrapping_add(1);
     }

@@ -737,6 +737,7 @@ impl GitCometView {
                 active_repo_id,
                 active_repo.map(|repo| repo.spec.workdir.as_path()),
                 active_repo.map(|repo| &repo.deep_search),
+                &state.workspace_search,
                 active_repo.map_or(&[], |repo| repo.deep_search_history()),
                 cx,
             );

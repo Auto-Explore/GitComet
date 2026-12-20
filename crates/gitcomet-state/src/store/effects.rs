@@ -379,7 +379,7 @@ pub(super) fn schedule_effect(
                 history_find::schedule(history_find_executor, repos, msg_tx, work, cancellation);
             }
         }
-        Effect::DeepSearch(work) => deep_search::schedule(executors, repos, msg_tx, work),
+        Effect::DeepSearch(work) => deep_search::schedule(executors, backend, repos, msg_tx, work),
         Effect::IndexedHistory(work) => {
             let repo_id = work.repo_id();
             if let Some((msg_tx, cancellation)) =

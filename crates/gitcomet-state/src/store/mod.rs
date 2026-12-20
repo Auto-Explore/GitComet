@@ -1273,9 +1273,7 @@ impl AppStore {
             drop(registration);
             drop(command_rx);
             repos.clear();
-            for repo in &thread_state.read().unwrap_or_else(|e| e.into_inner()).repos {
-                repo.cancel_pending_reads();
-            }
+            thread_state.read().unwrap_or_else(|e| e.into_inner()).cancel_pending_reads();
             repo_monitors.stop_all();
             #[cfg(any(test, feature = "test-support"))]
             {

@@ -120,3 +120,35 @@ fn counts_are_grouped_by_thousands() {
     assert_eq!(grouped(1000), "1,000");
     assert_eq!(grouped(1234567), "1,234,567");
 }
+
+#[test]
+fn history_only_reads_commits_and_typing_leaves_changes_for_enter() {
+    let mut draft = DeepSearchDraft::default();
+    assert!(!draft.history_only());
+    draft.set_history_only(true);
+    assert!(draft.history_only());
+
+    let typed = draft.query("needle", false).sources;
+    assert!(!typed.paths && !typed.contents && typed.messages && !typed.changes);
+    let entered = draft.query("needle", true).sources;
+    assert!(!entered.paths && !entered.contents && entered.messages && entered.changes);
+
+    // Narrowing to one commit source keeps it history only; none at all does not.
+    draft.sources.messages = false;
+    assert!(draft.history_only());
+    draft.sources.changes = false;
+    assert!(!draft.history_only());
+
+    draft.set_history_only(true);
+    draft.set_history_only(false);
+    assert_eq!(draft.sources, DeepSearchSources::default());
+    assert!(!draft.history_only());
+}
+
+#[test]
+fn a_restored_history_search_shows_history_only() {
+    let mut draft = DeepSearchDraft::default();
+    draft.set_history_only(true);
+    let restored = DeepSearchDraft::from_query(&draft.query("needle", false));
+    assert!(restored.history_only());
+}

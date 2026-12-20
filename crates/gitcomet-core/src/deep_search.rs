@@ -80,6 +80,10 @@ pub enum DeepSearchReach {
     CurrentWorktree,
     /// Every worktree of the repository, and history from every branch.
     AllWorktrees,
+    /// Every repository open in the window: each tab's own checkout and the
+    /// history it has checked out. A backend searches one repository at a
+    /// time and reads this as [`DeepSearchReach::CurrentWorktree`].
+    Workspace,
 }
 
 /// What to search for and where.

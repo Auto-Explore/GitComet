@@ -1,27 +1,47 @@
-//! The status bar's Deep search item: the tab's search while it runs and
-//! after, and the way back to its results.
+//! The status bar's Deep search item: the workspace search while it runs,
+//! else the tab's search while it runs and after, and the way back to its
+//! results.
 
 use super::BottomStatusBarView;
 use crate::theme::AppTheme;
 use crate::view::components;
 use crate::view::deep_search::grouped;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
-use gitcomet_state::deep_search::{DeepSearchMsg, DeepSearchStatus};
-use gitcomet_state::model::{AppState, RepoId};
+use gitcomet_state::deep_search::{
+    DeepSearchMsg, DeepSearchScope, DeepSearchState, DeepSearchStatus,
+};
+use gitcomet_state::model::AppState;
 use gitcomet_state::msg::Msg;
 use gpui::prelude::*;
 use gpui::{div, px, relative};
 
+/// The search the item shows: a running workspace search, else the tab's
+/// search, else a finished workspace search.
+fn shown_search(state: &AppState) -> Option<(DeepSearchScope, &DeepSearchState)> {
+    let workspace = &state.workspace_search;
+    let tab = state
+        .active_repo
+        .and_then(|id| state.repos.iter().find(|repo| repo.id == id))
+        .filter(|repo| repo.deep_search.query.is_some())
+        .map(|repo| (DeepSearchScope::Repository(repo.id), &repo.deep_search));
+    let workspace = workspace
+        .query
+        .is_some()
+        .then_some((DeepSearchScope::Workspace, workspace));
+    match (workspace, tab) {
+        (Some(workspace), _) if workspace.1.is_running() => Some(workspace),
+        (workspace, tab) => tab.or(workspace),
+    }
+}
+
 /// What the item shows, to tell when the bar has to draw it again: the
 /// percentage, not every progress report.
-pub(super) fn deep_search_summary(state: &AppState) -> Option<(RepoId, bool, u32, usize, bool)> {
-    let repo = state
-        .active_repo
-        .and_then(|id| state.repos.iter().find(|repo| repo.id == id))?;
-    let search = &repo.deep_search;
-    search.query.as_ref()?;
+pub(super) fn deep_search_summary(
+    state: &AppState,
+) -> Option<(DeepSearchScope, bool, u32, usize, bool)> {
+    let (scope, search) = shown_search(state)?;
     Some((
-        repo.id,
+        scope,
         search.is_running(),
         (search.fraction() * 100.0) as u32,
         search.results.hits,
@@ -35,12 +55,8 @@ impl BottomStatusBarView {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Option<impl IntoElement> {
-        let repo = self
-            .state
-            .active_repo
-            .and_then(|id| self.state.repos.iter().find(|repo| repo.id == id))?;
-        let search = &repo.deep_search;
-        search.query.as_ref()?;
+        let (scope, search) = shown_search(&self.state)?;
+        let workspace = scope == DeepSearchScope::Workspace;
         let scaled_px = crate::ui_scale::scaler(crate::ui_scale::current(cx).percent);
         let running = search.is_running();
         let fraction = search.fraction();
@@ -48,14 +64,25 @@ impl BottomStatusBarView {
             1 => "1 match".to_owned(),
             hits => format!("{} matches", grouped(hits)),
         };
+        let what = if workspace {
+            "Workspace search"
+        } else {
+            "Search"
+        };
         let label = match &search.status {
             DeepSearchStatus::Idle => return None,
+            DeepSearchStatus::Running if workspace => {
+                format!(
+                    "Searching workspace {}% · {hits}",
+                    (fraction * 100.0) as u32
+                )
+            }
             DeepSearchStatus::Running => {
                 format!("Searching {}% · {hits}", (fraction * 100.0) as u32)
             }
-            DeepSearchStatus::Done => format!("Search: {hits}"),
-            DeepSearchStatus::Cancelled => format!("Search stopped · {hits}"),
-            DeepSearchStatus::Failed(_) => "Search failed".to_owned(),
+            DeepSearchStatus::Done => format!("{what}: {hits}"),
+            DeepSearchStatus::Cancelled => format!("{what} stopped · {hits}"),
+            DeepSearchStatus::Failed(_) => format!("{what} failed"),
         };
         let icon_color = theme.colors.foreground.secondary;
         let slot = if running {
@@ -78,12 +105,10 @@ impl BottomStatusBarView {
                 "Show Deep search results",
                 vec![components::secondary_shortcut("Shift+F").into()],
             )
-            .on_click(theme, cx, |this, _, window, cx| {
-                let _ = this
-                    .root_view
-                    .request(RootRequest::OpenDeepSearch, Some(window), cx);
+            .on_click(theme, cx, move |this, _, window, cx| {
+                let request = RootRequest::OpenDeepSearch { workspace };
+                let _ = this.root_view.request(request, Some(window), cx);
             });
-        let repo_id = repo.id;
         let stop = running.then(|| {
             components::Button::new("deep_search_stop", "")
                 .borderless()
@@ -94,7 +119,7 @@ impl BottomStatusBarView {
                 ))
                 .tooltip("Stop searching")
                 .on_click(theme, cx, move |this, _, _, cx| {
-                    let cancel = Msg::DeepSearch(DeepSearchMsg::Cancel { repo_id });
+                    let cancel = Msg::DeepSearch(DeepSearchMsg::Cancel { scope });
                     let _ =
                         this.root_view
                             .request(RootRequest::Dispatch(Box::new(cancel)), None, cx);

@@ -1,34 +1,39 @@
-use crate::deep_search::{DeepSearchEffect, DeepSearchMsg, DeepSearchStatus};
-use crate::model::AppState;
+use crate::deep_search::{
+    DeepSearchEffect, DeepSearchMsg, DeepSearchScope, DeepSearchStatus, DeepSearchTarget,
+};
+use crate::model::{AppState, Loadable, RepoState};
 use crate::msg::Effect;
 use gitcomet_core::deep_search::DeepSearchRequest;
+use std::path::Path;
 use std::sync::Arc;
 
 pub(super) fn reduce(state: &mut AppState, event: DeepSearchMsg) -> Vec<Effect> {
-    let repo_id = match &event {
-        DeepSearchMsg::Start { repo_id, .. }
-        | DeepSearchMsg::Cancel { repo_id }
-        | DeepSearchMsg::Clear { repo_id }
-        | DeepSearchMsg::Remember { repo_id, .. }
-        | DeepSearchMsg::Update { repo_id, .. }
-        | DeepSearchMsg::Finished { repo_id, .. } => *repo_id,
-    };
-    let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
-        return Vec::new();
-    };
-    if let DeepSearchMsg::Remember { text, .. } = event {
-        let text = text.trim();
-        if text.is_empty() || repo.deep_search_history().first().map(String::as_str) == Some(text) {
-            return Vec::new();
+    let scope = match &event {
+        DeepSearchMsg::Remember { repo_id, text } => {
+            let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == *repo_id) else {
+                return Vec::new();
+            };
+            return remember(repo, text);
         }
-        return super::repository_preferences::update_effect(
-            repo,
-            crate::model::RepositoryPreferenceUpdate::DeepSearchQuery(text.to_owned()),
-        )
-        .into_iter()
-        .collect();
-    }
-    let search = &mut repo.deep_search;
+        DeepSearchMsg::Start { scope, .. }
+        | DeepSearchMsg::Cancel { scope }
+        | DeepSearchMsg::Clear { scope }
+        | DeepSearchMsg::Update { scope, .. }
+        | DeepSearchMsg::Finished { scope, .. } => *scope,
+    };
+    let targets = match &event {
+        DeepSearchMsg::Start { .. } => targets(state, scope),
+        _ => Vec::new(),
+    };
+    let search = match scope {
+        DeepSearchScope::Workspace => &mut state.workspace_search,
+        DeepSearchScope::Repository(repo_id) => {
+            match state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+                Some(repo) => &mut repo.deep_search,
+                None => return Vec::new(),
+            }
+        }
+    };
     match event {
         DeepSearchMsg::Remember { .. } => Vec::new(),
         DeepSearchMsg::Start { query, .. } => {
@@ -52,16 +57,21 @@ pub(super) fn reduce(state: &mut AppState, event: DeepSearchMsg) -> Vec<Effect> 
                     .is_some_and(|previous| query.refines(previous)))
             .then(|| search.results.clone());
             search.clear();
+            if targets.is_empty() {
+                return Vec::new();
+            }
             search.query = Some(query.clone());
             search.status = DeepSearchStatus::Running;
             search.refined = previous.is_some();
+            search.targets = targets.len();
             vec![Effect::DeepSearch(DeepSearchEffect {
-                repo_id,
+                scope,
                 seq: search.seq,
                 request: DeepSearchRequest {
                     query,
                     within: None,
                 },
+                targets,
                 previous,
                 cancellation: search.cancellation.clone(),
             })]
@@ -77,6 +87,13 @@ pub(super) fn reduce(state: &mut AppState, event: DeepSearchMsg) -> Vec<Effect> 
         DeepSearchMsg::Update { seq, update, .. } => {
             if seq != search.seq || !search.is_running() {
                 return Vec::new();
+            }
+            if let Some(started) = update.started {
+                search.targets_done = started.index;
+                search.current_target = Some(started.workdir);
+                search.current_sources = Some(started.sources);
+                search.progress = Default::default();
+                search.sources_done = [false; 4];
             }
             if !update.chunks.is_empty() {
                 let results = Arc::make_mut(&mut search.results);
@@ -101,7 +118,10 @@ pub(super) fn reduce(state: &mut AppState, event: DeepSearchMsg) -> Vec<Effect> 
                 return Vec::new();
             }
             search.status = match result {
-                Ok(()) => DeepSearchStatus::Done,
+                Ok(()) => {
+                    search.targets_done = search.targets;
+                    DeepSearchStatus::Done
+                }
                 Err(error)
                     if matches!(error.kind(), gitcomet_core::error::ErrorKind::Cancelled) =>
                 {
@@ -113,6 +133,58 @@ pub(super) fn reduce(state: &mut AppState, event: DeepSearchMsg) -> Vec<Effect> 
             Vec::new()
         }
     }
+}
+
+fn remember(repo: &mut RepoState, text: &str) -> Vec<Effect> {
+    let text = text.trim();
+    if text.is_empty() || repo.deep_search_history().first().map(String::as_str) == Some(text) {
+        return Vec::new();
+    }
+    super::repository_preferences::update_effect(
+        repo,
+        crate::model::RepositoryPreferenceUpdate::DeepSearchQuery(text.to_owned()),
+    )
+    .into_iter()
+    .collect()
+}
+
+/// The repositories a search in `scope` reads. A tab's search reads its
+/// tab. The workspace search reads every open repository, the active one
+/// first and the rest in tab order. Tabs of one repository share their
+/// history, so only the first of them reads it.
+fn targets(state: &AppState, scope: DeepSearchScope) -> Vec<DeepSearchTarget> {
+    let target = |repo: &RepoState, history: bool| DeepSearchTarget {
+        repo_id: repo.id,
+        workdir: Arc::from(repo.spec.workdir.as_path()),
+        history,
+    };
+    if let DeepSearchScope::Repository(repo_id) = scope {
+        return state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .map(|repo| vec![target(repo, true)])
+            .unwrap_or_default();
+    }
+    let active = state.active_repo;
+    let mut repos: Vec<&RepoState> = state
+        .repos
+        .iter()
+        .filter(|repo| matches!(repo.open, Loadable::Ready(())))
+        .collect();
+    repos.sort_by_key(|repo| Some(repo.id) != active);
+    let mut histories: Vec<&Path> = Vec::new();
+    repos
+        .into_iter()
+        .map(|repo| {
+            let history = repo.common_dir.as_deref().unwrap_or(&repo.spec.workdir);
+            let first = !histories.contains(&history);
+            if first {
+                histories.push(history);
+            }
+            target(repo, first)
+        })
+        .collect()
 }
 
 #[cfg(test)]

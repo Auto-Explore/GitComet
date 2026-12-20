@@ -34,20 +34,21 @@ pub(super) fn list_commits(
         crate::repo::object_store::gix_error(what, error.to_string())
     };
     let mut tips = Vec::new();
-    if let Ok(head) = repo.head_id() {
-        tips.push(head.detach());
+    let refs = crate::refs::view_cancellable(repo, context.cancellation)
+        .map_err(|e| failed("gix references", &e))?;
+    // An unborn HEAD has no history; a branch can still have some.
+    if let Ok(Some(head)) = refs.head_oid() {
+        tips.push(head);
     }
     if context.request.query.searches_all_branches() {
-        let references = repo
-            .references()
-            .map_err(|e| failed("gix references", &e))?;
-        let all = references
+        let all = refs
             .all()
             .map_err(|e| failed("gix references", &e))?
-            .peeled()
-            .map_err(|e| failed("gix references", &e))?;
+            .peeled();
         for reference in all.flatten() {
-            let id = reference.id().detach();
+            let Some(id) = reference.try_id().map(gix::Id::detach) else {
+                continue;
+            };
             if repo
                 .find_header(id)
                 .is_ok_and(|header| header.kind() == gix::object::Kind::Commit)
@@ -75,11 +76,12 @@ pub(super) fn list_commits(
             context.cancellation.check_cancelled()?;
         }
         let info = info.map_err(|e| failed("gix walk", &e))?;
-        let parents: Vec<_> = info.parent_ids().map(|id| id.detach()).collect();
+        let mut parents = info.parent_ids();
+        let first_parent = parents.next().map(|id| id.detach());
         commits.push(CommitEntry {
             id: info.id,
-            first_parent: parents.first().copied(),
-            parents: parents.len() as u32,
+            first_parent,
+            parents: u32::from(first_parent.is_some()) + parents.count() as u32,
         });
     }
     Ok(commits)
@@ -160,7 +162,7 @@ pub(super) fn search_messages(
         MESSAGE_BLOCK_COMMITS,
         context.workers,
         context.cancellation,
-        || (owner.repo(), Vec::new()),
+        || (context.worker_repo(owner), Vec::new()),
         |(repo, buffer), block| {
             context.cancellation.check_cancelled()?;
             let mut chunk = DeepSearchChunk::default();
