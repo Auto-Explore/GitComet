@@ -373,7 +373,7 @@ fn assert_read_only(
             .read(app)
             .commit_reword_message_editor
             .read(app)
-            .body_input()
+            .input()
             .read(app)
             .is_read_only()),
         expected
@@ -401,7 +401,7 @@ fn reword_success_keeps_pending_text_read_only_and_selects_updated_details(
             .read(app)
             .commit_reword_message_editor
             .read(app)
-            .summary_input()
+            .input()
             .clone();
         input.update(app, |input, cx| input.select_all_text(window, cx));
         assert_eq!(

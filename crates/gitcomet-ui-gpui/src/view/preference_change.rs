@@ -37,6 +37,7 @@ pub(in crate::view) enum PreferenceChange {
     AutoSaveFileEdits(bool),
     OpenNextFileAfterLastChange(bool),
     CommitMessageAutoWrap(bool),
+    CommitMessageLimits(super::preferences::CommitMessageLimits),
     RemoteMarkdownImagePolicy(RemoteMarkdownImagePolicy),
     RemoteUrlPolicy(RemoteUrlPolicy),
     CheckForUpdatesOnStartup(bool),

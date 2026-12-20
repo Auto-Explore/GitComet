@@ -35,10 +35,11 @@ fn editor_and_readout(
         window.activate();
         let editor = cx.new(|cx| {
             CommitMessageEditor::new(
-                CommitMessageLayout::Card,
+                components::TextInputChrome::None,
                 ScrollHandle::new(),
                 200.0,
-                window,
+                CommitMessageLimits::default(),
+                true,
                 cx,
             )
         });
@@ -53,7 +54,7 @@ fn editor_and_readout(
     (editor, readout, cx)
 }
 
-fn focus_summary(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) {
+fn focus_editor(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) {
     cx.update(|window, app| {
         let focus = editor.read(app).focus_handle(app);
         window.focus(&focus, app);
@@ -61,42 +62,80 @@ fn focus_summary(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTest
     });
 }
 
-fn body_focused(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) -> bool {
-    cx.update(|window, app| {
-        editor
-            .read(app)
-            .body_input()
-            .read(app)
-            .focus_handle()
-            .is_focused(window)
-    })
-}
-
-fn summary_focused(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) -> bool {
-    cx.update(|window, app| {
-        editor
-            .read(app)
-            .summary_input()
-            .read(app)
-            .focus_handle()
-            .is_focused(window)
-    })
-}
-
 fn text(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) -> String {
     cx.update(|_, app| editor.read(app).text(app))
 }
 
 #[gpui::test]
-fn the_message_splits_into_summary_and_body(cx: &mut gpui::TestAppContext) {
+fn clicking_the_divider_focuses_the_message(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    let divider = cx.update(|window, app| {
+        let _ = window.draw(app);
+        let color = AppTheme::current(app).colors.stroke.subtle;
+        let scale = window.scale_factor();
+        let quad = window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| quad.background == color.into() && quad.bounds.size.height.0 == scale)
+            .expect("the commit message divider is drawn");
+        let center = quad.bounds.center();
+        point(px(center.x.0 / scale), px(center.y.0 / scale))
+    });
+    cx.simulate_click(divider, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.update(|window, app| editor.read(app).contains_focus(window, app)));
+    cx.simulate_input("Fix");
+    assert_eq!(text(&editor, cx), "Fix");
+}
+
+#[gpui::test]
+fn select_all_and_undo_span_the_entire_message(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    focus_editor(&editor, cx);
+    cx.simulate_input("Summary");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("Description");
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(
+        cx.update(|_, app| app.read_from_clipboard().and_then(|item| item.text())),
+        Some("Summary\n\nDescription".to_string())
+    );
+    cx.simulate_input("X");
+    assert_eq!(text(&editor, cx), "X");
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(text(&editor, cx), "Summary\n\nDescription");
+}
+
+#[gpui::test]
+fn dragging_across_the_divider_selects_both_lines(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("Fix\n\nbody", cx)));
+    focus_editor(&editor, cx);
+    let (start, end) = cx.update(|_, app| {
+        let input = editor.read(app).input().read(app);
+        let summary = input.hotspot_bounds(&(0..3)).unwrap();
+        let body = input.hotspot_bounds(&(4..8)).unwrap();
+        (
+            point(summary.left(), summary.center().y),
+            point(body.right() + px(1.0), body.center().y),
+        )
+    });
+    cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), gpui::Modifiers::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_input("Replacement");
+    assert_eq!(text(&editor, cx), "Replacement");
+}
+
+#[gpui::test]
+fn one_input_holds_the_summary_and_body(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| {
         editor.update(app, |editor, cx| {
             editor.set_text("Fix parser\n\nHandle CRLF", cx)
         });
         let editor = editor.read(app);
-        assert_eq!(editor.summary_input().read(app).text(), "Fix parser");
-        assert_eq!(editor.body_input().read(app).text(), "Handle CRLF");
+        assert_eq!(editor.input().read(app).text(), "Fix parser\nHandle CRLF");
     });
     assert_eq!(text(&editor, cx), "Fix parser\n\nHandle CRLF");
 }
@@ -111,11 +150,11 @@ fn a_body_without_its_blank_line_gets_one(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn enter_in_the_summary_moves_to_the_body(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
-    focus_summary(&editor, cx);
+    focus_editor(&editor, cx);
     cx.simulate_input("Fix parser");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert!(body_focused(&editor, cx));
+    assert_eq!(caret(&editor, cx).0, 3);
     cx.simulate_input("why");
     assert_eq!(text(&editor, cx), "Fix parser\n\nwhy");
 }
@@ -124,31 +163,22 @@ fn enter_in_the_summary_moves_to_the_body(cx: &mut gpui::TestAppContext) {
 fn down_in_the_summary_moves_to_the_start_of_the_body(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("Fix\n\nbody", cx)));
-    focus_summary(&editor, cx);
+    focus_editor(&editor, cx);
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
-    assert!(body_focused(&editor, cx));
-    let caret = cx.update(|_, app| editor.read(app).body_input().read(app).cursor_offset());
-    assert_eq!(caret, 0);
+    assert_eq!(caret(&editor, cx), (3, 1));
 }
 
 #[gpui::test]
 fn backspace_at_the_start_of_the_body_moves_to_the_summary_end(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("Fix\n\nbody", cx)));
-    cx.update(|window, app| {
-        let body = editor.read(app).body_input().clone();
-        body.update(app, |input, cx| input.set_caret(0, cx));
-        let focus = body.read(app).focus_handle();
-        window.focus(&focus, app);
-        let _ = window.draw(app);
-    });
-    assert!(body_focused(&editor, cx));
+    focus_editor(&editor, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(caret(&editor, cx).0, 3);
     cx.simulate_keystrokes("backspace");
     cx.run_until_parked();
-    assert!(summary_focused(&editor, cx));
-    let caret = cx.update(|_, app| editor.read(app).summary_input().read(app).cursor_offset());
-    assert_eq!(caret, "Fix".len());
+    assert_eq!(caret(&editor, cx), (1, 4));
     assert_eq!(text(&editor, cx), "Fix\n\nbody");
 }
 
@@ -156,24 +186,19 @@ fn backspace_at_the_start_of_the_body_moves_to_the_summary_end(cx: &mut gpui::Te
 fn up_on_the_first_body_row_moves_to_the_summary(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("Fix\n\nbody", cx)));
-    cx.update(|window, app| {
-        let body = editor.read(app).body_input().clone();
-        body.update(app, |input, cx| input.set_caret(2, cx));
-        let focus = body.read(app).focus_handle();
-        window.focus(&focus, app);
-        let _ = window.draw(app);
-    });
-    assert!(body_focused(&editor, cx));
+    focus_editor(&editor, cx);
+    cx.simulate_keystrokes("enter right right");
+    assert_eq!(caret(&editor, cx).0, 3);
     cx.simulate_keystrokes("up");
     cx.run_until_parked();
-    assert!(summary_focused(&editor, cx));
+    assert_eq!(caret(&editor, cx), (1, 4));
 }
 
 #[gpui::test]
 fn pasting_lines_into_the_summary_moves_the_rest_to_the_body(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("\n\nkept body", cx)));
-    focus_summary(&editor, cx);
+    focus_editor(&editor, cx);
     cx.update(|_, app| {
         gitcomet_ui_kit::clipboard::write_text(
             app,
@@ -184,7 +209,7 @@ fn pasting_lines_into_the_summary_moves_the_rest_to_the_body(cx: &mut gpui::Test
     cx.simulate_keystrokes("secondary-v");
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "Fix parser\n\nHandle CRLF\nkept body");
-    assert!(body_focused(&editor, cx));
+    assert_eq!(caret(&editor, cx).0, 3);
 }
 
 #[test]
@@ -199,27 +224,29 @@ fn past_limit_counts_tabs_to_the_next_tab_stop() {
 
 #[test]
 fn the_summary_warns_past_50_columns_and_more_past_72() {
+    let limits = CommitMessageLimits::default();
     let crossed = |limit, severity| Some(LimitCrossed { limit, severity });
-    assert_eq!(summary_crossed(&"a".repeat(50)), None);
+    assert_eq!(summary_crossed(&"a".repeat(50), limits), None);
     assert_eq!(
-        summary_crossed(&"a".repeat(51)),
+        summary_crossed(&"a".repeat(51), limits),
         crossed(50, LimitSeverity::Warning)
     );
     assert_eq!(
-        summary_crossed(&"a".repeat(73)),
+        summary_crossed(&"a".repeat(73), limits),
         crossed(72, LimitSeverity::Danger)
     );
 }
 
 #[test]
 fn the_caret_counts_message_lines_from_the_summary() {
-    let summary = caret_position(MessageField::Summary, "Fix\tit", 4);
+    let limits = CommitMessageLimits::default();
+    let summary = caret_position("Fix\tit", 4, limits);
     assert_eq!((summary.line, summary.column), (1, 5));
-    let body = caret_position(MessageField::Body, "first\nsecond", 9);
+    let body = caret_position("Fix\nfirst\nsecond", 13, limits);
     assert_eq!((body.line, body.column), (4, 4));
     assert_eq!(body.crossed, None);
     let long = "x".repeat(73);
-    let past = caret_position(MessageField::Body, &long, 0);
+    let past = caret_position(&format!("Fix\n{long}"), 4, limits);
     assert_eq!(
         past.crossed,
         Some(LimitCrossed {
@@ -237,9 +264,9 @@ fn caret(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext)
 }
 
 #[gpui::test]
-fn the_readout_follows_the_caret_across_both_fields(cx: &mut gpui::TestAppContext) {
+fn the_readout_follows_the_caret_into_the_description(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
-    focus_summary(&editor, cx);
+    focus_editor(&editor, cx);
     cx.simulate_input("Fix");
     assert_eq!(caret(&editor, cx), (1, 4));
     cx.simulate_keystrokes("enter");
@@ -275,26 +302,63 @@ fn text_past_the_limits_is_tinted_and_the_body_has_a_ruler(cx: &mut gpui::TestAp
         };
         let warning = Some(theme.colors.status.warning.foreground.into_color());
         let danger = Some(theme.colors.status.danger.foreground.into_color());
-        let (summary_input, body_input) =
-            (editor.summary_input().clone(), editor.body_input().clone());
+        let input = editor.input().clone();
         assert_eq!(
-            colors(&summary_input, 80, app),
-            vec![(50..72, warning), (72..80, danger)]
+            colors(&input, summary.len() + 1 + body.len(), app),
+            vec![(50..72, warning), (72..80, danger), (153..156, warning)]
         );
-        assert_eq!(
-            colors(&body_input, body.len(), app),
-            vec![(72..75, warning)]
-        );
-        assert_eq!(body_input.read(app).guide_column(), Some(LINE_LIMIT));
-        assert_eq!(summary_input.read(app).guide_column(), None);
+        assert_eq!(input.read(app).guide_column(), Some(72));
     });
+}
+
+#[gpui::test]
+fn changing_guidance_updates_the_readout_and_highlights_without_editing(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (editor, cx) = editor(cx);
+    cx.update(|_, app| {
+        editor.update(app, |editor, cx| editor.set_text("123456\n\n123456789", cx));
+        assert_eq!(editor.read(app).caret_position(app).crossed, None);
+        editor.update(app, |editor, cx| {
+            editor.set_guidance(CommitMessageLimits::new(4, 8).unwrap(), false, cx)
+        });
+        let editor = editor.read(app);
+        assert_eq!(
+            editor.caret_position(app).crossed,
+            Some(LimitCrossed {
+                limit: 4,
+                severity: LimitSeverity::Warning,
+            })
+        );
+        let input = editor.input().clone();
+        input.update(app, |input, cx| {
+            assert_eq!(input.guide_column(), Some(8));
+            assert_eq!(input.hard_wrap_column(), None);
+            let ranges = input
+                .debug_effective_highlights_for_range(0..16)
+                .into_iter()
+                .map(|(range, _)| range)
+                .collect::<Vec<_>>();
+            assert_eq!(ranges, vec![4..6, 15..16]);
+            input.set_caret(16, cx);
+        });
+    });
+    assert_eq!(text(&editor, cx), "123456\n\n123456789");
+    let position = cx.update(|_, app| editor.read(app).caret_position(app));
+    assert_eq!(
+        position.crossed,
+        Some(LimitCrossed {
+            limit: 8,
+            severity: LimitSeverity::Warning,
+        })
+    );
 }
 
 #[gpui::test]
 fn the_drawn_readout_follows_the_caret(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("123456789", cx)));
-    focus_summary(&editor, cx);
+    focus_editor(&editor, cx);
     let readout_width = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, app| {
             let _ = window.draw(app);
@@ -320,7 +384,7 @@ fn the_drawn_readout_follows_the_caret(cx: &mut gpui::TestAppContext) {
 fn a_caret_move_notifies_the_readout(cx: &mut gpui::TestAppContext) {
     let (editor, readout, cx) = editor_and_readout(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("123456789", cx)));
-    focus_summary(&editor, cx);
+    focus_editor(&editor, cx);
     cx.simulate_keystrokes("home");
     let notified = std::rc::Rc::new(std::cell::Cell::new(0));
     let _subscription = cx.update(|_, app| {
@@ -337,7 +401,7 @@ fn pasting_a_line_with_its_newline_into_the_summary_leaves_the_body_alone(
 ) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("\n\nkept", cx)));
-    focus_summary(&editor, cx);
+    focus_editor(&editor, cx);
     cx.update(|_, app| {
         gitcomet_ui_kit::clipboard::write_text(
             app,
@@ -354,7 +418,7 @@ fn pasting_a_line_with_its_newline_into_the_summary_leaves_the_body_alone(
 fn undo_in_the_body_takes_back_lines_pasted_into_the_summary(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("\n\nkept", cx)));
-    focus_summary(&editor, cx);
+    focus_editor(&editor, cx);
     cx.update(|_, app| {
         gitcomet_ui_kit::clipboard::write_text(
             app,
@@ -364,48 +428,73 @@ fn undo_in_the_body_takes_back_lines_pasted_into_the_summary(cx: &mut gpui::Test
     });
     cx.simulate_keystrokes("secondary-v");
     cx.run_until_parked();
-    assert!(body_focused(&editor, cx));
+    assert_eq!(caret(&editor, cx).0, 3);
     cx.simulate_keystrokes("secondary-z");
     cx.run_until_parked();
-    let body = cx.update(|_, app| editor.read(app).body_input().read(app).text().to_string());
-    assert_eq!(body, "kept");
+    assert_eq!(text(&editor, cx), "\n\nkept");
 }
 
 #[test]
 fn a_carriage_return_is_not_a_column() {
     let line = format!("{}\r\nnext", "x".repeat(72));
     assert_eq!(past_limit(&line, 72), Vec::<std::ops::Range<usize>>::new());
-    let caret = caret_position(MessageField::Body, &line, 72);
+    let caret = caret_position(&format!("Fix\n{line}"), 76, CommitMessageLimits::default());
     assert_eq!(caret.crossed, None);
 }
 
 #[gpui::test]
-fn the_summary_shows_its_start_once_focus_leaves_it(cx: &mut gpui::TestAppContext) {
+fn navigation_into_an_empty_description_is_not_an_undo_step(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
-    focus_summary(&editor, cx);
-    cx.simulate_input("A summary longer than the field is wide");
-    cx.simulate_keystrokes("enter");
-    // Focus changes reach their observers with the next frame.
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-    });
-    cx.run_until_parked();
-    assert!(body_focused(&editor, cx));
-    let caret = cx.update(|_, app| editor.read(app).summary_input().read(app).cursor_offset());
-    assert_eq!(caret, 0, "a single line scrolls to its caret");
+    focus_editor(&editor, cx);
+    cx.simulate_input("A");
+    let field = cx.debug_bounds("scrollable_text_input_field").unwrap();
+    cx.simulate_click(field.center(), gpui::Modifiers::default());
+    assert_eq!(caret(&editor, cx), (3, 1));
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(text(&editor, cx), "");
 }
 
 #[gpui::test]
-fn the_summary_shows_its_start_when_the_description_is_clicked(cx: &mut gpui::TestAppContext) {
+fn clicking_an_empty_description_places_the_caret_there(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
-    focus_summary(&editor, cx);
-    cx.simulate_input("A summary longer than the field is wide");
-    let body = cx
-        .debug_bounds("commit_message_body")
-        .expect("the description is drawn");
-    cx.simulate_click(body.center(), gpui::Modifiers::default());
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    let field = cx.debug_bounds("scrollable_text_input_field").unwrap();
+    cx.simulate_click(field.center(), gpui::Modifiers::default());
     cx.run_until_parked();
-    assert!(body_focused(&editor, cx));
-    let caret = cx.update(|_, app| editor.read(app).summary_input().read(app).cursor_offset());
-    assert_eq!(caret, 0);
+    assert_eq!(caret(&editor, cx), (3, 1));
+    assert_eq!(text(&editor, cx), "");
+    cx.simulate_input("Body");
+    assert_eq!(text(&editor, cx), "\n\nBody");
+}
+
+#[gpui::test]
+fn enter_preserves_an_existing_description_and_subsequent_enters_add_lines(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (editor, cx) = editor(cx);
+    cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("Fix\n\nbody", cx)));
+    focus_editor(&editor, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(caret(&editor, cx), (3, 1));
+    cx.simulate_keystrokes("end enter");
+    cx.simulate_input("more");
+    assert_eq!(text(&editor, cx), "Fix\n\nbody\nmore");
+}
+
+#[gpui::test]
+fn automatic_line_breaks_only_apply_to_the_description(cx: &mut gpui::TestAppContext) {
+    let (editor, cx) = editor(cx);
+    focus_editor(&editor, cx);
+    let prefix = format!("{} ", "a".repeat(71));
+    cx.simulate_input(&prefix);
+    cx.simulate_input("b");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(&prefix);
+    cx.simulate_input("b");
+    assert_eq!(
+        text(&editor, cx),
+        format!("{prefix}b\n\n{}\nb", "a".repeat(71))
+    );
 }

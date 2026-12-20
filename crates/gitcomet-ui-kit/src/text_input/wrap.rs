@@ -69,7 +69,7 @@ impl WrapProjection {
 pub(super) struct WrapGeometry {
     generation: u64,
     projection: std::cell::OnceCell<WrapProjection>,
-    offsets: Option<(Pixels, Arc<[Pixels]>)>,
+    offsets: Option<(Pixels, Pixels, Arc<[Pixels]>)>,
 }
 
 impl super::state::WrapState {
@@ -88,9 +88,10 @@ impl super::state::WrapState {
         })
     }
 
-    pub(super) fn offsets(&mut self, line_height: Pixels) -> Arc<[Pixels]> {
-        if let Some((height, offsets)) = &self.geometry.offsets
+    pub(super) fn offsets(&mut self, line_height: Pixels, first_gap: Pixels) -> Arc<[Pixels]> {
+        if let Some((height, gap, offsets)) = &self.geometry.offsets
             && *height == line_height
+            && *gap == first_gap
         {
             return offsets.clone();
         }
@@ -98,13 +99,17 @@ impl super::state::WrapState {
         let offsets: Arc<[Pixels]> = self
             .row_counts
             .iter()
-            .map(|&count| {
+            .enumerate()
+            .map(|(index, &count)| {
                 let start = y;
                 y += line_height * count.max(1) as f32;
+                if index == 0 {
+                    y += first_gap;
+                }
                 start
             })
             .collect();
-        self.geometry.offsets = Some((line_height, offsets.clone()));
+        self.geometry.offsets = Some((line_height, first_gap, offsets.clone()));
         offsets
     }
 }
