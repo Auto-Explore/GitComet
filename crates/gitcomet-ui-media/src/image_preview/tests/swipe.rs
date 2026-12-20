@@ -1,16 +1,15 @@
 use super::super::controls::toolbar;
 use super::super::onion::OPACITY_STEP;
-use super::super::surface::span_mask;
 use super::super::swipe::KEY_STEP;
 use super::{inputs, source};
 use crate::image_preview::{
-    CompareMode, Group, ImageSamplingMode, Input, Preferences, SamplingChoice, Span, Zoom,
+    CompareMode, Group, ImageSamplingMode, Input, Preferences, SamplingChoice, Zoom,
     overlay_viewport,
 };
 use gitcomet_ui_kit::test_support::redraw;
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::prelude::*;
-use gpui::{Bounds, Entity, Modifiers, MouseButton, Window, div, point, px, size};
+use gpui::{Entity, Modifiers, MouseButton, Window, div, point, px};
 
 fn set_compare(compare: CompareMode, cx: &mut gpui::App) {
     Preferences {
@@ -142,25 +141,6 @@ fn swipe_shares_one_camera_and_fits_the_larger_image(cx: &mut gpui::TestAppConte
         group.zoom(Zoom::Scale(2.0), None, cx);
         assert_eq!(group.sides[0].camera.scale, 2.0, "zoom moves both");
     });
-}
-
-#[test]
-fn swipe_spans_meet_on_a_device_pixel_without_a_gap() {
-    let bounds = Bounds::new(point(px(10.3), px(4.0)), size(px(333.3), px(200.0)));
-    for dpr in [1.0, 1.25, 1.5, 2.0] {
-        for divider in [0.0, 0.37, 0.5, 0.913, 1.0] {
-            let before = span_mask(bounds, Span::Before(divider), dpr);
-            let after = span_mask(bounds, Span::After(divider), dpr);
-            assert_eq!(before.left(), bounds.left());
-            assert_eq!(after.right(), bounds.right());
-            assert_eq!(before.right(), after.left(), "dpr {dpr} divider {divider}");
-            if divider > 0.0 && divider < 1.0 {
-                let device = f32::from(before.right()) * dpr;
-                assert!((device - device.round()).abs() < 1e-3, "{device}");
-            }
-        }
-    }
-    assert_eq!(span_mask(bounds, Span::Full, 1.5), bounds);
 }
 
 #[gpui::test]

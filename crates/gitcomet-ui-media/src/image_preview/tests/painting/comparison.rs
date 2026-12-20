@@ -167,6 +167,56 @@ fn transparency_fades_each_complete_image_and_drops_the_invisible_layer_at_the_e
 }
 
 #[test]
+fn a_4k_swipe_uses_spare_tiles_and_skips_the_short_edge_of_the_other_image() {
+    let (_, mut cx) = scene();
+    cx.update(|cx| {
+        Preferences {
+            compare: CompareMode::Swipe,
+            ..Default::default()
+        }
+        .set(cx)
+    });
+    let group = cx.new(|cx| {
+        let mut group = Group::new(cx);
+        group.allow_swipe(true, cx);
+        group.set_inputs(
+            "4k".into(),
+            super::super::inputs(&source(120, 68), &source(18, 68)),
+            false,
+            cx,
+        );
+        group.zoom(Zoom::Scale(32.), None, cx);
+        group
+    });
+    let window = cx
+        .open_window(size(px(1920.), px(1080.)), |_, cx| {
+            cx.new(|cx| {
+                cx.observe(&group, |_, _, cx| cx.notify()).detach();
+                Overlay(group.clone())
+            })
+        })
+        .unwrap();
+
+    for (divider, tiles) in [
+        (1., [40, 0]),
+        (0.95, [40, 0]),
+        (0.2, [10, 0]),
+        (0.14, [10, 5]),
+        (0., [0, 10]),
+    ] {
+        group.update(&mut cx, |group, cx| group.set_divider(divider, cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+            let state = group.read(cx);
+            assert_eq!(state.sides[0].device_size, (3840., 2160.));
+            let counts = std::array::from_fn(|i| state.sides[i].requested.len());
+            assert_eq!(counts, tiles, "divider {divider}");
+        })
+        .unwrap();
+    }
+}
+
+#[test]
 fn a_large_panned_grid_uses_two_quads_anchored_to_the_image() {
     let (capture, mut cx) = scene();
     cx.update(|cx| {

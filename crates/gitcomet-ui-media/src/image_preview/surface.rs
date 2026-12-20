@@ -1,165 +1,132 @@
-use super::*;
+use super::{Group, Preferences, Side, Span, TileKey, Zoom, ZoomStep, animates, cache::TILE_COUNT};
 use gitcomet_ui_kit::theme::AppTheme;
 use gitcomet_ui_kit::tooltip::GitCometTooltipExt as _;
-use gpui::AnyElement;
-use gpui::Bounds;
-use gpui::div;
-use gpui::px;
+use gpui::prelude::*;
+use gpui::{AnyElement, Bounds, Entity, Pixels, RenderImage, Window, div, px};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use tiles::{VisibleImage, device_bounds};
 
-/// The transparency grid's squares, in logical pixels at every zoom.
-pub(super) const GRID_SQUARE: f32 = 8.0;
+mod tiles;
 
-/// The image's size on screen in device pixels.
-fn output_size(source: &Source, camera: Camera) -> (u32, u32) {
-    (
-        (f64::from(source.dimensions.0) * camera.scale)
-            .round()
-            .max(1.0) as u32,
-        (f64::from(source.dimensions.1) * camera.scale)
-            .round()
-            .max(1.0) as u32,
-    )
+const GRID_SQUARE: f32 = 8.0;
+const MASK_INSET_DEVICE_PX: f64 = 0.25;
+
+enum Backdrop {
+    Canvas,
+    White,
+    Grid,
 }
 
-/// `bounds` narrowed to `span`, its edges on device pixels so two spans
-/// meeting at a divider neither overlap nor leave a seam.
-pub(super) fn span_mask(bounds: Bounds<Pixels>, span: Span, dpr: f32) -> Bounds<Pixels> {
-    let (from, to) = span.range();
-    let edge = |fraction: f32, fallback: Pixels| {
-        if fraction <= 0.0 || fraction >= 1.0 {
-            return fallback;
-        }
-        let x = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * fraction;
-        px((x * dpr).round() / dpr)
-    };
-    let left = edge(
-        from,
-        if from >= 1.0 {
-            bounds.right()
-        } else {
-            bounds.left()
-        },
-    );
-    let right = edge(
-        to,
-        if to <= 0.0 {
-            bounds.left()
-        } else {
-            bounds.right()
-        },
-    )
-    .max(left);
-    Bounds::from_corners(
-        gpui::point(left, bounds.top()),
-        gpui::point(right, bounds.bottom()),
-    )
-}
-
-/// Whether `key`'s tile meets `mask`, the part of the view a swipe side shows.
-/// Each side loads only the tiles it shows, so the two share one view's
-/// worth of the budget.
-fn tile_in_mask(
-    key: &TileKey,
-    origin_x: f64,
-    bounds: Bounds<Pixels>,
-    mask: Bounds<Pixels>,
-    dpr: f32,
-) -> bool {
-    if mask.is_empty() {
-        return false;
-    }
-    let from = f64::from(f32::from(mask.left() - bounds.left()) * dpr);
-    let to = f64::from(f32::from(mask.right() - bounds.left()) * dpr);
-    let left = origin_x + f64::from(key.column * resample::TILE);
-    left < to
-        && left + f64::from(resample::TILE.min(key.output.0 - key.column * resample::TILE)) > from
-}
-
-fn paint_grid(
-    window: &mut Window,
-    image: Bounds<Pixels>,
-    mask: Bounds<Pixels>,
-    (light, dark): (gpui::Rgba, gpui::Rgba),
-) {
-    let area = mask.intersect(&image);
-    if area.is_empty() {
-        return;
-    }
-    window.with_content_mask(
-        Some(gpui::ContentMask {
-            bounds: area,
-            ..Default::default()
-        }),
-        |window| {
-            window.paint_quad(gpui::PaintQuad::new(area).background(light));
-            let pattern = gpui::checkerboard(dark, GRID_SQUARE * window.scale_factor());
-            window.paint_quad(gpui::PaintQuad::new(image).background(pattern));
-        },
-    );
-}
-
-fn visible_keys(
-    source: &Source,
+struct Painting {
+    image: VisibleImage,
+    backdrop: Backdrop,
+    preview: Option<Arc<RenderImage>>,
     frame: usize,
-    camera: Camera,
-    view: (f64, f64),
-    prefs: Preferences,
-) -> Vec<TileKey> {
-    let output = output_size(source, camera);
-    let origin = camera.origin(view);
-    let left = (-origin.0).max(0.0).min(f64::from(output.0)) as u32;
-    let top = (-origin.1).max(0.0).min(f64::from(output.1)) as u32;
-    let right = (view.0 - origin.0).ceil().max(0.0).min(f64::from(output.0)) as u32;
-    let bottom = (view.1 - origin.1).ceil().max(0.0).min(f64::from(output.1)) as u32;
-    if right <= left || bottom <= top {
-        return Vec::new();
+    keys: Vec<TileKey>,
+    tiles: Vec<Option<Arc<RenderImage>>>,
+}
+
+fn content_mask(bounds: Bounds<f64>, dpr: f32) -> gpui::ContentMask<Pixels> {
+    gpui::ContentMask {
+        bounds: bounds
+            .inset(MASK_INSET_DEVICE_PX)
+            .map(|p| px(p as f32 / dpr)),
+        ..Default::default()
     }
-    // Integer output dimensions define the actual scale seen on screen.
-    let scale = (f64::from(output.0) / f64::from(source.dimensions.0))
-        .min(f64::from(output.1) / f64::from(source.dimensions.1));
-    let sampling = if source.vector {
-        filter::Sampling::Nearest
-    } else {
-        filter::sampling(prefs.mode, prefs.filter, scale)
-    };
-    let mut keys = Vec::new();
-    for row in top / resample::TILE..bottom.div_ceil(resample::TILE) {
-        for column in left / resample::TILE..right.div_ceil(resample::TILE) {
-            keys.push(TileKey {
-                source: source.id,
-                frame,
-                output,
-                sampling,
-                column,
-                row,
-            });
+}
+
+fn paint_image(window: &mut Window, bounds: Bounds<Pixels>, image: Arc<RenderImage>, frame: usize) {
+    // paint_image rounds clipped texture coordinates to integer texels.
+    // Keep the full mapping and clip only the content.
+    let _ = window.paint_image(
+        bounds,
+        bounds,
+        gpui::Corners::default(),
+        0.0,
+        image,
+        frame,
+        false,
+    );
+}
+
+impl Painting {
+    fn paint(self, theme: AppTheme, window: &mut Window) {
+        if self.image.clip.is_empty() {
+            return;
         }
+        let dpr = window.scale_factor();
+        let logical = |p: f64| px(p as f32 / dpr);
+        let image = self.image.bounds.map(logical);
+        let mask = content_mask(self.image.clip, dpr);
+        window.with_content_mask(Some(mask), |window| {
+            match self.backdrop {
+                Backdrop::Canvas => {}
+                Backdrop::White => {
+                    window.paint_quad(gpui::PaintQuad::new(image).background(gpui::white()))
+                }
+                Backdrop::Grid => {
+                    let light = theme.colors.surface.raised;
+                    let pattern =
+                        gpui::checkerboard(theme.colors.stroke.default, GRID_SQUARE * dpr);
+                    window.paint_quad(gpui::PaintQuad::new(image).background(light));
+                    window.paint_quad(gpui::PaintQuad::new(image).background(pattern));
+                }
+            }
+            if self.tiles.iter().all(Option::is_none) {
+                if let Some(preview) = self.preview {
+                    paint_image(window, image, preview, self.frame);
+                }
+                return;
+            }
+            let mut tiles = self.tiles.into_iter();
+            for key in self.keys {
+                let bounds = self.image.tile_bounds(key);
+                if let Some(tile) = tiles.next().flatten() {
+                    paint_image(window, bounds.map(logical), tile, 0);
+                } else if let Some(preview) = &self.preview {
+                    let mask = content_mask(bounds.intersect(&self.image.clip), dpr);
+                    window.with_content_mask(Some(mask), |window| {
+                        paint_image(window, image, preview.clone(), self.frame);
+                    });
+                }
+            }
+        });
     }
-    keys
+}
+
+impl Side {
+    fn playing(&self, animate: bool) -> bool {
+        animate
+            && self
+                .input
+                .preview
+                .as_ref()
+                .is_some_and(|image| image.frame_count() > 1)
+    }
 }
 
 impl Group {
     fn request(
         &mut self,
         index: usize,
-        source: Arc<Source>,
-        keys: Vec<TileKey>,
+        keys: &[TileKey],
+        complete: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let side = &mut self.sides[index];
-        if side.requested == keys
-            && (side.task.is_some()
-                || side.error.is_some()
-                || keys.iter().all(|k| self.cache.peek(k).is_some()))
-        {
+        if side.requested == keys && (complete || side.task.is_some() || side.error.is_some()) {
             return;
         }
         side.cancel();
-        side.requested = keys.clone();
-        if keys.iter().all(|key| self.cache.peek(key).is_some()) {
+        side.requested.extend_from_slice(keys);
+        if complete {
             return;
         }
+        let Some(source) = side.input.source.clone() else {
+            return;
+        };
+        let keys = keys.to_vec();
         let generation = side.generation.clone();
         let expected = generation.load(Ordering::Relaxed);
         let cache = self.cache.clone();
@@ -183,6 +150,153 @@ impl Group {
         }));
     }
 
+    fn detail_budget(&self, index: usize, view: Bounds<f64>, span: Span, animate: bool) -> usize {
+        let Some((old, new)) = self.overlay_pair().filter(|_| self.overlaid()) else {
+            let count = self
+                .sides
+                .iter()
+                .filter(|s| s.input.source.is_some())
+                .count();
+            return TILE_COUNT / count.max(1);
+        };
+        let other = &self.sides[if index == old { new } else { old }];
+        let Some(source) = &other.input.source else {
+            return TILE_COUNT;
+        };
+        if other.playing(animate) {
+            return TILE_COUNT;
+        }
+        let other_span = match span {
+            Span::Before(x) => Span::After(x),
+            Span::After(x) => Span::Before(x),
+            Span::Full if self.swipe.opacity == 0. || self.swipe.opacity == 1. => {
+                return TILE_COUNT;
+            }
+            Span::Overlay | Span::Full => Span::Full,
+        };
+        let other_image = VisibleImage::new(source, other.camera, view, other_span);
+        TILE_COUNT - other_image.tile_count().min(TILE_COUNT / 2)
+    }
+
+    fn prepare_image(
+        &mut self,
+        index: usize,
+        span: Span,
+        view: Bounds<f64>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<Painting> {
+        self.cache.drain(cx);
+        let device_size = (view.size.width, view.size.height);
+        let resized = self.sides[index].device_size != device_size;
+        let before = self.sides[index].camera;
+        self.sides[index].device_size = device_size;
+        self.layout(index);
+        let side = &self.sides[index];
+        let camera = side.camera;
+        if resized || (before.fit, before.scale) != (camera.fit, camera.scale) {
+            let state = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = state.update(cx, |_, cx| cx.notify());
+            });
+        }
+        let source = side.input.source.as_ref()?;
+        let image = VisibleImage::new(source, camera, view, span);
+        let prefs = Preferences::current(cx);
+        let backdrop = if prefs.transparency_grid {
+            Backdrop::Grid
+        } else if source.vector {
+            Backdrop::White
+        } else {
+            Backdrop::Canvas
+        };
+        let preview = side.input.preview.clone();
+        let frame = side.input.frame;
+        let animate = !self.paused && animates(window, cx);
+        let limit = if side.playing(animate) {
+            0
+        } else {
+            self.detail_budget(index, view, span, animate)
+        };
+        let keys = image.keys(source, frame, prefs, limit);
+        let detail = &keys[..keys.len().min(limit)];
+        let tiles = if detail.is_empty() {
+            Vec::new()
+        } else {
+            self.cache.lookup(detail)
+        };
+        self.request(index, detail, tiles.iter().all(Option::is_some), cx);
+        Some(Painting {
+            image,
+            backdrop,
+            preview,
+            frame,
+            keys,
+            tiles,
+        })
+    }
+
+    fn listen_for_pan_zoom(
+        state: Entity<Group>,
+        index: usize,
+        hitbox: gpui::Hitbox,
+        window: &mut Window,
+    ) {
+        let zoom_state = state.clone();
+        let origin = hitbox.origin;
+        gitcomet_ui_kit::zoom_wheel::on_zoom_wheel(window, hitbox, move |event, window, cx| {
+            let pointer = event.position - origin;
+            let dpr = f64::from(window.scale_factor());
+            zoom_state.update(cx, |this, cx| {
+                this.wheel_zoom(index, event, pointer, dpr, cx)
+            });
+        });
+        let moving = state.clone();
+        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+            if phase != gpui::DispatchPhase::Capture {
+                return;
+            }
+            let Some((dragged, previous)) = moving.read(cx).dragging else {
+                return;
+            };
+            if dragged != index {
+                return;
+            }
+            moving.update(cx, |this, cx| {
+                if !event.dragging() {
+                    this.dragging = None;
+                    cx.notify();
+                    return;
+                }
+                let dpr = f64::from(window.scale_factor());
+                let delta = event.position - previous;
+                this.dragging = Some((index, event.position));
+                this.pan(
+                    index,
+                    (
+                        f64::from(f32::from(delta.x)) * dpr,
+                        f64::from(f32::from(delta.y)) * dpr,
+                    ),
+                    cx,
+                );
+            });
+        });
+        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+            if phase == gpui::DispatchPhase::Capture
+                && event.button == gpui::MouseButton::Left
+                && state
+                    .read(cx)
+                    .dragging
+                    .is_some_and(|(side, _)| side == index)
+            {
+                state.update(cx, |this, cx| {
+                    this.dragging = None;
+                    cx.notify();
+                });
+            }
+        });
+    }
+
     pub(super) fn render_viewport(
         &mut self,
         index: usize,
@@ -190,221 +304,26 @@ impl Group {
         span: Span,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // In a swipe the old image's layer only paints; the new image's layer
-        // beneath it takes the pointer for the whole view.
         let interactive = !matches!(span, Span::Before(_) | Span::Overlay);
-        let grid_tones = (theme.colors.surface.raised, theme.colors.stroke.default);
         let state = cx.entity();
         let painted_state = state.clone();
         let canvas = gpui::canvas(
             move |bounds, window, cx| {
-                state.update(cx, |this, cx| {
-                    this.cache.drain(cx);
-                    let dpr = window.scale_factor();
-                    let view = (
-                        f64::from(f32::from(bounds.size.width) * dpr),
-                        f64::from(f32::from(bounds.size.height) * dpr),
-                    );
-                    let resized = this.sides[index].device_size != view;
-                    let before = this.sides[index].camera;
-                    this.sides[index].device_size = view;
-                    this.layout(index);
-                    let after = this.sides[index].camera;
-                    if resized || (before.fit, before.scale) != (after.fit, after.scale) {
-                        let state = cx.entity().downgrade();
-                        window.on_next_frame(move |_, cx| {
-                            let _ = state.update(cx, |_, cx| cx.notify());
-                        });
-                    }
-                    let input = this.sides[index].input.clone();
-                    let camera = this.sides[index].camera;
-                    let Some(source) = input.source else {
-                        return (None, None, Vec::new());
-                    };
-                    let hitbox = interactive
-                        .then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
-                    let prefs = Preferences::current(cx);
-                    let mask = span_mask(bounds, span, dpr);
-                    let mut keys = visible_keys(&source, input.frame, camera, view, prefs);
-                    let origin_x = camera.origin(view).0;
-                    keys.retain(|key| tile_in_mask(key, origin_x, bounds, mask, dpr));
-                    // Reduced motion or an inactive window holds the frame still.
-                    let playing = !this.paused
-                        && input.preview.as_ref().is_some_and(|i| i.frame_count() > 1)
-                        && animates(window, cx);
-                    if !playing {
-                        // Very large displays can exceed the entire tile budget.
-                        // Keep detail nearest the viewport center and use the bounded
-                        // preview elsewhere, instead of continuously evicting and
-                        // rebuilding the other comparison pane's visible tiles.
-                        let count = this
-                            .sides
-                            .iter()
-                            .filter(|s| s.input.source.is_some())
-                            .count()
-                            .max(1);
-                        let mut detailed = keys.clone();
-                        if detailed.len() > cache::TILE_COUNT / count {
-                            let origin = camera.origin(view);
-                            detailed.sort_by(|a, b| {
-                                let distance = |key: &TileKey| {
-                                    let x =
-                                        f64::from(key.column * resample::TILE) + 256.0 + origin.0
-                                            - view.0 / 2.0;
-                                    let y = f64::from(key.row * resample::TILE) + 256.0 + origin.1
-                                        - view.1 / 2.0;
-                                    x * x + y * y
-                                };
-                                distance(a).total_cmp(&distance(b))
-                            });
-                            detailed.truncate(cache::TILE_COUNT / count);
-                        }
-                        this.request(index, source.clone(), detailed, cx);
-                    }
-                    let origin = camera.origin(view);
-                    let origin = gpui::point(
-                        px((f32::from(bounds.origin.x) * dpr).round() / dpr
-                            + origin.0 as f32 / dpr),
-                        px((f32::from(bounds.origin.y) * dpr).round() / dpr
-                            + origin.1 as f32 / dpr),
-                    );
-                    let grid = (prefs.transparency_grid || source.vector).then(|| {
-                        let (w, h) = output_size(&source, camera);
-                        (
-                            Bounds::new(origin, gpui::size(px(w as f32 / dpr), px(h as f32 / dpr))),
-                            mask,
-                            prefs.transparency_grid,
-                        )
-                    });
-                    let mut draws = Vec::new();
-                    for key in keys {
-                        let tile_origin = origin
-                            + gpui::point(
-                                px((key.column * resample::TILE) as f32 / dpr),
-                                px((key.row * resample::TILE) as f32 / dpr),
-                            );
-                        let tile_size = gpui::size(
-                            px(
-                                resample::TILE.min(key.output.0 - key.column * resample::TILE)
-                                    as f32
-                                    / dpr,
-                            ),
-                            px(
-                                resample::TILE.min(key.output.1 - key.row * resample::TILE) as f32
-                                    / dpr,
-                            ),
-                        );
-                        let tile_bounds = Bounds::new(tile_origin, tile_size);
-                        if !playing && let Some(image) = this.cache.peek(&key) {
-                            draws.push((mask.intersect(&tile_bounds), tile_bounds, image, 0));
-                        } else if let Some(image) = input.preview.as_ref() {
-                            // Clip the temporary preview to missing tiles so translucent
-                            // pixels never composite on top of a second copy of themselves.
-                            let image_bounds = Bounds::new(
-                                origin,
-                                gpui::size(
-                                    px(key.output.0 as f32 / dpr),
-                                    px(key.output.1 as f32 / dpr),
-                                ),
-                            );
-                            draws.push((
-                                mask.intersect(&tile_bounds),
-                                image_bounds,
-                                image.clone(),
-                                input.frame,
-                            ));
-                        }
-                    }
-                    (hitbox, grid, draws)
-                })
+                let view = device_bounds(bounds, window.scale_factor());
+                let painting = state.update(cx, |this, cx| {
+                    this.prepare_image(index, span, view, window, cx)
+                });
+                let hitbox =
+                    interactive.then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
+                (hitbox, painting)
             },
-            move |_, (hitbox, grid, draws), window, _cx| {
-                if let Some((image, mask, show_grid)) = grid {
-                    if show_grid {
-                        paint_grid(window, image, mask, grid_tones);
-                    } else {
-                        window.paint_quad(
-                            gpui::PaintQuad::new(mask.intersect(&image)).background(gpui::white()),
-                        );
-                    }
-                }
-                for (clip, bounds, image, frame) in draws {
-                    // paint_image rounds clipped texture coordinates to integer
-                    // texels. Keep the full mapping and clip only the content.
-                    window.with_content_mask(
-                        Some(gpui::ContentMask {
-                            bounds: clip,
-                            ..Default::default()
-                        }),
-                        |window| {
-                            let _ = window.paint_image(
-                                bounds,
-                                bounds,
-                                gpui::Corners::default(),
-                                0.0,
-                                image,
-                                frame,
-                                false,
-                            );
-                        },
-                    );
+            move |_, (hitbox, painting), window, _| {
+                if let Some(painting) = painting {
+                    painting.paint(theme, window);
                 }
                 if let Some(hitbox) = hitbox {
-                    let state = painted_state.clone();
-                    let origin = hitbox.origin;
-                    gitcomet_ui_kit::zoom_wheel::on_zoom_wheel(
-                        window,
-                        hitbox,
-                        move |event, window, cx| {
-                            let pointer = event.position - origin;
-                            let dpr = f64::from(window.scale_factor());
-                            state.update(cx, |this, cx| {
-                                this.wheel_zoom(index, event, pointer, dpr, cx)
-                            });
-                        },
-                    );
+                    Self::listen_for_pan_zoom(painted_state, index, hitbox, window);
                 }
-                let state = painted_state.clone();
-                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                    if phase != gpui::DispatchPhase::Bubble {
-                        return;
-                    }
-                    state.update(cx, |this, cx| {
-                        let Some((side, previous)) = this.dragging else {
-                            return;
-                        };
-                        if side != index {
-                            return;
-                        }
-                        if !event.dragging() {
-                            this.dragging = None;
-                            return;
-                        }
-                        let dpr = f64::from(window.scale_factor());
-                        let delta = event.position - previous;
-                        this.dragging = Some((index, event.position));
-                        this.pan(
-                            index,
-                            (
-                                f64::from(f32::from(delta.x)) * dpr,
-                                f64::from(f32::from(delta.y)) * dpr,
-                            ),
-                            cx,
-                        );
-                    });
-                });
-                let state = painted_state.clone();
-                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-                    if phase == gpui::DispatchPhase::Bubble
-                        && event.button == gpui::MouseButton::Left
-                    {
-                        state.update(cx, |this, cx| {
-                            if this.dragging.take().is_some() {
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
             },
         )
         .size_full();
@@ -496,37 +415,5 @@ impl Group {
                 )
             })
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn native_scale_is_independent_of_dpr_and_only_visible_tiles_are_requested() {
-        let source = super::super::tests::source(1200, 800);
-        let camera = Camera {
-            fit: false,
-            scale: 1.0,
-            center: (600.0, 400.0),
-        };
-        for dpr in [1.0, 1.5, 2.0] {
-            let keys = visible_keys(
-                &source,
-                0,
-                camera,
-                (400.0 * dpr, 300.0 * dpr),
-                Preferences::default(),
-            );
-            assert!(keys.len() <= 6);
-            assert!(keys.iter().all(|k| k.output == (1200, 800)));
-        }
-        let camera = Camera {
-            scale: 64.0,
-            ..camera
-        };
-        let keys = visible_keys(&source, 0, camera, (400.0, 300.0), Preferences::default());
-        assert!(keys.len() <= 4);
-        assert!(keys.iter().all(|k| k.sampling == filter::Sampling::Nearest));
     }
 }

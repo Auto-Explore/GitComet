@@ -404,7 +404,7 @@ fn playing_image_preview_preserves_texture_mapping_across_tiles_and_panning() {
         .unwrap();
         cx.capture_screenshot(window.into()).unwrap();
         let sprites = capture.sprites.lock().unwrap();
-        assert!(!sprites.is_empty());
+        assert_eq!(sprites.len(), 1, "one preview covers every visible tile");
         for sprite in sprites.iter() {
             assert_eq!(
                 sprite.tile.bounds.size,

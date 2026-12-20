@@ -141,6 +141,13 @@ impl Cache {
         self.inner.lock().unwrap().tiles.get(key).cloned()
     }
 
+    pub fn lookup(&self, keys: &[TileKey]) -> Vec<Option<Arc<gpui::RenderImage>>> {
+        let mut inner = self.inner.lock().unwrap();
+        keys.iter()
+            .map(|key| inner.tiles.get(key).cloned())
+            .collect()
+    }
+
     /// Count the sources viewport sides show; release the pixels of the rest.
     pub fn show(&self, removed: &[u64], added: &[u64]) {
         let mut originals = self.originals.inner.lock().unwrap();
