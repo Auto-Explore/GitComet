@@ -280,18 +280,12 @@ impl GitCometView {
         true
     }
 
-    /// Opens the branch picker that fast-forwards or pushes the chosen branch.
-    fn open_branch_op_picker(
+    fn open_branch_picker(
         &mut self,
-        push: bool,
+        purpose: BranchPickerPurpose,
         window: Option<&mut Window>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let purpose = if push {
-            BranchPickerPurpose::Push
-        } else {
-            BranchPickerPurpose::FastForward
-        };
         if let Some(window) = window {
             self.open_popover_centered(PopoverKind::BranchPicker { purpose }, window, cx);
         }
@@ -575,29 +569,14 @@ impl GitCometView {
                 }
             }
             Command::CheckoutBranch => {
-                if let Some(window) = window {
-                    self.open_popover_centered(
-                        PopoverKind::BranchPicker {
-                            purpose: BranchPickerPurpose::Checkout,
-                        },
-                        window,
-                        cx,
-                    );
-                }
+                self.open_branch_picker(BranchPickerPurpose::Checkout, window, cx)
             }
-            Command::FastForwardBranch | Command::PushBranch => {
-                self.open_branch_op_picker(command == Command::PushBranch, window, cx);
+            Command::FastForwardBranch => {
+                self.open_branch_picker(BranchPickerPurpose::FastForward, window, cx)
             }
+            Command::PushBranch => self.open_branch_picker(BranchPickerPurpose::Push, window, cx),
             Command::DeleteBranch => {
-                if let Some(window) = window {
-                    self.open_popover_centered(
-                        PopoverKind::BranchPicker {
-                            purpose: BranchPickerPurpose::Delete,
-                        },
-                        window,
-                        cx,
-                    );
-                }
+                self.open_branch_picker(BranchPickerPurpose::Delete, window, cx)
             }
             Command::RenameBranch => {
                 if let Some(repo_id) = self.active_repo_id()
@@ -758,17 +737,7 @@ impl GitCometView {
                     );
                 }
             }
-            Command::Rebase => {
-                if let Some(window) = window {
-                    self.open_popover_centered(
-                        PopoverKind::BranchPicker {
-                            purpose: BranchPickerPurpose::RebaseOnto,
-                        },
-                        window,
-                        cx,
-                    );
-                }
-            }
+            Command::Rebase => self.open_branch_picker(BranchPickerPurpose::RebaseOnto, window, cx),
             Command::CreateTag => {
                 if let Some(repo_id) = self.active_repo_id()
                     && let Some(window) = window

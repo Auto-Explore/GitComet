@@ -275,7 +275,7 @@ pub(super) const REF_PICKER_LIST_MAX_HEIGHT_PX: f32 = 240.0;
 pub(super) struct RefRowsSpec {
     with_refs: bool,
     hide_current_branch: bool,
-    mark_current_branch: bool,
+    show_worktree: bool,
 }
 
 impl RefRowsSpec {
@@ -284,7 +284,7 @@ impl RefRowsSpec {
         Self {
             with_refs: true,
             hide_current_branch: false,
-            mark_current_branch: false,
+            show_worktree: false,
         }
     }
 
@@ -294,7 +294,14 @@ impl RefRowsSpec {
         Self {
             with_refs: false,
             hide_current_branch,
-            mark_current_branch: true,
+            show_worktree: false,
+        }
+    }
+
+    pub(super) fn fast_forward(bare: bool) -> Self {
+        Self {
+            show_worktree: true,
+            ..Self::branches(!bare)
         }
     }
 
@@ -318,12 +325,33 @@ fn ref_rows_signature(repo: &RepoState, spec: RefRowsSpec) -> u64 {
         if spec.with_refs {
             repo.tags_rev.hash(hasher);
         }
+        if spec.show_worktree {
+            repo.worktrees_rev.hash(hasher);
+            repo.worktree_dirty_rev.hash(hasher);
+        }
     })
 }
 
-/// The plain ref rows for `query` — one row per ref, name and icon, no detail
-/// line. Four surfaces share this: branch delete, rebase-onto, create-branch
-/// -from-ref and add-worktree.
+/// Index the checkouts once for the picker, using the same fallback as the
+/// branch action while the worktree list loads.
+fn checkout_paths(repo: &RepoState) -> FxHashMap<&str, &std::path::Path> {
+    if let Some(trees) = repo.worktrees.ready() {
+        return trees
+            .iter()
+            .filter(|tree| !tree.bare && !tree.missing)
+            .filter_map(|tree| Some((tree.branch.as_deref()?, tree.path.as_path())))
+            .collect();
+    }
+    repo.worktree_dirty
+        .ready()
+        .into_iter()
+        .flat_map(|rows| rows.iter())
+        .filter_map(|row| Some((row.branch.as_deref()?, row.path.as_path())))
+        .collect()
+}
+
+/// One line per ref. A fast-forward can change another checkout, so name
+/// that path alongside the branch before the user activates it.
 pub(super) fn ref_rows_cached(
     this: &PopoverHost,
     spec: RefRowsSpec,
@@ -352,8 +380,20 @@ pub(super) fn ref_rows_cached(
         let mut names = Vec::with_capacity(capacity);
         // Source fields are resolved as revisions. Keep the full ref in
         // the payload even if the corresponding section has not loaded yet.
+        let paths = spec.show_worktree.then(|| checkout_paths(repo));
         let mut push = |name: &str, prefix: &str, icon: &'static str| {
-            items.push(components::PickerPromptItem::plain(name.to_owned()).icon(icon));
+            use components::{PickerPromptItem, PickerPromptItemPart as Part};
+            let item = match paths.as_ref().and_then(|paths| paths.get(name)) {
+                Some(path) => PickerPromptItem::from_parts([
+                    Part::new(name.to_owned()),
+                    Part::separator("  ·  Updates "),
+                    Part::path(path.display().to_string())
+                        .searchable(false)
+                        .dim(),
+                ]),
+                None => PickerPromptItem::plain(name.to_owned()),
+            };
+            items.push(item.icon(icon));
             names.push(format!("{prefix}{name}"));
         };
 
@@ -380,8 +420,7 @@ pub(super) fn ref_rows_cached(
             }
         }
 
-        let marked_index = spec
-            .mark_current_branch
+        let marked_index = (!spec.with_refs)
             .then_some(head_branch)
             .flatten()
             .and_then(|head| names.iter().position(|name| name == head));
@@ -523,17 +562,15 @@ pub(super) fn activate(
     }
 }
 
-fn title(popover: Option<&PopoverKind>, is_delete: bool, is_rebase_onto: bool) -> &'static str {
-    match popover {
-        Some(PopoverKind::BranchPicker {
-            purpose: BranchPickerPurpose::FastForward,
-        }) => "Fetch and Fast-Forward Branch",
-        Some(PopoverKind::BranchPicker {
-            purpose: BranchPickerPurpose::Push,
-        }) => "Push Branch",
-        _ if is_delete => "Delete Branch",
-        _ if is_rebase_onto => "Rebase Onto",
-        _ => "Checkout Branch",
+impl BranchPickerPurpose {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Checkout => "Checkout Branch",
+            Self::Delete => "Delete Branch",
+            Self::RebaseOnto => "Rebase Onto",
+            Self::FastForward => "Fetch and Fast-Forward Branch",
+            Self::Push => "Push Branch",
+        }
     }
 }
 
@@ -548,26 +585,16 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
     } else {
         super::PICKER_WIDTH
     };
-    let is_delete = matches!(
-        this.popover,
-        Some(PopoverKind::BranchPicker {
-            purpose: BranchPickerPurpose::Delete
-        })
-    );
-    let is_rebase_onto = matches!(
-        this.popover,
-        Some(PopoverKind::BranchPicker {
-            purpose: BranchPickerPurpose::RebaseOnto
-        })
-    );
-    let title = title(this.popover.as_ref(), is_delete, is_rebase_onto);
+    let Some(PopoverKind::BranchPicker { purpose }) = this.popover else {
+        return div();
+    };
 
     let mut menu = div()
         .flex()
         .flex_col()
         .min_w(width.min_px(ui_scale))
         .max_w(width.max_px(ui_scale))
-        .child(popover_title(theme, title))
+        .child(popover_title(theme, purpose.title()))
         .child(super::popover_rule(theme));
 
     // The checkout picker renders sectioned, metadata-bearing rows and a create
@@ -652,12 +679,10 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
 
     if let Some(repo) = this.active_repo() {
         match &repo.branches {
-            Loadable::Ready(branches) => {
+            Loadable::Ready(_) => {
+                let spec = super::search_inputs::ref_rows_spec(this);
                 if let Some(search) = this.branch_picker_search_input.clone() {
                     let repo_id = repo.id;
-                    // The current branch cannot be rebased onto itself; deleting
-                    // it is impossible too.
-                    let spec = RefRowsSpec::branches(is_delete || is_rebase_onto);
                     let query = search.read(cx).text().trim().to_string();
                     let built = ref_rows_cached(this, spec, &query);
                     let names = Rc::clone(&built.payloads);
@@ -683,13 +708,10 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                             ),
                     );
                 } else {
-                    for (ix, branch) in branches
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, branch)| !repo.hides_annex_ref(&branch.name))
-                    {
+                    let rows = ref_rows_cached(this, spec, "");
+                    for (ix, name) in rows.payloads.iter().enumerate() {
                         let repo_id = repo.id;
-                        let name = branch.name.clone();
+                        let name = name.clone();
                         let label: SharedString = name.clone().into();
                         menu = menu.child(
                             components::ContextMenuEntry::new(

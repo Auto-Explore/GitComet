@@ -380,6 +380,9 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::PushSetUpstreamPrompt { .. } => {
             hash_branch_refs(repo, hasher);
+            if matches!(popover, PopoverKind::BranchPicker { purpose: BranchPickerPurpose::FastForward }) {
+                hash_worktree_status(repo, hasher);
+            }
             if matches!(popover, PopoverKind::CreateBranchFromRefPrompt { .. }) {
                 repo.git_flow_rev.hash(hasher);
             }
