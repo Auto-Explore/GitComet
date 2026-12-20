@@ -3,9 +3,121 @@ use gitcomet_core::test_support::git_tool::{
     configure_difftool_trust_exit_code, configure_mergetool_command, configure_mergetool_selection,
     configure_mergetool_trust_exit_code, has_unmerged_entries_for_path, init_repo, output_text,
     run_git, run_git_capture, run_git_capture_with_env, run_git_with_stdin_and_env,
-    setup_overlapping_conflict, write_file,
+    setup_overlapping_conflict, shell_quote, write_file,
 };
 use std::fs;
+use std::path::Path;
+use std::process::Output;
+
+fn is_effectively_absolute_path(value: &str) -> bool {
+    if Path::new(value).is_absolute() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // Git-for-Windows may surface temp stage paths in POSIX form such as
+        // `/tmp/...` or `/c/...`; treat these as absolute for parity checks.
+        value.starts_with('/')
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn run_git_expect_failure(repo: &Path, args: &[&str]) -> Output {
+    let output = run_git_capture(repo, args);
+    assert!(
+        !output.status.success(),
+        "git {:?} unexpectedly succeeded\nstdout:\n{}\nstderr:\n{}",
+        args,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+fn configure_recording_mergetool(repo: &Path, tool: &str, log_path: &Path) {
+    let log_q = shell_quote(&log_path.to_string_lossy());
+    let cmd = format!("printf '%s\\n' \"$MERGED\" >> {log_q}; cat \"$REMOTE\" > \"$MERGED\"");
+    run_git(repo, &["config", "merge.tool", tool]);
+    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), &cmd]);
+    run_git(
+        repo,
+        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
+    );
+    run_git(repo, &["config", "mergetool.prompt", "false"]);
+    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
+}
+
+fn configure_stage_path_recording_mergetool(repo: &Path, tool: &str) {
+    let cmd = "printf '%s\\n%s\\n%s\\n' \"$BASE\" \"$LOCAL\" \"$REMOTE\" > \"$MERGED.env\"; cat \"$REMOTE\" > \"$MERGED\"";
+    run_git(repo, &["config", "merge.tool", tool]);
+    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), cmd]);
+    run_git(
+        repo,
+        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
+    );
+    run_git(repo, &["config", "mergetool.prompt", "false"]);
+    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
+}
+
+fn configure_stage_metadata_recording_mergetool(repo: &Path, tool: &str) {
+    let cmd = "base_size=MISSING; if [ -n \"$BASE\" ] && [ -f \"$BASE\" ]; then base_size=$(wc -c < \"$BASE\"); fi; printf '%s\\n%s\\n%s\\nBASE_SIZE=%s\\n' \"$BASE\" \"$LOCAL\" \"$REMOTE\" \"$base_size\" > \"$MERGED.env\"; cat \"$REMOTE\" > \"$MERGED\"";
+    run_git(repo, &["config", "merge.tool", tool]);
+    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), cmd]);
+    run_git(
+        repo,
+        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
+    );
+    run_git(repo, &["config", "mergetool.prompt", "false"]);
+    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
+}
+
+fn setup_order_file_conflict(repo: &Path) {
+    init_repo(repo);
+    write_file(repo, "a", "start\n");
+    write_file(repo, "b", "start\n");
+    commit_all(repo, "start");
+
+    run_git(repo, &["checkout", "-b", "side1"]);
+    write_file(repo, "a", "side1\n");
+    write_file(repo, "b", "side1\n");
+    commit_all(repo, "side1 changes");
+
+    run_git(repo, &["checkout", "main"]);
+    run_git(repo, &["checkout", "-b", "side2"]);
+    write_file(repo, "a", "side2\n");
+    write_file(repo, "b", "side2\n");
+    commit_all(repo, "side2 changes");
+
+    run_git_expect_failure(repo, &["merge", "side1"]);
+}
+
+fn read_recorded_merge_order(log_path: &Path) -> Vec<String> {
+    let raw = fs::read_to_string(log_path).expect("read merge-order log");
+    raw.lines()
+        .map(|line| {
+            let normalized = line.strip_prefix("./").unwrap_or(line);
+            Path::new(normalized)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(normalized)
+                .to_string()
+        })
+        .collect()
+}
+
+fn read_recorded_stage_paths(repo: &Path, merged_path: &str) -> Vec<String> {
+    let dump_path = repo.join(format!("{merged_path}.env"));
+    let raw = fs::read_to_string(&dump_path).unwrap_or_else(|e| {
+        panic!(
+            "failed to read stage-path dump {}: {e}",
+            dump_path.display()
+        )
+    });
+    raw.lines().map(ToOwned::to_owned).collect()
+}
 
 #[test]
 fn git_difftool_honors_tool_trust_exit_code_false() {
@@ -130,6 +242,108 @@ fn git_difftool_absent_tool_reports_cmd_not_set_error() {
                 || text_lower.contains("no known")
                 || text_lower.contains("not available")),
         "expected absent-tool configuration error text\n{text}"
+    );
+}
+
+#[test]
+fn git_mergetool_custom_cmd_copies_remote_to_merged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    setup_overlapping_conflict(repo);
+
+    let tool = "customcopy";
+    configure_mergetool_selection(repo, tool, None, None);
+    configure_mergetool_command(repo, tool, "cat \"$REMOTE\" > \"$MERGED\"");
+    configure_mergetool_trust_exit_code(repo, tool, true);
+
+    let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
+    let text = output_text(&output);
+    assert!(
+        output.status.success(),
+        "expected custom mergetool command to resolve conflict\n{text}"
+    );
+
+    let merged = fs::read_to_string(repo.join("file.txt")).unwrap();
+    assert_eq!(
+        merged, "aaa\nREMOTE\nccc\n",
+        "expected custom command to copy REMOTE into MERGED\n{text}"
+    );
+
+    let unmerged = run_git_capture(repo, &["ls-files", "-u"]);
+    assert!(
+        unmerged.stdout.is_empty(),
+        "expected no unmerged index entries after custom command\n{}",
+        output_text(&unmerged)
+    );
+}
+
+#[test]
+fn git_mergetool_add_add_provides_empty_base_stage_file() {
+    // Portability parity with git t7610 "no-base file":
+    // for add/add conflicts, the tool should still receive a BASE stage path
+    // and report it as an empty stage file (size 0).
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+    write_file(repo, "README", "init\n");
+    commit_all(repo, "initial");
+
+    run_git(repo, &["checkout", "-b", "feature"]);
+    write_file(repo, "new_file.txt", "added by remote\n");
+    commit_all(repo, "feature: add new_file");
+
+    run_git(repo, &["checkout", "main"]);
+    write_file(repo, "new_file.txt", "added by local\n");
+    commit_all(repo, "main: add new_file");
+
+    let output = run_git_capture(repo, &["merge", "feature"]);
+    assert!(!output.status.success(), "expected add/add merge conflict");
+
+    configure_stage_metadata_recording_mergetool(repo, "recorder");
+
+    let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
+    let text = output_text(&output);
+    assert!(
+        output.status.success(),
+        "expected git mergetool to resolve add/add conflict\n{text}"
+    );
+
+    let dump = fs::read_to_string(repo.join("new_file.txt.env"))
+        .expect("read add/add stage metadata dump");
+    let lines: Vec<&str> = dump.lines().collect();
+    assert!(lines.len() >= 4, "expected stage metadata dump\n{text}");
+
+    let base_var = lines[0].to_string();
+    assert!(
+        !base_var.is_empty(),
+        "expected BASE to be a stage file path, got empty value\n{text}"
+    );
+    assert!(
+        base_var.contains("_BASE_"),
+        "expected BASE stage filename marker in path, got: {base_var}\n{text}"
+    );
+
+    let local_var = lines[1];
+    let remote_var = lines[2];
+    assert!(
+        !local_var.is_empty() && !remote_var.is_empty(),
+        "expected LOCAL/REMOTE stage paths to be non-empty\n{text}"
+    );
+
+    let base_size_line = lines
+        .iter()
+        .find(|line| line.starts_with("BASE_SIZE="))
+        .copied()
+        .unwrap_or("BASE_SIZE=MISSING");
+    let base_size = base_size_line
+        .strip_prefix("BASE_SIZE=")
+        .map(str::trim)
+        .and_then(|value| value.parse::<u64>().ok());
+    assert!(
+        base_size == Some(0),
+        "expected add/add BASE stage file size to be 0, got {base_size_line}\n{text}\n{dump}"
     );
 }
 
@@ -347,6 +561,188 @@ fn git_mergetool_no_trust_exit_code_deleted_output_prompts_and_stays_unresolved(
         status_text.contains("UU") || status_text.contains("AA"),
         "expected unresolved conflict after failed delete-output run\nstatus:\n{status_text}\n{text}"
     );
+}
+
+#[test]
+fn git_mergetool_pathspec_resolves_only_selected_conflict() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    init_repo(repo);
+    write_file(repo, "alpha.txt", "base alpha\n");
+    write_file(repo, "beta.txt", "base beta\n");
+    commit_all(repo, "base");
+
+    run_git(repo, &["checkout", "-b", "feature"]);
+    write_file(repo, "alpha.txt", "remote alpha\n");
+    write_file(repo, "beta.txt", "remote beta\n");
+    commit_all(repo, "feature: change both");
+
+    run_git(repo, &["checkout", "main"]);
+    write_file(repo, "alpha.txt", "local alpha\n");
+    write_file(repo, "beta.txt", "local beta\n");
+    commit_all(repo, "main: change both");
+
+    let output = run_git_capture(repo, &["merge", "feature"]);
+    assert!(!output.status.success(), "expected merge conflict");
+
+    configure_mergetool_selection(repo, "fake", None, None);
+    configure_mergetool_command(
+        repo,
+        "fake",
+        "echo TOOL=fake >&2; cat \"$REMOTE\" > \"$MERGED\"",
+    );
+    configure_mergetool_trust_exit_code(repo, "fake", true);
+
+    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--", "alpha.txt"]);
+    let text = output_text(&output);
+    assert!(
+        output.status.success(),
+        "expected pathspec-targeted mergetool run to succeed\n{text}"
+    );
+    assert!(
+        text.contains("TOOL=fake"),
+        "expected fake tool invocation marker\n{text}"
+    );
+
+    let alpha = fs::read_to_string(repo.join("alpha.txt")).unwrap();
+    let beta = fs::read_to_string(repo.join("beta.txt")).unwrap();
+    assert_eq!(
+        alpha, "remote alpha\n",
+        "expected selected path to be resolved using fake tool"
+    );
+    assert!(
+        beta.contains("<<<<<<<") && beta.contains("local beta") && beta.contains("remote beta"),
+        "expected non-selected conflicted path to remain unresolved\nbeta:\n{beta}\n{text}"
+    );
+
+    let unmerged = run_git_capture(repo, &["ls-files", "-u"]);
+    let unmerged_text = String::from_utf8_lossy(&unmerged.stdout);
+    assert!(
+        !unmerged_text.contains("alpha.txt"),
+        "expected selected path to be resolved in index\n{unmerged_text}"
+    );
+    assert!(
+        unmerged_text.contains("beta.txt"),
+        "expected non-selected path to remain unmerged\n{unmerged_text}"
+    );
+}
+
+#[test]
+fn git_mergetool_write_to_temp_true_uses_absolute_stage_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    setup_overlapping_conflict(repo);
+    configure_stage_path_recording_mergetool(repo, "stagepaths");
+    run_git(repo, &["config", "mergetool.writeToTemp", "true"]);
+
+    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "stagepaths"]);
+    let text = output_text(&output);
+    assert!(
+        output.status.success(),
+        "git mergetool failed for writeToTemp=true\n{text}"
+    );
+
+    let vars = read_recorded_stage_paths(repo, "file.txt");
+    assert_eq!(
+        vars.len(),
+        3,
+        "expected BASE/LOCAL/REMOTE stage paths\n{text}"
+    );
+    for var in vars {
+        assert!(
+            is_effectively_absolute_path(&var),
+            "writeToTemp=true should provide absolute stage paths, got: {var}\n{text}"
+        );
+        assert!(
+            !var.starts_with("./"),
+            "writeToTemp=true should not use ./-prefixed stage paths, got: {var}\n{text}"
+        );
+    }
+}
+
+#[test]
+fn git_mergetool_write_to_temp_false_uses_workdir_prefixed_stage_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    setup_overlapping_conflict(repo);
+    configure_stage_path_recording_mergetool(repo, "stagepaths");
+    run_git(repo, &["config", "mergetool.writeToTemp", "false"]);
+
+    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "stagepaths"]);
+    let text = output_text(&output);
+    assert!(
+        output.status.success(),
+        "git mergetool failed for writeToTemp=false\n{text}"
+    );
+
+    let vars = read_recorded_stage_paths(repo, "file.txt");
+    assert_eq!(
+        vars.len(),
+        3,
+        "expected BASE/LOCAL/REMOTE stage paths\n{text}"
+    );
+    for var in vars {
+        assert!(
+            var.starts_with("./"),
+            "writeToTemp=false should provide ./-prefixed stage paths, got: {var}\n{text}"
+        );
+    }
+}
+
+#[test]
+fn git_mergetool_honors_diff_order_file_configuration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    setup_order_file_conflict(repo);
+    write_file(repo, "order-file", "b\na\n");
+    run_git(repo, &["config", "diff.orderFile", "order-file"]);
+
+    let order_log = repo.join(".mergetool-order.log");
+    configure_recording_mergetool(repo, "ordercheck", &order_log);
+
+    let output = run_git_capture(repo, &["mergetool", "--no-prompt", "--tool", "ordercheck"]);
+    let text = output_text(&output);
+    assert!(output.status.success(), "git mergetool failed\n{text}");
+
+    let order = read_recorded_merge_order(&order_log);
+    assert_eq!(order, vec!["b", "a"], "unexpected merge order\n{text}");
+}
+
+#[test]
+fn git_mergetool_o_flag_overrides_diff_order_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+
+    setup_order_file_conflict(repo);
+    write_file(repo, "order-file", "b\na\n");
+    write_file(repo, "cli-order-file", "a\nb\n");
+    run_git(repo, &["config", "diff.orderFile", "order-file"]);
+
+    let order_log = repo.join(".mergetool-order.log");
+    configure_recording_mergetool(repo, "ordercheck", &order_log);
+
+    let output = run_git_capture(
+        repo,
+        &[
+            "mergetool",
+            "-Ocli-order-file",
+            "--no-prompt",
+            "--tool",
+            "ordercheck",
+        ],
+    );
+    let text = output_text(&output);
+    assert!(
+        output.status.success(),
+        "git mergetool with -O override failed\n{text}"
+    );
+
+    let order = read_recorded_merge_order(&order_log);
+    assert_eq!(order, vec!["a", "b"], "unexpected merge order\n{text}");
 }
 
 #[test]
