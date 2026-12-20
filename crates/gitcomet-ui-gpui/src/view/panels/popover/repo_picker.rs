@@ -878,7 +878,9 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                 },
             ));
         if !workspaces_only {
-            prompt = prompt.query_row_trailing(sort_toggle(this, cx));
+            let sort = sort_toggle(this, cx).into_any_element();
+            prompt = prompt
+                .query_row_trailing(super::workspace_overview::picker_trailing(this, sort, cx));
         }
         // A query suspends collapse, so the headers are plain labels while one
         // is active: leaving them clickable would let a click flip the persisted

@@ -18,6 +18,7 @@ pub mod domain;
 pub mod edit_signature;
 pub mod error;
 pub mod external_tool;
+pub mod fetch_summary;
 pub mod file_diff;
 pub mod filesystem;
 pub mod git_flow;

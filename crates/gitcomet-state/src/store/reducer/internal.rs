@@ -205,6 +205,9 @@ pub(super) fn reduce(
         InternalMsg::UpstreamDivergenceLoaded { repo_id, result } => {
             effects::upstream_divergence_loaded(inputs, state, repo_id, result)
         }
+        InternalMsg::WorkspaceOverview(r) => {
+            super::workspace_overview::reply(inputs, repos, state, r)
+        }
         InternalMsg::HeadTrackingLoaded { repo_id, result } => {
             effects::head_tracking_loaded(inputs, state, repo_id, result)
         }

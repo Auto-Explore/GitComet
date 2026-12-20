@@ -1187,6 +1187,7 @@ pub enum Msg {
         context: SafePushAfterCommitContext,
     },
     Fetch(super::FetchMsg),
+    WorkspaceOverview(crate::workspace_overview::WorkspaceOverviewMsg),
     GitFlow(super::GitFlowMsg),
     PruneMergedBranches {
         repo_id: RepoId,
@@ -1682,6 +1683,7 @@ pub enum InternalMsg {
         repo_id: RepoId,
         result: Result<gitcomet_core::domain::HeadTracking, Error>,
     },
+    WorkspaceOverview(crate::workspace_overview::WorkspaceOverviewReply),
     LogLoaded {
         repo_id: RepoId,
         seq: crate::model::LogLoadSeq,

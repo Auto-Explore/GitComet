@@ -80,6 +80,7 @@ pub(super) fn send_unavailable_git_effect_result(
             send(Msg::Internal(work.failed(git_unavailable_error(runtime))))
         }
         Effect::GitFlow(work) => send(Msg::Internal(work.failed(git_unavailable_error(runtime)))),
+        Effect::WorkspaceOverview(work) => send(work.failed(git_unavailable_error(runtime))),
         Effect::RepoCommand(work) => {
             if let Some(message) = work.failed(git_unavailable_error(runtime)) {
                 send(Msg::Internal(message));

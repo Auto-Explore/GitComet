@@ -18,6 +18,7 @@ pub(in crate::view) enum AppMenuAction {
         path: Option<std::path::PathBuf>,
     },
     OpenWorkspace,
+    WorkspaceOverview,
     /// Zoom this window; its footer zoom button offers the presets.
     ZoomIn,
     ZoomOut,
