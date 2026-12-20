@@ -300,7 +300,12 @@ fn text_past_the_limits_is_tinted_and_the_body_has_a_ruler(cx: &mut gpui::TestAp
                     .collect::<Vec<_>>()
             })
         };
-        let warning = Some(theme.colors.status.warning.foreground.into_color());
+        let warning = crate::theme::mix_colors(
+            theme.colors.status.warning.foreground,
+            theme.colors.foreground.secondary,
+            0.4,
+        );
+        let warning = Some(warning.into_color());
         let danger = Some(theme.colors.status.danger.foreground.into_color());
         let input = editor.input().clone();
         assert_eq!(

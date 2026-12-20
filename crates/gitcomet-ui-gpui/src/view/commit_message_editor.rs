@@ -12,6 +12,20 @@ enum LimitSeverity {
     Danger,
 }
 
+impl LimitSeverity {
+    fn color(self, theme: AppTheme) -> gpui::Rgba {
+        const WARNING_MIX_TO_SECONDARY: f32 = 0.4;
+        match self {
+            Self::Warning => crate::theme::mix_colors(
+                theme.colors.status.warning.foreground,
+                theme.colors.foreground.secondary,
+                WARNING_MIX_TO_SECONDARY,
+            ),
+            Self::Danger => theme.colors.status.danger.foreground,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct LimitCrossed {
     limit: usize,
@@ -140,8 +154,8 @@ impl CommitMessageEditor {
             color: Some(color.into_color()),
             ..Default::default()
         };
-        let warning = tint(theme.colors.status.warning.foreground);
-        let danger = tint(theme.colors.status.danger.foreground);
+        let warning = tint(LimitSeverity::Warning.color(theme));
+        let danger = tint(LimitSeverity::Danger.color(theme));
         let text = self.input.read(cx).text();
         let (summary, body) = text.split_once('\n').unwrap_or((text, ""));
         let limits = self.limits;
@@ -265,10 +279,7 @@ impl Render for CommitMessageReadout {
             None => theme.colors.foreground.secondary,
             Some(crossed) => {
                 text.push_str(&format!(" / {}", crossed.limit));
-                match crossed.severity {
-                    LimitSeverity::Warning => theme.colors.status.warning.foreground,
-                    LimitSeverity::Danger => theme.colors.status.danger.foreground,
-                }
+                crossed.severity.color(theme)
             }
         };
         div()

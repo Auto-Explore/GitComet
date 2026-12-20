@@ -274,6 +274,11 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::delete_to_line_end))
             .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::shift_enter))
+            .when(self.commit_message && !self.read_only, |input| {
+                input
+                    .on_action(cx.listener(Self::tab_to_description))
+                    .on_action(cx.listener(Self::shift_tab_to_summary))
+            })
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::up))
