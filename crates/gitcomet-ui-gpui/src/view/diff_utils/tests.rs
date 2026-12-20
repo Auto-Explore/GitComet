@@ -664,7 +664,7 @@ fn svg_text_survives_conflict_preview() {
         let png = rasterize_svg_preview_png(&text_svg(family)).unwrap();
         let image = image::load_from_memory(&png).unwrap().to_rgba8();
         assert!(
-            image.pixels().filter(|p| p[0] < 128).count() > 100,
+            image.pixels().filter(|p| p[0] < 128 && p[3] > 127).count() > 100,
             "conflict SVG preview lost font-family={family}"
         );
     }
@@ -689,7 +689,7 @@ fn svg_text_survives_bounded_image_preview() {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .filter(|p| p[0] < 128)
+                .filter(|p| p[0] < 128 && p[3] > 127)
                 .count()
                 > 100,
             "bounded SVG preview lost font-family={family}"
@@ -714,7 +714,7 @@ fn rasterize_svg_preview_png_scales_small_previews_to_2x_floor() {
 }
 
 #[test]
-fn rasterize_svg_preview_png_fills_transparent_viewport_white() {
+fn rasterize_svg_preview_png_preserves_transparency_for_the_grid() {
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4">
 <rect x="1" y="1" width="2" height="2" fill="#00aaff"/>
 </svg>"##;
@@ -724,7 +724,7 @@ fn rasterize_svg_preview_png_fills_transparent_viewport_white() {
         .expect("decode png")
         .into_rgba8();
 
-    assert_eq!(decoded.get_pixel(0, 0).0, [255, 255, 255, 255]);
+    assert_eq!(decoded.get_pixel(0, 0).0[3], 0);
     assert_eq!(
         decoded
             .get_pixel(decoded.width() / 2, decoded.height() / 2)

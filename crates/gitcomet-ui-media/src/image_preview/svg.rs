@@ -35,7 +35,6 @@ pub fn parse(bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
     usvg::Tree::from_data(bytes, &OPTIONS, &RESOLVERS)
 }
 
-/// Opaque RGBA in global device-pixel coordinates.
 pub fn raster_region(
     tree: &usvg::Tree,
     output: (u32, u32),
@@ -70,7 +69,6 @@ pub fn raster_region(
         return Err("SVG render at this zoom exceeds the detailed preview limit".into());
     }
     let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("Cannot allocate SVG render")?;
-    pixmap.fill(tiny_skia::Color::WHITE);
     resvg::render(
         tree,
         tiny_skia::Transform::from_row(
@@ -83,8 +81,8 @@ pub fn raster_region(
         ),
         &mut pixmap.as_mut(),
     );
-    let pixels =
-        image::RgbaImage::from_raw(width, height, pixmap.take()).ok_or("Invalid SVG render")?;
+    let pixels = image::RgbaImage::from_raw(width, height, pixmap.take_demultiplied())
+        .ok_or("Invalid SVG render")?;
     if (crop_x, crop_y, w, h) == (0, 0, width, height) {
         Ok(pixels)
     } else {

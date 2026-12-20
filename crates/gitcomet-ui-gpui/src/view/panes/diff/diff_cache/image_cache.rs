@@ -213,16 +213,6 @@ fn swap_rgba_to_bgra(color: &mut [u8]) {
     color.swap(0, 2);
 }
 
-fn swap_rgba_pa_to_bgra(color: &mut [u8]) {
-    swap_rgba_to_bgra(color);
-    if color[3] > 0 {
-        let a = color[3] as f32 / 255.0;
-        color[0] = (color[0] as f32 / a).min(255.0) as u8;
-        color[1] = (color[1] as f32 / a).min(255.0) as u8;
-        color[2] = (color[2] as f32 / a).min(255.0) as u8;
-    }
-}
-
 fn render_image_from_bgra8(buffer: image::RgbaImage) -> Arc<gpui::RenderImage> {
     Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]))
 }
@@ -381,16 +371,20 @@ fn prepare_raster_preview_frame(
         std::mem::take(frame.buffer_mut())
     };
 
+    prepare_preview_pixels(&mut buffer);
+
+    image::Frame::from_parts(buffer, left, top, delay)
+}
+
+fn prepare_preview_pixels(buffer: &mut image::RgbaImage) {
     let mut has_fully_transparent_pixel = false;
     for pixel in buffer.as_chunks_mut::<4>().0 {
         has_fully_transparent_pixel |= pixel[3] == 0;
         swap_rgba_to_bgra(pixel);
     }
     if has_fully_transparent_pixel {
-        extend_transparent_edge_rgb(&mut buffer);
+        extend_transparent_edge_rgb(buffer);
     }
-
-    image::Frame::from_parts(buffer, left, top, delay)
 }
 
 fn prepare_raster_preview_animation_frames(
@@ -536,9 +530,7 @@ pub(in crate::view) fn render_svg_image_diff_preview(
         (0, 0, raster_width, raster_height),
     )
     .ok()?;
-    for pixel in buffer.as_chunks_mut::<4>().0 {
-        swap_rgba_pa_to_bgra(pixel);
-    }
+    prepare_preview_pixels(&mut buffer);
 
     Some(render_image_from_bgra8(buffer))
 }

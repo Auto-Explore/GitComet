@@ -228,6 +228,15 @@ impl gpui::RenderOnce for OnionViewport {
             theme,
         } = self;
         let opacity = group.read(cx).swipe.opacity;
+        if opacity == 0.0 || opacity == 1.0 {
+            let hidden = if opacity == 0.0 { new } else { old };
+            group.update(cx, |group, _| {
+                let side = &mut group.sides[hidden];
+                if !side.requested.is_empty() {
+                    side.cancel();
+                }
+            });
+        }
         let scaled_px = gitcomet_ui_kit::ui_scale::scaler(
             gitcomet_ui_kit::ui_scale::UiScale::current(cx).percent(),
         );
@@ -272,24 +281,27 @@ impl gpui::RenderOnce for OnionViewport {
             .overflow_hidden()
             .child(Layer {
                 group: group.clone(),
-                side: old,
+                side: if opacity == 1.0 { new } else { old },
                 theme,
                 span: Span::Full,
             })
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .opacity(opacity)
-                    .child(Layer {
-                        group: group.clone(),
-                        side: new,
-                        theme,
-                        span: Span::Overlay,
-                    }),
-            )
+            .when(opacity > 0.0 && opacity < 1.0, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(theme.colors.surface.canvas)
+                        .opacity(opacity)
+                        .child(Layer {
+                            group: group.clone(),
+                            side: new,
+                            theme,
+                            span: Span::Overlay,
+                        }),
+                )
+            })
             .child(controls)
     }
 }

@@ -83,10 +83,6 @@ pub(super) fn image_format_for_bytes(bytes: &[u8]) -> Option<gpui::ImageFormat> 
 const SVG_PREVIEW_MIN_RASTER_WIDTH_PX: f32 = 1024.0;
 const SVG_PREVIEW_MAX_RASTER_EDGE_PX: f32 = 4096.0;
 
-pub(in crate::view) fn fill_svg_viewport_white(pixmap: &mut resvg::tiny_skia::Pixmap) {
-    pixmap.fill(resvg::tiny_skia::Color::WHITE);
-}
-
 pub(in crate::view) fn rasterize_svg_png(
     svg_bytes: &[u8],
     target_width_px: f32,
@@ -118,7 +114,6 @@ pub(in crate::view) fn rasterize_svg_png(
     let raster_height = raster_height.max(1.0) as u32;
 
     let mut pixmap = resvg::tiny_skia::Pixmap::new(raster_width, raster_height)?;
-    fill_svg_viewport_white(&mut pixmap);
     let transform = resvg::tiny_skia::Transform::from_scale(
         raster_width as f32 / svg_width,
         raster_height as f32 / svg_height,

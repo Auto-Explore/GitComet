@@ -247,16 +247,27 @@ fn downscaling_widens_support_to_avoid_checkerboard_aliasing() {
 }
 
 #[test]
-fn svg_rerasterization_has_white_background_and_continuous_tiles() {
+fn svg_rerasterization_preserves_transparency_and_continuous_tiles() {
     let bytes = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><path d="M0 0L200 100" stroke="#ff0000" stroke-width="1"/></svg>"##;
     let source = Source::new(gpui::ImageFormat::Svg, bytes, 1024 * 1024).unwrap();
     let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
     let left = resample::tile(&decoded, (800, 400), 0, 0, filter::Sampling::Nearest).unwrap();
     let right = resample::tile(&decoded, (800, 400), 1, 0, filter::Sampling::Nearest).unwrap();
-    assert_eq!(left.get_pixel(511, 100).0, [255, 255, 255, 255]);
-    assert_eq!(right.get_pixel(0, 100).0, [255, 255, 255, 255]);
+    assert_eq!(left.get_pixel(511, 100).0[3], 0);
+    assert_eq!(right.get_pixel(0, 100).0[3], 0);
     assert_eq!(left.get_pixel(511, 255).0[2], 255);
     assert_eq!(right.get_pixel(0, 256).0[2], 255);
+}
+
+#[test]
+fn svg_detail_tiles_use_straight_alpha_for_partial_coverage() {
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+        <rect width="32" height="32" fill="#ff0000" opacity="0.5"/>
+    </svg>"##;
+    let source = Source::new(gpui::ImageFormat::Svg, svg, 1024).unwrap();
+    let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
+    let tile = resample::tile(&decoded, (32, 32), 0, 0, filter::Sampling::Nearest).unwrap();
+    assert_eq!(tile.get_pixel(16, 16).0, [0, 0, 255, 128]);
 }
 
 fn text_svg(family: &str) -> Vec<u8> {
@@ -281,7 +292,7 @@ fn svg_text_survives_detailed_image_preview() {
         let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
         let pixels = resample::tile(&decoded, (240, 80), 0, 0, filter::Sampling::Nearest).unwrap();
         assert!(
-            pixels.pixels().filter(|p| p[0] < 128).count() > 100,
+            pixels.pixels().filter(|p| p[0] < 128 && p[3] > 127).count() > 100,
             "SVG text disappeared with font-family={family}"
         );
     }
@@ -313,7 +324,6 @@ fn filtered_svg_image_preview_tiles_match_whole_rendering() {
             panic!()
         };
         let mut whole = resvg::tiny_skia::Pixmap::new(output.0, output.1).unwrap();
-        whole.fill(resvg::tiny_skia::Color::WHITE);
         resvg::render(
             tree,
             resvg::tiny_skia::Transform::from_scale(
@@ -329,7 +339,7 @@ fn filtered_svg_image_preview_tiles_match_whole_rendering() {
                 for (x, y, pixel) in tile.enumerate_pixels() {
                     let x = column * resample::TILE + x;
                     let y = row * resample::TILE + y;
-                    let expected = whole.pixel(x, y).unwrap();
+                    let expected = whole.pixel(x, y).unwrap().demultiply();
                     for (actual, expected) in pixel.0.into_iter().zip([
                         expected.blue(),
                         expected.green(),

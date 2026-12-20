@@ -1,6 +1,6 @@
 use super::super::controls::toolbar;
 use super::super::onion::OPACITY_STEP;
-use super::super::surface::{GRID_SQUARE, checker_squares, span_mask};
+use super::super::surface::span_mask;
 use super::super::swipe::KEY_STEP;
 use super::{inputs, source};
 use crate::image_preview::{
@@ -163,23 +163,32 @@ fn swipe_spans_meet_on_a_device_pixel_without_a_gap() {
     assert_eq!(span_mask(bounds, Span::Full, 1.5), bounds);
 }
 
-#[test]
-fn grid_squares_keep_their_size_and_alternate_inside_the_area() {
-    let anchor = point(px(-3.0), px(5.0));
-    let area = Bounds::new(point(px(0.0), px(5.0)), size(px(40.0), px(24.0)));
-    let squares = checker_squares(area, anchor);
-    assert!(!squares.is_empty());
-    for square in &squares {
-        assert!(square.left() >= area.left() && square.right() <= area.right());
-        assert!(square.top() >= area.top() && square.bottom() <= area.bottom());
-        assert!(square.size.width <= px(GRID_SQUARE) && square.size.height <= px(GRID_SQUARE));
-        let column = ((f32::from(square.left() - anchor.x)) / GRID_SQUARE).floor() as i64;
-        let row = ((f32::from(square.top() - anchor.y)) / GRID_SQUARE).floor() as i64;
-        assert_eq!((row + column).rem_euclid(2), 0, "only every other square");
-    }
-    // Rows of 40 px from x = -3 cover columns 0..=5; three rows of eight.
-    assert_eq!(squares.len(), 9);
-    assert!(checker_squares(Bounds::default(), anchor).is_empty());
+#[gpui::test]
+fn an_overlay_uses_the_new_view_size_for_both_sides_in_its_first_frame(
+    cx: &mut gpui::TestAppContext,
+) {
+    let group = cx.new(Group::new);
+    group.update(cx, |group, cx| {
+        group.allow_swipe(true, cx);
+        group.set_inputs(
+            "grow".into(),
+            inputs(&source(800, 200), &source(640, 200)),
+            false,
+            cx,
+        );
+        group.sides[0].device_size = (400., 300.);
+        group.sides[1].device_size = (400., 300.);
+        group.layout(0);
+        assert_eq!(group.sides[0].camera.scale, 0.5);
+    });
+    cx.update(|cx| set_compare(CompareMode::Swipe, cx));
+    group.update(cx, |group, _| {
+        group.sides[1].device_size = (800., 300.);
+        group.layout(1);
+        for side in &group.sides[..2] {
+            assert_eq!(side.camera.scale, 1.);
+        }
+    });
 }
 
 struct SwipeView {
@@ -242,6 +251,67 @@ fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
         .unwrap_or_else(|| panic!("missing {selector}"));
     cx.simulate_click(bounds.center(), Modifiers::default());
     redraw(cx);
+}
+
+#[gpui::test]
+fn tab_reaches_each_comparison_slider_without_a_pointer(cx: &mut gpui::TestAppContext) {
+    let (group, window) = swipe_window(cx, 2, true);
+    for mode in [CompareMode::Swipe, CompareMode::Onion] {
+        window.update(|_, cx| set_compare(mode, cx));
+        redraw(window);
+        window.update(|window, cx| {
+            let side = if mode == CompareMode::Swipe { 1 } else { 0 };
+            let focus = group.read(cx).sides[side].focus.clone();
+            window.focus(&focus, cx);
+            window.focus_next(cx);
+        });
+        window.simulate_keystrokes("end");
+        window.update(|_, cx| {
+            let group = group.read(cx);
+            let value = if mode == CompareMode::Swipe {
+                group.divider()
+            } else {
+                group.opacity()
+            };
+            assert_eq!(value, 1.0, "{mode:?} slider must be in the tab order");
+        });
+    }
+}
+
+#[gpui::test]
+fn the_completely_hidden_layer_never_requests_tiles(cx: &mut gpui::TestAppContext) {
+    let (group, window) = swipe_window(cx, 2, true);
+    for mode in [CompareMode::Swipe, CompareMode::Onion] {
+        window.update(|_, cx| set_compare(mode, cx));
+        redraw(window);
+        window.update(|_, cx| {
+            group.update(cx, |group, cx| {
+                group.zoom(Zoom::Scale(8.0), None, cx);
+            })
+        });
+        for end in [0, 1] {
+            window.update(|_, cx| {
+                group.update(cx, |group, cx| {
+                    group.set_divider(end as f32, cx);
+                    group.set_opacity(end as f32, cx);
+                })
+            });
+            redraw(window);
+            window.update(|_, cx| {
+                let hidden = if mode == CompareMode::Swipe {
+                    end
+                } else {
+                    1 - end
+                };
+                let group = group.read(cx);
+                assert!(
+                    group.sides[hidden].requested.is_empty(),
+                    "{mode:?} at {end} requested hidden tiles"
+                );
+                assert!(!group.sides[1 - hidden].requested.is_empty());
+            });
+        }
+    }
 }
 
 #[gpui::test]

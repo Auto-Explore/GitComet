@@ -49,11 +49,11 @@ impl Swipe {
             divider: 0.5,
             dragging: false,
             bounds: None,
-            focus: cx.focus_handle(),
+            focus: gitcomet_ui_kit::focus_order::field(cx),
             opacity: 0.5,
             dragging_opacity: false,
             track: None,
-            opacity_focus: cx.focus_handle(),
+            opacity_focus: gitcomet_ui_kit::focus_order::field(cx),
         }
     }
 

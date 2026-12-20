@@ -22,40 +22,6 @@ fn output_size(source: &Source, camera: Camera) -> (u32, u32) {
     )
 }
 
-/// The darker squares of a checkerboard anchored at `anchor`, clipped to
-/// `area`; the lighter tone fills the whole area beneath them.
-pub(super) fn checker_squares(area: Bounds<Pixels>, anchor: Point<Pixels>) -> Vec<Bounds<Pixels>> {
-    let square = GRID_SQUARE;
-    let span = |from: Pixels, to: Pixels, anchor: Pixels| {
-        let first = ((f32::from(from) - f32::from(anchor)) / square).floor() as i64;
-        let last = ((f32::from(to) - f32::from(anchor)) / square).ceil() as i64;
-        first..last
-    };
-    let mut squares = Vec::new();
-    if area.size.width <= px(0.0) || area.size.height <= px(0.0) {
-        return squares;
-    }
-    for row in span(area.top(), area.bottom(), anchor.y) {
-        for column in span(area.left(), area.right(), anchor.x) {
-            if (row + column).rem_euclid(2) != 0 {
-                continue;
-            }
-            let cell = Bounds::new(
-                gpui::point(
-                    anchor.x + px(column as f32 * square),
-                    anchor.y + px(row as f32 * square),
-                ),
-                gpui::size(px(square), px(square)),
-            )
-            .intersect(&area);
-            if cell.size.width > px(0.0) && cell.size.height > px(0.0) {
-                squares.push(cell);
-            }
-        }
-    }
-    squares
-}
-
 /// `bounds` narrowed to `span`, its edges on device pixels so two spans
 /// meeting at a divider neither overlap nor leave a seam.
 pub(super) fn span_mask(bounds: Bounds<Pixels>, span: Span, dpr: f32) -> Bounds<Pixels> {
@@ -100,35 +66,37 @@ fn tile_in_mask(
     mask: Bounds<Pixels>,
     dpr: f32,
 ) -> bool {
+    if mask.is_empty() {
+        return false;
+    }
     let from = f64::from(f32::from(mask.left() - bounds.left()) * dpr);
     let to = f64::from(f32::from(mask.right() - bounds.left()) * dpr);
     let left = origin_x + f64::from(key.column * resample::TILE);
-    left < to && left + f64::from(resample::TILE) > from
-}
-
-/// Where the grid goes: the image's on-screen rectangle within `mask`, and
-/// the corner its squares start from.
-fn grid_area(
-    source: &Source,
-    camera: Camera,
-    origin: Point<Pixels>,
-    mask: Bounds<Pixels>,
-    dpr: f32,
-) -> (Bounds<Pixels>, Point<Pixels>) {
-    let output = output_size(source, camera);
-    let size = gpui::size(px(output.0 as f32 / dpr), px(output.1 as f32 / dpr));
-    (mask.intersect(&Bounds::new(origin, size)), origin)
+    left < to
+        && left + f64::from(resample::TILE.min(key.output.0 - key.column * resample::TILE)) > from
 }
 
 fn paint_grid(
     window: &mut Window,
-    (area, anchor): (Bounds<Pixels>, Point<Pixels>),
+    image: Bounds<Pixels>,
+    mask: Bounds<Pixels>,
     (light, dark): (gpui::Rgba, gpui::Rgba),
 ) {
-    window.paint_quad(gpui::PaintQuad::new(area).background(light));
-    for square in checker_squares(area, anchor) {
-        window.paint_quad(gpui::PaintQuad::new(square).background(dark));
+    let area = mask.intersect(&image);
+    if area.is_empty() {
+        return;
     }
+    window.with_content_mask(
+        Some(gpui::ContentMask {
+            bounds: area,
+            ..Default::default()
+        }),
+        |window| {
+            window.paint_quad(gpui::PaintQuad::new(area).background(light));
+            let pattern = gpui::checkerboard(dark, GRID_SQUARE * window.scale_factor());
+            window.paint_quad(gpui::PaintQuad::new(image).background(pattern));
+        },
+    );
 }
 
 fn visible_keys(
@@ -300,8 +268,14 @@ impl Group {
                         px((f32::from(bounds.origin.y) * dpr).round() / dpr
                             + origin.1 as f32 / dpr),
                     );
-                    let grid = (prefs.transparency_grid && span != Span::Overlay)
-                        .then(|| grid_area(&source, camera, origin, mask, dpr));
+                    let grid = (prefs.transparency_grid || source.vector).then(|| {
+                        let (w, h) = output_size(&source, camera);
+                        (
+                            Bounds::new(origin, gpui::size(px(w as f32 / dpr), px(h as f32 / dpr))),
+                            mask,
+                            prefs.transparency_grid,
+                        )
+                    });
                     let mut draws = Vec::new();
                     for key in keys {
                         let tile_origin = origin
@@ -345,8 +319,14 @@ impl Group {
                 })
             },
             move |_, (hitbox, grid, draws), window, _cx| {
-                if let Some(grid) = grid {
-                    paint_grid(window, grid, grid_tones);
+                if let Some((image, mask, show_grid)) = grid {
+                    if show_grid {
+                        paint_grid(window, image, mask, grid_tones);
+                    } else {
+                        window.paint_quad(
+                            gpui::PaintQuad::new(mask.intersect(&image)).background(gpui::white()),
+                        );
+                    }
                 }
                 for (clip, bounds, image, frame) in draws {
                     // paint_image rounds clipped texture coordinates to integer

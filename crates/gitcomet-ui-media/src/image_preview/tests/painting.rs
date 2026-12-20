@@ -10,9 +10,16 @@ use gpui::px;
 use std::sync::Arc;
 use std::sync::Mutex;
 
+mod comparison;
+
 // Capture GPUI's actual scene and atlas rectangles without requiring a GPU.
 #[derive(Clone, Default)]
-struct SceneCapture(Arc<Mutex<Vec<gpui::PolychromeSprite>>>, Arc<ImageAtlas>);
+struct SceneCapture {
+    sprites: Arc<Mutex<Vec<gpui::PolychromeSprite>>>,
+    quads: Arc<Mutex<Vec<gpui::Quad>>>,
+    groups: Arc<Mutex<Vec<gpui::FilterBoundary>>>,
+    atlas: Arc<ImageAtlas>,
+}
 
 impl gpui::PlatformHeadlessRenderer for SceneCapture {
     fn render_scene_to_image(
@@ -29,12 +36,20 @@ impl gpui::PlatformHeadlessRenderer for SceneCapture {
         scene: &gpui::Scene,
         _: gpui::Size<gpui::DevicePixels>,
     ) -> gpui::Result<()> {
-        *self.0.lock().unwrap() = scene.polychrome_sprites.clone();
+        self.sprites
+            .lock()
+            .unwrap()
+            .clone_from(&scene.polychrome_sprites);
+        self.quads.lock().unwrap().clone_from(&scene.quads);
+        self.groups
+            .lock()
+            .unwrap()
+            .clone_from(&scene.filter_boundaries);
         Ok(())
     }
 
     fn sprite_atlas(&self) -> Arc<dyn gpui::PlatformAtlas> {
-        self.1.clone()
+        self.atlas.clone()
     }
 }
 
@@ -65,9 +80,15 @@ impl gpui::PlatformAtlas for ImageAtlas {
     fn get_or_insert_glyph_with(
         &self,
         _: &gpui::RenderGlyphParams,
-        _: &mut dyn FnMut() -> gpui::Result<gpui::ValidatedRasterizedGlyph>,
+        build: &mut dyn FnMut() -> gpui::Result<gpui::ValidatedRasterizedGlyph>,
     ) -> gpui::Result<gpui::GlyphAtlasEntry> {
-        unreachable!("the image-only test does not paint text")
+        let glyph = build()?;
+        assert!(glyph.pixels.is_empty());
+        Ok(gpui::GlyphAtlasEntry {
+            tile: None,
+            bounds: glyph.bounds,
+            format: glyph.format,
+        })
     }
 
     fn remove(&self, key: &gpui::AtlasKey) {
@@ -382,7 +403,7 @@ fn playing_image_preview_preserves_texture_mapping_across_tiles_and_panning() {
         })
         .unwrap();
         cx.capture_screenshot(window.into()).unwrap();
-        let sprites = capture.0.lock().unwrap();
+        let sprites = capture.sprites.lock().unwrap();
         assert!(!sprites.is_empty());
         for sprite in sprites.iter() {
             assert_eq!(

@@ -97,7 +97,7 @@ pub(crate) enum Span {
     Before(f32),
     After(f32),
     /// The new image over the old one in the Transparency mode: paints the
-    /// whole view, with no grid, and leaves the pointer to the layer beneath.
+    /// whole view and leaves the pointer to the layer beneath.
     Overlay,
 }
 
@@ -207,7 +207,7 @@ impl Group {
                 task: None,
                 requested: Vec::new(),
                 error: None,
-                focus: cx.focus_handle(),
+                focus: gitcomet_ui_kit::focus_order::field(cx),
             }),
             cache,
             owns_cache,
@@ -285,7 +285,7 @@ impl Group {
     }
 
     fn view_size(&self, index: usize) -> (f64, f64) {
-        if !self.shares_camera() {
+        if !self.linked || self.overlaid() {
             return self.sides[index].device_size;
         }
         self.sides
@@ -305,7 +305,11 @@ impl Group {
         let mut camera = self.sides[if linked { self.active } else { index }].camera;
         camera.layout(view, natural, self.cap_fit);
         if linked {
+            let overlay = self.overlaid();
             for side in &mut self.sides {
+                if overlay {
+                    side.device_size = view;
+                }
                 side.camera = camera;
             }
         } else {
