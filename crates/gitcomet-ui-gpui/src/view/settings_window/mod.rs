@@ -702,6 +702,7 @@ pub(crate) struct SettingsWindowView {
     diff_show_line_numbers: bool,
     auto_save_file_edits: bool,
     open_next_file_after_last_change: bool,
+    commit_message_auto_wrap: bool,
     remote_url_policy: RemoteUrlPolicy,
     remote_markdown_image_policy: RemoteMarkdownImagePolicy,
     check_for_updates_on_startup: bool,
@@ -1230,6 +1231,7 @@ impl SettingsWindowView {
         let auto_save_file_edits = ui_preferences.file_editing.auto_save;
         let open_next_file_after_last_change =
             ui_preferences.staging.open_next_file_after_last_change;
+        let commit_message_auto_wrap = ui_preferences.staging.commit_message_auto_wrap;
         let remote_url_policy = ui_preferences.security.remote_url_policy;
         let remote_markdown_image_policy = ui_preferences.security.remote_markdown_images;
         let check_for_updates_on_startup = ui_preferences.security.check_for_updates_on_startup;
@@ -1578,6 +1580,7 @@ impl SettingsWindowView {
             diff_show_line_numbers,
             auto_save_file_edits,
             open_next_file_after_last_change,
+            commit_message_auto_wrap,
             remote_url_policy,
             remote_markdown_image_policy,
             check_for_updates_on_startup,

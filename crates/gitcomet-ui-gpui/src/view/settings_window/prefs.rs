@@ -899,6 +899,20 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    pub(super) fn set_commit_message_auto_wrap(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.commit_message_auto_wrap == next {
+            return;
+        }
+
+        self.commit_message_auto_wrap = next;
+        self.save_and_broadcast(PreferenceChange::CommitMessageAutoWrap(next), cx);
+        cx.notify();
+    }
+
     pub(super) fn set_remote_markdown_image_policy(
         &mut self,
         next: RemoteMarkdownImagePolicy,

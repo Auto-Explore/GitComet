@@ -324,9 +324,9 @@ fn press_in(
                     .read(app)
                     .details_pane
                     .read(app)
-                    .commit_message_input
+                    .commit_message_editor
                     .read(app)
-                    .focus_handle();
+                    .focus_handle(app);
                 window.focus(&handle, app);
             }
             Focus::HistoryBesideDiff => {

@@ -170,6 +170,8 @@ pub(in crate::view) fn commit_allowed(is_merge_active: bool, staged_count: usize
     staged_count > 0 || is_merge_active
 }
 
+pub(in crate::view) const COMMIT_IN_FLIGHT_REASON: &str = "Wait for the current commit to finish.";
+
 pub(in crate::view) fn commit_disabled_reason(
     repo: &RepoState,
     pending: bool,
@@ -177,7 +179,7 @@ pub(in crate::view) fn commit_disabled_reason(
     message: &str,
 ) -> Option<&'static str> {
     if pending || repo.commit_in_flight > 0 {
-        return Some("Wait for the current commit to finish.");
+        return Some(COMMIT_IN_FLIGHT_REASON);
     }
     if amend {
         if let Some(reason) = amend_disabled_reason(repo) {

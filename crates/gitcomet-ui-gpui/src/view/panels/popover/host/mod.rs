@@ -1732,8 +1732,10 @@ impl PopoverHost {
                 repo.recent_commit_messages,
                 Loadable::NotLoaded | Loadable::Error(_)
             ) {
-                self.store
-                    .dispatch(Msg::LoadRecentCommitMessages { repo_id, limit: 10 });
+                self.store.dispatch(Msg::LoadRecentCommitMessages {
+                    repo_id,
+                    limit: crate::view::panes::RECENT_COMMIT_MESSAGES_LIMIT,
+                });
             }
             return;
         }

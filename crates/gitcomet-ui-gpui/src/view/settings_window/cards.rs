@@ -869,6 +869,22 @@ impl SettingsWindowView {
                         "When S, U, the gutter buttons, a diff menu or Discard leaves the open file with no changes in its list, the diff opens the next file in that list, or the previous one at the end. When off, the diff stays on the file, or closes if you discarded the whole file. Space and the Stage/Unstage button move to the next file either way.",
                     ),
             )
+            .child(
+                self.toggle_row(
+                    "settings_window_commit_message_auto_wrap",
+                    "Wrap commit messages at 72 columns as you type",
+                    self.commit_message_auto_wrap,
+                    theme,
+                )
+                .border_color(no_separator)
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                        this.set_commit_message_auto_wrap(!this.commit_message_auto_wrap, cx);
+                    }),
+                ),
+            )
     }
 
     fn diff_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {

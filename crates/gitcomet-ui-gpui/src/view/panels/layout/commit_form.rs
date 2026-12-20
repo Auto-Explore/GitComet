@@ -81,9 +81,7 @@ impl DetailsPaneView {
         let Some(repo_id) = self.active_repo_id() else {
             return false;
         };
-        let message = self
-            .commit_message_input
-            .read_with(cx, |input, _| input.text().to_string());
+        let message = self.commit_message_editor.read(cx).text(cx);
         let options = self.commit_options(push_after_commit);
         if !self.can_submit_commit(&message) {
             return false;
@@ -122,10 +120,9 @@ impl DetailsPaneView {
             return true;
         }
         if !self
-            .commit_message_input
+            .commit_message_editor
             .read(cx)
-            .focus_handle()
-            .is_focused(window)
+            .contains_focus(window, cx)
         {
             return false;
         }
@@ -142,7 +139,7 @@ impl DetailsPaneView {
             .active_repo()
             .is_some_and(|repo| repo.commit_in_flight > 0);
         let disabled_reason =
-            self.commit_form_disabled_reason(self.commit_message_input.read(cx).text());
+            self.commit_form_disabled_reason(&self.commit_message_editor.read(cx).text(cx));
         let repo_key = self.active_repo_id().map(|id| id.0).unwrap_or(0);
         let icon_color = theme.colors.accent.foreground;
         let icon = |path: &'static str| svg_icon(path, icon_color, scaled_px(14.0));
@@ -167,7 +164,7 @@ impl DetailsPaneView {
             .id(("commit_message_container", repo_key))
             .w_full()
             .min_w(px(0.0))
-            .child(self.commit_message_input.clone());
+            .child(self.commit_message_editor.clone());
         let start_slot =
             |id: &'static str, icon_selector: &'static str| -> components::ButtonSlot {
                 if commit_in_flight {
@@ -225,14 +222,15 @@ impl DetailsPaneView {
                     .child(button.flex_1()),
             )
         };
-        let checkbox = |id: &'static str, label: &'static str, on: bool| {
+        let checkbox = |id: &'static str, label: &'static str, on: bool, disabled: bool| {
+            let accent = theme.disabled_color_if(disabled, theme.colors.accent.foreground);
             div()
                 .id(id)
                 .debug_selector(move || id.to_string())
                 .flex()
                 .items_center()
                 .gap_2()
-                .cursor_pointer()
+                .when(!disabled, |d| d.cursor_pointer())
                 .child(
                     div()
                         .size(scaled_px(14.0))
@@ -243,11 +241,11 @@ impl DetailsPaneView {
                         .rounded(px(theme.radii.control.min(4.0)))
                         .border_1()
                         .border_color(if on {
-                            theme.colors.accent.foreground
+                            accent
                         } else {
-                            theme.colors.stroke.default
+                            theme.disabled_color_if(disabled, theme.colors.stroke.default)
                         })
-                        .when(on, |d| d.bg(theme.colors.accent.foreground))
+                        .when(on, |d| d.bg(accent))
                         .when(on, |d| {
                             d.child(svg_icon(
                                 "icons/check.svg",
@@ -259,36 +257,50 @@ impl DetailsPaneView {
                 .child(
                     div()
                         .text_size(theme.ui_text(13.0))
-                        .text_color(theme.colors.foreground.primary)
+                        .text_color(
+                            theme.disabled_color_if(disabled, theme.colors.foreground.primary),
+                        )
                         .child(label),
                 )
         };
-        let amend_toggle = checkbox("commit_amend_toggle", "Amend previous commit", amend)
-            .on_activate(
-                false,
-                components::ControlActivation::Action,
-                cx.listener(|this, e: &ClickEvent, _w, cx| {
-                    if e.standard_click() {
-                        this.toggle_commit_amend(cx);
-                    }
-                }),
-            );
-        let skip_hooks_toggle =
-            checkbox("commit_skip_hooks_toggle", "Skip hooks", options.skip_hooks)
-                .on_activate(
-                    false,
-                    components::ControlActivation::Action,
-                    cx.listener(|this, e: &ClickEvent, _w, cx| {
-                        if e.standard_click() {
-                            this.toggle_commit_skip_hooks(cx);
-                        }
-                    }),
-                )
-                .gitcomet_tooltip(
-                    theme,
-                    "Skip the pre-commit, commit-msg and pre-push hooks until this window closes"
-                        .into(),
-                );
+        let amend_disabled_reason = self.amend_toggle_disabled_reason();
+        let amend_toggle = checkbox(
+            "commit_amend_toggle",
+            "Amend previous commit",
+            amend,
+            amend_disabled_reason.is_some(),
+        )
+        .when_some(amend_disabled_reason, |d, reason| {
+            d.gitcomet_tooltip(theme, reason.into())
+        })
+        .on_activate(
+            amend_disabled_reason.is_some(),
+            components::ControlActivation::Action,
+            cx.listener(|this, e: &ClickEvent, _w, cx| {
+                if e.standard_click() {
+                    this.toggle_commit_amend(cx);
+                }
+            }),
+        );
+        let skip_hooks_toggle = checkbox(
+            "commit_skip_hooks_toggle",
+            "Skip hooks",
+            options.skip_hooks,
+            false,
+        )
+        .on_activate(
+            false,
+            components::ControlActivation::Action,
+            cx.listener(|this, e: &ClickEvent, _w, cx| {
+                if e.standard_click() {
+                    this.toggle_commit_skip_hooks(cx);
+                }
+            }),
+        )
+        .gitcomet_tooltip(
+            theme,
+            "Skip the pre-commit, commit-msg and pre-push hooks until this window closes".into(),
+        );
         let previous_messages_menu = components::Button::new("previous_commit_messages", "")
             .start_slot(
                 svg_icon(
@@ -325,14 +337,24 @@ impl DetailsPaneView {
             .overflow_hidden()
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
                     .px_3()
                     .py_1p5()
                     .border_b_1()
                     .border_color(theme.colors.stroke.subtle)
-                    .text_size(theme.ui_text(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.colors.foreground.primary)
-                    .child("Commit Message"),
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(theme.ui_text(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.colors.foreground.primary)
+                            .child("Commit Message"),
+                    )
+                    .child(self.commit_message_readout.clone()),
             )
             .child(div().px_3().py_2().child(commit_message));
         div()

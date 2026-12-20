@@ -102,6 +102,7 @@ mod clipboard;
 mod configuration;
 mod editing;
 mod element;
+mod hard_wrap;
 mod highlight;
 mod highlight_provider;
 mod layout_cache;
@@ -120,7 +121,7 @@ pub use editing::utf8_edit_delta_between_texts;
 pub use selection::{past_within_line, scrolled_since};
 pub use state::{
     HighlightProvider, HighlightProviderResult, TEXT_INPUT_FIELD_TEXT_INSET_PX, TextInput,
-    TextInputChanged, TextInputChrome, TextInputOptions, TextInputTab,
+    TextInputChanged, TextInputChrome, TextInputFont, TextInputOptions, TextInputTab,
 };
 pub use wrap::WrapProjection;
 

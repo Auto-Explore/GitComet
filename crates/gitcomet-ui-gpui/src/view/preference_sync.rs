@@ -1002,6 +1002,19 @@ impl GitCometView {
         });
     }
 
+    /// Mirrors the settings window's toggle, its only writer, into the pane.
+    pub(in crate::view) fn set_commit_message_auto_wrap(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.staging.commit_message_auto_wrap = next;
+        });
+        self.details_pane
+            .update(cx, |pane, cx| pane.set_commit_message_auto_wrap(next, cx));
+    }
+
     fn dismiss_history_layout_popovers(&mut self, cx: &mut gpui::Context<Self>) {
         self.dismiss_history_refs_menus(cx);
         self.dismiss_commit_message_hover(cx);
@@ -1335,6 +1348,9 @@ impl GitCometView {
             PreferenceChange::AutoSaveFileEdits(next) => self.set_auto_save_file_edits(next, cx),
             PreferenceChange::OpenNextFileAfterLastChange(next) => {
                 self.set_open_next_file_after_last_change(next, cx)
+            }
+            PreferenceChange::CommitMessageAutoWrap(next) => {
+                self.set_commit_message_auto_wrap(next, cx)
             }
             PreferenceChange::RemoteMarkdownImagePolicy(next) => {
                 self.set_remote_markdown_image_policy(next, cx)

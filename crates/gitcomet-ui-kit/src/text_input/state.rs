@@ -500,6 +500,7 @@ pub(super) struct TextInputStyle {
     pub(super) placeholder: gpui::Hsla,
     pub(super) cursor: Rgba,
     pub(super) selection: Rgba,
+    pub(super) guide: Rgba,
 }
 
 /// Two pixels show inside the border, one wider than the hover ring.
@@ -596,6 +597,7 @@ impl TextInputStyle {
             placeholder: theme.colors.foreground.placeholder.into_color(),
             cursor: theme.colors.editor.cursor,
             selection: theme.colors.editor.selection_background,
+            guide: theme.colors.stroke.subtle,
         }
     }
 
@@ -619,6 +621,18 @@ pub(super) const FIELD_PADDING_X_PX: f32 = 8.0;
 const FIELD_BORDER_PX: f32 = 1.0;
 /// From a field's edge to its text, for labels that line up with it.
 pub const TEXT_INPUT_FIELD_TEXT_INSET_PX: f32 = FIELD_PADDING_X_PX + FIELD_BORDER_PX;
+
+/// The font a [`TextInput`] draws its text in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TextInputFont {
+    /// The UI family at the UI text size.
+    #[default]
+    Ui,
+    /// The editor family at the UI text size, for code-like text among UI text.
+    Monospace,
+    /// The editor family, size and line height.
+    Editor,
+}
 
 /// What a [`TextInput`] draws around its text.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -1038,6 +1052,13 @@ pub(super) struct InteractionState {
     pub(super) tab_pressed: bool,
     pub(super) shift_tab_pressed: bool,
     pub(super) submit_on_enter: bool,
+    /// Backspace with the caret at the start and nothing selected.
+    pub(super) backspace_at_start_pressed: bool,
+    /// Up with the caret already on the first row.
+    pub(super) arrow_up_at_top_pressed: bool,
+    /// A single-line input keeps a paste's first line and hands the rest out.
+    pub(super) reports_paste_overflow: bool,
+    pub(super) paste_overflow: Option<String>,
 }
 
 impl InteractionState {
@@ -1079,6 +1100,10 @@ impl InteractionState {
             tab_pressed: false,
             shift_tab_pressed: false,
             submit_on_enter: false,
+            backspace_at_start_pressed: false,
+            arrow_up_at_top_pressed: false,
+            reports_paste_overflow: false,
+            paste_overflow: None,
         }
     }
 }
@@ -1106,7 +1131,7 @@ pub struct TextInput {
     pub(super) secondary_text: bool,
     pub(super) probe_action: u64,
     pub(super) appearance_metrics: crate::appearance::Appearance,
-    pub(super) editor_font: bool,
+    pub(super) font: TextInputFont,
     pub(super) editor_line_height: Pixels,
     pub(super) focus_handle: FocusHandle,
     pub(super) content: TextModel,
@@ -1129,6 +1154,10 @@ pub struct TextInput {
     pub(super) line_ending: &'static str,
     /// Columns a tab advances to when shaped.
     pub(super) tab_size: usize,
+    /// Typing past this column breaks the line at its last blank.
+    pub(super) hard_wrap_column: Option<usize>,
+    /// A vertical line drawn behind the text at this column.
+    pub(super) guide_column: Option<usize>,
     pub(super) style: TextInputStyle,
     pub(super) line_height_override: Option<Pixels>,
     /// Design px; scaled with the window's UI zoom at render.

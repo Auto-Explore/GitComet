@@ -221,7 +221,7 @@ fn commit_message_text_input_f3_prefers_diff_search_matches(cx: &mut gpui::TestA
                 cx.notify();
             });
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -241,9 +241,9 @@ fn commit_message_text_input_f3_prefers_diff_search_matches(cx: &mut gpui::TestA
         let focus = root
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .focus_handle();
+            .focus_handle(app);
         assert!(
             focus.is_focused(window),
             "expected commit-message input to keep focus after F3 search navigation"
@@ -299,9 +299,9 @@ fn commit_message_text_input_f2_prefers_previous_diff_search_match(cx: &mut gpui
         let focus = root
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .focus_handle();
+            .focus_handle(app);
         assert!(
             focus.is_focused(window),
             "expected commit-message input to keep focus after F2 search navigation"

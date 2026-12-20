@@ -729,12 +729,12 @@ impl MainPaneView {
             .get(..8)
             .unwrap_or(&st.entries[ix].commit_id)
             .to_string();
-        // An edited message replaces the shown subject; core's splitter keeps
-        // the subject rule in one place.
+        // An edited message replaces the shown summary; core's splitter keeps
+        // the summary rule in one place.
         let summary = st.entries[ix]
             .new_message
             .as_deref()
-            .map(|m| gitcomet_core::squash::split_subject_body(m).0)
+            .map(|m| gitcomet_core::commit_message::split(m).summary)
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| st.entries[ix].summary.clone());
         let source_color = (st.mode == ICommitEditorMode::CherryPick)

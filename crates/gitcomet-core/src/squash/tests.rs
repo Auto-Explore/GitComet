@@ -404,28 +404,6 @@ fn run_final_entry_stops_at_next_standalone_commit() {
 }
 
 #[test]
-fn split_subject_body_handles_conventional_message() {
-    let (subject, body) = split_subject_body("Fix parser\n\nHandle CRLF endings\n");
-    assert_eq!(subject, "Fix parser");
-    assert_eq!(body, "Handle CRLF endings\n");
-}
-
-#[test]
-fn split_subject_body_keeps_single_line_wrap_out_of_subject() {
-    // A single newline (no blank line) must not land inside the subject.
-    let (subject, body) = split_subject_body("Fix parser\nhandle CRLF");
-    assert_eq!(subject, "Fix parser");
-    assert_eq!(body, "handle CRLF");
-}
-
-#[test]
-fn split_subject_body_without_newline() {
-    let (subject, body) = split_subject_body("Only a subject");
-    assert_eq!(subject, "Only a subject");
-    assert_eq!(body, "");
-}
-
-#[test]
 fn fold_target_skips_run_members_and_drops() {
     use InteractiveRebaseAction::*;
     let entries = vec![

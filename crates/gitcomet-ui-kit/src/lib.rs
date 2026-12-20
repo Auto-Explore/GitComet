@@ -79,7 +79,8 @@ pub use text_input::{
     HighlightProviderResult, Home, Left, PageDown, PageUp, Paste, Redo, Right, SelectAll,
     SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown, SelectPageUp, SelectRight,
     SelectUp, SelectWordLeft, SelectWordRight, ShiftEnter, TextInput, TextInputChanged,
-    TextInputChrome, TextInputOptions, TextInputTab, Undo, Up, WordLeft, WordRight, WrapProjection,
+    TextInputChrome, TextInputFont, TextInputOptions, TextInputTab, Undo, Up, WordLeft, WordRight,
+    WrapProjection,
 };
 #[cfg(feature = "benchmarks")]
 pub use text_input::{

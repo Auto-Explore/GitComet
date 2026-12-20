@@ -36,6 +36,7 @@ pub(in crate::view) enum PreferenceChange {
     DiffShowLineNumbers(bool),
     AutoSaveFileEdits(bool),
     OpenNextFileAfterLastChange(bool),
+    CommitMessageAutoWrap(bool),
     RemoteMarkdownImagePolicy(RemoteMarkdownImagePolicy),
     RemoteUrlPolicy(RemoteUrlPolicy),
     CheckForUpdatesOnStartup(bool),

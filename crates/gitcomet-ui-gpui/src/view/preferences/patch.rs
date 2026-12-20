@@ -66,6 +66,7 @@ impl PreferenceChange {
             Self::OpenNextFileAfterLastChange(v) => {
                 patch.open_next_file_after_last_change = Some(*v)
             }
+            Self::CommitMessageAutoWrap(v) => patch.commit_message_auto_wrap = Some(*v),
             Self::RemoteMarkdownImagePolicy(v) => {
                 patch.remote_markdown_image_policy = Some(v.key().to_owned())
             }

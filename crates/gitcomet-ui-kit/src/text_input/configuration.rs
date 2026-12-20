@@ -44,10 +44,12 @@ impl TextInput {
             tab: options.tab,
             line_ending: if cfg!(windows) { "\r\n" } else { "\n" },
             tab_size: TEXT_INPUT_WRAP_TAB_STOP_COLUMNS,
+            hard_wrap_column: None,
+            guide_column: None,
             style: TextInputStyle::from_theme(AppTheme::gitcomet_dark()),
             line_height_override: None,
             appearance_metrics: crate::appearance::current(cx),
-            editor_font: false,
+            font: TextInputFont::Ui,
             editor_line_height: px(20.0),
             vertical_padding_override: None,
             scroll_max_height: None,
@@ -188,8 +190,24 @@ impl TextInput {
     }
 
     pub fn set_editor_font(&mut self, cx: &mut Context<Self>) {
-        self.editor_font = true;
+        self.set_font(TextInputFont::Editor, cx);
+    }
+
+    pub fn set_monospace_font(&mut self, cx: &mut Context<Self>) {
+        self.set_font(TextInputFont::Monospace, cx);
+    }
+
+    fn set_font(&mut self, font: TextInputFont, cx: &mut Context<Self>) {
+        if self.font == font {
+            return;
+        }
+        self.font = font;
         cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn font(&self) -> TextInputFont {
+        self.font
     }
 
     pub(super) fn effective_line_height(&self, window: &Window) -> Pixels {
@@ -201,7 +219,7 @@ impl TextInput {
         if self.display_text {
             return window.line_height();
         }
-        if self.editor_font {
+        if self.font == TextInputFont::Editor {
             return self.editor_line_height;
         }
         let line_height = self
@@ -263,6 +281,27 @@ impl TextInput {
         self.interaction.arrow_down_pressed = false;
         self.interaction.tab_pressed = false;
         self.interaction.shift_tab_pressed = false;
+        self.interaction.backspace_at_start_pressed = false;
+        self.interaction.arrow_up_at_top_pressed = false;
+        self.interaction.paste_overflow = None;
+    }
+
+    pub fn take_arrow_up_at_top_pressed(&mut self) -> bool {
+        std::mem::take(&mut self.interaction.arrow_up_at_top_pressed)
+    }
+
+    pub fn take_backspace_at_start_pressed(&mut self) -> bool {
+        std::mem::take(&mut self.interaction.backspace_at_start_pressed)
+    }
+
+    pub fn set_reports_paste_overflow(&mut self, reports: bool) {
+        self.interaction.reports_paste_overflow = reports;
+    }
+
+    /// The lines after the first of a paste into a single-line input that
+    /// reports paste overflow.
+    pub fn take_paste_overflow(&mut self) -> Option<String> {
+        self.interaction.paste_overflow.take()
     }
 
     pub fn take_document_home_pressed(&mut self) -> bool {
@@ -504,6 +543,32 @@ impl TextInput {
         self.tab_size = tab_size;
         self.bump_shape_style_epoch();
         self.rebuild_content_width_cache_if_present();
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hard_wrap_column(&self) -> Option<usize> {
+        self.hard_wrap_column
+    }
+
+    pub fn set_hard_wrap_column(&mut self, column: Option<usize>, cx: &mut Context<Self>) {
+        if self.hard_wrap_column == column {
+            return;
+        }
+        self.hard_wrap_column = column;
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn guide_column(&self) -> Option<usize> {
+        self.guide_column
+    }
+
+    pub fn set_guide_column(&mut self, column: Option<usize>, cx: &mut Context<Self>) {
+        if self.guide_column == column {
+            return;
+        }
+        self.guide_column = column;
         cx.notify();
     }
 
