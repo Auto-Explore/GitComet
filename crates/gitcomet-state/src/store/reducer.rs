@@ -1885,24 +1885,6 @@ fn reduce_inner(
             Some(effects) => effects,
             None => actions_emit_effects::push_set_upstream(repos, state, repo_id, remote, branch),
         },
-        Msg::SetUpstreamBranch {
-            repo_id,
-            branch,
-            upstream,
-        } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
-                repo_id,
-                branch,
-                upstream,
-            })]
-        }
-        Msg::UnsetUpstreamBranch { repo_id, branch } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(
-                RepoCommandEffect::UnsetUpstreamBranch { repo_id, branch },
-            )]
-        }
         Msg::DeleteRemoteBranch {
             repo_id,
             remote,

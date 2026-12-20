@@ -4,6 +4,7 @@
 use super::picker_nav::NavRows;
 use super::*;
 use gitcomet_core::domain::Upstream;
+use gitcomet_state::msg::BranchOp;
 use std::rc::Rc;
 
 pub(super) const REMOTE_BRANCH_PICKER_LIST_MAX_HEIGHT_PX: f32 =
@@ -274,10 +275,12 @@ fn set_upstream(
         return;
     }
 
-    this.store.dispatch(Msg::SetUpstreamBranch {
+    this.store.dispatch(Msg::BranchOp {
         repo_id: spec.repo_id,
-        branch: spec.branch.clone(),
-        upstream: target.into(),
+        op: BranchOp::SetUpstream {
+            branch: spec.branch.clone(),
+            upstream: target.into(),
+        },
     });
     this.close_popover(cx);
 }
@@ -369,9 +372,11 @@ pub(super) fn unlink(
     let can_unlink_branch =
         repo_for(this, spec.repo_id).is_some_and(|repo| can_unlink(repo, &spec.branch));
     if can_unlink_branch {
-        this.store.dispatch(Msg::UnsetUpstreamBranch {
+        this.store.dispatch(Msg::BranchOp {
             repo_id: spec.repo_id,
-            branch: spec.branch.clone(),
+            op: BranchOp::UnsetUpstream {
+                branch: spec.branch.clone(),
+            },
         });
     }
     this.close_popover(cx);

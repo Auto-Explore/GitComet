@@ -274,15 +274,6 @@ pub enum RepoCommandEffect {
         then: Box<RepoCommandKind>,
         auth: Option<StagedGitAuth>,
     },
-    SetUpstreamBranch {
-        repo_id: RepoId,
-        branch: String,
-        upstream: Upstream,
-    },
-    UnsetUpstreamBranch {
-        repo_id: RepoId,
-        branch: String,
-    },
     DeleteRemoteBranch {
         repo_id: RepoId,
         remote: String,
@@ -440,7 +431,11 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::RewordCommit { auth: $auth, .. }
             | RepoCommandEffect::PushTag { auth: $auth, .. }
             | RepoCommandEffect::DeleteRemoteTag { auth: $auth, .. }
-            | RepoCommandEffect::BranchOp { auth: $auth, .. }
+            | RepoCommandEffect::BranchOp {
+                auth: $auth,
+                op: super::BranchOp::Push(_) | super::BranchOp::FastForward(_),
+                ..
+            }
             | RepoCommandEffect::GitFlow(GitFlowRun { auth: $auth, .. }) => $then,
             RepoCommandEffect::SaveWorktreeFile { .. }
             | RepoCommandEffect::AppendGitignorePatterns { .. }
@@ -464,8 +459,10 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::RunMaintenance { .. }
             | RepoCommandEffect::MergeRef { .. }
             | RepoCommandEffect::SquashRef { .. }
-            | RepoCommandEffect::SetUpstreamBranch { .. }
-            | RepoCommandEffect::UnsetUpstreamBranch { .. }
+            | RepoCommandEffect::BranchOp {
+                op: super::BranchOp::SetUpstream { .. } | super::BranchOp::UnsetUpstream { .. },
+                ..
+            }
             | RepoCommandEffect::Reset { .. }
             | RepoCommandEffect::SquashCommits { .. }
             | RepoCommandEffect::Rebase { .. }
@@ -860,17 +857,6 @@ impl RepoCommandEffect {
             } => Some(
                 RepoCommandKind::PushSubmodules { pointers, then }.finished(repo_id, Err(error)),
             ),
-            RepoCommandEffect::SetUpstreamBranch {
-                repo_id,
-                branch,
-                upstream,
-            } => Some(
-                RepoCommandKind::SetUpstreamBranch { branch, upstream }
-                    .finished(repo_id, Err(error)),
-            ),
-            RepoCommandEffect::UnsetUpstreamBranch { repo_id, branch } => {
-                Some(RepoCommandKind::UnsetUpstreamBranch { branch }.finished(repo_id, Err(error)))
-            }
             RepoCommandEffect::DeleteRemoteBranch {
                 repo_id,
                 remote,

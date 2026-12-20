@@ -1,6 +1,5 @@
 use super::*;
 use crate::view::settings_window::SettingsDestination;
-use gitcomet_core::domain::Upstream;
 use gitcomet_core::services::InteractiveRebaseAction;
 
 const EXTERNAL_MERGE_LABEL: &str = "Open in external merge tool";
@@ -653,15 +652,6 @@ pub(in crate::view) enum ContextMenuAction {
     },
     Push {
         repo_id: RepoId,
-    },
-    SetUpstreamBranch {
-        repo_id: RepoId,
-        branch: String,
-        upstream: Upstream,
-    },
-    UnsetUpstreamBranch {
-        repo_id: RepoId,
-        branch: String,
     },
     OpenFileHistory {
         repo_id: RepoId,

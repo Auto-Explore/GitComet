@@ -1329,6 +1329,13 @@ fn sequencer_operation_label(output: &CommandOutput, error: Option<&Error>) -> &
 fn branch_op_summary(op: &crate::msg::BranchOp, output: &CommandOutput) -> String {
     use crate::msg::BranchOp;
     match op {
+        BranchOp::SetUpstream { branch, upstream } => {
+            format!(
+                "Branch {branch}: Upstream set to {}/{}",
+                upstream.remote, upstream.branch
+            )
+        }
+        BranchOp::UnsetUpstream { branch } => format!("Branch {branch}: Upstream unlinked"),
         BranchOp::FastForward(request) if output.stdout.contains("already up to date") => {
             format!("Branch {}: Already up to date", request.branch)
         }
@@ -1382,8 +1389,12 @@ fn failure_label(
         RepoCommandKind::ForcePushWithLease { .. } => "Force push with lease",
         RepoCommandKind::PushSetUpstream { .. } => "Push",
         RepoCommandKind::PushSubmodules { .. } => "Push submodules",
-        RepoCommandKind::SetUpstreamBranch { .. } => "Set as tracking upstream",
-        RepoCommandKind::UnsetUpstreamBranch { .. } => "Unlink upstream branch",
+        RepoCommandKind::BranchOp(crate::msg::BranchOp::SetUpstream { .. }) => {
+            "Set as tracking upstream"
+        }
+        RepoCommandKind::BranchOp(crate::msg::BranchOp::UnsetUpstream { .. }) => {
+            "Unlink upstream branch"
+        }
         RepoCommandKind::DeleteRemoteBranch { .. } => "Delete remote branch",
         RepoCommandKind::DeleteRemoteBranches { .. } => "Delete remote branches",
         RepoCommandKind::PushTag { .. } => "Push tag",
@@ -1581,15 +1592,6 @@ fn summarize_command(
         }
         RepoCommandKind::PushSubmodules { .. } => {
             format!("Push submodules: {}", push_outcome(output))
-        }
-        RepoCommandKind::SetUpstreamBranch { branch, upstream } => {
-            format!(
-                "Branch {branch}: Upstream set to {}/{}",
-                upstream.remote, upstream.branch
-            )
-        }
-        RepoCommandKind::UnsetUpstreamBranch { branch } => {
-            format!("Branch {branch}: Upstream unlinked")
         }
         RepoCommandKind::DeleteRemoteBranch { remote, branch } => {
             format!("Remote branch {remote}/{branch}: Deleted")

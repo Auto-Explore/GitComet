@@ -3,7 +3,7 @@ use crate::msg::{BranchOp, InternalMsg, Msg, RepoCommandKind, SubmodulePushCheck
 use crate::msg::{RepoCommandEffect, WorktreeRemoval, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
-use gitcomet_core::domain::{DiffTarget, SubmodulePointer, Upstream};
+use gitcomet_core::domain::{DiffTarget, SubmodulePointer};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
@@ -171,10 +171,6 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
             .map(|pointer| pointer.path.display().to_string())
             .collect::<Vec<_>>()
             .join(", "),
-        RepoCommandKind::SetUpstreamBranch { branch, upstream } => {
-            format!("{branch} → {}/{}", upstream.remote, upstream.branch)
-        }
-        RepoCommandKind::UnsetUpstreamBranch { branch } => branch.clone(),
         RepoCommandKind::DeleteRemoteBranch { remote, branch } => {
             format!("{remote}/{branch}")
         }
@@ -1829,49 +1825,6 @@ fn submodule_push_guard(
     }
 }
 
-fn schedule_set_upstream_branch(
-    executor: &TaskExecutor,
-    repos: &RepositoryRuntimes,
-    msg_tx: StoreWorkerSender,
-    repo_id: RepoId,
-    branch: String,
-    upstream: Upstream,
-) {
-    let command_branch = branch.clone();
-    let command_upstream = upstream.clone();
-    schedule_repo_command(
-        executor,
-        repos,
-        msg_tx,
-        repo_id,
-        RepoCommandKind::SetUpstreamBranch {
-            branch: command_branch,
-            upstream: command_upstream,
-        },
-        move |repo| repo.set_upstream_branch_with_output(&branch, &upstream),
-    );
-}
-
-fn schedule_unset_upstream_branch(
-    executor: &TaskExecutor,
-    repos: &RepositoryRuntimes,
-    msg_tx: StoreWorkerSender,
-    repo_id: RepoId,
-    branch: String,
-) {
-    let command_branch = branch.clone();
-    schedule_repo_command(
-        executor,
-        repos,
-        msg_tx,
-        repo_id,
-        RepoCommandKind::UnsetUpstreamBranch {
-            branch: command_branch,
-        },
-        move |repo| repo.unset_upstream_branch_with_output(&branch),
-    );
-}
-
 fn schedule_delete_remote_branch(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -2394,21 +2347,39 @@ fn schedule_branch_op(
     repo_id: RepoId,
     op: BranchOp,
     auth: Option<StagedGitAuth>,
-    push_override: Option<RepoCommandKind>,
+    thread_state: &Arc<RwLock<Arc<AppState>>>,
 ) {
-    schedule_push_command(
+    let push_override = if matches!(op, BranchOp::Push(_)) {
+        submodule_push_override(thread_state, repo_id)
+    } else {
+        None
+    };
+    schedule_gated_repo_command(
         executor,
         repos,
         msg_tx,
         repo_id,
-        RepoCommandKind::BranchOp(op.clone()),
+        RepoCommandKind::BranchOp(op),
         None,
         push_override,
-        move |repo| {
-            run_with_git_auth(auth, || match &op {
-                BranchOp::FastForward(request) => repo.fast_forward_branch_with_output(request),
-                BranchOp::Push(request) => repo.push_branch_to_with_output(request),
-            })
+        move |repo, command| {
+            let RepoCommandKind::BranchOp(op) = command else {
+                unreachable!("scheduled a branch operation")
+            };
+            match op {
+                BranchOp::SetUpstream { branch, upstream } => {
+                    repo.set_upstream_branch_with_output(branch, upstream)
+                }
+                BranchOp::UnsetUpstream { branch } => {
+                    repo.unset_upstream_branch_with_output(branch)
+                }
+                BranchOp::FastForward(request) => {
+                    run_with_git_auth(auth, || repo.fast_forward_branch_with_output(request))
+                }
+                BranchOp::Push(request) => {
+                    run_with_git_auth(auth, || repo.push_branch_to_with_output(request))
+                }
+            }
         },
     );
 }
@@ -3108,14 +3079,6 @@ pub(super) fn schedule(
             then,
             auth,
         } => schedule_push_submodules(executor, repos, msg_tx, repo_id, pointers, then, auth),
-        RepoCommandEffect::SetUpstreamBranch {
-            repo_id,
-            branch,
-            upstream,
-        } => schedule_set_upstream_branch(executor, repos, msg_tx, repo_id, branch, upstream),
-        RepoCommandEffect::UnsetUpstreamBranch { repo_id, branch } => {
-            schedule_unset_upstream_branch(executor, repos, msg_tx, repo_id, branch)
-        }
         RepoCommandEffect::DeleteRemoteBranch {
             repo_id,
             remote,
@@ -3219,15 +3182,9 @@ pub(super) fn schedule(
         RepoCommandEffect::DeleteTag { repo_id, name } => {
             schedule_delete_tag(executor, repos, msg_tx, repo_id, name);
         }
-        RepoCommandEffect::BranchOp { repo_id, op, auth } => schedule_branch_op(
-            executor,
-            repos,
-            msg_tx,
-            repo_id,
-            op,
-            auth,
-            submodule_push_override(thread_state, repo_id),
-        ),
+        RepoCommandEffect::BranchOp { repo_id, op, auth } => {
+            schedule_branch_op(executor, repos, msg_tx, repo_id, op, auth, thread_state)
+        }
         RepoCommandEffect::PushTag {
             repo_id,
             remote,

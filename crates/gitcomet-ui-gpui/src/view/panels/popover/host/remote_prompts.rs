@@ -2,6 +2,8 @@
 //! upstream.
 
 use super::*;
+use gitcomet_core::domain::Upstream;
+use gitcomet_state::msg::BranchOp;
 
 pub(in crate::view::panels::popover) fn upstream_prompt_submission(
     kind: &PopoverKind,
@@ -17,12 +19,14 @@ pub(in crate::view::panels::popover) fn upstream_prompt_submission(
         return None;
     };
     Some(match configure_only_for {
-        Some(local_branch) => Msg::SetUpstreamBranch {
+        Some(local_branch) => Msg::BranchOp {
             repo_id: *repo_id,
-            branch: local_branch.clone(),
-            upstream: Upstream {
-                remote,
-                branch: remote_branch,
+            op: BranchOp::SetUpstream {
+                branch: local_branch.clone(),
+                upstream: Upstream {
+                    remote,
+                    branch: remote_branch,
+                },
             },
         },
         None => Msg::PushSetUpstream {

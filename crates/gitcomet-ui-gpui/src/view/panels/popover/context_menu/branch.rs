@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::Upstream;
 use gitcomet_extension_api::RefMenuTarget;
+use gitcomet_state::msg::BranchOp;
 
 pub(super) fn model(
     this: &PopoverHost,
@@ -211,7 +212,6 @@ fn push_view_entries(
 
 fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextMenuItem {
     use crate::view::branch_ops;
-    use gitcomet_state::msg::BranchOp;
     let mut items = Vec::new();
     let mut details = FxHashMap::default();
     for (label, fetch) in [
@@ -378,9 +378,11 @@ fn push_remote_entries(
                 "icons/unlink.svg",
                 (upstream.remote != remote || upstream.branch != branch)
                     .then_some("This is not the upstream of the current branch."),
-                ContextMenuAction::UnsetUpstreamBranch {
+                ContextMenuAction::BranchOp {
                     repo_id,
-                    branch: current.name.clone(),
+                    op: Some(BranchOp::UnsetUpstream {
+                        branch: current.name.clone(),
+                    }),
                 },
             ));
         } else if tip_loaded {
@@ -388,13 +390,15 @@ fn push_remote_entries(
                 "Set as tracking upstream",
                 "icons/link.svg",
                 None,
-                ContextMenuAction::SetUpstreamBranch {
+                ContextMenuAction::BranchOp {
                     repo_id,
-                    branch: current.name.clone(),
-                    upstream: Upstream {
-                        remote: remote.to_owned(),
-                        branch: branch.to_owned(),
-                    },
+                    op: Some(BranchOp::SetUpstream {
+                        branch: current.name.clone(),
+                        upstream: Upstream {
+                            remote: remote.to_owned(),
+                            branch: branch.to_owned(),
+                        },
+                    }),
                 },
             ));
         }

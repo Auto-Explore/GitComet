@@ -1,4 +1,5 @@
 use super::*;
+use crate::msg::BranchOp;
 
 #[test]
 fn pull_and_push_mark_in_flight_until_command_finished() {
@@ -94,9 +95,11 @@ fn pull_and_push_mark_in_flight_until_command_finished() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::UnsetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "main".to_string(),
+            op: BranchOp::UnsetUpstream {
+                branch: "main".to_string(),
+            },
         },
     );
     assert_eq!(state.repos[0].local_actions_in_flight, 1);
@@ -220,9 +223,9 @@ fn pull_and_push_mark_in_flight_until_command_finished() {
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
             repo_id,
-            command: RepoCommandKind::UnsetUpstreamBranch {
+            command: RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
                 branch: "main".to_string(),
-            },
+            }),
             result: Ok(CommandOutput::empty_success(
                 "git branch --unset-upstream main",
             )),
@@ -821,16 +824,18 @@ fn pull_branch_and_extended_push_commands_bump_in_flight_and_ops_rev() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/test".to_string(),
-            upstream: upstream_target("origin", "feature/test"),
+            op: BranchOp::SetUpstream {
+                branch: "feature/test".to_string(),
+                upstream: upstream_target("origin", "feature/test"),
+            },
         },
     );
     assert_eq!(state.repos[0].push_in_flight, 2);
     assert!(
         state.repos[0].ops_rev > ops_after_push_set_upstream,
-        "ops_rev should bump after SetUpstreamBranch"
+        "ops_rev should bump after setting the upstream"
     );
     let ops_after_set_upstream_branch = state.repos[0].ops_rev;
 
@@ -838,15 +843,17 @@ fn pull_branch_and_extended_push_commands_bump_in_flight_and_ops_rev() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::UnsetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/test".to_string(),
+            op: BranchOp::UnsetUpstream {
+                branch: "feature/test".to_string(),
+            },
         },
     );
     assert_eq!(state.repos[0].push_in_flight, 2);
     assert!(
         state.repos[0].ops_rev > ops_after_set_upstream_branch,
-        "ops_rev should bump after UnsetUpstreamBranch"
+        "ops_rev should bump after unlinking the upstream"
     );
 }
 
@@ -961,18 +968,20 @@ fn pull_branch_and_push_variants_mark_in_flight_when_repo_is_opened() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/local".to_string(),
-            upstream: upstream_target("origin", "feature/xyz"),
+            op: BranchOp::SetUpstream {
+                branch: "feature/local".to_string(),
+                upstream: upstream_target("origin", "feature/xyz"),
+            },
         },
     );
     assert!(matches!(
         set_upstream_branch.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/local" && upstream == &upstream_target("origin", "feature/xyz")
     ));
     assert_eq!(state.repos[0].push_in_flight, 2);

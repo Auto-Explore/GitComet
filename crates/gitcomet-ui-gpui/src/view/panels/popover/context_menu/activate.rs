@@ -1162,21 +1162,6 @@ impl PopoverHost {
                     PushRequest::NoRemotes | PushRequest::NotReady => {}
                 }
             }
-            ContextMenuAction::SetUpstreamBranch {
-                repo_id,
-                branch,
-                upstream,
-            } => {
-                self.store.dispatch(Msg::SetUpstreamBranch {
-                    repo_id,
-                    branch,
-                    upstream,
-                });
-            }
-            ContextMenuAction::UnsetUpstreamBranch { repo_id, branch } => {
-                self.store
-                    .dispatch(Msg::UnsetUpstreamBranch { repo_id, branch });
-            }
             ContextMenuAction::LoadInteractiveRebaseSetup { repo_id, base } => {
                 self.store
                     .dispatch(Msg::LoadInteractiveRebaseSetup { repo_id, base });

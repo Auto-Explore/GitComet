@@ -6,6 +6,7 @@ use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
 use crate::view::test_support::{push_test_state, redraw};
 use gitcomet_core::domain::{Branch, CommitId, Remote, RemoteBranch, Upstream};
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gitcomet_state::msg::BranchOp;
 
 fn upstream_spec(repo_id: RepoId, branch: &str) -> RemoteBranchPickerSpec {
     RemoteBranchPickerSpec {
@@ -280,10 +281,12 @@ fn set_only_prompt_builds_a_config_action_without_a_push() {
             .expect("upstream prompt submission");
     assert!(matches!(
         message,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream: Upstream { remote, branch: remote_branch },
+            op: BranchOp::SetUpstream {
+                branch,
+                upstream: Upstream { remote, branch: remote_branch },
+            },
         } if branch == "feature/current"
             && remote == "mirror"
             && remote_branch == "review/current"

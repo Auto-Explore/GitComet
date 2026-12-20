@@ -478,8 +478,6 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::ForcePush { .. } => GIT,
         Msg::ForcePushWithLease { .. } => GIT,
         Msg::PushSetUpstream { .. } => GIT,
-        Msg::SetUpstreamBranch { .. } => GIT,
-        Msg::UnsetUpstreamBranch { .. } => GIT,
         Msg::DeleteRemoteBranch { .. } => GIT,
         Msg::DeleteRemoteBranches { .. } => GIT,
         Msg::Reset { .. } => GIT,

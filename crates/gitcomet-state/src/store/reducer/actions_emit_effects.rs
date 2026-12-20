@@ -661,12 +661,13 @@ pub(super) fn branch_op(
     repo_id: RepoId,
     op: BranchOp,
 ) -> Vec<Effect> {
-    let kind = if op.pushes() {
-        InFlightKind::Push
-    } else {
-        InFlightKind::Pull
-    };
-    bump_in_flight(repos, state, repo_id, kind);
+    match &op {
+        BranchOp::Push(_) => bump_in_flight(repos, state, repo_id, InFlightKind::Push),
+        BranchOp::FastForward(_) => bump_in_flight(repos, state, repo_id, InFlightKind::Pull),
+        BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => {
+            super::begin_local_action(state, repo_id)
+        }
+    }
     vec![Effect::RepoCommand(RepoCommandEffect::BranchOp {
         repo_id,
         op,
@@ -896,8 +897,6 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::ForcePushWithLease { .. }
         | RepoCommandKind::PushSetUpstream { .. }
         | RepoCommandKind::PushSubmodules { .. }
-        | RepoCommandKind::SetUpstreamBranch { .. }
-        | RepoCommandKind::UnsetUpstreamBranch { .. }
         | RepoCommandKind::DeleteRemoteBranch { .. }
         | RepoCommandKind::DeleteRemoteBranches { .. }
         | RepoCommandKind::CreateTag { .. }
@@ -950,8 +949,9 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
             | RepoCommandKind::AddRemote { .. }
             | RepoCommandKind::RemoveRemote { .. }
             | RepoCommandKind::SetRemoteUrl { .. }
-            | RepoCommandKind::SetUpstreamBranch { .. }
-            | RepoCommandKind::UnsetUpstreamBranch { .. }
+            | RepoCommandKind::BranchOp(
+                BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. }
+            )
             | RepoCommandKind::CheckoutConflict { .. }
             | RepoCommandKind::AcceptConflictDeletion { .. }
             | RepoCommandKind::CheckoutConflictBase { .. }

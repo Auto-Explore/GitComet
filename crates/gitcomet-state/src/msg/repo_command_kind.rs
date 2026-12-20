@@ -28,9 +28,11 @@ pub(crate) fn worktree_checkout_label(checkout: &WorktreeCheckout) -> String {
     }
 }
 
-/// Updating or publishing a branch without checking it out.
+/// Commands for a named local branch and its upstream.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BranchOp {
+    SetUpstream { branch: String, upstream: Upstream },
+    UnsetUpstream { branch: String },
     FastForward(gitcomet_core::branch_ops::FastForwardBranch),
     Push(gitcomet_core::branch_ops::PushBranchTo),
 }
@@ -38,6 +40,8 @@ pub enum BranchOp {
 impl BranchOp {
     pub fn label(&self) -> &'static str {
         match self {
+            Self::SetUpstream { .. } => "Set upstream",
+            Self::UnsetUpstream { .. } => "Unset upstream",
             Self::FastForward(request) if request.fetch => "Fetch and fast-forward",
             Self::FastForward(_) => "Fast-forward",
             Self::Push(request) if request.partial() => "Push up to commit",
@@ -48,6 +52,10 @@ impl BranchOp {
     /// What the command log and toasts name.
     pub fn detail(&self) -> String {
         match self {
+            Self::SetUpstream { branch, upstream } => {
+                format!("{branch} → {}/{}", upstream.remote, upstream.branch)
+            }
+            Self::UnsetUpstream { branch } => branch.clone(),
             Self::FastForward(request) => format!(
                 "{} ← {}/{}",
                 request.branch, request.upstream.remote, request.upstream.branch
@@ -67,10 +75,6 @@ impl BranchOp {
                 request.remote_branch
             ),
         }
-    }
-
-    pub(crate) fn pushes(&self) -> bool {
-        matches!(self, Self::Push(_))
     }
 
     pub(crate) fn fetches(&self) -> bool {
@@ -141,13 +145,6 @@ pub enum RepoCommandKind {
     PushSubmodules {
         pointers: Vec<gitcomet_core::domain::SubmodulePointer>,
         then: Box<RepoCommandKind>,
-    },
-    SetUpstreamBranch {
-        branch: String,
-        upstream: Upstream,
-    },
-    UnsetUpstreamBranch {
-        branch: String,
     },
     DeleteRemoteBranch {
         remote: String,
@@ -353,7 +350,11 @@ impl RepoCommandKind {
                 | Flow::DiscardRecord
                 | Flow::Undo,
             )
-            | Self::BranchOp(BranchOp::FastForward(_))
+            | Self::BranchOp(
+                BranchOp::FastForward(_)
+                | BranchOp::SetUpstream { .. }
+                | BranchOp::UnsetUpstream { .. },
+            )
             | Self::FetchAll
             | Self::FetchRemote { .. }
             | Self::FetchRefspecs { .. }
@@ -365,8 +366,6 @@ impl RepoCommandKind {
             | Self::MergeRef { .. }
             | Self::SquashRef { .. }
             | Self::PushSubmodules { .. }
-            | Self::SetUpstreamBranch { .. }
-            | Self::UnsetUpstreamBranch { .. }
             | Self::DeleteRemoteBranch { .. }
             | Self::DeleteRemoteBranches { .. }
             | Self::Reset { .. }
@@ -415,8 +414,7 @@ impl RepoCommandKind {
         self.blocks_auto_fetch()
             || matches!(
                 self,
-                Self::SetUpstreamBranch { .. }
-                    | Self::UnsetUpstreamBranch { .. }
+                Self::BranchOp(_)
                     | Self::MergeRef { .. }
                     | Self::SquashRef { .. }
                     | Self::Reset { .. }
@@ -460,7 +458,7 @@ impl RepoCommandKind {
                     | Self::AddRemote { .. }
                     | Self::RemoveRemote { .. }
                     | Self::SetRemoteUrl { .. }
-                    | Self::BranchOp(_)
+                    | Self::BranchOp(BranchOp::FastForward(_) | BranchOp::Push(_))
             )
             || matches!(self, Self::LargeFile { command } if command.pulls() || command.pushes())
     }
@@ -480,8 +478,6 @@ impl RepoCommandKind {
             | Self::ForcePush
             | Self::ForcePushWithLease { .. }
             | Self::PushSetUpstream { .. }
-            | Self::SetUpstreamBranch { .. }
-            | Self::UnsetUpstreamBranch { .. }
             | Self::DeleteRemoteBranch { .. }
             | Self::DeleteRemoteBranches { .. }
             | Self::SquashCommits { .. }
@@ -597,8 +593,6 @@ impl RepoCommandKind {
             | Self::ForcePushWithLease { .. }
             | Self::PushSetUpstream { .. }
             | Self::PushSubmodules { .. }
-            | Self::SetUpstreamBranch { .. }
-            | Self::UnsetUpstreamBranch { .. }
             | Self::DeleteRemoteBranch { .. }
             | Self::DeleteRemoteBranches { .. }
             | Self::CreateTag { .. }
@@ -699,7 +693,11 @@ impl RepoCommandKind {
             | Self::PushTag { .. }
             | Self::DeleteRemoteTag { .. }
             | Self::BranchOp(BranchOp::Push(_)) => false,
-            Self::BranchOp(BranchOp::FastForward(_))
+            Self::BranchOp(
+                BranchOp::FastForward(_)
+                | BranchOp::SetUpstream { .. }
+                | BranchOp::UnsetUpstream { .. },
+            )
             | Self::Pull { .. }
             | Self::PullBranch { .. }
             | Self::MergeRef { .. }
@@ -732,8 +730,6 @@ impl RepoCommandKind {
             | Self::ApplyWorktreePatch { .. }
             | Self::PruneLocalTags
             | Self::RunMaintenance
-            | Self::SetUpstreamBranch { .. }
-            | Self::UnsetUpstreamBranch { .. }
             | Self::CreateTag { .. }
             | Self::DeleteTag { .. }
             | Self::AddRemote { .. }
@@ -782,8 +778,6 @@ impl RepoCommandKind {
             Self::PushWithTags { push } => push.request.mode.label(),
             Self::ForcePush | Self::ForcePushWithLease { .. } => "Force push",
             Self::PushSetUpstream { .. } => "Push and set upstream",
-            Self::SetUpstreamBranch { .. } => "Set upstream",
-            Self::UnsetUpstreamBranch { .. } => "Unset upstream",
             Self::DeleteRemoteBranch { .. } | Self::DeleteRemoteBranches { .. } => {
                 "Delete remote branch"
             }

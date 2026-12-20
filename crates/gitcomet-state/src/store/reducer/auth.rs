@@ -360,14 +360,6 @@ pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKi
             pointers,
             then,
         },
-        RepoCommandKind::SetUpstreamBranch { branch, upstream } => Msg::SetUpstreamBranch {
-            repo_id,
-            branch,
-            upstream,
-        },
-        RepoCommandKind::UnsetUpstreamBranch { branch } => {
-            Msg::UnsetUpstreamBranch { repo_id, branch }
-        }
         RepoCommandKind::DeleteRemoteBranch { remote, branch } => Msg::DeleteRemoteBranch {
             repo_id,
             remote,

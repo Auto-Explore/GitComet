@@ -1,6 +1,7 @@
 //! Load scheduling: executors, streaming, and conflict-file loads.
 
 use super::*;
+use crate::msg::BranchOp;
 use crate::msg::{ReferenceEffect, RepoCommandEffect, StatusEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
 
@@ -2860,20 +2861,26 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             1,
         ),
         (
-            Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+            Effect::RepoCommand(RepoCommandEffect::BranchOp {
                 repo_id,
-                branch: "main".to_string(),
-                upstream: Upstream {
-                    remote: "origin".to_string(),
+                op: BranchOp::SetUpstream {
                     branch: "main".to_string(),
+                    upstream: Upstream {
+                        remote: "origin".to_string(),
+                        branch: "main".to_string(),
+                    },
                 },
+                auth: None,
             }),
             1,
         ),
         (
-            Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+            Effect::RepoCommand(RepoCommandEffect::BranchOp {
                 repo_id,
-                branch: "main".to_string(),
+                op: BranchOp::UnsetUpstream {
+                    branch: "main".to_string(),
+                },
+                auth: None,
             }),
             1,
         ),

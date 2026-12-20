@@ -379,8 +379,6 @@ impl PopoverHost {
             | ContextMenuAction::LoadWorktrees { .. }
             | ContextMenuAction::PushWithTags { .. }
             | ContextMenuAction::Push { .. }
-            | ContextMenuAction::SetUpstreamBranch { .. }
-            | ContextMenuAction::UnsetUpstreamBranch { .. }
             | ContextMenuAction::OpenFileHistory { .. }
             | ContextMenuAction::SetMergetoolAutoAdvance { .. }
             | ContextMenuAction::ToggleMergetoolCollapseUnchanged
