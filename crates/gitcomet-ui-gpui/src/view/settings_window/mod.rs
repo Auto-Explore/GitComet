@@ -530,7 +530,8 @@ impl SettingsCategory {
             }
             Self::Remotes => {
                 "remotes remote fetch pull prune deleted branches automatically automatic fetch auto fetch background interval minutes ghost \
-                 automatically fetch tags remote tags every branch all branches"
+                 automatically fetch tags remote tags every branch all branches proxy http https socks direct bypass \
+                 test connection network"
             }
             Self::LargeFiles => {
                 "large files git lfs git-annex annex synced branches adjusted branch pull push \
@@ -721,6 +722,7 @@ pub(crate) struct SettingsWindowView {
     git_activity_auto_open: gitcomet_state::model::GitActivityAutoOpen,
     prune_deleted_remote_branches_on_fetch: bool,
     pull_fetch_scope: gitcomet_core::services::PullFetchScope,
+    proxy: proxy_editor::ProxyEditor,
     auto_fetch: AutoFetchSettings,
     auto_fetch_interval_input: Entity<components::TextInput>,
     auto_fetch_interval_error: Option<&'static str>,
@@ -834,6 +836,7 @@ pub(in crate::view) enum SettingsDestination {
     },
     Repository(PathBuf),
     GitFlow(PathBuf),
+    Proxy(PathBuf),
 }
 
 impl SettingsDestination {
@@ -848,6 +851,9 @@ impl SettingsDestination {
             Self::Repository(path) => repository::open(path, origin, cx),
             Self::GitFlow(path) => {
                 repository::open_section(path, repository::RepositorySection::GitFlow, origin, cx)
+            }
+            Self::Proxy(path) => {
+                repository::open_section(path, repository::RepositorySection::Proxy, origin, cx)
             }
         }
     }
@@ -957,6 +963,18 @@ pub(in crate::view) fn open_settings_at(
         }
         cx.notify();
     });
+}
+
+/// The product's always-hidden refs, as repositories open with them.
+fn fixed_hidden_refs() -> gitcomet_core::services::HistoryRefFilter {
+    gitcomet_core::services::RepositoryOptions::for_identity(gitcomet_core::identity::current())
+        .history_ref_filter
+}
+
+impl proxy_editor::ProxyHost for SettingsWindowView {
+    fn proxy_editor(&mut self) -> &mut proxy_editor::ProxyEditor {
+        &mut self.proxy
+    }
 }
 
 fn settings_window_min_size_for_percent(percent: u32) -> gpui::Size<Pixels> {
@@ -1584,16 +1602,14 @@ impl SettingsWindowView {
             git_activity_auto_open,
             prune_deleted_remote_branches_on_fetch,
             pull_fetch_scope: ui_preferences.remotes.pull_fetch_scope,
+            proxy: proxy_editor::ProxyEditor::global(cx),
             auto_fetch,
             auto_fetch_interval_input,
             auto_fetch_interval_error: None,
             _auto_fetch_interval_subscriptions: auto_fetch_interval_subscriptions,
             large_file_settings,
             hidden_ref_settings,
-            fixed_hidden_refs: gitcomet_core::services::RepositoryOptions::for_identity(
-                gitcomet_core::identity::current(),
-            )
-            .history_ref_filter,
+            fixed_hidden_refs: fixed_hidden_refs(),
             hidden_ref_prefix_input,
             hidden_ref_prefix_error: None,
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
@@ -1850,6 +1866,7 @@ mod fallback_fonts;
 mod graphics_renderer;
 mod layout;
 mod prefs;
+pub(crate) mod proxy_editor;
 mod render;
 pub(crate) mod repository;
 mod rows;

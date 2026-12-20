@@ -128,6 +128,36 @@ impl GitCometView {
         }
     }
 
+    fn open_remote_from_command(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(window) = window {
+            self.open_remote_in_browser(window, cx);
+        }
+    }
+
+    /// Global Settings' Remotes page, or the active repository's Proxy page.
+    fn open_proxy_settings(
+        &mut self,
+        command: Command,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if command == Command::ProxySettings {
+            let remotes = gitcomet_extension_api::SettingsTarget::Builtin("remotes".into());
+            cx.defer(move |cx| crate::view::settings_window::open_settings_at(remotes, cx));
+            return;
+        }
+        if let (Some(window), Some(repo)) = (window, self.active_repo()) {
+            let destination =
+                crate::view::settings_window::SettingsDestination::Proxy(repo.spec.workdir.clone());
+            let origin = window.window_handle();
+            cx.defer(move |cx| destination.open(origin, cx));
+        }
+    }
+
     fn open_git_flow(
         &mut self,
         kind: GitFlowPopoverKind,
@@ -448,10 +478,9 @@ impl GitCometView {
                 }
             }
             Command::OpenInCodeEditor => self.open_active_repo_in_external_code_editor(cx),
-            Command::OpenRemoteInBrowser => {
-                if let Some(window) = window {
-                    self.open_remote_in_browser(window, cx);
-                }
+            Command::OpenRemoteInBrowser => self.open_remote_from_command(window, cx),
+            Command::ProxySettings | Command::RepoProxySettings => {
+                self.open_proxy_settings(command, window, cx)
             }
             Command::SetUpGitFlow => self.git_flow(GitFlowCommand::SetUp, window, cx),
             Command::GitFlowSettings => self.git_flow(GitFlowCommand::Settings, window, cx),

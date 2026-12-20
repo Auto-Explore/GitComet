@@ -1667,11 +1667,7 @@ pub(super) fn repo_opened_ok(
             }
         }
         if let Some(snapshot) = preferences {
-            repo_state.history_state.history_scope = snapshot.preferences.history_mode;
-            repo_state.file_browser.show_hidden = snapshot.preferences.show_hidden_files;
-            repo_state.file_browser.show_ignored = snapshot.preferences.show_ignored_files;
-            repo_state.shared_preferences = Some(snapshot);
-            repo_state.branch_sidebar_rev += 1;
+            super::repository_preferences::adopt_on_open(repo_state, snapshot);
         }
         if repo_state.commit_external_drop_open() {
             committed_external_drop = Some((

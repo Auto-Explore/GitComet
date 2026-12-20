@@ -5032,3 +5032,52 @@ fn a_malformed_diff_placement_keeps_the_rest_of_the_layout() {
     assert_eq!(loaded.diff_placement, None);
     assert_eq!(loaded.history_split_height, Some(300));
 }
+
+#[test]
+fn the_git_proxy_survives_other_writers_and_a_malformed_value_follows_the_system() {
+    use gitcomet_core::git_network::ProxyPolicy;
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let path = dir.path().join("session.json");
+    let custom = ProxyPolicy::custom("socks5h://127.0.0.1:1080", "localhost").unwrap();
+    persist_ui_settings_to_path(
+        UiSettings {
+            git_proxy: Some(custom.clone()),
+            ..Default::default()
+        },
+        &path,
+    )
+    .expect("persist the proxy");
+    persist_ui_settings_to_path(
+        UiSettings {
+            theme_mode: Some("light".into()),
+            ..Default::default()
+        },
+        &path,
+    )
+    .expect("persist unrelated settings");
+    assert_eq!(load_from_path(&path).git_proxy, Some(custom));
+    let stored: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).expect("read saved session")).unwrap();
+    assert_eq!(
+        stored["git_proxy"],
+        serde_json::json!({"mode": "custom", "url": "socks5h://127.0.0.1:1080", "bypass": ["localhost"]})
+    );
+    persist_ui_settings_to_path(
+        UiSettings {
+            git_proxy: Some(ProxyPolicy::Direct),
+            ..Default::default()
+        },
+        &path,
+    )
+    .expect("switch to direct");
+    assert_eq!(load_from_path(&path).git_proxy, Some(ProxyPolicy::Direct));
+
+    fs::write(
+        &path,
+        r#"{"version":3,"open_repos":[],"active_repo":null,"git_proxy":{"mode":"tunnel"},"theme_mode":"dark"}"#,
+    )
+    .unwrap();
+    let loaded = load_from_path(&path);
+    assert_eq!(loaded.git_proxy, None);
+    assert_eq!(loaded.theme_mode.as_deref(), Some("dark"));
+}

@@ -166,6 +166,7 @@ pub(crate) struct RepositoryWindow {
     input: Entity<components::TextInput>,
     save_state: SaveState,
     confirming: bool,
+    proxy: super::proxy_editor::ProxyEditor,
 }
 
 const SAVING_NAME: &str = "Wait for the current save to finish.";
@@ -239,7 +240,10 @@ impl RepositoryWindow {
             cx.notify();
         })
         .detach();
+        let proxy =
+            super::proxy_editor::ProxyEditor::repository(settings.clone(), target.clone(), cx);
         Self {
+            proxy,
             toast_host: cx.new(|cx| super::ToastHost::for_window(window, cx)),
             title_bar: TitleBarState::default(),
             title,
@@ -275,7 +279,7 @@ impl RepositoryWindow {
     }
 
     fn dirty(&self, cx: &App) -> bool {
-        self.name_dirty(cx) || self.git_flow.dirty(cx)
+        self.name_dirty(cx) || self.git_flow.dirty(cx) || self.proxy.dirty(cx)
     }
 
     fn name_dirty(&self, cx: &App) -> bool {
@@ -462,6 +466,25 @@ impl RepositoryWindow {
     }
 }
 
+impl RepositoryWindow {
+    fn proxy_card(
+        &self,
+        theme: AppTheme,
+        percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let scale = ui_scale::UiScale::from_percent(percent).with_appearance(theme.metrics);
+        components::settings_card("repository_proxy", "Proxy", theme)
+            .child(self.proxy.render(theme, scale, cx).pb_2())
+    }
+}
+
+impl super::proxy_editor::ProxyHost for RepositoryWindow {
+    fn proxy_editor(&mut self) -> &mut super::proxy_editor::ProxyEditor {
+        &mut self.proxy
+    }
+}
+
 pub(crate) fn guard_quit(cx: &mut App) -> bool {
     for handle in open_windows(cx) {
         if handle
@@ -499,6 +522,7 @@ impl Render for RepositoryWindow {
             match self.section {
                 RepositorySection::General => self.general_card(theme, cx),
                 RepositorySection::GitFlow => self.git_flow_card(theme, percent, window, cx),
+                RepositorySection::Proxy => self.proxy_card(theme, percent, cx),
             },
             &self.settings_window_scroll,
             theme,

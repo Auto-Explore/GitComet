@@ -1338,6 +1338,20 @@ pub trait GitRepository: Send + Sync {
 
     fn list_remotes(&self, cancellation: &CancellationToken) -> Result<Vec<Remote>>;
 
+    /// Tests how this repository reaches its first HTTP or HTTPS remote under
+    /// `policy`, without prompting for credentials.
+    fn test_remote_connection(
+        &self,
+        policy: &crate::git_network::ProxyPolicy,
+        cancellation: &CancellationToken,
+    ) -> Result<crate::git_network::RemoteConnectionTest> {
+        let _ = policy;
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "connection tests are not implemented for this backend",
+        )))
+    }
+
     /// A remote may push to several destinations, independently of its fetch
     /// URL. Backends with that information return it alongside the listing.
     fn list_remotes_with_push_destinations(

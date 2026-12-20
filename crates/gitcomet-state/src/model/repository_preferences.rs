@@ -1,6 +1,7 @@
 //! Preferences shared by all worktrees of one Git repository.
 
 use gitcomet_core::domain::HistoryMode;
+use gitcomet_core::git_network::ProxyPolicy;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -77,6 +78,13 @@ pub struct SharedRepositoryPreferences {
     /// The last "Also delete the remote branch" choice of a Git Flow finish,
     /// by branch type.
     pub flow_delete_remote: BTreeMap<String, bool>,
+    /// How this repository's Git reaches HTTP remotes; `None` inherits the
+    /// global setting.
+    #[serde(
+        deserialize_with = "read_proxy",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub proxy: Option<ProxyPolicy>,
 }
 
 impl Default for SharedRepositoryPreferences {
@@ -91,6 +99,7 @@ impl Default for SharedRepositoryPreferences {
             show_ignored_files: false,
             history_hidden_remotes: BTreeSet::new(),
             flow_delete_remote: BTreeMap::new(),
+            proxy: None,
         }
     }
 }
@@ -126,6 +135,8 @@ pub enum RepositoryPreferenceUpdate {
         type_id: String,
         delete: bool,
     },
+    /// `None` inherits the global proxy setting.
+    Proxy(Option<ProxyPolicy>),
 }
 
 fn read_custom_name<'de, D: serde::Deserializer<'de>>(
@@ -133,6 +144,17 @@ fn read_custom_name<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<String>, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(value.as_str().and_then(normalize_custom_name))
+}
+
+/// A rule that no longer validates, such as one edited by hand to hold a
+/// password, is dropped rather than failing the whole record.
+fn read_proxy<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ProxyPolicy>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<ProxyPolicy>(value)
+        .ok()
+        .filter(|policy| policy.validate().is_ok()))
 }
 
 fn normalize_custom_name(name: &str) -> Option<String> {
@@ -182,6 +204,7 @@ impl SharedRepositoryPreferences {
             RepositoryPreferenceUpdate::FlowDeleteRemote { type_id, delete } => {
                 self.flow_delete_remote.insert(type_id.clone(), *delete);
             }
+            RepositoryPreferenceUpdate::Proxy(proxy) => self.proxy = proxy.clone(),
         }
     }
 }
