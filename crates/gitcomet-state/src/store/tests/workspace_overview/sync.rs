@@ -68,6 +68,7 @@ fn previewed(h: &mut Harness, job: &SyncEffect, branches: Vec<BranchSyncPlan>) -
         job,
         SyncCompletion::Previewed(Ok(Arc::new(RepositorySyncPreview {
             common_dir: common_dir.clone(),
+            fetch: Some(Ok(())),
             branches,
             issues: Vec::new(),
         }))),
@@ -124,7 +125,134 @@ fn discovery_groups_linked_tabs_before_fetching_and_prefers_a_live_checkout() {
     assert!(previewed(&mut h, &remaining[0], vec![]).is_empty());
     assert_eq!(sync(&h).phase, SyncPhase::Review);
     assert_eq!(sync(&h).repositories.len(), 3);
+    h.overview(WorkspaceOverviewMsg::Open);
     assert!(h.overview(WorkspaceOverviewMsg::FetchAll).is_empty());
+}
+
+#[test]
+fn palette_fetch_all_replaces_a_closed_review_but_never_overlaps_a_running_preview() {
+    let mut h = Harness::new();
+    let id = h.live(1);
+    h.overview(WorkspaceOverviewMsg::Open);
+    let resolve = step(&mut h, SyncAction::Preview).remove(0);
+    let job = resolved(&mut h, &resolve, "/shared").remove(0);
+    h.overview(WorkspaceOverviewMsg::Close);
+    assert!(h.overview(WorkspaceOverviewMsg::FetchAll).is_empty());
+    assert!(h.state.workspace_overview.fetch.is_none());
+    previewed(&mut h, &job, vec![branch("a", false)]);
+    let generation = sync(&h).generation;
+    assert!(!h.overview(WorkspaceOverviewMsg::FetchAll).is_empty());
+    assert!(h.state.workspace_overview.sync.is_none());
+    assert!(
+        h.state
+            .workspace_overview
+            .fetch
+            .as_ref()
+            .unwrap()
+            .is_fetching(id)
+    );
+    assert!(
+        step(
+            &mut h,
+            SyncAction::Apply {
+                generation,
+                selected: vec![(id, 0)],
+                unsaved: vec![]
+            }
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn closing_after_a_preview_keeps_the_parked_refresh_queue() {
+    let mut h = Harness::new();
+    for i in 1..=4 {
+        h.tab(i);
+    }
+    let first = step(&mut h, SyncAction::Preview);
+    let third = resolved(&mut h, &first[0], "/shared").remove(0);
+    let fourth = resolved(&mut h, &first[1], "/shared").remove(0);
+    resolved(&mut h, &third, "/shared");
+    let fetch = resolved(&mut h, &fourth, "/shared").remove(0);
+    previewed(&mut h, &fetch, vec![branch("a", false)]);
+    assert_eq!(h.state.workspace_overview.read_queue.len(), 2);
+    step(
+        &mut h,
+        SyncAction::Back {
+            generation: fetch.generation,
+        },
+    );
+    h.overview(WorkspaceOverviewMsg::Close);
+    assert_eq!(h.state.workspace_overview.read_queue.len(), 2);
+    let effects = h.overview(WorkspaceOverviewMsg::FetchAll);
+    assert_eq!(handle_fetches(&effects), [RepoId(1)]);
+    assert_eq!(
+        h.state
+            .workspace_overview
+            .fetch
+            .as_ref()
+            .unwrap()
+            .totals
+            .total,
+        1
+    );
+}
+
+#[test]
+fn retrying_a_failed_preview_refreshes_every_linked_tab_including_new_ones() {
+    let mut h = Harness::new();
+    let id = h.tab(1);
+    let resolve = step(&mut h, SyncAction::Preview).remove(0);
+    let job = resolved(&mut h, &resolve, "/shared").remove(0);
+    let live = h.live(2);
+    h.repo(live).common_dir = Some(Arc::from(Path::new("/shared")));
+    let parked = h.tab(3);
+    h.state
+        .workspace_overview
+        .set_readout_for_test(parked, Ok(readout(tracking(1, 0), "/shared")));
+    respond(
+        &mut h,
+        &job,
+        SyncCompletion::Previewed(Ok(Arc::new(RepositorySyncPreview {
+            common_dir: "/shared".into(),
+            fetch: Some(Err("offline".into())),
+            branches: vec![],
+            issues: vec![],
+        }))),
+    );
+    for tab in [id, live, parked] {
+        assert!(h.repo(tab).last_fetch.as_ref().unwrap().failed());
+    }
+    assert!(h.state.workspace_overview.reads_in_flight.contains(&parked));
+    h.overview(WorkspaceOverviewMsg::Close);
+    let effects = h.overview(WorkspaceOverviewMsg::FetchAll);
+    assert_eq!(live_fetches(&effects), [live]);
+    assert!(handle_fetches(&effects).is_empty());
+    assert!(
+        rows(&h.state, OverviewSort::TabOrder)
+            .iter()
+            .all(|row| row.fetching)
+    );
+    assert!(
+        h.overview(WorkspaceOverviewMsg::Fetch { repo_id: parked })
+            .is_empty()
+    );
+    assert_eq!(
+        h.state
+            .workspace_overview
+            .fetch
+            .as_ref()
+            .unwrap()
+            .totals
+            .total,
+        1
+    );
+    h.live_fetch_finished(live, "");
+    for tab in [id, live, parked] {
+        assert!(!h.repo(tab).last_fetch.as_ref().unwrap().failed());
+    }
+    assert_eq!(h.state.workspace_overview.read_queue, [id, parked]);
 }
 
 fn review(h: &mut Harness, branches: Vec<BranchSyncPlan>) -> (u64, RepoId) {
@@ -316,6 +444,13 @@ fn the_real_store_fetches_once_per_repository_and_honors_the_review() {
     assert_eq!(preview.repositories.len(), 1, "{preview:?}");
     assert_eq!(preview.repositories[0].tabs.len(), 2);
     assert_eq!(preview.selected().count(), 3, "{preview:?}");
+    assert!(
+        store
+            .snapshot()
+            .repos
+            .iter()
+            .all(|tab| tab.last_fetch.as_ref().is_some_and(|last| !last.failed()))
+    );
     assert!(!linked.join("b.txt").exists());
     let repo = &preview.repositories[0];
     let index = repo
@@ -524,6 +659,31 @@ fn a_new_preview_rejects_replies_and_selections_from_an_old_review() {
         .is_empty()
     );
     assert_eq!(sync(&h).phase, SyncPhase::Review);
+}
+
+#[test]
+fn applying_refreshes_a_worktree_opened_from_the_review_and_later_parked() {
+    let mut h = Harness::new();
+    let mut b = branch("linked", false);
+    b.worktrees.push("/tmp/repo2".into());
+    let (generation, id) = review(&mut h, vec![b]);
+    let linked = h.tab(2);
+    let another = h.tab(3);
+    h.repo(another).common_dir = Some(Arc::from(Path::new("/shared")));
+    let unrelated = h.tab(4);
+    let job = step(
+        &mut h,
+        SyncAction::Apply {
+            generation,
+            selected: vec![(id, 0)],
+            unsaved: vec![],
+        },
+    )
+    .remove(0);
+    applied(&mut h, &job, BranchSyncResult::Updated);
+    assert!(h.state.workspace_overview.is_reading(linked));
+    assert!(h.state.workspace_overview.is_reading(another));
+    assert!(!h.state.workspace_overview.is_reading(unrelated));
 }
 
 #[test]

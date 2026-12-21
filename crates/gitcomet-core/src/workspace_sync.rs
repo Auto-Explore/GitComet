@@ -20,6 +20,7 @@ pub enum BranchSyncResult {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositorySyncPreview {
     pub common_dir: PathBuf,
+    pub fetch: Option<Result<(), String>>,
     pub branches: Vec<BranchSyncPlan>,
     pub issues: Vec<SyncIssue>,
 }

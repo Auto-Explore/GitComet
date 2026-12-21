@@ -952,7 +952,6 @@ fn remove_repo(
     // matter which of them (tab `x`, tab menu, picker row menu, close-others)
     // the user reached for.
     retire::retire_repository(state, repos, repo_id);
-    super::workspace_overview::forget(inputs, state, repo_id);
     let closed_repo = state.repos.remove(removed_repo_ix);
     state.bump_repo_tabs_rev();
     closed_repo.history_state.cancel_pending_reads();
@@ -977,6 +976,12 @@ fn remove_repo(
             state.active_repo = None;
         }
     }
+    effects.extend(super::workspace_overview::forget(
+        inputs,
+        repos,
+        state,
+        [repo_id],
+    ));
     effects.push(persist_session_effect(
         recent,
         state.active_repo,
@@ -1045,7 +1050,6 @@ pub(super) fn close_repos(
             recent.push(RecentRepoChange::Promote(repo.spec.workdir.clone()));
         }
         retire::retire_repository(state, repos, repo_id);
-        super::workspace_overview::forget(inputs, state, repo_id);
     }
 
     state.repos.retain(|repo| {
@@ -1077,6 +1081,12 @@ pub(super) fn close_repos(
         state.active_repo = None;
     }
 
+    effects.extend(super::workspace_overview::forget(
+        inputs,
+        repos,
+        state,
+        closing.into_keys(),
+    ));
     effects.push(persist_session_effect(
         recent,
         state.active_repo,

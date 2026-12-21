@@ -255,6 +255,62 @@ fn cancel_skips_the_rest_and_a_failure_does_not_stop_the_batch() {
 }
 
 #[test]
+fn closing_fetch_tabs_keeps_the_rest_running_with_a_surviving_linked_tab() {
+    for bulk in [false, true] {
+        let mut h = Harness::new();
+        let first = h.live(1);
+        let second = h.live(2);
+        let queued = h.tab(3);
+        let linked = h.tab(4);
+        let last = h.tab(5);
+        for id in [queued, linked] {
+            h.repo(id).common_dir = Some(Arc::from(Path::new("/shared")));
+        }
+        let effects = h.overview(WorkspaceOverviewMsg::FetchAll);
+        assert_eq!(live_fetches(&effects), [first, second]);
+        let effects = if bulk {
+            h.send(Msg::CloseRepos {
+                repo_ids: vec![first, second, queued],
+                activate_after: None,
+            })
+        } else {
+            let mut effects = h.send(Msg::CloseRepo { repo_id: queued });
+            effects.extend(h.send(Msg::CloseRepo { repo_id: first }));
+            effects.extend(h.send(Msg::CloseRepo { repo_id: second }));
+            effects
+        };
+        assert_eq!(handle_fetches(&effects), [linked, last]);
+        let generation = h.generation();
+        for repo_id in [linked, last] {
+            h.reply(WorkspaceOverviewReply::Fetched {
+                repo_id,
+                generation,
+                result: Ok(CommandOutput::empty_success("git fetch")),
+            });
+        }
+        let totals = h.state.workspace_overview.last_batch.unwrap();
+        assert_eq!((totals.total, totals.fetched, totals.skipped), (4, 2, 2));
+    }
+}
+
+#[test]
+fn opening_a_parked_tab_during_a_fetch_refreshes_its_live_tracking() {
+    let mut h = Harness::new();
+    let repo_id = h.tab(1);
+    h.overview(WorkspaceOverviewMsg::FetchAll);
+    h.repo(repo_id).open = Loadable::Ready(());
+    let effects = h.reply(WorkspaceOverviewReply::Fetched {
+        repo_id,
+        generation: h.generation(),
+        result: Ok(CommandOutput::empty_success("git fetch")),
+    });
+    assert!(effects.iter().any(|e| matches!(e, Effect::References(
+        crate::msg::ReferenceEffect::LoadUpstreamDivergence {repo_id: id}
+    ) if *id == repo_id)));
+    assert!(reads(&effects).is_empty());
+}
+
+#[test]
 fn a_stale_fetch_or_read_is_dropped() {
     let mut harness = Harness::new();
     let repo_id = harness.tab(1);
@@ -272,6 +328,7 @@ fn a_stale_fetch_or_read_is_dropped() {
         fetch.is_fetching(repo_id),
         "a reply from another batch is not this batch's"
     );
+    assert!(harness.repo(repo_id).last_fetch.is_none());
 
     let effects = harness.overview(WorkspaceOverviewMsg::Open);
     let (read_id, request) = reads(&effects)

@@ -249,6 +249,11 @@ impl GixRepo {
         }
         cancellation.check_cancelled()?;
         let notices = inspection.checkouts.issues;
+        let fetch = if let Some(reason) = fetched.issues.values().next() {
+            Some(Err(reason.clone()))
+        } else {
+            (!sources.eligible.is_empty()).then_some(Ok(()))
+        };
         issues.extend(fetched.issues.into_values());
         let issues = issues
             .into_iter()
@@ -260,6 +265,7 @@ impl GixRepo {
             .collect();
         Ok(RepositorySyncPreview {
             common_dir: self.common_dir_impl(),
+            fetch,
             branches,
             issues,
         })

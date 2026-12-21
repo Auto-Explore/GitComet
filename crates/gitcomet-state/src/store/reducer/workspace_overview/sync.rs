@@ -1,11 +1,16 @@
 use super::super::external_and_history::repo_externally_changed;
 use super::{
-    AppNotificationKind, AppState, Effect, ReducerInputs, WorkspaceOverviewEffect, is_live,
-    pump_reads, push_notification,
+    AppNotificationKind, AppState, Effect, FetchOutcome, LastFetch, ReducerInputs,
+    WorkspaceOverviewEffect, is_live, pump_reads, push_notification,
 };
+use crate::model::{RepoId, RepoState};
 use crate::msg::RepoExternalChange;
-use crate::workspace_sync::{SyncAction, SyncEffect, SyncPhase, SyncReply, SyncTab, WorkspaceSync};
+use crate::workspace_overview::WorkspaceOverviewState;
+use crate::workspace_sync::{
+    RepositoryStage, SyncAction, SyncEffect, SyncPhase, SyncReply, SyncTab, WorkspaceSync,
+};
 use gitcomet_core::workspace_sync::BranchSyncResult;
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 fn effects(jobs: Vec<SyncEffect>) -> Vec<Effect> {
@@ -31,6 +36,7 @@ pub(super) fn reduce(
             return Vec::new();
         }
         let generation = state.workspace_overview.next_request();
+        state.workspace_overview.last_batch = None;
         let tabs = state.repo_tab_order().into_iter().filter_map(|id| {
             let repo = state.repos.iter().find(|r| r.id == id)?;
             Some(SyncTab {
@@ -76,11 +82,96 @@ pub(super) fn reply(inputs: &ReducerInputs, state: &mut AppState, reply: SyncRep
     };
     let sync = Arc::make_mut(sync);
     let was = sync.phase;
+    let repo_id = reply.repo_id;
     if !sync.complete(reply) {
         return Vec::new();
     }
+    let group = sync.repositories.iter().find(|r| r.id == repo_id);
+    if let Some(RepositoryStage::Resolved(dir)) = group.map(|r| &r.stage)
+        && state
+            .repos
+            .iter()
+            .any(|r| r.id == repo_id && r.common_dir.is_none())
+    {
+        state
+            .workspace_overview
+            .reads
+            .entry(repo_id)
+            .or_default()
+            .resolved_dir = Some(dir.clone());
+    }
+    if was == SyncPhase::Previewing
+        && let Some(preview) = group.and_then(|r| r.preview())
+        && let Some(fetch) = &preview.fetch
+    {
+        let outcome = match fetch {
+            Ok(()) => FetchOutcome::Succeeded,
+            Err(error) => FetchOutcome::Failed(error.clone()),
+        };
+        let last = LastFetch {
+            at: inputs.now(),
+            outcome,
+        };
+        let common = preview.common_dir.clone();
+        for repo in &mut state.repos {
+            if state.workspace_overview.common_dir(repo) == Some(&common) {
+                repo.last_fetch = Some(last.clone());
+            }
+        }
+    }
     state.workspace_overview.rev = state.workspace_overview.rev.wrapping_add(1);
     advance(inputs, state, was)
+}
+
+fn refresh_targets(
+    overview: &WorkspaceOverviewState,
+    repos: &[RepoState],
+    applied: bool,
+) -> Vec<(RepoId, bool)> {
+    let Some(sync) = overview.sync.as_deref() else {
+        return Vec::new();
+    };
+    let mut ids = FxHashSet::default();
+    let mut shared = FxHashSet::default();
+    let mut files = FxHashSet::default();
+    for group in &sync.repositories {
+        if applied {
+            let mut changed = false;
+            for (plan, row) in group.entries() {
+                if matches!(
+                    row.result,
+                    Some(
+                        BranchSyncResult::Updated
+                            | BranchSyncResult::UpstreamFailed(_)
+                            | BranchSyncResult::Recovered
+                            | BranchSyncResult::RecoveryRequired(_)
+                    )
+                ) {
+                    files.extend(plan.worktrees.iter().map(|path| path.as_path()));
+                    changed = true;
+                }
+            }
+            if !changed {
+                continue;
+            }
+        }
+        ids.extend(group.tabs.iter().map(|tab| tab.repo_id));
+        if let Some(preview) = group.preview() {
+            shared.insert(preview.common_dir.as_path());
+        }
+    }
+    repos
+        .iter()
+        .filter_map(|tab| {
+            let working_files = files.contains(tab.spec.workdir.as_path());
+            (working_files
+                || ids.contains(&tab.id)
+                || overview
+                    .common_dir(tab)
+                    .is_some_and(|dir| shared.contains(dir)))
+            .then_some((tab.id, working_files))
+        })
+        .collect()
 }
 
 fn advance(inputs: &ReducerInputs, state: &mut AppState, was: SyncPhase) -> Vec<Effect> {
@@ -94,30 +185,6 @@ fn advance(inputs: &ReducerInputs, state: &mut AppState, was: SyncPhase) -> Vec<
     }
     let applied = sync.phase == SyncPhase::Finished
         && (was == SyncPhase::Applying || was == SyncPhase::Review);
-    let changed = |result: &Option<BranchSyncResult>| {
-        matches!(
-            result,
-            Some(
-                BranchSyncResult::Updated
-                    | BranchSyncResult::UpstreamFailed(_)
-                    | BranchSyncResult::Recovered
-                    | BranchSyncResult::RecoveryRequired(_)
-            )
-        )
-    };
-    let mut refresh = Vec::new();
-    for repo in &sync.repositories {
-        if applied && !repo.rows.iter().any(|row| changed(&row.result)) {
-            continue;
-        }
-        for tab in &repo.tabs {
-            let files = applied
-                && repo.entries().any(|(plan, row)| {
-                    changed(&row.result) && plan.worktrees.contains(&tab.workdir)
-                });
-            refresh.push((tab.repo_id, files));
-        }
-    }
     if applied {
         let totals = sync.totals();
         let kind = if totals.issues > 0 || totals.skipped > 0 {
@@ -133,7 +200,7 @@ fn advance(inputs: &ReducerInputs, state: &mut AppState, was: SyncPhase) -> Vec<
         );
     }
     let mut effects = Vec::new();
-    for (id, files) in refresh {
+    for (id, files) in refresh_targets(&state.workspace_overview, &state.repos, applied) {
         let Some(repo) = state.repos.iter().find(|r| r.id == id) else {
             continue;
         };

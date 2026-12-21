@@ -6,16 +6,16 @@
 use super::actions_emit_effects;
 use super::prepared::ReducerInputs;
 use super::util::push_notification;
-use crate::model::{AppNotificationKind, AppState, LoadKind, RepoId, RepositoryKey};
+use crate::model::{AppNotificationKind, AppState, LoadKind, RepoId, RepoState};
 use crate::msg::{Effect, ReferenceEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use crate::workspace_overview::{
-    BatchTotals, FetchOutcome, LastFetch, MAX_IN_FLIGHT, OverviewRead, WorkspaceFetch,
-    WorkspaceOverviewEffect, WorkspaceOverviewMsg, WorkspaceOverviewReply, is_live, short_error,
+    BatchTotals, FetchOutcome, LastFetch, MAX_IN_FLIGHT, WorkspaceFetch, WorkspaceOverviewEffect,
+    WorkspaceOverviewMsg, WorkspaceOverviewReply, is_live, short_error,
 };
 use gitcomet_core::error::Error;
 use gitcomet_core::services::CommandOutput;
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 
 mod sync;
@@ -27,27 +27,28 @@ pub(super) fn reduce(
     msg: WorkspaceOverviewMsg,
 ) -> Vec<Effect> {
     state.workspace_overview.rev = state.workspace_overview.rev.wrapping_add(1);
-    if state.workspace_overview.sync.is_some()
+    if let Some(sync) = &state.workspace_overview.sync
         && matches!(
             msg,
             WorkspaceOverviewMsg::FetchAll | WorkspaceOverviewMsg::Fetch { .. }
         )
     {
-        push_notification(
-            inputs,
-            state,
-            AppNotificationKind::Warning,
-            "Return to the repository list in Workspace Synchronizer before fetching.".into(),
-        );
-        return Vec::new();
+        if sync.running() || state.workspace_overview.open {
+            let reason = if sync.running() {
+                "Workspace Synchronizer is busy. Wait for it to finish or cancel pending work."
+            } else {
+                "Return to the repository list in Workspace Synchronizer before fetching."
+            };
+            push_notification(inputs, state, AppNotificationKind::Warning, reason.into());
+            return Vec::new();
+        }
+        state.workspace_overview.sync = None;
     }
     match msg {
         WorkspaceOverviewMsg::Sync(action) => sync::reduce(inputs, state, action),
         WorkspaceOverviewMsg::Open => open(state),
         WorkspaceOverviewMsg::Close => {
-            let overview = &mut state.workspace_overview;
-            overview.open = false;
-            overview.read_queue.clear();
+            state.workspace_overview.open = false;
             Vec::new()
         }
         WorkspaceOverviewMsg::FetchAll => {
@@ -55,8 +56,14 @@ pub(super) fn reduce(
             start_fetch(inputs, repos, state, order)
         }
         WorkspaceOverviewMsg::Fetch { repo_id } => {
+            let Some(repo) = state.repos.iter().find(|r| r.id == repo_id) else {
+                return Vec::new();
+            };
+            let key = state.workspace_overview.fetch_key(repo);
             if let Some(fetch) = state.workspace_overview.fetch.as_mut() {
-                if !fetch.cancelling && !fetch.is_queued(repo_id) && !fetch.is_fetching(repo_id) {
+                let id = fetch.representatives.get(&key).copied().unwrap_or(repo_id);
+                if !fetch.cancelling && !fetch.is_queued(id) && !fetch.is_fetching(id) {
+                    fetch.representatives.insert(key, repo_id);
                     fetch.queue.push_back(repo_id);
                     fetch.totals.total += 1;
                 }
@@ -85,17 +92,13 @@ fn open(state: &mut AppState) -> Vec<Effect> {
         ..
     } = state;
     overview.open = true;
+    if overview.sync.is_some() {
+        return Vec::new();
+    }
     let mut effects = Vec::new();
     for repo in repos.iter_mut() {
         if is_live(repo) {
-            if repo
-                .loads_in_flight
-                .request_background(LoadKind::UpstreamDivergence)
-            {
-                effects.push(Effect::References(
-                    ReferenceEffect::LoadUpstreamDivergence { repo_id: repo.id },
-                ));
-            }
+            effects.extend(refresh_tracking(repo));
         } else if !overview.is_reading(repo.id) {
             overview.read_queue.push_back(repo.id);
         }
@@ -125,14 +128,7 @@ fn pump_reads(state: &mut AppState) -> Vec<Effect> {
             continue;
         }
         let request = overview.next_request();
-        overview
-            .reads
-            .entry(repo_id)
-            .and_modify(|read| read.request = request)
-            .or_insert(OverviewRead {
-                request,
-                result: None,
-            });
+        overview.reads.entry(repo_id).or_default().request = request;
         overview.reads_in_flight.push(repo_id);
         effects.push(Effect::WorkspaceOverview(WorkspaceOverviewEffect::Read {
             repo_id,
@@ -143,15 +139,12 @@ fn pump_reads(state: &mut AppState) -> Vec<Effect> {
     effects
 }
 
-/// The key worktrees sharing a Git directory have in common.
-fn fetch_key(state: &AppState, repo_id: RepoId) -> Option<RepositoryKey> {
-    let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
-    match state.workspace_overview.readout(repo_id) {
-        Some(Ok(readout)) if repo.common_dir.is_none() => {
-            Some(RepositoryKey::CommonDir(readout.common_dir.clone()))
-        }
-        _ => Some(repo.repository_key()),
-    }
+fn refresh_tracking(repo: &mut RepoState) -> Option<Effect> {
+    repo.loads_in_flight
+        .request_background(LoadKind::UpstreamDivergence)
+        .then_some(Effect::References(
+            ReferenceEffect::LoadUpstreamDivergence { repo_id: repo.id },
+        ))
 }
 
 fn start_fetch(
@@ -171,11 +164,22 @@ fn start_fetch(
         }
         return Vec::new();
     }
-    let mut seen = FxHashSet::default();
-    let queue: VecDeque<_> = candidates
-        .into_iter()
-        .filter(|repo_id| fetch_key(state, *repo_id).is_some_and(|key| seen.insert(key)))
-        .collect();
+    let mut order = Vec::new();
+    let mut representatives = FxHashMap::default();
+    for id in candidates {
+        let Some(repo) = state.repos.iter().find(|r| r.id == id) else {
+            continue;
+        };
+        let key = state.workspace_overview.fetch_key(repo);
+        let representative = representatives.entry(key.clone()).or_insert_with(|| {
+            order.push(key);
+            id
+        });
+        if is_live(repo) && !repos.has_repository(representative) {
+            *representative = id;
+        }
+    }
+    let queue: VecDeque<_> = order.iter().map(|key| representatives[key]).collect();
     if queue.is_empty() {
         return Vec::new();
     }
@@ -183,6 +187,7 @@ fn start_fetch(
     let generation = overview.next_request();
     overview.fetch = Some(WorkspaceFetch {
         generation,
+        representatives,
         totals: BatchTotals {
             total: queue.len(),
             ..BatchTotals::default()
@@ -237,17 +242,17 @@ pub(super) fn fetch_finished(
     repo_id: RepoId,
     result: &Result<CommandOutput, Error>,
 ) -> Vec<Effect> {
-    record_last_fetch(inputs, state, repo_id, result);
+    let mut effects = record_last_fetch(inputs, state, repo_id, result);
     let in_batch = state
         .workspace_overview
         .fetch
         .as_ref()
         .is_some_and(|fetch| fetch.is_fetching(repo_id));
-    if !in_batch {
-        return Vec::new();
+    if in_batch {
+        count(state, repo_id, result);
+        effects.extend(pump_fetches(inputs, repos, state));
     }
-    count(state, repo_id, result);
-    pump_fetches(inputs, repos, state)
+    effects
 }
 
 fn record_last_fetch(
@@ -255,11 +260,30 @@ fn record_last_fetch(
     state: &mut AppState,
     repo_id: RepoId,
     result: &Result<CommandOutput, Error>,
-) {
-    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
-        repo.last_fetch = Some(LastFetch::from_result(inputs.now(), result));
+) -> Vec<Effect> {
+    let overview = &mut state.workspace_overview;
+    let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    let key = overview.fetch_key(repo);
+    let last = LastFetch::from_result(inputs.now(), result);
+    let mut effects = Vec::new();
+    for repo in &mut state.repos {
+        if overview.fetch_key(repo) != key {
+            continue;
+        }
+        repo.last_fetch = Some(last.clone());
+        if !is_live(repo) {
+            if !overview.read_queue.contains(&repo.id) {
+                overview.read_queue.push_back(repo.id);
+            }
+        } else if repo.id != repo_id {
+            effects.extend(refresh_tracking(repo));
+        }
     }
-    state.workspace_overview.rev = state.workspace_overview.rev.wrapping_add(1);
+    overview.rev = overview.rev.wrapping_add(1);
+    effects.extend(pump_reads(state));
+    effects
 }
 
 fn count(state: &mut AppState, repo_id: RepoId, result: &Result<CommandOutput, Error>) {
@@ -334,6 +358,9 @@ pub(super) fn reply(
                 .filter(|read| read.request == request)
             {
                 overview.reads_in_flight.retain(|id| *id != repo_id);
+                if result.is_ok() {
+                    read.resolved_dir = None;
+                }
                 read.result = Some(result.map_err(|error| short_error(&error)));
                 overview.rev = overview.rev.wrapping_add(1);
             }
@@ -344,43 +371,72 @@ pub(super) fn reply(
             generation,
             result,
         } => {
-            record_last_fetch(inputs, state, repo_id, &result);
-            let overview = &mut state.workspace_overview;
-            // Read the new counts once this fetch is done.
-            if state.repos.iter().any(|repo| repo.id == repo_id) && !overview.is_reading(repo_id) {
-                overview.read_queue.push_back(repo_id);
-            }
-            let mut effects = pump_reads(state);
             let current = state
                 .workspace_overview
                 .fetch
                 .as_ref()
                 .is_some_and(|fetch| fetch.generation == generation && fetch.is_fetching(repo_id));
-            if current {
-                count(state, repo_id, &result);
-                effects.extend(pump_fetches(inputs, repos, state));
+            if !current {
+                return Vec::new();
             }
+            let mut effects = record_last_fetch(inputs, state, repo_id, &result);
+            if let Some(repo) = state
+                .repos
+                .iter_mut()
+                .find(|r| r.id == repo_id && is_live(r))
+            {
+                effects.extend(refresh_tracking(repo));
+            }
+            count(state, repo_id, &result);
+            effects.extend(pump_fetches(inputs, repos, state));
             effects
         }
     }
 }
 
-/// A closed tab leaves the overview; its place in a batch counts as skipped.
-pub(super) fn forget(inputs: &ReducerInputs, state: &mut AppState, repo_id: RepoId) {
+pub(super) fn forget(
+    inputs: &ReducerInputs,
+    repos: &mut RepositoryRuntimes,
+    state: &mut AppState,
+    closed: impl IntoIterator<Item = RepoId>,
+) -> Vec<Effect> {
     let overview = &mut state.workspace_overview;
-    if let Some(sync) = &mut overview.sync {
-        std::sync::Arc::make_mut(sync).forget(repo_id);
-        overview.rev = overview.rev.wrapping_add(1);
+    let mut batch = overview.fetch.take();
+    for repo_id in closed {
+        if let Some(sync) = &mut overview.sync {
+            std::sync::Arc::make_mut(sync).forget(repo_id);
+            overview.rev = overview.rev.wrapping_add(1);
+        }
+        overview.reads.remove(&repo_id);
+        overview.read_queue.retain(|id| *id != repo_id);
+        overview.reads_in_flight.retain(|id| *id != repo_id);
+        let Some(fetch) = batch.as_mut() else {
+            continue;
+        };
+        if let Some(index) = fetch.queue.iter().position(|&id| id == repo_id) {
+            if let Some((key, representative)) = fetch
+                .representatives
+                .iter_mut()
+                .find(|(_, id)| **id == repo_id)
+                && let Some(other) = state
+                    .repos
+                    .iter()
+                    .filter(|r| overview.fetch_key(r) == *key)
+                    .max_by_key(|r| is_live(r))
+            {
+                *representative = other.id;
+                fetch.queue[index] = other.id;
+            } else {
+                fetch.queue.remove(index);
+                fetch.totals.skipped += 1;
+            }
+        } else if fetch.is_fetching(repo_id) {
+            fetch.in_flight.retain(|id| *id != repo_id);
+            fetch.totals.skipped += 1;
+        }
     }
-    overview.reads.remove(&repo_id);
-    overview.read_queue.retain(|id| *id != repo_id);
-    overview.reads_in_flight.retain(|id| *id != repo_id);
-    let Some(fetch) = overview.fetch.as_mut() else {
-        return;
-    };
-    let before = fetch.queue.len() + fetch.in_flight.len();
-    fetch.queue.retain(|id| *id != repo_id);
-    fetch.in_flight.retain(|id| *id != repo_id);
-    fetch.totals.skipped += before - fetch.queue.len() - fetch.in_flight.len();
-    finish_if_done(inputs, state);
+    overview.fetch = batch;
+    let mut effects = pump_reads(state);
+    effects.extend(pump_fetches(inputs, repos, state));
+    effects
 }

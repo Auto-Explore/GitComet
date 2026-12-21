@@ -807,6 +807,7 @@ fn preview_restricts_fetch_destinations_and_skips_failed_or_excluded_upstreams()
     );
     assert!(!ref_exists(&f.work, "refs/heads/injected"));
     assert!(!p.issues.is_empty());
+    assert!(matches!(&p.fetch, Some(Err(message)) if message.contains("offline")));
     run_git(
         &f.work,
         &["config", "--add", "remote.origin.fetch", "^refs/heads/main"],

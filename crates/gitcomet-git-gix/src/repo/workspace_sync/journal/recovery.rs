@@ -72,6 +72,7 @@ impl Storage {
         };
         Ok(Some(RepositorySyncPreview {
             common_dir: journal.common,
+            fetch: None,
             branches: vec![plan],
             issues: vec![SyncIssue {
                 worktree: None,

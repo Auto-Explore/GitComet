@@ -54,6 +54,7 @@ fn review_state(count: usize) -> Arc<AppState> {
         },
         RepositorySyncPreview {
             common_dir: "/tmp/overview/repo1/.git".into(),
+            fetch: None,
             branches: (0..count).map(branch).collect(),
             issues: vec![],
         },
@@ -178,6 +179,7 @@ fn review_focus_follows_a_repository_when_earlier_branches_appear(cx: &mut gpui:
         },
         RepositorySyncPreview {
             common_dir: "/tmp/overview/repo2/.git".into(),
+            fetch: None,
             branches: vec![linked],
             issues: vec![],
         },

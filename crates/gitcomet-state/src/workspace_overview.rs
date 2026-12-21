@@ -1,7 +1,9 @@
 //! The sync state of every repository in a window's workspace, and fetching
 //! them all in one batch. See `docs/workspace-overview.md`.
 
-use crate::model::{AppState, AutoFetchStatus, Loadable, RepoId, RepoIncomingState, RepoState};
+use crate::model::{
+    AppState, AutoFetchStatus, Loadable, RepoId, RepoIncomingState, RepoState, RepositoryKey,
+};
 use crate::msg::{InternalMsg, Msg};
 use crate::workspace_sync::{SyncAction, SyncEffect, SyncReply, WorkspaceSync};
 use gitcomet_core::domain::{HeadTracking, UpstreamDivergence};
@@ -70,10 +72,11 @@ pub struct OverviewReadout {
     pub common_dir: PathBuf,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct OverviewRead {
     pub(crate) request: u64,
     pub(crate) result: Option<Result<OverviewReadout, String>>,
+    pub(crate) resolved_dir: Option<PathBuf>,
 }
 
 /// Totals of one batch fetch.
@@ -112,6 +115,7 @@ impl BatchTotals {
 #[derive(Clone, Debug)]
 pub struct WorkspaceFetch {
     pub(crate) generation: u64,
+    pub(crate) representatives: FxHashMap<RepositoryKey, RepoId>,
     pub(crate) queue: VecDeque<RepoId>,
     pub(crate) in_flight: Vec<RepoId>,
     pub totals: BatchTotals,
@@ -154,6 +158,21 @@ impl WorkspaceOverviewState {
         self.reads.get(&repo_id)?.result.as_ref()
     }
 
+    pub(crate) fn common_dir<'a>(&'a self, repo: &'a RepoState) -> Option<&'a std::path::Path> {
+        repo.common_dir.as_deref().or_else(|| {
+            let read = self.reads.get(&repo.id)?;
+            read.resolved_dir
+                .as_deref()
+                .or_else(|| Some(read.result.as_ref()?.as_ref().ok()?.common_dir.as_path()))
+        })
+    }
+
+    pub(crate) fn fetch_key(&self, repo: &RepoState) -> RepositoryKey {
+        self.common_dir(repo)
+            .map(|path| RepositoryKey::CommonDir(path.to_owned()))
+            .unwrap_or_else(|| repo.repository_key())
+    }
+
     pub fn is_reading(&self, repo_id: RepoId) -> bool {
         self.reads_in_flight.contains(&repo_id) || self.read_queue.contains(&repo_id)
     }
@@ -170,6 +189,7 @@ impl WorkspaceOverviewState {
             OverviewRead {
                 request: 0,
                 result: Some(result),
+                resolved_dir: None,
             },
         );
     }
@@ -341,6 +361,10 @@ fn row(repo: &RepoState, overview: &WorkspaceOverviewState) -> OverviewRow {
         },
     };
     let fetch = overview.fetch.as_ref();
+    let representative = fetch
+        .and_then(|batch| batch.representatives.get(&overview.fetch_key(repo)))
+        .copied()
+        .unwrap_or(repo.id);
     OverviewRow {
         repo_id: repo.id,
         path: repo.spec.workdir.clone(),
@@ -350,8 +374,8 @@ fn row(repo: &RepoState, overview: &WorkspaceOverviewState) -> OverviewRow {
         dirty_files,
         last_fetch,
         live,
-        fetching: fetch.is_some_and(|fetch| fetch.is_fetching(repo.id)),
-        queued: fetch.is_some_and(|fetch| fetch.is_queued(repo.id)),
+        fetching: fetch.is_some_and(|fetch| fetch.is_fetching(representative)),
+        queued: fetch.is_some_and(|fetch| fetch.is_queued(representative)),
     }
 }
 
