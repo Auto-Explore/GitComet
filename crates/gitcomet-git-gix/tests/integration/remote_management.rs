@@ -12,6 +12,7 @@ use std::process::Command;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 mod scoped_pull;
+mod workspace_sync;
 
 // Local bare remotes require file protocol to be permitted.
 fn git_with_file_protocol(repo: &Path) -> Command {

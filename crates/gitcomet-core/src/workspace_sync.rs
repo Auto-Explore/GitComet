@@ -1,0 +1,42 @@
+use crate::domain::{CommitId, Upstream, UpstreamDivergence};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SyncFetchMode {
+    Interactive,
+    Background,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositorySyncPreview {
+    pub common_dir: PathBuf,
+    pub branches: Vec<BranchSyncPlan>,
+    pub issues: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BranchSyncPlan {
+    pub name: String,
+    pub local: CommitId,
+    pub worktrees: Vec<PathBuf>,
+    pub upstream: Option<Upstream>,
+    pub status: BranchSyncStatus,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BranchSyncStatus {
+    Ready(BranchTarget),
+    Current,
+    Ahead(usize),
+    Diverged(UpstreamDivergence),
+    Skipped(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BranchTarget {
+    pub commit: CommitId,
+    pub tracking_ref: String,
+    pub incoming: usize,
+    pub set_upstream: bool,
+    pub remote_stamp: u64,
+}

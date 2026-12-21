@@ -663,7 +663,7 @@ impl GixRepo {
     /// remote-tracking namespace, plus the negative refspecs that constrain
     /// them. Supplying these refspecs explicitly keeps `--prune` from applying
     /// to configured destinations such as `refs/tags/*` or `refs/notes/*`.
-    fn remote_tracking_fetch_refspecs(&self, remote_name: &str) -> Result<Vec<String>> {
+    pub(super) fn remote_tracking_fetch_refspecs(&self, remote_name: &str) -> Result<Vec<String>> {
         Ok(self
             .remote_fetch_refspecs(remote_name)?
             .into_prune_command_refspecs())
@@ -1998,17 +1998,16 @@ impl GixRepo {
 }
 
 /// A remote-tracking ref one remote's fetch refspecs write.
-struct TrackingRefOwner {
-    tracking_ix: usize,
-    remote: String,
-    /// The remote's ref it mirrors, e.g. `refs/heads/main`.
-    source: gix::bstr::BString,
+pub(super) struct TrackingRefOwner {
+    pub(super) tracking_ix: usize,
+    pub(super) remote: String,
+    pub(super) source: gix::bstr::BString,
 }
 
 /// Reverse-maps `tracking_refs` through every remote's fetch refspecs once,
 /// in remote order. A ref belongs to several remotes when their namespaces
 /// overlap, and to none when no refspec writes it.
-fn tracking_ref_owners(
+pub(super) fn tracking_ref_owners(
     repo: &gix::Repository,
     tracking_refs: &[(gix::refs::FullName, gix::ObjectId)],
     cancellation: &CancellationToken,

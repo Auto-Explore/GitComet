@@ -99,6 +99,7 @@ mod submodules;
 mod tags;
 mod text_attributes;
 mod text_decode;
+mod workspace_sync;
 mod worktrees;
 
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
@@ -1818,6 +1819,21 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.commit_with_identity_impl(message, identity, true, hooks)
+    }
+
+    fn preview_branch_sync(
+        &self,
+        mode: gitcomet_core::workspace_sync::SyncFetchMode,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::workspace_sync::RepositorySyncPreview> {
+        let _operation = self.operation_lease()?;
+        let preview = || self.preview_branch_sync_impl(cancellation);
+        match mode {
+            gitcomet_core::workspace_sync::SyncFetchMode::Interactive => preview(),
+            gitcomet_core::workspace_sync::SyncFetchMode::Background => {
+                crate::util::background::with_background_git(cancellation, preview)
+            }
+        }
     }
 
     fn fetch_all(&self, prune: bool) -> Result<CommandOutput> {

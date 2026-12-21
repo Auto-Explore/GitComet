@@ -1987,6 +1987,16 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    fn preview_branch_sync(
+        &self,
+        _mode: crate::workspace_sync::SyncFetchMode,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::workspace_sync::RepositorySyncPreview> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "This backend cannot preview workspace updates.",
+        )))
+    }
+
     fn fetch_all(&self, _prune: bool) -> Result<CommandOutput>;
     fn fetch_all_background(
         &self,

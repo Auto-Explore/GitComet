@@ -1,0 +1,286 @@
+use super::{
+    GitBackend, GixBackend, configure_repo_with_user, git_remote_url, init_work_repo_with_remote,
+    ref_exists, run_git, run_git_capture,
+};
+use gitcomet_core::services::{CancellationToken, GitRepository};
+use gitcomet_core::workspace_sync::{BranchSyncStatus, RepositorySyncPreview, SyncFetchMode};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    remote: PathBuf,
+    work: PathBuf,
+    writer: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
+        let writer = dir.path().join("writer");
+        run_git(
+            dir.path(),
+            &["clone", "-q", &git_remote_url(&remote), "writer"],
+        );
+        configure_repo_with_user(&writer);
+        Self {
+            dir,
+            remote,
+            work,
+            writer,
+        }
+    }
+
+    fn advance(&self) {
+        fs::write(self.writer.join("incoming"), "new\n").unwrap();
+        run_git(&self.writer, &["add", "incoming"]);
+        run_git(&self.writer, &["commit", "-qm", "incoming"]);
+        run_git(&self.writer, &["push", "-q", "origin", "main"]);
+    }
+
+    fn repo(&self) -> std::sync::Arc<dyn GitRepository> {
+        GixBackend.open(&self.work).unwrap()
+    }
+
+    fn preview(&self) -> RepositorySyncPreview {
+        self.repo()
+            .preview_branch_sync(SyncFetchMode::Interactive, &CancellationToken::new())
+            .unwrap()
+    }
+}
+
+fn tip(path: &Path, branch: &str) -> String {
+    run_git_capture(path, &["rev-parse", branch])
+        .trim()
+        .to_owned()
+}
+
+fn status<'a>(preview: &'a RepositorySyncPreview, name: &str) -> &'a BranchSyncStatus {
+    &preview
+        .branches
+        .iter()
+        .find(|b| b.name == name)
+        .unwrap()
+        .status
+}
+
+#[test]
+fn preview_verifies_unchanged_tracking_refs_and_does_not_move_local_branches() {
+    let f = Fixture::new();
+    let before = tip(&f.work, "main");
+    run_git(&f.work, &["branch", "--track", "another", "origin/main"]);
+    run_git(&f.work, &["branch", "private"]);
+    f.advance();
+    run_git(&f.work, &["fetch", "origin"]);
+    let p = f.preview();
+    assert_eq!(p.branches.len(), 3);
+    for name in ["main", "another"] {
+        let BranchSyncStatus::Ready(target) = status(&p, name) else {
+            panic!("{p:?}")
+        };
+        assert_eq!(target.incoming, 1);
+        assert_eq!(target.commit.as_ref(), tip(&f.remote, "main"));
+        assert!(!target.set_upstream);
+        assert_eq!(tip(&f.work, name), before);
+    }
+    assert!(matches!(
+        status(&p, "private"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert!(!f.work.join("incoming").exists());
+}
+
+#[test]
+fn preview_ignores_stale_deleted_upstream_even_without_pruning() {
+    let f = Fixture::new();
+    f.advance();
+    run_git(&f.work, &["fetch", "origin"]);
+    run_git(&f.remote, &["update-ref", "-d", "refs/heads/main"]);
+    let p = f.preview();
+    assert!(matches!(status(&p, "main"), BranchSyncStatus::Skipped(_)));
+    assert!(ref_exists(&f.work, "refs/remotes/origin/main"));
+    assert_eq!(
+        run_git_capture(&f.work, &["config", "branch.main.merge"]).trim(),
+        "refs/heads/main"
+    );
+}
+
+#[test]
+fn preview_offers_only_unique_fresh_suggestions_and_never_configures_them() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "--unset-upstream"]);
+    f.advance();
+    let p = f.preview();
+    assert!(matches!(status(&p, "main"), BranchSyncStatus::Ready(t) if t.set_upstream));
+    assert!(
+        run_git_capture(
+            &f.work,
+            &["for-each-ref", "--format=%(upstream)", "refs/heads/main"]
+        )
+        .trim()
+        .is_empty()
+    );
+    let other = f.dir.path().join("other");
+    run_git(
+        &f.work,
+        &["remote", "add", "other", &git_remote_url(&other)],
+    );
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    run_git(
+        f.dir.path(),
+        &["clone", "-q", "--bare", &git_remote_url(&f.remote), "other"],
+    );
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+}
+
+#[test]
+fn preview_restricts_fetch_destinations_and_skips_failed_or_excluded_upstreams() {
+    let f = Fixture::new();
+    f.advance();
+    run_git(
+        &f.work,
+        &[
+            "remote",
+            "add",
+            "offline",
+            &git_remote_url(&f.dir.path().join("offline")),
+        ],
+    );
+    run_git(
+        &f.work,
+        &[
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "+refs/heads/main:refs/heads/injected",
+        ],
+    );
+    run_git(&f.work, &["config", "fetch.prune", "true"]);
+    let p = f.preview();
+    assert!(
+        matches!(status(&p, "main"), BranchSyncStatus::Ready(_)),
+        "{p:?}"
+    );
+    assert!(!ref_exists(&f.work, "refs/heads/injected"));
+    assert!(!p.issues.is_empty());
+    run_git(
+        &f.work,
+        &["config", "--add", "remote.origin.fetch", "^refs/heads/main"],
+    );
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    run_git(
+        &f.work,
+        &[
+            "config",
+            "--fixed-value",
+            "--unset-all",
+            "remote.origin.fetch",
+            "^refs/heads/main",
+        ],
+    );
+    run_git(&f.work, &["config", "remote.origin.skipFetchAll", "true"]);
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+}
+
+#[test]
+fn preview_never_updates_a_local_branch_through_a_symbolic_tracking_reference() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "keep"]);
+    run_git(
+        &f.work,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/main",
+            "refs/heads/keep",
+        ],
+    );
+    let old = tip(&f.work, "keep");
+    f.advance();
+    let preview = f.preview();
+    assert_eq!(tip(&f.work, "keep"), old);
+    assert!(matches!(
+        status(&preview, "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+}
+
+#[test]
+fn preview_distinguishes_ahead_diverged_and_current_branches_in_parked_repository() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "--track", "unchanged", "origin/main"]);
+    run_git(&f.work, &["commit", "--allow-empty", "-qm", "mine"]);
+    let repo = f.repo();
+    let background = || {
+        repo.preview_branch_sync(SyncFetchMode::Background, &CancellationToken::new())
+            .unwrap()
+    };
+    let first = background();
+    assert_eq!(status(&first, "main"), &BranchSyncStatus::Ahead(1));
+    assert_eq!(status(&first, "unchanged"), &BranchSyncStatus::Current);
+    f.advance();
+    let second = background();
+    let BranchSyncStatus::Diverged(counts) = status(&second, "main") else {
+        panic!("{second:?}")
+    };
+    assert_eq!((counts.ahead, counts.behind), (1, 1));
+    assert!(matches!(
+        status(&second, "unchanged"),
+        BranchSyncStatus::Ready(_)
+    ));
+}
+
+#[test]
+fn preview_reports_symbolic_heads_without_hiding_ordinary_branches() {
+    let f = Fixture::new();
+    run_git(
+        &f.work,
+        &["symbolic-ref", "refs/heads/alias", "refs/heads/main"],
+    );
+    f.advance();
+    let preview = f.preview();
+    assert!(matches!(
+        status(&preview, "main"),
+        BranchSyncStatus::Ready(_)
+    ));
+    assert!(
+        preview.issues.iter().any(|issue| issue.contains("alias")),
+        "{preview:?}"
+    );
+    assert_eq!(preview.branches.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn preview_does_not_use_a_lossy_branch_name_to_update_a_ref() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let f = Fixture::new();
+    fs::write(
+        f.work
+            .join(".git/refs/heads")
+            .join(OsStr::from_bytes(b"bad\xff")),
+        tip(&f.work, "main"),
+    )
+    .unwrap();
+    f.advance();
+    let preview = f.preview();
+    assert!(matches!(
+        status(&preview, "main"),
+        BranchSyncStatus::Ready(_)
+    ));
+    assert!(!preview.issues.is_empty());
+    assert_eq!(preview.branches.len(), 1);
+}

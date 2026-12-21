@@ -54,6 +54,7 @@ pub mod text_search;
 pub mod text_utils;
 pub mod url_encoding;
 pub mod word_diff;
+pub mod workspace_sync;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
