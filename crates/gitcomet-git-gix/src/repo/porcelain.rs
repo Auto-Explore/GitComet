@@ -32,8 +32,6 @@ enum BranchHold {
     Operation,
 }
 
-/// Git's `branch_checked_out` for HEAD, rebase and bisect; branches a
-/// `rebase --update-refs` will rewrite are not counted.
 fn worktree_branch_hold(
     repo: &gix::Repository,
     branch_ref_name: &str,
@@ -45,21 +43,29 @@ fn worktree_branch_hold(
         return Ok(Some(BranchHold::Head));
     }
     let git_dir = repo.git_dir();
-    let state_names = |path: PathBuf, expected: &str| {
-        std::fs::read_to_string(path).is_ok_and(|text| text.trim() == expected)
+    let state_names = |path: &str, expected: &str| -> Result<bool> {
+        match fs::read(git_dir.join(path)) {
+            Ok(data) => Ok(data.lines().any(|line| line == expected.as_bytes())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     };
-    let rebasing = ["rebase-merge", "rebase-apply"]
-        .into_iter()
-        .any(|dir| state_names(git_dir.join(dir).join("head-name"), branch_ref_name));
-    let bisecting = branch_ref_name
-        .strip_prefix("refs/heads/")
-        .is_some_and(|branch| state_names(git_dir.join("BISECT_START"), branch));
-    Ok((rebasing || bisecting).then_some(BranchHold::Operation))
+    // Rebase --update-refs reserves additional branches while HEAD is detached.
+    let held = state_names("rebase-merge/head-name", branch_ref_name)?
+        || state_names("rebase-apply/head-name", branch_ref_name)?
+        || state_names("rebase-merge/update-refs", branch_ref_name)?
+        || state_names(
+            "BISECT_START",
+            branch_ref_name
+                .strip_prefix("refs/heads/")
+                .unwrap_or(branch_ref_name),
+        )?;
+    Ok(held.then_some(BranchHold::Operation))
 }
 
 /// The worktree holding a local branch, straight from worktree metadata.
 enum WorktreeHoldingBranch {
-    /// Working directory; validate with `validated_worktree_workdir` before use.
+    /// Working directory; validate with `validated_worktree` before use.
     Workdir(PathBuf),
     /// Private git dir of a linked worktree whose workdir cannot be resolved.
     Unresolved(PathBuf),
@@ -77,16 +83,35 @@ fn branch_in_use_worktree_path(
     repo: &gix::Repository,
     branch: &str,
 ) -> Result<Option<WorktreeHoldingBranch>> {
+    find_branch_holder(repo, branch, false)
+}
+
+fn find_branch_holder(
+    repo: &gix::Repository,
+    branch: &str,
+    require_unique: bool,
+) -> Result<Option<WorktreeHoldingBranch>> {
     // `worktrees()` only lists linked worktrees, so start from the owner repo to
     // include the main worktree even when GitComet is opened from a linked one.
     let owner_repo = repo
         .main_repo()
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix main_repo: {e}"))))?;
     let branch_ref_name = local_branch_ref_name(branch);
-    if let Some(workdir) = owner_repo.workdir()
-        && worktree_branch_hold(&owner_repo, branch_ref_name.as_str())?.is_some()
+    let holds_branch = |repo: &gix::Repository| match worktree_branch_hold(repo, &branch_ref_name)?
     {
-        return Ok(Some(WorktreeHoldingBranch::Workdir(workdir.to_path_buf())));
+        Some(BranchHold::Operation) if require_unique => Err(Error::new(ErrorKind::Backend(
+            format!("Finish the Git operation using {branch} first."),
+        ))),
+        hold => Ok(hold.is_some()),
+    };
+    let mut holder = None;
+    if let Some(workdir) = owner_repo.workdir()
+        && holds_branch(&owner_repo)?
+    {
+        holder = Some(WorktreeHoldingBranch::Workdir(workdir.to_path_buf()));
+        if !require_unique {
+            return Ok(holder);
+        }
     }
 
     let worktrees = owner_repo
@@ -102,12 +127,19 @@ fn branch_in_use_worktree_path(
             .map_err(|e| {
                 Error::new(ErrorKind::Backend(format!("gix open linked worktree: {e}")))
             })?;
-        if worktree_branch_hold(&linked_repo, branch_ref_name.as_str())?.is_some() {
-            return Ok(Some(worktree));
+        if holds_branch(&linked_repo)? {
+            if !require_unique {
+                return Ok(Some(worktree));
+            }
+            if holder.replace(worktree).is_some() {
+                return Err(Error::new(ErrorKind::Backend(
+                    "Checked out in multiple worktrees.".into(),
+                )));
+            }
         }
     }
 
-    Ok(None)
+    Ok(holder)
 }
 
 fn cannot_force_update_branch_error(command: &str, branch: &str, worktree: &Path) -> Error {
@@ -555,7 +587,7 @@ impl GixRepo {
         }
     }
 
-    fn is_own_workdir(&self, path: &Path) -> bool {
+    pub(super) fn is_own_workdir(&self, path: &Path) -> bool {
         path == self.spec.workdir
             || canonicalize_or_original(path.to_path_buf())
                 == canonicalize_or_original(self.spec.workdir.clone())
@@ -564,12 +596,12 @@ impl GixRepo {
     /// Canonical workdir of a worktree holding `branch`, proven to belong to
     /// this repository. Worktree metadata is untrusted input: git runs in this
     /// path and the app opens it as a tab.
-    fn validated_worktree_workdir(
+    fn validated_worktree(
         &self,
         repo: &gix::Repository,
         worktree: WorktreeHoldingBranch,
         branch: &str,
-    ) -> Result<PathBuf> {
+    ) -> Result<(PathBuf, gix::Repository)> {
         let WorktreeHoldingBranch::Workdir(path) = worktree else {
             return Err(Error::new(ErrorKind::Backend(format!(
                 "the worktree holding branch '{branch}' at '{}' is inaccessible",
@@ -583,7 +615,8 @@ impl GixRepo {
                 path.display()
             ))));
         }
-        let holder = crate::open::open_worktree_repo(&path).map_err(|e| {
+        let holder = crate::open::open_worktree_repo_with(&path, repo.open_options().permissions)
+            .map_err(|e| {
             crate::open::map_open_error(e, "gix open worktree holding branch", &path)
         })?;
         let same_repo = canonicalize_or_original(holder.common_dir().to_path_buf())
@@ -594,7 +627,7 @@ impl GixRepo {
                 path.display()
             ))));
         }
-        Ok(path)
+        Ok((path, holder))
     }
 
     pub(super) fn branch_checked_out_in_other_worktree_impl(
@@ -609,8 +642,18 @@ impl GixRepo {
         if matches!(&worktree, WorktreeHoldingBranch::Workdir(path) if self.is_own_workdir(path)) {
             return Ok(None);
         }
-        let path = self.validated_worktree_workdir(&repo, worktree, name)?;
+        let (path, _) = self.validated_worktree(&repo, worktree, name)?;
         Ok((!self.is_own_workdir(&path)).then_some(path))
+    }
+
+    pub(super) fn unique_branch_holder(
+        &self,
+        repo: &gix::Repository,
+        name: &str,
+    ) -> Result<Option<(PathBuf, gix::Repository)>> {
+        find_branch_holder(repo, name, true)?
+            .map(|worktree| self.validated_worktree(repo, worktree, name))
+            .transpose()
     }
 
     pub(super) fn rename_branch_force_impl(&self, old_name: &str, new_name: &str) -> Result<()> {
@@ -656,7 +699,7 @@ impl GixRepo {
 
         let repo = self.reopen_repo()?;
         if let Some(worktree) = branch_in_use_worktree_path(&repo, old_name)? {
-            let path = self.validated_worktree_workdir(&repo, worktree, old_name)?;
+            let (path, _) = self.validated_worktree(&repo, worktree, old_name)?;
             if self.is_own_workdir(&path) {
                 return Err(Error::new(ErrorKind::Backend(format!(
                     "branch '{old_name}' is unexpectedly still checked out here"

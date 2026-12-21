@@ -655,6 +655,46 @@ reopens during a conversion needs a new request.
 Tags on the remote can change after a preview. GitComet leaves conflicting
 tags untouched.
 
+## Push a branch or part of one
+
+Right-click another local branch and choose **Update or push** → **Push
+branch**. For a branch checked out in another worktree, you can also
+right-click that worktree and open **Local branch** first. GitComet pushes
+the committed tip to the configured upstream. Staged and unstaged changes
+stay in the worktree. The command palette's **Push Branch** opens a branch
+picker.
+
+The arrow in each menu row points from the source to the destination.
+For a branch without an upstream, **Push branch** opens a dialog. Choose
+the remote and remote branch, then select **Push** to publish the branch
+and save its upstream. Cancel to leave both branches unchanged. The
+checks below run against the destination you choose there.
+If saving fails, the commits are already on the remote. Use **Set upstream
+branch** to finish linking the branch. If a previously configured upstream
+has disappeared, use **Change upstream branch** to switch or unlink it.
+
+To publish only part of the current branch, right-click one of its commits in
+the history and choose **Push up to here**. GitComet pushes that commit and
+its ancestors and keeps newer commits local, so you can finish them before
+anyone sees them. Merge commits work too.
+
+Both pushes refuse to drop commits. When the loaded history shows that a
+commit is already published or that the remote has commits the push would
+drop, the menu explains why the action is disabled. GitComet checks ancestry
+again before pushing, even when only part of the history has loaded. This
+check uses the parents recorded in each commit because local replacements
+and grafts stay in your repository.
+If the branch, upstream or push destinations change, reopen the menu.
+GitComet reads them again right before it pushes. A git-annex adjusted
+branch is never pushed this way.
+If the remote branch has moved since your last fetch, fetch again and
+integrate its changes before retrying. Git runs `pre-push` hooks, including
+Git LFS uploads.
+
+If Git is configured with `push.recurseSubmodules=only`, it skips the
+parent repository. GitComet asks you to change that setting before
+publishing a branch.
+
 ## Unpushed submodule commits
 
 Before a push, GitComet checks the commits it would publish for submodule
@@ -671,10 +711,14 @@ push stops before Git runs and a prompt names the submodules and commits:
 - **Push anyway** runs your push as asked without the check. A sign-in
   prompt for that push keeps the choice; cancelling the sign-in ends it.
 
-Every push runs this check: Push, Push after commit, the first push of a
-branch, force pushes, pushes with tags and the push at the end of a Git Flow
-command. Only first-level submodules whose checkouts are initialized are
-checked. If the check itself fails, the push goes ahead.
+**Push branch** checks the branch you chose. **Push up to here** checks
+only through the selected commit. The check also runs for Push, Push after
+commit, the first push of a branch, force pushes, pushes with tags and the
+push at the end of a Git Flow command. Only first-level submodules whose
+checkouts are initialized are checked. For a branch checked out in another
+worktree, the check and the submodule push run there, because each worktree
+has its own submodule checkouts. If that worktree cannot be opened, the push
+stops. If the check itself fails, the push goes ahead.
 
 ## Submodule checkouts
 

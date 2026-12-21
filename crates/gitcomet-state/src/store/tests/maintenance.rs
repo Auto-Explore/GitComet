@@ -6,9 +6,9 @@ use gitcomet_core::services::{GitRepository, Result};
 use std::sync::atomic::AtomicU64;
 
 /// A repository whose only real answer is its shared git directory.
-struct CommonDirRepo {
-    spec: RepoSpec,
-    common_dir: PathBuf,
+pub(super) struct CommonDirRepo {
+    pub(super) spec: RepoSpec,
+    pub(super) common_dir: PathBuf,
 }
 
 fn unsupported<T>() -> Result<T> {

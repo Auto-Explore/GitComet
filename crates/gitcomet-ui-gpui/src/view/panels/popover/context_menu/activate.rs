@@ -1146,14 +1146,13 @@ impl PopoverHost {
                 match request {
                     PushRequest::Push => self.store.dispatch(Msg::Push { repo_id }),
                     PushRequest::SetUpstream { remote } => {
-                        let anchor = self.popover_anchor_point();
                         self.open_popover_at(
                             PopoverKind::PushSetUpstreamPrompt {
                                 repo_id,
                                 remote: remote.to_owned(),
-                                configure_only_for: None,
+                                target: None,
                             },
-                            anchor,
+                            self.popover_anchor_point(),
                             window,
                             cx,
                         );
@@ -1161,21 +1160,6 @@ impl PopoverHost {
                     }
                     PushRequest::NoRemotes | PushRequest::NotReady => {}
                 }
-            }
-            ContextMenuAction::SetUpstreamBranch {
-                repo_id,
-                branch,
-                upstream,
-            } => {
-                self.store.dispatch(Msg::SetUpstreamBranch {
-                    repo_id,
-                    branch,
-                    upstream,
-                });
-            }
-            ContextMenuAction::UnsetUpstreamBranch { repo_id, branch } => {
-                self.store
-                    .dispatch(Msg::UnsetUpstreamBranch { repo_id, branch });
             }
             ContextMenuAction::LoadInteractiveRebaseSetup { repo_id, base } => {
                 self.store
@@ -1510,6 +1494,12 @@ impl PopoverHost {
             }
             ContextMenuAction::DeleteTag { repo_id, name } => {
                 self.store.dispatch(Msg::DeleteTag { repo_id, name });
+            }
+            ContextMenuAction::BranchOp { repo_id, op } => {
+                if let Some(prompt) = op.and_then(|op| self.run_branch_op(repo_id, op)) {
+                    self.open_popover_centered(prompt, window, cx);
+                    return;
+                }
             }
             ContextMenuAction::PushTag {
                 repo_id,

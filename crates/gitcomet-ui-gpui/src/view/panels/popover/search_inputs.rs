@@ -949,12 +949,7 @@ impl PopoverHost {
     }
 }
 
-/// True when the branch picker should offer refs beyond branches (HEAD, tags)
-/// and accept a free-form ref typed into the search box.
-/// Which ref list the popover in hand is showing. The prompts that branch from a
-/// ref offer HEAD and tags as well; delete and rebase-onto list branches alone
-/// and cannot offer the one that is checked out.
-fn ref_rows_spec(this: &PopoverHost) -> branch_picker::RefRowsSpec {
+pub(super) fn ref_rows_spec(this: &PopoverHost) -> branch_picker::RefRowsSpec {
     match &this.popover {
         Some(PopoverKind::CreateBranchFromRefPrompt { .. })
         | Some(PopoverKind::Repo {
@@ -964,6 +959,17 @@ fn ref_rows_spec(this: &PopoverHost) -> branch_picker::RefRowsSpec {
         Some(PopoverKind::BranchPicker {
             purpose: BranchPickerPurpose::Delete | BranchPickerPurpose::RebaseOnto,
         }) => branch_picker::RefRowsSpec::branches(true),
+        // A bare repository's HEAD branch is checked out nowhere.
+        Some(PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::FastForward,
+        }) => branch_picker::RefRowsSpec::fast_forward(
+            this.active_repo().is_some_and(RepoState::is_bare),
+        ),
+        Some(PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::Push,
+        }) => branch_picker::RefRowsSpec::branches(
+            !this.active_repo().is_some_and(RepoState::is_bare),
+        ),
         _ => branch_picker::RefRowsSpec::branches(false),
     }
 }

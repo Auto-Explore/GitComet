@@ -61,7 +61,7 @@ impl PopoverHost {
             let kind = PopoverKind::PushSetUpstreamPrompt {
                 repo_id,
                 remote: request.remote.clone(),
-                configure_only_for: None,
+                target: None,
             };
             match anchor {
                 Some(anchor) => self.open_popover_at(kind, anchor, window, cx),
@@ -200,7 +200,7 @@ impl PopoverHost {
             }
             PopoverKind::PushSetUpstreamPrompt {
                 repo_id,
-                configure_only_for: None,
+                target: None,
                 ..
             } => {
                 let pending = self.pending_tag_push.as_ref()?;

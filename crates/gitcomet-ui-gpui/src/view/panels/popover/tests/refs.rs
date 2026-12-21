@@ -1,5 +1,7 @@
 use super::branch::{create_tracking_store, wait_until};
 use super::*;
+use gitcomet_core::domain::Upstream;
+use gitcomet_state::msg::BranchOp;
 
 fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
@@ -1373,6 +1375,13 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             })
             .expect("expected branch context menu model");
 
+        let updates = model.submenu(&format!("Update or push “{branch_name}”"));
+        assert_eq!(
+            updates.entry_labels(),
+            ["Fast-forward to upstream", "Fetch and fast-forward", "Push branch"]
+        );
+        assert!(!model.entry_labels().contains(&"Fetch and fast-forward"));
+
         let pull_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
@@ -1895,8 +1904,11 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
         ));
         assert!(matches!(
             action("Set as tracking upstream"),
-            Some(ContextMenuAction::SetUpstreamBranch {
-                upstream: Upstream { remote, branch },
+            Some(ContextMenuAction::BranchOp {
+                op: Some(BranchOp::SetUpstream {
+                    upstream: Upstream { remote, branch },
+                    ..
+                }),
                 ..
             }) if remote == "team/alice" && branch == "main"
         ));
@@ -2087,9 +2099,9 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
 
         match enabled_entry {
             Some((
-                ContextMenuAction::UnsetUpstreamBranch {
+                ContextMenuAction::BranchOp {
                     repo_id: rid,
-                    branch,
+                    op: Some(BranchOp::UnsetUpstream { branch }),
                 },
                 disabled,
             )) => {
@@ -2097,7 +2109,7 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                 assert_eq!(branch, "feature/local");
                 assert!(!disabled);
             }
-            _ => panic!("expected enabled UnsetUpstreamBranch entry"),
+            _ => panic!("expected enabled unlink upstream entry"),
         }
 
         let disabled_model = view
@@ -2128,9 +2140,9 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
 
         match disabled_entry {
             Some((
-                ContextMenuAction::UnsetUpstreamBranch {
+                ContextMenuAction::BranchOp {
                     repo_id: rid,
-                    branch,
+                    op: Some(BranchOp::UnsetUpstream { branch }),
                 },
                 disabled,
             )) => {
@@ -2138,7 +2150,7 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                 assert_eq!(branch, "feature/local");
                 assert!(disabled);
             }
-            _ => panic!("expected disabled UnsetUpstreamBranch entry"),
+            _ => panic!("expected disabled unlink upstream entry"),
         }
     });
 }
@@ -2221,10 +2233,9 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
 
         match set_entry {
             Some((
-                ContextMenuAction::SetUpstreamBranch {
+                ContextMenuAction::BranchOp {
                     repo_id: rid,
-                    branch,
-                    upstream,
+                    op: Some(BranchOp::SetUpstream { branch, upstream }),
                 },
                 disabled,
             )) => {
@@ -2234,7 +2245,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
                 assert_eq!(upstream.branch, "feature/awesome");
                 assert!(!disabled);
             }
-            _ => panic!("expected enabled SetUpstreamBranch entry"),
+            _ => panic!("expected enabled set upstream entry"),
         }
 
         let unlink_entry = model.items.iter().find_map(|item| match item {

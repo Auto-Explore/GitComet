@@ -4,6 +4,7 @@ use super::super::auth::{
 };
 use super::*;
 use crate::model::{AppNotificationKind, DiagnosticKind};
+use crate::msg::BranchOp;
 use crate::msg::RepoCommandKind;
 use gitcomet_core::auth::SSH_PASSPHRASE_PROMPT_MARKER;
 use gitcomet_core::domain::FileStatusKind;
@@ -645,19 +646,19 @@ fn summarize_command_failure_covers_error_labels() {
             "Push",
         ),
         (
-            RepoCommandKind::SetUpstreamBranch {
+            RepoCommandKind::BranchOp(BranchOp::SetUpstream {
                 branch: "main".into(),
                 upstream: Upstream {
                     remote: "origin".into(),
                     branch: "main".into(),
                 },
-            },
+            }),
             "Set as tracking upstream",
         ),
         (
-            RepoCommandKind::UnsetUpstreamBranch {
+            RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
                 branch: "main".into(),
-            },
+            }),
             "Unlink upstream branch",
         ),
         (
@@ -985,13 +986,13 @@ fn summarize_command_success_covers_status_variants() {
     );
 
     let (_, set_upstream_summary) = summarize_command(
-        &RepoCommandKind::SetUpstreamBranch {
+        &RepoCommandKind::BranchOp(BranchOp::SetUpstream {
             branch: "feature".into(),
             upstream: Upstream {
                 remote: "origin".into(),
                 branch: "feature".into(),
             },
-        },
+        }),
         &command_output(
             "git branch --set-upstream-to origin/feature feature",
             "",
@@ -1006,9 +1007,9 @@ fn summarize_command_success_covers_status_variants() {
     );
 
     let (_, unset_upstream_summary) = summarize_command(
-        &RepoCommandKind::UnsetUpstreamBranch {
+        &RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
             branch: "feature".into(),
-        },
+        }),
         &command_output("git branch --unset-upstream feature", "", ""),
         true,
         None,

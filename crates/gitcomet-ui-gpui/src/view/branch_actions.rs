@@ -130,10 +130,7 @@ impl<'a> BranchActions<'a> {
         }
         let local = self.local.ok_or(REPOSITORY_LOADING_REASON)?;
         if let Some(upstream) = &local.upstream {
-            let remotes = self.repo.remotes.ready().ok_or(REPOSITORY_LOADING_REASON)?;
-            if !remotes.iter().any(|r| r.name == upstream.remote) {
-                return Err("The configured upstream remote is unavailable");
-            }
+            require_upstream_remote(self.repo, upstream)?;
             return Ok(TagDestination {
                 local,
                 remote: &upstream.remote,
@@ -192,6 +189,17 @@ struct TagDestination<'a> {
     remote: &'a str,
     target: &'a str,
     configure: bool,
+}
+
+pub(super) fn require_upstream_remote(
+    repo: &RepoState,
+    upstream: &Upstream,
+) -> Result<(), &'static str> {
+    let remotes = repo.remotes.ready().ok_or(REPOSITORY_LOADING_REASON)?;
+    if !remotes.iter().any(|remote| remote.name == upstream.remote) {
+        return Err("The configured upstream remote is unavailable");
+    }
+    Ok(())
 }
 
 pub(super) fn upstream_is_live(repo: &RepoState, upstream: Option<&Upstream>) -> bool {

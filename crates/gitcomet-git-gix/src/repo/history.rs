@@ -218,11 +218,18 @@ impl GixRepo {
         ancestor: &CommitId,
         descendant: &CommitId,
     ) -> Result<bool> {
+        Self::check_commit_ancestry(self.git_workdir_cmd(), ancestor, descendant)
+    }
+
+    pub(super) fn check_commit_ancestry(
+        mut cmd: Command,
+        ancestor: &CommitId,
+        descendant: &CommitId,
+    ) -> Result<bool> {
         validate_hex_commit_id(ancestor)?;
         validate_hex_commit_id(descendant)?;
 
         let label = format!("git merge-base --is-ancestor {ancestor} {descendant}");
-        let mut cmd = self.git_workdir_cmd();
         cmd.arg("merge-base")
             .arg("--is-ancestor")
             .arg(ancestor.as_ref())

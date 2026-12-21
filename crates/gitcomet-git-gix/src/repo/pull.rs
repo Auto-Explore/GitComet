@@ -59,27 +59,18 @@ fn pull_command_label(command: &Command) -> String {
         .join(" ")
 }
 
-fn automatic_upstream_tracking_ref(
-    repo: &gix::Repository,
-    target: &PullTarget,
-    branch: &str,
-) -> Result<String> {
-    let tracking_refs = tracking_refs_for_remote_branch(
-        repo,
-        &Upstream {
-            remote: target.repository.clone(),
-            branch: branch.to_string(),
-        },
-    )?;
+pub(super) fn unique_tracking_ref(repo: &gix::Repository, upstream: &Upstream) -> Result<String> {
+    let source_ref = format!("refs/heads/{}", upstream.branch);
+    let tracking_refs = tracking_refs_for_remote_branch(repo, upstream)?;
     let [tracking_ref] = tracking_refs.as_slice() else {
         return Err(Error::new(ErrorKind::Unsupported(
-            "The pull source needs one tracking destination. Configure its fetch mapping and upstream before pulling.",
+            "The upstream needs one tracking destination. Check the remote's fetch mapping.",
         )));
     };
     for remote_name in repo.remote_names() {
         let remote = repo.find_remote(remote_name.as_bstr()).map_err(|error| {
             Error::new(ErrorKind::Unsupported(
-                "Pull cannot resolve the tracking destination. Check the configured remote fetch mappings.",
+                "Cannot resolve the tracking destination. Check the configured remote fetch mappings.",
             ))
             .with_source(error)
         })?;
@@ -96,13 +87,13 @@ fn automatic_upstream_tracking_ref(
             object: None,
         }));
         for mapping in matches.mappings {
-            let is_target = remote_name.as_bstr() == target.repository.as_bytes().as_bstr()
+            let is_target = remote_name.as_bstr() == upstream.remote.as_bytes().as_bstr()
                 && matches!(mapping.lhs,
                     gix::refspec::match_group::SourceRef::FullName(source)
-                    if source.as_ref() == target.source_ref.as_bstr());
+                    if source.as_ref() == source_ref.as_bytes().as_bstr());
             if !is_target {
                 return Err(Error::new(ErrorKind::Unsupported(
-                    "The tracking destination belongs to multiple upstreams. Configure a unique fetch mapping and upstream before pulling.",
+                    "The tracking destination belongs to multiple upstreams. Configure a unique fetch mapping.",
                 )));
             }
         }
@@ -110,9 +101,8 @@ fn automatic_upstream_tracking_ref(
     Ok(tracking_ref.clone())
 }
 
-impl GixRepo {
-    fn configured_pull_target(&self, branch: &str) -> Result<Option<PullTarget>> {
-        let repo = self.reopen_repo()?;
+impl PullTarget {
+    fn configured(repo: &gix::Repository, branch: &str) -> Result<Option<Self>> {
         let config = repo.config_snapshot();
         let config = config.plumbing();
         let subsection = Some(gix::bstr::BStr::new(branch));
@@ -143,7 +133,25 @@ impl GixRepo {
         })?;
         PullTarget::new(repository.to_string(), source_ref.to_string()).map(Some)
     }
+}
 
+pub(super) fn upstream_matches(
+    repo: &gix::Repository,
+    branch: &str,
+    expected: Option<&Upstream>,
+) -> Result<bool> {
+    Ok(match (PullTarget::configured(repo, branch)?, expected) {
+        (None, None) => true,
+        (Some(target), Some(expected)) => {
+            target.repository == expected.remote
+                && target.source_ref.as_bstr().strip_prefix(b"refs/heads/")
+                    == Some(expected.branch.as_bytes())
+        }
+        _ => false,
+    })
+}
+
+impl GixRepo {
     fn pull_command(&self, target: &PullTarget, mode: PullMode, scope: PullFetchScope) -> Command {
         let mut command = self.git_workdir_cmd();
         command.args(NO_COLOR_CONFIG);
@@ -228,7 +236,7 @@ impl GixRepo {
                 "Pull requires a checked-out branch. Check out a branch before pulling.",
             ))
         })?;
-        if let Some(target) = self.configured_pull_target(&branch)? {
+        if let Some(target) = PullTarget::configured(&self.reopen_repo()?, &branch)? {
             let scope = self.configured_remote_scope(&target, scope)?;
             return self.pull_target(&target, mode, scope);
         }
@@ -240,7 +248,13 @@ impl GixRepo {
         })?;
         let target = PullTarget::new(remote, format!("refs/heads/{branch}"))?;
         let repo = self.reopen_repo()?;
-        let tracking_ref = automatic_upstream_tracking_ref(&repo, &target, &branch)?;
+        let tracking_ref = unique_tracking_ref(
+            &repo,
+            &Upstream {
+                remote: target.repository.clone(),
+                branch: branch.clone(),
+            },
+        )?;
 
         let output = self.pull_target(&target, mode, PullFetchScope::UpstreamBranch)?;
         let mut set_upstream = self.git_workdir_cmd();

@@ -23,6 +23,7 @@ const PENDING_UPSTREAM_CONFIG_KEY: &str = "gitcometPendingUpstream";
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum UpstreamBranch {
     Published,
+    FirstPush,
     /// A later push creates it.
     Pending,
 }
@@ -44,6 +45,17 @@ pub(super) fn write_branch_upstream_config(
     let merge_ref = format!("refs/heads/{}", upstream.branch);
     let rebase = auto_setup_rebase(&repo.config_snapshot());
     edit_local_config_strict(repo, |config| {
+        if upstream_branch == UpstreamBranch::FirstPush
+            && ["remote", "merge"].iter().any(|key| {
+                config
+                    .raw_value_by("branch", Some(gix::bstr::BStr::new(branch)), key)
+                    .is_ok()
+            })
+        {
+            return Err(Error::new(ErrorKind::Backend(
+                "The upstream changed during the push.".into(),
+            )));
+        }
         if let Ok(mut merges) =
             config.raw_values_mut_by("branch", Some(gix::bstr::BStr::new(branch)), "merge")
         {

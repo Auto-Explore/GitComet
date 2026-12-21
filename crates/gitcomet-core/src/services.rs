@@ -9,6 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// One local update, bound to the repository, request and tracking ref used
+/// during preparation. Recheck the checkout and refs when this runs.
+pub type PreparedFastForward<'a> = Box<dyn FnOnce() -> Result<CommandOutput> + 'a>;
+
 pub struct RepositoryOperationLease {
     _guard: Box<dyn Send>,
 }
@@ -2188,6 +2192,36 @@ pub trait GitRepository: Send + Sync {
         Ok(last)
     }
 
+    /// Fetch if requested, without modifying a local branch or checkout.
+    /// Call the returned update under the worktree mutation gate.
+    fn prepare_branch_fast_forward<'a>(
+        &'a self,
+        _request: &'a crate::branch_ops::FastForwardBranch,
+    ) -> Result<PreparedFastForward<'a>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "fast-forwarding a branch without checkout",
+        )))
+    }
+
+    fn fast_forward_branch_with_output(
+        &self,
+        request: &crate::branch_ops::FastForwardBranch,
+    ) -> Result<CommandOutput> {
+        let update = self.prepare_branch_fast_forward(request)?;
+        update()
+    }
+
+    /// Publishes a branch tip, or one of its ancestors, through an exact
+    /// lease. Refuses a push that would drop remote commits.
+    fn push_branch_to_with_output(
+        &self,
+        _request: &crate::branch_ops::PushBranchTo,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "pushing a branch without checkout",
+        )))
+    }
+
     fn pull_branch_with_output(&self, _remote: &str, _branch: &str) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "pulling a specific remote branch is not implemented for this backend",
@@ -2447,7 +2481,8 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
-    /// A handle on this repository's worktree at `path`, to read its state.
+    /// A handle on this repository's worktree at `path`, to read its state
+    /// or act on the submodules checked out there.
     fn open_worktree(&self, _path: &Path) -> Result<Arc<dyn GitRepository>> {
         Err(Error::new(ErrorKind::Unsupported(
             "opening another worktree is not implemented for this backend",

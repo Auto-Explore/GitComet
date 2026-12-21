@@ -234,10 +234,8 @@ impl PopoverHost {
                 }
             },
             PopoverKind::PushSetUpstreamPrompt {
-                repo_id,
-                configure_only_for,
-                ..
-            } => push_set_upstream_prompt::panel(self, repo_id, configure_only_for, cx),
+                repo_id, target, ..
+            } => push_set_upstream_prompt::panel(self, repo_id, target, cx),
             PopoverKind::ForcePushConfirm { repo_id } => {
                 force_push_confirm::panel(self, repo_id, cx)
             }

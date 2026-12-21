@@ -1230,15 +1230,6 @@ pub enum Msg {
         remote: String,
         branch: String,
     },
-    SetUpstreamBranch {
-        repo_id: RepoId,
-        branch: String,
-        upstream: Upstream,
-    },
-    UnsetUpstreamBranch {
-        repo_id: RepoId,
-        branch: String,
-    },
     DeleteRemoteBranch {
         repo_id: RepoId,
         remote: String,
@@ -1342,6 +1333,11 @@ pub enum Msg {
         repo_id: RepoId,
         remote: String,
         name: String,
+    },
+    /// Updates a named branch, publishes commits or changes its upstream.
+    BranchOp {
+        repo_id: RepoId,
+        op: super::BranchOp,
     },
     DeleteRemoteTag {
         repo_id: RepoId,

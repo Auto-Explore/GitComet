@@ -16,6 +16,7 @@ mod apply_file_change;
 mod backend;
 mod background_fetch;
 mod blame;
+mod branch_ops;
 mod cherry_pick;
 #[cfg(unix)]
 mod commit_diff_header;

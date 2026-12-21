@@ -47,6 +47,10 @@ pub(crate) enum BranchPickerPurpose {
     Checkout,
     Delete,
     RebaseOnto,
+    /// Fetches the chosen branch's upstream and fast-forwards it.
+    FastForward,
+    /// Pushes the chosen branch without checking it out.
+    Push,
 }
 
 /// A remote branch picker for the named local branch, acting as `purpose` says.
@@ -301,9 +305,8 @@ pub(crate) enum PopoverKind {
     PushSetUpstreamPrompt {
         repo_id: RepoId,
         remote: String,
-        /// `Some` configures this local branch without pushing. `None` is the
-        /// first-push flow that creates the remote branch immediately.
-        configure_only_for: Option<String>,
+        /// None uses the current branch (including pushes with tags).
+        target: Option<crate::view::branch_ops::NamedUpstream>,
     },
     ForcePushConfirm {
         repo_id: RepoId,

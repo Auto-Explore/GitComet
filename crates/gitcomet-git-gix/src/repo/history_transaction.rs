@@ -450,6 +450,9 @@ impl GixRepo {
         if updates.is_empty() {
             return Err(failed("No branches were selected for publication"));
         }
+        // `git push` reads a bare ID as a ref name first, so a tag or branch
+        // named like the ID would be published in its place. A peel suffix
+        // names the object only.
         let mut destinations = BTreeSet::new();
         let mut leases = Vec::with_capacity(updates.len());
         let mut refspecs = Vec::with_capacity(updates.len());
@@ -466,13 +469,17 @@ impl GixRepo {
                     (
                         format!("refs/heads/{branch}"),
                         expected.as_ref(),
-                        new.to_string(),
+                        format!("{new}^{{commit}}"),
                     )
                 }
                 RemoteRefUpdate::Tag { tag, new } => {
                     validate_ref_like_arg(tag, "tag")?;
                     validate_hex_commit_id(new)?;
-                    (format!("refs/tags/{tag}"), None, new.to_string())
+                    (
+                        format!("refs/tags/{tag}"),
+                        None,
+                        format!("{new}^{{object}}"),
+                    )
                 }
                 RemoteRefUpdate::DeleteBranch { branch, expected } => {
                     validate_ref_like_arg(branch, "branch")?;

@@ -11,6 +11,7 @@ use crate::model::{
     AppState, InteractiveCherryPickSetup, InteractiveRebaseSetup, LoadKind, Loadable, RepoId,
     RepoState,
 };
+use crate::msg::BranchOp;
 use crate::msg::{Effect, RepoCommandKind, RepoExternalChange};
 use crate::msg::{ReferenceEffect, RepoCommandEffect};
 use crate::store::reducer::prepared::ReducerInputs;
@@ -150,19 +151,20 @@ pub(super) fn safe_push_after_commit(
     )]
 }
 
-enum InFlightKind {
+enum InFlightKind<'a> {
     /// Fetch and prune: remote refs only.
     Pull,
     /// A pull proper, which also merges into the checkout.
     WorktreePull,
     Push,
+    NamedPush(&'a str),
 }
 
 fn bump_in_flight(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
-    kind: InFlightKind,
+    kind: InFlightKind<'_>,
 ) {
     if !repos.has_repository(&repo_id) {
         return;
@@ -177,8 +179,11 @@ fn bump_in_flight(
                 repo_state.worktree_pull_in_flight =
                     repo_state.worktree_pull_in_flight.saturating_add(1);
             }
-            InFlightKind::Push => {
+            InFlightKind::Push | InFlightKind::NamedPush(_) => {
                 repo_state.push_in_flight = repo_state.push_in_flight.saturating_add(1);
+                if let InFlightKind::NamedPush(branch) = kind {
+                    repo_state.named_pushes_in_flight.push(branch.into());
+                }
             }
         }
         repo_state.bump_ops_rev();
@@ -654,6 +659,31 @@ pub(super) fn push_tag(
     })]
 }
 
+pub(super) fn branch_op(
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    repo_id: RepoId,
+    op: BranchOp,
+) -> Vec<Effect> {
+    match &op {
+        BranchOp::Push(request) => bump_in_flight(
+            repos,
+            state,
+            repo_id,
+            InFlightKind::NamedPush(&request.local_branch),
+        ),
+        BranchOp::FastForward(_) => bump_in_flight(repos, state, repo_id, InFlightKind::Pull),
+        BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => {
+            super::begin_local_action(state, repo_id)
+        }
+    }
+    vec![Effect::RepoCommand(RepoCommandEffect::BranchOp {
+        repo_id,
+        op,
+        auth: None,
+    })]
+}
+
 pub(super) fn delete_remote_tag(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
@@ -820,6 +850,7 @@ pub(super) fn safe_push_after_commit_finished(
 fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
     match command {
         RepoCommandKind::GitFlow(command) => command.changes_head(),
+        RepoCommandKind::BranchOp(_) => false,
         RepoCommandKind::LargeFile { command } => {
             use gitcomet_core::large_files::LargeFileCommand as C;
             match command {
@@ -875,8 +906,6 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::ForcePushWithLease { .. }
         | RepoCommandKind::PushSetUpstream { .. }
         | RepoCommandKind::PushSubmodules { .. }
-        | RepoCommandKind::SetUpstreamBranch { .. }
-        | RepoCommandKind::UnsetUpstreamBranch { .. }
         | RepoCommandKind::DeleteRemoteBranch { .. }
         | RepoCommandKind::DeleteRemoteBranches { .. }
         | RepoCommandKind::CreateTag { .. }
@@ -929,8 +958,9 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
             | RepoCommandKind::AddRemote { .. }
             | RepoCommandKind::RemoveRemote { .. }
             | RepoCommandKind::SetRemoteUrl { .. }
-            | RepoCommandKind::SetUpstreamBranch { .. }
-            | RepoCommandKind::UnsetUpstreamBranch { .. }
+            | RepoCommandKind::BranchOp(
+                BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. }
+            )
             | RepoCommandKind::CheckoutConflict { .. }
             | RepoCommandKind::AcceptConflictDeletion { .. }
             | RepoCommandKind::CheckoutConflictBase { .. }
@@ -1118,6 +1148,18 @@ fn reload_after_partial_patch(
     }
 }
 
+fn finish_push(repo: &mut RepoState, command: &RepoCommandKind) {
+    repo.push_in_flight = repo.push_in_flight.saturating_sub(1);
+    if let RepoCommandKind::BranchOp(BranchOp::Push(request)) = command
+        && let Some(index) = repo
+            .named_pushes_in_flight
+            .iter()
+            .position(|name| name.as_ref() == request.local_branch)
+    {
+        repo.named_pushes_in_flight.swap_remove(index);
+    }
+}
+
 pub(super) fn repo_command_finished(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -1126,12 +1168,6 @@ pub(super) fn repo_command_finished(
     result: std::result::Result<CommandOutput, Error>,
     handled_by_prompt: bool,
 ) -> Vec<Effect> {
-    let refresh_worktrees = matches!(
-        &command,
-        RepoCommandKind::AddWorktree { .. }
-            | RepoCommandKind::RemoveWorktree { .. }
-            | RepoCommandKind::ForceRemoveWorktree { .. }
-    ) && result.is_ok();
     let refresh_submodules = matches!(
         &command,
         RepoCommandKind::AddSubmodule { .. }
@@ -1149,7 +1185,9 @@ pub(super) fn repo_command_finished(
                 | RepoCommandKind::DeleteRemoteBranches { .. }
                 | RepoCommandKind::RemoveRemote { .. }
         );
-    let refresh_synced_tag_metadata = command_succeeded && fetch_like_command;
+    // Branch fast-forwards explicitly disable tag following, pruning and refmaps.
+    let fetches_tags = fetch_like_command && !matches!(command, RepoCommandKind::BranchOp(_));
+    let refresh_synced_tag_metadata = command_succeeded && fetches_tags;
     let refresh_remote_tag_metadata = refresh_synced_tag_metadata
         || command_succeeded
             && matches!(
@@ -1164,14 +1202,15 @@ pub(super) fn repo_command_finished(
                 | RepoCommandKind::PruneLocalTags
         );
 
+    let mut extra_effects =
+        refresh_worktrees_after_command(state, repo_id, &command, command_succeeded);
     let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
-        return Vec::new();
+        return extra_effects;
     };
     if command.writes_worktree() {
         repo_state.bump_local_worktree_write_rev();
     }
 
-    let mut extra_effects = Vec::new();
     let mut reselect = None;
     if let RepoCommandKind::LargeFile { command } = &command {
         if command.pulls() {
@@ -1194,7 +1233,8 @@ pub(super) fn repo_command_finished(
         | RepoCommandKind::FetchRemote { .. }
         | RepoCommandKind::FetchRefspecs { .. }
         | RepoCommandKind::PruneMergedBranches
-        | RepoCommandKind::PruneLocalTags => {
+        | RepoCommandKind::PruneLocalTags
+        | RepoCommandKind::BranchOp(BranchOp::FastForward(_)) => {
             repo_state.pull_in_flight = repo_state.pull_in_flight.saturating_sub(1);
             repo_state.bump_ops_rev();
         }
@@ -1214,8 +1254,9 @@ pub(super) fn repo_command_finished(
         | RepoCommandKind::DeleteRemoteBranch { .. }
         | RepoCommandKind::DeleteRemoteBranches { .. }
         | RepoCommandKind::PushTag { .. }
-        | RepoCommandKind::DeleteRemoteTag { .. } => {
-            repo_state.push_in_flight = repo_state.push_in_flight.saturating_sub(1);
+        | RepoCommandKind::DeleteRemoteTag { .. }
+        | RepoCommandKind::BranchOp(BranchOp::Push(_)) => {
+            finish_push(repo_state, &command);
             repo_state.bump_ops_rev();
         }
         RepoCommandKind::AddWorktree { .. } => {
@@ -1315,13 +1356,6 @@ pub(super) fn repo_command_finished(
         repo_state.bump_conflict_rev();
     }
 
-    if refresh_worktrees {
-        // Keep the sidebar's rows and scroll range intact until the new list
-        // arrives. Blanking them after a removal makes the viewport jump.
-        if let Some(effect) = super::effects::request_worktrees_effect(repo_state) {
-            extra_effects.push(effect);
-        }
-    }
     if command_succeeded
         && let Some(target) =
             selected_submodule_target_changed_by_command(inputs, repo_state, &command)
@@ -1357,7 +1391,7 @@ pub(super) fn repo_command_finished(
     // A fetch that fails part-way, such as one rejecting a tag that differs
     // locally, still stores the tags it could, so failure reloads them too.
     let reload_tags =
-        refresh_tags || (fetch_like_command && !matches!(repo_state.tags, Loadable::NotLoaded));
+        refresh_tags || (fetches_tags && !matches!(repo_state.tags, Loadable::NotLoaded));
     if reload_tags && repo_state.loads_in_flight.request(LoadKind::Tags) {
         extra_effects.push(Effect::References(ReferenceEffect::LoadTags { repo_id }));
     }
@@ -1370,10 +1404,56 @@ pub(super) fn repo_command_finished(
         }
     }
     reload_after_partial_patch(inputs, repo_state, &command, &mut extra_effects);
-    let mut effects = refresh_full_effects(repo_state, state.git_log_settings);
+    let mut effects = if matches!(command, RepoCommandKind::BranchOp(_)) {
+        super::util::refresh_branch_effects(repo_state)
+    } else {
+        refresh_full_effects(repo_state, state.git_log_settings)
+    };
     effects.extend(extra_effects);
     if let Some(commit_id) = reselect {
         effects.extend(reselect_rewritten_commit(inputs, state, repo_id, commit_id));
+    }
+    effects
+}
+
+fn refresh_worktrees_after_command(
+    state: &mut AppState,
+    repo_id: RepoId,
+    command: &RepoCommandKind,
+    succeeded: bool,
+) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    let refresh_worktrees = matches!(
+        command,
+        RepoCommandKind::AddWorktree { .. }
+            | RepoCommandKind::RemoveWorktree { .. }
+            | RepoCommandKind::ForceRemoveWorktree { .. }
+    ) && succeeded;
+    let linked = command.fast_forward_worktree();
+    if (refresh_worktrees || linked.is_some())
+        && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)
+    {
+        effects.extend(super::effects::request_worktrees_effect(repo));
+        if let Some(path) = linked {
+            effects.extend(super::effects::request_worktree_dirty_path_effect(
+                repo,
+                path.clone(),
+            ));
+        }
+    }
+    // The target may still be open even if the initiating tab closed during
+    // fetch. A merge that fails can already have written its index and files.
+    if let Some(path) = linked
+        && let Some(target) = state.repos.iter_mut().find(|tab| {
+            tab.id != repo_id
+                && tab.spec.workdir == *path
+                && !tab.backend_parked
+                && matches!(tab.open, Loadable::Ready(()))
+        })
+    {
+        target.bump_local_worktree_write_rev();
+        target.clear_head_dependent_cached_state();
+        effects.extend(refresh_full_effects(target, state.git_log_settings));
     }
     effects
 }

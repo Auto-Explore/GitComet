@@ -210,8 +210,6 @@ impl Msg {
                 prompt: UnpushedSubmodulesPrompt { repo_id, .. },
                 ..
             }
-            | Self::SetUpstreamBranch { repo_id, .. }
-            | Self::UnsetUpstreamBranch { repo_id, .. }
             | Self::DeleteRemoteBranch { repo_id, .. }
             | Self::DeleteRemoteBranches { repo_id, .. }
             | Self::PrepareSquash { repo_id, .. }
@@ -221,6 +219,7 @@ impl Msg {
             | Self::CreateTag { repo_id, .. }
             | Self::DeleteTag { repo_id, .. }
             | Self::PushTag { repo_id, .. }
+            | Self::BranchOp { repo_id, .. }
             | Self::DeleteRemoteTag { repo_id, .. }
             | Self::AddRemote { repo_id, .. }
             | Self::RemoveRemote { repo_id, .. }

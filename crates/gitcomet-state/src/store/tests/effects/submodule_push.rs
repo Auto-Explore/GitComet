@@ -3,8 +3,9 @@
 use super::repository_operations::apply_effect_with_state_for_test;
 use super::*;
 use crate::model::{SubmodulePushOverride, UnpushedSubmodulesAnswer, UnpushedSubmodulesPrompt};
-use crate::msg::{GitFlowCommandKind, GitFlowRun, InternalMsg, RepoCommandEffect};
+use crate::msg::{BranchOp, GitFlowCommandKind, GitFlowRun, InternalMsg, RepoCommandEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::branch_ops::PushBranchTo;
 use gitcomet_core::domain::SubmodulePointer;
 use gitcomet_core::services::{ForcePushLease, GitHooks, SafePushAfterCommitTarget};
 use gitcomet_core::submodule_push::UnpushedSubmodulePointers;
@@ -24,8 +25,12 @@ fn head() -> CommitId {
 /// it records each push that reaches Git.
 struct UnpushedSubmoduleRepo {
     inner: DummyRepo,
+    checked_tips: Arc<Mutex<Vec<CommitId>>>,
     pushes: Arc<Mutex<Vec<String>>>,
     submodule_push_fails: bool,
+    /// The worktree that has every other branch checked out. This checkout's
+    /// submodule clones then lack the commits made there, so it finds none.
+    linked_checkout: Option<(PathBuf, Option<Arc<dyn GitRepository>>)>,
 }
 
 impl UnpushedSubmoduleRepo {
@@ -149,7 +154,24 @@ impl GitRepository for UnpushedSubmoduleRepo {
     }
     fn unpushed_submodule_pointers(&self, tips: &[CommitId]) -> Result<Vec<SubmodulePointer>> {
         assert!(!tips.is_empty(), "the check names what it pushes");
-        Ok(vec![pointer()])
+        self.checked_tips.lock().unwrap().extend_from_slice(tips);
+        Ok(if self.linked_checkout.is_some() {
+            Vec::new()
+        } else {
+            vec![pointer()]
+        })
+    }
+    fn branch_checked_out_in_other_worktree(&self, _name: &str) -> Result<Option<PathBuf>> {
+        Ok(self.linked_checkout.as_ref().map(|(path, _)| path.clone()))
+    }
+    fn open_worktree(&self, path: &Path) -> Result<Arc<dyn GitRepository>> {
+        let (linked, repo) = self.linked_checkout.as_ref().expect("a linked checkout");
+        assert_eq!(path, linked);
+        repo.clone()
+            .ok_or_else(|| Error::new(ErrorKind::Backend("the worktree is gone".into())))
+    }
+    fn push_branch_to_with_output(&self, request: &PushBranchTo) -> Result<CommandOutput> {
+        self.record(format!("push {}", request.new_tip))
     }
     fn push_with_output(&self) -> Result<CommandOutput> {
         self.record("push".to_string())
@@ -191,20 +213,49 @@ impl GitRepository for UnpushedSubmoduleRepo {
 struct Fixture {
     repos: RepositoryRuntimes,
     state: AppState,
+    checked_tips: Arc<Mutex<Vec<CommitId>>>,
     pushes: Arc<Mutex<Vec<String>>>,
 }
 
 const REPO: RepoId = RepoId(1);
 
 fn fixture_with(submodule_push_fails: bool) -> Fixture {
+    fixture_beside(submodule_push_fails, None)
+}
+
+/// A repository whose other branches are checked out in a linked worktree
+/// with its own submodule clones, and the pushes that reach those clones.
+fn linked_fixture() -> (Fixture, Arc<Mutex<Vec<String>>>) {
+    let linked_pushes = Arc::new(Mutex::new(Vec::new()));
+    let linked: Arc<dyn GitRepository> = Arc::new(UnpushedSubmoduleRepo {
+        inner: DummyRepo::new("/tmp/app-linked"),
+        checked_tips: Arc::default(),
+        pushes: Arc::clone(&linked_pushes),
+        submodule_push_fails: false,
+        linked_checkout: None,
+    });
+    let fixture = fixture_beside(
+        false,
+        Some((PathBuf::from("/tmp/app-linked"), Some(linked))),
+    );
+    (fixture, linked_pushes)
+}
+
+fn fixture_beside(
+    submodule_push_fails: bool,
+    linked_checkout: Option<(PathBuf, Option<Arc<dyn GitRepository>>)>,
+) -> Fixture {
     let pushes = Arc::new(Mutex::new(Vec::new()));
+    let checked_tips = Arc::new(Mutex::new(Vec::new()));
     let mut repos = RepositoryRuntimes::default();
     repos.attach_repository_for_test(
         REPO,
         Arc::new(UnpushedSubmoduleRepo {
             inner: DummyRepo::new("/tmp/app"),
+            checked_tips: Arc::clone(&checked_tips),
             pushes: Arc::clone(&pushes),
             submodule_push_fails,
+            linked_checkout,
         }),
     );
     let mut state = AppState::test_default();
@@ -220,6 +271,7 @@ fn fixture_with(submodule_push_fails: bool) -> Fixture {
     Fixture {
         repos,
         state,
+        checked_tips,
         pushes,
     }
 }
@@ -353,6 +405,93 @@ fn every_guarded_push_stops_before_git_and_opens_the_prompt() {
             "the prompt says it, not an error banner"
         );
     }
+}
+
+fn push_up_to(selected: &CommitId) -> BranchOp {
+    BranchOp::Push(PushBranchTo {
+        remote: "origin".into(),
+        expected_destinations: None,
+        remote_branch: "topic".into(),
+        expected_remote_tip: Some(CommitId("a".repeat(40).into())),
+        new_tip: selected.clone(),
+        local_branch: "topic".into(),
+        local_tip: head(),
+        set_upstream: false,
+    })
+}
+
+#[test]
+fn a_partial_push_checks_and_retries_only_the_selected_commit() {
+    let mut fixture = fixture();
+    let selected = CommitId("b".repeat(40).into());
+    let op = push_up_to(&selected);
+    fixture.run_msg(Msg::BranchOp {
+        repo_id: REPO,
+        op: op.clone(),
+    });
+    assert_eq!(fixture.prompt().push, RepoCommandKind::BranchOp(op));
+    assert!(fixture.pushes().is_empty());
+
+    fixture.answer(UnpushedSubmodulesAnswer::PushAnyway);
+    assert_eq!(fixture.pushes(), vec![format!("push {selected}")]);
+    assert_eq!(*fixture.checked_tips.lock().unwrap(), vec![selected]);
+    assert_eq!(fixture.state.submodule_push_override, None);
+}
+
+#[test]
+fn a_named_push_checks_and_pushes_submodules_where_the_branch_is_checked_out() {
+    let (mut fixture, linked_pushes) = linked_fixture();
+    let op = push_up_to(&head());
+
+    fixture.run_msg(Msg::BranchOp {
+        repo_id: REPO,
+        op: op.clone(),
+    });
+
+    assert_eq!(fixture.prompt().pointers, vec![pointer()]);
+    assert!(fixture.pushes().is_empty(), "nothing reached Git");
+
+    let followups = fixture.answer(UnpushedSubmodulesAnswer::PushSubmodulesFirst);
+
+    assert_eq!(
+        *linked_pushes.lock().unwrap(),
+        vec!["push submodule mods/child"]
+    );
+    assert!(
+        fixture.pushes().is_empty(),
+        "this checkout lacks the commit"
+    );
+    assert!(
+        followups.iter().any(|effect| matches!(
+            effect,
+            Effect::RepoCommand(RepoCommandEffect::BranchOp { op: retried, .. }) if *retried == op
+        )),
+        "the stopped push runs again: {followups:?}"
+    );
+}
+
+#[test]
+fn a_named_push_stops_when_the_checkout_holding_the_branch_cannot_be_opened() {
+    let mut fixture = fixture_beside(false, Some((PathBuf::from("/tmp/app-linked"), None)));
+    let op = push_up_to(&head());
+
+    fixture.run_msg(Msg::BranchOp {
+        repo_id: REPO,
+        op: op.clone(),
+    });
+
+    assert!(fixture.pushes().is_empty(), "nothing reached Git");
+    let error = fixture.state.repos[0].feedback.last_error.clone();
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|e| e.contains("the worktree is gone")),
+        "{error:?}"
+    );
+
+    fixture.stopped(RepoCommandKind::BranchOp(op));
+    fixture.answer(UnpushedSubmodulesAnswer::PushAnyway);
+    assert_eq!(fixture.pushes(), vec![format!("push {}", head())]);
 }
 
 #[test]

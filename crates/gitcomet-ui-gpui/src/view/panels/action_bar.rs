@@ -841,7 +841,7 @@ impl BarItemOwner for ActionBarView {
             .unwrap_or((0, 0));
         let (pull_loading, push_loading) = self
             .active_repo()
-            .map(|r| (r.pull_in_flight > 0, r.push_in_flight > 0))
+            .map(|r| (r.pull_in_flight > 0, r.current_branch_push_in_flight()))
             .unwrap_or((false, false));
         let actions = self.branch_actions();
         let upstream = actions.as_ref().and_then(|actions| actions.upstream());
@@ -1176,7 +1176,7 @@ impl BarItemOwner for ActionBarView {
                                 PopoverKind::PushSetUpstreamPrompt {
                                     repo_id,
                                     remote: remote.to_owned(),
-                                    configure_only_for: None,
+                                    target: None,
                                 },
                                 e.position(),
                                 window,

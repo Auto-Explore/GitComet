@@ -280,6 +280,17 @@ impl GitCometView {
         true
     }
 
+    fn open_branch_picker(
+        &mut self,
+        purpose: BranchPickerPurpose,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(window) = window {
+            self.open_popover_centered(PopoverKind::BranchPicker { purpose }, window, cx);
+        }
+    }
+
     fn execute_builtin_command(
         &mut self,
         command: Command,
@@ -558,26 +569,14 @@ impl GitCometView {
                 }
             }
             Command::CheckoutBranch => {
-                if let Some(window) = window {
-                    self.open_popover_centered(
-                        PopoverKind::BranchPicker {
-                            purpose: BranchPickerPurpose::Checkout,
-                        },
-                        window,
-                        cx,
-                    );
-                }
+                self.open_branch_picker(BranchPickerPurpose::Checkout, window, cx)
             }
+            Command::FastForwardBranch => {
+                self.open_branch_picker(BranchPickerPurpose::FastForward, window, cx)
+            }
+            Command::PushBranch => self.open_branch_picker(BranchPickerPurpose::Push, window, cx),
             Command::DeleteBranch => {
-                if let Some(window) = window {
-                    self.open_popover_centered(
-                        PopoverKind::BranchPicker {
-                            purpose: BranchPickerPurpose::Delete,
-                        },
-                        window,
-                        cx,
-                    );
-                }
+                self.open_branch_picker(BranchPickerPurpose::Delete, window, cx)
             }
             Command::RenameBranch => {
                 if let Some(repo_id) = self.active_repo_id()
@@ -627,7 +626,7 @@ impl GitCometView {
                                 PopoverKind::PushSetUpstreamPrompt {
                                     repo_id,
                                     remote: remote.to_owned(),
-                                    configure_only_for: None,
+                                    target: None,
                                 },
                                 window,
                                 cx,
@@ -738,17 +737,7 @@ impl GitCometView {
                     );
                 }
             }
-            Command::Rebase => {
-                if let Some(window) = window {
-                    self.open_popover_centered(
-                        PopoverKind::BranchPicker {
-                            purpose: BranchPickerPurpose::RebaseOnto,
-                        },
-                        window,
-                        cx,
-                    );
-                }
-            }
+            Command::Rebase => self.open_branch_picker(BranchPickerPurpose::RebaseOnto, window, cx),
             Command::CreateTag => {
                 if let Some(repo_id) = self.active_repo_id()
                     && let Some(window) = window

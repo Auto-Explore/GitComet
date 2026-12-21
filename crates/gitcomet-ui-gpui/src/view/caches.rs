@@ -743,7 +743,7 @@ impl HistoryBranchSync {
         }
         match branch.publication {
             BranchPublication::Unpushed { commits } if commits > 0 => Self::Unpushed { commits },
-            BranchPublication::UpstreamGone => Self::UpstreamGone,
+            BranchPublication::UpstreamGone(_) => Self::UpstreamGone,
             BranchPublication::Unpushed { .. } | BranchPublication::NotMeasured => Self::Settled,
         }
     }

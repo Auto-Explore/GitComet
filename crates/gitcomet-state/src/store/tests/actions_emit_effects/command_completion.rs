@@ -1,4 +1,5 @@
 use super::*;
+use crate::msg::BranchOp;
 use crate::msg::WorktreeSaveBaseline;
 
 #[test]
@@ -462,18 +463,20 @@ fn repo_operations_emit_effects() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id: RepoId(1),
-            branch: "feature/local".to_string(),
-            upstream: upstream_target("origin", "feature/foo"),
+            op: BranchOp::SetUpstream {
+                branch: "feature/local".to_string(),
+                upstream: upstream_target("origin", "feature/foo"),
+            },
         },
     );
     assert!(matches!(
         set_upstream_branch.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream,
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/local" && upstream == &upstream_target("origin", "feature/foo")
     ));
 
@@ -481,16 +484,19 @@ fn repo_operations_emit_effects() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::UnsetUpstreamBranch {
+        Msg::BranchOp {
             repo_id: RepoId(1),
-            branch: "feature/foo".to_string(),
+            op: BranchOp::UnsetUpstream {
+                branch: "feature/foo".to_string(),
+            },
         },
     );
     assert!(matches!(
         unset_upstream.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
+            op: BranchOp::UnsetUpstream { branch },
+            auth: None,
         })] if branch == "feature/foo"
     ));
 
@@ -856,18 +862,20 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/current".to_string(),
-            upstream: upstream_target("origin", "feature/current"),
+            op: BranchOp::SetUpstream {
+                branch: "feature/current".to_string(),
+                upstream: upstream_target("origin", "feature/current"),
+            },
         },
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream,
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/current" && upstream == &upstream_target("origin", "feature/current")
     ));
 
@@ -875,16 +883,19 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::UnsetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/current".to_string(),
+            op: BranchOp::UnsetUpstream {
+                branch: "feature/current".to_string(),
+            },
         },
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
+            op: BranchOp::UnsetUpstream { branch },
+            auth: None,
         })] if branch == "feature/current"
     ));
 
@@ -1121,18 +1132,20 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/current".to_string(),
-            upstream: upstream_target("origin", "feature/current"),
+            op: BranchOp::SetUpstream {
+                branch: "feature/current".to_string(),
+                upstream: upstream_target("origin", "feature/current"),
+            },
         },
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream,
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/current" && upstream == &upstream_target("origin", "feature/current")
     ));
 
@@ -1140,16 +1153,19 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::UnsetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/current".to_string(),
+            op: BranchOp::UnsetUpstream {
+                branch: "feature/current".to_string(),
+            },
         },
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
+            op: BranchOp::UnsetUpstream { branch },
+            auth: None,
         })] if branch == "feature/current"
     ));
 
@@ -1232,16 +1248,16 @@ fn repo_command_finished_error_summaries_cover_additional_labels() {
             "Remote",
         ),
         (
-            RepoCommandKind::SetUpstreamBranch {
+            RepoCommandKind::BranchOp(BranchOp::SetUpstream {
                 branch: "feature/current".to_string(),
                 upstream: upstream_target("origin", "feature/current"),
-            },
+            }),
             "Set as tracking upstream",
         ),
         (
-            RepoCommandKind::UnsetUpstreamBranch {
+            RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
                 branch: "feature/current".to_string(),
-            },
+            }),
             "Unlink upstream branch",
         ),
         (

@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{AuthPromptKind, AuthPromptState, AuthRetryOperation, CommitRequest};
+use crate::msg::BranchOp;
 use crate::msg::RepoCommandEffect;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::{
@@ -1251,30 +1252,31 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
         })] if target == &push_after_commit_target
     ));
 
-    let unset_upstream_effects = replay_case(RepoCommandKind::UnsetUpstreamBranch {
+    let unset_upstream_effects = replay_case(RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
         branch: "feature/current".to_string(),
-    });
+    }));
     assert!(matches!(
         unset_upstream_effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
+            op: BranchOp::UnsetUpstream { branch },
+            auth: None,
         })] if branch == "feature/current"
     ));
 
-    let set_upstream_effects = replay_case(RepoCommandKind::SetUpstreamBranch {
+    let set_upstream_effects = replay_case(RepoCommandKind::BranchOp(BranchOp::SetUpstream {
         branch: "feature/current".to_string(),
         upstream: Upstream {
             remote: "origin".to_string(),
             branch: "feature/current".to_string(),
         },
-    });
+    }));
     assert!(matches!(
         set_upstream_effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream,
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/current"
             && upstream.remote == "origin"
             && upstream.branch == "feature/current"

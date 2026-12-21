@@ -638,7 +638,7 @@ mod tests {
             assert_eq!(entry_action(moves, "Move to new window").0, disabled);
             assert_eq!(entry_action(moves, "Move to Target").0, disabled);
             assert!(model.items.iter().any(|item| {
-                matches!(item, ContextMenuItem::Submenu { label: "Move", .. })
+                matches!(item, ContextMenuItem::Submenu { label, .. } if label.as_ref() == "Move")
                     && item.is_selectable() != disabled
             }));
             assert!(!entry_action(&model, "Close").0);

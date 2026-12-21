@@ -60,6 +60,7 @@ mod apply_change;
 pub(crate) mod bare;
 mod bare_lifecycle;
 mod blame;
+mod branch_ops;
 mod comparison;
 mod config;
 mod conflict_stages;
@@ -2103,6 +2104,31 @@ impl GitRepository for GixRepo {
     fn prune_local_tags_with_output(&self) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.prune_local_tags_with_output_impl()
+    }
+
+    fn prepare_branch_fast_forward<'a>(
+        &'a self,
+        request: &'a gitcomet_core::branch_ops::FastForwardBranch,
+    ) -> Result<gitcomet_core::services::PreparedFastForward<'a>> {
+        let _operation = self.operation_lease()?;
+        self.prepare_branch_fast_forward_impl(request)
+    }
+
+    fn fast_forward_branch_with_output(
+        &self,
+        request: &gitcomet_core::branch_ops::FastForwardBranch,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        let update = self.prepare_branch_fast_forward_impl(request)?;
+        update()
+    }
+
+    fn push_branch_to_with_output(
+        &self,
+        request: &gitcomet_core::branch_ops::PushBranchTo,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.push_branch_to_impl(request)
     }
 
     fn push_tag_with_output(&self, remote: &str, name: &str) -> Result<CommandOutput> {

@@ -12,6 +12,29 @@ fn branch_name_disabled_reason(name: &str) -> Option<&'static str> {
 }
 
 impl PopoverHost {
+    /// Return the destination dialog for a first push. The caller owns focus
+    /// restoration when a command can run immediately.
+    pub(in crate::view::panels::popover) fn run_branch_op(
+        &mut self,
+        repo_id: RepoId,
+        op: gitcomet_state::msg::BranchOp,
+    ) -> Option<PopoverKind> {
+        use crate::view::branch_ops::NamedUpstream;
+        match op {
+            gitcomet_state::msg::BranchOp::Push(request) if request.set_upstream => {
+                Some(PopoverKind::PushSetUpstreamPrompt {
+                    repo_id,
+                    remote: request.remote.clone(),
+                    target: Some(NamedUpstream::Push(Box::new(request))),
+                })
+            }
+            op => {
+                self.store.dispatch(Msg::BranchOp { repo_id, op });
+                None
+            }
+        }
+    }
+
     pub(super) fn focus_branch_name(
         &self,
         name: &str,
@@ -169,6 +192,39 @@ impl PopoverHost {
                 );
                 self.store.dispatch(Msg::DeleteBranch { repo_id, name });
                 self.close_popover(cx);
+            }
+            Some(PopoverKind::BranchPicker {
+                purpose: purpose @ (BranchPickerPurpose::FastForward | BranchPickerPurpose::Push),
+            }) => {
+                use gitcomet_state::msg::BranchOp;
+                let push = *purpose == BranchPickerPurpose::Push;
+                let offer = self
+                    .state
+                    .repos
+                    .iter()
+                    .find(|repo| repo.id == repo_id)
+                    .map(|repo| {
+                        if push {
+                            crate::view::branch_ops::push_branch(repo, &name).map(BranchOp::Push)
+                        } else {
+                            crate::view::branch_ops::fast_forward(repo, &name, true)
+                                .map(BranchOp::FastForward)
+                        }
+                    });
+                match offer {
+                    Some(Ok(op)) => {
+                        if let Some(prompt) = self.run_branch_op(repo_id, op) {
+                            self.open_popover_centered(prompt, window, cx);
+                        } else {
+                            self.close_popover(cx);
+                        }
+                    }
+                    // The picker stays open so another branch can be chosen.
+                    Some(Err(reason)) => {
+                        self.push_toast(components::ToastKind::Warning, reason.to_string(), cx);
+                    }
+                    None => self.close_popover(cx),
+                }
             }
             Some(PopoverKind::BranchPicker {
                 purpose: BranchPickerPurpose::RebaseOnto,

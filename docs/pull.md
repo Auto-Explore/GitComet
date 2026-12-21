@@ -43,6 +43,55 @@ checking it out, fast-forwarding when possible. **Pull into current** on a
 branch's sidebar menu does the same for that branch. Both need a checked-out
 branch; neither needs an upstream.
 
+## Updating a branch without checking it out
+
+Right-click a different local branch and open **Update or push “dev”**
+(the name follows your selection). Both updates apply to the selected branch.
+**Pull into current** instead brings that branch into your current worktree.
+
+- **Fast-forward to upstream** uses the upstream tip from the last fetch.
+- **Fetch and fast-forward** fetches only that upstream branch, using the
+  remote's fetch mapping. It leaves tags, other branches and `FETCH_HEAD`
+  alone. The mapping must identify a single remote-tracking ref that no
+  other upstream shares. You can try this even if the last fetch showed
+  divergent histories or the tracking ref was pruned. GitComet checks
+  whether the newly fetched tip contains your local commits. The remote
+  has to list that exact branch. A tag or a branch whose name only ends
+  the same way is never fetched in its place.
+- **Set upstream branch** lets you select a remote branch or configure a
+  new one without pushing. **Change upstream branch** lets you switch or
+  unlink an existing upstream, even if its remote branch was deleted.
+
+The palette's **Fetch and Fast-Forward Branch** asks which branch to update.
+
+If another worktree has the selected branch checked out, the menu and picker
+show its path. GitComet runs a fast-forward-only merge there to update the
+branch, index and files together. Commit or stash local changes there first,
+including untracked files, and finish any Git operation in progress. If more
+than one worktree has the branch checked out, switch the other worktrees to
+different branches first.
+
+Your current worktree stays as it is. You can keep editing during the
+fetch. If the target worktree has changes when the fetch finishes, GitComet
+stops before updating its files.
+
+Submodules in the target worktree follow their new commits as they do after
+a pull there, unless you turned that setting off. GitComet reports an error
+if Git leaves the branch behind.
+
+If no worktree has the branch checked out, GitComet moves only the branch
+reference. This also works for the HEAD branch of a bare repository.
+
+An update needs an upstream. If the local branch already contains the
+upstream's commits, its tip stays put. If the branches have diverged, merge
+or rebase in the target worktree. If the branch tip, upstream or checkout
+changed, reopen the menu and try again. GitComet checks the target again
+after fetching. **Stop** during the fetch also cancels the update that
+would follow it.
+
+On a git-annex adjusted branch these updates are refused, like every other
+merge through plain Git.
+
 ## Fetching every branch
 
 **Pull fetches every branch of the remote** in Global Settings › Remotes is off by

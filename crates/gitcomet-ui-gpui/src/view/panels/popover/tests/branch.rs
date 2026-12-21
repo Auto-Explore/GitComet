@@ -576,6 +576,33 @@ impl GitRepository for TrackingRepo {
         Ok(CommandOutput::empty_success("git push"))
     }
 
+    fn prepare_branch_fast_forward<'a>(
+        &'a self,
+        request: &'a gitcomet_core::branch_ops::FastForwardBranch,
+    ) -> Result<gitcomet_core::services::PreparedFastForward<'a>> {
+        Ok(Box::new(move || {
+            self.record(format!(
+                "fast-forward:{}:{}/{}:fetch={}",
+                request.branch, request.upstream.remote, request.upstream.branch, request.fetch
+            ));
+            Ok(CommandOutput::empty_success("git update-ref"))
+        }))
+    }
+
+    fn push_branch_to_with_output(
+        &self,
+        request: &gitcomet_core::branch_ops::PushBranchTo,
+    ) -> Result<CommandOutput> {
+        self.record(format!(
+            "push:{}:{}/{}:{}",
+            request.local_branch,
+            request.remote,
+            request.remote_branch,
+            request.new_tip.as_ref()
+        ));
+        Ok(CommandOutput::empty_success("git push"))
+    }
+
     fn pull_branch_with_output(&self, remote: &str, branch: &str) -> Result<CommandOutput> {
         self.record(format!("pull-branch:{remote}/{branch}"));
         Ok(CommandOutput::empty_success("git pull"))
@@ -3044,6 +3071,121 @@ mod checkout_picker {
         repo.branches_rev += 1;
         refresh(cx, repo);
         assert!(selected(cx).is_none());
+    }
+
+    #[gpui::test]
+    fn enter_runs_the_branch_picker_action_on_the_selected_upstream(cx: &mut gpui::TestAppContext) {
+        use gitcomet_core::domain::{Remote, Upstream};
+        let repo_id = RepoId(1);
+        for (purpose, expected) in [
+            (
+                BranchPickerPurpose::FastForward,
+                "fast-forward:feat/badges:origin/review:fetch=true",
+            ),
+            (
+                BranchPickerPurpose::Push,
+                "push:feat/badges:origin/review:399f41d0000000000000000000000000000000aa",
+            ),
+        ] {
+            let mut repo = repo_with_branches(repo_id);
+            repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
+                name: "origin".into(),
+                url: None,
+                default_branch: None,
+            }]));
+            let mut topic = local("feat/badges");
+            topic.upstream = Some(Upstream {
+                remote: "origin".into(),
+                branch: "review".into(),
+            });
+            repo.branches = Loadable::Ready(Arc::new(vec![local("main"), topic]));
+            repo.remote_branches = Loadable::Ready(Arc::new(vec![remote("origin", "review")]));
+            let tracking = Arc::new(TrackingRepo::new(repo.spec.workdir.clone()));
+            let state = app_state_with_repo(repo.clone(), repo_id);
+            let (view, cx) = open_checkout_picker(cx, repo, repo_id);
+            cx.update(|window, app| {
+                view.update(app, |view, cx| {
+                    view.store.replace_snapshot_for_test(state);
+                    view.store.insert_repo_for_test(repo_id, tracking.clone());
+                    view.open_popover_centered(PopoverKind::BranchPicker { purpose }, window, cx);
+                });
+            });
+            redraw(cx);
+            simulate_key_press(cx, "down");
+            simulate_key_press(cx, "enter");
+            wait_until("the selected branch operation", || {
+                !tracking.actions().is_empty()
+            });
+            assert_eq!(tracking.actions(), [expected]);
+        }
+    }
+
+    #[gpui::test]
+    fn branch_operations_render_the_same_targets_enter_can_select(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        for bare in [false, true] {
+            let mut repo = repo_with_branches(repo_id);
+            if bare {
+                repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+            }
+            repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+                path: "/tmp/branches/linked".into(),
+                branch: Some("feat/badges".into()),
+                bare: false,
+                head: None,
+                detached: false,
+                last_activity: None,
+                missing: false,
+            }]));
+            let (view, cx) = open_checkout_picker(cx, repo, repo_id);
+            for purpose in [BranchPickerPurpose::FastForward, BranchPickerPurpose::Push] {
+                cx.update(|window, app| {
+                    view.update(app, |view, cx| {
+                        view.open_popover_centered(
+                            PopoverKind::BranchPicker { purpose },
+                            window,
+                            cx,
+                        );
+                    });
+                });
+                redraw(cx);
+                let count = cx.update(|_, app| {
+                    view.read(app)
+                        .popover_host
+                        .read(app)
+                        .branch_ref_rows_cache
+                        .filtered_len_for_query("")
+                });
+                assert_eq!(count, Some(if bare { 2 } else { 1 }));
+                simulate_key_press(cx, "down");
+                redraw(cx);
+                let selected = cx.update(|_, app| {
+                    let host = view.read(app).popover_host.read(app);
+                    let rows = branch_picker::ref_rows_cached(
+                        host,
+                        super::super::super::search_inputs::ref_rows_spec(host),
+                        "",
+                    );
+                    let linked = rows
+                        .payloads
+                        .iter()
+                        .position(|name| name == "feat/badges")
+                        .unwrap();
+                    let label = rows.items[linked].debug_display_text();
+                    if purpose == BranchPickerPurpose::FastForward {
+                        assert!(label.contains("Updates /tmp/branches/linked"), "{label}");
+                    } else {
+                        assert_eq!(label, "feat/badges");
+                    }
+                    rows.filtered_payload(host.branch_picker_selected_index.unwrap())
+                        .cloned()
+                });
+                assert_eq!(
+                    selected.as_deref(),
+                    Some(if bare { "main" } else { "feat/badges" })
+                );
+            }
+        }
     }
 
     #[gpui::test]

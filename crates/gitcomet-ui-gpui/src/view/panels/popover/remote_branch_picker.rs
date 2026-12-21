@@ -4,6 +4,7 @@
 use super::picker_nav::NavRows;
 use super::*;
 use gitcomet_core::domain::Upstream;
+use gitcomet_state::msg::BranchOp;
 use std::rc::Rc;
 
 pub(super) const REMOTE_BRANCH_PICKER_LIST_MAX_HEIGHT_PX: f32 =
@@ -46,7 +47,7 @@ fn repo_for(this: &PopoverHost, repo_id: RepoId) -> Option<&RepoState> {
 }
 
 fn current_upstream<'a>(repo: &'a RepoState, branch: &str) -> Option<&'a Upstream> {
-    repo.local_branch(branch)?.upstream.as_ref()
+    repo.local_branch(branch)?.configured_upstream()
 }
 
 fn can_unlink(repo: &RepoState, branch: &str) -> bool {
@@ -55,7 +56,7 @@ fn can_unlink(repo: &RepoState, branch: &str) -> bool {
 
 fn can_create_new(repo: &RepoState, branch: &str) -> bool {
     repo.local_branch(branch)
-        .is_some_and(|local| local.upstream.is_none())
+        .is_some_and(|local| local.configured_upstream().is_none())
 }
 
 fn rows_signature(repo: &RepoState, spec: &RemoteBranchPickerSpec) -> u64 {
@@ -98,22 +99,17 @@ fn live_targets(repo: &RepoState) -> Vec<RemoteBranchTarget> {
         .collect()
 }
 
-/// For `SetUpstream`, the current upstream is both the first row and the marked
-/// one; stable sorting keeps every other row in backend order.
+/// Move the current upstream to the front, preserving the other rows' order.
 fn mark_current_upstream(
     targets: &mut [RemoteBranchTarget],
     current: Option<&Upstream>,
 ) -> Option<usize> {
-    let is_current = |target: &RemoteBranchTarget| {
-        current.is_some_and(|upstream| {
-            upstream.remote == target.remote && upstream.branch == target.branch
-        })
-    };
-    targets.sort_by_key(|target| !is_current(target));
-    targets
-        .first()
-        .filter(|target| is_current(target))
-        .map(|_| 0)
+    let current = current?;
+    let index = targets
+        .iter()
+        .position(|target| current.remote == target.remote && current.branch == target.branch)?;
+    targets[..=index].rotate_right(1);
+    Some(0)
 }
 
 pub(super) fn cached(
@@ -169,7 +165,7 @@ fn leading_action(
         RemoteBranchPurpose::SetUpstream => repo_for(this, spec.repo_id)
             .and_then(|repo| repo.local_branch(&spec.branch))
             .map(|local| {
-                if local.upstream.is_some() {
+                if local.configured_upstream().is_some() {
                     RemoteBranchNavTarget::Unlink
                 } else {
                     RemoteBranchNavTarget::CreateNew
@@ -274,10 +270,12 @@ fn set_upstream(
         return;
     }
 
-    this.store.dispatch(Msg::SetUpstreamBranch {
+    this.store.dispatch(Msg::BranchOp {
         repo_id: spec.repo_id,
-        branch: spec.branch.clone(),
-        upstream: target.into(),
+        op: BranchOp::SetUpstream {
+            branch: spec.branch.clone(),
+            upstream: target.into(),
+        },
     });
     this.close_popover(cx);
 }
@@ -354,7 +352,9 @@ fn create_new(
         PopoverKind::PushSetUpstreamPrompt {
             repo_id: spec.repo_id,
             remote,
-            configure_only_for: Some(spec.branch.clone()),
+            target: Some(crate::view::branch_ops::NamedUpstream::Configure(
+                spec.branch.clone(),
+            )),
         },
         window,
         cx,
@@ -369,9 +369,11 @@ pub(super) fn unlink(
     let can_unlink_branch =
         repo_for(this, spec.repo_id).is_some_and(|repo| can_unlink(repo, &spec.branch));
     if can_unlink_branch {
-        this.store.dispatch(Msg::UnsetUpstreamBranch {
+        this.store.dispatch(Msg::BranchOp {
             repo_id: spec.repo_id,
-            branch: spec.branch.clone(),
+            op: BranchOp::UnsetUpstream {
+                branch: spec.branch.clone(),
+            },
         });
     }
     this.close_popover(cx);

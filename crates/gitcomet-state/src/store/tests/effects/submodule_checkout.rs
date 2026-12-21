@@ -51,6 +51,8 @@ struct SubmoduleCheckoutRepo {
     snapshot_fails: bool,
     /// The discard's second submodule fails to check out.
     checkout_fails: bool,
+    /// The linked worktree `open_worktree` hands out.
+    linked: Option<Arc<dyn GitRepository>>,
 }
 
 impl SubmoduleCheckoutRepo {
@@ -226,6 +228,18 @@ impl GitRepository for SubmoduleCheckoutRepo {
         self.record(format!("reset {mode:?} {target}"));
         Ok(CommandOutput::empty_success("git reset"))
     }
+    fn fast_forward_branch_with_output(
+        &self,
+        request: &gitcomet_core::branch_ops::FastForwardBranch,
+    ) -> Result<CommandOutput> {
+        self.record(format!("fast-forward {}", request.branch));
+        Ok(CommandOutput::empty_success("git merge --ff-only"))
+    }
+    fn open_worktree(&self, _path: &Path) -> Result<Arc<dyn GitRepository>> {
+        self.linked
+            .clone()
+            .ok_or_else(|| Error::new(ErrorKind::Backend("no linked worktree".into())))
+    }
     fn submodule_pointer_snapshot(&self) -> Result<Option<SubmodulePointerSnapshot>> {
         self.record("snapshot".to_string());
         if self.snapshot_fails {
@@ -264,6 +278,15 @@ fn fixture() -> Fixture {
 }
 
 fn fixture_with(snapshot_fails: bool, checkout_fails: bool) -> Fixture {
+    fixture_beside(snapshot_fails, checkout_fails, None)
+}
+
+/// A parent whose `open_worktree` hands out `linked`.
+fn fixture_beside(
+    snapshot_fails: bool,
+    checkout_fails: bool,
+    linked: Option<Arc<dyn GitRepository>>,
+) -> Fixture {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut repos = RepositoryRuntimes::default();
     repos.attach_repository_for_test(
@@ -273,6 +296,7 @@ fn fixture_with(snapshot_fails: bool, checkout_fails: bool) -> Fixture {
             calls: Arc::clone(&calls),
             snapshot_fails,
             checkout_fails,
+            linked,
         }),
     );
     let mut state = AppState::test_default();
@@ -678,4 +702,57 @@ fn a_moved_checkout_reloads_the_listed_submodules() {
             .any(|effect| matches!(effect, Effect::LoadSubmodules { repo_id: REPO })),
         "{followups:?}"
     );
+}
+
+#[test]
+fn a_linked_fast_forward_moves_that_checkouts_submodules_unless_the_setting_is_off() {
+    let linked = PathBuf::from("/tmp/app-linked");
+    let linked_calls = Arc::new(Mutex::new(Vec::new()));
+    let mut fixture = fixture_beside(
+        false,
+        false,
+        Some(Arc::new(SubmoduleCheckoutRepo {
+            inner: DummyRepo::new("/tmp/app-linked"),
+            calls: Arc::clone(&linked_calls),
+            snapshot_fails: false,
+            checkout_fails: false,
+            linked: None,
+        })),
+    );
+    let fast_forward = || Msg::BranchOp {
+        repo_id: REPO,
+        op: crate::msg::BranchOp::FastForward(gitcomet_core::branch_ops::FastForwardBranch {
+            branch: "topic".into(),
+            expected_tip: CommitId("b".repeat(40).into()),
+            expected_worktree: Some(linked.clone()),
+            upstream: Upstream {
+                remote: "origin".into(),
+                branch: "topic".into(),
+            },
+            fetch: false,
+        }),
+    };
+
+    fixture.run_msg(fast_forward());
+
+    assert_eq!(fixture.calls(), vec!["fast-forward topic"]);
+    assert_eq!(*linked_calls.lock().unwrap(), vec!["snapshot", "follow"]);
+    assert_eq!(
+        fixture.notices().last().map(String::as_str),
+        Some("Checked out child at a1b2c3d")
+    );
+
+    linked_calls.lock().unwrap().clear();
+    reduce(
+        &mut fixture.repos,
+        &AtomicU64::new(1),
+        &mut fixture.state,
+        Msg::SetSubmoduleSettings(SubmoduleSettings {
+            follow_pointers: false,
+        }),
+    );
+    fixture.run_msg(fast_forward());
+
+    assert_eq!(fixture.calls(), vec!["fast-forward topic"]);
+    assert!(linked_calls.lock().unwrap().is_empty());
 }
