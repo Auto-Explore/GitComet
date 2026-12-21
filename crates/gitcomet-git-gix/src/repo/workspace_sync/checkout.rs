@@ -132,10 +132,7 @@ impl Checkouts {
                     "The worktree or its index is locked.".to_owned(),
                 );
             }
-            if crate::refs::operation_state(&repo)?.is_some()
-                || dir.join("MERGE_HEAD").try_exists()?
-                || dir.join("SQUASH_MSG").try_exists()?
-            {
+            if crate::refs::has_pending_operation(&repo)? {
                 self.reserve(name, path);
             }
         }

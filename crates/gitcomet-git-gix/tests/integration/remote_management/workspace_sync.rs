@@ -1102,6 +1102,75 @@ fn preview_blocks_overlapping_edits_and_in_progress_operations() {
 }
 
 #[test]
+fn a_paused_sequence_blocks_a_checked_out_branch_between_commits() {
+    let f = Fixture::new();
+    f.advance();
+    let before = f.preview();
+    let sequencer = f.work.join(".git/sequencer");
+    fs::create_dir(&sequencer).unwrap();
+    let old = tip(&f.work, "main");
+    fs::write(sequencer.join("todo"), format!("pick {old} replay\n")).unwrap();
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert!(matches!(
+        f.apply(&before, "main"),
+        BranchSyncResult::Skipped(_)
+    ));
+    assert_eq!(tip(&f.work, "main"), old);
+    assert!(!f.work.join("incoming").exists());
+}
+
+#[test]
+fn reftable_fast_forwards_respect_pending_merges_for_both_object_formats() {
+    if !crate::formats::reftable_available() {
+        return;
+    }
+    for hash in ["sha1", "sha256"] {
+        let server = crate::formats::fixture(hash, "reftable");
+        let checkout = crate::formats::fixture(hash, "reftable");
+        let work = checkout.path();
+        run_git(server.path(), &["commit", "--allow-empty", "-qm", "first"]);
+        run_git(
+            work,
+            &["remote", "add", "origin", &git_remote_url(server.path())],
+        );
+        run_git(work, &["fetch", "-q", "origin"]);
+        run_git(
+            work,
+            &["checkout", "-q", "-b", "main", "--track", "origin/main"],
+        );
+        let old = tip(work, "main");
+        fs::write(server.path().join("change"), "new").unwrap();
+        run_git(server.path(), &["add", "change"]);
+        run_git(server.path(), &["commit", "-qm", "second"]);
+        let repo = GixBackend.open(work).unwrap();
+        let preview = || {
+            repo.preview_branch_sync(SyncFetchMode::Interactive, &CancellationToken::new())
+                .unwrap()
+        };
+        let update = preview();
+        let apply = || {
+            repo.apply_branch_sync(&update.common_dir, &update.branches[0])
+                .unwrap()
+        };
+        let marker = work.join(".git/MERGE_HEAD");
+        fs::write(&marker, format!("{old}\n")).unwrap();
+        assert!(matches!(
+            status(&preview(), "main"),
+            BranchSyncStatus::Skipped(_)
+        ));
+        assert!(matches!(apply(), BranchSyncResult::Skipped(_)));
+        assert_eq!(tip(work, "main"), old);
+        fs::remove_file(marker).unwrap();
+        assert_eq!(apply(), BranchSyncResult::Updated);
+        assert_eq!(tip(work, "main"), tip(server.path(), "main"));
+        assert_eq!(fs::read_to_string(work.join("change")).unwrap(), "new");
+    }
+}
+
+#[test]
 fn preview_recognizes_an_apparently_inactive_branch_held_by_a_rebase() {
     let f = Fixture::new();
     f.advance();

@@ -31,6 +31,14 @@ pub(crate) fn single_merge_head(repo: &gix::Repository) -> Result<Option<gix::Ob
     Ok(id.filter(|id| id.kind() == repo.object_hash()))
 }
 
+pub(crate) fn has_pending_operation(repo: &gix::Repository) -> Result<bool> {
+    let dir = repo.git_dir();
+    Ok(operation_state(repo)?.is_some()
+        || dir.join("MERGE_HEAD").try_exists()?
+        || dir.join("SQUASH_MSG").try_exists()?
+        || dir.join("sequencer/todo").try_exists()?)
+}
+
 pub(crate) fn operation_state(repo: &gix::Repository) -> Result<Option<gix::state::InProgress>> {
     use gix::state::InProgress as S;
     let files = repo.state();
