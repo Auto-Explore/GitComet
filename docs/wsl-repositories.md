@@ -130,6 +130,10 @@ cargo test --locked -p gitcomet-agent --test session -- --include-ignored
   list refreshes when you click **Refresh** and when GitComet regains focus.
 - Status runs in the distribution. History and diffs still read the
   repository through the share, as does blame when the agent is unavailable.
+- **Move to Trash** uses the distribution's own Trash
+  (`$XDG_DATA_HOME/Trash`, by default `~/.local/share/Trash`), because the
+  Recycle Bin takes nothing from the WSL share. Linux file managers can
+  restore from it, and Undo in the Files sidebar works as elsewhere.
 - Windows treats a backslash in a Linux filename as a directory separator.
   If two changed paths differ only in separator spelling, GitComet reports
   the collision. Use Git inside WSL to resolve it. Blame through the agent

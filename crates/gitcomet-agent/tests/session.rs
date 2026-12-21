@@ -265,6 +265,51 @@ fn live_wsl_staging_a_replaced_file_leaves_children_untracked() {
 #[cfg(windows)]
 #[test]
 #[ignore = "requires a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_trash_uses_the_distributions_trash_and_undo_restores() {
+    use gitcomet_core::filesystem::{Filesystem, Operation, Request};
+    use gitcomet_core::wsl;
+
+    let dir = wsl_fixture();
+    let root = dir.path();
+    std::fs::create_dir(root.join("folder")).unwrap();
+    // Joined like the changes list joins a Git path.
+    let source = root.join("folder/a b.txt");
+    std::fs::write(&source, "kept\n").unwrap();
+    let location = wsl::wsl_location(&source).unwrap();
+    let recorded = || {
+        let output = wsl::wsl_command(&location.distro, "/bin/sh")
+            .args([
+                "-c",
+                r#"cat "${XDG_DATA_HOME:-$HOME/.local/share}/Trash/info"/*.trashinfo"#,
+            ])
+            .output()
+            .unwrap();
+        let path = format!("Path={}", location.linux_path.replace(' ', "%20"));
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| *line == path)
+            .count()
+    };
+    let mut files = Filesystem::default();
+    let trashed = files.execute(
+        Request::new(Operation::TrashWorktreeFiles {
+            worktree: root.into(),
+            sources: vec![source.clone()],
+        }),
+        |_| {},
+    );
+    assert!(trashed.succeeded(), "{:?}", trashed.items);
+    assert!(!source.exists());
+    assert_eq!(recorded(), 1);
+    let restored = files.execute(Request::new(Operation::Undo), |_| {});
+    assert!(restored.succeeded(), "{:?}", restored.items);
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "kept\n");
+    assert_eq!(recorded(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_packed_remote_tips_and_upstream_reach_the_log() {
     use gitcomet_core::{
         domain::HeadTracking,

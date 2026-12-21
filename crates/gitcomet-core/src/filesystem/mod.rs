@@ -3,7 +3,7 @@
 mod engine;
 mod io;
 mod storage;
-#[cfg(any(not(any(windows, target_os = "macos")), all(test, unix)))]
+#[cfg(any(not(target_os = "macos"), all(test, unix)))]
 mod trash;
 
 pub use engine::{

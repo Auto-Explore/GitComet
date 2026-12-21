@@ -841,6 +841,10 @@ impl Filesystem {
                 return transfer(source, destination.unwrap(), intent, request, journal);
             }
             Operation::Trash { .. } | Operation::TrashWorktreeFiles { .. } => {
+                #[cfg(windows)]
+                if let Some(receipt) = super::trash::prepare_in_distribution(source)? {
+                    return trash_with_receipt(source, &receipt, request, journal);
+                }
                 #[cfg(any(windows, target_os = "macos"))]
                 return native_trash(source, request, journal);
                 #[cfg(not(any(windows, target_os = "macos")))]
@@ -1068,7 +1072,7 @@ fn moved_versions(
     versions
 }
 
-#[cfg(any(not(any(windows, target_os = "macos")), all(test, unix)))]
+#[cfg(any(not(target_os = "macos"), all(test, unix)))]
 fn trash_with_receipt(
     source: &Path,
     receipt: &super::trash::Receipt,
