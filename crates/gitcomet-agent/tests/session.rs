@@ -229,3 +229,87 @@ fn live_wsl_store_refresh() {
     );
     wait("external", true);
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_read_session_tracks_index_worktree_and_head() {
+    use gitcomet_core::domain::DiffArea;
+    let dir = tempfile::Builder::new()
+        .prefix("read café ")
+        .tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap())
+        .unwrap();
+    let root = dir.path();
+    fixture(root);
+    let location = gitcomet_core::wsl::routing_location(root).unwrap();
+    let launch = || {
+        gitcomet_core::agent::wsl_launcher(&location, Mode::Read)
+            .expect("agent is configured")
+            .spawn()
+            .unwrap()
+    };
+    // Abandon an upload before the greeting. A new connection must be independent.
+    drop(launch());
+    let (mut child, connection) = launch();
+    let (mut input, mut output) = connection.connect().unwrap();
+    let mut call = |request: Request| -> Reply {
+        write_frame(&mut output, &request).unwrap();
+        read_frame(&mut input).unwrap()
+    };
+    let sample = Path::new("sample");
+    let Reply::Stats(before) = call(Request::Stats(None)) else {
+        panic!("missing initial stats")
+    };
+    assert_eq!(before.unstaged[sample].additions, Some(1));
+    let git = |args: &[&str]| {
+        assert!(
+            gitcomet_core::wsl::git_command_in(root, args.iter().copied())
+                .unwrap()
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["add", "sample"]);
+    std::fs::write(root.join(sample), "hello\nworld\nextra\n").unwrap();
+    let Reply::Stats(after) = call(Request::Stats(None)) else {
+        panic!("missing updated stats")
+    };
+    assert_eq!(after.staged[sample].additions, Some(1));
+    assert_eq!(after.unstaged[sample].additions, Some(1));
+    let head = BlameSource::Revision(Some("HEAD".into()));
+    let mut last_line = |source| {
+        let Reply::Blame(lines) = call(Request::Blame(sample.into(), source)) else {
+            panic!("missing blame")
+        };
+        lines.last().unwrap().line.to_string()
+    };
+    assert_eq!(last_line(head.clone()), "hello");
+    assert_eq!(
+        last_line(BlameSource::WorkingTree(DiffArea::Staged)),
+        "world"
+    );
+    assert_eq!(
+        last_line(BlameSource::WorkingTree(DiffArea::Unstaged)),
+        "extra"
+    );
+    git(&[
+        "-c",
+        "user.name=Tester",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "advance",
+    ]);
+    assert_eq!(last_line(head), "world");
+    let Reply::Stats(committed) = call(Request::Stats(None)) else {
+        panic!("missing post-commit stats")
+    };
+    assert!(committed.staged.is_empty());
+    assert_eq!(committed.unstaged[sample].additions, Some(1));
+    drop(output);
+    assert!(child.0.wait().unwrap().success());
+}
