@@ -1,6 +1,8 @@
 # Shipping the WSL agent with GitComet
 
-**Status** — Proposed. The current prototype still expects a manually supplied Linux executable. This document describes the migration to an agent that needs no installation inside a distribution.
+**Status** — Implemented on the delivery branch as an opt-in feature. The selected path is in-memory launch. See [setup and local builds](wsl-repositories.md#experimental-linux-agent). Packaged upgrade and rollback testing on both Windows architectures remains a release gate.
+
+The sections below record the design, alternatives and validation targets. The initial Ubuntu x86-64 experiment with a stripped development image measured 128 ms median and 202 ms p95 over 30 warm-distribution launches through the in-memory loader. Direct execution from a Windows mount measured 321 ms median and 386 ms p95. These measurements include startup to the prototype greeting, exclude cold distribution boot and do not predict end-to-end UI latency.
 
 ## Release contract
 
@@ -16,7 +18,7 @@ Ship the Windows application and its Linux helper as one release. Each running W
 
 [The current launcher](../crates/gitcomet-core/src/agent.rs) reads `GITCOMET_WSL_AGENT` as a Linux path. [The read worker](../crates/gitcomet-git-gix/src/repo/agent.rs) reuses one child per repository handle. [The watch client](../crates/gitcomet-state/src/store/repo_monitor/agent.rs) runs independently, so a long blame cannot delay changes. [The agent](../crates/gitcomet-agent/src/main.rs) binds a process to one repository and sends a protocol greeting.
 
-Windows-to-Ubuntu testing proved repeated reads and app-store refresh after file creation and staging. Those tests launched an existing file in Ubuntu. They did **not** measure delivery of the executable. The stripped development helper was about 17 MiB. Two cold processes per checkout could transfer about 34 MiB before any RPC data. Measure this before choosing a default.
+Initial Windows-to-Ubuntu testing proved repeated reads and app-store refresh after file creation and staging with a manually supplied file. The delivery integration test repeats those checks with the embedded agent. The original timing fixture was about 17 MiB. Actual size depends on the build. Each checkout can start two processes and transfers the image once per process.
 
 ## 1. Prove a launch method with no Linux installation
 

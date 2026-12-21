@@ -60,6 +60,10 @@ pub(crate) fn persist_font_fallback_families(families: Vec<String>) -> io::Resul
     when_live(|| session::persist_font_fallback_families(families))
 }
 
+pub(crate) fn persist_wsl_agent(distro: &str, enabled: bool) -> io::Result<()> {
+    when_live(|| session::persist_wsl_agent(distro, enabled))
+}
+
 pub(crate) fn persist_wsl_git_program(workdir: &Path, program: Option<&str>) -> io::Result<()> {
     when_live(|| session::persist_wsl_git_program(workdir, program))
 }

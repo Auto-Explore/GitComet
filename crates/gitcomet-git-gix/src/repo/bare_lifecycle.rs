@@ -81,7 +81,7 @@ pub(crate) struct OpenedTopology {
     common_link: crate::repo::RepoFileStamp,
     discovery_path: PathBuf,
     discovery_entry: DiscoveryEntry,
-    coordination_path: PathBuf,
+    coordination_path: std::sync::OnceLock<PathBuf>,
     intent_path: PathBuf,
     identity: DirectoryIdentity,
     mode: RepositoryMode,
@@ -123,7 +123,7 @@ impl OpenedTopology {
             discovery_entry: discovery_entry(&discovery_path)?,
             discovery_path,
             git_dir,
-            coordination_path: coordination_path(&common_dir)?,
+            coordination_path: Default::default(),
             intent_path: sibling_path(coordination_root(&common_dir), ".bare-conversion.lock")?,
             identity: DirectoryIdentity::read(&common_dir)?,
             mode: native_mode(root)?,
@@ -133,7 +133,17 @@ impl OpenedTopology {
     }
 
     pub(crate) fn acquire_operation_lock(&self) -> Result<OperationLock> {
-        OperationLock::acquire_at(&self.coordination_path, &self.intent_path)
+        // Inspecting topology alone (e.g. an agent read under the host's
+        // lease) must not create a persistent coordination directory.
+        if self.coordination_path.get().is_none() {
+            let _ = self
+                .coordination_path
+                .set(coordination_path(&self.common_dir)?);
+        }
+        OperationLock::acquire_at(
+            self.coordination_path.get().expect("initialized above"),
+            &self.intent_path,
+        )
     }
 
     pub(crate) fn check_conversion_intent(&self) -> Result<()> {

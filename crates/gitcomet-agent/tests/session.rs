@@ -1,4 +1,6 @@
-use gitcomet_core::agent::{PROTOCOL, Reply, Request, Session, read_frame, write_frame};
+use gitcomet_core::agent::{
+    Hello, Mode, Open, PROTOCOL, Reply, Request, Session, read_frame, write_frame,
+};
 use gitcomet_core::domain::BlameSource;
 use std::{path::Path, process::Command};
 
@@ -33,15 +35,32 @@ fn fixture(root: &Path) {
 fn persistent_reads_and_protocol_mismatch() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());
+    let home = tempfile::tempdir().unwrap();
     let command = |version: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_gitcomet-agent"));
-        cmd.args([version, "read"]).arg(dir.path());
+        cmd.env("HOME", home.path())
+            .env("LOCALAPPDATA", home.path())
+            .env("XDG_STATE_HOME", home.path());
+        cmd.arg(version);
         cmd
     };
     assert!(!command("wrong").output().unwrap().status.success());
     let mut child = Session::spawn(command(PROTOCOL)).unwrap();
     let mut input = child.0.stdout.take().unwrap();
-    assert_eq!(read_frame::<String>(&mut input).unwrap(), PROTOCOL);
+    assert!(
+        read_frame::<Hello>(&mut input)
+            .unwrap()
+            .supports(&Mode::Read)
+    );
+    write_frame(
+        child.0.stdin.as_mut().unwrap(),
+        &Open {
+            mode: Mode::Read,
+            root: dir.path().to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(read_frame::<bool>(&mut input).unwrap());
     let mut call = |request: Request| -> Reply {
         write_frame(child.0.stdin.as_mut().unwrap(), &request).unwrap();
         read_frame(&mut input).unwrap()
@@ -67,6 +86,11 @@ fn persistent_reads_and_protocol_mismatch() {
     assert_eq!(&*lines[0].author, "Tester");
     drop(child.0.stdin.take());
     assert!(child.0.wait().unwrap().success());
+    assert_eq!(
+        std::fs::read_dir(home.path()).unwrap().count(),
+        0,
+        "read session left state behind"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -77,12 +101,29 @@ fn watch_reports_external_edits_and_stops_on_eof() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());
     let mut command = Command::new(env!("CARGO_BIN_EXE_gitcomet-agent"));
-    command.args([PROTOCOL, "watch"]).arg(dir.path());
+    let home = tempfile::tempdir().unwrap();
+    command
+        .env("HOME", home.path())
+        .env("XDG_STATE_HOME", home.path());
+    command.arg(PROTOCOL);
     let mut child = Session::spawn(command).unwrap();
     let mut input = child.0.stdout.take().unwrap();
+    assert!(
+        read_frame::<Hello>(&mut input)
+            .unwrap()
+            .supports(&Mode::Watch)
+    );
+    write_frame(
+        child.0.stdin.as_mut().unwrap(),
+        &Open {
+            mode: Mode::Watch,
+            root: dir.path().to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(read_frame::<bool>(&mut input).unwrap());
     let (tx, rx) = mpsc::channel();
     let reader = std::thread::spawn(move || {
-        assert_eq!(read_frame::<String>(&mut input).unwrap(), PROTOCOL);
         while let Ok(event) = read_frame::<Event>(&mut input) {
             tx.send(event).unwrap();
         }
@@ -98,6 +139,11 @@ fn watch_reports_external_edits_and_stops_on_eof() {
     ));
     reader.join().unwrap();
     assert!(child.0.wait().unwrap().success());
+    assert_eq!(
+        std::fs::read_dir(home.path()).unwrap().count(),
+        0,
+        "watch session left state behind"
+    );
 }
 
 #[cfg(windows)]
@@ -114,6 +160,19 @@ fn live_wsl_store_refresh() {
     let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
     let root = dir.path();
     fixture(root);
+    let location = gitcomet_core::wsl::routing_location(root).unwrap();
+    let (mut child, connection) = gitcomet_core::agent::wsl_launcher(&location, Mode::Read)
+        .expect("agent is configured")
+        .spawn()
+        .unwrap();
+    let (mut input, mut output) = connection.connect().expect("agent handshake");
+    write_frame(&mut output, &Request::Stats(None)).unwrap();
+    let Reply::Stats(stats) = read_frame(&mut input).unwrap() else {
+        panic!("missing agent stats")
+    };
+    assert_eq!(stats.unstaged[Path::new("sample")].additions, Some(1));
+    drop(output);
+    assert!(child.0.wait().unwrap().success());
     let repo = GixBackend.open(root).unwrap();
     let cancel = CancellationToken::new();
     let status = repo.status(&cancel).unwrap();
@@ -153,7 +212,6 @@ fn live_wsl_store_refresh() {
         }
     };
     wait("sample", false);
-    let location = gitcomet_core::wsl::routing_location(root).unwrap();
     assert!(
         gitcomet_core::wsl::wsl_command(&location.distro, "touch")
             .arg(format!("{}/external", location.linux_path))

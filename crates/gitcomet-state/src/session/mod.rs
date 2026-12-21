@@ -160,6 +160,7 @@ settings_struct! {
         /// The Linux Git chosen for a repository inside a WSL distribution, by
         /// the repository's share path.
         pub wsl_git_programs: BTreeMap<String, String>,
+        pub wsl_agent_distros: BTreeSet<String>,
     }
 }
 
@@ -447,6 +448,12 @@ pub(crate) struct UiSessionFile {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     wsl_git_programs: BTreeMap<String, String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    wsl_agent_distros: BTreeSet<String>,
     #[serde(default, deserialize_with = "lenient_map")]
     repository_preferences: BTreeMap<String, crate::model::SharedRepositoryPreferences>,
     #[serde(default, deserialize_with = "lenient")]
@@ -584,21 +591,33 @@ pub(crate) fn load_with_settings(
     session
 }
 
-fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
-    let has_custom_repository_names = file.has_custom_repository_names();
-    let mergetool_window_size = file.mergetool_window_size();
-    let workspaces = file.take_workspaces();
-    let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
-    let (open_repos, active_repo) = if let Some(workspace) = restored_workspace {
+fn restored_repositories(
+    file: &mut UiSessionFile,
+    workspaces: &[Workspace],
+    restored_workspace: Option<&Workspace>,
+) -> (Vec<PathBuf>, Option<PathBuf>) {
+    if let Some(workspace) = restored_workspace {
         (
             workspace.repositories.clone(),
             workspace.active_repository.clone(),
         )
     } else if workspaces.is_empty() {
-        parse_repos(file.open_repos, file.active_repo)
+        parse_repos(
+            std::mem::take(&mut file.open_repos),
+            file.active_repo.take(),
+        )
     } else {
         (Vec::new(), None)
-    };
+    }
+}
+
+fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
+    let has_custom_repository_names = file.has_custom_repository_names();
+    let mergetool_window_size = file.mergetool_window_size();
+    let workspaces = file.take_workspaces();
+    let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
+    let (open_repos, active_repo) =
+        restored_repositories(&mut file, &workspaces, restored_workspace);
     let saved_layout = restored_workspace.map(|workspace| &workspace.layout);
     let sidebar_collapsed = saved_layout
         .map(|layout| layout.sidebar_collapsed)
@@ -730,6 +749,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         external_diff_command: file.external_diff_command,
         external_merge_command: file.external_merge_command,
         wsl_git_programs: file.wsl_git_programs,
+        wsl_agent_distros: file.wsl_agent_distros,
     }
 }
 

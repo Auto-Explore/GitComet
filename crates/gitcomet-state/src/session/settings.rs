@@ -49,6 +49,33 @@ impl UiSettings {
     }
 }
 
+pub fn persist_wsl_agent(distro: &str, enabled: bool) -> io::Result<()> {
+    let Some(path) = default_session_file_path() else {
+        return Ok(());
+    };
+    persist_wsl_agent_to_path(distro, enabled, &path)
+}
+
+pub(super) fn persist_wsl_agent_to_path(
+    distro: &str,
+    enabled: bool,
+    path: &Path,
+) -> io::Result<()> {
+    let key = distro.to_ascii_lowercase();
+    update_session_file(path, |file| {
+        let changed = if enabled {
+            file.wsl_agent_distros.insert(key.clone())
+        } else {
+            file.wsl_agent_distros.remove(&key)
+        };
+        if changed {
+            SessionUpdate::Write
+        } else {
+            SessionUpdate::Unchanged
+        }
+    })
+}
+
 pub fn persist_ui_settings(settings: UiSettings) -> io::Result<()> {
     let Some(path) = default_session_file_path() else {
         return Ok(());

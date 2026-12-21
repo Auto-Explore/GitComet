@@ -50,6 +50,9 @@ jiff = { workspace = true }
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 jiff = { workspace = true }
 
+[build-dependencies]
+sha2 = { workspace = true }
+
 [dev-dependencies]
 filetime = { workspace = true }
 # Make the shared fixture helpers available to this crate's integration tests.

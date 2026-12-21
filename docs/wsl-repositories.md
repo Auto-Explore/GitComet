@@ -36,30 +36,24 @@ naming the distribution.
 
 ## Experimental Linux agent
 
-The [agent delivery plan](wsl-agent-delivery-plan.md) describes how future
-Windows releases could run and update the helper without installing it in WSL.
-The steps below apply to the current prototype.
+Windows builds with the bundled agent can run uncommitted line counts,
+blame and live updates inside WSL. In **Repository Settings → General**,
+choose **Enable agent** for a trusted distribution and restart GitComet.
+The choice applies to all repositories in that distribution and is saved
+on Windows. Use **Disable agent** and restart to turn it off.
 
-The Windows app can run a matching Linux helper for uncommitted line counts,
-blame and live updates. This is opt-in. Build the helper from the same
-checkout inside each distribution you trust and want to use.
+The Windows app carries the Linux executable. Every session loads a fresh
+copy into memory using the distribution's existing `/usr/bin/python3` in
+isolated mode. The agent needs a compatible CPU and Linux runtime, Python
+with `os.memfd_create` and descriptor-based execution, and a kernel policy
+that permits running such files. GitComet never installs an agent, modifies
+Python, downloads packages or changes the distribution's security settings.
+No Windows drive mount is needed for agent startup.
 
-```sh
-cargo build --locked --release -p gitcomet-agent
-install -Dm755 target/release/gitcomet-agent "$HOME/.local/bin/gitcomet-agent"
-```
-
-In PowerShell, set the absolute Linux path before launching a fresh Windows
-app from that shell. Replace `me` with your Linux user name.
-
-```powershell
-$env:GITCOMET_WSL_AGENT = '/home/me/.local/bin/gitcomet-agent'
-cargo run --locked -p gitcomet
-```
-
-The same executable path is used in **every distribution** you open.
-Choose a trusted location outside any checkout. To turn the experiment off,
-remove the environment variable and restart the app.
+Updates and rollbacks take effect when the new Windows app starts. Already
+running versions keep their own helpers. The launcher checks the image
+length and SHA-256, then checks the agent's build ID, protocol, CPU and
+supported operations before sending the repository path.
 
 Each watched repository gets a Linux monitor. A second process starts on
 demand and keeps a gix repository open for repeated reads. Both use
@@ -68,17 +62,37 @@ pipes so blame cannot block notifications. The monitor reports which
 parts of the repository changed, without individual filenames. Separately
 watched linked panes still rely on activation refresh.
 
-If the helper is missing, exits or reports a different protocol version,
-GitComet falls back to the usual reads and refresh behavior for the affected
-session. Reopen the repository to retry. A custom **Linux Git** path skips
+If startup fails, GitComet falls back to the usual reads and refresh behavior.
+After a working monitor disconnects it tries again after 1, 2 and 4 seconds.
+Reopen the repository to retry after that. A custom **Linux Git** path skips
 agent startup. History, file diffs and writes keep their existing routes.
-There is no SSH transport or automatic installation.
+SSH transport is outside this feature.
+
+### Developer builds
+
+The [delivery plan](wsl-agent-delivery-plan.md) covers the release process.
+Local builds omit the helper unless given a Linux ELF file at compile time.
+From a Linux build environment with the same checkout and CPU architecture,
+run `cargo build --locked --release -p gitcomet-agent`. Copy the stripped
+binary to the Windows checkout under `target/wsl-delivery-agent`. Use the
+same `GITCOMET_AGENT_BUILD_ID` in both builds or leave it unset in both.
+
+```powershell
+$env:GITCOMET_WSL_AGENT_IMAGE = (Resolve-Path target/wsl-delivery-agent).Path
+cargo run --locked -p gitcomet
+```
+
+For automated tests, `GITCOMET_WSL_AGENT=bundled` forces the bundled agent
+for every distribution and hides the settings switch. An absolute Linux
+path overrides it with a developer-supplied executable. Remove this variable
+to use the normal per-distribution setting.
 
 To run the Windows integration test, also set `GITCOMET_WSL_TEST_ROOT` to
 a writable WSL share directory. The test creates a temporary repository,
 opens it in the app store, then creates and stages a file inside Linux.
 
 ```powershell
+$env:GITCOMET_WSL_AGENT = 'bundled'
 $env:GITCOMET_WSL_TEST_ROOT = '\\wsl.localhost\Ubuntu\home\me'
 cargo test --locked -p gitcomet-agent --test session -- --include-ignored
 ```

@@ -188,7 +188,13 @@ jobs:
           done
           exit "$result"
       - name: Test repository agent and Linux file notifications
-        run: cargo test --locked --profile ci-test -p gitcomet-agent
+        run: |
+          cargo test --locked --profile ci-test -p gitcomet-agent
+          cargo build --locked --profile ci-test -p gitcomet-agent
+          mkdir -p target/agent-smoke
+          strip -o target/agent-smoke/agent "${CARGO_TARGET_DIR:-target}/ci-test/gitcomet-agent"
+          python3 scripts/ci/wsl_agent.py pack target/agent-smoke x86_64 development
+          python3 scripts/ci/wsl_agent.py verify target/agent-smoke x86_64 development
       - name: Check Git tools on all Linux display profiles
         run: python3 scripts/ci/run.py display --display-target git
       - uses: ./.github/actions/ci-finish
