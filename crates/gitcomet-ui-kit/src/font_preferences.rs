@@ -569,7 +569,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn bundled_fallbacks_render_cjk_author_names_and_avatar_without_system_fonts(
+    fn bundled_fallbacks_render_cjk_names_diffs_and_avatar_without_system_fonts(
         cx: &mut gpui::TestAppContext,
     ) {
         use crate::components::{author_initials, fit_author_initials};
@@ -584,7 +584,7 @@ mod tests {
                 font_fallbacks: Some(current_fallbacks(app)),
                 ..Default::default()
             };
-            for name in ["张小白", "陳曉琳", "山田さくら", "김민준"] {
+            let check_glyphs = |style: &TextStyle, name: &'static str| {
                 let shaped = window.text_system().shape_line(
                     name.into(),
                     px(14.0),
@@ -597,7 +597,22 @@ mod tests {
                     .collect();
                 assert_eq!(glyphs.len(), name.chars().count(), "glyph count for {name}");
                 assert!(!glyphs.contains(&GlyphId(0)), "missing glyph in {name}");
+            };
+            for name in [
+                "张小白",
+                "陳曉琳",
+                "山田さくら",
+                "김민준",
+                "中文说明.txt",
+                "日本語の文章.txt",
+            ] {
+                check_glyphs(&style, name);
             }
+            let editor = TextStyle {
+                font_family: current_editor_font_family(app).into(),
+                ..style.clone()
+            };
+            check_glyphs(&editor, "这是简体中文测试。日本語の変更です。");
             let initials = author_initials("张小白").into();
             let extent = px(16.0) * std::f32::consts::FRAC_1_SQRT_2;
             let avatar = fit_author_initials(

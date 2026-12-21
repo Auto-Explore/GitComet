@@ -53,7 +53,7 @@ use super::worker_channel::StoreWorkerSender;
 /// copy stays off the critical path.
 const FILESYSTEM_PROGRESS_TICK: std::time::Duration = std::time::Duration::from_millis(50);
 
-use load_tokens::repo_load_context;
+use load_tokens::{navigation_sender, repo_load_context};
 
 #[derive(Clone, Copy)]
 pub(super) struct EffectExecutors<'a> {
@@ -774,7 +774,7 @@ pub(super) fn schedule_effect(
             commit_id,
             path,
         } => {
-            if let Some((msg_tx, _)) = repo_load_context(thread_state, repos, msg_tx, repo_id) {
+            if let Some(msg_tx) = navigation_sender(thread_state, repos, msg_tx, repo_id) {
                 repo_load::schedule_open_file_at_commit_parent(
                     executor, repos, msg_tx, repo_id, commit_id, path,
                 );
@@ -786,7 +786,7 @@ pub(super) fn schedule_effect(
             path,
             content_preview,
         } => {
-            if let Some((msg_tx, _)) = repo_load_context(thread_state, repos, msg_tx, repo_id) {
+            if let Some(msg_tx) = navigation_sender(thread_state, repos, msg_tx, repo_id) {
                 repo_load::schedule_open_file_at_commit(
                     executor,
                     repos,

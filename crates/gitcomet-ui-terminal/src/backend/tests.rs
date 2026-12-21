@@ -42,6 +42,80 @@ fn output_is_only_what_the_program_printed() {
     ));
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires WSL with bash"]
+fn live_wsl_terminal_drains_output_before_exit() {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    for _ in 0..20 {
+        let args = [
+            "--cd",
+            "/",
+            "--exec",
+            "/usr/bin/env",
+            "HISTFILE=/dev/null",
+            "PS1=ready-prompt",
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-i",
+        ];
+        let terminal = spawn_alacritty_terminal_with_args(
+            Path::new("wsl.exe"),
+            args.map(String::from).to_vec(),
+            &std::env::temp_dir(),
+            0,
+        )
+        .unwrap();
+        let start = Instant::now();
+        let mut code = None;
+        let mut sent = false;
+        let grid = || {
+            terminal
+                .term_lock
+                .lock()
+                .renderable_content()
+                .display_iter
+                .map(|point| point.cell.c)
+                .collect::<String>()
+        };
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            match terminal.events_rx.try_recv() {
+                Ok(TerminalBackendEvent::PtyWrite(text)) => {
+                    terminal.pty_sender.write(text.into_bytes())
+                }
+                Ok(TerminalBackendEvent::Output) if !sent && grid().contains("ready-prompt") => {
+                    terminal.pty_sender.resize(132, 38);
+                    terminal.pty_sender.write(b"sleep 5\r".to_vec());
+                    std::thread::sleep(Duration::from_millis(100));
+                    terminal.pty_sender.write(vec![3]);
+                    std::thread::sleep(Duration::from_millis(100));
+                    sent = true;
+                    // The marker includes the exit status from Ctrl-C, so the
+                    // echoed command cannot satisfy the check.
+                    terminal.pty_sender.write(
+                        b"status=$?; stty size; printf 'final-%s\\n' \"$status\"; exit 7\r"
+                            .to_vec(),
+                    );
+                }
+                Ok(TerminalBackendEvent::ChildExit(status)) => code = status,
+                Ok(TerminalBackendEvent::Exit) => break,
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        assert_eq!(code, Some(7));
+        assert!(
+            grid().contains("final-130"),
+            "expected the shell's final output after Ctrl-C, got {:?}",
+            grid()
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn alacritty_child_exit_preserves_the_exit_code() {

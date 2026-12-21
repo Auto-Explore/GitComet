@@ -54,6 +54,68 @@ fn show_file_changes_at_commit(repo: Arc<dyn GitRepository>, commit_id: CommitId
 }
 
 #[test]
+fn late_file_history_resolution_cannot_replace_a_newer_selection() {
+    let (dir, rename) = repository_with_a_rename_only_commit();
+    let repo = gitcomet_git_gix::GixBackend.open(dir.path()).unwrap();
+    let old = repo.commit_details(&rename).unwrap().parent_ids[0].clone();
+    let repo_id = RepoId(1);
+    let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+    let (store, _events) = AppStore::new_test(backend.clone());
+    store.disable_repo_monitors_for_test();
+    let mut state = AppState::test_default();
+    let mut tab = RepoState::new_opening(repo_id, repo.spec().clone());
+    tab.set_open(Loadable::Ready(()));
+    state.repos.push(tab);
+    state.active_repo = Some(repo_id);
+    store.replace_snapshot_for_test(Arc::new(state));
+    store.insert_repo_for_test(repo_id, repo.clone());
+    let mut repos = RepositoryRuntimes::from_iter([(repo_id, repo)]);
+    let latest = DiffTarget::commit(rename.clone(), "new_name.txt".into());
+
+    // All messages reach the inbox before the worker resumes. The user
+    // selection must win even if the old lookup has already sent its reply.
+    let pause = store.pause_worker_for_test();
+    store.dispatch(Msg::SelectDiff {
+        repo_id,
+        target: latest.clone(),
+    });
+    let executor = super::super::executor::TaskExecutor::new(1);
+    let open = |content_preview| Effect::OpenFileAtCommit {
+        repo_id,
+        commit_id: old.clone(),
+        path: "new_name.txt".into(),
+        content_preview,
+    };
+    for effect in [
+        open(true),
+        open(false),
+        Effect::OpenFileAtCommitParent {
+            repo_id,
+            commit_id: rename,
+            path: "new_name.txt".into(),
+        },
+    ] {
+        schedule_effect_with_state_for_test(
+            &executor,
+            &executor,
+            &backend,
+            &mut repos,
+            (*store.snapshot()).clone(),
+            store.msg_tx.clone(),
+            effect,
+        );
+    }
+    executor.join();
+    drop(pause);
+    store.barrier_for_test().recv().unwrap();
+    assert_eq!(
+        store.snapshot().repos[0].diff_state.diff_target.as_ref(),
+        Some(&latest)
+    );
+    store.shutdown_for_test().recv().unwrap();
+}
+
+#[test]
 fn showing_the_changes_of_a_rename_commit_compares_against_the_old_name() {
     let (dir, rename) = repository_with_a_rename_only_commit();
 
