@@ -1,5 +1,5 @@
 use gitcomet_core::agent::{
-    Hello, Mode, Open, PROTOCOL, Reply, Request, Session, read_frame, write_frame,
+    Hello, Mode, Open, PROTOCOL, Reply, Request, Session, read_frame, read_reply, write_frame,
 };
 use gitcomet_core::domain::BlameSource;
 use std::{path::Path, process::Command};
@@ -63,7 +63,7 @@ fn persistent_reads_and_protocol_mismatch() {
     assert!(read_frame::<bool>(&mut input).unwrap());
     let mut call = |request: Request| -> Reply {
         write_frame(child.0.stdin.as_mut().unwrap(), &request).unwrap();
-        read_frame(&mut input).unwrap()
+        read_reply(&mut input).unwrap()
     };
     assert!(matches!(
         call(Request::Blame(
@@ -197,7 +197,7 @@ fn live_wsl_store_refresh() {
         .unwrap();
     let (mut input, mut output) = connection.connect().expect("agent handshake");
     write_frame(&mut output, &Request::Stats(None)).unwrap();
-    let Reply::Stats(stats) = read_frame(&mut input).unwrap() else {
+    let Reply::Stats(stats) = read_reply(&mut input).unwrap() else {
         panic!("missing agent stats")
     };
     assert_eq!(stats.unstaged[Path::new("sample")].additions, Some(1));
@@ -262,6 +262,64 @@ fn live_wsl_store_refresh() {
 
 #[cfg(windows)]
 #[test]
+#[ignore = "large WSL fixture, requires a bundled agent and GITCOMET_WSL_TEST_ROOT"]
+fn live_wsl_large_blame_keeps_reader_available() {
+    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let root = dir.path();
+    fixture(root);
+    // The full annotation metadata exceeds one 32 MiB frame.
+    let count = 250_000;
+    std::fs::write(root.join("large"), "annotate me\n".repeat(count)).unwrap();
+    for args in [
+        &["add", "large"][..],
+        &[
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "large",
+        ],
+    ] {
+        assert!(
+            gitcomet_core::wsl::git_command_in(root, args.iter().copied())
+                .unwrap()
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let location = gitcomet_core::wsl::routing_location(root).unwrap();
+    let (mut child, connection) = gitcomet_core::agent::wsl_launcher(&location, Mode::Read)
+        .unwrap()
+        .spawn()
+        .unwrap();
+    let (mut input, mut output) = connection.connect().unwrap();
+    for (path, expected, text) in [("large", count, "annotate me"), ("sample", 1, "hello")] {
+        write_frame(
+            &mut output,
+            &Request::Blame(path.into(), BlameSource::Revision(None)),
+        )
+        .unwrap();
+        let Reply::Blame(lines) = read_reply(&mut input).unwrap() else {
+            panic!("missing blame for {path}")
+        };
+        assert_eq!(lines.len(), expected);
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.line == text && &*l.author == "Tester")
+        );
+    }
+    drop(output);
+    assert!(child.0.wait().unwrap().success());
+}
+
+#[cfg(windows)]
+#[test]
 #[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_read_session_tracks_index_worktree_and_head() {
     use gitcomet_core::domain::DiffArea;
@@ -284,7 +342,7 @@ fn live_wsl_read_session_tracks_index_worktree_and_head() {
     let (mut input, mut output) = connection.connect().unwrap();
     let mut call = |request: Request| -> Reply {
         write_frame(&mut output, &request).unwrap();
-        read_frame(&mut input).unwrap()
+        read_reply(&mut input).unwrap()
     };
     let sample = Path::new("sample");
     let Reply::Stats(before) = call(Request::Stats(None)) else {
