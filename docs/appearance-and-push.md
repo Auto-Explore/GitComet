@@ -663,8 +663,10 @@ the committed tip to the configured upstream. Staged and unstaged changes
 stay in the worktree. The command palette's **Push Branch** opens a branch
 picker.
 
-For a branch without an upstream, GitComet pushes under the same name to
-`origin` if available, or to the first remote. It then saves that upstream.
+The arrow in each menu row points from the source to the destination.
+For a branch without an upstream, **Push branch** opens a dialog. Choose
+the remote and remote branch, then select **Push** to publish the branch
+and save its upstream. Cancel to leave both branches unchanged.
 If saving fails, the commits are already on the remote. Use **Set upstream
 branch** to finish linking the branch. If a previously configured upstream
 has disappeared, use **Change upstream branch** to switch or unlink it.

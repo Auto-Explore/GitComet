@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::branch_ops::NamedUpstream;
 
 pub(super) fn remote_names(repo: &RepoState) -> Vec<String> {
     let mut names: Vec<String> = repo
@@ -113,12 +114,19 @@ fn commit_or_open_remote_selection(this: &mut PopoverHost, cx: &mut gpui::Contex
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
-    configure_only_for: Option<String>,
+    target: Option<NamedUpstream>,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let disabled_reason = this.push_set_upstream_disabled_reason(cx);
-    let configure_only = configure_only_for.is_some();
+    let configure_only = matches!(target, Some(NamedUpstream::Configure(_)));
+    let title = match &target {
+        Some(NamedUpstream::Push(request)) => {
+            format!("Push “{}” and set upstream", request.local_branch)
+        }
+        Some(NamedUpstream::Configure(_)) => "Set new upstream".to_string(),
+        None => "Set upstream and push".to_string(),
+    };
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let remotes = repo.map(remote_names).unwrap_or_default();
     let selected_remote = this.selected_push_upstream_remote();
@@ -252,14 +260,7 @@ pub(super) fn panel(
         .flex()
         .flex_col()
         .w(scaled_px(320.0))
-        .child(popover_title(
-            theme,
-            if configure_only {
-                "Set new upstream"
-            } else {
-                "Set upstream and push"
-            },
-        ))
+        .child(popover_title(theme, title))
         .child(super::popover_rule(theme))
         .child(input_label(theme, "Remote"))
         .child(remote_control)

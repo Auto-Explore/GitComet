@@ -352,7 +352,9 @@ fn create_new(
         PopoverKind::PushSetUpstreamPrompt {
             repo_id: spec.repo_id,
             remote,
-            configure_only_for: Some(spec.branch.clone()),
+            target: Some(crate::view::branch_ops::NamedUpstream::Configure(
+                spec.branch.clone(),
+            )),
         },
         window,
         cx,

@@ -2,24 +2,36 @@
 //! upstream.
 
 use super::*;
+use crate::view::branch_ops::NamedUpstream;
 use gitcomet_core::domain::Upstream;
 use gitcomet_state::msg::BranchOp;
 
 pub(in crate::view::panels::popover) fn upstream_prompt_submission(
     kind: &PopoverKind,
+    repo: &gitcomet_state::model::RepoState,
     remote: String,
     remote_branch: String,
 ) -> Option<Msg> {
     let PopoverKind::PushSetUpstreamPrompt {
-        repo_id,
-        configure_only_for,
-        ..
+        repo_id, target, ..
     } = kind
     else {
         return None;
     };
-    Some(match configure_only_for {
-        Some(local_branch) => Msg::BranchOp {
+    Some(match target {
+        Some(NamedUpstream::Push(original)) => {
+            let mut request = original.as_ref().clone();
+            request.expected_remote_tip =
+                crate::view::branch_ops::tracking_tip(repo, &remote, &remote_branch);
+            request.expected_destinations = repo.push_destinations.get(&remote).copied();
+            request.remote = remote;
+            request.remote_branch = remote_branch;
+            Msg::BranchOp {
+                repo_id: *repo_id,
+                op: BranchOp::Push(request),
+            }
+        }
+        Some(NamedUpstream::Configure(local_branch)) => Msg::BranchOp {
             repo_id: *repo_id,
             op: BranchOp::SetUpstream {
                 branch: local_branch.clone(),
@@ -117,8 +129,8 @@ impl PopoverHost {
     ) -> Option<&'static str> {
         let Some(PopoverKind::PushSetUpstreamPrompt {
             repo_id,
-            configure_only_for,
-            ..
+            target,
+            remote,
         }) = &self.popover
         else {
             return Some(OPEN_REPO_REASON);
@@ -126,8 +138,8 @@ impl PopoverHost {
         let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id) else {
             return Some(OPEN_REPO_REASON);
         };
-        if let Some(branch) = configure_only_for
-            && !super::super::remote_branch_picker::local_branch_exists(repo, branch)
+        if let Some(branch) = target
+            && !super::super::remote_branch_picker::local_branch_exists(repo, branch.branch())
         {
             return Some(match &repo.branches {
                 Loadable::Loading | Loadable::NotLoaded => "Wait for local branches to load.",
@@ -135,7 +147,21 @@ impl PopoverHost {
                 Loadable::Ready(_) => "The local branch no longer exists.",
             });
         }
-        if configure_only_for.is_none()
+        if let Some(NamedUpstream::Push(request)) = target {
+            if repo.remote_branches.ready().is_none() {
+                return Some("Wait for remote branches to load.");
+            }
+            if repo
+                .local_branch(&request.local_branch)
+                .is_none_or(|local| {
+                    local.target != request.local_tip || local.configured_upstream().is_some()
+                })
+                || repo.push_destinations.get(remote).copied() != request.expected_destinations
+            {
+                return Some("The branch or remote changed. Reopen Push branch.");
+            }
+        }
+        if target.is_none()
             && let Some(pending) = &self.pending_tag_push
             && (self.active_repo_id() != Some(*repo_id)
                 || !pending.matches(repo, &self.state.large_file_settings))
@@ -160,7 +186,9 @@ impl PopoverHost {
 
     pub(in crate::view::panels::popover) fn selected_push_upstream_remote(&self) -> Option<String> {
         let PopoverKind::PushSetUpstreamPrompt {
-            repo_id, remote, ..
+            repo_id,
+            remote,
+            target,
         } = self.popover.as_ref()?
         else {
             return None;
@@ -169,6 +197,9 @@ impl PopoverHost {
         if let Some(pending) = &self.pending_tag_push {
             // A tag confirmation cannot silently fall back to another remote.
             return pending.accepts_remote(repo, remote).then(|| remote.clone());
+        }
+        if matches!(target, Some(NamedUpstream::Push(_))) {
+            return super::super::tag_push::remote(repo, remote).map(|r| r.name.clone());
         }
         push_set_upstream_prompt::selected_remote(repo, remote)
     }
@@ -179,7 +210,9 @@ impl PopoverHost {
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(PopoverKind::PushSetUpstreamPrompt {
-            repo_id, remote, ..
+            repo_id,
+            remote,
+            target,
         }) = self.popover.as_mut()
         else {
             return;
@@ -191,6 +224,9 @@ impl PopoverHost {
                 pending.selected_url = configured.url.clone();
                 pending.original.expected_destinations =
                     repo.push_destinations.get(&selected).copied();
+            }
+            if let Some(NamedUpstream::Push(request)) = target {
+                request.expected_destinations = repo.push_destinations.get(&selected).copied();
             }
             *remote = selected;
         }
@@ -249,7 +285,13 @@ impl PopoverHost {
                 },
             }
         } else {
-            let Some(message) = upstream_prompt_submission(&kind, remote, branch) else {
+            let PopoverKind::PushSetUpstreamPrompt { repo_id, .. } = &kind else {
+                return;
+            };
+            let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id) else {
+                return;
+            };
+            let Some(message) = upstream_prompt_submission(&kind, repo, remote, branch) else {
                 return;
             };
             message

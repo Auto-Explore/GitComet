@@ -1176,7 +1176,7 @@ impl BarItemOwner for ActionBarView {
                                 PopoverKind::PushSetUpstreamPrompt {
                                     repo_id,
                                     remote: remote.to_owned(),
-                                    configure_only_for: None,
+                                    target: None,
                                 },
                                 e.position(),
                                 window,

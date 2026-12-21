@@ -389,6 +389,15 @@ fn repo_with_default_branch(repo_id: RepoId) -> RepoState {
 
 #[gpui::test]
 fn worktree_menu_pushes_the_linked_branch_to_its_pending_upstream(cx: &mut gpui::TestAppContext) {
+    push_linked_branch(cx, true);
+}
+
+#[gpui::test]
+fn worktree_menu_confirms_destination_before_first_push(cx: &mut gpui::TestAppContext) {
+    push_linked_branch(cx, false);
+}
+
+fn push_linked_branch(cx: &mut gpui::TestAppContext, tracked: bool) {
     use gitcomet_core::domain::{Branch, Upstream};
 
     let repo_id = RepoId(1);
@@ -399,7 +408,7 @@ fn worktree_menu_pushes_the_linked_branch_to_its_pending_upstream(cx: &mut gpui:
     Arc::make_mut(branches).push(Branch {
         name: "feat/x".into(),
         target: CommitId("399f41d0000000000000000000000000000000aa".into()),
-        upstream: Some(Upstream {
+        upstream: tracked.then_some(Upstream {
             remote: "origin".into(),
             branch: "review/x".into(),
         }),
@@ -431,6 +440,24 @@ fn worktree_menu_pushes_the_linked_branch_to_its_pending_upstream(cx: &mut gpui:
     click(cx, "context_menu_local_branch");
     click(cx, "context_menu_update_or_push_feat_x");
     click(cx, "context_menu_push_branch");
+    if !tracked {
+        assert!(matches!(
+            popover_kind(&view, cx),
+            Some(PopoverKind::PushSetUpstreamPrompt { .. })
+        ));
+        assert!(tracking.actions().is_empty());
+        cx.update(|_, app| {
+            let input = view
+                .read(app)
+                .popover_host
+                .read(app)
+                .push_upstream_branch_input
+                .clone();
+            assert_eq!(input.read(app).text().to_string(), "feat/x");
+            input.update(app, |input, cx| input.set_text("review/x", cx));
+        });
+        click(cx, "push_upstream_go");
+    }
     assert!(
         popover_kind(&view, cx).is_none(),
         "Push branch must be enabled"

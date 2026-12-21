@@ -1146,14 +1146,13 @@ impl PopoverHost {
                 match request {
                     PushRequest::Push => self.store.dispatch(Msg::Push { repo_id }),
                     PushRequest::SetUpstream { remote } => {
-                        let anchor = self.popover_anchor_point();
                         self.open_popover_at(
                             PopoverKind::PushSetUpstreamPrompt {
                                 repo_id,
                                 remote: remote.to_owned(),
-                                configure_only_for: None,
+                                target: None,
                             },
-                            anchor,
+                            self.popover_anchor_point(),
                             window,
                             cx,
                         );
@@ -1497,8 +1496,9 @@ impl PopoverHost {
                 self.store.dispatch(Msg::DeleteTag { repo_id, name });
             }
             ContextMenuAction::BranchOp { repo_id, op } => {
-                if let Some(op) = op {
-                    self.store.dispatch(Msg::BranchOp { repo_id, op });
+                if let Some(prompt) = op.and_then(|op| self.run_branch_op(repo_id, op)) {
+                    self.open_popover_centered(prompt, window, cx);
+                    return;
                 }
             }
             ContextMenuAction::PushTag {

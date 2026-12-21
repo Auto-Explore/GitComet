@@ -285,7 +285,9 @@ fn upstream_create_new_opens_the_set_only_prompt(cx: &mut gpui::TestAppContext) 
         Some(PopoverKind::PushSetUpstreamPrompt {
             repo_id,
             remote: "origin".to_string(),
-            configure_only_for: Some(branch.clone()),
+            target: Some(crate::view::branch_ops::NamedUpstream::Configure(
+                branch.clone()
+            )),
         })
     );
     assert_eq!(remote_branch, branch);
@@ -297,12 +299,18 @@ fn set_only_prompt_builds_a_config_action_without_a_push() {
     let kind = PopoverKind::PushSetUpstreamPrompt {
         repo_id: RepoId(1),
         remote: "origin".to_string(),
-        configure_only_for: Some("feature/current".to_string()),
+        target: Some(crate::view::branch_ops::NamedUpstream::Configure(
+            "feature/current".to_string(),
+        )),
     };
 
-    let message =
-        upstream_prompt_submission(&kind, "mirror".to_string(), "review/current".to_string())
-            .expect("upstream prompt submission");
+    let message = upstream_prompt_submission(
+        &kind,
+        &untracked_repo(RepoId(1)),
+        "mirror".to_string(),
+        "review/current".to_string(),
+    )
+    .expect("upstream prompt submission");
     assert!(matches!(
         message,
         Msg::BranchOp {
@@ -400,7 +408,9 @@ fn upstream_create_new_configures_a_branch_not_checked_out(cx: &mut gpui::TestAp
         Some(PopoverKind::PushSetUpstreamPrompt {
             repo_id: RepoId(1),
             remote: "origin".to_string(),
-            configure_only_for: Some("topic".to_string()),
+            target: Some(crate::view::branch_ops::NamedUpstream::Configure(
+                "topic".to_string()
+            )),
         })
     );
     click(cx, "push_upstream_go");
@@ -435,7 +445,7 @@ fn upstream_create_new_is_keyboard_reachable(cx: &mut gpui::TestAppContext) {
         Some(PopoverKind::PushSetUpstreamPrompt {
             repo_id,
             remote: "origin".to_string(),
-            configure_only_for: Some(branch),
+            target: Some(crate::view::branch_ops::NamedUpstream::Configure(branch)),
         })
     );
 }
@@ -811,7 +821,7 @@ fn first_push_remote_selector_changes_remote_without_resetting_branch_name(
         PopoverKind::PushSetUpstreamPrompt {
             repo_id,
             remote: "origin".to_string(),
-            configure_only_for: None,
+            target: None,
         },
     );
 
@@ -835,7 +845,7 @@ fn first_push_remote_selector_changes_remote_without_resetting_branch_name(
         Some(PopoverKind::PushSetUpstreamPrompt {
             repo_id,
             remote: "mirror".to_string(),
-            configure_only_for: None,
+            target: None,
         })
     );
     assert_eq!(branch_text, "feature/current");
@@ -859,7 +869,7 @@ fn first_push_remote_selector_supports_arrow_and_enter_selection(cx: &mut gpui::
         PopoverKind::PushSetUpstreamPrompt {
             repo_id,
             remote: "origin".to_string(),
-            configure_only_for: None,
+            target: None,
         },
     );
 
@@ -903,7 +913,7 @@ fn first_push_remote_selector_supports_arrow_and_enter_selection(cx: &mut gpui::
         Some(PopoverKind::PushSetUpstreamPrompt {
             repo_id,
             remote: "mirror".to_string(),
-            configure_only_for: None,
+            target: None,
         })
     );
 }
@@ -926,7 +936,7 @@ fn escape_dismisses_set_upstream_prompt_after_a_remote_is_selected(cx: &mut gpui
         PopoverKind::PushSetUpstreamPrompt {
             repo_id,
             remote: "origin".to_string(),
-            configure_only_for: None,
+            target: None,
         },
     );
 
@@ -974,7 +984,7 @@ fn first_push_with_one_remote_keeps_a_static_remote_label(cx: &mut gpui::TestApp
         PopoverKind::PushSetUpstreamPrompt {
             repo_id,
             remote: "origin".to_string(),
-            configure_only_for: None,
+            target: None,
         },
     );
 

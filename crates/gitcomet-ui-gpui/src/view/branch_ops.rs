@@ -16,6 +16,21 @@ use std::path::Path;
 
 pub(in crate::view) type Offer<T> = Result<T, SharedString>;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum NamedUpstream {
+    Configure(String),
+    Push(Box<PushBranchTo>),
+}
+
+impl NamedUpstream {
+    pub(in crate::view) fn branch(&self) -> &str {
+        match self {
+            Self::Configure(name) => name,
+            Self::Push(request) => &request.local_branch,
+        }
+    }
+}
+
 const CURRENT_BRANCH: &str = "Use Pull or Push in the toolbar for the current branch.";
 const UP_TO_DATE: &str = "Already up to date with the upstream.";
 const NOTHING_TO_PUSH: &str = "Nothing to push.";
@@ -55,7 +70,11 @@ fn linked_checkout<'a>(repo: &'a RepoState, name: &str) -> Offer<Option<&'a Path
     }))
 }
 
-fn tracking_tip(repo: &RepoState, remote: &str, branch: &str) -> Option<CommitId> {
+pub(in crate::view) fn tracking_tip(
+    repo: &RepoState,
+    remote: &str,
+    branch: &str,
+) -> Option<CommitId> {
     repo.remote_branch(remote, branch)
         .map(|branch| branch.target.clone())
 }

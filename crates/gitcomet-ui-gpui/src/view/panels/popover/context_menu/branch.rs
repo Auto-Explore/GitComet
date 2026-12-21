@@ -214,16 +214,25 @@ fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextM
     use crate::view::branch_ops;
     let mut items = Vec::new();
     let mut details = FxHashMap::default();
+    let upstream = repo
+        .local_branch(name)
+        .and_then(|local| local.configured_upstream())
+        .map(|upstream| format!("{}/{}", upstream.remote, upstream.branch));
     for (label, fetch) in [
         ("Fast-forward to upstream", false),
         ("Fetch and fast-forward", true),
     ] {
         let offer = branch_ops::fast_forward(repo, name, fetch);
+        let mut detail = upstream.as_ref().map_or_else(
+            || format!("No upstream for {name}"),
+            |source| format!("{source} → {name}"),
+        );
         if let Ok(request) = &offer
             && let Some(path) = &request.expected_worktree
         {
-            details.insert(items.len(), format!("Updates {}", path.display()).into());
+            detail.push_str(&format!(" · Updates {}", path.display()));
         }
+        details.insert(items.len(), detail.into());
         items.push(branch_op_entry(
             repo_id,
             label,
@@ -231,6 +240,11 @@ fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextM
             offer.map(BranchOp::FastForward),
         ));
     }
+    let destination = upstream.map_or_else(
+        || format!("Choose a destination for {name}…"),
+        |remote| format!("{name} → {remote}"),
+    );
+    details.insert(items.len(), destination.into());
     items.push(branch_op_entry(
         repo_id,
         "Push branch",
@@ -736,7 +750,11 @@ mod tests {
             };
             assert_eq!(label.as_ref(), format!("Update or push “{name}”"));
             if name == "feat/held" {
-                assert_eq!(menu.entry_details[&1].as_ref(), "Updates /tmp/ws/held");
+                assert_eq!(
+                    menu.entry_details[&1].as_ref(),
+                    "origin/held → feat/held · Updates /tmp/ws/held"
+                );
+                assert_eq!(menu.entry_details[&2].as_ref(), "feat/held → origin/held");
                 assert_eq!(menu.entry_details[&4].as_ref(), "Tracks origin/held");
             }
             menu.items

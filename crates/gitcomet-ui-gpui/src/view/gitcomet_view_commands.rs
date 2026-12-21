@@ -626,7 +626,7 @@ impl GitCometView {
                                 PopoverKind::PushSetUpstreamPrompt {
                                     repo_id,
                                     remote: remote.to_owned(),
-                                    configure_only_for: None,
+                                    target: None,
                                 },
                                 window,
                                 cx,

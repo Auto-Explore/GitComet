@@ -2347,26 +2347,27 @@ impl PopoverHost {
                     ));
                 }
                 PopoverKind::PushSetUpstreamPrompt {
-                    repo_id,
-                    configure_only_for,
-                    ..
+                    repo_id, target, ..
                 } => {
                     self.push_upstream_remote_menu_open = false;
                     self.push_upstream_remote_selected_index = None;
                     let current_text = self
                         .push_upstream_branch_input
                         .read_with(cx, |i, _| i.text().to_string());
-                    let text = configure_only_for.clone().unwrap_or_else(|| {
-                        self.state
-                            .repos
-                            .iter()
-                            .find(|r| r.id == *repo_id)
-                            .and_then(|repo| match &repo.head_branch {
-                                Loadable::Ready(head) if !head.is_empty() => Some(head.clone()),
-                                _ => None,
-                            })
-                            .unwrap_or(current_text)
-                    });
+                    let text = target
+                        .as_ref()
+                        .map(|target| target.branch().to_owned())
+                        .unwrap_or_else(|| {
+                            self.state
+                                .repos
+                                .iter()
+                                .find(|r| r.id == *repo_id)
+                                .and_then(|repo| match &repo.head_branch {
+                                    Loadable::Ready(head) if !head.is_empty() => Some(head.clone()),
+                                    _ => None,
+                                })
+                                .unwrap_or(current_text)
+                        });
                     self.push_upstream_branch_input.update(cx, |input, cx| {
                         input.set_text(text, cx);
                         cx.notify();
