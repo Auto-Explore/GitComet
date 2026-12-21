@@ -99,7 +99,9 @@ impl PopoverHost {
             is_context_menu.then(|| self.context_menu_layout(&kind, window, ui_scale));
         let center_vertically = matches!(
             &kind,
-            PopoverKind::HookActivity { .. } | PopoverKind::StashPrompt(_)
+            PopoverKind::HookActivity { .. }
+                | PopoverKind::StashPrompt(_)
+                | PopoverKind::WorkspaceOverview
         );
         let mut anchor_corner = popover_anchor_corner(&kind);
 
@@ -126,7 +128,7 @@ impl PopoverHost {
                 error_details::panel(self, toast_id, window, cx)
             }
             PopoverKind::KeyboardShortcuts => keyboard_shortcuts::panel(self, window, cx),
-            PopoverKind::WorkspaceOverview => workspace_overview::panel(self, cx),
+            PopoverKind::WorkspaceOverview => workspace_overview::panel(self, window, cx),
             PopoverKind::RepoPicker { .. } => repo_picker::panel(self, cx),
             PopoverKind::BranchPicker { .. } => branch_picker::panel(self, cx),
             PopoverKind::RemoteBranchPicker(picker) => {

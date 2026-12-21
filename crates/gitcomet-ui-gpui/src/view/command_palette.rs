@@ -604,10 +604,10 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::WorkspaceOverview.id(),
-        label: "Workspace Overview",
+        label: crate::menu_labels::WORKSPACE_OVERVIEW,
         shortcut: Shortcut::None,
         category: "Repository",
-        keywords: "sync status behind ahead repositories fetch",
+        keywords: "workspace overview sync status behind ahead repositories fetch update all branches fast-forward",
         requires_repo: true,
         needs: Needs::Nothing,
     },

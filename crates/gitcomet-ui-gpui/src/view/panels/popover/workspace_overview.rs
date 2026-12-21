@@ -1,7 +1,10 @@
 //! The workspace overview: one row per tab with its branch, counts against
 //! its upstream, uncommitted files and last fetch, and Fetch all.
 
-use super::{ConfirmDialog, PopoverHost, PopoverKind, PopoverWidthSpec, cancel_button_labeled};
+mod layout;
+mod overview;
+
+use super::{PopoverHost, PopoverKind, PopoverWidthSpec};
 use crate::kit::interaction as controls;
 use crate::theme::AppTheme;
 use crate::view::components;
@@ -18,18 +21,36 @@ use gpui::{
     ClickEvent, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window,
     div, px,
 };
+use layout::{Layout, Table};
 use std::time::SystemTime;
 
-pub(super) const WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(560.0, 680.0, 860.0);
+pub(super) const WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(360., 320., 1120.);
 pub(in crate::view) const NO_REPOSITORIES: &str = "Open a repository first.";
-const MAX_HEIGHT: f32 = 600.0;
 const OPEN_FIRST: &str = "Open this repository first.";
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) selected: usize,
+    selected_repo: Option<RepoId>,
     pub(super) sort: OverviewSort,
-    scroll: gpui::ScrollHandle,
+    table: Table,
+}
+
+impl State {
+    pub(super) fn restore_selection(&mut self, listed: &[OverviewRow]) {
+        let index = self
+            .selected_repo
+            .and_then(|id| listed.iter().position(|row| row.repo_id == id))
+            .unwrap_or_else(|| self.selected.min(listed.len().saturating_sub(1)));
+        self.selected = index;
+        self.selected_repo = listed.get(index).map(|row| row.repo_id);
+    }
+
+    fn reset(&mut self) {
+        self.selected = 0;
+        self.selected_repo = None;
+        self.table.top();
+    }
 }
 
 /// The workspace picker's way in, before its sort toggle.
@@ -51,9 +72,11 @@ fn picker_button(
 ) -> impl gpui::IntoElement {
     let theme = AppTheme::current(cx);
     let badge = gitcomet_state::workspace_overview::sync_badge(&this.state);
+    let scale = super::popover_ui_scale(cx);
     let label = match badge.to_sync {
-        0 => "Overview".to_owned(),
-        n => format!("Overview · {n} to sync"),
+        0 => "Synchronizer".to_owned(),
+        n if scale.ui_text(14.) > scale.px(14.) => format!("Synchronizer · {n}"),
+        n => format!("Synchronizer · {n} to sync"),
     };
     components::Button::new("repo_picker_workspace_overview", label)
         .style(components::ButtonStyle::Subtle)
@@ -66,7 +89,7 @@ fn picker_button(
 
 /// The panel opened: refresh every row.
 pub(super) fn open(this: &mut PopoverHost) {
-    this.workspace_overview.selected = 0;
+    this.workspace_overview.reset();
     this.store
         .dispatch(Msg::WorkspaceOverview(WorkspaceOverviewMsg::Open));
 }
@@ -215,6 +238,7 @@ pub(super) fn key_down(
     if listed.is_empty() {
         return;
     }
+    this.workspace_overview.restore_selection(&listed);
     let selected = &mut this.workspace_overview.selected;
     match event.keystroke.key.as_str() {
         "down" => *selected = (*selected + 1).min(listed.len() - 1),
@@ -229,6 +253,12 @@ pub(super) fn key_down(
         }
         _ => return,
     }
+    this.workspace_overview.selected_repo = Some(listed[*selected].repo_id);
+    this.workspace_overview
+        .table
+        .scroll
+        .scroll_to_reveal_item(*selected);
+    window.focus(this.tab_scope.container(), cx);
     cx.stop_propagation();
     cx.notify();
 }
@@ -249,230 +279,18 @@ fn row_button(
         })
 }
 
-fn row_element(
-    row: &OverviewRow,
-    index: usize,
-    selected: bool,
-    now: SystemTime,
-    theme: AppTheme,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> gpui::Stateful<gpui::Div> {
-    let repo_id = row.repo_id;
-    let name = row.path.file_name().map_or_else(
-        || row.path.display().to_string(),
+fn path_name(path: &std::path::Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
-    );
-    let attention = !matches!(row.state, RowState::Tracking) || row.behind() > 0;
-    let counts = div()
-        .w(px(96.0))
-        .flex_none()
-        .text_color(if attention {
-            theme.colors.foreground.primary
-        } else {
-            theme.colors.foreground.secondary
-        })
-        .child(counts_label(row));
-    let counts = match row.state.reason() {
-        Some(reason) => counts.child(
-            div()
-                .id(SharedString::from(format!(
-                    "workspace_overview_reason_{}",
-                    repo_id.0
-                )))
-                .gitcomet_tooltip(theme, reason.to_owned().into())
-                .child("ⓘ"),
-        ),
-        None => counts,
-    };
-    let branch = row.branch.clone();
-    div()
-        .id(SharedString::from(format!(
-            "workspace_overview_row_{}",
-            repo_id.0
-        )))
-        .debug_selector(move || format!("workspace_overview_row_{index}"))
-        .px_2()
-        .py_1()
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_sm()
-        .rounded(px(theme.radii.control))
-        .when(selected, |row| {
-            row.bg(theme.colors.interaction.selected_background)
-        })
-        .control_interaction(
-            controls::InteractionStyle::new(theme).hover(
-                gpui::StyleRefinement::default().bg(theme.colors.interaction.hover_background),
-            ),
-            controls::InteractionState::default(),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .child(div().truncate().child(name))
-                .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(row.branch.clone().unwrap_or_else(|| "—".to_owned())),
-                ),
-        )
-        .child(counts)
-        .child(
-            div()
-                .w(px(84.0))
-                .flex_none()
-                .text_color(theme.colors.foreground.secondary)
-                .children(dirty_label(row)),
-        )
-        .child(
-            div()
-                .w(px(170.0))
-                .flex_none()
-                .truncate()
-                .text_xs()
-                .text_color(theme.colors.foreground.secondary)
-                .child(last_fetch_label(row, now)),
-        )
-        .child(row_button(
-            format!("workspace_overview_fetch_{}", repo_id.0),
-            "Fetch",
-            (row.fetching || row.queued).then_some("Already fetching."),
-            theme,
-            cx,
-            move |this, _, cx| {
-                this.store
-                    .dispatch(Msg::WorkspaceOverview(WorkspaceOverviewMsg::Fetch {
-                        repo_id,
-                    }));
-                cx.notify();
-            },
-        ))
-        .child(row_button(
-            format!("workspace_overview_pull_{}", repo_id.0),
-            "Pull",
-            pull_unavailable(row),
-            theme,
-            cx,
-            move |this, window, cx| {
-                this.close_popover_and_restore_focus(window, cx);
-                this.store.dispatch(Msg::Pull {
-                    repo_id,
-                    mode: PullMode::FastForwardOnly,
-                });
-            },
-        ))
-        .child(row_button(
-            format!("workspace_overview_upstream_{}", repo_id.0),
-            "Set upstream",
-            upstream_unavailable(row),
-            theme,
-            cx,
-            move |this, window, cx| {
-                if let Some(branch) = branch.clone() {
-                    this.open_popover_centered(
-                        PopoverKind::upstream_picker(repo_id, branch),
-                        window,
-                        cx,
-                    );
-                }
-            },
-        ))
-        .on_activate(
-            false,
-            controls::ControlActivation::Action,
-            cx.listener(move |this, _e: &ClickEvent, window, cx| {
-                activate_row(this, repo_id, window, cx);
-            }),
-        )
+    )
 }
 
-pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) -> gpui::Div {
-    let theme = AppTheme::current(cx);
-    let sort = this.workspace_overview.sort;
-    let listed = rows(&this.state, sort);
-    let now = SystemTime::now();
-    let selected = this
-        .workspace_overview
-        .selected
-        .min(listed.len().saturating_sub(1));
-    let fetch = this.state.workspace_overview.fetch.as_ref();
-    let fetching = fetch.is_some();
-    let cancelling = fetch.is_some_and(|fetch| fetch.cancelling);
-    let sort_toggle = components::Button::new(
-        "workspace_overview_sort",
-        match sort {
-            OverviewSort::TabOrder => "Tab order",
-            OverviewSort::NeedsAttention => "Needs attention first",
-        },
-    )
-    .style(components::ButtonStyle::Subtle)
-    .tooltip("Change the order of the rows")
-    .on_click(theme, cx, |this, _, _, cx| {
-        let state = &mut this.workspace_overview;
-        state.sort = match state.sort {
-            OverviewSort::TabOrder => OverviewSort::NeedsAttention,
-            OverviewSort::NeedsAttention => OverviewSort::TabOrder,
-        };
-        cx.notify();
-    });
-    let summary = div()
-        .text_sm()
-        .text_color(theme.colors.foreground.secondary)
-        .debug_selector(|| "workspace_overview_summary".to_string())
-        .child(header(this, listed.len()));
-    let body = div().flex().flex_col().p_1().children(
-        listed
-            .iter()
-            .enumerate()
-            .map(|(index, row)| row_element(row, index, index == selected, now, theme, cx)),
-    );
-    let close = cancel_button_labeled(
-        "workspace_overview_close",
-        "workspace_overview_close_hint",
-        "Close",
-        theme,
-    )
-    .on_click(theme, cx, |this, _, window, cx| {
-        this.close_popover_and_restore_focus(window, cx);
-    });
-    let action = if fetching {
-        components::Button::new("workspace_overview_cancel", "Cancel")
-            .style(components::ButtonStyle::Outlined)
-            .disabled_reason(cancelling.then_some("Finishing the fetches already running."))
-            .tooltip("Skip the repositories not yet started")
-            .on_click(theme, cx, |this, _, _, cx| {
-                this.store
-                    .dispatch(Msg::WorkspaceOverview(WorkspaceOverviewMsg::CancelFetch));
-                cx.notify();
-            })
-    } else {
-        components::Button::new("workspace_overview_fetch_all", "Fetch all")
-            .style(components::ButtonStyle::Filled)
-            .disabled_reason(listed.is_empty().then_some(NO_REPOSITORIES))
-            .tooltip("Fetch every repository; worktrees sharing a Git directory fetch once")
-            .on_click(theme, cx, |this, _, _, cx| {
-                this.store
-                    .dispatch(Msg::WorkspaceOverview(WorkspaceOverviewMsg::FetchAll));
-                cx.notify();
-            })
-    };
-    let actions = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(summary)
-        .child(sort_toggle)
-        .child(action);
-    ConfirmDialog::new("Workspace overview", WIDTH)
-        .section(body)
-        .scrollable_body(theme, this.workspace_overview.scroll.clone())
-        .render(theme, close, actions, cx)
-        .max_h(px(MAX_HEIGHT))
-        .debug_selector(|| "workspace_overview_dialog".to_string())
+pub(super) fn panel(
+    this: &mut PopoverHost,
+    window: &Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Div {
+    let layout = Layout::new(window, cx);
+    overview::panel(this, window, layout, cx)
 }
