@@ -1,0 +1,173 @@
+use gitcomet_core::agent::{PROTOCOL, Reply, Request, Session, read_frame, write_frame};
+use gitcomet_core::domain::BlameSource;
+use std::{path::Path, process::Command};
+
+fn fixture(root: &Path) {
+    let git = |args: &[&str]| {
+        assert!(
+            gitcomet_core::wsl::git_command_in(root, args.iter().copied())
+                .unwrap()
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    std::fs::write(root.join("sample"), "hello\n").unwrap();
+    git(&["add", "sample"]);
+    git(&[
+        "-c",
+        "user.name=Tester",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "initial",
+    ]);
+    std::fs::write(root.join("sample"), "hello\nworld\n").unwrap();
+}
+
+#[test]
+fn persistent_reads_and_protocol_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let command = |version: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_gitcomet-agent"));
+        cmd.args([version, "read"]).arg(dir.path());
+        cmd
+    };
+    assert!(!command("wrong").output().unwrap().status.success());
+    let mut child = Session::spawn(command(PROTOCOL)).unwrap();
+    let mut input = child.0.stdout.take().unwrap();
+    assert_eq!(read_frame::<String>(&mut input).unwrap(), PROTOCOL);
+    let mut call = |request: Request| -> Reply {
+        write_frame(child.0.stdin.as_mut().unwrap(), &request).unwrap();
+        read_frame(&mut input).unwrap()
+    };
+    assert!(matches!(
+        call(Request::Blame(
+            "../outside".into(),
+            BlameSource::Revision(None)
+        )),
+        Reply::Unavailable
+    ));
+    let Reply::Stats(stats) = call(Request::Stats(None)) else {
+        panic!("missing stats")
+    };
+    assert_eq!(stats.unstaged[Path::new("sample")].additions, Some(1));
+    let Reply::Blame(lines) = call(Request::Blame(
+        "sample".into(),
+        BlameSource::Revision(Some("HEAD".into())),
+    )) else {
+        panic!("missing blame")
+    };
+    assert_eq!(lines[0].line, "hello");
+    assert_eq!(&*lines[0].author, "Tester");
+    drop(child.0.stdin.take());
+    assert!(child.0.wait().unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn watch_reports_external_edits_and_stops_on_eof() {
+    use gitcomet_state::{model::RepoWatchCoverage, store::agent_watch::Event};
+    use std::{sync::mpsc, time::Duration};
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gitcomet-agent"));
+    command.args([PROTOCOL, "watch"]).arg(dir.path());
+    let mut child = Session::spawn(command).unwrap();
+    let mut input = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        assert_eq!(read_frame::<String>(&mut input).unwrap(), PROTOCOL);
+        while let Ok(event) = read_frame::<Event>(&mut input) {
+            tx.send(event).unwrap();
+        }
+    });
+    let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(next(), Event::Coverage(RepoWatchCoverage::Full)));
+    std::fs::write(dir.path().join("sample"), "changed\n").unwrap();
+    assert!(matches!(next(),Event::Change(change) if change.worktree));
+    drop(child.0.stdin.take());
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(10)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+    reader.join().unwrap();
+    assert!(child.0.wait().unwrap().success());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_store_refresh() {
+    use gitcomet_core::services::{CancellationToken, GitBackend};
+    use gitcomet_git_gix::GixBackend;
+    use gitcomet_state::{model::RepoWatchCoverage, msg::Msg, store::AppStore};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let root = dir.path();
+    fixture(root);
+    let repo = GixBackend.open(root).unwrap();
+    let cancel = CancellationToken::new();
+    let status = repo.status(&cancel).unwrap();
+    let stats = repo
+        .uncommitted_line_stats_for_status(&status, &cancel)
+        .unwrap();
+    assert_eq!(stats.unstaged[Path::new("sample")].additions, Some(1));
+    assert_eq!(
+        repo.blame_file(Path::new("sample"), Some("HEAD")).unwrap()[0].line,
+        "hello"
+    );
+    assert!(gitcomet_core::process::install_git_executable_path(None).is_available());
+    let (store, _events) = AppStore::new(Arc::new(GixBackend));
+    store.set_auto_fetch_allowed(false);
+    store.dispatch(Msg::OpenRepo(root.into()));
+    let wait = |name: &str, staged: bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let state = store.snapshot();
+            if let Some(repo) = state.repos.first()
+                && repo.watch_coverage == RepoWatchCoverage::Full
+                && let Some(entries) = (if staged {
+                    repo.staged_status_entries()
+                } else {
+                    repo.worktree_status_entries()
+                })
+                && entries.iter().any(|entry| entry.path == Path::new(name))
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "waiting for {name}, coverage {:?}",
+                state.repos.first().map(|r| r.watch_coverage)
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait("sample", false);
+    let location = gitcomet_core::wsl::routing_location(root).unwrap();
+    assert!(
+        gitcomet_core::wsl::wsl_command(&location.distro, "touch")
+            .arg(format!("{}/external", location.linux_path))
+            .status()
+            .unwrap()
+            .success()
+    );
+    wait("external", false);
+    assert!(
+        gitcomet_core::wsl::git_command_in(root, ["add", "external"])
+            .unwrap()
+            .status()
+            .unwrap()
+            .success()
+    );
+    wait("external", true);
+}

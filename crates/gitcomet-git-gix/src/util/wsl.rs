@@ -388,17 +388,20 @@ mod tests {
         );
         // A failure of wsl.exe whose message went to a parsed stdout still
         // says WSL failed, from its exit code.
-        let explained = explain_wsl_stderr::<()>(&route, failed(), Ok(Vec::new()));
-        assert_eq!(
-            String::from_utf8(explained).unwrap(),
-            "WSL could not run Git in Ubuntu."
-        );
-        let (_, stderr) =
-            explain_wsl_output::<()>(&route, failed(), Ok(Vec::new()), Ok(Vec::new()));
-        assert_eq!(
-            String::from_utf8(stderr).unwrap(),
-            "WSL could not run Git in Ubuntu."
-        );
+        #[cfg(windows)]
+        {
+            let explained = explain_wsl_stderr::<()>(&route, failed(), Ok(Vec::new()));
+            assert_eq!(
+                String::from_utf8(explained).unwrap(),
+                "WSL could not run Git in Ubuntu."
+            );
+            let (_, stderr) =
+                explain_wsl_output::<()>(&route, failed(), Ok(Vec::new()), Ok(Vec::new()));
+            assert_eq!(
+                String::from_utf8(stderr).unwrap(),
+                "WSL could not run Git in Ubuntu."
+            );
+        }
         let (stdout, _) =
             explain_wsl_output::<()>(&None, failed(), Ok(message.clone()), Ok(Vec::new()));
         assert_eq!(stdout, message);

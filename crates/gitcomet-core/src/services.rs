@@ -522,7 +522,7 @@ pub enum SubmoduleTrustDecision {
     Prompt { sources: Vec<SubmoduleTrustTarget> },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BlameLine {
     pub commit_id: Arc<str>,
     pub author: Arc<str>,

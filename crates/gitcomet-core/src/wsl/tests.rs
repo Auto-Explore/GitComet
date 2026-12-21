@@ -308,8 +308,8 @@ fn windows_opens_linux_names_through_the_shares_substitute_characters() {
         ))
     );
     assert_eq!(
-        open(r#"x*"<>|.txt"#).unwrap().file_name().unwrap(),
-        "x\u{F02A}\u{F022}\u{F03C}\u{F03E}\u{F07C}.txt"
+        open(r#"x*"<>|.txt"#).unwrap().to_str().unwrap(),
+        "\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\me\\repo\\x\u{F02A}\u{F022}\u{F03C}\u{F03E}\u{F07C}.txt"
     );
     // Verbatim, so Windows keeps a trailing dot or space.
     assert!(

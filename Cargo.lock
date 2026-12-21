@@ -2482,6 +2482,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gitcomet-agent"
+version = "0.4.0"
+dependencies = [
+ "gitcomet-core",
+ "gitcomet-git-gix",
+ "gitcomet-state",
+ "tempfile",
+]
+
+[[package]]
 name = "gitcomet-app"
 version = "0.4.0"
 dependencies = [

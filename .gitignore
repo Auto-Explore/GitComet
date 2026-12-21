@@ -8,6 +8,7 @@ zed
 callgrind.out*
 *.orig
 gitcomet-agent*
+!/crates/gitcomet-agent/
 local_*.sh
 tmp/*
 .tmp/
