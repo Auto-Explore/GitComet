@@ -5034,23 +5034,6 @@ fn a_malformed_diff_placement_keeps_the_rest_of_the_layout() {
 }
 
 #[test]
-fn agent_opt_in_is_per_distribution_and_defaults_off() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("session.json");
-    assert!(load_from_path(&path).wsl_agent_distros.is_empty());
-    persist_wsl_agent_to_path("Ubuntu", true, &path).unwrap();
-    persist_wsl_agent_to_path("Debian", true, &path).unwrap();
-    persist_wsl_agent_to_path("UBUNTU", false, &path).unwrap();
-    assert_eq!(
-        load_from_path(&path)
-            .wsl_agent_distros
-            .into_iter()
-            .collect::<Vec<_>>(),
-        ["debian"]
-    );
-}
-
-#[test]
 fn a_chosen_linux_git_is_saved_by_repository_and_forgotten_when_cleared() {
     let dir = tempfile::tempdir().expect("create tempdir");
     let path = dir.path().join("session.json");

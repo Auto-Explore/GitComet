@@ -477,7 +477,6 @@ fn install_configured_git_executable_preference(mode: &AppMode) {
     let session = gitcomet_state::session::load();
     // Before any repository opens, so Git for one inside WSL starts as chosen.
     gitcomet_core::wsl::install_git_programs(session.wsl_git_programs);
-    gitcomet_core::agent::install_distributions(session.wsl_agent_distros);
     let _ = select_git_executable_path(session.git_executable_path);
 }
 

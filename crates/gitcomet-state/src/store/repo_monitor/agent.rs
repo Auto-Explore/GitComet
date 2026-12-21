@@ -85,7 +85,8 @@ pub(super) fn watch(
         }
     };
     let disabled = RepoWatchCoverage::Disabled(WatchDisabledReason::WslShare);
-    publish(disabled);
+    // The WSL monitor has started, but has yet to confirm live coverage.
+    publish(RepoWatchCoverage::Unknown);
     let deliver = |change| {
         config.change_generation.fetch_add(1, Ordering::SeqCst);
         if enabled.load(Ordering::Relaxed)

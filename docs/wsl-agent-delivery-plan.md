@@ -1,6 +1,6 @@
 # Shipping the WSL agent with GitComet
 
-**Status** — Implemented on the delivery branch as an opt-in feature. The selected path is in-memory launch. See [setup and local builds](wsl-repositories.md#experimental-linux-agent). Packaged upgrade and rollback testing on both Windows architectures remains a release gate.
+**Status** — Windows builds start the bundled agent in memory when opening a WSL repository. See [agent status and local builds](wsl-repositories.md#linux-agent). Packaged upgrade and rollback testing on both Windows architectures remains a release gate.
 
 The sections below record the design, alternatives and validation targets. The initial Ubuntu x86-64 experiment with a stripped development image measured 128 ms median and 202 ms p95 over 30 warm-distribution launches through the in-memory loader. Direct execution from a Windows mount measured 321 ms median and 386 ms p95. These measurements include startup to the prototype greeting, exclude cold distribution boot and do not predict end-to-end UI latency.
 
@@ -16,7 +16,7 @@ Ship the Windows application and its Linux helper as one release. Each running W
 
 ## Starting point
 
-[The current launcher](../crates/gitcomet-core/src/agent.rs) reads `GITCOMET_WSL_AGENT` as a Linux path. [The read worker](../crates/gitcomet-git-gix/src/repo/agent.rs) reuses one child per repository handle. [The watch client](../crates/gitcomet-state/src/store/repo_monitor/agent.rs) runs independently, so a long blame cannot delay changes. [The agent](../crates/gitcomet-agent/src/main.rs) binds a process to one repository and sends a protocol greeting.
+[The launcher](../crates/gitcomet-core/src/agent/launch.rs) transfers the embedded image over a pipe. [The read worker](../crates/gitcomet-git-gix/src/repo/agent.rs) reuses processes per repository handle. [The watch client](../crates/gitcomet-state/src/store/repo_monitor/agent.rs) runs independently, so a long blame cannot delay changes. [The agent](../crates/gitcomet-agent/src/main.rs) binds a process to one repository and sends a protocol greeting.
 
 Initial Windows-to-Ubuntu testing proved repeated reads and app-store refresh after file creation and staging with a manually supplied file. The delivery integration test repeats those checks with the embedded agent. The original timing fixture was about 17 MiB. Actual size depends on the build. Each checkout can start two processes and transfers the image once per process.
 
@@ -80,7 +80,7 @@ Introduce a structured agent greeting containing build ID, protocol version, arc
 - **Watcher** — Preserve subscriptions, ignore rules and debouncing. Only publish full coverage after native registration succeeds. Reconcile changes made during setup or disconnection with one refresh. On disconnect, mark coverage unavailable immediately and retain focus refresh.
 - **Recovery** — Distinguish unsupported capabilities from transient disconnects. Avoid repeatedly launching a known-incompatible image. Retry transient failures with bounded backoff while a repository is active. Cancel retries on close. Test a stopped distribution and a restart while a tab is open.
 - **Resource control** — Start reads lazily. Keep the two existing processes during the experiment. If repeated delivery dominates, first measure one process per checkout with independent read and event channels. A distribution-wide broker should require evidence that sharing across repositories is worth the isolation and lifecycle complexity.
-- **Settings** — Roll out behind a Windows-side opt-in. Show active, starting or unavailable with a short reason. Preserve the existing custom Linux Git behavior. Keep the manual Linux-path override for development only and never overwrite or delete a user-provided executable.
+- **Connection status** — Start automatically with the distribution's default Git. The WSL badge displays live monitoring status for the active repository. Keep the existing fallback for custom Linux Git paths.
 
 ## 5. Verify the update contract
 

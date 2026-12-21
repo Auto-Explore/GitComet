@@ -18,7 +18,6 @@ pub(super) struct WslGitField {
     pub(super) input: Entity<components::TextInput>,
     saved: String,
     error: Option<String>,
-    agent_error: Option<String>,
 }
 
 impl WslGitField {
@@ -57,7 +56,6 @@ impl WslGitField {
             input,
             saved,
             error: None,
-            agent_error: None,
         })
     }
 
@@ -67,75 +65,6 @@ impl WslGitField {
 }
 
 impl RepositoryWindow {
-    fn toggle_wsl_agent(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some(field) = self.wsl_git.as_mut() else {
-            return;
-        };
-        let distro = &field.location.distro;
-        let enabled = !agent::enabled(distro);
-        match crate::session_writes::persist_wsl_agent(distro, enabled) {
-            Ok(()) => {
-                agent::set_enabled(distro, enabled);
-                field.agent_error = None;
-            }
-            Err(error) => field.agent_error = Some(error.to_string()),
-        }
-        cx.notify();
-    }
-
-    fn agent_section(
-        &self,
-        field: &WslGitField,
-        theme: AppTheme,
-        cx: &mut gpui::Context<Self>,
-    ) -> gpui::Div {
-        let distro = &field.location.distro;
-        let enabled = agent::enabled(distro);
-        let toggle = components::Button::new(
-            "repository_wsl_agent",
-            if enabled {
-                "Disable agent"
-            } else {
-                "Enable agent"
-            },
-        )
-        .on_click(theme, cx, |view, _, _, cx| view.toggle_wsl_agent(cx));
-        let status = if wsl::git_program(&field.location) != "git" {
-            "This repository uses a custom Git path, so the agent is unavailable."
-        } else if enabled {
-            agent::last_launch(distro).unwrap_or("Enabled for the next launch.")
-        } else {
-            "Disabled for the next launch."
-        };
-        let description = format!(
-            "Run blame, line counts and file watching inside {distro} for all its repositories. \
-             Uses the existing Python 3 interpreter and installs nothing. \
-             Restart the app after changing this setting. {status}"
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .px_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(format!("Experimental agent in {distro}"))
-                    .child(toggle),
-            )
-            .child(
-                div()
-                    .text_size(theme.ui_text(13.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child(description),
-            )
-            .when_some(field.agent_error.clone(), |section, error| {
-                section.child(format!("Could not save agent settings. {error}"))
-            })
-    }
-
     pub(super) fn wsl_git_dirty(&self, cx: &App) -> bool {
         self.wsl_git
             .as_ref()
@@ -215,10 +144,15 @@ impl RepositoryWindow {
                      Leave this empty to use git from its PATH, or enter a path such as /usr/local/bin/git. \
                      Commands started after saving use it."
                 )))
-                .when(
-                    agent::bundled() && std::env::var_os("GITCOMET_WSL_AGENT").is_none(),
-                    |section| section.child(self.agent_section(field, theme, cx)),
-                )
+                .child(secondary().debug_selector(|| "repository_wsl_agent".into()).child(
+                    if !agent::bundled() {
+                        "This build does not include the WSL agent. Git commands still run in the distribution."
+                    } else if wsl::git_program(&field.location) != "git" {
+                        "The WSL agent is unavailable with a custom Linux Git path."
+                    } else {
+                        "The WSL agent starts automatically for live updates, blame and line counts. Hover over WSL in the status bar to check its connection."
+                    },
+                ))
                 .when_some(field.error.clone(), |section, error| {
                     section.child(
                         secondary()

@@ -294,10 +294,8 @@ jobs:
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
         run: |
           if (Test-Path crates/gitcomet-agent/Cargo.toml) {
-            $env:GITCOMET_AGENT_BUILD_ID = git rev-parse HEAD
-            python scripts/ci/wsl_agent.py verify .wsl-agent $env:ARTIFACT_ARCH $env:GITCOMET_AGENT_BUILD_ID
+            python scripts/ci/wsl_agent.py verify .wsl-agent $env:ARTIFACT_ARCH (git rev-parse HEAD)
             if ($LASTEXITCODE) { throw "Invalid Linux agent" }
-            $env:GITCOMET_WSL_AGENT_IMAGE = (Resolve-Path .wsl-agent/agent).Path
           }
           cargo build -p gitcomet --release --locked --features ui-gpui,gix --bin gitcomet
 
@@ -555,11 +553,10 @@ jobs:
         if: hashFiles('crates/gitcomet-agent/Cargo.toml') != ''
         run: |
           set -euo pipefail
-          export GITCOMET_AGENT_BUILD_ID="$(git rev-parse HEAD)"
           cargo build --locked --release -p gitcomet-agent
           mkdir -p .wsl-agent
           strip -o .wsl-agent/agent target/release/gitcomet-agent
-          python3 scripts/ci/wsl_agent.py pack .wsl-agent "$ARTIFACT_ARCH" "$GITCOMET_AGENT_BUILD_ID"
+          python3 scripts/ci/wsl_agent.py pack .wsl-agent "$ARTIFACT_ARCH" "$(git rev-parse HEAD)"
 
       - name: Hand off verified agent to Windows
         if: hashFiles('crates/gitcomet-agent/Cargo.toml') != ''

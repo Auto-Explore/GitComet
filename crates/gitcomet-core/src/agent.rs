@@ -6,19 +6,14 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 mod launch;
-mod preferences;
 pub use launch::{Launcher, bundled, wsl_launcher};
-pub use preferences::{enabled, install_distributions, last_launch, set_enabled};
 
 mod protocol;
 pub use protocol::{
     PROTOCOL, Reply, Request, read_frame, read_handshake, read_reply, write_frame, write_handshake,
     write_reply,
 };
-pub const BUILD: &str = match option_env!("GITCOMET_AGENT_BUILD_ID") {
-    Some(id) => id,
-    None => "development",
-};
+pub const BUILD: &str = include_str!(concat!(env!("OUT_DIR"), "/agent-build-id"));
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Mode {

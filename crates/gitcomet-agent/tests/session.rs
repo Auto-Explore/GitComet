@@ -265,23 +265,110 @@ fn live_wsl_staging_a_replaced_file_leaves_children_untracked() {
 #[cfg(windows)]
 #[test]
 #[ignore = "requires a writable GITCOMET_WSL_TEST_ROOT share"]
-fn live_wsl_lfs_uses_the_distributions_filter_configuration() {
+fn live_wsl_packed_remote_tips_and_upstream_reach_the_log() {
     use gitcomet_core::{
+        domain::HeadTracking,
         services::{CancellationToken, GitBackend},
-        wsl,
     };
     use gitcomet_git_gix::GixBackend;
 
     let dir = wsl_fixture();
     let root = dir.path();
-    // Override any machine defaults, then change only the Linux Git configuration.
-    let linux = wsl::routing_location(root).unwrap().linux_path;
+    run_git(root, &["branch", "-M", "main"]);
+    run_git(
+        root,
+        &["remote", "add", "origin", "https://example.invalid/git"],
+    );
+    for branch in ["main", "seen", "todo"] {
+        run_git(
+            root,
+            &[
+                "update-ref",
+                &format!("refs/remotes/origin/{branch}"),
+                "HEAD",
+            ],
+        );
+    }
+    run_git(root, &["branch", "--set-upstream-to=origin/main", "main"]);
+    run_git(root, &["pack-refs", "--all"]);
+    let repo = GixBackend.open(root).unwrap();
+    let cancel = CancellationToken::new();
+    let remotes = repo.list_remotes(&cancel).unwrap();
+    assert_eq!(remotes.len(), 1);
+    assert_eq!(remotes[0].name, "origin");
+    let tips = repo.list_remote_branches(&cancel).unwrap();
+    let mut names: Vec<_> = tips.iter().map(|b| b.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["main", "seen", "todo"]);
+    let page = repo.log_all_branches_page(1, None, &cancel).unwrap();
+    assert!(
+        tips.iter()
+            .all(|b| b.remote == "origin" && b.target == page.commits[0].id)
+    );
+    let HeadTracking::Tracking { upstream, .. } = repo.head_tracking(&cancel).unwrap() else {
+        panic!("missing upstream");
+    };
+    assert_eq!(upstream.remote, "origin");
+    assert_eq!(upstream.branch, "main");
+    assert_eq!(
+        repo.list_branches(&cancel).unwrap()[0].upstream,
+        Some(upstream)
+    );
+}
+
+#[cfg(windows)]
+fn linux_only_config(root: &Path, defaults: &str) -> std::path::PathBuf {
+    let linux = gitcomet_core::wsl::routing_location(root)
+        .unwrap()
+        .linux_path;
     let config = root.join(".git/config");
     let mut text = std::fs::read_to_string(&config).unwrap();
     text.push_str(&format!(
-        "\n[filter \"lfs\"]\n\tclean = git-lfs clean\n\tprocess =\n[includeIf \"gitdir:{linux}/.git\"]\n\tpath = linux-lfs\n"
+        "\n{defaults}\n[includeIf \"gitdir:{linux}/.git\"]\n\tpath = linux-config\n"
     ));
     std::fs::write(config, text).unwrap();
+    root.join(".git/linux-config")
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a writable GITCOMET_WSL_TEST_ROOT share and Linux Git 2.53+"]
+fn live_wsl_maintenance_respects_the_distributions_schedule() {
+    use gitcomet_core::services::GitBackend;
+    use gitcomet_git_gix::GixBackend;
+
+    let dir = wsl_fixture();
+    let root = dir.path();
+    // Two packs exceed the limit of one, so only the scheduler should suppress the prompt.
+    run_git(root, &["repack", "-qd"]);
+    commit_all(root);
+    run_git(root, &["repack", "-qd"]);
+    let schedule = linux_only_config(
+        root,
+        "[gc]\n\tautoPackLimit = 1\n[maintenance]\n\tauto = true",
+    );
+    let repo = GixBackend.open(root).unwrap();
+    assert!(repo.maintenance_needed().unwrap());
+    std::fs::write(&schedule, "[maintenance]\n\tauto = false\n").unwrap();
+    assert!(!repo.maintenance_needed().unwrap());
+    std::fs::write(&schedule, "[maintenance]\n\tauto = true\n").unwrap();
+    assert!(repo.maintenance_needed().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_lfs_uses_the_distributions_filter_configuration() {
+    use gitcomet_core::services::{CancellationToken, GitBackend};
+    use gitcomet_git_gix::GixBackend;
+
+    let dir = wsl_fixture();
+    let root = dir.path();
+    // Override any machine defaults, then change only the Linux Git configuration.
+    let filters = linux_only_config(
+        root,
+        "[filter \"lfs\"]\n\tclean = git-lfs clean\n\tprocess =",
+    );
     let repo = GixBackend.open(root).unwrap();
     let cancel = CancellationToken::new();
     for (clean, process, expected) in [
@@ -290,7 +377,7 @@ fn live_wsl_lfs_uses_the_distributions_filter_configuration() {
         ("git-lfs clean", "", true),
     ] {
         std::fs::write(
-            root.join(".git/linux-lfs"),
+            &filters,
             format!("[filter \"lfs\"]\n\tclean = {clean}\n\tprocess = {process}\n"),
         )
         .unwrap();
@@ -306,7 +393,7 @@ fn live_wsl_lfs_uses_the_distributions_filter_configuration() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+#[ignore = "requires a bundled agent and a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_literal_backslash_in_status() {
     use gitcomet_core::services::{CancellationToken, GitBackend};
     use gitcomet_git_gix::GixBackend;
@@ -343,7 +430,7 @@ fn live_wsl_literal_backslash_in_status() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+#[ignore = "requires a bundled agent and a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_diff_reads_both_sides_of_the_same_git_path() {
     use gitcomet_core::{
         domain::{DiffArea, DiffTarget, FileDiffTextSource},
@@ -386,7 +473,7 @@ fn live_wsl_diff_reads_both_sides_of_the_same_git_path() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+#[ignore = "requires a bundled agent and a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_substitute_characters_in_repository_root() {
     use gitcomet_core::{
         services::{CancellationToken, GitBackend},
@@ -435,7 +522,7 @@ fn live_wsl_substitute_characters_in_repository_root() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+#[ignore = "requires a bundled agent and a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_store_refresh() {
     use gitcomet_core::services::{CancellationToken, GitBackend};
     use gitcomet_git_gix::GixBackend;
@@ -629,7 +716,7 @@ fn live_wsl_large_blame_keeps_reader_available() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+#[ignore = "requires a bundled agent and a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_read_session_tracks_index_worktree_and_head() {
     use gitcomet_core::domain::DiffArea;
     let dir = tempfile::Builder::new()
