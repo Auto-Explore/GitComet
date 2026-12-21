@@ -3,24 +3,17 @@
 
 mod layout;
 mod overview;
+mod review;
 
 use super::{PopoverHost, PopoverKind, PopoverWidthSpec};
-use crate::kit::interaction as controls;
 use crate::theme::AppTheme;
 use crate::view::components;
-use crate::view::components::ControlInteractionExt as _;
-use gitcomet_core::services::PullMode;
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::Msg;
 use gitcomet_state::workspace_overview::{
     FetchOutcome, LastFetch, OverviewRow, OverviewSort, RowState, WorkspaceOverviewMsg, rows,
 };
-use gitcomet_ui_kit::tooltip::GitCometTooltipExt as _;
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    ClickEvent, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window,
-    div, px,
-};
+use gpui::{ParentElement as _, SharedString, Styled as _, Window, div};
 use layout::{Layout, Table};
 use std::time::SystemTime;
 
@@ -34,6 +27,7 @@ pub(super) struct State {
     selected_repo: Option<RepoId>,
     pub(super) sort: OverviewSort,
     table: Table,
+    review: review::Review,
 }
 
 impl State {
@@ -234,6 +228,9 @@ pub(super) fn key_down(
     window: &mut Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) {
+    if this.state.workspace_overview.sync.is_some() {
+        return review::key_down(this, event, window, cx);
+    }
     let listed = rows(&this.state, this.workspace_overview.sort);
     if listed.is_empty() {
         return;
@@ -254,10 +251,7 @@ pub(super) fn key_down(
         _ => return,
     }
     this.workspace_overview.selected_repo = Some(listed[*selected].repo_id);
-    this.workspace_overview
-        .table
-        .scroll
-        .scroll_to_reveal_item(*selected);
+    this.workspace_overview.table.reveal(*selected);
     window.focus(this.tab_scope.container(), cx);
     cx.stop_propagation();
     cx.notify();
@@ -292,5 +286,8 @@ pub(super) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let layout = Layout::new(window, cx);
+    if let Some(sync) = this.state.workspace_overview.sync.clone() {
+        return review::panel(this, layout, sync, cx);
+    }
     overview::panel(this, window, layout, cx)
 }

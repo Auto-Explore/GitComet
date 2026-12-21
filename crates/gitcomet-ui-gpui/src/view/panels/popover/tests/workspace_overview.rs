@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+mod review;
+
 fn tab(id: u64, tracking: HeadTracking) -> RepoState {
     let mut repo = opening_repo_state(RepoId(id), Path::new(&format!("/tmp/overview/repo{id}")));
     repo.open = Loadable::Ready(());
@@ -156,6 +158,7 @@ fn arrow_keys_walk_the_rows_and_enter_opens_one(cx: &mut gpui::TestAppContext) {
     });
     redraw(cx);
     assert!(cx.debug_bounds("workspace_overview_dialog").is_some());
+    assert!(cx.debug_bounds("workspace_sync_preview").is_some());
     for row in [
         "workspace_overview_row_0",
         "workspace_overview_row_1",

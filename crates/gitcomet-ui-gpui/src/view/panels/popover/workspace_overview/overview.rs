@@ -1,5 +1,16 @@
-use super::*;
-use gpui::{FontWeight, IntoElement as _, Pixels};
+use super::{
+    Layout, NO_REPOSITORIES, OverviewRow, OverviewSort, PopoverHost, PopoverKind, RowState,
+    WorkspaceOverviewMsg, activate_row, components, counts_label, dirty_label, header,
+    last_fetch_label, pull_unavailable, review, row_button, rows, upstream_unavailable,
+};
+use crate::kit::interaction as controls;
+use crate::view::components::ControlInteractionExt as _;
+use gitcomet_core::services::PullMode;
+use gitcomet_state::msg::Msg;
+use gitcomet_ui_kit::tooltip::GitCometTooltipExt as _;
+use gpui::prelude::*;
+use gpui::{ClickEvent, FontWeight, Pixels, SharedString, Window, div, px};
+use std::time::SystemTime;
 
 #[derive(Clone, Copy)]
 struct Columns {
@@ -106,7 +117,7 @@ impl Columns {
             .min_w(px(0.))
             .debug_selector(move || format!("workspace_repository_{index}"))
             .id(SharedString::from(format!("workspace_detail_{index}")))
-            .gitcomet_tooltip(theme, format!("{}\n{branch}", row.path.display()).into())
+            .gitcomet_overlay_tooltip(theme, format!("{}\n{branch}", row.path.display()).into())
             .child(l.line(14.).font_weight(FontWeight::MEDIUM).child(name))
             .child(l.muted().child(branch.to_owned()));
         let mut tracking = div()
@@ -130,7 +141,7 @@ impl Columns {
                     )))
                     .flex_none()
                     .text_size(l.scale.ui_text(12.))
-                    .gitcomet_tooltip(theme, reason.to_owned().into())
+                    .gitcomet_overlay_tooltip(theme, reason.to_owned().into())
                     .child("ⓘ"),
             );
         }
@@ -171,7 +182,7 @@ impl Columns {
             .id(SharedString::from(format!(
                 "workspace_last_tooltip_{index}"
             )))
-            .gitcomet_tooltip(theme, label.clone().into())
+            .gitcomet_overlay_tooltip(theme, label.clone().into())
             .child(label);
         let actions = actions(row, index, self, cx);
         let block = div().flex().w_full().items_center().gap(l.gap);
@@ -341,44 +352,82 @@ pub(super) fn panel(
                 |workspace| format!("{} · {summary}", workspace.display_name()),
             );
     let title = l.title(subtitle, sort_toggle);
-    let body = this.workspace_overview.table.rows(
-        theme,
-        count,
-        columns.height(),
-        cx,
-        move |host, index, cx| {
+    let body = this
+        .workspace_overview
+        .table
+        .rows(theme, count, cx, move |host, index, cx| {
             let selected = host
                 .workspace_overview
                 .selected
                 .min(count.saturating_sub(1));
             row_element(&listed[index], index, index == selected, now, columns, cx)
-        },
-    );
+        });
     let action = if fetching {
         components::Button::new("workspace_overview_cancel", "Cancel")
             .style(components::ButtonStyle::Outlined)
             .disabled_reason(cancelling.then_some("Finishing the fetches already running."))
-            .tooltip("Skip the repositories not yet started")
             .on_click(theme, cx, |this, _, window, cx| {
                 window.focus(this.tab_scope.container(), cx);
                 this.store
                     .dispatch(Msg::WorkspaceOverview(WorkspaceOverviewMsg::CancelFetch));
                 cx.notify();
             })
+            .when(!cancelling, |b| {
+                b.gitcomet_overlay_tooltip(theme, "Skip the repositories not yet started".into())
+            })
     } else {
         components::Button::new("workspace_overview_fetch_all", "Fetch all")
-            .style(components::ButtonStyle::Filled)
+            .style(components::ButtonStyle::Outlined)
             .disabled_reason((count == 0).then_some(NO_REPOSITORIES))
-            .tooltip("Fetch each repository once without moving local branches")
             .on_click(theme, cx, |this, _, window, cx| {
                 window.focus(this.tab_scope.container(), cx);
                 this.store
                     .dispatch(Msg::WorkspaceOverview(WorkspaceOverviewMsg::FetchAll));
                 cx.notify();
             })
+            .when(count > 0, |b| {
+                b.gitcomet_overlay_tooltip(
+                    theme,
+                    "Fetch each repository once without moving local branches".into(),
+                )
+            })
     };
 
-    let footer = l.footer().child(l.close(cx)).child(action);
+    let actions = div()
+        .flex()
+        .items_center()
+        .gap(l.scale.px(8.))
+        .child(action)
+        .when(!fetching, |d| {
+            d.child(
+                components::Button::new(
+                    "workspace_sync_preview",
+                    if l.stacked {
+                        "Update all…"
+                    } else {
+                        "Update all branches…"
+                    },
+                )
+                .style(components::ButtonStyle::Filled)
+                .disabled_when(count == 0, NO_REPOSITORIES)
+                .on_click(theme, cx, |host, _, window, cx| {
+                    review::dispatch(
+                        host,
+                        gitcomet_state::workspace_sync::SyncAction::Preview,
+                        window,
+                        cx,
+                    )
+                })
+                .when(count > 0, |b| {
+                    b.gitcomet_overlay_tooltip(
+                        theme,
+                        "Fetch and review every local branch and linked worktree before updating"
+                            .into(),
+                    )
+                }),
+            )
+        });
+    let footer = l.footer().child(l.close(cx)).child(actions);
     l.frame(
         title,
         columns.header(),

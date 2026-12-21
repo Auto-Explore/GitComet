@@ -230,10 +230,14 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
     }
 
     fn gitcomet_read_only_tooltip(self, theme: AppTheme, reason: &'static str) -> Self {
+        self.gitcomet_overlay_tooltip(theme, reason.into())
+    }
+
+    fn gitcomet_overlay_tooltip(self, theme: AppTheme, text: SharedString) -> Self {
         text_tooltip(
-            self.aria_description(reason),
+            self.aria_description(text.clone()),
             theme,
-            reason.into(),
+            text,
             Vec::new(),
             true,
         )
@@ -283,7 +287,7 @@ fn text_tooltip<E: gpui::StatefulInteractiveElement>(
     theme: AppTheme,
     text: SharedString,
     shortcuts: Vec<SharedString>,
-    disabled: bool,
+    allow_in_overlay: bool,
 ) -> E {
     let captured = Rc::new(OnceCell::<CurrentTooltip>::new());
     let for_hover = captured.clone();
@@ -294,7 +298,7 @@ fn text_tooltip<E: gpui::StatefulInteractiveElement>(
             let next = TooltipContent {
                 text: text.clone(),
                 shortcuts: Rc::clone(&shortcuts),
-                in_overlay: disabled && (menu || BUILDING_OVERLAY.get()),
+                in_overlay: allow_in_overlay && (menu || BUILDING_OVERLAY.get()),
             };
             window.with_global_id("control_tooltip".into(), |id, window| {
                 window.with_element_state(id, |previous: Option<CurrentTooltip>, _| {

@@ -1,6 +1,12 @@
-use super::*;
+use super::{
+    BranchSyncResult, BranchSyncStatus, CancellationToken, RepoId, RepositoryStage, SyncAction,
+    SyncCompletion, SyncEffect, SyncFetchMode, SyncJob, SyncPhase, SyncReply, SyncRepository,
+    SyncRow, SyncTab, WorkspaceSync, selectable, tracked_update,
+};
 use crate::workspace_overview::{MAX_IN_FLIGHT, short_error};
 use rustc_hash::FxHashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 impl WorkspaceSync {
     pub(crate) fn new(generation: u64, tabs: impl IntoIterator<Item = SyncTab>) -> Self {
@@ -188,8 +194,12 @@ impl WorkspaceSync {
             }
             SyncAction::Apply {
                 generation,
+                selected,
                 unsaved,
-            } if generation == self.generation && self.selected().next().is_some() => {
+            } if generation == self.generation
+                && !selected.is_empty()
+                && selected == self.selected_rows() =>
+            {
                 for repo in &mut self.repositories {
                     if let RepositoryStage::Ready(p) = &repo.stage {
                         for (row, plan) in repo.rows.iter_mut().zip(&p.branches) {
@@ -198,7 +208,7 @@ impl WorkspaceSync {
                                 && !matches!(plan.status, BranchSyncStatus::ManualRecovery { .. })
                             {
                                 row.result = Some(BranchSyncResult::Skipped(
-                                    "Save unsaved files in GitComet first.".into(),
+                                    "This worktree has unsaved editor changes.".into(),
                                 ));
                             }
                         }
@@ -264,7 +274,13 @@ impl SyncRepository {
         self.cancellation.cancel();
         if let RepositoryStage::Ready(_) = self.stage {
             for (index, row) in self.rows.iter_mut().enumerate() {
-                if Some(index) != self.applying && row.selected && row.result.is_none() {
+                if phase == SyncPhase::Previewing {
+                    row.selected = false;
+                } else if phase == SyncPhase::Applying
+                    && Some(index) != self.applying
+                    && row.selected
+                    && row.result.is_none()
+                {
                     row.result = Some(BranchSyncResult::Skipped(reason.into()));
                 }
             }

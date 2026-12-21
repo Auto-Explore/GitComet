@@ -23,6 +23,7 @@ pub enum SyncAction {
     },
     Apply {
         generation: u64,
+        selected: Vec<(RepoId, usize)>,
         unsaved: Vec<PathBuf>,
     },
     Cancel {
@@ -137,6 +138,10 @@ pub struct SyncRepository {
 }
 
 impl SyncRepository {
+    pub fn totals(&self) -> SyncTotals {
+        SyncTotals::from_repositories(std::slice::from_ref(self))
+    }
+
     pub fn preview(&self) -> Option<&RepositorySyncPreview> {
         match &self.stage {
             RepositoryStage::Ready(p) => Some(p),
@@ -240,6 +245,18 @@ impl WorkspaceSync {
         self.entries()
             .filter_map(|(plan, row)| row.selected.then_some(plan))
     }
+
+    pub fn selected_rows(&self) -> Vec<(RepoId, usize)> {
+        self.repositories
+            .iter()
+            .flat_map(|repo| {
+                repo.rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(index, row)| row.selected.then_some((repo.id, index)))
+            })
+            .collect()
+    }
 }
 
 #[derive(Copy, Clone, Default, Debug, Eq, PartialEq)]
@@ -288,8 +305,14 @@ impl SyncTotals {
 
 impl WorkspaceSync {
     pub fn totals(&self) -> SyncTotals {
+        SyncTotals::from_repositories(&self.repositories)
+    }
+}
+
+impl SyncTotals {
+    fn from_repositories(repositories: &[SyncRepository]) -> Self {
         let mut counts = SyncTotals::default();
-        for repo in &self.repositories {
+        for repo in repositories {
             match &repo.stage {
                 RepositoryStage::Failed(_) => counts.issues += 1,
                 RepositoryStage::Ready(p)

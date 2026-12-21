@@ -56,7 +56,17 @@ pub(super) fn reduce(
     }
     let sync = Arc::make_mut(sync);
     let was = sync.phase;
+    let confirming = was == SyncPhase::Review
+        && matches!(action, SyncAction::Apply {generation, ..} if generation == sync.generation);
     sync.change(action);
+    if confirming && sync.phase == SyncPhase::Review {
+        push_notification(
+            inputs,
+            state,
+            AppNotificationKind::Warning,
+            "The selection changed. Review the selected branches and confirm again.".into(),
+        );
+    }
     advance(inputs, state, was)
 }
 

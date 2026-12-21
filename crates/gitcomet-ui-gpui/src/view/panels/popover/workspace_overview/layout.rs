@@ -5,52 +5,40 @@ use crate::view::components;
 use gitcomet_ui_kit::tooltip::GitCometTooltipExt as _;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Div, FontWeight, ListAlignment, ListOffset, ListState, Pixels, Window, div, px,
+    AnyElement, Div, FontWeight, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, px,
 };
 
+#[derive(Default)]
 pub(super) struct Table {
-    pub scroll: ListState,
-    count: usize,
-    height: Pixels,
-}
-
-impl Default for Table {
-    fn default() -> Self {
-        Self {
-            scroll: ListState::new(0, ListAlignment::Top, px(0.0)),
-            count: 0,
-            height: px(0.0),
-        }
-    }
+    scroll: UniformListScrollHandle,
 }
 
 impl Table {
     pub fn top(&self) {
-        self.scroll.scroll_to(ListOffset::default());
+        self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+    }
+
+    pub fn reveal(&self, index: usize) {
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
     }
 
     pub fn rows(
-        &mut self,
+        &self,
         theme: AppTheme,
         count: usize,
-        height: Pixels,
         cx: &mut gpui::Context<PopoverHost>,
         render: impl Fn(&mut PopoverHost, usize, &mut gpui::Context<PopoverHost>) -> AnyElement
         + 'static,
     ) -> Div {
-        if self.count != count || self.height != height {
-            let top = self.scroll.logical_scroll_top();
-            self.scroll.reset_with_uniform_height(count, height);
-            self.scroll.scroll_to(top);
-            self.count = count;
-            self.height = height;
-        }
-        let scroll = self.scroll.clone();
-        let body = gpui::list(
-            scroll.clone(),
-            cx.processor(move |host, index, _, cx| render(host, index, cx)),
+        let body = gpui::uniform_list(
+            "workspace_sync_rows",
+            count,
+            cx.processor(move |host, range: std::ops::Range<usize>, _, cx| {
+                range.map(|index| render(host, index, cx)).collect()
+            }),
         )
-        .size_full();
+        .size_full()
+        .track_scroll(&self.scroll);
         div()
             .relative()
             .flex_1()
@@ -58,7 +46,10 @@ impl Table {
             .w_full()
             .overflow_hidden()
             .child(body)
-            .child(components::Scrollbar::new("workspace_scrollbar", scroll).render(theme))
+            .child(
+                components::Scrollbar::new("workspace_scrollbar", self.scroll.clone())
+                    .render(theme),
+            )
     }
 }
 
@@ -154,7 +145,7 @@ impl Layout {
                 self.muted()
                     .debug_selector(|| "workspace_overview_summary".into())
                     .id("workspace_overview_summary")
-                    .gitcomet_tooltip(self.theme, subtitle.clone().into())
+                    .gitcomet_overlay_tooltip(self.theme, subtitle.clone().into())
                     .child(subtitle),
             );
         self.band()

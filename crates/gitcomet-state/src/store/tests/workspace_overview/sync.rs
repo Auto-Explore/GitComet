@@ -186,6 +186,7 @@ fn bulk_selection_cannot_opt_into_suggestions_or_skips() {
         &mut h,
         SyncAction::Apply {
             generation,
+            selected: vec![(repo_id, 2)],
             unsaved: vec![],
         },
     );
@@ -198,7 +199,7 @@ fn bulk_selection_cannot_opt_into_suggestions_or_skips() {
 #[test]
 fn stale_and_duplicate_replies_never_skip_another_reviewed_branch() {
     let mut h = Harness::new();
-    let (generation, _) = review(
+    let (generation, repo_id) = review(
         &mut h,
         vec![branch("a", false), branch("b", false), branch("c", false)],
     );
@@ -207,6 +208,7 @@ fn stale_and_duplicate_replies_never_skip_another_reviewed_branch() {
             &mut h,
             SyncAction::Apply {
                 generation: generation + 1,
+                selected: (0..3).map(|i| (repo_id, i)).collect(),
                 unsaved: vec![]
             }
         )
@@ -216,6 +218,7 @@ fn stale_and_duplicate_replies_never_skip_another_reviewed_branch() {
         &mut h,
         SyncAction::Apply {
             generation,
+            selected: (0..3).map(|i| (repo_id, i)).collect(),
             unsaved: vec![],
         },
     );
@@ -242,11 +245,12 @@ fn application_respects_unsaved_buffers_without_blocking_another_branch() {
     let mut h = Harness::new();
     let mut active = branch("main", false);
     active.worktrees.push("/checkout".into());
-    let (generation, _) = review(&mut h, vec![active, branch("elsewhere", false)]);
+    let (generation, repo_id) = review(&mut h, vec![active, branch("elsewhere", false)]);
     let jobs = step(
         &mut h,
         SyncAction::Apply {
             generation,
+            selected: vec![(repo_id, 0), (repo_id, 1)],
             unsaved: vec!["/checkout".into()],
         },
     );
@@ -325,6 +329,11 @@ fn the_real_store_fetches_once_per_repository_and_honors_the_review() {
     });
     send(SyncAction::Apply {
         generation: preview.generation,
+        selected: preview
+            .selected_rows()
+            .into_iter()
+            .filter(|&(_, i)| i != index)
+            .collect(),
         unsaved: vec![],
     });
     wait_until("fast-forwards", || {
@@ -367,6 +376,7 @@ fn closing_the_last_tab_prevents_new_writes_and_retains_an_interruption_result()
         &mut h,
         SyncAction::Apply {
             generation,
+            selected: vec![(repo_id, 0), (repo_id, 1)],
             unsaved: vec![],
         },
     )
@@ -465,6 +475,7 @@ fn results_report_unselected_branches_and_incomplete_upstream_setup_separately()
         &mut h,
         SyncAction::Apply {
             generation,
+            selected: vec![(repo_id, 0)],
             unsaved: vec![],
         },
     )
@@ -478,6 +489,7 @@ fn results_report_unselected_branches_and_incomplete_upstream_setup_separately()
         sync(&h).totals().label(),
         "1 updated · 1 up to date · 1 skipped · 1 not selected · 1 issue"
     );
+    assert_eq!(sync(&h).repositories[0].totals(), sync(&h).totals());
 }
 
 #[test]
@@ -505,10 +517,58 @@ fn a_new_preview_rejects_replies_and_selections_from_an_old_review() {
             &mut h,
             SyncAction::Apply {
                 generation,
+                selected: vec![(repo_id, 0)],
                 unsaved: vec![]
             }
         )
         .is_empty()
     );
     assert_eq!(sync(&h).phase, SyncPhase::Review);
+}
+
+#[test]
+fn a_confirmation_from_before_a_toggle_never_includes_the_new_checkout() {
+    let mut h = Harness::new();
+    let mut checkout = branch("main", true);
+    checkout.worktrees.push("/checkout".into());
+    let (generation, repo_id) = review(&mut h, vec![checkout, branch("inactive", false)]);
+    let confirm = SyncAction::Apply {
+        generation,
+        selected: sync(&h).selected_rows(),
+        unsaved: vec![],
+    };
+    step(
+        &mut h,
+        SyncAction::Toggle {
+            generation,
+            repo_id,
+            index: 0,
+        },
+    );
+    assert!(step(&mut h, confirm).is_empty());
+    assert_eq!(sync(&h).phase, SyncPhase::Review);
+    assert_eq!(sync(&h).selected().count(), 2);
+}
+
+#[test]
+fn cancelling_a_partially_fetched_preview_does_not_count_any_branch_updates() {
+    let mut h = Harness::new();
+    h.live(1);
+    h.tab(2);
+    let resolve = step(&mut h, SyncAction::Preview);
+    assert!(resolved(&mut h, &resolve[0], "/one").is_empty());
+    let jobs = resolved(&mut h, &resolve[1], "/two");
+    previewed(&mut h, &jobs[0], vec![branch("a", false)]);
+    assert_eq!(sync(&h).phase, SyncPhase::Previewing);
+    step(
+        &mut h,
+        SyncAction::Cancel {
+            generation: jobs[0].generation,
+        },
+    );
+    assert!(previewed(&mut h, &jobs[1], vec![branch("b", false)]).is_empty());
+    assert_eq!(sync(&h).phase, SyncPhase::Finished);
+    assert!(sync(&h).cancelled);
+    assert_eq!(sync(&h).totals().selected, 0);
+    assert_eq!(sync(&h).totals().done, 0);
 }

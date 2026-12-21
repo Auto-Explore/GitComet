@@ -38,7 +38,7 @@ fn require_repository_environment() -> Result<()> {
     ] {
         if std::env::var_os(key).is_some() {
             return Err(blocked(format!(
-                "{key} overrides the repository settings. Open GitComet outside that environment."
+                "{key} overrides repository settings. Reopen the app outside that environment."
             )));
         }
     }

@@ -217,7 +217,7 @@ pub(super) fn check_overlap(
             let folder = symlink_free_write_target(path, &relative)?;
             if folder.is_dir() && folder.read_dir()?.next().is_some() {
                 return Err(blocked(format!(
-                    "The update changes a populated submodule at {}. Open the worktree to update it.",
+                    "Open the worktree to update submodule {}.",
                     relative.display()
                 )));
             }
@@ -226,7 +226,7 @@ pub(super) fn check_overlap(
             && symlink_free_write_target(path, &relative)?.try_exists()?
         {
             return Err(blocked(format!(
-                "A local file or folder would be overwritten at {}.",
+                "Would overwrite local path {}.",
                 relative.display()
             )));
         }
@@ -274,7 +274,7 @@ pub(super) fn check_overlap(
         .collect::<Result<FxHashSet<_>>>()?;
     if let Some(file) = overlapping_index_path(&changed, &local) {
         return Err(blocked(format!(
-            "The incoming update overlaps local work in {}.",
+            "Local changes overlap {}.",
             file.display()
         )));
     }
