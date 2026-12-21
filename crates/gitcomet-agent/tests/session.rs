@@ -76,14 +76,44 @@ fn persistent_reads_and_protocol_mismatch() {
         panic!("missing stats")
     };
     assert_eq!(stats.unstaged[Path::new("sample")].additions, Some(1));
-    let Reply::Blame(lines) = call(Request::Blame(
-        "sample".into(),
-        BlameSource::Revision(Some("HEAD".into())),
-    )) else {
-        panic!("missing blame")
+    // A native temporary directory keeps the reference backend off the WSL
+    // route. Compare every annotation field with the actual stdio reply.
+    use gitcomet_core::{domain::DiffArea, services::GitBackend};
+    let local = gitcomet_git_gix::GixBackend.open(dir.path()).unwrap();
+    let path = Path::new("sample");
+    let mut compare = |path: &Path, source: BlameSource| {
+        let expected = match &source {
+            BlameSource::Revision(rev) => local.blame_file(path, rev.as_deref()),
+            BlameSource::WorkingTree(area) => local.blame_worktree_file(path, *area),
+        }
+        .unwrap();
+        let Reply::Blame(lines) = call(Request::Blame(path.into(), source.clone())) else {
+            panic!("missing blame for {source:?}")
+        };
+        assert_eq!(lines, expected, "{source:?}");
+        lines
     };
+    let lines = compare(path, BlameSource::Revision(Some("HEAD".into())));
     assert_eq!(lines[0].line, "hello");
     assert_eq!(&*lines[0].author, "Tester");
+    let expected_commit = lines[0].commit_id.clone();
+    local.stage(&[path]).unwrap();
+    std::fs::write(dir.path().join(path), "hello\nworld\nextra\n").unwrap();
+    assert_eq!(
+        compare(path, BlameSource::WorkingTree(DiffArea::Staged)).len(),
+        2
+    );
+    assert_eq!(
+        compare(path, BlameSource::WorkingTree(DiffArea::Unstaged)).len(),
+        3
+    );
+    std::fs::write(dir.path().join(path), "hello\n").unwrap();
+    local.stage(&[path]).unwrap();
+    let renamed = Path::new("renamed");
+    std::fs::rename(dir.path().join(path), dir.path().join(renamed)).unwrap();
+    local.stage(&[path, renamed]).unwrap();
+    let lines = compare(renamed, BlameSource::WorkingTree(DiffArea::Staged));
+    assert_eq!(lines[0].commit_id, expected_commit);
     drop(child.0.stdin.take());
     assert!(child.0.wait().unwrap().success());
     assert_eq!(
