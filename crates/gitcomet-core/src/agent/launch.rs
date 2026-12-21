@@ -1,4 +1,4 @@
-use super::{Hello, Mode, Open, PROTOCOL, Session, read_frame, write_frame};
+use super::{Hello, Mode, Open, PROTOCOL, Session, read_handshake, write_handshake};
 use crate::wsl::{self, WslLocation};
 use std::io::{self, Read, Write};
 use std::process::{ChildStdin, ChildStdout, Command};
@@ -114,12 +114,12 @@ impl Connection {
             self.output.write_all(image)?;
             self.output.flush()?;
         }
-        let hello: Hello = read_frame(&mut self.input)?;
+        let hello: Hello = read_handshake(&mut self.input)?;
         if !hello.supports(&self.open.mode) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        write_frame(&mut self.output, &self.open)?;
-        if !read_frame::<bool>(&mut self.input)? {
+        write_handshake(&mut self.output, &self.open)?;
+        if !read_handshake::<bool>(&mut self.input)? {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(())

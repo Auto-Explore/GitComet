@@ -1,5 +1,6 @@
 use gitcomet_core::agent::{
-    Hello, Mode, Open, PROTOCOL, Reply, Request, Session, read_frame, read_reply, write_frame,
+    Hello, Mode, Open, PROTOCOL, Reply, Request, Session, read_handshake, read_reply, write_frame,
+    write_handshake,
 };
 use gitcomet_core::domain::BlameSource;
 use std::{path::Path, process::Command};
@@ -48,11 +49,11 @@ fn persistent_reads_and_protocol_mismatch() {
     let mut child = Session::spawn(command(PROTOCOL)).unwrap();
     let mut input = child.0.stdout.take().unwrap();
     assert!(
-        read_frame::<Hello>(&mut input)
+        read_handshake::<Hello>(&mut input)
             .unwrap()
             .supports(&Mode::Read)
     );
-    write_frame(
+    write_handshake(
         child.0.stdin.as_mut().unwrap(),
         &Open {
             mode: Mode::Read,
@@ -60,7 +61,7 @@ fn persistent_reads_and_protocol_mismatch() {
         },
     )
     .unwrap();
-    assert!(read_frame::<bool>(&mut input).unwrap());
+    assert!(read_handshake::<bool>(&mut input).unwrap());
     let mut call = |request: Request| -> Reply {
         write_frame(child.0.stdin.as_mut().unwrap(), &request).unwrap();
         read_reply(&mut input).unwrap()
@@ -139,11 +140,11 @@ fn watch_reports_external_edits_and_stops_on_eof() {
     let mut child = Session::spawn(command).unwrap();
     let mut input = child.0.stdout.take().unwrap();
     assert!(
-        read_frame::<Hello>(&mut input)
+        read_handshake::<Hello>(&mut input)
             .unwrap()
             .supports(&Mode::Watch)
     );
-    write_frame(
+    write_handshake(
         child.0.stdin.as_mut().unwrap(),
         &Open {
             mode: Mode::Watch,
@@ -151,10 +152,10 @@ fn watch_reports_external_edits_and_stops_on_eof() {
         },
     )
     .unwrap();
-    assert!(read_frame::<bool>(&mut input).unwrap());
+    assert!(read_handshake::<bool>(&mut input).unwrap());
     let (tx, rx) = mpsc::channel();
     let reader = std::thread::spawn(move || {
-        while let Ok(event) = read_frame::<Event>(&mut input) {
+        while let Ok(event) = gitcomet_core::agent::read_frame::<Event>(&mut input) {
             tx.send(event).unwrap();
         }
     });
@@ -267,7 +268,7 @@ fn live_wsl_large_blame_keeps_reader_available() {
     let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
     let root = dir.path();
     fixture(root);
-    // The full annotation metadata exceeds one 32 MiB frame.
+    // Repeated commit metadata should be stored only once.
     let count = 250_000;
     std::fs::write(root.join("large"), "annotate me\n".repeat(count)).unwrap();
     for args in [

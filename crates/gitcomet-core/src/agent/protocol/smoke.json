@@ -1,0 +1,5 @@
+{
+    "protocol": "repository-agent/4",
+    "empty_stats_request": [2, 0, 0, 0, 0, 0],
+    "empty_stats_reply": [3, 0, 0, 0, 0, 0, 0]
+}
