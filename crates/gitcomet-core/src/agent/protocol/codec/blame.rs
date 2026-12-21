@@ -116,11 +116,17 @@ impl<'a> Table<'a> {
         }
         // Unlike the Arc fields, a historical PathBuf is copied per line.
         let mut remaining = limit;
-        for &idx in &indices {
+        for item in &metadata {
+            remaining = remaining
+                .checked_sub(item.encoded_strings())
+                .ok_or_else(invalid)?;
+        }
+        for (&idx, line) in indices.iter().zip(&text) {
             let item = metadata.get(idx as usize).ok_or_else(invalid)?;
-            if let Some(path) = item.source_path {
-                remaining = remaining.checked_sub(path.len()).ok_or_else(invalid)?;
-            }
+            remaining = remaining
+                .checked_sub(line.len())
+                .and_then(|r| r.checked_sub(item.source_path.map_or(0, str::len)))
+                .ok_or_else(invalid)?;
         }
         let templates: Vec<_> = metadata
             .into_iter()

@@ -281,3 +281,41 @@ signals arrived after completion. One earlier attempt during a concurrent
 build and test run took 357 ms after cancellation. These are observations,
 not latency guarantees. Synchronous filesystem checks and an in-progress
 local gix traversal can still delay cancellation.
+
+## Protocol 4 and routing regression checks
+
+Retested `ab93c93d6` and the fixes on Windows with Ubuntu-26.04, Git 2.53
+and an x86_64 Linux release agent. This pass drove the Windows backend,
+store and pipes directly. It used temporary repositories and a separate
+test launcher for the failure cases. The original five live session tests
+passed before the additional cases exposed these problems.
+
+| Case | Observation after the fixes |
+|---|---|
+| Modify `foo/bar` and `foo\bar` separately in Linux | Windows rejects colliding line-count keys, including across staged and unstaged maps. A subsequent blame on the same connection succeeds. Blame reads each file's own text. |
+| Add a literal backslash name after committing a nested file | The Linux reader checks the requested revision. Windows-joined paths still select the nested file where the literal name is absent. |
+| Diff a literal backslash name alongside an unchanged nested file | Both sides now read the literal file. The live test checks the actual bytes before and after staging, then repeats the checks for deletion. |
+| Stage a non-UTF-8 name or leave a merge conflict on it | Windows shows an explicit status error. A lone unrepresentable worktree change also produces an error. Mixed unstaged changes can still omit unrepresentable entries. |
+| Open roots containing a colon, backslash, tab or newline | Opening, status, line counts and the agent handshake succeed. A missing child directory still fails. |
+| Use a quoted editor path containing spaces and an apostrophe | Routed Git runs the editor and commits in the disposable repository. |
+| Ask Git to show a missing file called `execvpe.txt` | Git's error reaches the caller. A real missing executable and a missing distribution still produce WSL diagnostics. |
+| Return a truncated frame, an unknown tag or a stats reply to a blame request | The client falls back and the next request starts a new reader. An explicit `Unavailable` reply keeps the existing connection. |
+| Stall after the handshake | The 30-second request timeout took 49.74 seconds before the change and 30.18 seconds after it, including local fallback. The next request succeeded. |
+| Stop the monitor four times | Reconnection took about 1.3, 2.3, 4.2 and 61 seconds. The store picked up a file created during the last gap without a manual refresh. |
+
+The Windows client also ran the live sessions against the original
+protocol 4 image. The wire format is unchanged. The codec tests exercise
+three-byte reads, alternating reply types, repeated metadata and the
+combined decoded size of text, metadata and historical paths.
+
+An in-memory test encoded 100,000 unstaged counts and 5,000 staged
+counts into 38,581,304 framed bytes. Windows decoded the two frames in
+117–140 ms and Linux in 133–165 ms over three trials per host during
+other builds. These times exclude Git and pipe transport. Both systems
+rejected a partial second header. For complete messages the test compared
+every entry and verified the next reply on the stream. To repeat the
+correctness check with the production 32 MiB frame size, run
+
+```sh
+cargo test --locked -p gitcomet-core --lib large_stats_preserve_both_maps -- --ignored
+```

@@ -27,6 +27,17 @@ pub enum Reply {
     Unavailable,
 }
 
+impl Request {
+    /// There is one outstanding request per pipe. A reply of the wrong
+    /// kind means the stream can no longer be trusted to be in sync.
+    pub fn accepts(&self, reply: &Reply) -> bool {
+        match self {
+            Self::Stats(_) => matches!(reply, Reply::Stats(_) | Reply::Unavailable),
+            Self::Blame(..) => matches!(reply, Reply::Blame(_) | Reply::Unavailable),
+        }
+    }
+}
+
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
