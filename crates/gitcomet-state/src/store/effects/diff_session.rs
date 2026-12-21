@@ -283,11 +283,11 @@ fn load(
             );
         }
         DiffSessionWork::Blame { path, source, .. } => {
-            send(DiffSessionContent::Blame(
-                cancellation
-                    .check_cancelled()
-                    .and_then(|()| repo_load::load_blame(repo, &path, &source)),
-            ));
+            send(DiffSessionContent::Blame(repo.blame_cancellable(
+                &path,
+                &source,
+                &cancellation,
+            )));
         }
     }
 }

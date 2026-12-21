@@ -52,8 +52,23 @@ impl AgentReader {
     }
 }
 
+/// Most tabs need one pipe. Open at most one more on contention so a
+/// refresh during blame doesn't traverse the worktree over the share.
 #[derive(Default)]
-pub(super) struct Reader(Mutex<State>);
+pub(super) struct Reader {
+    primary: Mutex<State>,
+    concurrent: Mutex<State>,
+}
+
+impl Reader {
+    fn try_acquire(&self) -> Option<std::sync::MutexGuard<'_, State>> {
+        match self.primary.try_lock() {
+            Ok(state) => Some(state),
+            Err(std::sync::TryLockError::WouldBlock) => self.concurrent.try_lock().ok(),
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
+        }
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -124,25 +139,32 @@ impl GixRepo {
         let location = self.wsl_location()?;
         // Never queue a refresh behind an expensive blame. Only discard
         // the stream if the response was not fully consumed.
-        let mut state = self.agent.0.try_lock().ok()?;
+        let mut state = self.agent.try_acquire()?;
         if cancel.is_cancelled() || state.unavailable {
             return None;
         }
         let starting = state.worker.is_none();
-        if starting {
-            state.worker = Worker::start(wsl_launcher(&location, Mode::Read)?);
+        let launch = if starting {
+            Some(wsl_launcher(&location, Mode::Read)?)
         } else if gitcomet_core::wsl::git_program(&location) != "git" {
             state.worker = None;
             return None;
-        }
+        } else {
+            None
+        };
         let request = request()?;
         if cancel.is_cancelled() {
             return None;
         }
+        // A cancelled or unrepresentable snapshot must not leave a worker
+        // waiting indefinitely for its first handshake.
+        if let Some(command) = launch {
+            state.worker = Worker::start(command);
+        }
         let result = state.worker.as_ref().and_then(|w| w.call(request, cancel));
         if result.is_none() {
             state.worker = None;
-            // A missing or incompatible binary should cost one failed launch per open.
+            // A missing or incompatible binary costs one failed launch per pipe.
             // A previously healthy pipe can disappear on a WSL restart.
             // Let the next request attempt a fresh handshake once.
             state.unavailable = starting && !cancel.is_cancelled();
@@ -171,54 +193,76 @@ impl GixRepo {
             }
             Some(Request::Stats(Some(entries)))
         };
-        finish_stats(self.agent_request(request, cancel), cancel)
+        Ok(
+            match finish_reply(self.agent_request(request, cancel), cancel)? {
+                Some(Reply::Stats(stats)) => Some(stats),
+                _ => None,
+            },
+        )
     }
 
     pub(super) fn agent_blame(
         &self,
         path: &Path,
-        source: impl FnOnce() -> BlameSource,
-    ) -> Option<Vec<BlameLine>> {
+        source: &BlameSource,
+        cancel: &CancellationToken,
+    ) -> gitcomet_core::services::Result<Option<Vec<BlameLine>>> {
         let request = || {
             Some(Request::Blame(
                 path.to_str()?.replace('\\', "/").into(),
-                source(),
+                source.clone(),
             ))
         };
-        match self.agent_request(request, &CancellationToken::new())? {
-            Reply::Blame(lines) => Some(lines),
-            _ => None,
-        }
+        Ok(
+            match finish_reply(self.agent_request(request, cancel), cancel)? {
+                Some(Reply::Blame(lines)) => Some(lines),
+                _ => None,
+            },
+        )
     }
 }
 
-fn finish_stats(
+fn finish_reply(
     reply: Option<Reply>,
     cancel: &CancellationToken,
-) -> gitcomet_core::services::Result<Option<UncommittedLineStats>> {
+) -> gitcomet_core::services::Result<Option<Reply>> {
     // Cancellation may arrive while recv_timeout is waiting, including
     // just before a successful response or a request for local fallback.
     cancel.check_cancelled()?;
-    Ok(match reply {
-        Some(Reply::Stats(stats)) => Some(stats),
-        _ => None,
-    })
+    Ok(reply)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CancellationToken, Reply, finish_stats};
+    use super::{CancellationToken, Reader, Reply, finish_reply};
 
     #[test]
-    fn cancelled_stats_never_publish_or_start_fallback() {
+    fn overlapping_reads_have_two_independent_bounded_slots() {
+        let reader = Reader::default();
+        let mut first = reader.try_acquire().unwrap();
+        let second = reader.try_acquire().unwrap();
+        assert!(reader.try_acquire().is_none());
+        first.unavailable = true;
+        assert!(!second.unavailable);
+        drop(first);
+        assert!(reader.try_acquire().unwrap().unavailable);
+    }
+
+    #[test]
+    fn cancelled_reads_never_publish_or_start_fallback() {
         let parent = CancellationToken::new();
         let token = CancellationToken::new().with_parent(parent.clone());
         let ready = || Some(Reply::Stats(Default::default()));
-        assert!(finish_stats(ready(), &token).unwrap().is_some());
-        assert!(finish_stats(None, &token).unwrap().is_none());
+        assert!(finish_reply(ready(), &token).unwrap().is_some());
+        assert!(finish_reply(None, &token).unwrap().is_none());
         parent.cancel();
-        for result in [ready(), Some(Reply::Unavailable), None] {
-            assert!(finish_stats(result, &token).is_err());
+        for result in [
+            ready(),
+            Some(Reply::Blame(vec![])),
+            Some(Reply::Unavailable),
+            None,
+        ] {
+            assert!(finish_reply(result, &token).is_err());
         }
     }
 }

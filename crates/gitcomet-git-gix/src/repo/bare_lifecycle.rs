@@ -157,7 +157,12 @@ impl OpenedTopology {
         // Cached mode is valid only for the discovery chain we opened. A
         // rewritten gitfile or a newly nested .git can select another repo
         // without changing the original common directory's config inputs.
-        if discovery_entry(&self.discovery_path)? != self.discovery_entry
+        // A normal checkout discovers the very directory just validated.
+        // DirectoryIdentity::read also rejects symlinks. Keep the separate
+        // check for gitfiles, aliases and linked worktrees.
+        let checked_discovery = self.discovery_path == self.common_dir
+            && matches!(&self.discovery_entry, DiscoveryEntry::Directory(id) if *id == self.identity);
+        if (!checked_discovery && discovery_entry(&self.discovery_path)? != self.discovery_entry)
             || (self.git_dir != self.common_dir
                 && DirectoryIdentity::read(&self.git_dir).ok().as_ref()
                     != Some(&self.git_dir_identity))

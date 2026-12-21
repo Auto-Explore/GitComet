@@ -2295,6 +2295,24 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Shared entry point for history and diff sessions. Backends with an
+    /// interruptible reader can stop the work when the view is superseded.
+    fn blame_cancellable(
+        &self,
+        path: &Path,
+        source: &crate::domain::BlameSource,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<BlameLine>> {
+        use crate::domain::BlameSource;
+        cancellation.check_cancelled()?;
+        let result = match source {
+            BlameSource::Revision(rev) => self.blame_file(path, rev.as_deref()),
+            BlameSource::WorkingTree(area) => self.blame_worktree_file(path, *area),
+        };
+        cancellation.check_cancelled()?;
+        result
+    }
+
     fn blame_file(&self, _path: &Path, _rev: Option<&str>) -> Result<Vec<BlameLine>> {
         Err(Error::new(ErrorKind::Unsupported(
             "git blame is not implemented for this backend",

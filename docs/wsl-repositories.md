@@ -55,10 +55,13 @@ running versions keep their own helpers. The launcher checks the image
 length and SHA-256, then checks the agent's build ID, protocol, CPU and
 supported operations before sending the repository path.
 
-Each watched repository gets a Linux monitor. A second process starts on
-demand and keeps a gix repository open for repeated reads. Both use
-`wsl.exe --exec` and framed messages over standard pipes. They have separate
-pipes so blame cannot block notifications. The monitor reports which
+Each watched repository gets a Linux monitor. A reader starts on demand
+and keeps a gix repository open for repeated reads. If two requests overlap,
+GitComet can start one additional reader per repository handle. This uses
+extra memory but lets a refresh run alongside blame. Further simultaneous
+requests use the local fallback when both readers are busy. Closing the
+handle stops both readers. Each process uses `wsl.exe --exec` and its own
+pipe so blame cannot block notifications. The monitor reports which
 parts of the repository changed, without individual filenames. Separately
 watched linked panes still rely on activation refresh.
 
@@ -77,8 +80,8 @@ If startup fails, GitComet falls back to the usual reads and refresh behavior.
 After a working monitor disconnects it tries again after 1, 2 and 4 seconds.
 After 30 seconds of continuous coverage, the next disconnect gets all three
 retries again. If retries run out, reopen the repository to try again.
-A custom **Linux Git** path skips
-agent startup. History, file diffs and writes keep their existing routes.
+A custom **Linux Git** path skips agent startup. History, file diffs and
+writes keep their existing routes.
 SSH transport is outside this feature.
 
 ### Developer builds

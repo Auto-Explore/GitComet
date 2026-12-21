@@ -2293,25 +2293,44 @@ impl GitRepository for GixRepo {
     }
 
     fn blame_file(&self, path: &Path, rev: Option<&str>) -> Result<Vec<BlameLine>> {
-        let _operation = self.operation_lease()?;
-        let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
-        if let Some(lines) = self.agent_blame(path, || {
-            gitcomet_core::domain::BlameSource::Revision(rev.map(str::to_owned))
-        }) {
-            return Ok(lines);
-        }
-        self.blame_file_impl(path, rev)
+        let source = gitcomet_core::domain::BlameSource::Revision(rev.map(str::to_owned));
+        self.blame_cancellable(path, &source, &CancellationToken::new())
     }
 
     fn blame_worktree_file(&self, path: &Path, area: DiffArea) -> Result<Vec<BlameLine>> {
-        let _operation = self.working_tree_lease()?;
+        let source = gitcomet_core::domain::BlameSource::WorkingTree(area);
+        self.blame_cancellable(path, &source, &CancellationToken::new())
+    }
+
+    fn blame_cancellable(
+        &self,
+        path: &Path,
+        source: &gitcomet_core::domain::BlameSource,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<BlameLine>> {
+        use gitcomet_core::domain::BlameSource;
+        let combined;
+        let cancel = if let Some(op) = gitcomet_core::git_operation::current() {
+            combined = op.cancellation().clone().with_parent(cancellation.clone());
+            &combined
+        } else {
+            cancellation
+        };
+        cancel.check_cancelled()?;
+        let _operation = match source {
+            BlameSource::Revision(_) => self.operation_lease()?,
+            BlameSource::WorkingTree(_) => self.working_tree_lease()?,
+        };
         let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
-        if let Some(lines) = self.agent_blame(path, || {
-            gitcomet_core::domain::BlameSource::WorkingTree(area)
-        }) {
+        if let Some(lines) = self.agent_blame(path, source, cancel)? {
             return Ok(lines);
         }
-        self.blame_worktree_file_impl(path, area)
+        let result = match source {
+            BlameSource::Revision(rev) => self.blame_file_impl(path, rev.as_deref()),
+            BlameSource::WorkingTree(area) => self.blame_worktree_file_impl(path, *area),
+        };
+        cancel.check_cancelled()?;
+        result
     }
 
     fn resolve_file_path_at_commit(
