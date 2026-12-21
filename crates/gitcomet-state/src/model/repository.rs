@@ -95,6 +95,8 @@ pub struct RepoState {
     /// The pulls among `pull_in_flight`: those also merge into the checkout.
     pub worktree_pull_in_flight: u32,
     pub push_in_flight: u32,
+    /// One local source per named push, including concurrent pushes of the same branch.
+    pub(crate) named_pushes_in_flight: Vec<Arc<str>>,
     pub worktrees_in_flight: u32,
     pub worktree_removals_in_flight: Vec<PathBuf>,
     pub local_actions_in_flight: u32,
@@ -421,6 +423,7 @@ impl RepoState {
             pull_in_flight: 0,
             worktree_pull_in_flight: 0,
             push_in_flight: 0,
+            named_pushes_in_flight: Vec::new(),
             worktrees_in_flight: 0,
             worktree_removals_in_flight: Vec::new(),
             local_actions_in_flight: 0,
@@ -1366,6 +1369,17 @@ impl RepoState {
                 branches
                     .iter()
                     .find(|b| (b.remote.as_str(), b.name.as_str()) == key)
+            })
+    }
+
+    /// Ordinary pushes keep their toolbar indication. Named pushes follow the
+    /// source branch even when its upstream has a different name.
+    pub fn current_branch_push_in_flight(&self) -> bool {
+        self.push_in_flight as usize > self.named_pushes_in_flight.len()
+            || self.head_branch.ready().is_some_and(|head| {
+                self.named_pushes_in_flight
+                    .iter()
+                    .any(|name| name.as_ref() == head)
             })
     }
 

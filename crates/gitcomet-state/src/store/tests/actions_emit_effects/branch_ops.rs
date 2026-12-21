@@ -70,6 +70,42 @@ fn finish(
 }
 
 #[test]
+fn named_push_activity_follows_the_local_branch_without_hiding_a_toolbar_push() {
+    let (mut repos, ids, mut state) = setup();
+    state.repos[0].head_branch = Loadable::Ready("main".into());
+    let mut op = push('b');
+    let BranchOp::Push(request) = &mut op else {
+        unreachable!()
+    };
+    request.remote_branch = "main".into();
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::BranchOp {
+            repo_id: REPO,
+            op: op.clone(),
+        },
+    );
+    assert_eq!(state.repos[0].push_in_flight, 1);
+    assert!(!state.repos[0].current_branch_push_in_flight());
+    state.repos[0].head_branch = Loadable::Ready("topic".into());
+    assert!(state.repos[0].current_branch_push_in_flight());
+    state.repos[0].head_branch = Loadable::Ready("main".into());
+    reduce(&mut repos, &ids, &mut state, Msg::Push { repo_id: REPO });
+    assert!(state.repos[0].current_branch_push_in_flight());
+    finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        op,
+        Ok(CommandOutput::empty_success("git push")),
+    );
+    assert_eq!(state.repos[0].push_in_flight, 1);
+    assert!(state.repos[0].current_branch_push_in_flight());
+}
+
+#[test]
 fn branch_operations_run_as_commands_and_count_as_fetches_or_pushes() {
     let (mut repos, ids, mut state) = setup();
     for (op, pull, push_count) in [

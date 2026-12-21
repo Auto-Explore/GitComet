@@ -151,19 +151,20 @@ pub(super) fn safe_push_after_commit(
     )]
 }
 
-enum InFlightKind {
+enum InFlightKind<'a> {
     /// Fetch and prune: remote refs only.
     Pull,
     /// A pull proper, which also merges into the checkout.
     WorktreePull,
     Push,
+    NamedPush(&'a str),
 }
 
 fn bump_in_flight(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
-    kind: InFlightKind,
+    kind: InFlightKind<'_>,
 ) {
     if !repos.has_repository(&repo_id) {
         return;
@@ -178,8 +179,11 @@ fn bump_in_flight(
                 repo_state.worktree_pull_in_flight =
                     repo_state.worktree_pull_in_flight.saturating_add(1);
             }
-            InFlightKind::Push => {
+            InFlightKind::Push | InFlightKind::NamedPush(_) => {
                 repo_state.push_in_flight = repo_state.push_in_flight.saturating_add(1);
+                if let InFlightKind::NamedPush(branch) = kind {
+                    repo_state.named_pushes_in_flight.push(branch.into());
+                }
             }
         }
         repo_state.bump_ops_rev();
@@ -662,7 +666,12 @@ pub(super) fn branch_op(
     op: BranchOp,
 ) -> Vec<Effect> {
     match &op {
-        BranchOp::Push(_) => bump_in_flight(repos, state, repo_id, InFlightKind::Push),
+        BranchOp::Push(request) => bump_in_flight(
+            repos,
+            state,
+            repo_id,
+            InFlightKind::NamedPush(&request.local_branch),
+        ),
         BranchOp::FastForward(_) => bump_in_flight(repos, state, repo_id, InFlightKind::Pull),
         BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => {
             super::begin_local_action(state, repo_id)
@@ -1139,6 +1148,18 @@ fn reload_after_partial_patch(
     }
 }
 
+fn finish_push(repo: &mut RepoState, command: &RepoCommandKind) {
+    repo.push_in_flight = repo.push_in_flight.saturating_sub(1);
+    if let RepoCommandKind::BranchOp(BranchOp::Push(request)) = command
+        && let Some(index) = repo
+            .named_pushes_in_flight
+            .iter()
+            .position(|name| name.as_ref() == request.local_branch)
+    {
+        repo.named_pushes_in_flight.swap_remove(index);
+    }
+}
+
 pub(super) fn repo_command_finished(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -1235,7 +1256,7 @@ pub(super) fn repo_command_finished(
         | RepoCommandKind::PushTag { .. }
         | RepoCommandKind::DeleteRemoteTag { .. }
         | RepoCommandKind::BranchOp(BranchOp::Push(_)) => {
-            repo_state.push_in_flight = repo_state.push_in_flight.saturating_sub(1);
+            finish_push(repo_state, &command);
             repo_state.bump_ops_rev();
         }
         RepoCommandKind::AddWorktree { .. } => {
