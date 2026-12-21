@@ -1157,10 +1157,10 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::UncommittedLineStats> {
-        let _operation = self.operation_lease()?;
-        self.require_working_tree()?;
+        cancellation.check_cancelled()?;
+        let _operation = self.working_tree_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
-        if let Some(stats) = self.agent_stats(None, cancellation) {
+        if let Some(stats) = self.agent_stats(None, cancellation)? {
             return Ok(stats);
         }
         self.uncommitted_line_stats_impl(cancellation)
@@ -1171,10 +1171,10 @@ impl GitRepository for GixRepo {
         status: &RepoStatus,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::UncommittedLineStats> {
-        let _operation = self.operation_lease()?;
-        self.require_working_tree()?;
+        cancellation.check_cancelled()?;
+        let _operation = self.working_tree_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
-        if let Some(stats) = self.agent_stats(Some(status), cancellation) {
+        if let Some(stats) = self.agent_stats(Some(status), cancellation)? {
             return Ok(stats);
         }
         self.line_stats_for_entries_impl(&status.unstaged, cancellation)
@@ -2304,8 +2304,7 @@ impl GitRepository for GixRepo {
     }
 
     fn blame_worktree_file(&self, path: &Path, area: DiffArea) -> Result<Vec<BlameLine>> {
-        let _operation = self.operation_lease()?;
-        self.require_working_tree()?;
+        let _operation = self.working_tree_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
         if let Some(lines) = self.agent_blame(path, || {
             gitcomet_core::domain::BlameSource::WorkingTree(area)

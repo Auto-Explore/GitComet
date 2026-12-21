@@ -75,7 +75,9 @@ for historical paths copied per line when reconstructing annotations.
 
 If startup fails, GitComet falls back to the usual reads and refresh behavior.
 After a working monitor disconnects it tries again after 1, 2 and 4 seconds.
-Reopen the repository to retry after that. A custom **Linux Git** path skips
+After 30 seconds of continuous coverage, the next disconnect gets all three
+retries again. If retries run out, reopen the repository to try again.
+A custom **Linux Git** path skips
 agent startup. History, file diffs and writes keep their existing routes.
 SSH transport is outside this feature.
 
@@ -130,6 +132,10 @@ cargo test --locked -p gitcomet-agent --test session -- --include-ignored
   list refreshes when you click **Refresh** and when GitComet regains focus.
 - Status runs in the distribution. History and diffs still read the
   repository through the share, as does blame by default.
+- Windows treats a backslash in a Linux filename as a directory separator.
+  If two changed paths differ only in separator spelling, GitComet reports
+  the collision. Use Git inside WSL to resolve it. Paths containing literal
+  backslashes still have limited support outside the change list.
 - Paths are translated only when they are absolute. Relative paths, refspecs
   and URLs are passed as they are. A path in another distribution is refused,
   because Git in one distribution cannot open files from another.

@@ -12,8 +12,36 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+const RETRIES: [u64; 3] = [1, 2, 4];
+const STABLE: Duration = Duration::from_secs(30);
+
+/// Count consecutive failures, including failed launches during recovery.
+/// A first launch without coverage must not wake a broken distro repeatedly.
+#[derive(Default)]
+struct Recovery {
+    registered: bool,
+    failures: usize,
+}
+
+impl Recovery {
+    fn disconnected(&mut self, uptime: Option<Duration>) -> Option<u64> {
+        if let Some(duration) = uptime {
+            self.registered = true;
+            if duration >= STABLE {
+                self.failures = 0;
+            }
+        }
+        if !self.registered {
+            return None;
+        }
+        let delay = *RETRIES.get(self.failures)?;
+        self.failures += 1;
+        Some(delay)
+    }
+}
 
 pub(super) fn launcher(root: &Path) -> Option<Launcher> {
     wsl_launcher(&gitcomet_core::wsl::routing_location(root)?, Mode::Watch)
@@ -69,10 +97,10 @@ pub(super) fn watch(
             );
         }
     };
-    // Retry a lost connection only after a successful registration. Missing
-    // prerequisites should cost just one attempt per open.
-    let mut registered = false;
-    for delay in [0, 1, 2, 4] {
+    let mut recovery = Recovery::default();
+    let mut delay = 0;
+    let now = Instant::now;
+    loop {
         for _ in 0..delay * 10 {
             if !enabled.load(Ordering::Relaxed) {
                 return;
@@ -85,13 +113,17 @@ pub(super) fn watch(
         let Some(command) = launcher(root) else {
             return;
         };
+        let mut registered_at = None;
         if let Some((_session, rx)) = connect(command) {
-            let mut startup_polls = Some(150u32);
+            let deadline = now() + Duration::from_secs(30);
             while enabled.load(Ordering::Relaxed) {
+                if registered_at.is_none() && now() >= deadline {
+                    break;
+                }
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(Event::Coverage(value)) => {
-                        let first = startup_polls.take().is_some();
-                        registered = true;
+                        let first = registered_at.is_none();
+                        registered_at.get_or_insert_with(now);
                         publish(value);
                         // Changes during initial registration or a disconnected
                         // interval were invisible to the watcher.
@@ -100,16 +132,35 @@ pub(super) fn watch(
                         }
                     }
                     Ok(Event::Change(change)) => deliver(change),
-                    Err(mpsc::RecvTimeoutError::Timeout) if startup_polls != Some(0) => {
-                        startup_polls = startup_polls.map(|left| left - 1);
-                    }
-                    Err(_) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => (),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         }
         publish(disabled);
-        if !registered {
+        let Some(next) = recovery.disconnected(registered_at.map(|t| now().duration_since(t)))
+        else {
             return;
-        }
+        };
+        delay = next;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, Recovery, STABLE};
+
+    #[test]
+    fn retry_budget_resets_only_after_stable_coverage() {
+        assert_eq!(Recovery::default().disconnected(None), None);
+        let mut retry = Recovery::default();
+        let brief = Some(STABLE - Duration::from_millis(1));
+        assert_eq!(retry.disconnected(brief), Some(1));
+        assert_eq!(retry.disconnected(None), Some(2));
+        assert_eq!(retry.disconnected(brief), Some(4));
+        assert_eq!(retry.disconnected(Some(STABLE)), Some(1));
+        assert_eq!(retry.disconnected(brief), Some(2));
+        assert_eq!(retry.disconnected(None), Some(4));
+        assert_eq!(retry.disconnected(brief), None);
     }
 }

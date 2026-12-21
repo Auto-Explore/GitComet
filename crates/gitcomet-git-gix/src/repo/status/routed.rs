@@ -96,6 +96,22 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
             _ => {}
         }
     }
+    // Windows Path equality folds slash and backslash. Check before dedup
+    // and before the two lists can be joined by path in the UI.
+    #[cfg(windows)]
+    if output.contains(&b'\\') {
+        let mut names = std::collections::HashSet::new();
+        for entry in staged.iter().chain(&unstaged) {
+            if let Some(other) = names.replace(&entry.path)
+                && other.as_os_str() != entry.path.as_os_str()
+            {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "Windows cannot distinguish WSL paths {other:?} and {:?}. Use Git inside WSL to resolve these changes.",
+                    entry.path
+                ))));
+            }
+        }
+    }
     sort_and_dedup_status_entries(&mut staged);
     sort_and_dedup_status_entries(&mut unstaged);
     remove_conflicted_paths_from_staged(
@@ -285,6 +301,22 @@ mod tests {
             ]
         );
         assert_eq!(status.unstaged[1].submodule, None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn distinct_linux_names_cannot_silently_merge_on_windows() {
+        for records in [
+            &b"? foo/bar\0? foo\\bar\0"[..],
+            &b"1 A. N... 000000 100644 100644 a b foo/bar\0? foo\\bar\0"[..],
+        ] {
+            let err = parse_porcelain_v2_status(records).unwrap_err();
+            assert!(err.to_string().contains("cannot distinguish WSL paths"));
+        }
+        let both =
+            parse_porcelain_v2_status(b"1 MM N... 100644 100644 100644 a b foo\\bar\0").unwrap();
+        assert_eq!(both.staged.len(), 1);
+        assert_eq!(both.unstaged.len(), 1);
     }
 
     #[test]

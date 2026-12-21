@@ -100,12 +100,12 @@ impl Worker {
 
     fn call(&self, request: Request, cancel: &CancellationToken) -> Option<Reply> {
         self.requests.send(request).ok()?;
-        // Allow 30 seconds in short waits so cancellation is responsive.
-        for _ in 0..600 {
+        // Keep the 30 second timeout, but poll cancellation during a slow RPC.
+        for _ in 0..3000 {
             if cancel.is_cancelled() {
                 break;
             }
-            match self.replies.recv_timeout(Duration::from_millis(50)) {
+            match self.replies.recv_timeout(Duration::from_millis(10)) {
                 Ok(reply) => return Some(reply),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => (),
@@ -122,8 +122,8 @@ impl GixRepo {
         cancel: &CancellationToken,
     ) -> Option<Reply> {
         let location = self.wsl_location()?;
-        // Never queue a refresh behind an expensive blame. A cancelled call
-        // discards the whole stream so its late reply cannot be reused.
+        // Never queue a refresh behind an expensive blame. Only discard
+        // the stream if the response was not fully consumed.
         let mut state = self.agent.0.try_lock().ok()?;
         if cancel.is_cancelled() || state.unavailable {
             return None;
@@ -136,6 +136,9 @@ impl GixRepo {
             return None;
         }
         let request = request()?;
+        if cancel.is_cancelled() {
+            return None;
+        }
         let result = state.worker.as_ref().and_then(|w| w.call(request, cancel));
         if result.is_none() {
             state.worker = None;
@@ -151,20 +154,24 @@ impl GixRepo {
         &self,
         status: Option<&RepoStatus>,
         cancel: &CancellationToken,
-    ) -> Option<UncommittedLineStats> {
+    ) -> gitcomet_core::services::Result<Option<UncommittedLineStats>> {
         let request = || {
-            let mut entries = status.map(|s| s.unstaged.as_ref().clone());
-            if let Some(entries) = &mut entries {
-                for entry in entries {
-                    entry.path = entry.path.to_str()?.replace('\\', "/").into();
+            let Some(status) = status else {
+                return Some(Request::Stats(None));
+            };
+            let mut entries = Vec::with_capacity(status.unstaged.len());
+            for entry in status.unstaged.iter() {
+                if entries.len().is_multiple_of(256) && cancel.is_cancelled() {
+                    return None;
                 }
+                // Routed status already contains Git's repository-relative
+                // names. A backslash here is part of a Linux filename.
+                entry.path.to_str()?;
+                entries.push(entry.clone());
             }
-            Some(Request::Stats(entries))
+            Some(Request::Stats(Some(entries)))
         };
-        match self.agent_request(request, cancel)? {
-            Reply::Stats(stats) => Some(stats),
-            _ => None,
-        }
+        finish_stats(self.agent_request(request, cancel), cancel)
     }
 
     pub(super) fn agent_blame(
@@ -181,6 +188,37 @@ impl GixRepo {
         match self.agent_request(request, &CancellationToken::new())? {
             Reply::Blame(lines) => Some(lines),
             _ => None,
+        }
+    }
+}
+
+fn finish_stats(
+    reply: Option<Reply>,
+    cancel: &CancellationToken,
+) -> gitcomet_core::services::Result<Option<UncommittedLineStats>> {
+    // Cancellation may arrive while recv_timeout is waiting, including
+    // just before a successful response or a request for local fallback.
+    cancel.check_cancelled()?;
+    Ok(match reply {
+        Some(Reply::Stats(stats)) => Some(stats),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CancellationToken, Reply, finish_stats};
+
+    #[test]
+    fn cancelled_stats_never_publish_or_start_fallback() {
+        let parent = CancellationToken::new();
+        let token = CancellationToken::new().with_parent(parent.clone());
+        let ready = || Some(Reply::Stats(Default::default()));
+        assert!(finish_stats(ready(), &token).unwrap().is_some());
+        assert!(finish_stats(None, &token).unwrap().is_none());
+        parent.cancel();
+        for result in [ready(), Some(Reply::Unavailable), None] {
+            assert!(finish_stats(result, &token).is_err());
         }
     }
 }
