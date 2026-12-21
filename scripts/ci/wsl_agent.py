@@ -8,7 +8,8 @@ import struct
 import subprocess
 import tempfile
 
-PROTOCOL = "repository-agent/3"
+SMOKE = json.loads(Path("crates/gitcomet-core/src/agent/protocol/smoke.json").read_text())
+PROTOCOL = SMOKE["protocol"]
 LOADER = Path("crates/gitcomet-core/src/agent/launch.py")
 
 
@@ -31,7 +32,8 @@ def smoke(image, manifest):
             raise RuntimeError("loader failed to reject damaged image after readiness")
     with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as home:
         subprocess.run(["git", "init", "-q", repo], check=True)
-        request = frame({"root": repo, "mode": "Read"}) + frame({"Stats": None})
+        request = frame({"root": repo, "mode": "Read"})
+        request += bytes(SMOKE["empty_stats_request"])
         result = subprocess.run(args, input=image + request, stdout=subprocess.PIPE,
                                 env=dict(os.environ, HOME=home, TMPDIR=home, XDG_STATE_HOME=home),
                                 check=True, timeout=30)
@@ -40,12 +42,11 @@ def smoke(image, manifest):
         if not result.stdout.startswith(b"GC1\n"):
             raise RuntimeError("wrong loader revision")
         hello, data = take(result.stdout[4:])
-        ready, data = take(data)
-        reply, tail = take(data)
+        ready, tail = take(data)
         if (hello["protocol"] != PROTOCOL or hello["build"] != manifest["build"]
                 or hello["arch"] != manifest["machine"]
                 or not {"watch", "blame", "stats"}.issubset(hello["capabilities"])
-                or ready is not True or "Stats" not in reply or tail):
+                or ready is not True or tail != bytes(SMOKE["empty_stats_reply"])):
             raise RuntimeError("unexpected agent handshake or response")
 
 

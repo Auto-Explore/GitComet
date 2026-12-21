@@ -162,3 +162,32 @@ The Linux agent also returned a single 34 MiB uncommitted line intact.
 A 129 MiB line exceeded the new 128 MiB message ceiling and produced
 `Unavailable`. A subsequent small request succeeded on the same pipe
 in both cases. Both endpoints still buffer a whole serialized reply.
+
+## Protocol 4 follow-up
+
+The [binary codec](../crates/gitcomet-core/src/agent/protocol/codec.rs)
+sent the same synthetic 250,000-line case in one frame of 6,003,557
+bytes including framing, about 89% smaller than the protocol 3 JSON.
+The test repository had 10,001 subsequent unrelated commits. Each direct
+Windows RPC run checked every line's text and commit ID twice, with a
+100-line request between the two large replies. Each backend call checked
+the number of lines and every commit ID.
+
+Five runs after compilation finished gave the following Windows backend
+times with a running Ubuntu-26.04 distribution and a bundled release agent.
+The first request includes starting a fresh reader. Each run also exercised
+the direct connection before the backend, so the file cache could be warm.
+
+| Request | Times in ms | Median |
+|---|---|---|
+| First | 534, 478, 493, 496, 557 | 496 ms |
+| Second | 187, 183, 209, 184, 331 | 187 ms |
+
+During the desktop build, three additional runs took 1.38–1.87 seconds
+for the first request and 392–886 ms for the second. These measurements
+exclude rendering. The earlier protocol 3 timings were single observations.
+
+The Linux CI-profile agent also returned a single 34 MiB line correctly
+and reported a 129 MiB line as unavailable. Both were followed by successful
+stats calls on the same connection. The Windows debug executable passed
+the embedded release-agent manifest check.

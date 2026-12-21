@@ -16,6 +16,7 @@ test-support = ["gitcomet-base/test-support", "dep:gitcomet-test-startup"]
 benchmarks = ["gitcomet-base/benchmarks", "dep:strsim"]
 
 [dependencies]
+bitcode = { workspace = true }
 uuid = { workspace = true }
 gitcomet-base = { workspace = true }
 gitcomet-test-startup = { workspace = true, optional = true }

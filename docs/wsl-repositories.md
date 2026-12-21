@@ -57,15 +57,21 @@ supported operations before sending the repository path.
 
 Each watched repository gets a Linux monitor. A second process starts on
 demand and keeps a gix repository open for repeated reads. Both use
-`wsl.exe --exec` and framed JSON over standard pipes. They have separate
+`wsl.exe --exec` and framed messages over standard pipes. They have separate
 pipes so blame cannot block notifications. The monitor reports which
 parts of the repository changed, without individual filenames. Separately
 watched linked panes still rely on activation refresh.
 
-Protocol 3 carries a read reply in up to four 32 MiB frames. The sender
-and receiver buffer the whole JSON message. A reply larger than 128 MiB
-returns `Unavailable` and the client falls back to its local backend.
-Requests, greetings and watch events still fit in a single frame.
+Protocol 4 keeps the greeting, repository open and ready confirmation in
+JSON. Requests, watch events and ordinary reply data use Bitcode through
+Serde. Blame sends repeated metadata once with an index and text for each
+line. The client restores the same annotations used by local repositories.
+
+Each frame carries up to 32 MiB. Read replies can span four frames and
+both endpoints buffer the complete message. The agent returns `Unavailable`
+for oversized replies so the client can fall back to its local backend.
+Blame tables also limit the number of lines to one million and account
+for historical paths copied per line when reconstructing annotations.
 
 If startup fails, GitComet falls back to the usual reads and refresh behavior.
 After a working monitor disconnects it tries again after 1, 2 and 4 seconds.
@@ -74,6 +80,16 @@ agent startup. History, file diffs and writes keep their existing routes.
 SSH transport is outside this feature.
 
 ### Developer builds
+
+The [protocol module](../crates/gitcomet-core/src/agent/protocol/mod.rs)
+owns serialization for both endpoints. To change the binary format, replace
+`protocol/codec.rs` and its private helpers. Keep the public request and
+reply types and byte framing unchanged unless the operation itself changes.
+For incompatible changes bump `PROTOCOL` and refresh the version and framed
+empty-status request and reply in `protocol/smoke.json`. The
+`packaging_smoke_vectors_match_the_current_codec` test checks the bytes
+against the Rust implementation. The release script sends them through
+the bundled agent without needing a Python implementation of the codec.
 
 The [delivery plan](wsl-agent-delivery-plan.md) covers the release process.
 Local builds omit the helper unless given a Linux ELF file at compile time.
