@@ -284,3 +284,157 @@ fn preview_does_not_use_a_lossy_branch_name_to_update_a_ref() {
     assert!(!preview.issues.is_empty());
     assert_eq!(preview.branches.len(), 1);
 }
+
+#[test]
+fn preview_checks_every_checkout_without_requiring_a_clean_worktree() {
+    let f = Fixture::new();
+    let linked = f.dir.path().join("linked");
+    run_git(
+        &f.work,
+        &[
+            "worktree",
+            "add",
+            "--track",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+            "origin/main",
+        ],
+    );
+    run_git(&f.work, &["branch", "--track", "inactive", "origin/main"]);
+    fs::write(f.work.join("file.txt"), "staged\n").unwrap();
+    run_git(&f.work, &["add", "file.txt"]);
+    fs::write(f.work.join("file.txt"), "unstaged\n").unwrap();
+    fs::write(f.work.join("other"), "untracked\n").unwrap();
+    fs::write(linked.join("incoming"), "do not replace\n").unwrap();
+    let before = run_git_capture(&f.work, &["status", "--porcelain"]);
+    let head = tip(&f.work, "HEAD");
+    f.advance();
+    let preview = f.preview();
+    assert!(
+        matches!(status(&preview, "main"), BranchSyncStatus::Ready(_)),
+        "{preview:?}"
+    );
+    assert!(matches!(
+        status(&preview, "inactive"),
+        BranchSyncStatus::Ready(_)
+    ));
+    assert!(matches!(
+        status(&preview, "linked"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert_eq!(tip(&f.work, "HEAD"), head);
+    assert_eq!(tip(&linked, "HEAD"), head);
+    assert_eq!(before, run_git_capture(&f.work, &["status", "--porcelain"]));
+    assert_eq!(
+        fs::read_to_string(linked.join("incoming")).unwrap(),
+        "do not replace\n"
+    );
+    run_git(&f.work, &["config", "merge.autoStash", "true"]);
+    fs::write(f.work.join(".git/info/exclude"), "incoming\n").unwrap();
+    fs::write(f.work.join("incoming"), "ignored secret\n").unwrap();
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert_eq!(
+        fs::read_to_string(f.work.join("incoming")).unwrap(),
+        "ignored secret\n"
+    );
+}
+
+#[test]
+fn preview_blocks_overlapping_edits_and_in_progress_operations() {
+    let f = Fixture::new();
+    fs::write(f.writer.join("file.txt"), "remote\n").unwrap();
+    run_git(&f.writer, &["add", "file.txt"]);
+    f.advance();
+    fs::write(f.work.join("file.txt"), "local\n").unwrap();
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert_eq!(
+        fs::read_to_string(f.work.join("file.txt")).unwrap(),
+        "local\n"
+    );
+    run_git(&f.work, &["add", "file.txt"]);
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    run_git(
+        &f.work,
+        &[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "file.txt",
+        ],
+    );
+    fs::write(
+        f.work.join(".git/MERGE_HEAD"),
+        format!("{}\n", tip(&f.work, "HEAD")),
+    )
+    .unwrap();
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+}
+
+#[test]
+fn preview_recognizes_an_apparently_inactive_branch_held_by_a_rebase() {
+    let f = Fixture::new();
+    f.advance();
+    run_git(&f.work, &["branch", "--track", "moving", "origin/main"]);
+    run_git(
+        &f.work,
+        &["branch", "--track", "independent", "origin/main"],
+    );
+    run_git(&f.work, &["checkout", "--detach"]);
+    let state = f.work.join(".git/rebase-merge");
+    fs::create_dir(&state).unwrap();
+    fs::write(state.join("head-name"), "refs/heads/main\n").unwrap();
+    let id = tip(&f.work, "HEAD");
+    fs::write(
+        state.join("update-refs"),
+        format!("refs/heads/moving\n{id}\n{}\n", "0".repeat(id.len())),
+    )
+    .unwrap();
+    let preview = f.preview();
+    assert!(matches!(
+        status(&preview, "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert!(matches!(
+        status(&preview, "moving"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert!(matches!(
+        status(&preview, "independent"),
+        BranchSyncStatus::Ready(_)
+    ));
+}
+
+#[test]
+fn preview_preserves_unstaged_deletions_and_paused_squashes() {
+    let f = Fixture::new();
+    fs::write(f.writer.join("file.txt"), "incoming\n").unwrap();
+    run_git(&f.writer, &["add", "file.txt"]);
+    f.advance();
+    fs::remove_file(f.work.join("file.txt")).unwrap();
+    let preview = f.preview();
+    assert!(matches!(
+        status(&preview, "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert!(!f.work.join("file.txt").exists());
+    run_git(&f.work, &["restore", "file.txt"]);
+    fs::write(f.work.join(".git/SQUASH_MSG"), "uncommitted squash\n").unwrap();
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+}

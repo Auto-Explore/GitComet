@@ -1,16 +1,16 @@
+mod checkout;
 mod fetch;
 
 use super::remotes::configured_upstream_for;
 use super::{GixRepo, oid_to_arc_str};
 use fetch::{Fetched, Sources};
-use gitcomet_core::domain::{CommitId, Upstream, Worktree};
+use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::workspace_sync::{
     BranchSyncPlan, BranchSyncStatus, BranchTarget, RepositorySyncPreview,
 };
 use gix::bstr::{BStr, ByteSlice as _};
-use std::path::PathBuf;
 
 fn blocked(reason: impl Into<String>) -> Error {
     Error::new(ErrorKind::Backend(reason.into()))
@@ -42,14 +42,77 @@ fn configured(repo: &gix::Repository, name: &str) -> Result<Option<Upstream>> {
     Ok(Some(upstream))
 }
 
-fn paths_for(trees: &[Worktree], branch: &str) -> Vec<PathBuf> {
-    let mut paths: Vec<_> = trees
-        .iter()
-        .filter(|tree| !tree.bare && tree.branch.as_deref() == Some(branch))
-        .map(|tree| tree.path.clone())
-        .collect();
-    paths.sort_unstable();
-    paths
+struct Inspection<'a> {
+    handle: &'a GixRepo,
+    repo: &'a gix::Repository,
+    sources: &'a Sources,
+    fetched: &'a Fetched,
+    checkouts: checkout::Checkouts,
+    cancellation: &'a CancellationToken,
+}
+
+impl Inspection<'_> {
+    fn plan(&self, name: String, local: CommitId) -> BranchSyncPlan {
+        let worktrees = self.checkouts.paths(&name).to_vec();
+        let mut upstream = None;
+        let result = configured(self.repo, &name).and_then(|configured| {
+            let set_upstream = configured.is_none();
+            let source = match configured {
+                Some(upstream) => upstream,
+                None => self.fetched.suggestion(self.repo, self.sources, &name)?,
+            };
+            let source = upstream.insert(source);
+            let status = self.classify(&local, source, set_upstream)?;
+            if let BranchSyncStatus::Ready(target) = &status {
+                self.checkouts.require_available(&name)?;
+                for path in &worktrees {
+                    checkout::check_files(path, &local, &target.commit, self.cancellation)?;
+                }
+            }
+            Ok(status)
+        });
+        let status = result.unwrap_or_else(|error| BranchSyncStatus::Skipped(error.to_string()));
+        BranchSyncPlan {
+            name,
+            local,
+            worktrees,
+            upstream,
+            status,
+        }
+    }
+
+    fn classify(
+        &self,
+        local: &CommitId,
+        source: &Upstream,
+        set_upstream: bool,
+    ) -> Result<BranchSyncStatus> {
+        let tracking_ref = fetch::tracking_ref(self.repo, source)?;
+        let commit = self.fetched.verified_tip(source, &tracking_ref)?;
+        fetch::confirm_tip(self.repo, source, &tracking_ref, commit, self.cancellation)?;
+        if commit == local {
+            return Ok(BranchSyncStatus::Current);
+        }
+        let counts = self
+            .handle
+            .ref_divergence_impl(local, commit, self.cancellation)?;
+        if counts.behind == 0 {
+            return Ok(BranchSyncStatus::Ahead(counts.ahead));
+        }
+        if counts.ahead > 0 {
+            return Ok(BranchSyncStatus::Diverged(counts));
+        }
+        if !self.handle.commit_is_ancestor_impl(local, commit)? {
+            return Err(blocked("Git could not verify a fast-forward."));
+        }
+        Ok(BranchSyncStatus::Ready(BranchTarget {
+            commit: commit.clone(),
+            tracking_ref,
+            incoming: counts.behind,
+            set_upstream,
+            remote_stamp: self.sources.stamp,
+        }))
+    }
 }
 
 impl GixRepo {
@@ -66,7 +129,14 @@ impl GixRepo {
                 "The remote settings changed during fetch. Preview again.",
             ));
         }
-        let trees = self.list_worktrees_cancellable_impl(cancellation)?;
+        let inspection = Inspection {
+            handle: self,
+            repo: &repo,
+            sources: &sources,
+            fetched: &fetched,
+            checkouts: checkout::Checkouts::read(self, cancellation)?,
+            cancellation,
+        };
         let mut branches = Vec::new();
         let mut issues = Vec::new();
         let refs = crate::refs::view_cancellable(&repo, cancellation)?;
@@ -86,51 +156,8 @@ impl GixRepo {
                 issues.push(format!("Skipped {name}. It is a symbolic reference."));
                 continue;
             };
-            let name = name.to_owned();
             let local = CommitId(oid_to_arc_str(id));
-            let worktrees = paths_for(&trees, &name);
-            let mut upstream = None;
-            let mut check = || -> Result<BranchSyncStatus> {
-                let configured = configured(&repo, &name)?;
-                let set_upstream = configured.is_none();
-                let source = match configured {
-                    Some(upstream) => upstream,
-                    None => fetched.suggestion(&repo, &sources, &name)?,
-                };
-                let source = upstream.insert(source);
-                let tracking_ref = fetch::tracking_ref(&repo, source)?;
-                let commit = fetched.verified_tip(source, &tracking_ref)?;
-                fetch::confirm_tip(&repo, source, &tracking_ref, commit, cancellation)?;
-                if commit == &local {
-                    return Ok(BranchSyncStatus::Current);
-                }
-                let counts = self.ref_divergence_impl(&local, commit, cancellation)?;
-                if counts.behind == 0 {
-                    return Ok(BranchSyncStatus::Ahead(counts.ahead));
-                }
-                if counts.ahead > 0 {
-                    return Ok(BranchSyncStatus::Diverged(counts));
-                }
-                if !self.commit_is_ancestor_impl(&local, commit)? {
-                    return Err(blocked("Git could not verify a fast-forward."));
-                }
-                Ok(BranchSyncStatus::Ready(BranchTarget {
-                    commit: commit.clone(),
-                    tracking_ref,
-                    incoming: counts.behind,
-                    set_upstream,
-                    remote_stamp: sources.stamp,
-                }))
-            };
-            let status =
-                check().unwrap_or_else(|error| BranchSyncStatus::Skipped(error.to_string()));
-            branches.push(BranchSyncPlan {
-                name,
-                local,
-                worktrees,
-                upstream,
-                status,
-            });
+            branches.push(inspection.plan(name.to_owned(), local));
         }
         cancellation.check_cancelled()?;
         issues.extend(fetched.issues.into_values());
