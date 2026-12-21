@@ -189,6 +189,35 @@ fn arrow_keys_walk_the_rows_and_enter_opens_one(cx: &mut gpui::TestAppContext) {
     );
 }
 
+fn largest_font(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+    cx.update(|_, app| {
+        gitcomet_ui_kit::globals::set(
+            app,
+            crate::appearance::Appearance {
+                density: crate::appearance::UiDensity::Spacious,
+                ui_font_size_px: 24,
+                ..crate::appearance::Appearance::default()
+            },
+        );
+        view.update(app, |this, cx| this.notify_font_preferences_changed(cx));
+    });
+}
+
+fn assert_whole_rows(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    let height = cx
+        .debug_bounds("workspace_sync_viewport")
+        .unwrap()
+        .size
+        .height;
+    let row = cx.debug_bounds(selector).unwrap().size.height;
+    let visible = (height / row).round();
+    assert!(visible >= 2., "Only {visible} rows fit");
+    assert!(
+        (height - row * visible).abs() <= gpui::px(1.),
+        "The table clips a row of height {row:?} at {height:?}"
+    );
+}
+
 #[gpui::test]
 fn repository_columns_align_and_actions_fit_at_small_and_large_widths(
     cx: &mut gpui::TestAppContext,
@@ -237,6 +266,7 @@ fn repository_columns_align_and_actions_fit_at_small_and_large_widths(
         let close = bounds(cx, "workspace_overview_close");
         let fetch = bounds(cx, "workspace_overview_fetch_all");
         let actions = bounds(cx, "workspace_row_actions_0");
+        assert_whole_rows(cx, "workspace_overview_row_0");
         assert!(
             dialog.left() >= px(0.) && dialog.right() <= px(width),
             "{width}: {dialog:?}"
@@ -246,6 +276,20 @@ fn repository_columns_align_and_actions_fit_at_small_and_large_widths(
         assert!(close.right() < fetch.left() || close.bottom() < fetch.top());
         assert_eq!(close.left(), bounds(cx, "workspace_sync_title").left());
     }
+    largest_font(cx, &view);
+    cx.simulate_resize(size(px(855.), px(260.)));
+    redraw(cx);
+    let viewport = bounds(cx, "workspace_sync_viewport");
+    let row = bounds(cx, "workspace_overview_row_0");
+    let actions = bounds(cx, "workspace_row_actions_0");
+    assert!(row.top() >= viewport.top() - px(1.));
+    assert!(
+        row.bottom() <= viewport.bottom() + px(1.),
+        "{row:?} in {viewport:?}"
+    );
+    assert!(actions.bottom() <= row.bottom());
+    assert!(bounds(cx, "workspace_overview_sort").bottom() <= viewport.top());
+    assert!(bounds(cx, "workspace_sync_preview").top() >= viewport.bottom());
 }
 
 #[test]

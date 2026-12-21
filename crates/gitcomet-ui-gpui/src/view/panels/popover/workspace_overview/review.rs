@@ -276,7 +276,12 @@ fn apply(
     );
 }
 
-fn footer(l: Layout, sync: &Arc<WorkspaceSync>, cx: &mut gpui::Context<PopoverHost>) -> Div {
+fn footer(
+    l: Layout,
+    sync: &Arc<WorkspaceSync>,
+    confirmation: Option<(String, String)>,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> Div {
     let generation = sync.generation;
     let theme = l.theme;
     let footer = l.footer().child(l.close(cx));
@@ -296,7 +301,7 @@ fn footer(l: Layout, sync: &Arc<WorkspaceSync>, cx: &mut gpui::Context<PopoverHo
                 }),
         );
     }
-    if sync.phase == SyncPhase::Finished || !sync.entries().any(|(plan, _)| selectable(plan)) {
+    let Some((label, detail)) = confirmation else {
         return footer.child(
             components::Button::new("workspace_sync_again", "Preview again")
                 .style(components::ButtonStyle::Filled)
@@ -304,31 +309,37 @@ fn footer(l: Layout, sync: &Arc<WorkspaceSync>, cx: &mut gpui::Context<PopoverHo
                     dispatch(host, SyncAction::Preview, window, cx)
                 }),
         );
-    }
-    let (label, detail) = presentation::confirmation(sync);
+    };
     let empty = sync.selected().next().is_none();
     let reviewed = Arc::clone(sync);
-    footer
-        .child(
-            l.muted()
-                .flex_1()
-                .text_right()
-                .id("workspace_sync_confirmation")
-                .debug_selector(|| "workspace_sync_confirmation".into())
-                .gitcomet_overlay_tooltip(theme, detail.clone().into())
-                .child(detail.clone()),
-        )
-        .child(
-            components::Button::new("workspace_sync_apply", label)
-                .style(components::ButtonStyle::Filled)
-                .disabled_when(empty, "Select an action to continue.")
-                .on_click(theme, cx, move |host, _, window, cx| {
-                    apply(host, &reviewed, window, cx)
-                })
-                .when(!empty, |button| {
-                    button.gitcomet_overlay_tooltip(theme, detail.into())
-                }),
-        )
+    let summary = l
+        .muted()
+        .text_right()
+        .id("workspace_sync_confirmation")
+        .debug_selector(|| "workspace_sync_confirmation".into())
+        .gitcomet_overlay_tooltip(theme, detail.clone().into())
+        .child(detail.clone());
+    let apply = components::Button::new("workspace_sync_apply", label)
+        .style(components::ButtonStyle::Filled)
+        .disabled_when(empty, "Select an action to continue.")
+        .on_click(theme, cx, move |host, _, window, cx| {
+            apply(host, &reviewed, window, cx)
+        })
+        .when(!empty, |button| {
+            button.gitcomet_overlay_tooltip(theme, detail.into())
+        });
+    if l.stacked {
+        return div()
+            .w_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(l.scale.px(4.))
+            .child(summary.px(l.inset).w_full())
+            .child(footer.child(apply));
+    }
+    footer.child(summary.flex_1()).child(apply)
 }
 
 pub(super) fn panel(
@@ -346,15 +357,27 @@ pub(super) fn panel(
     }
     let lines = review.list(&sync);
     let count = lines.len();
+    let confirmation = (sync.phase == SyncPhase::Review
+        && sync.entries().any(|(plan, _)| selectable(plan)))
+    .then(|| presentation::confirmation(&sync, l.stacked));
+    let l = l.fit_rows(
+        count,
+        rows::Columns::extra_height(l),
+        confirmation.is_some(),
+    );
     let columns = rows::Columns::new(l);
-    let height = columns.height();
-    let title = l.title(presentation::subtitle(&sync), back(l, &sync, cx));
-    let header = columns.header(&sync, cx);
-    let footer = footer(l, &sync, cx);
+    let choice = columns.select_all(&sync, cx);
+    let (leading, header) = if l.short {
+        (Some(choice), None)
+    } else {
+        (None, Some(columns.header(&sync, choice)))
+    };
+    let title = l.title(presentation::subtitle(&sync), back(l, &sync, cx), leading);
+    let footer = footer(l, &sync, confirmation, cx);
     let body = review
         .table
         .rows(l.theme, count, cx, move |host, index, cx| {
             columns.render(host, &sync, lines[index], index, cx)
         });
-    l.frame(title, header, body, footer, height * count as f32)
+    l.frame(title, header, body, footer)
 }

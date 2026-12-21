@@ -84,8 +84,7 @@ impl Columns {
             )
     }
 
-    fn height(self) -> Pixels {
-        let l = self.layout;
+    fn extra_height(l: Layout) -> Pixels {
         let extra = if l.narrow {
             components::control_height(l.scale) + l.scale.px(6.)
         } else {
@@ -96,7 +95,7 @@ impl Columns {
         } else {
             px(0.)
         };
-        l.row_height() + extra + last
+        extra + last
     }
 
     fn content(
@@ -286,7 +285,7 @@ fn row_element(
             repo_id.0
         )))
         .debug_selector(move || format!("workspace_overview_row_{index}"))
-        .h(columns.height())
+        .h(columns.layout.row_height)
         .rounded(px(theme.radii.control))
         .when(selected, |d| {
             d.bg(theme.colors.interaction.selected_background)
@@ -319,6 +318,7 @@ pub(super) fn panel(
     let listed = rows(&this.state, sort);
     this.workspace_overview.restore_selection(&listed);
     let count = listed.len();
+    let l = l.fit_rows(count, Columns::extra_height(l), false);
     let now = SystemTime::now();
     let columns = Columns::new(l);
     let fetch = this.state.workspace_overview.fetch.as_ref();
@@ -351,7 +351,7 @@ pub(super) fn panel(
                 || summary.clone(),
                 |workspace| format!("{} · {summary}", workspace.display_name()),
             );
-    let title = l.title(subtitle, sort_toggle);
+    let title = l.title(subtitle, sort_toggle, None);
     let body = this
         .workspace_overview
         .table
@@ -428,11 +428,5 @@ pub(super) fn panel(
             )
         });
     let footer = l.footer().child(l.close(cx)).child(actions);
-    l.frame(
-        title,
-        columns.header(),
-        body,
-        footer,
-        columns.height() * count as f32,
-    )
+    l.frame(title, (!l.short).then(|| columns.header()), body, footer)
 }

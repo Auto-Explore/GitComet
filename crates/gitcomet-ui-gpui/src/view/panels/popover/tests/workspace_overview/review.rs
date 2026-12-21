@@ -90,6 +90,7 @@ fn branch_review_aligns_controls_and_keeps_actions_in_view_while_navigating(
         cx.debug_bounds(name)
             .unwrap_or_else(|| panic!("missing {name}"))
     };
+    assert_whole_rows(cx, "workspace_sync_line_1_0");
     let all = bounds(cx, "workspace_sync_toggle_all");
     let group = bounds(cx, "workspace_sync_toggle_group_1");
     let choice = bounds(cx, "workspace_sync_choice_1_0");
@@ -138,10 +139,11 @@ fn branch_review_aligns_controls_and_keeps_actions_in_view_while_navigating(
     assert!(cx.debug_bounds("workspace_sync_branch_1_119").is_some());
     assert_eq!(bounds(cx, "workspace_sync_apply"), apply);
     cx.simulate_keystrokes("home");
-    for width in [820., 600., 430.] {
-        cx.simulate_resize(size(px(width), px(565.)));
+    for (width, height) in [(820., 565.), (600., 565.), (430., 565.), (430., 420.)] {
+        cx.simulate_resize(size(px(width), px(height)));
         redraw(cx);
         let dialog = bounds(cx, "workspace_overview_dialog");
+        assert_whole_rows(cx, "workspace_sync_line_1_0");
         let open = bounds(cx, "workspace_sync_open_1_0");
         let apply = bounds(cx, "workspace_sync_apply");
         assert!(
@@ -160,6 +162,33 @@ fn branch_review_aligns_controls_and_keeps_actions_in_view_while_navigating(
         cx.simulate_keystrokes("home");
         redraw(cx);
         assert!(bounds(cx, "workspace_sync_line_1_0").top() > dialog.top());
+    }
+
+    largest_font(cx, &view);
+    for (width, height) in [(430., 420.), (855., 260.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        redraw(cx);
+        cx.simulate_keystrokes("end");
+        redraw(cx);
+        let viewport = bounds(cx, "workspace_sync_viewport");
+        let last = bounds(cx, "workspace_sync_line_1_119");
+        let apply = bounds(cx, "workspace_sync_apply");
+        let dialog = bounds(cx, "workspace_overview_dialog");
+        let close = bounds(cx, "workspace_overview_close");
+        let confirmation = bounds(cx, "workspace_sync_confirmation");
+        assert!(
+            apply.right() <= dialog.right(),
+            "button {apply:?}, close {close:?}, confirmation {confirmation:?} in {dialog:?}"
+        );
+        assert!(close.right() < apply.left());
+        assert!(confirmation.size.width > px(0.));
+        assert!(confirmation.bottom() <= apply.top() || confirmation.right() < apply.left());
+        assert!(bounds(cx, "workspace_sync_toggle_all").bottom() <= viewport.top());
+        assert!(
+            last.top() >= viewport.top() - px(1.),
+            "{last:?} in {viewport:?}"
+        );
+        assert!(last.bottom() <= viewport.bottom() + px(1.));
     }
 }
 

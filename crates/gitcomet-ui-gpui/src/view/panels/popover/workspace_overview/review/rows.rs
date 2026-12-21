@@ -57,15 +57,14 @@ impl Columns {
         self.l.scale.px(CHEVRON) + self.l.scale.px(CHEVRON_GAP)
     }
 
-    pub fn height(self) -> Pixels {
-        self.l.row_height()
-            + if self.l.stacked {
-                self.l.scale.ui_text(58.)
-            } else if self.l.narrow {
-                self.l.scale.ui_text(19.)
-            } else {
-                px(0.)
-            }
+    pub fn extra_height(l: Layout) -> Pixels {
+        if l.stacked {
+            l.scale.ui_text(58.)
+        } else if l.narrow {
+            l.scale.ui_text(19.)
+        } else {
+            px(0.)
+        }
     }
 
     fn checkbox(
@@ -180,20 +179,23 @@ impl Columns {
         content.child(div().flex_1().min_w(px(0.)).child(status))
     }
 
-    pub fn header(self, sync: &WorkspaceSync, cx: &mut gpui::Context<PopoverHost>) -> Div {
-        let l = self.l;
-        let loading = matches!(sync.phase, SyncPhase::Discovering | SyncPhase::Previewing);
+    pub fn select_all(self, sync: &WorkspaceSync, cx: &mut gpui::Context<PopoverHost>) -> Div {
         let action = (sync.phase == SyncPhase::Review).then_some(SyncAction::ToggleSafe {
             generation: sync.generation,
             repo_id: None,
         });
-        let choice = self.checkbox(
+        self.checkbox(
             "workspace_sync_toggle_all".into(),
             "Select or clear safe tracked branches in all repositories".into(),
             sync.safe_selection(None),
             action,
             cx,
-        );
+        )
+    }
+
+    pub fn header(self, sync: &WorkspaceSync, choice: Div) -> Div {
+        let l = self.l;
+        let loading = matches!(sync.phase, SyncPhase::Discovering | SyncPhase::Previewing);
         let headings = self.layout(
             div()
                 .truncate()
@@ -269,7 +271,7 @@ impl Columns {
         let selected = host.workspace_overview.review.selected == index;
         let base = l
             .band()
-            .h(self.height())
+            .h(l.row_height)
             .overflow_hidden()
             .when(line.item == Item::Group, |d| {
                 d.bg(l.theme.colors.surface.chrome)

@@ -56,7 +56,7 @@ fn empty_confirmation(sync: &WorkspaceSync) -> (String, String) {
     }
 }
 
-pub(super) fn confirmation(sync: &WorkspaceSync) -> (String, String) {
+pub(super) fn confirmation(sync: &WorkspaceSync, compact: bool) -> (String, String) {
     let mut branches = 0;
     let mut recoveries = 0;
     let mut records = 0;
@@ -77,12 +77,24 @@ pub(super) fn confirmation(sync: &WorkspaceSync) -> (String, String) {
         }
         checkouts += plan.worktrees.len();
     }
+    let action_label = |action: &str, n, one: &str, many: &str| {
+        if compact {
+            format!("{action} {n}")
+        } else {
+            format!("{action} {}", count(n, one, many))
+        }
+    };
     let label = match (branches, recoveries, records) {
         (0, 0, 0) => return empty_confirmation(sync),
-        (n, 0, 0) => format!("Fast-forward {}", count(n, "branch", "branches")),
-        (0, n, 0) => format!("Recover {}", count(n, "branch", "branches")),
-        (0, 0, n) => format!("Clear {}", count(n, "record", "records")),
-        _ => format!("Apply {} selections", branches + recoveries + records),
+        (n, 0, 0) => action_label("Fast-forward", n, "branch", "branches"),
+        (0, n, 0) => action_label("Recover", n, "branch", "branches"),
+        (0, 0, n) => action_label("Clear", n, "record", "records"),
+        _ => action_label(
+            "Apply",
+            branches + recoveries + records,
+            "selection",
+            "selections",
+        ),
     };
     let mut detail = match checkouts {
         0 => "No working files will change".into(),
