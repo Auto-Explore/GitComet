@@ -3,7 +3,9 @@ use super::{
     ref_exists, run_git, run_git_capture,
 };
 use gitcomet_core::services::{CancellationToken, GitRepository};
-use gitcomet_core::workspace_sync::{BranchSyncStatus, RepositorySyncPreview, SyncFetchMode};
+use gitcomet_core::workspace_sync::{
+    BranchSyncResult, BranchSyncStatus, RepositorySyncPreview, SyncFetchMode,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +48,17 @@ impl Fixture {
     fn preview(&self) -> RepositorySyncPreview {
         self.repo()
             .preview_branch_sync(SyncFetchMode::Interactive, &CancellationToken::new())
+            .unwrap()
+    }
+
+    fn apply(&self, preview: &RepositorySyncPreview, name: &str) -> BranchSyncResult {
+        let plan = preview
+            .branches
+            .iter()
+            .find(|branch| branch.name == name)
+            .unwrap();
+        self.repo()
+            .apply_branch_sync(&preview.common_dir, plan)
             .unwrap()
     }
 }
@@ -138,6 +151,230 @@ fn preview_offers_only_unique_fresh_suggestions_and_never_configures_them() {
         status(&f.preview(), "main"),
         BranchSyncStatus::Skipped(_)
     ));
+}
+
+#[test]
+fn suggestion_requires_the_same_unique_match_and_no_new_configuration() {
+    let f = Fixture::new();
+    let old = tip(&f.work, "main");
+    let other = f.dir.path().join("other");
+    run_git(
+        f.dir.path(),
+        &["clone", "-q", "--bare", &git_remote_url(&f.remote), "other"],
+    );
+    run_git(
+        &f.work,
+        &["remote", "add", "other", &git_remote_url(&other)],
+    );
+    f.advance();
+    for branch in ["topic", "mine", "safe"] {
+        run_git(&f.work, &["branch", branch]);
+        run_git(
+            &f.writer,
+            &["push", "origin", &format!("HEAD:refs/heads/{branch}")],
+        );
+    }
+    let p = f.preview();
+    assert!(matches!(status(&p, "topic"), BranchSyncStatus::Ready(t) if t.set_upstream));
+    run_git(&other, &["branch", "topic", "main"]);
+    run_git(&f.work, &["fetch", "other"]);
+    run_git(&f.work, &["branch", "--set-upstream-to=other/main", "mine"]);
+    for branch in ["topic", "mine"] {
+        assert!(matches!(f.apply(&p, branch), BranchSyncResult::Skipped(_)));
+        assert_eq!(tip(&f.work, branch), old);
+    }
+    assert_eq!(
+        run_git_capture(&f.work, &["config", "branch.mine.remote"]).trim(),
+        "other"
+    );
+    assert_eq!(f.apply(&p, "safe"), BranchSyncResult::Updated);
+}
+
+#[test]
+fn config_write_failure_does_not_hide_a_completed_fast_forward() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "topic"]);
+    f.advance();
+    run_git(&f.writer, &["push", "origin", "HEAD:refs/heads/topic"]);
+    let p = f.preview();
+    fs::write(f.work.join(".git/config.lock"), "busy").unwrap();
+    assert!(matches!(
+        f.apply(&p, "topic"),
+        BranchSyncResult::UpstreamFailed(_)
+    ));
+    assert_eq!(tip(&f.work, "topic"), tip(&f.remote, "topic"));
+    assert!(
+        run_git_capture(
+            &f.work,
+            &["for-each-ref", "--format=%(upstream)", "refs/heads/topic"]
+        )
+        .trim()
+        .is_empty()
+    );
+    assert_eq!(
+        fs::read_to_string(f.work.join(".git/config.lock")).unwrap(),
+        "busy"
+    );
+}
+
+#[test]
+fn a_bare_repository_updates_only_its_unchecked_out_tracked_branch() {
+    let f = Fixture::new();
+    let bare = f.dir.path().join("bare");
+    run_git(
+        f.dir.path(),
+        &["clone", "-q", "--bare", &git_remote_url(&f.remote), "bare"],
+    );
+    run_git(
+        &bare,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ],
+    );
+    run_git(&bare, &["config", "branch.main.remote", "origin"]);
+    run_git(&bare, &["config", "branch.main.merge", "refs/heads/main"]);
+    f.advance();
+    let repo = GixBackend.open(&bare).unwrap();
+    let p = repo
+        .preview_branch_sync(SyncFetchMode::Interactive, &CancellationToken::new())
+        .unwrap();
+    assert!(
+        matches!(status(&p, "main"), BranchSyncStatus::Ready(_)),
+        "{p:?}"
+    );
+    assert_eq!(
+        repo.apply_branch_sync(&p.common_dir, &p.branches[0])
+            .unwrap(),
+        BranchSyncResult::Updated
+    );
+    assert_eq!(tip(&bare, "main"), tip(&f.remote, "main"));
+    assert!(!bare.join("incoming").exists());
+}
+
+#[test]
+fn a_changed_remote_url_or_conflicting_mapping_makes_a_plan_stale() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "--track", "inactive", "origin/main"]);
+    let old = tip(&f.work, "inactive");
+    f.advance();
+    let p = f.preview();
+    run_git(
+        &f.work,
+        &["remote", "set-url", "origin", &git_remote_url(&f.writer)],
+    );
+    assert!(matches!(
+        f.apply(&p, "inactive"),
+        BranchSyncResult::Skipped(_)
+    ));
+    run_git(
+        &f.work,
+        &["remote", "add", "other", &git_remote_url(&f.remote)],
+    );
+    run_git(
+        &f.work,
+        &[
+            "config",
+            "remote.other.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ],
+    );
+    let overlapping = f.preview();
+    assert!(matches!(
+        status(&overlapping, "inactive"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert_eq!(tip(&f.work, "inactive"), old);
+}
+
+#[test]
+fn applying_an_inactive_branch_updates_only_its_reviewed_tip() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "--track", "inactive", "origin/main"]);
+    let before = tip(&f.work, "HEAD");
+    f.advance();
+    let preview = f.preview();
+    assert_eq!(f.apply(&preview, "inactive"), BranchSyncResult::Updated);
+    assert_eq!(tip(&f.work, "inactive"), tip(&f.remote, "main"));
+    assert_eq!(tip(&f.work, "HEAD"), before);
+    assert_eq!(
+        run_git_capture(&f.work, &["branch", "--show-current"]).trim(),
+        "main"
+    );
+    assert!(!f.work.join("incoming").exists());
+    assert!(matches!(
+        f.apply(&preview, "inactive"),
+        BranchSyncResult::Skipped(_)
+    ));
+}
+
+#[test]
+fn applying_a_suggestion_sets_tracking_only_after_success() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "feature/x"]);
+    f.advance();
+    run_git(&f.writer, &["push", "origin", "HEAD:refs/heads/feature/x"]);
+    let preview = f.preview();
+    assert!(matches!(status(&preview, "feature/x"), BranchSyncStatus::Ready(t) if t.set_upstream));
+    assert_eq!(f.apply(&preview, "feature/x"), BranchSyncResult::Updated);
+    assert_eq!(tip(&f.work, "feature/x"), tip(&f.remote, "main"));
+    assert_eq!(
+        run_git_capture(&f.work, &["config", "branch.feature/x.remote"]).trim(),
+        "origin"
+    );
+    assert_eq!(
+        run_git_capture(&f.work, &["config", "branch.feature/x.merge"]).trim(),
+        "refs/heads/feature/x"
+    );
+}
+
+#[test]
+fn changed_local_remote_mapping_or_checkout_invalidates_only_that_branch() {
+    let f = Fixture::new();
+    let old = tip(&f.work, "main");
+    for name in ["moved", "reconfigured", "opened", "ok"] {
+        run_git(&f.work, &["branch", "--track", name, "origin/main"]);
+    }
+    f.advance();
+    let p = f.preview();
+    run_git(&f.work, &["commit", "--allow-empty", "-qm", "mine"]);
+    let mine = tip(&f.work, "main");
+    run_git(&f.work, &["branch", "-f", "moved", "main"]);
+    run_git(&f.work, &["branch", "--unset-upstream", "reconfigured"]);
+    let other = f.dir.path().join("new checkout");
+    run_git(
+        &f.work,
+        &["worktree", "add", other.to_str().unwrap(), "opened"],
+    );
+    for name in ["moved", "reconfigured", "opened"] {
+        assert!(matches!(f.apply(&p, name), BranchSyncResult::Skipped(_)));
+    }
+    assert_eq!(tip(&f.work, "moved"), mine);
+    assert_eq!(tip(&f.work, "reconfigured"), old);
+    assert_eq!(tip(&other, "HEAD"), old);
+    assert!(!other.join("incoming").exists());
+    assert_eq!(f.apply(&p, "ok"), BranchSyncResult::Updated);
+    run_git(&f.work, &["update-ref", "refs/remotes/origin/main", &old]);
+    assert!(matches!(f.apply(&p, "main"), BranchSyncResult::Skipped(_)));
+    assert_eq!(tip(&f.work, "main"), mine);
+}
+
+#[test]
+fn a_new_upstream_tip_is_not_silently_substituted_after_preview() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "--track", "inactive", "origin/main"]);
+    let old = tip(&f.work, "inactive");
+    f.advance();
+    let p = f.preview();
+    run_git(&f.writer, &["commit", "--allow-empty", "-qm", "newer"]);
+    run_git(&f.writer, &["push", "origin", "main"]);
+    run_git(&f.work, &["fetch", "origin"]);
+    assert!(matches!(
+        f.apply(&p, "inactive"),
+        BranchSyncResult::Skipped(_)
+    ));
+    assert_eq!(tip(&f.work, "inactive"), old);
 }
 
 #[test]

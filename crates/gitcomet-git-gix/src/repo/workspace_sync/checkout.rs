@@ -65,7 +65,7 @@ impl Checkouts {
         let repo =
             crate::open::open_worktree_repo_with(path, handle.repo().open_options().permissions)
                 .map_err(crate::refs::failure)?;
-        if repo.common_dir().canonicalize()? != handle.common_dir_impl()
+        if super::common_dir(&repo)? != handle.common_dir_impl()
             || repo.workdir().map(Path::canonicalize).transpose()?.as_ref()
                 != Some(&path.canonicalize()?)
         {

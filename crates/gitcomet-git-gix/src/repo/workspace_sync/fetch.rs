@@ -16,6 +16,34 @@ pub(super) struct Sources {
 }
 
 impl Sources {
+    pub fn alternatives(
+        &self,
+        repo: &gix::Repository,
+        source: &Upstream,
+    ) -> Result<Vec<(String, Option<CommitId>)>> {
+        let mut alternatives = Vec::new();
+        for remote in self.names.iter().filter(|name| **name != source.remote) {
+            let tracking = tracking_ref(
+                repo,
+                &Upstream {
+                    remote: remote.clone(),
+                    branch: source.branch.clone(),
+                },
+            )?;
+            let tip = match crate::refs::find_exact(repo, tracking.as_bytes())? {
+                None => None,
+                Some(reference) => match reference.target() {
+                    gix::refs::TargetRef::Object(id) => Some(CommitId(oid_to_arc_str(id))),
+                    gix::refs::TargetRef::Symbolic(_) => {
+                        return Err(blocked("Another remote has a symbolic match."));
+                    }
+                },
+            };
+            alternatives.push((tracking, tip));
+        }
+        Ok(alternatives)
+    }
+
     pub fn read(handle: &GixRepo, repo: &gix::Repository) -> Result<Self> {
         let eligible: BTreeSet<_> = handle.fetch_all_remote_names_impl()?.into_iter().collect();
         let mut hash = DefaultHasher::new();

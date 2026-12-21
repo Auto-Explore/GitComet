@@ -1997,6 +1997,16 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    fn apply_branch_sync(
+        &self,
+        _common_dir: &Path,
+        _plan: &crate::workspace_sync::BranchSyncPlan,
+    ) -> Result<crate::workspace_sync::BranchSyncResult> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "This backend cannot fast-forward workspace branches.",
+        )))
+    }
+
     fn fetch_all(&self, _prune: bool) -> Result<CommandOutput>;
     fn fetch_all_background(
         &self,

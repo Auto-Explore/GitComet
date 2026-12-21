@@ -1836,6 +1836,15 @@ impl GitRepository for GixRepo {
         }
     }
 
+    fn apply_branch_sync(
+        &self,
+        common_dir: &Path,
+        plan: &gitcomet_core::workspace_sync::BranchSyncPlan,
+    ) -> Result<gitcomet_core::workspace_sync::BranchSyncResult> {
+        let _operation = self.operation_lease()?;
+        self.apply_branch_sync_impl(common_dir, plan)
+    }
+
     fn fetch_all(&self, prune: bool) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.fetch_all_with_output_impl(prune, &[])

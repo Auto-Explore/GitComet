@@ -87,7 +87,7 @@ fn valid_updates(updates: &[RefUpdate]) -> Result<String> {
 }
 /// Owns the prepared ref locks. Closing stdin aborts Git's transaction;
 /// every early return also reaps the process before releasing this guard.
-struct RefTransaction {
+pub(super) struct RefTransaction {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     // Git acknowledges commit/abort on stdout. Keep the reader alive until
@@ -96,9 +96,42 @@ struct RefTransaction {
 }
 
 impl RefTransaction {
-    fn prepare(mut command: Command, input: &str) -> Result<Self> {
+    pub(super) fn fast_forward(
+        command: Command,
+        update: RefUpdate,
+        tracking_ref: &str,
+        alternatives: &[(String, Option<CommitId>)],
+    ) -> Result<Self> {
+        let mut input = valid_updates(std::slice::from_ref(&update))?;
+        let mut verify = |name: &str, tip: Option<&CommitId>| -> Result<()> {
+            if !name.starts_with("refs/remotes/") || name.chars().any(char::is_whitespace) {
+                return Err(failed("Invalid upstream tracking reference"));
+            }
+            if let Some(tip) = tip {
+                validate_hex_commit_id(tip)?;
+                input.push_str(&format!("verify {name} {tip}\n"));
+            } else {
+                input.push_str(&format!("verify {name}\n"));
+            }
+            Ok(())
+        };
+        verify(tracking_ref, Some(&update.new))?;
+        for (name, tip) in alternatives {
+            verify(name, tip.as_ref())?;
+        }
+        Self::prepare_with_log(command, &input, Some("workspace sync: fast-forward"))
+    }
+
+    fn prepare(command: Command, input: &str) -> Result<Self> {
+        Self::prepare_with_log(command, input, None)
+    }
+
+    fn prepare_with_log(mut command: Command, input: &str, message: Option<&str>) -> Result<Self> {
+        command.args(["update-ref", "--no-deref", "--stdin"]);
+        if let Some(message) = message {
+            command.args(["-m", message]);
+        }
         command
-            .args(["update-ref", "--no-deref", "--stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -170,7 +203,7 @@ impl RefTransaction {
         Ok(transaction)
     }
 
-    fn commit(mut self) -> Result<()> {
+    pub(super) fn commit(mut self) -> Result<()> {
         self.stdin
             .as_mut()
             .expect("prepared transaction has stdin")

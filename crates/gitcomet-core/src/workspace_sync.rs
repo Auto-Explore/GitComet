@@ -8,6 +8,13 @@ pub enum SyncFetchMode {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BranchSyncResult {
+    Updated,
+    Skipped(String),
+    UpstreamFailed(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositorySyncPreview {
     pub common_dir: PathBuf,
     pub branches: Vec<BranchSyncPlan>,
@@ -39,4 +46,5 @@ pub struct BranchTarget {
     pub incoming: usize,
     pub set_upstream: bool,
     pub remote_stamp: u64,
+    pub alternative_refs: Vec<(String, Option<CommitId>)>,
 }

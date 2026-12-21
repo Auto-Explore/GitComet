@@ -1,3 +1,4 @@
+mod apply;
 mod checkout;
 mod fetch;
 
@@ -6,6 +7,7 @@ use super::{GixRepo, oid_to_arc_str};
 use fetch::{Fetched, Sources};
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::workspace_sync::{
     BranchSyncPlan, BranchSyncStatus, BranchTarget, RepositorySyncPreview,
@@ -14,6 +16,12 @@ use gix::bstr::{BStr, ByteSlice as _};
 
 fn blocked(reason: impl Into<String>) -> Error {
     Error::new(ErrorKind::Backend(reason.into()))
+}
+
+fn common_dir(repo: &gix::Repository) -> Result<std::path::PathBuf> {
+    Ok(strip_windows_verbatim_prefix(
+        repo.common_dir().canonicalize()?,
+    ))
 }
 
 fn configured(repo: &gix::Repository, name: &str) -> Result<Option<Upstream>> {
@@ -111,6 +119,11 @@ impl Inspection<'_> {
             incoming: counts.behind,
             set_upstream,
             remote_stamp: self.sources.stamp,
+            alternative_refs: if set_upstream {
+                self.sources.alternatives(self.repo, source)?
+            } else {
+                Vec::new()
+            },
         }))
     }
 }
