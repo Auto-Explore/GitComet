@@ -95,7 +95,7 @@ impl<'a> Update<'a> {
 
     fn verify_checkouts(&self, handle: &GixRepo) -> Result<()> {
         let trees = Checkouts::read(handle, &CancellationToken::new())?;
-        trees.require_available(&self.plan.name)?;
+        trees.require_available(handle, &self.plan.name)?;
         if trees.paths(&self.plan.name) != self.plan.worktrees {
             return Err(blocked(
                 "The checked-out worktrees changed. Preview updates again.",

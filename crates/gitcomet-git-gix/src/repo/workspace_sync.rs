@@ -103,7 +103,7 @@ impl Inspection<'_> {
         let worktrees = self.checkouts.paths(&name).to_vec();
         let mut upstream = None;
         let result = configured(self.repo, &name).and_then(|configured| {
-            self.checkouts.require_available(&name)?;
+            self.checkouts.require_available(self.handle, &name)?;
             checkout::require_matching_source(
                 self.handle,
                 &name,

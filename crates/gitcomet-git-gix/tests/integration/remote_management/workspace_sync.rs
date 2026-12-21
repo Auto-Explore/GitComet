@@ -445,6 +445,82 @@ fn sparse_worktree_is_skipped_before_an_out_of_cone_addition() {
 }
 
 #[test]
+fn a_checked_out_annex_adjustment_protects_its_base_and_metadata() {
+    let f = Fixture::new();
+    let adjusted = "adjusted/main(unlocked)";
+    let other = "adjusted/other(unlocked)";
+    for branch in [adjusted, other, "inactive"] {
+        run_git(&f.work, &["branch", "--track", branch, "origin/main"]);
+    }
+    run_git(&f.work, &["switch", adjusted]);
+    let old = tip(&f.work, "HEAD");
+    f.advance();
+    let plain = f.preview();
+    for branch in [adjusted, other, "main"] {
+        assert!(matches!(status(&plain, branch), BranchSyncStatus::Ready(_)));
+    }
+    run_git(&f.work, &["branch", "git-annex", &old]);
+    run_git(
+        &f.work,
+        &["branch", "--set-upstream-to=origin/main", "git-annex"],
+    );
+    let annex = f.preview();
+    for branch in [adjusted, other, "main", "git-annex"] {
+        assert!(
+            matches!(status(&annex, branch), BranchSyncStatus::Skipped(reason) if reason.contains("git-annex")),
+            "{branch} {annex:?}"
+        );
+        if branch != "git-annex" {
+            assert!(
+                matches!(f.apply(&plain, branch), BranchSyncResult::Skipped(reason) if reason.contains("git-annex"))
+            );
+        }
+        assert_eq!(tip(&f.work, branch), old, "{branch}");
+    }
+    assert_eq!(f.apply(&annex, "inactive"), BranchSyncResult::Updated);
+    assert!(!f.work.join("incoming").exists());
+}
+
+#[test]
+fn an_adjusted_worktree_holds_the_base_while_offline_or_rebasing() {
+    let f = Fixture::new();
+    let adjusted = "adjusted/main(unlocked)";
+    run_git(&f.work, &["branch", adjusted]);
+    run_git(&f.work, &["branch", "git-annex"]);
+    let old = tip(&f.work, "main");
+    f.advance();
+    let before = f.preview();
+    assert!(matches!(
+        status(&before, "main"),
+        BranchSyncStatus::Ready(_)
+    ));
+    let linked = f.dir.path().join("adjustment");
+    run_git(
+        &f.work,
+        &["worktree", "add", linked.to_str().unwrap(), adjusted],
+    );
+    let offline = f.dir.path().join("offline");
+    fs::rename(&linked, &offline).unwrap();
+    let verify = || {
+        assert!(
+            matches!(status(&f.preview(), "main"), BranchSyncStatus::Skipped(reason) if reason.contains("git-annex"))
+        );
+        assert!(
+            matches!(f.apply(&before, "main"), BranchSyncResult::Skipped(reason) if reason.contains("git-annex"))
+        );
+        assert_eq!(tip(&f.work, "main"), old);
+    };
+    verify();
+    fs::rename(&offline, &linked).unwrap();
+    run_git(&linked, &["checkout", "--detach"]);
+    let gitdir = run_git_capture(&linked, &["rev-parse", "--absolute-git-dir"]);
+    let state = Path::new(gitdir.trim()).join("rebase-merge");
+    fs::create_dir(&state).unwrap();
+    fs::write(state.join("head-name"), format!("refs/heads/{adjusted}\n")).unwrap();
+    verify();
+}
+
+#[test]
 fn active_and_linked_updates_preserve_the_index_and_unrelated_work() {
     let f = Fixture::new();
     let linked = f.dir.path().join("linked checkout");

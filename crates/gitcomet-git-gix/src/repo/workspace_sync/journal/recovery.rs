@@ -128,7 +128,7 @@ impl Journal {
         let id = fetch::direct_tip(&repo, &reference)?;
         let local = CommitId(oid_to_arc_str(&id));
         let trees = Checkouts::read(handle, token)?;
-        trees.require_available(&self.branch)?;
+        trees.require_available(handle, &self.branch)?;
         let worktrees = trees.paths(&self.branch).to_vec();
         if !worktrees
             .iter()

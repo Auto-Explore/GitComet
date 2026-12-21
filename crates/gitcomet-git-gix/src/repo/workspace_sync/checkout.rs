@@ -1,10 +1,12 @@
 use super::super::GixRepo;
+use super::super::large_files::annex_in_use;
 use super::super::status::overlapping_index_path;
 use super::blocked;
 use crate::util::{
     git_workdir_cmd_for, path_buf_from_git_bytes, push_read_only_diff_flags,
     run_git_capture_bytes_cancellable,
 };
+use gitcomet_core::annex::adjusted_branch;
 use gitcomet_core::domain::{CommitId, FileStatusKind, Upstream};
 use gitcomet_core::path_utils::{symlink_free_write_target, validated_repo_relative_path};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -60,6 +62,25 @@ impl Checkouts {
             result
                 .inspect(handle, &tree.path, tree.branch.as_deref())
                 .map_err(|error| error.with_context("Verify worktree", Some(&tree.path)))?;
+        }
+        let adjusted: Vec<_> = result
+            .paths
+            .iter()
+            .filter_map(|(name, paths)| {
+                let (base, _) = adjusted_branch(name)?;
+                Some((base.to_owned(), name.clone(), paths.clone()))
+            })
+            .collect();
+        if !adjusted.is_empty() && annex_in_use(&handle.reopen_repo()?) {
+            for (base, name, paths) in adjusted {
+                for path in paths {
+                    result.add_path(&base, &path);
+                }
+                result.held.insert(
+                    base,
+                    format!("Use git-annex to update the adjusted checkout {name}."),
+                );
+            }
         }
         Ok(result)
     }
@@ -150,9 +171,14 @@ impl Checkouts {
         self.paths.get(name).map_or(&[], Vec::as_slice)
     }
 
-    pub fn require_available(&self, name: &str) -> Result<()> {
+    pub fn require_available(&self, handle: &GixRepo, name: &str) -> Result<()> {
         if let Some(reason) = self.held.get(name) {
             return Err(blocked(reason));
+        }
+        if name == "git-annex"
+            || (adjusted_branch(name).is_some() && annex_in_use(&handle.reopen_repo()?))
+        {
+            return Err(blocked("Use git-annex to update this branch."));
         }
         Ok(())
     }
@@ -184,7 +210,7 @@ pub(super) fn require_matching_source(
 pub(super) fn require_checkout(handle: &GixRepo, path: &Path, name: &str) -> Result<()> {
     let mut checkouts = Checkouts::default();
     checkouts.inspect(handle, path, Some(name))?;
-    checkouts.require_available(name)
+    checkouts.require_available(handle, name)
 }
 
 pub(super) fn tree_command(path: &Path) -> std::process::Command {

@@ -321,6 +321,15 @@ impl LocalStores {
     }
 }
 
+pub(super) fn annex_in_use(repo: &gix::Repository) -> bool {
+    repo.common_dir().join("annex").is_dir()
+        || repo
+            .config_snapshot()
+            .string("annex.uuid")
+            .is_some_and(|uuid| !uuid.is_empty())
+        || has_annex_branch(repo)
+}
+
 fn has_annex_branch(repo: &gix::Repository) -> bool {
     let Ok(refs) = crate::refs::view(repo) else {
         return false;
@@ -370,12 +379,7 @@ pub(super) struct CommittedPointerScan {
 
 impl CommittedPointerScan {
     fn of(repo: &gix::Repository) -> Self {
-        let config = repo.config_snapshot();
-        let annex = repo.common_dir().join("annex").is_dir()
-            || config
-                .string("annex.uuid")
-                .is_some_and(|uuid| !uuid.is_empty())
-            || has_annex_branch(repo);
+        let annex = annex_in_use(repo);
         let stores = LocalStores::of(repo);
         // Global filter config only means LFS is installed. Use the same
         // attribute sources as the support summary, including nested ones.
