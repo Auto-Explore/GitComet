@@ -27,6 +27,20 @@ pub(super) fn with_exclusive_worktree<T>(
     filesystem: &Mutex<gitcomet_core::filesystem::Filesystem>,
     apply: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
+    with_exclusive_repository(repo, Some(filesystem), || {
+        super::repository_requirement::check(
+            repo,
+            gitcomet_core::domain::RepositoryRequirement::WorkingTree,
+        )?;
+        apply()
+    })
+}
+
+pub(super) fn with_exclusive_repository<T>(
+    repo: &dyn GitRepository,
+    filesystem: Option<&Mutex<gitcomet_core::filesystem::Filesystem>>,
+    apply: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let gate = for_repo(repo);
     let _mutation = match gate.try_write() {
         Ok(guard) => guard,
@@ -38,10 +52,9 @@ pub(super) fn with_exclusive_worktree<T>(
         }
     };
     let _operation = repo.acquire_operation_lease()?;
-    super::repository_requirement::check(
-        repo,
-        gitcomet_core::domain::RepositoryRequirement::WorkingTree,
-    )?;
+    let Some(filesystem) = filesystem else {
+        return apply();
+    };
     let _filesystem = match filesystem.try_lock() {
         Ok(guard) => guard,
         Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),

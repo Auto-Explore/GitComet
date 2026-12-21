@@ -18,6 +18,8 @@ use gitcomet_core::services::CommandOutput;
 use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
 
+mod sync;
+
 pub(super) fn reduce(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
@@ -25,7 +27,22 @@ pub(super) fn reduce(
     msg: WorkspaceOverviewMsg,
 ) -> Vec<Effect> {
     state.workspace_overview.rev = state.workspace_overview.rev.wrapping_add(1);
+    if state.workspace_overview.sync.is_some()
+        && matches!(
+            msg,
+            WorkspaceOverviewMsg::FetchAll | WorkspaceOverviewMsg::Fetch { .. }
+        )
+    {
+        push_notification(
+            inputs,
+            state,
+            AppNotificationKind::Warning,
+            "Return to the repository list in Workspace Synchronizer before fetching.".into(),
+        );
+        return Vec::new();
+    }
     match msg {
+        WorkspaceOverviewMsg::Sync(action) => sync::reduce(inputs, state, action),
         WorkspaceOverviewMsg::Open => open(state),
         WorkspaceOverviewMsg::Close => {
             let overview = &mut state.workspace_overview;
@@ -91,7 +108,14 @@ fn pump_reads(state: &mut AppState) -> Vec<Effect> {
     let mut effects = Vec::new();
     let overview = &mut state.workspace_overview;
     while overview.reads_in_flight.len() < MAX_IN_FLIGHT {
-        let Some(repo_id) = overview.read_queue.pop_front() else {
+        let Some(index) = overview
+            .read_queue
+            .iter()
+            .position(|id| !overview.reads_in_flight.contains(id))
+        else {
+            break;
+        };
+        let Some(repo_id) = overview.read_queue.remove(index) else {
             break;
         };
         let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
@@ -297,18 +321,19 @@ pub(super) fn reply(
     reply: WorkspaceOverviewReply,
 ) -> Vec<Effect> {
     match reply {
+        WorkspaceOverviewReply::Sync(reply) => sync::reply(inputs, state, reply),
         WorkspaceOverviewReply::Read {
             repo_id,
             request,
             result,
         } => {
             let overview = &mut state.workspace_overview;
-            overview.reads_in_flight.retain(|id| *id != repo_id);
             if let Some(read) = overview
                 .reads
                 .get_mut(&repo_id)
                 .filter(|read| read.request == request)
             {
+                overview.reads_in_flight.retain(|id| *id != repo_id);
                 read.result = Some(result.map_err(|error| short_error(&error)));
                 overview.rev = overview.rev.wrapping_add(1);
             }
@@ -343,6 +368,10 @@ pub(super) fn reply(
 /// A closed tab leaves the overview; its place in a batch counts as skipped.
 pub(super) fn forget(inputs: &ReducerInputs, state: &mut AppState, repo_id: RepoId) {
     let overview = &mut state.workspace_overview;
+    if let Some(sync) = &mut overview.sync {
+        std::sync::Arc::make_mut(sync).forget(repo_id);
+        overview.rev = overview.rev.wrapping_add(1);
+    }
     overview.reads.remove(&repo_id);
     overview.read_queue.retain(|id| *id != repo_id);
     overview.reads_in_flight.retain(|id| *id != repo_id);

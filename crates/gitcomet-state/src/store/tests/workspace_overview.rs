@@ -9,6 +9,8 @@ use crate::workspace_overview::{
 use gitcomet_core::domain::{HeadTracking, Upstream, UpstreamDivergence};
 use std::sync::atomic::AtomicU64;
 
+mod sync;
+
 const ZERO: &str = "0000000000000000000000000000000000000000";
 const A: &str = "7d8460f84630936355c74b54649b447c2fefbbd7";
 

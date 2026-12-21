@@ -3,6 +3,7 @@
 
 use crate::model::{AppState, AutoFetchStatus, Loadable, RepoId, RepoIncomingState, RepoState};
 use crate::msg::{InternalMsg, Msg};
+use crate::workspace_sync::{SyncAction, SyncEffect, SyncReply, WorkspaceSync};
 use gitcomet_core::domain::{HeadTracking, UpstreamDivergence};
 use gitcomet_core::error::Error;
 use gitcomet_core::fetch_summary::FetchSummary;
@@ -136,6 +137,7 @@ pub struct WorkspaceOverviewState {
     pub(crate) read_queue: VecDeque<RepoId>,
     pub(crate) reads_in_flight: Vec<RepoId>,
     pub fetch: Option<WorkspaceFetch>,
+    pub sync: Option<std::sync::Arc<WorkspaceSync>>,
     pub last_batch: Option<BatchTotals>,
     pub(crate) next_request: u64,
     /// Bumped on every change the panel shows.
@@ -472,6 +474,7 @@ pub fn sync_badge(state: &AppState) -> SyncBadge {
 
 #[derive(Clone, Debug)]
 pub enum WorkspaceOverviewMsg {
+    Sync(SyncAction),
     /// The panel opened: refresh every row.
     Open,
     Close,
@@ -487,12 +490,18 @@ pub enum WorkspaceOverviewMsg {
 
 impl WorkspaceOverviewMsg {
     pub fn runs_git(&self) -> bool {
-        matches!(self, Self::FetchAll | Self::Fetch { .. })
+        matches!(
+            self,
+            Self::FetchAll
+                | Self::Fetch { .. }
+                | Self::Sync(SyncAction::Preview | SyncAction::Apply { .. })
+        )
     }
 }
 
 #[derive(Clone, Debug)]
 pub enum WorkspaceOverviewEffect {
+    Sync(SyncEffect),
     /// Reads tracking and uncommitted files through a throwaway handle.
     Read {
         repo_id: RepoId,
@@ -511,6 +520,7 @@ pub enum WorkspaceOverviewEffect {
 impl WorkspaceOverviewEffect {
     pub(crate) fn failed(self, error: Error) -> Msg {
         let reply = match self {
+            Self::Sync(effect) => WorkspaceOverviewReply::Sync(effect.failed(error)),
             Self::Read {
                 repo_id, request, ..
             } => WorkspaceOverviewReply::Read {
@@ -534,6 +544,7 @@ impl WorkspaceOverviewEffect {
 
 #[derive(Clone, Debug)]
 pub enum WorkspaceOverviewReply {
+    Sync(SyncReply),
     Read {
         repo_id: RepoId,
         request: u64,

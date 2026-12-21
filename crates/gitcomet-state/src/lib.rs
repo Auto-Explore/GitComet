@@ -15,3 +15,4 @@ pub mod name_summary;
 pub mod session;
 pub mod store;
 pub mod workspace_overview;
+pub mod workspace_sync;

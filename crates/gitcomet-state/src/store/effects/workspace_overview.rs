@@ -13,6 +13,8 @@ use std::sync::Arc;
 
 use super::util::send_or_log;
 
+mod sync;
+
 pub(super) fn schedule(
     executor: &TaskExecutor,
     backend: &Arc<dyn GitBackend>,
@@ -21,8 +23,12 @@ pub(super) fn schedule(
 ) {
     let backend = Arc::clone(backend);
     executor.spawn(move || {
-        let cancellation = CancellationToken::new();
+        let cancellation = match &effect {
+            WorkspaceOverviewEffect::Sync(effect) => effect.cancellation.clone(),
+            _ => CancellationToken::new(),
+        };
         let workdir = match &effect {
+            WorkspaceOverviewEffect::Sync(effect) => effect.workdir.clone(),
             WorkspaceOverviewEffect::Read { workdir, .. }
             | WorkspaceOverviewEffect::Fetch { workdir, .. } => workdir.clone(),
         };
@@ -35,6 +41,13 @@ pub(super) fn schedule(
         };
         let common_dir = super::super::auto_fetch::repository_key(repo.as_ref());
         let reply = match effect {
+            WorkspaceOverviewEffect::Sync(job) => WorkspaceOverviewReply::Sync(sync::run(
+                &job,
+                repo.as_ref(),
+                common_dir.clone(),
+                &msg_tx,
+                &cancellation,
+            )),
             WorkspaceOverviewEffect::Read {
                 repo_id, request, ..
             } => WorkspaceOverviewReply::Read {
