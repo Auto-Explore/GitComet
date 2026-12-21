@@ -656,9 +656,12 @@ tags untouched.
 
 ## Push a branch or part of one
 
-Right-click a local branch that no worktree has checked out. Open **Update
-or push** with that branch's name and choose **Push branch** to publish it
-to its upstream. The command palette's **Push Branch** opens a branch picker.
+Right-click another local branch and choose **Update or push** → **Push
+branch**. For a branch checked out in another worktree, you can also
+right-click that worktree and open **Local branch** first. GitComet pushes
+the committed tip to the configured upstream. Staged and unstaged changes
+stay in the worktree. The command palette's **Push Branch** opens a branch
+picker.
 
 For a branch without an upstream, GitComet pushes under the same name to
 `origin` if available, or to the first remote. It then saves that upstream.

@@ -388,6 +388,61 @@ fn repo_with_default_branch(repo_id: RepoId) -> RepoState {
 }
 
 #[gpui::test]
+fn worktree_menu_pushes_the_linked_branch_to_its_pending_upstream(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{Branch, Upstream};
+
+    let repo_id = RepoId(1);
+    let mut repo = repo_with_default_branch(repo_id);
+    let Loadable::Ready(branches) = &mut repo.branches else {
+        unreachable!()
+    };
+    Arc::make_mut(branches).push(Branch {
+        name: "feat/x".into(),
+        target: CommitId("399f41d0000000000000000000000000000000aa".into()),
+        upstream: Some(Upstream {
+            remote: "origin".into(),
+            branch: "review/x".into(),
+        }),
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    });
+    repo.remote_branches = Loadable::Ready(Arc::new(Vec::new()));
+    let tracking = Arc::new(super::branch::TrackingRepo::new(repo.spec.workdir.clone()));
+    let state = app_state_with_repo(repo.clone(), repo_id);
+    let (view, cx) = open_view(cx, repo, repo_id);
+    cx.update(|_, app| {
+        let store = &view.read(app).store;
+        store.replace_snapshot_for_test(state);
+        store.insert_repo_for_test(repo_id, tracking.clone());
+    });
+
+    open_popover(
+        &view,
+        cx,
+        PopoverKind::worktree(
+            repo_id,
+            WorktreePopoverKind::Menu {
+                path: FEATURE.into(),
+                branch: Some("feat/x".into()),
+            },
+        ),
+    );
+    click(cx, "context_menu_local_branch");
+    click(cx, "context_menu_update_or_push_feat_x");
+    click(cx, "context_menu_push_branch");
+    assert!(
+        popover_kind(&view, cx).is_none(),
+        "Push branch must be enabled"
+    );
+    super::branch::wait_until("the linked branch push", || !tracking.actions().is_empty());
+    assert_eq!(
+        tracking.actions(),
+        ["push:feat/x:origin/review/x:399f41d0000000000000000000000000000000aa"]
+    );
+}
+
+#[gpui::test]
 fn integration_actions_cannot_switch_the_destination_branch_under_the_user(
     cx: &mut gpui::TestAppContext,
 ) {

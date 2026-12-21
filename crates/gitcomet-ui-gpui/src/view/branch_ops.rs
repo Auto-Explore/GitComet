@@ -16,24 +16,23 @@ use std::path::Path;
 
 pub(in crate::view) type Offer<T> = Result<T, SharedString>;
 
-pub(in crate::view) const CURRENT_BRANCH: &str =
-    "This is the current branch. Pull to update it instead.";
+const CURRENT_BRANCH: &str = "Use Pull or Push in the toolbar for the current branch.";
 const UP_TO_DATE: &str = "Already up to date with the upstream.";
 const NOTHING_TO_PUSH: &str = "Nothing to push.";
 const ALREADY_PUBLISHED: &str = "This commit is already published.";
 
-fn branch<'a>(repo: &'a RepoState, name: &str) -> Offer<&'a Branch> {
+fn other_branch<'a>(repo: &'a RepoState, name: &str) -> Offer<&'a Branch> {
     if repo.branches.ready().is_none() {
         return Err(REPOSITORY_LOADING_REASON.into());
+    }
+    if !repo.is_bare() && repo.head_branch.ready().is_some_and(|head| head == name) {
+        return Err(CURRENT_BRANCH.into());
     }
     repo.local_branch(name)
         .ok_or_else(|| format!("The branch {name} no longer exists.").into())
 }
 
-fn checkout<'a>(repo: &'a RepoState, name: &str) -> Offer<Option<&'a Path>> {
-    if !repo.is_bare() && repo.head_branch.ready().is_some_and(|head| head == name) {
-        return Err(CURRENT_BRANCH.into());
-    }
+fn linked_checkout<'a>(repo: &'a RepoState, name: &str) -> Offer<Option<&'a Path>> {
     if let Some(trees) = repo.worktrees.ready() {
         let mut holders = trees
             .iter()
@@ -68,8 +67,8 @@ pub(in crate::view) fn fast_forward(
     name: &str,
     fetch: bool,
 ) -> Offer<FastForwardBranch> {
-    let local = branch(repo, name)?;
-    let expected_worktree = checkout(repo, name)?;
+    let local = other_branch(repo, name)?;
+    let expected_worktree = linked_checkout(repo, name)?;
     if let Some(path) = expected_worktree
         && !repo.worktree_status_is_stale(path)
         && repo
@@ -152,12 +151,9 @@ fn push_to(repo: &RepoState, local: &Branch, new_tip: CommitId) -> Offer<PushBra
     })
 }
 
-/// Pushes a branch that is not checked out.
+/// A push publishes the captured commit and leaves any linked checkout untouched.
 pub(in crate::view) fn push_branch(repo: &RepoState, name: &str) -> Offer<PushBranchTo> {
-    let local = branch(repo, name)?;
-    if let Some(path) = checkout(repo, name)? {
-        return Err(format!("Checked out in {}.", path.display()).into());
-    }
+    let local = other_branch(repo, name)?;
     let request = push_to(repo, local, local.target.clone())?;
     if request.expected_remote_tip.as_ref() == Some(&local.target) {
         return Err(NOTHING_TO_PUSH.into());

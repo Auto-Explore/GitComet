@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_that_is_not_checked_out_offers_updates_with_reasons() {
+    fn branch_updates_respect_tracking_state_even_in_linked_worktrees() {
         let mut repo = repo();
         if let Loadable::Ready(branches) = &mut repo.branches {
             let branches = Arc::make_mut(branches);
@@ -776,7 +776,7 @@ mod tests {
             Some(gitcomet_core::branch_ops::UPSTREAM_GONE)
         );
         assert!(held[1].2);
-        assert_eq!(held[2].1.as_deref(), Some("Checked out in /tmp/ws/held."));
+        assert_eq!(held[2], ("Push branch".into(), None, true));
         let free = entries("feat/free");
         assert_eq!(
             free[1].1.as_deref(),

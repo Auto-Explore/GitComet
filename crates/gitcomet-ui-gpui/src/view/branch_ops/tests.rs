@@ -186,10 +186,7 @@ fn push_branch_publishes_new_commits_or_sets_an_upstream() {
     assert_eq!(reason(push_branch(&repo, "main")), CURRENT_BRANCH);
     assert_eq!(reason(push_branch(&repo, "behind")), REMOTE_AHEAD);
     assert_eq!(reason(push_branch(&repo, "current")), NOTHING_TO_PUSH);
-    assert_eq!(
-        reason(push_branch(&repo, "held")),
-        "Checked out in /tmp/ws/held."
-    );
+    assert_eq!(reason(push_branch(&repo, "held")), REMOTE_AHEAD);
     assert!(
         push_branch(&repo, "pending").is_ok(),
         "a pending upstream can be published"
