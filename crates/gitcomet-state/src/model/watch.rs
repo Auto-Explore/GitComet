@@ -1,7 +1,7 @@
 use crate::msg::{RepoWatchDegradedReason, WatchWarning};
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WatchDisabledReason {
     WslShare,
     NativeUnavailable,
@@ -14,7 +14,9 @@ impl WatchDisabledReason {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub enum RepoWatchCoverage {
     #[default]
     Unknown,

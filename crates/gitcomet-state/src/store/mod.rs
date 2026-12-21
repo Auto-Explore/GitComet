@@ -11,6 +11,7 @@ use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
 use std::time::Instant;
 
+pub mod agent_watch;
 mod auto_fetch;
 mod auto_fetch_admission;
 mod bare_conversion;

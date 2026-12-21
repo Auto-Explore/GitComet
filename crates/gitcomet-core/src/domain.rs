@@ -961,7 +961,7 @@ pub struct RemoteBranch {
     pub target: CommitId,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum FileConflictKind {
     BothDeleted,
     AddedByUs,
@@ -972,7 +972,7 @@ pub enum FileConflictKind {
     BothModified,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileStatus {
     pub path: PathBuf,
     pub kind: FileStatusKind,
@@ -983,7 +983,9 @@ pub struct FileStatus {
 }
 
 /// What `git status` found in a submodule, its `S<c><m><u>` field.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub struct SubmoduleChanges {
     /// Another commit is checked out than the parent records.
     pub commit_changed: bool,
@@ -996,7 +998,7 @@ pub struct SubmoduleChanges {
 /// `None` means unknown: binary, a submodule, over the size cap, in a change
 /// set over the file cap, unreadable or gone when read, or content left unread
 /// (an LFS or annex payload).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LineStats {
     pub additions: Option<u32>,
     pub deletions: Option<u32>,
@@ -1026,7 +1028,7 @@ impl From<(Option<u32>, Option<u32>)> for LineStats {
 
 /// Keyed the way `FileStatus` reports paths, so the join is a map lookup. An
 /// absent key means git has no counts for that file.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct UncommittedLineStats {
     pub staged: rustc_hash::FxHashMap<PathBuf, LineStats>,
     pub unstaged: rustc_hash::FxHashMap<PathBuf, LineStats>,
@@ -1121,7 +1123,7 @@ pub struct RepoStatus {
 }
 
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum FileStatusKind {
     Untracked,
     Modified,
@@ -1154,7 +1156,7 @@ pub fn count_file_statuses(entries: &[FileStatus]) -> (usize, usize, usize) {
     (added, modified, deleted)
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum DiffArea {
     Staged,
     Unstaged,
@@ -1164,7 +1166,7 @@ pub enum DiffArea {
 /// `None`), or the working-tree content shown on the new side of a
 /// staged/unstaged diff. Working-tree blame attributes uncommitted lines to a
 /// synthetic "Not Committed Yet" entry.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BlameSource {
     Revision(Option<String>),
     WorkingTree(DiffArea),

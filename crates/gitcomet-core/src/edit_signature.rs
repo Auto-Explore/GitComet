@@ -11,9 +11,11 @@
 use std::hash::Hasher as _;
 
 /// What a file's change does, as text. Equal for two files whose removed and
-/// added lines are the same, in the same order. Only meaningful within one
-/// process: it is not stable across builds and is never stored.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+/// added lines are the same, in the same order. Compare only within one
+/// scan's results. It is not stable across builds and is never stored.
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd,
+)]
 pub struct EditSignature(u64);
 
 /// Builds an [`EditSignature`] from a diff's changed lines, fed in diff order

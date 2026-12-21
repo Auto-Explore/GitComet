@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "crates/gitcomet-agent",
   "crates/gitcomet",
   "crates/gitcomet-app",
   "crates/gitcomet-base",

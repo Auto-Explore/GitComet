@@ -55,6 +55,7 @@ pub(super) fn bstr_to_arc_str(bytes: &[u8]) -> Arc<str> {
     }
 }
 
+mod agent;
 mod annex;
 mod apply_change;
 pub(crate) mod bare;
@@ -510,6 +511,7 @@ struct RepoStore {
 }
 
 pub(crate) struct GixRepo {
+    agent: agent::Reader,
     pub(crate) identity: shared::WorktreeIdentity,
     lifecycle: Arc<bare_lifecycle::RepositoryLifecycle>,
     lifecycle_generation: u64,
@@ -580,6 +582,7 @@ impl GixRepo {
         let shared = common.attach(&mut repo, private_store_scope);
         let config_repo = config::ConfigRepo::new(repo.to_thread_local());
         Ok(Self {
+            agent: Default::default(),
             identity,
             opened_topology,
             lifecycle,
@@ -1182,6 +1185,9 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
+        if let Some(stats) = self.agent_stats(None, cancellation) {
+            return Ok(stats);
+        }
         self.uncommitted_line_stats_impl(cancellation)
     }
 
@@ -1193,6 +1199,9 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
+        if let Some(stats) = self.agent_stats(Some(status), cancellation) {
+            return Ok(stats);
+        }
         self.line_stats_for_entries_impl(&status.unstaged, cancellation)
     }
 
@@ -2311,6 +2320,11 @@ impl GitRepository for GixRepo {
     fn blame_file(&self, path: &Path, rev: Option<&str>) -> Result<Vec<BlameLine>> {
         let _operation = self.operation_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
+        if let Some(lines) = self.agent_blame(path, || {
+            gitcomet_core::domain::BlameSource::Revision(rev.map(str::to_owned))
+        }) {
+            return Ok(lines);
+        }
         self.blame_file_impl(path, rev)
     }
 
@@ -2318,6 +2332,11 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
+        if let Some(lines) = self.agent_blame(path, || {
+            gitcomet_core::domain::BlameSource::WorkingTree(area)
+        }) {
+            return Ok(lines);
+        }
         self.blame_worktree_file_impl(path, area)
     }
 
