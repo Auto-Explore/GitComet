@@ -38,6 +38,24 @@ pub(super) fn subtitle(sync: &WorkspaceSync) -> String {
     }
 }
 
+fn empty_confirmation(sync: &WorkspaceSync) -> (String, String) {
+    let mut choices = sync.entries().filter_map(|(plan, _)| match plan.status {
+        BranchSyncStatus::Recover { .. } => Some(("Recover", "Select a worktree to recover")),
+        BranchSyncStatus::ManualRecovery { .. } => {
+            Some(("Clear record", "Select a record only after manual repair"))
+        }
+        BranchSyncStatus::Ready(_) => Some(("Fast-forward", "No branches selected")),
+        _ => None,
+    });
+    match choices.next() {
+        Some(first) if choices.all(|choice| choice == first) => (first.0.into(), first.1.into()),
+        _ => (
+            "Apply selection".into(),
+            "Select an action to continue".into(),
+        ),
+    }
+}
+
 pub(super) fn confirmation(sync: &WorkspaceSync) -> (String, String) {
     let mut branches = 0;
     let mut recoveries = 0;
@@ -60,16 +78,15 @@ pub(super) fn confirmation(sync: &WorkspaceSync) -> (String, String) {
         checkouts += plan.worktrees.len();
     }
     let label = match (branches, recoveries, records) {
-        (0, 0, 0) => "Fast-forward".into(),
+        (0, 0, 0) => return empty_confirmation(sync),
         (n, 0, 0) => format!("Fast-forward {}", count(n, "branch", "branches")),
         (0, n, 0) => format!("Recover {}", count(n, "branch", "branches")),
         (0, 0, n) => format!("Clear {}", count(n, "record", "records")),
         _ => format!("Apply {} selections", branches + recoveries + records),
     };
-    let mut detail = match (branches + recoveries + records, checkouts) {
-        (0, _) => "No branches selected".to_owned(),
-        (_, 0) => "No working files will change".into(),
-        (_, n) => format!("Updates files in {}", count(n, "worktree", "worktrees")),
+    let mut detail = match checkouts {
+        0 => "No working files will change".into(),
+        n => format!("Updates files in {}", count(n, "worktree", "worktrees")),
     };
     if upstreams > 0 {
         detail.push_str(&format!(

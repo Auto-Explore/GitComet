@@ -260,6 +260,12 @@ fn linked_checkout_settings_must_match_the_reviewed_upstream() {
         status(&preview, "feature"),
         BranchSyncStatus::Skipped(_)
     ));
+    let feature = preview
+        .branches
+        .iter()
+        .find(|b| b.name == "feature")
+        .unwrap();
+    assert!(feature.upstream.is_none());
     assert!(matches!(
         status(&preview, "main"),
         BranchSyncStatus::Ready(_)
@@ -1110,10 +1116,15 @@ fn a_paused_sequence_blocks_a_checked_out_branch_between_commits() {
     fs::create_dir(&sequencer).unwrap();
     let old = tip(&f.work, "main");
     fs::write(sequencer.join("todo"), format!("pick {old} replay\n")).unwrap();
+    let paused = f.preview();
     assert!(matches!(
-        status(&f.preview(), "main"),
+        status(&paused, "main"),
         BranchSyncStatus::Skipped(_)
     ));
+    assert_eq!(
+        paused.branches[0].upstream.as_ref(),
+        before.branches[0].upstream.as_ref()
+    );
     assert!(matches!(
         f.apply(&before, "main"),
         BranchSyncResult::Skipped(_)

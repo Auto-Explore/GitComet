@@ -1,7 +1,7 @@
 use super::*;
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::workspace_sync::{
-    BranchSyncPlan, BranchSyncStatus, BranchTarget, RepositorySyncPreview,
+    BranchSyncPlan, BranchSyncStatus, BranchTarget, RepositorySyncPreview, SyncIssue,
 };
 use gitcomet_state::workspace_sync::{SyncPhase, SyncTab, WorkspaceSync};
 use gpui::{px, size};
@@ -45,6 +45,10 @@ fn branch(index: usize) -> BranchSyncPlan {
 }
 
 fn review_state(count: usize) -> Arc<AppState> {
+    review_with((0..count).map(branch).collect(), vec![])
+}
+
+fn review_with(branches: Vec<BranchSyncPlan>, issues: Vec<SyncIssue>) -> Arc<AppState> {
     let mut snapshot = state();
     let review = WorkspaceSync::review_for_test(
         SyncTab {
@@ -55,8 +59,8 @@ fn review_state(count: usize) -> Arc<AppState> {
         RepositorySyncPreview {
             common_dir: "/tmp/overview/repo1/.git".into(),
             fetch: None,
-            branches: (0..count).map(branch).collect(),
-            issues: vec![],
+            branches,
+            issues,
         },
     );
     Arc::make_mut(&mut snapshot).workspace_overview.sync = Some(Arc::new(review));
@@ -217,4 +221,52 @@ fn review_focus_follows_a_repository_when_earlier_branches_appear(cx: &mut gpui:
     assert_eq!(store.snapshot().active_repo, Some(RepoId(3)));
     redraw(cx);
     assert!(cx.debug_bounds("workspace_overview_dialog").is_none());
+}
+
+#[gpui::test]
+fn recovery_review_aligns_the_warning_and_explains_the_required_selection(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut main = branch(0);
+    main.status = BranchSyncStatus::Recover {
+        record: "record".into(),
+        branch_advanced: false,
+    };
+    let snapshot = review_with(
+        vec![main],
+        vec![SyncIssue {
+            worktree: None,
+            reason: "An update was interrupted.".into(),
+        }],
+    );
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        window.activate();
+        GitCometView::new(store, events, None, window, cx)
+    });
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, snapshot, cx);
+            this.popover_host.update(cx, |host, cx| {
+                host.open_popover_centered(PopoverKind::WorkspaceOverview, window, cx)
+            });
+        });
+    });
+    for width in [1400., 820., 430.] {
+        cx.simulate_resize(size(px(width), px(860.)));
+        redraw(cx);
+        let heading = cx.debug_bounds("workspace_sync_heading_branch").unwrap();
+        let warning = cx.debug_bounds("workspace_sync_note_label_1").unwrap();
+        let name = cx.debug_bounds("workspace_sync_branch_name_1_0").unwrap();
+        assert_eq!(heading.left(), warning.left());
+        assert_eq!(name.left(), warning.left());
+    }
+    let footer = cx.debug_bounds("workspace_sync_confirmation").unwrap();
+    cx.simulate_mouse_move(footer.center(), None, gpui::Modifiers::default());
+    crate::view::tooltip::clear_visible_tooltip_text_for_test();
+    crate::view::test_support::wait_for_native_tooltip(cx);
+    assert_eq!(
+        crate::view::tooltip::tooltip_text_for_test().as_deref(),
+        Some("Select a worktree to recover")
+    );
 }

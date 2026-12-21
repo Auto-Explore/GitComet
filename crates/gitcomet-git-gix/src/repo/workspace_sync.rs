@@ -103,22 +103,23 @@ impl Inspection<'_> {
         let worktrees = self.checkouts.paths(&name).to_vec();
         let mut upstream = None;
         let result = configured(self.repo, &name).and_then(|configured| {
-            self.checkouts.require_available(self.handle, &name)?;
-            checkout::require_matching_source(
+            let matching = checkout::require_matching_source(
                 self.handle,
                 &name,
                 &worktrees,
                 configured.as_ref(),
                 self.sources.stamp,
-            )?;
+            );
+            if matching.is_ok() {
+                upstream = configured.clone();
+            }
+            self.checkouts.require_available(self.handle, &name)?;
+            matching?;
             let set_upstream = configured.is_none();
             let source = match configured {
                 Some(upstream) => upstream,
                 None => self.fetched.suggestion(self.repo, self.sources, &name)?,
             };
-            if !set_upstream {
-                upstream = Some(source.clone());
-            }
             let status = self.classify(&local, &source, set_upstream)?;
             if let BranchSyncStatus::Ready(target) = &status {
                 for path in &worktrees {

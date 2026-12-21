@@ -321,7 +321,7 @@ fn footer(l: Layout, sync: &Arc<WorkspaceSync>, cx: &mut gpui::Context<PopoverHo
         .child(
             components::Button::new("workspace_sync_apply", label)
                 .style(components::ButtonStyle::Filled)
-                .disabled_when(empty, "Select a branch to update.")
+                .disabled_when(empty, "Select an action to continue.")
                 .on_click(theme, cx, move |host, _, window, cx| {
                     apply(host, &reviewed, window, cx)
                 })

@@ -11,6 +11,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Div, FontWeight, Pixels, SharedString, div, px};
 use std::path::Path;
 
+const CHEVRON: f32 = 14.;
+const CHEVRON_GAP: f32 = 8.;
+
 #[derive(Clone, Copy)]
 pub(super) struct Columns {
     l: Layout,
@@ -48,6 +51,10 @@ impl Columns {
             open,
             mark,
         }
+    }
+
+    fn indent(self) -> Pixels {
+        self.l.scale.px(CHEVRON) + self.l.scale.px(CHEVRON_GAP)
     }
 
     pub fn height(self) -> Pixels {
@@ -138,7 +145,7 @@ impl Columns {
             .min_w(px(0.))
             .flex()
             .flex_col()
-            .pl(l.scale.px(22.))
+            .pl(self.indent())
             .when(!l.stacked, |d| d.w(self.branch).flex_none())
             .when(l.stacked, |d| d.w_full())
             .child(branch);
@@ -157,7 +164,7 @@ impl Columns {
                     .gap(l.scale.px(3.))
                     .child(left)
                     .when(!heading, |d| {
-                        d.child(div().w_full().pl(l.scale.px(22.)).child(status))
+                        d.child(div().w_full().pl(self.indent()).child(status))
                     });
             }
             content = content.child(left);
@@ -290,10 +297,14 @@ impl Columns {
                         .min_w(px(0.))
                         .flex()
                         .flex_col()
+                        .pl(self.indent())
                         .id(SharedString::from(format!("workspace_sync_note_{index}")))
                         .gitcomet_overlay_tooltip(l.theme, label.clone().into())
                         .child(
                             l.line(13.)
+                                .debug_selector(move || {
+                                    format!("workspace_sync_note_label_{index}")
+                                })
                                 .text_color(l.theme.colors.status.warning.foreground)
                                 .child(label),
                         )
@@ -368,13 +379,15 @@ impl Columns {
             .flex_1()
             .flex()
             .items_center()
-            .gap(l.scale.px(8.))
-            .when(!expand, |d| d.child(div().flex_none().w(l.scale.px(14.))))
+            .gap(l.scale.px(CHEVRON_GAP))
+            .when(!expand, |d| {
+                d.child(div().flex_none().w(l.scale.px(CHEVRON)))
+            })
             .when(expand, |d| {
                 d.child(crate::view::icons::svg_icon(
                     icon,
                     l.theme.colors.foreground.secondary,
-                    l.scale.px(14.),
+                    l.scale.px(CHEVRON),
                 ))
             })
             .child(title);
@@ -385,7 +398,7 @@ impl Columns {
                 .min_w(px(0.))
                 .flex_1()
                 .child(label.w_full().flex_none())
-                .child(note.pl(l.scale.px(22.)));
+                .child(note.pl(self.indent()));
         } else {
             label = label.child(note.w(self.status_width).flex_none());
         }
