@@ -198,6 +198,29 @@ fn push_branch_publishes_new_commits_or_sets_an_upstream() {
 }
 
 #[test]
+fn a_first_push_is_offered_whatever_the_suggested_destination_holds() {
+    let mut repo = repo();
+    let mut branches = repo.branches.ready().unwrap().as_ref().clone();
+    branches[0] = branch("main", 'd', None, 0, 0);
+    repo.branches = Loadable::Ready(Arc::new(branches));
+    let mut remote_branches = repo.remote_branches.ready().unwrap().as_ref().clone();
+    remote_branches.push(RemoteBranch {
+        remote: "origin".into(),
+        name: "fresh".into(),
+        target: id('a'),
+    });
+    repo.remote_branches = Loadable::Ready(Arc::new(remote_branches));
+
+    let first = push_branch(&repo, "fresh").unwrap();
+    assert!(first.set_upstream, "the dialog picks the destination");
+
+    for published in ['a', 'b'] {
+        let request = commit_actions(&repo, &id(published)).push.unwrap().unwrap();
+        assert!(request.set_upstream, "{published}");
+    }
+}
+
+#[test]
 fn push_up_to_here_publishes_only_unpublished_commits_of_the_branch() {
     let repo = repo();
     let request = commit_actions(&repo, &id('c')).push.unwrap().unwrap();

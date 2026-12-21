@@ -132,7 +132,9 @@ pub(in crate::view) fn fast_forward(
 }
 
 /// Publishes `new_tip` of `local` to its upstream, or to the first remote
-/// (`origin` when there is one) as a new upstream.
+/// (`origin` when there is one) as a new upstream. That first destination is
+/// only the dialog's suggestion: the user may pick another, so its tip must
+/// not decide whether the push is offered. The backend checks the choice.
 fn push_to(repo: &RepoState, local: &Branch, new_tip: CommitId) -> Offer<PushBranchTo> {
     let (remote, remote_branch, set_upstream) = match &local.upstream {
         Some(upstream) => {
@@ -174,6 +176,9 @@ fn push_to(repo: &RepoState, local: &Branch, new_tip: CommitId) -> Offer<PushBra
 pub(in crate::view) fn push_branch(repo: &RepoState, name: &str) -> Offer<PushBranchTo> {
     let local = other_branch(repo, name)?;
     let request = push_to(repo, local, local.target.clone())?;
+    if request.set_upstream {
+        return Ok(request);
+    }
     if request.expected_remote_tip.as_ref() == Some(&local.target) {
         return Err(NOTHING_TO_PUSH.into());
     }
@@ -279,7 +284,9 @@ pub(in crate::view) fn commit_actions(repo: &RepoState, commit: &CommitId) -> Co
                 return Err(REPOSITORY_LOADING_REASON.into());
             }
             let request = push_to(repo, local, commit.clone())?;
-            if let Some(remote) = &request.expected_remote_tip {
+            if !request.set_upstream
+                && let Some(remote) = &request.expected_remote_tip
+            {
                 if remote == commit || (remote == &head && on_branch == Some(true)) {
                     return Err(ALREADY_PUBLISHED.into());
                 }
