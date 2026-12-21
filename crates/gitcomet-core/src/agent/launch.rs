@@ -60,6 +60,10 @@ pub fn wsl_launcher(location: &WslLocation, mode: Mode) -> Option<Launcher> {
         _ => return None,
     };
     command.arg(PROTOCOL);
+    // As for routed Git: a `GIT_DIR` left in the user's `WSLENV` must not
+    // reach the agent or the Git it starts.
+    let inherited = std::env::var("WSLENV").ok();
+    command.env("WSLENV", wsl::wslenv([], &[], inherited.as_deref()));
     Some(Launcher {
         distro: location.distro.clone(),
         command,

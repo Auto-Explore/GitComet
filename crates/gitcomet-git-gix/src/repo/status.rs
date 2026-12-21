@@ -102,7 +102,7 @@ impl GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<RepoStatus> {
-        if let Some(status) = self.routed_status(cancellation)? {
+        if let Some(status) = self.routed_status(cancellation, false)? {
             return Ok(status);
         }
         #[cfg(feature = "benchmarks")]
@@ -193,7 +193,7 @@ impl GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<FileStatus>> {
-        if let Some(status) = self.routed_status(cancellation)? {
+        if let Some(status) = self.routed_status(cancellation, false)? {
             return Ok(std::sync::Arc::unwrap_or_clone(status.unstaged));
         }
         let repo = self.status_repo();
@@ -236,7 +236,7 @@ impl GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<FileStatus>> {
-        if let Some(status) = self.routed_status(cancellation)? {
+        if let Some(status) = self.routed_status(cancellation, true)? {
             return Ok(std::sync::Arc::unwrap_or_clone(status.staged));
         }
         let repo = self.repo();

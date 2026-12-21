@@ -16,6 +16,9 @@ use std::{
 };
 
 const RETRIES: [u64; 3] = [1, 2, 4];
+/// Between attempts once the quick ones are spent: a distribution that
+/// watched before can come back long after a restart or an update.
+const SLOW_RETRY: u64 = 60;
 const STABLE: Duration = Duration::from_secs(30);
 
 /// Count consecutive failures, including failed launches during recovery.
@@ -37,8 +40,8 @@ impl Recovery {
         if !self.registered {
             return None;
         }
-        let delay = *RETRIES.get(self.failures)?;
-        self.failures += 1;
+        let delay = RETRIES.get(self.failures).copied().unwrap_or(SLOW_RETRY);
+        self.failures = self.failures.saturating_add(1);
         Some(delay)
     }
 }
@@ -148,7 +151,7 @@ pub(super) fn watch(
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Recovery, STABLE};
+    use super::{Duration, Recovery, SLOW_RETRY, STABLE};
 
     #[test]
     fn retry_budget_resets_only_after_stable_coverage() {
@@ -161,6 +164,8 @@ mod tests {
         assert_eq!(retry.disconnected(Some(STABLE)), Some(1));
         assert_eq!(retry.disconnected(brief), Some(2));
         assert_eq!(retry.disconnected(None), Some(4));
-        assert_eq!(retry.disconnected(brief), None);
+        // Then it keeps trying, slowly, instead of giving up for good.
+        assert_eq!(retry.disconnected(brief), Some(SLOW_RETRY));
+        assert_eq!(retry.disconnected(None), Some(SLOW_RETRY));
     }
 }

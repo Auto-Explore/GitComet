@@ -80,6 +80,9 @@ struct Worker {
     _session: Session,
     requests: mpsc::Sender<Request>,
     replies: mpsc::Receiver<Reply>,
+    /// Set once the agent answered the handshake: a later timeout is a slow
+    /// request, not a missing or incompatible binary.
+    connected: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Worker {
@@ -87,12 +90,15 @@ impl Worker {
         let (session, connection) = command.spawn().ok()?;
         let (requests, rx) = mpsc::channel::<Request>();
         let (tx, replies) = mpsc::channel();
+        let connected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let handshake = std::sync::Arc::clone(&connected);
         std::thread::Builder::new()
             .name("repo-agent-read".into())
             .spawn(move || {
                 let Ok((mut input, mut output)) = connection.connect() else {
                     return;
                 };
+                handshake.store(true, std::sync::atomic::Ordering::Release);
                 for request in rx {
                     if write_frame(&mut output, &request).is_err() {
                         break;
@@ -110,6 +116,7 @@ impl Worker {
             _session: session,
             requests,
             replies,
+            connected,
         })
     }
 
@@ -163,11 +170,16 @@ impl GixRepo {
         }
         let result = state.worker.as_ref().and_then(|w| w.call(request, cancel));
         if result.is_none() {
+            let connected = state
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.connected.load(std::sync::atomic::Ordering::Acquire));
             state.worker = None;
             // A missing or incompatible binary costs one failed launch per pipe.
-            // A previously healthy pipe can disappear on a WSL restart.
-            // Let the next request attempt a fresh handshake once.
-            state.unavailable = starting && !cancel.is_cancelled();
+            // A previously healthy pipe can disappear on a WSL restart, and
+            // one that answered the handshake was only slow or refused the
+            // request: let the next request attempt a fresh handshake once.
+            state.unavailable = starting && !connected && !cancel.is_cancelled();
         }
         result
     }
