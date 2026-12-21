@@ -174,34 +174,36 @@ impl SidebarPaneView {
             Some(contributions) => {
                 let listed: Vec<BuiltinSection> =
                     builtins.iter().map(|section| section.builtin()).collect();
-                crate::view::sidebar_presentation::rail_sections(&listed, contributions.sections())
-                    .into_iter()
-                    .filter_map(|listed| match listed {
-                        RailSection::Builtin(wanted) => builtins
-                            .iter()
-                            .find(|section| section.builtin() == wanted)
-                            .map(|section| section.rail_item()),
-                        RailSection::Contributed(section) => {
-                            let data = contributions.sections.get(section)?;
-                            if self
-                                .sidebar_preferences
-                                .hidden_sections
-                                .contains(data.id.as_ref())
-                            {
-                                return None;
-                            }
-                            Some(CollapsedSidebarItem {
-                                section: CollapsedSidebarSection::Contributed(data.id.clone()),
-                                icon: self.contributed_section_icon(section),
-                                title: data.title.clone(),
-                                element_id: format!(
-                                    "collapsed_sidebar_icon_contribution_{section}"
-                                )
-                                .into(),
-                            })
+                crate::view::sidebar_presentation::rail_sections(
+                    &listed,
+                    contributions.sections(),
+                    &self.sidebar_preferences.section_order,
+                )
+                .into_iter()
+                .filter_map(|listed| match listed {
+                    RailSection::Builtin(wanted) => builtins
+                        .iter()
+                        .find(|section| section.builtin() == wanted)
+                        .map(|section| section.rail_item()),
+                    RailSection::Contributed(section) => {
+                        let data = contributions.sections.get(section)?;
+                        if self
+                            .sidebar_preferences
+                            .hidden_sections
+                            .contains(data.id.as_ref())
+                        {
+                            return None;
                         }
-                    })
-                    .collect()
+                        Some(CollapsedSidebarItem {
+                            section: CollapsedSidebarSection::Contributed(data.id.clone()),
+                            icon: self.contributed_section_icon(section),
+                            title: data.title.clone(),
+                            element_id: format!("collapsed_sidebar_icon_contribution_{section}")
+                                .into(),
+                        })
+                    }
+                })
+                .collect()
             }
             None => builtins.iter().map(|section| section.rail_item()).collect(),
         };

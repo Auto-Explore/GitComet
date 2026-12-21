@@ -1,7 +1,3 @@
-//! The sidebar's section preferences, which sections are hidden and the
-//! order of the built-in ones, as one global preference: every main window
-//! and the settings window show the same value.
-
 use super::SidebarPaneView;
 use crate::preference_writer::PreferenceWriter;
 use crate::view::preference_change::PreferenceChange;
@@ -95,7 +91,7 @@ mod tests {
     fn the_saved_patch_holds_the_hidden_set_and_the_order() {
         let mut preferences = SidebarPreferences::hiding(BTreeSet::from(["section:tags".into()]));
         preferences.section_order =
-            SectionOrder::default().moved(SidebarSection::Local, SectionMove::Up);
+            SectionOrder::default().moved_builtin(SidebarSection::Local, SectionMove::Up);
         let patch = settings_patch(&preferences);
         assert_eq!(
             patch.sidebar_hidden_sections,

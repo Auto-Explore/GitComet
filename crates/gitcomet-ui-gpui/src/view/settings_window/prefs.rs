@@ -1,7 +1,6 @@
 use super::*;
-use crate::view::branch_sidebar::SidebarSection;
 use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
-use crate::view::panes::section_preferences;
+use crate::view::panes::{hidden_sections, section_preferences};
 use crate::view::preferences::SidebarPreferences;
 
 impl SettingsWindowView {
@@ -1289,23 +1288,32 @@ impl SettingsWindowView {
         }
     }
 
-    /// Moves one built-in section up or down the sidebar in every repository
-    /// and window.
     pub(super) fn move_sidebar_section(
         &mut self,
-        section: SidebarSection,
+        key: &str,
         way: SectionMove,
         cx: &mut gpui::Context<Self>,
     ) {
         let mut sidebar = self.latest_sidebar_sections(cx);
-        let moved = sidebar.section_order.moved(section, way);
+        let known = hidden_sections::known_contributed_sections(cx);
+        let keys = |order: &SectionOrder| {
+            hidden_sections::ordered_sections(order, &known)
+                .into_iter()
+                .map(|s| s.key.to_string())
+                .collect::<Vec<_>>()
+        };
+        let moved = sidebar.section_order.moved(
+            key,
+            way,
+            &keys(&sidebar.section_order),
+            &keys(&SectionOrder::default()),
+        );
         if moved != sidebar.section_order {
             sidebar.section_order = moved;
             self.publish_sidebar_sections(sidebar, cx);
         }
     }
 
-    /// Puts the built-in sections back in their default order.
     pub(super) fn reset_sidebar_section_order(&mut self, cx: &mut gpui::Context<Self>) {
         let mut sidebar = self.latest_sidebar_sections(cx);
         if !sidebar.section_order.is_default() {
