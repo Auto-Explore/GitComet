@@ -190,6 +190,35 @@ mod tests {
     }
 
     #[test]
+    fn status_bar_mark_has_even_padding_and_an_open_ring() {
+        let renderer = SvgRenderer::default();
+        let svg = renderer
+            .parse_svg(super::brand_asset("brand/mark.svg").unwrap())
+            .unwrap();
+        for scale in [1, 2] {
+            let edge = DevicePixels(16 * scale);
+            let image = renderer
+                .render_parsed(&svg, SvgSize::ExactSize(size(edge, edge)))
+                .unwrap();
+            let scale = scale as usize;
+            let width = 16 * scale;
+            let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+            let ink = |x: usize, y: usize| pixels[y * width + x][3] != 0;
+            let margin = 2 * scale;
+            let end = width - margin;
+            for i in (0..margin).chain(end..width) {
+                for j in 0..width {
+                    assert!(!ink(i, j) && !ink(j, i));
+                }
+            }
+            let center = 10 * scale;
+            assert!(ink(margin, margin));
+            assert!(!ink(center, center));
+            assert!(ink(center, end - 1) && ink(end - 1, center));
+        }
+    }
+
+    #[test]
     fn submodule_hexagon_has_a_clear_center_at_row_and_badge_sizes() {
         let registry = Arc::new(AssetRegistry::from(GitCometAssets::default()));
         let renderer = SvgRenderer::default();

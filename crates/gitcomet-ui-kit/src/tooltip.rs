@@ -1,14 +1,16 @@
 use crate::theme::AppTheme;
+use crate::ui_scale::UiScale;
 use gpui::prelude::*;
-use gpui::{AnyView, App, SharedString, Window, div, px};
+use gpui::{App, Bounds, Pixels, SharedString, Window, div, point, px};
 
 const TOOLTIP_CURSOR_OFFSET_X_PX: f32 = 11.0;
 const TOOLTIP_CURSOR_OFFSET_Y_PX: f32 = 17.0;
+const TOOLTIP_ANCHOR_GAP_PX: f32 = 12.0;
 /// Widest a tooltip grows before its text wraps.
 pub(crate) const TOOLTIP_MAX_WIDTH_PX: f32 = 480.0;
 /// gpui's default line height (phi), pinned so leading icons can match it.
 const TOOLTIP_LINE_HEIGHT_EM: f32 = 1.618;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -172,6 +174,29 @@ impl RichTooltip {
     }
 }
 
+pub trait TooltipCard: 'static {
+    fn plain_text(&self) -> SharedString;
+    fn render(&self, theme: AppTheme, scale: UiScale) -> gpui::Div;
+}
+
+/// The owner's bounds as last painted, kept in its element state: an open card
+/// outlives the render that opened it.
+type CardAnchor = Rc<Cell<Bounds<Pixels>>>;
+
+enum TooltipBody {
+    Text,
+    Rich(RichTooltip),
+    Card(CardAnchor, Box<dyn TooltipCard>),
+}
+
+impl TooltipBody {
+    /// gpui checks hover against the frame that opened the tooltip, so a
+    /// control that moved from under a still pointer would keep its card.
+    fn owner_left_pointer(&self, window: &Window) -> bool {
+        matches!(self, Self::Card(anchor, _) if !anchor.get().contains(&window.mouse_position()))
+    }
+}
+
 pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
     fn gitcomet_tooltip(self, theme: AppTheme, text: SharedString) -> Self {
         self.gitcomet_tooltip_keyed(theme, text, Vec::new())
@@ -187,13 +212,35 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         build: impl Fn(&mut App) -> RichTooltip + 'static,
     ) -> Self {
         self.tooltip(move |_window, cx| {
-            let tooltip = Rc::new(build(cx));
-            let content = Rc::new(RefCell::new(TooltipContent {
-                text: tooltip.plain_text(),
-                shortcuts: Rc::from([]),
-                in_overlay: false,
-            }));
-            tooltip_view(theme, content, Some(tooltip), cx)
+            let tooltip = build(cx);
+            let content = TooltipContent::plain(tooltip.plain_text());
+            tooltip_view(theme, content, TooltipBody::Rich(tooltip), cx).into()
+        })
+    }
+
+    fn gitcomet_tooltip_card<T: TooltipCard>(
+        self,
+        theme: AppTheme,
+        build: impl Fn() -> T + 'static,
+    ) -> Self {
+        let captured = Rc::new(OnceCell::<CardAnchor>::new());
+        let for_hover = captured.clone();
+        self.on_prepaint(move |layout, window, _| {
+            window.with_global_id("card_tooltip".into(), |id, window| {
+                window.with_element_state(id, |anchor: Option<CardAnchor>, _| {
+                    let anchor = anchor.unwrap_or_default();
+                    anchor.set(layout.bounds);
+                    let _ = captured.set(anchor.clone());
+                    ((), anchor)
+                })
+            })
+        })
+        .tooltip(move |_, cx| {
+            let anchor = for_hover.get().expect("tooltip owner has been prepainted");
+            let card = build();
+            let content = TooltipContent::plain(card.plain_text());
+            let body = TooltipBody::Card(anchor.clone(), Box::new(card));
+            tooltip_view(theme, content, body, cx).into()
         })
     }
 
@@ -213,7 +260,7 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
                 shortcuts: keys.clone(),
                 in_overlay: false,
             }));
-            tooltip_view(theme, content, None, cx)
+            tooltip_view(theme, content, TooltipBody::Text, cx).into()
         })
     }
 
@@ -278,6 +325,16 @@ struct TooltipContent {
 
 type CurrentTooltip = Rc<RefCell<TooltipContent>>;
 
+impl TooltipContent {
+    fn plain(text: SharedString) -> CurrentTooltip {
+        Rc::new(RefCell::new(Self {
+            text,
+            shortcuts: Rc::from([]),
+            in_overlay: false,
+        }))
+    }
+}
+
 fn text_tooltip<E: gpui::StatefulInteractiveElement>(
     element: E,
     theme: AppTheme,
@@ -311,18 +368,18 @@ fn text_tooltip<E: gpui::StatefulInteractiveElement>(
         })
         .tooltip(move |_, cx| {
             let current = for_hover.get().expect("tooltip owner has been prepainted");
-            tooltip_view(theme, current.clone(), None, cx)
+            tooltip_view(theme, current.clone(), TooltipBody::Text, cx).into()
         })
 }
 
 fn tooltip_view(
     theme: AppTheme,
     content: CurrentTooltip,
-    rich: Option<Rc<RichTooltip>>,
+    body: TooltipBody,
     cx: &mut App,
-) -> AnyView {
+) -> gpui::Entity<TooltipBubbleView> {
     let epoch = current_tooltip_dismiss_epoch(cx);
-    AnyView::from(cx.new(|cx| {
+    cx.new(|cx| {
         let epoch_observer =
             crate::globals::subscribe::<TooltipDismissEpoch, _>(cx, |_, cx| cx.notify());
         let overlay_observer =
@@ -330,12 +387,12 @@ fn tooltip_view(
         TooltipBubbleView {
             theme,
             content,
-            rich,
+            body,
             epoch,
             _epoch_observer: epoch_observer,
             _overlay_observer: overlay_observer,
         }
-    }))
+    })
 }
 
 pub fn overlay(element: impl IntoElement) -> impl IntoElement {
@@ -405,7 +462,7 @@ impl<T: gpui::StatefulInteractiveElement> GitCometTooltipExt for T {}
 struct TooltipBubbleView {
     theme: AppTheme,
     content: CurrentTooltip,
-    rich: Option<Rc<RichTooltip>>,
+    body: TooltipBody,
     /// Dismiss epoch at build time; a later epoch means a click happened
     /// while this bubble was up, so it must disappear.
     epoch: u64,
@@ -415,8 +472,30 @@ struct TooltipBubbleView {
 
 impl Render for TooltipBubbleView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        MaxContentWidth(self.bubble(window, cx).into_any_element())
+        TooltipLayout {
+            bubble: self.bubble(window, cx).into_any_element(),
+            anchor: match &self.body {
+                TooltipBody::Card(anchor, _) => Some(anchor.get()),
+                _ => None,
+            },
+        }
     }
+}
+
+fn card_bubble(
+    card: &dyn TooltipCard,
+    theme: AppTheme,
+    scale: UiScale,
+    max_width: Pixels,
+) -> gpui::Div {
+    div().py(scale.px(TOOLTIP_ANCHOR_GAP_PX)).child(
+        crate::components::context_menu_surface(theme, scale)
+            .debug_selector(|| "tooltip_bubble".to_owned())
+            .max_w(max_width)
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.primary)
+            .child(card.render(theme, scale.with_appearance(theme.metrics))),
+    )
 }
 
 impl TooltipBubbleView {
@@ -426,6 +505,9 @@ impl TooltipBubbleView {
         }
         let content = self.content.borrow();
         if !content.in_overlay && tooltips_suppressed_by_overlay(cx) {
+            return div();
+        }
+        if self.body.owner_left_pointer(window) {
             return div();
         }
 
@@ -442,13 +524,16 @@ impl TooltipBubbleView {
 
         // Offset from the cursor hotspot, scaled so the bubble clears a
         // larger pointer.
-        let ui_scale_percent = crate::ui_scale::current(cx).percent;
-        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+        let theme = self.theme;
+        let scale = UiScale::current(cx);
+        let scaled_px = crate::ui_scale::scaler(scale);
         let max_width = (window.viewport_size().width - scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX))
             .min(scaled_px(TOOLTIP_MAX_WIDTH_PX))
             .max(px(0.0));
-        let theme = self.theme;
-        if let Some(rich) = &self.rich {
+        if let TooltipBody::Card(_, card) = &self.body {
+            return card_bubble(card.as_ref(), theme, scale, max_width);
+        }
+        if let TooltipBody::Rich(rich) = &self.body {
             if rich.is_empty() {
                 return div();
             }
@@ -557,7 +642,7 @@ impl TooltipBubbleView {
                     .children(crate::components::shortcut_alternatives(
                         content.shortcuts.iter().map(AsRef::as_ref),
                         self.theme.colors.tooltip.foreground,
-                        crate::ui_scale::UiScale::current(cx),
+                        scale,
                     )),
             )
     }
@@ -566,9 +651,12 @@ impl TooltipBubbleView {
 /// gpui lays a tooltip out at min-content, where text breaks at every word.
 /// This lays the bubble out at max-content instead, so it grows to fit its
 /// text and wraps only at its max width.
-struct MaxContentWidth(gpui::AnyElement);
+struct TooltipLayout {
+    bubble: gpui::AnyElement,
+    anchor: Option<Bounds<Pixels>>,
+}
 
-impl IntoElement for MaxContentWidth {
+impl IntoElement for TooltipLayout {
     type Element = Self;
 
     fn into_element(self) -> Self {
@@ -576,7 +664,7 @@ impl IntoElement for MaxContentWidth {
     }
 }
 
-impl gpui::Element for MaxContentWidth {
+impl gpui::Element for TooltipLayout {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -595,7 +683,7 @@ impl gpui::Element for MaxContentWidth {
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::LayoutId, ()) {
-        let size = self.0.layout_as_root(
+        let size = self.bubble.layout_as_root(
             gpui::size(
                 gpui::AvailableSpace::MaxContent,
                 gpui::AvailableSpace::MinContent,
@@ -619,7 +707,22 @@ impl gpui::Element for MaxContentWidth {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.0.prepaint_at(bounds.origin, window, cx);
+        let origin = if let Some(owner) = self.anchor {
+            let above = owner.top() - bounds.size.height;
+            let top = if above >= px(0.0) {
+                above
+            } else {
+                owner.bottom()
+            };
+            let limit = window.viewport_size() - bounds.size;
+            let position = point(owner.right() - bounds.size.width, top)
+                .min(&limit.into())
+                .max(&Default::default());
+            window.pixel_snap_point(position)
+        } else {
+            bounds.origin
+        };
+        self.bubble.prepaint_at(origin, window, cx);
     }
 
     fn paint(
@@ -632,7 +735,7 @@ impl gpui::Element for MaxContentWidth {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.0.paint(window, cx);
+        self.bubble.paint(window, cx);
     }
 }
 

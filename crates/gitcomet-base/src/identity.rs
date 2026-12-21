@@ -445,7 +445,7 @@ impl ProductIdentity {
             git_tool_name: Cow::Borrowed("gitcomet"),
             links: ProductLinks {
                 website: Some(Cow::Borrowed("https://gitcomet.dev")),
-                editions: Some(Cow::Borrowed("https://gitcomet.dev/#editions")),
+                editions: Some(Cow::Borrowed("https://gitcomet.dev/pro/#pricing")),
                 community: Some(Cow::Borrowed("https://discord.com/invite/2ufDGP8RnA")),
                 repository: Some(Cow::Borrowed(GITCOMET_REPOSITORY)),
                 license: Some(NamedLink {

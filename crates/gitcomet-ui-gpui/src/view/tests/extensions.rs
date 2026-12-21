@@ -201,6 +201,7 @@ fn the_examples_chrome_rows_and_gate_reach_a_main_window(cx: &mut gpui::TestAppC
     assert!(cx.debug_bounds("example_edition_strip").is_some());
     assert!(cx.debug_bounds("bottom_status_bar_brand").is_none());
     assert!(cx.debug_bounds("bottom_status_bar_version").is_none());
+    assert!(cx.debug_bounds("bottom_status_bar_pro_link").is_none());
     assert!(cx.debug_bounds("example_title_brand").is_some());
     assert!(cx.debug_bounds("sidebar_contribution_0_0").is_some());
     assert!(cx.debug_bounds("example_gate").is_none());

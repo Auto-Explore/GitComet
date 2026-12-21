@@ -4,6 +4,9 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_extension_api::{BarItemLocation, BuiltinBarItem};
+use gitcomet_ui_kit::tooltip::TooltipCard;
+
+mod pro;
 
 /// Slimmer than the tab-bar slot the bottom bar used to borrow; it hosts the
 /// pane collapse toggles, the window's zoom control and the branding strip on
@@ -15,6 +18,7 @@ const BOTTOM_STATUS_BAR_COMFORTABLE_HEIGHT_PX: f32 = 34.0;
 const BOTTOM_STATUS_BAR_ITEM_HEIGHT_PX: f32 = 18.0;
 const BOTTOM_STATUS_BAR_ITEM_COMFORTABLE_HEIGHT_PX: f32 = 26.0;
 const PANE_TOGGLE_ICON_SIZE_PX: f32 = 16.0;
+const BRAND_MARK_SIZE_PX: f32 = 16.0;
 
 /// The bar's height. It is mounted behind a stable cache boundary, which needs
 /// the height before the bar renders; the bar draws itself at the same height.
@@ -41,14 +45,9 @@ fn details_toggle_icon_path(collapsed: bool) -> &'static str {
     }
 }
 
-/// Shared shape for the branding links on the bar's trailing end. No plate and
-/// no outline — beside the wordmark and the version number these read as links,
-/// and a badge each would turn the corner into a row of buttons. Hover is
-/// carried entirely by the supplied tint, which the Discord glyph picks up through
-/// `group_hover` on this element's group.
-fn status_bar_chip(
+fn status_bar_link(
     id: &'static str,
-    hover_color: gpui::Rgba,
+    url: &'static str,
     ui_scale_percent: u32,
     theme: AppTheme,
 ) -> gpui::Stateful<gpui::Div> {
@@ -56,20 +55,117 @@ fn status_bar_chip(
 
     div()
         .id(id)
-        .group(id)
         .debug_selector(move || id.to_string())
         .h(status_bar_item_height(ui_scale_percent, theme))
         .px(scaled_px(4.0))
         .flex()
         .items_center()
         .justify_center()
-        .tab_index(0)
+        .role(gpui::Role::Link)
+        .on_activate(
+            false,
+            controls::ControlActivation::Action,
+            move |_, _, cx| {
+                cx.stop_propagation();
+                crate::view::platform_open::open_url_later(url, cx);
+            },
+        )
+}
+
+fn edition_link(
+    window: &Window,
+    ui_scale_percent: u32,
+    theme: AppTheme,
+) -> Option<gpui::Stateful<gpui::Div>> {
+    let url = crate::view::editions_url()?;
+    let name = crate::view::product_name();
+    let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+    // Each label fills the item's height and centres its own line, as the
+    // brand and version do; a line-tall box would snap a pixel off theirs.
+    let label = || {
+        div()
+            .h(status_bar_item_height(ui_scale_percent, theme))
+            .flex()
+            .items_center()
+    };
+    let link = status_bar_link("bottom_status_bar_pro_link", url, ui_scale_percent, theme)
+        .gap(scaled_px(6.0))
+        .flex_none()
+        .whitespace_nowrap()
+        .rounded(px(theme.radii.control))
+        .text_size(theme.ui_text(11.0))
+        .line_height(scaled_px(theme.metrics.ui_text(12.0)))
+        .text_color(theme.colors.accent.foreground)
         .control_interaction(
             InteractionStyle::link(theme)
-                .hover(StyleRefinement::default().text_color(hover_color))
-                .pressed(StyleRefinement::default().text_color(hover_color)),
+                .hover(StyleRefinement::default().bg(theme.colors.surface.raised)),
             InteractionState::default(),
         )
+        .aria_label(format!("{name} Free, Explore Pro"))
+        .child(
+            label()
+                .debug_selector(|| "bottom_status_bar_free_badge".into())
+                .text_color(theme.colors.foreground.secondary)
+                .child("Free"),
+        )
+        .child(
+            div()
+                .w(px(1.0))
+                .h(scaled_px(12.0))
+                .bg(theme.colors.stroke.default),
+        )
+        .child(
+            label()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Explore Pro"),
+        )
+        .child(svg_icon(
+            "icons/open_external.svg",
+            theme.colors.accent.foreground,
+            scaled_px(12.0),
+        ));
+    Some(
+        if pro::ProTooltip::describes(gitcomet_core::identity::current()) {
+            link.when(window.is_a11y_active(), |link| {
+                link.aria_description(pro::ProTooltip::current().plain_text())
+            })
+            .gitcomet_tooltip_card(theme, pro::ProTooltip::current)
+        } else {
+            link.gitcomet_tooltip(theme, format!("See {name} editions").into())
+        },
+    )
+}
+
+/// The row of branding chips after the edition link. In a crowded bar the
+/// chips give way, last first, so the link stays whole: a chip that no longer
+/// fits wraps out of the row's one visible line. The first item of a row never
+/// wraps, so an empty one of full height leads; its gap also spaces the chips
+/// from the link.
+fn branding_chips(ui_scale_percent: u32, theme: AppTheme) -> gpui::Div {
+    let height = status_bar_item_height(ui_scale_percent, theme);
+    div()
+        .min_w_0()
+        .h(height)
+        .flex()
+        .flex_wrap()
+        .content_start()
+        .justify_end()
+        .overflow_hidden()
+        .gap(crate::ui_scale::scaler(ui_scale_percent)(6.0))
+        .child(div().h(height))
+}
+
+fn dev_badge(ui_scale_percent: u32, theme: AppTheme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("build_dev_badge")
+        .h(status_bar_item_height(ui_scale_percent, theme))
+        .flex()
+        .items_center()
+        .text_size(theme.ui_text(10.0))
+        .line_height(crate::ui_scale::scaler(ui_scale_percent)(
+            theme.metrics.ui_text(12.0),
+        ))
+        .child("DEV")
 }
 
 /// One box height for every chip and text item, so their glyphs snap to the
@@ -374,7 +470,7 @@ impl BarItemOwner for BottomStatusBarView {
                         .child(svg_icon(
                             "icons/lightning.svg",
                             color(activity_icon_color),
-                            scaled_px(13.0),
+                            scaled_px(14.0),
                         )),
                 )
                 .when(active_hook_count > 0, |icon| {
@@ -426,96 +522,27 @@ impl BarItemOwner for BottomStatusBarView {
                 );
             });
 
-        // Branding strip: the edition badge moved down here from the title bar,
-        // where it crowded the repository tabs.
         let name = crate::view::product_name();
         let discord_badge = crate::view::community_url().map(|url| {
-            status_bar_chip(
-                "bottom_status_bar_discord",
-                theme.colors.accent.foreground,
-                ui_scale_percent,
-                theme,
-            )
-            .child(
-                svg_icon(
-                    "icons/discord.svg",
-                    theme.colors.foreground.secondary,
-                    scaled_px(12.0),
+            let label: SharedString = format!("Join the {name} Discord").into();
+            status_bar_link("bottom_status_bar_discord", url, ui_scale_percent, theme)
+                .group("bottom_status_bar_discord")
+                .aria_label(label.clone())
+                .control_interaction(InteractionStyle::link(theme), InteractionState::default())
+                .child(
+                    svg_icon(
+                        "icons/discord.svg",
+                        theme.colors.foreground.secondary,
+                        scaled_px(12.0),
+                    )
+                    .group_hover_style("bottom_status_bar_discord", move |s| {
+                        s.text_color(theme.colors.accent.foreground)
+                    }),
                 )
-                .group_hover_style("bottom_status_bar_discord", move |s| {
-                    s.text_color(theme.colors.accent.foreground)
-                }),
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(move |_this, _e: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    crate::view::platform_open::open_url_later(url, cx);
-                }),
-            )
-            .gitcomet_tooltip(theme, format!("Join the {name} Discord").into())
+                .gitcomet_tooltip(theme, label)
         });
 
-        let editions = crate::view::editions_url();
-        let free_badge = editions.map(|url| {
-            status_bar_chip(
-                "bottom_status_bar_free_badge",
-                theme.colors.accent.foreground,
-                ui_scale_percent,
-                theme,
-            )
-            .text_size(theme.ui_text(11.0))
-            .line_height(scaled_px(theme.metrics.ui_text(12.0)))
-            .font_weight(FontWeight::NORMAL)
-            .text_color(if theme.is_dark {
-                with_alpha(theme.colors.foreground.primary, 0.72)
-            } else {
-                theme.colors.foreground.secondary
-            })
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(move |_this, _e: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    crate::view::platform_open::open_url_later(url, cx);
-                }),
-            )
-            .gitcomet_tooltip(theme, format!("See {name} editions").into())
-            .child("FREE")
-        });
-
-        let pro_link = editions.map(|url| {
-            status_bar_chip(
-                "bottom_status_bar_pro_link",
-                theme.colors.accent.foreground,
-                ui_scale_percent,
-                theme,
-            )
-            .text_size(theme.ui_text(11.0))
-            .line_height(scaled_px(theme.metrics.ui_text(12.0)))
-            .text_color(theme.colors.foreground.secondary)
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(move |_this, _e: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    crate::view::platform_open::open_url_later(url, cx);
-                }),
-            )
-            .gitcomet_tooltip(theme, format!("See {name} Pro").into())
-            .child("Get Pro!")
-        });
-
-        // GPUI paints an SVG as a mask tinted by the text color, so the mark's
-        // own brand blue never reaches the screen. Apply that blue explicitly
-        // so the mark keeps its brand color regardless of the theme.
-        //
-        // The color lives on the link itself and the wordmark inherits it, so
-        // one `.hover_style()` on this stateful element tints the text. A style on the
-        // stateless child could not do it: gpui only repaints on hover for
-        // elements that carry state, so the child's own hover would compute a
-        // tint that never reaches the screen.
+        let mark_size = window.pixel_snap(scaled_px(BRAND_MARK_SIZE_PX));
         let brand = div()
             .id("bottom_status_bar_brand_link")
             .debug_selector(|| "bottom_status_bar_brand_link".to_string())
@@ -526,7 +553,7 @@ impl BarItemOwner for BottomStatusBarView {
             .text_color(theme.colors.foreground.secondary)
             .tab_index(0)
             .control_interaction(InteractionStyle::link(theme), InteractionState::default())
-            .child(brand_mark(scaled_px(14.0)))
+            .child(brand_mark(mark_size, "bottom_status_bar_brand_mark"))
             .child(
                 div()
                     .debug_selector(|| "bottom_status_bar_brand".to_string())
@@ -655,7 +682,12 @@ impl BarItemOwner for BottomStatusBarView {
                 .gitcomet_tooltip(theme, "Keyboard shortcuts".into()),
         );
         items.push(BuiltinBarItem::Zoom, zoom_button);
+        let chips = branding_chips(ui_scale_percent, theme)
+            .child(brand)
+            .child(version_link)
+            .children(cfg!(debug_assertions).then(|| dev_badge(ui_scale_percent, theme)));
         let branding = div()
+            .min_w_0()
             .flex()
             .items_center()
             .children(self.edition_strip.clone())
@@ -664,27 +696,20 @@ impl BarItemOwner for BottomStatusBarView {
                     // Branding chips want more air between them than the
                     // toggles, which read as one control group.
                     div()
+                        .min_w_0()
                         .flex()
                         .items_center()
-                        .gap(scaled_px(6.0))
                         .pl(scaled_px(6.0))
-                        .children(discord_badge)
-                        .children(free_badge)
-                        .children(pro_link)
-                        .child(brand)
-                        .child(version_link)
-                        .when(cfg!(debug_assertions), |row| {
-                            row.child(
-                                div()
-                                    .id("build_dev_badge")
-                                    .h(status_bar_item_height(ui_scale_percent, theme))
-                                    .flex()
-                                    .items_center()
-                                    .text_size(theme.ui_text(10.0))
-                                    .line_height(scaled_px(theme.metrics.ui_text(12.0)))
-                                    .child("DEV"),
-                            )
-                        }),
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(scaled_px(6.0))
+                                .children(discord_badge)
+                                .children(edition_link(window, ui_scale_percent, theme)),
+                        )
+                        .child(chips),
                 )
             });
         items.push(BuiltinBarItem::Branding, branding);
@@ -721,6 +746,7 @@ impl Render for BottomStatusBarView {
             )
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(scale.px(2.0))
@@ -733,6 +759,7 @@ impl Render for BottomStatusBarView {
             )
             .child(
                 div()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(scale.px(2.0))
@@ -749,26 +776,25 @@ impl Render for BottomStatusBarView {
 /// The product's mark beside its name: a branded mark keeps its own colours;
 /// GitComet's is the blue mask on the app icon's dark plate, so it looks the
 /// same on light and dark themes.
-fn brand_mark(size: Pixels) -> AnyElement {
+fn brand_mark(size: Pixels, selector: &'static str) -> AnyElement {
     if gitcomet_core::identity::current()
         .branding()
         .mark_svg
         .is_some()
     {
         gpui::img("brand/mark.svg")
+            .debug_selector(move || selector.into())
             .size(size)
             .flex_none()
             .into_any_element()
     } else {
         div()
+            .debug_selector(move || selector.into())
             .size(size)
             .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
             .rounded(size * 0.22)
             .bg(gpui::rgb(0x00131d))
-            .child(svg_icon("brand/mark.svg", gpui::rgb(0x5ac1fe), size * 0.78))
+            .child(svg_icon("brand/mark.svg", gpui::rgb(0x5ac1fe), size))
             .into_any_element()
     }
 }
