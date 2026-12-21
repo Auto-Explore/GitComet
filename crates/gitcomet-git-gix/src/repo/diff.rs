@@ -135,7 +135,11 @@ impl GixRepo {
         let Ok(key) = gix::path::into_bstr(path) else {
             return false;
         };
-        let key = gix::path::to_unix_separators_on_windows(key);
+        let key = if self.wsl_location().is_some() {
+            key
+        } else {
+            gix::path::to_unix_separators_on_windows(key)
+        };
         self.repo()
             .index_or_empty()
             .is_ok_and(|index| index.entry_by_path(key.as_ref()).is_none())
@@ -1904,8 +1908,20 @@ fn gix_revision_path_entry_optional<'repo>(
         Err(_) => return Ok(None),
     };
 
-    let Some(entry) = tree
-        .lookup_entry_by_path(path)
+    // Windows Path::components would split a literal backslash in a Git
+    // name and select an unrelated nested file from the old tree.
+    let lookup = if cfg!(windows)
+        && let Some(raw) = path.to_str().filter(|s| s.contains('\\'))
+        && repo
+            .workdir()
+            .and_then(gitcomet_core::wsl::routing_location)
+            .is_some()
+    {
+        tree.lookup_entry(raw.split('/').map(str::as_bytes))
+    } else {
+        tree.lookup_entry_by_path(path)
+    };
+    let Some(entry) = lookup
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix lookup_entry_by_path: {e}"))))?
     else {
         return Ok(None);

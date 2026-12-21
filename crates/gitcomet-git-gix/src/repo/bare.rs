@@ -59,7 +59,7 @@ fn native_path(root: &Path, flag: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn canonical_path(path: &Path) -> Result<PathBuf> {
-    path.canonicalize()
+    gitcomet_core::wsl::canonicalize_directory(path)
         .map(gitcomet_core::path_utils::strip_windows_verbatim_prefix)
         .map_err(Error::from)
 }

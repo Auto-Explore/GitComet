@@ -166,9 +166,18 @@ pub fn to_wsl_env_value(value: &str, distro: &str) -> Result<Option<String>, Oth
     else {
         return Ok(None);
     };
-    if inner.contains('\'') {
-        return Ok(None);
-    }
+    // Undo exactly shell_single_quote's encoding of an apostrophe in a
+    // path. Never try to parse a multi-word shell command as a filename.
+    let decoded;
+    let inner = if inner.contains('\'') {
+        decoded = inner.replace("'\"'\"'", "'");
+        if crate::text_utils::shell_single_quote(&decoded) != quoted {
+            return Ok(None);
+        }
+        &decoded
+    } else {
+        inner
+    };
     Ok(to_linux_path(inner, distro)?
         .map(|path| format!("{prefix}{}", crate::text_utils::shell_single_quote(&path))))
 }
@@ -329,24 +338,28 @@ pub fn wsl_own_failure(
     stderr: &[u8],
 ) -> Option<(String, bool)> {
     let own_exit = exit_code == Some(WSL_FAILED);
+    let mut fallback = None;
     for (bytes, from_stdout) in [(stderr, false), (stdout, true)] {
-        // Only wsl.exe writes UTF-16; in UTF-8 its text sits beside Git's.
-        let utf16 = decode_wsl_message(bytes);
-        let text = utf16
-            .clone()
+        let text = decode_wsl_message(bytes)
             .unwrap_or_else(|| String::from_utf8_lossy(bytes).trim().to_owned());
-        let named = match utf16 {
-            Some(_) => classify_wsl_message(&text) != WslFailure::Other,
-            None => {
-                let lower = text.to_ascii_lowercase();
-                lower.contains("wsl_e_") || lower.contains("execvpe")
-            }
-        };
-        if (own_exit || named) && !text.is_empty() {
+        // Git may print filenames such as execvpe.txt and WSL_E_*. Look
+        // for the diagnostic itself, in either encoding, even if a notice
+        // on the other stream was the first text we saw.
+        if text.lines().any(|line| {
+            let line = line.trim_start();
+            line.contains("Wsl/") && line.contains("/WSL_E_")
+                || (line.starts_with('<') || line.starts_with("WSL ("))
+                    && line.contains("WSL (")
+                    && line.contains("ERROR:")
+                    && line.contains("execvpe(")
+        }) {
             return Some((text, from_stdout));
         }
+        if own_exit && !text.is_empty() {
+            fallback.get_or_insert((text, from_stdout));
+        }
     }
-    own_exit.then(|| (String::new(), false))
+    own_exit.then(|| fallback.unwrap_or_default())
 }
 
 /// The message GitComet shows for a failed `wsl.exe`, naming the distribution.
@@ -541,7 +554,7 @@ where
     prepare_routed_command(command)
 }
 
-/// The path Windows opens for `relative`, a repository path, in the working
+/// The path Windows opens for a slash-separated Git path in the working
 /// tree at `workdir` on the WSL share; `None` elsewhere. The share shows a
 /// Linux name with a character Windows forbids (`: * ? " < > |`) with that
 /// character moved to U+F000 and up, so the path names it that way. The path
@@ -554,7 +567,8 @@ pub fn share_file_path(workdir: &Path, relative: &Path) -> Option<PathBuf> {
         .or_else(|| root.strip_prefix(r"\\"))?
         .trim_end_matches('\\');
     let mut full = format!(r"\\?\UNC\{root}");
-    for component in relative.to_str()?.split(['/', '\\']) {
+    // A literal backslash in a Git path names U+F05C on the share.
+    for component in relative.to_str()?.split('/') {
         match component {
             "" => continue,
             "." | ".." => return None,
@@ -570,7 +584,7 @@ pub fn share_file_path(workdir: &Path, relative: &Path) -> Option<PathBuf> {
 /// How the WSL share shows a character Windows forbids in a file name.
 fn share_char(ch: char) -> char {
     match ch {
-        ':' | '*' | '?' | '"' | '<' | '>' | '|' => {
+        '\u{1}'..='\u{1f}' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => {
             char::from_u32(0xF000 + u32::from(ch)).unwrap_or(ch)
         }
         other => other,
@@ -583,6 +597,52 @@ fn linux_char(ch: char) -> char {
         Some(original) if share_char(original) == ch => original,
         _ => ch,
     }
+}
+
+/// Windows may open a WSL directory by its substitute name but fail to
+/// query its final path. Resolve the prefix normally, then verify every
+/// remaining directory without following a link.
+pub fn canonicalize_directory(path: &Path) -> std::io::Result<PathBuf> {
+    let result = path.canonicalize();
+    #[cfg(windows)]
+    if result
+        .as_ref()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && routing_location(path).is_some()
+    {
+        use std::os::windows::fs::MetadataExt;
+        use std::path::Component;
+        let mut components = path.components().peekable();
+        let mut prefix = PathBuf::new();
+        while let Some(part) = components.peek() {
+            if part
+                .as_os_str()
+                .to_str()
+                .is_some_and(|s| s.chars().any(|c| linux_char(c) != c))
+            {
+                break;
+            }
+            prefix.push(part.as_os_str());
+            components.next();
+        }
+        if components.peek().is_none() {
+            return result;
+        }
+        let mut resolved = prefix.canonicalize()?;
+        for component in components {
+            let Component::Normal(name) = component else {
+                return result;
+            };
+            resolved.push(name);
+            let meta = resolved.symlink_metadata()?;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return result;
+            }
+        }
+        return Ok(resolved);
+    }
+    result
 }
 
 /// Whether `path`, a file on the WSL share, is executable in its
@@ -602,17 +662,17 @@ pub fn is_executable_in_distro(path: &Path) -> Option<bool> {
     let Ok(mut child) = command.spawn() else {
         return Some(false);
     };
-    let deadline = std::time::Instant::now() + crate::auth::askpass::git_command_timeout();
+    let deadline = crate::process::Deadline::after(crate::auth::askpass::git_command_timeout());
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Some(status.success()),
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Some(true);
+                let Some(remaining) = deadline.remaining() else {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Some(true);
+                };
+                std::thread::sleep(remaining.min(std::time::Duration::from_millis(10)));
             }
             Err(_) => return Some(false),
         }

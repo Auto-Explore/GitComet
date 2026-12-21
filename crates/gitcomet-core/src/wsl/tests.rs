@@ -122,6 +122,19 @@ fn quoted_editor_commands_keep_their_quotes() {
     );
     assert_eq!(to_wsl_env_value("true", "Ubuntu").unwrap(), None);
     assert_eq!(to_wsl_env_value("'it'\"'\"'s'", "Ubuntu").unwrap(), None);
+    let quote = crate::text_utils::shell_single_quote;
+    for prefix in ["", "sh "] {
+        let editor = format!(
+            "{prefix}{}",
+            quote(r"\\wsl$\Ubuntu\home\Pat's repo\edit me")
+        );
+        let expected = format!("{prefix}{}", quote("/home/Pat's repo/edit me"));
+        assert_eq!(to_wsl_env_value(&editor, "Ubuntu").unwrap(), Some(expected));
+    }
+    assert_eq!(
+        to_wsl_env_value(r"sh 'C:\edit' 'extra'", "Ubuntu").unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -301,6 +314,20 @@ fn git_in_a_share_folder_runs_in_its_distribution() {
 fn windows_opens_linux_names_through_the_shares_substitute_characters() {
     let workdir = Path::new(r"\\wsl.localhost\Ubuntu\home\me\repo");
     let open = |relative: &str| share_file_path(workdir, Path::new(relative));
+    assert!(
+        open(r"foo\bar")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("repo\\foo\u{F05C}bar")
+    );
+    assert!(
+        open("foo/bar")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with(r"repo\foo\bar")
+    );
     assert_eq!(
         open("docs/a:b?.txt"),
         Some(PathBuf::from(
@@ -377,6 +404,19 @@ fn only_wsl_itself_failing_counts_as_a_wsl_failure() {
         Some((String::new(), false))
     );
     let named = "Error code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND";
+    let git = "fatal: path 'execvpe.txt' does not exist in 'HEAD'";
+    let conflict = b"CONFLICT (content): Merge conflict in WSL_E_test";
+    assert_eq!(wsl_own_failure(Some(128), conflict, git.as_bytes()), None);
+    assert_eq!(wsl_own_failure(Some(1), conflict, &utf16(git)), None);
+    assert_eq!(
+        wsl_own_failure(Some(WSL_FAILED), named.as_bytes(), notice.as_bytes()),
+        Some((named.to_owned(), true))
+    );
+    let missing = "<3>WSL (3502 - Relay) ERROR: CreateProcessCommon:881: execvpe(git) failed: No such file or directory";
+    assert_eq!(
+        wsl_own_failure(Some(1), b"", missing.as_bytes()),
+        Some((missing.to_owned(), false))
+    );
     assert_eq!(
         wsl_own_failure(Some(1), named.as_bytes(), b""),
         Some((named.to_owned(), true))
@@ -389,6 +429,13 @@ fn only_wsl_itself_failing_counts_as_a_wsl_failure() {
 
 #[test]
 fn a_folder_with_a_name_windows_forbids_keeps_its_linux_name() {
+    let name = "/tmp/repo\\with\ttab\nand\u{1f}control";
+    let share = from_wsl_output(name, "Ubuntu").unwrap();
+    assert_eq!(
+        share,
+        "\\\\wsl.localhost\\Ubuntu\\tmp\\repo\u{f05c}with\u{f009}tab\u{f00a}and\u{f01f}control"
+    );
+    assert_eq!(parse_wsl_path(&share).unwrap().linux_path, name);
     let location = parse_wsl_path("\\\\wsl.localhost\\Ubuntu\\home\\me\\proj\u{F03A}v2").unwrap();
     assert_eq!(location.linux_path, "/home/me/proj:v2");
     assert_eq!(

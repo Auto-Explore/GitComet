@@ -5,6 +5,7 @@ use super::{Reply, invalid};
 use serde::{Serialize, de::DeserializeOwned};
 use std::io;
 mod blame;
+mod stats;
 
 const STATS: u8 = 0;
 const BLAME_TABLE: u8 = 1;
@@ -36,7 +37,7 @@ pub(super) fn encode_reply(reply: &Reply, limit: usize) -> io::Result<Vec<u8>> {
 
 pub(super) fn decode_reply(bytes: &[u8], limit: usize) -> io::Result<Reply> {
     match bytes.split_last() {
-        Some((&STATS, body)) => decode(body).map(Reply::Stats),
+        Some((&STATS, body)) => stats::decode_reply(body),
         Some((&BLAME_TABLE, body)) => blame::decode(body, limit).map(Reply::Blame),
         Some((&UNAVAILABLE, [])) => Ok(Reply::Unavailable),
         _ => Err(invalid()),

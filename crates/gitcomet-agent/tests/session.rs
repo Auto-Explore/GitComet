@@ -5,30 +5,38 @@ use gitcomet_core::agent::{
 use gitcomet_core::domain::BlameSource;
 use std::{path::Path, process::Command};
 
+fn run_git(root: &Path, args: &[&str]) {
+    assert!(
+        gitcomet_core::wsl::git_command_in(root, args.iter().copied())
+            .unwrap()
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+fn commit_all(root: &Path) {
+    run_git(root, &["add", "-A"]);
+    run_git(
+        root,
+        &[
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "initial",
+        ],
+    );
+}
+
 fn fixture(root: &Path) {
-    let git = |args: &[&str]| {
-        assert!(
-            gitcomet_core::wsl::git_command_in(root, args.iter().copied())
-                .unwrap()
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    git(&["init", "-q"]);
+    run_git(root, &["init", "-q"]);
     std::fs::write(root.join("sample"), "hello\n").unwrap();
-    git(&["add", "sample"]);
-    git(&[
-        "-c",
-        "user.name=Tester",
-        "-c",
-        "user.email=test@example.com",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "initial",
-    ]);
+    commit_all(root);
     std::fs::write(root.join("sample"), "hello\nworld\n").unwrap();
 }
 
@@ -177,6 +185,38 @@ fn watch_reports_external_edits_and_stops_on_eof() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn agent_prefers_the_git_name_over_a_windows_join_in_each_revision() {
+    use gitcomet_core::domain::DiffArea;
+    use gitcomet_git_gix::AgentReader;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/item"), "nested\n").unwrap();
+    commit_all(root);
+    let reader = AgentReader::open(root).unwrap();
+    let check = |path: &str, source, expected| {
+        let Reply::Blame(lines) = reader.execute(Request::Blame(path.into(), source)) else {
+            panic!("missing blame for {path:?}")
+        };
+        assert_eq!(lines[0].line, expected);
+    };
+    let worktree = BlameSource::WorkingTree(DiffArea::Unstaged);
+    check(r"src\item", worktree.clone(), "nested");
+    std::fs::write(root.join(r"src\item"), "literal\n").unwrap();
+    check(r"src\item", worktree, "literal");
+    commit_all(root);
+    check(r"src\item", BlameSource::Revision(None), "literal");
+    check("src/item", BlameSource::Revision(None), "nested");
+    check(
+        r"src\item",
+        BlameSource::Revision(Some("HEAD~1".into())),
+        "nested",
+    );
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
@@ -203,6 +243,109 @@ fn live_wsl_literal_backslash_in_status() {
     std::fs::write(root.join("foo/bar"), "nested\n").unwrap();
     let err = repo.status(&cancel).unwrap_err();
     assert!(err.to_string().contains("cannot distinguish WSL paths"));
+    // The full stats RPC bypasses routed status and can encounter the
+    // same collision while deserializing the Linux map.
+    let err = repo.uncommitted_line_stats(&cancel).unwrap_err();
+    assert!(err.to_string().contains("cannot distinguish WSL paths"));
+    for (name, text) in [(r"foo\bar", "first"), ("foo/bar", "nested")] {
+        let lines = repo
+            .blame_worktree_file(Path::new(name), gitcomet_core::domain::DiffArea::Unstaged)
+            .unwrap();
+        assert_eq!(lines[0].line, text);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_diff_reads_both_sides_of_the_same_git_path() {
+    use gitcomet_core::{
+        domain::{DiffArea, DiffTarget, FileDiffTextSource},
+        services::{CancellationToken, GitBackend},
+    };
+    use gitcomet_git_gix::GixBackend;
+
+    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let root = dir.path();
+    fixture(root);
+    std::fs::create_dir(root.join("foo")).unwrap();
+    std::fs::write(root.join("foo/bar"), "nested\n").unwrap();
+    commit_all(root);
+    let repo = GixBackend.open(root).unwrap();
+    let diff = |area| {
+        let target = DiffTarget::working_tree(r"foo\bar".into(), area);
+        let d = repo
+            .diff_file_text(&target, None, &CancellationToken::new())
+            .unwrap()
+            .unwrap();
+        let read = |s: FileDiffTextSource| std::fs::read_to_string(&s.path).unwrap();
+        (d.old_source.map(read), d.new_source.map(read))
+    };
+    assert_eq!(
+        diff(DiffArea::Unstaged),
+        (Some("nested\n".into()), Some("nested\n".into()))
+    );
+    let file = root.join("foo\u{f05c}bar");
+    std::fs::write(&file, "literal\n").unwrap();
+    commit_all(root);
+    std::fs::write(&file, "changed\n").unwrap();
+    let changed = (Some("literal\n".into()), Some("changed\n".into()));
+    assert_eq!(diff(DiffArea::Unstaged), changed);
+    run_git(root, &["add", "-A"]);
+    assert_eq!(diff(DiffArea::Staged), changed);
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(diff(DiffArea::Unstaged), (Some("changed\n".into()), None));
+    run_git(root, &["add", "-A"]);
+    assert_eq!(diff(DiffArea::Staged), (Some("literal\n".into()), None));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_substitute_characters_in_repository_root() {
+    use gitcomet_core::{
+        services::{CancellationToken, GitBackend},
+        wsl,
+    };
+    use gitcomet_git_gix::GixBackend;
+
+    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let parent = wsl::routing_location(dir.path()).unwrap();
+    let root = dir
+        .path()
+        .join("repo\u{f03a}one\u{f05c}two\u{f009}\u{f00a}end");
+    let location = wsl::routing_location(&root).unwrap();
+    assert_eq!(
+        location.linux_path,
+        format!("{}/repo:one\\two\t\nend", parent.linux_path)
+    );
+    assert!(
+        wsl::wsl_command(&location.distro, "mkdir")
+            .arg(&location.linux_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fixture(&root);
+    assert!(wsl::canonicalize_directory(&root.join("missing")).is_err());
+    let repo = GixBackend.open(&root).unwrap();
+    let cancel = CancellationToken::new();
+    assert!(repo.staged_status(&cancel).unwrap().is_empty());
+    assert_eq!(repo.status(&cancel).unwrap().unstaged.len(), 1);
+    let (mut child, connection) = gitcomet_core::agent::wsl_launcher(&location, Mode::Read)
+        .unwrap()
+        .spawn()
+        .unwrap();
+    let (mut input, mut output) = connection.connect().unwrap();
+    write_frame(&mut output, &Request::Stats(None)).unwrap();
+    let Reply::Stats(stats) = read_reply(&mut input).unwrap() else {
+        panic!("missing stats")
+    };
+    assert_eq!(stats.unstaged[Path::new("sample")].additions, Some(1));
+    drop(output);
+    assert!(child.0.wait().unwrap().success());
+    drop(repo);
+    dir.close().unwrap();
 }
 
 #[cfg(windows)]

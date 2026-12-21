@@ -47,15 +47,16 @@ impl GixRepo {
         if !output.status.success() {
             return Err(git_command_failed_error(ROUTED_STATUS, output));
         }
-        parse_porcelain_v2_status(&output.stdout).map(Some)
+        parse_status(&output.stdout, staged_only).map(Some)
     }
 }
 
 /// `git status --porcelain=v2 -z` as a [`RepoStatus`], ordered and with
 /// conflicted paths only in the unstaged list, as the in-process status is.
-pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
+fn parse_status(output: &[u8], staged_only: bool) -> Result<RepoStatus> {
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
+    let mut skipped_worktree_change = false;
     let mut records = output.split(|&byte| byte == 0);
     while let Some(record) = records.next() {
         let Some(&kind) = record.first() else {
@@ -70,8 +71,13 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
                     records.next();
                 }
                 let xy = head[1].as_bytes();
-                let Some(path) = representable_path(path) else {
-                    continue;
+                let path = match path_buf_from_git_bytes(path, ROUTED_STATUS) {
+                    Ok(path) => path,
+                    Err(_) if xy[0] == b'.' => {
+                        skipped_worktree_change = true;
+                        continue;
+                    }
+                    Err(_) => return Err(unrepresentable_change("a staged change")),
                 };
                 let submodule = submodule_changes_field(head[2].as_bytes())
                     .filter(|changes| *changes != SubmoduleChanges::default());
@@ -85,9 +91,8 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
             b'u' => {
                 let (head, path) = split_fields(record, 10)?;
                 let conflict = conflict_kind(head[1].as_bytes());
-                let Some(path) = representable_path(path) else {
-                    continue;
-                };
+                let path = path_buf_from_git_bytes(path, ROUTED_STATUS)
+                    .map_err(|_| unrepresentable_change("a merge conflict"))?;
                 unstaged.push(entry(path, FileStatusKind::Conflicted, conflict, None));
             }
             b'?' => {
@@ -95,13 +100,19 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
                 // status names it without.
                 let path = record.get(2..).unwrap_or_default();
                 let path = path.strip_suffix(b"/").unwrap_or(path);
-                let Some(path) = representable_path(path) else {
+                let Ok(path) = path_buf_from_git_bytes(path, ROUTED_STATUS) else {
+                    skipped_worktree_change = true;
                     continue;
                 };
                 unstaged.push(entry(path, FileStatusKind::Untracked, None, None));
             }
             _ => {}
         }
+    }
+    // Keep representable worktree entries visible, but never report a
+    // clean worktree just because all its changes had non-UTF-8 names.
+    if !staged_only && skipped_worktree_change && unstaged.is_empty() {
+        return Err(unrepresentable_change("a worktree change"));
     }
     // Windows Path equality folds slash and backslash. Check before dedup
     // and before the two lists can be joined by path in the UI.
@@ -134,10 +145,10 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
     })
 }
 
-/// A path Git printed, or `None` for a Linux name that is not UTF-8, which
-/// Windows cannot hold: that one entry is left out, not the whole status.
-fn representable_path(path: &[u8]) -> Option<PathBuf> {
-    path_buf_from_git_bytes(path, ROUTED_STATUS).ok()
+fn unrepresentable_change(kind: &str) -> Error {
+    Error::new(ErrorKind::Backend(format!(
+        "Windows cannot display {kind} with a non-UTF-8 filename. Inspect it with git status inside WSL."
+    )))
 }
 
 /// The first `count` space-separated fields after the record type, and the
@@ -197,6 +208,10 @@ fn entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
+        parse_status(output, false)
+    }
 
     fn status(records: &[&str]) -> RepoStatus {
         let mut bytes = Vec::new();
@@ -336,6 +351,23 @@ mod tests {
     fn a_truncated_record_is_an_error() {
         assert!(parse_porcelain_v2_status(b"1 M. N... 100644\0").is_err());
         assert!(parse_porcelain_v2_status(b"").unwrap().unstaged.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn non_utf8_changes_do_not_hide_a_commit_conflict_or_dirty_worktree() {
+        let dirty = b"1 .M N... 100644 100644 100644 a b bad\xff\0";
+        assert!(parse_status(dirty, false).is_err());
+        assert!(parse_status(dirty, true).unwrap().staged.is_empty());
+        for records in [
+            &b"1 A. N... 000000 100644 100644 a b bad\xff\0? visible\0"[..],
+            &b"u UU N... 100644 100644 100644 100644 a b c bad\xff\0"[..],
+        ] {
+            for staged_only in [false, true] {
+                let err = parse_status(records, staged_only).unwrap_err();
+                assert!(err.to_string().contains("non-UTF-8"));
+            }
+        }
     }
 
     #[cfg(windows)]

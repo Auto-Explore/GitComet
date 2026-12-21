@@ -1,10 +1,10 @@
-use super::GixRepo;
+use super::{GixRepo, operation_guards::relative};
 use gitcomet_core::agent::{
     Launcher, Mode, Reply, Request, Session, read_reply, write_frame, wsl_launcher,
 };
 use gitcomet_core::domain::{BlameSource, RepoStatus, UncommittedLineStats};
 use gitcomet_core::services::{BlameLine, CancellationToken};
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
@@ -12,10 +12,6 @@ use std::time::Duration;
 /// operation lease around each RPC. Do not initialize a second set of
 /// coordination files in the distribution or expose mutation methods.
 pub struct AgentReader(GixRepo);
-
-fn relative(path: &Path) -> bool {
-    !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
-}
 
 impl AgentReader {
     pub fn open(root: &Path) -> gitcomet_core::services::Result<Self> {
@@ -38,11 +34,18 @@ impl AgentReader {
             Request::Stats(Some(entries)) if entries.iter().all(|e| relative(&e.path)) => repo
                 .line_stats_for_entries_impl(&entries, &token)
                 .map(Reply::Stats),
-            Request::Blame(path, source) if relative(&path) => match source {
-                BlameSource::Revision(rev) => repo.blame_file_impl(&path, rev.as_deref()),
-                BlameSource::WorkingTree(area) => repo.blame_worktree_file_impl(&path, area),
+            Request::Blame(path, source) if relative(&path) => {
+                let revision = match &source {
+                    BlameSource::Revision(rev) => Some(rev.as_deref().unwrap_or("HEAD")),
+                    BlameSource::WorkingTree(_) => None,
+                };
+                let path = repo.windows_joined_path(&path, revision).unwrap_or(path);
+                match source {
+                    BlameSource::Revision(rev) => repo.blame_file_impl(&path, rev.as_deref()),
+                    BlameSource::WorkingTree(area) => repo.blame_worktree_file_impl(&path, area),
+                }
+                .map(Reply::Blame)
             }
-            .map(Reply::Blame),
             _ => return Reply::Unavailable,
         };
         // A separate native application could have replaced the repository.
@@ -106,7 +109,7 @@ impl Worker {
                     let Ok(reply) = read_reply(&mut input) else {
                         break;
                     };
-                    if tx.send(reply).is_err() {
+                    if !request.accepts(&reply) || tx.send(reply).is_err() {
                         break;
                     }
                 }
@@ -122,12 +125,15 @@ impl Worker {
 
     fn call(&self, request: Request, cancel: &CancellationToken) -> Option<Reply> {
         self.requests.send(request).ok()?;
-        // Keep the 30 second timeout, but poll cancellation during a slow RPC.
-        for _ in 0..3000 {
+        let deadline = gitcomet_core::process::Deadline::after(Duration::from_secs(30));
+        while let Some(remaining) = deadline.remaining() {
             if cancel.is_cancelled() {
                 break;
             }
-            match self.replies.recv_timeout(Duration::from_millis(10)) {
+            match self
+                .replies
+                .recv_timeout(remaining.min(Duration::from_millis(10)))
+            {
                 Ok(reply) => return Some(reply),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => (),
@@ -219,12 +225,9 @@ impl GixRepo {
         source: &BlameSource,
         cancel: &CancellationToken,
     ) -> gitcomet_core::services::Result<Option<Vec<BlameLine>>> {
-        let request = || {
-            Some(Request::Blame(
-                path.to_str()?.replace('\\', "/").into(),
-                source.clone(),
-            ))
-        };
+        // As with status, preserve Git's exact repository-relative name.
+        // Rewriting a literal backslash can blame a different tracked file.
+        let request = || Some(Request::Blame(path.to_str()?.into(), source.clone()));
         Ok(
             match finish_reply(self.agent_request(request, cancel), cancel)? {
                 Some(Reply::Blame(lines)) => Some(lines),
