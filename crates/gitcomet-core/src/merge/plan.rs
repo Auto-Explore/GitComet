@@ -481,11 +481,6 @@ impl MergeBlock {
         self.selection.clear();
         self.manual_content = Some(content);
     }
-
-    pub fn reset_to_automatic(&mut self) {
-        self.manual_content = None;
-        self.selection = self.automatic_selection.clone();
-    }
 }
 
 /// Complete shared plan used by aligned views and merge rendering.

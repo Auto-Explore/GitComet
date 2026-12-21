@@ -9,10 +9,7 @@
 //! in registration order, and a deep handler calling `stop_propagation` there
 //! would skip the bubble phase entirely.
 
-use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Style,
-    Window, px,
-};
+use gpui::{App, Window};
 
 /// Runs `install` from `paint`, for every frame it is painted in, so whatever
 /// listeners it registers are window-level rather than hitbox-gated.
@@ -27,59 +24,15 @@ impl WindowRootHook {
 }
 
 impl gpui::IntoElement for WindowRootHook {
-    type Element = Self;
+    type Element = crate::paint_hook::PaintHookElement<Self>;
 
     fn into_element(self) -> Self::Element {
-        self
+        crate::paint_hook::PaintHookElement(self)
     }
 }
 
-impl Element for WindowRootHook {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = px(0.0).into();
-        style.size.height = px(0.0).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        _cx: &mut App,
-    ) {
+impl crate::paint_hook::PaintHook for WindowRootHook {
+    fn paint(&mut self, window: &mut Window, _cx: &mut App) {
         (self.install)(window);
     }
 }

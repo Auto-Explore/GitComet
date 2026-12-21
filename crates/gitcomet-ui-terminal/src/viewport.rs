@@ -19,10 +19,9 @@ use gitcomet_ui_kit::theme::{AppTheme, ThemeGeneration};
 use gitcomet_ui_kit::{Scrollbar, ScrollbarAxis, ScrollbarDriver};
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Element, ElementId, Entity, FocusHandle, FontWeight, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ShapedLine, Style, WeakEntity, Window, div, point, px,
-    size,
+    App, Bounds, Entity, FocusHandle, FontWeight, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ShapedLine, WeakEntity, Window, div,
+    point, px, size,
 };
 use palette::IntoColor;
 use std::time::{Duration, Instant};
@@ -231,60 +230,16 @@ struct TerminalSelectionTracker {
     view: Entity<TerminalViewportView>,
 }
 
-impl IntoElement for TerminalSelectionTracker {
-    type Element = Self;
+impl gpui::IntoElement for TerminalSelectionTracker {
+    type Element = gitcomet_ui_kit::paint_hook::PaintHookElement<Self>;
 
     fn into_element(self) -> Self::Element {
-        self
+        gitcomet_ui_kit::paint_hook::PaintHookElement(self)
     }
 }
 
-impl Element for TerminalSelectionTracker {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = px(0.0).into();
-        style.size.height = px(0.0).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+impl gitcomet_ui_kit::paint_hook::PaintHook for TerminalSelectionTracker {
+    fn paint(&mut self, window: &mut Window, cx: &mut App) {
         if self.view.read(cx).focus_handle.is_focused(window) {
             let view = self.view.clone();
             let window_handle = window.window_handle();

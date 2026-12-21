@@ -81,7 +81,6 @@ rustix = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_wgpu = { workspace = true }
-x11-clipboard = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 metal = { workspace = true }

@@ -454,52 +454,6 @@ fn same_table_presentation(old: &MarkdownPreviewRow, new: &MarkdownPreviewRow) -
 
 // ── Internal helpers ────────────────────────────────────────────────────
 
-/// Change flags (1 added, 2 removed, both modified) for up to 240 buckets
-/// spanning the longest of `documents`.
-pub fn scrollbar_bucket_flags(documents: &[&MarkdownPreviewDocument]) -> Vec<u8> {
-    let max_len = documents
-        .iter()
-        .map(|document| document.rows.len())
-        .max()
-        .unwrap_or(0);
-    if max_len == 0 {
-        return Vec::new();
-    }
-
-    let bucket_count = 240usize.min(max_len);
-    let mut buckets = vec![0u8; bucket_count];
-
-    for document in documents {
-        let len = document.rows.len();
-        for (row_ix, row) in document.rows.iter().enumerate() {
-            // row_ix < len, so the bucket is always in range.
-            buckets[(row_ix * bucket_count) / len] |=
-                scrollbar_flag_for_change_hint(row.change_hint);
-        }
-    }
-
-    buckets
-}
-
-/// Change flags for 240 buckets of a scroll content `content_height` tall, from
-/// changes measured at `(top, bottom, flag)`.
-pub fn scrollbar_bucket_flags_for_extents(
-    extents: &[(f32, f32, u8)],
-    content_height: f32,
-) -> Vec<u8> {
-    const BUCKETS: usize = 240;
-    let mut buckets = [0u8; BUCKETS];
-    for &(top, bottom, flag) in extents {
-        let bucket = |y: f32| ((y / content_height).clamp(0.0, 1.0) * BUCKETS as f32) as usize;
-        let first = bucket(top).min(BUCKETS - 1);
-        let last = bucket(bottom).clamp(first, BUCKETS - 1);
-        for cell in &mut buckets[first..=last] {
-            *cell |= flag;
-        }
-    }
-    buckets.to_vec()
-}
-
 pub fn scrollbar_flag_for_change_hint(hint: MarkdownChangeHint) -> u8 {
     match hint {
         MarkdownChangeHint::None => 0,

@@ -40,6 +40,7 @@ pub mod linux_gui_env;
 pub mod menu;
 pub mod menu_placement;
 mod minimap;
+pub mod paint_hook;
 pub mod press_gesture;
 mod scrollbar;
 pub mod search_keys;

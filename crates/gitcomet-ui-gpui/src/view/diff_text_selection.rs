@@ -136,60 +136,16 @@ pub(super) struct DiffTextSelectionTracker {
     pub(super) view: crate::view::markdown_interaction::MarkdownInteraction,
 }
 
-impl IntoElement for DiffTextSelectionTracker {
-    type Element = Self;
+impl gpui::IntoElement for DiffTextSelectionTracker {
+    type Element = gitcomet_ui_kit::paint_hook::PaintHookElement<Self>;
 
     fn into_element(self) -> Self::Element {
-        self
+        gitcomet_ui_kit::paint_hook::PaintHookElement(self)
     }
 }
 
-impl Element for DiffTextSelectionTracker {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = px(0.0).into();
-        style.size.height = px(0.0).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        _cx: &mut App,
-    ) {
+impl gitcomet_ui_kit::paint_hook::PaintHook for DiffTextSelectionTracker {
+    fn paint(&mut self, window: &mut Window, _cx: &mut App) {
         let view_for_move = self.view.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
             if phase != gpui::DispatchPhase::Bubble {
@@ -217,60 +173,16 @@ pub(super) struct ConflictRowSelectionTracker {
     pub(super) view: Entity<DiffRenderer>,
 }
 
-impl IntoElement for ConflictRowSelectionTracker {
-    type Element = Self;
+impl gpui::IntoElement for ConflictRowSelectionTracker {
+    type Element = gitcomet_ui_kit::paint_hook::PaintHookElement<Self>;
 
     fn into_element(self) -> Self::Element {
-        self
+        gitcomet_ui_kit::paint_hook::PaintHookElement(self)
     }
 }
 
-impl Element for ConflictRowSelectionTracker {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = px(0.0).into();
-        style.size.height = px(0.0).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+impl gitcomet_ui_kit::paint_hook::PaintHook for ConflictRowSelectionTracker {
+    fn paint(&mut self, window: &mut Window, cx: &mut App) {
         let selecting = self
             .view
             .read(cx)

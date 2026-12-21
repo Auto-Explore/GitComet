@@ -128,10 +128,6 @@ impl GitHookOperationStatus {
     pub fn is_active(self) -> bool {
         matches!(self, Self::Running | Self::Cancelling)
     }
-
-    pub fn is_warning(self) -> bool {
-        matches!(self, Self::SucceededWithHookFailure | Self::Cancelled)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

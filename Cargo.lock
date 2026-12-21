@@ -2929,7 +2929,6 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-rust",
  "url",
- "x11-clipboard",
 ]
 
 [[package]]

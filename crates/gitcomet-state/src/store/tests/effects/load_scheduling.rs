@@ -417,59 +417,6 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn diff_file_text(
             &self,
             _target: &DiffTarget,
@@ -483,67 +430,33 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
             cancellation.check_cancelled()?;
             Ok(result)
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes_with_submodules(
-            &self,
-            _paths: &[&Path],
-            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _target: gitcomet_core::submodule_checkout::DiscardTarget,
-        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     let base_guard = tempfile::tempdir().expect("create tempdir");
@@ -648,59 +561,6 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn conflict_file_stages(&self, _path: &Path) -> Result<Option<ConflictFileStages>> {
             self.stage_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
@@ -712,67 +572,33 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
         ) -> Result<Option<ConflictSession>> {
             Ok(Some(self.session.clone()))
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes_with_submodules(
-            &self,
-            _paths: &[&Path],
-            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _target: gitcomet_core::submodule_checkout::DiscardTarget,
-        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     let base_guard = tempfile::tempdir().expect("create tempdir");
@@ -897,59 +723,6 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn conflict_file_stages(&self, _path: &Path) -> Result<Option<ConflictFileStages>> {
             self.stage_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
@@ -961,67 +734,33 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
         ) -> Result<Option<ConflictSession>> {
             Ok(Some(self.session.clone()))
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes_with_submodules(
-            &self,
-            _paths: &[&Path],
-            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _target: gitcomet_core::submodule_checkout::DiscardTarget,
-        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     let base_guard = tempfile::tempdir().expect("create tempdir");
@@ -1158,59 +897,6 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn conflict_file_stages(&self, _path: &Path) -> Result<Option<ConflictFileStages>> {
             self.stage_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
@@ -1222,67 +908,33 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
         ) -> Result<Option<ConflictSession>> {
             Ok(Some(self.session.clone()))
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes_with_submodules(
-            &self,
-            _paths: &[&Path],
-            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _target: gitcomet_core::submodule_checkout::DiscardTarget,
-        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     let _trace_lock = MERGETOOL_TRACE_TEST_LOCK
@@ -1414,59 +1066,6 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn conflict_file_stages(&self, _path: &Path) -> Result<Option<ConflictFileStages>> {
             Ok(Some(self.stages.clone()))
         }
@@ -1477,67 +1076,33 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
         ) -> Result<Option<ConflictSession>> {
             Ok(Some(self.session.clone()))
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes_with_submodules(
-            &self,
-            _paths: &[&Path],
-            _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
-            _target: gitcomet_core::submodule_checkout::DiscardTarget,
-        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     fn trace_line_count(text: &str) -> usize {
