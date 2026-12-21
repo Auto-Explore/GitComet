@@ -388,7 +388,7 @@ pub(super) fn panel(
             .when(count > 0, |b| {
                 b.gitcomet_overlay_tooltip(
                     theme,
-                    "Fetch each repository once without moving local branches".into(),
+                    "Use each repository’s fetch and pruning settings without pulling".into(),
                 )
             })
     };

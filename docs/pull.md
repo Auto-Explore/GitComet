@@ -2,6 +2,9 @@
 
 Pull integrates one upstream branch and, by default, fetches only that branch; Fetch All updates the configured remote refs and performs optional pruning.
 
+To review and fast-forward several local branches across repositories and
+linked worktrees, use [Workspace Synchronizer](workspace-overview.md).
+
 ## Branch selection
 
 The Pull modes need the checked-out branch's upstream to be a fetched branch on a

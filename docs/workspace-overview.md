@@ -1,90 +1,119 @@
-# Workspace Overview
+# Workspace Synchronizer
 
-The workspace overview shows the sync state of every repository in a window's
-workspace on one screen, and fetches them all in one action.
+Workspace Synchronizer lets you fetch repositories in the current window or review and fast-forward their local branches together.
 
-## Opening it
+Click the workspace name in the title bar and choose **Synchronizer**. You can
+also choose **Workspace Synchronizer** in the app menu or command palette. The
+picker shows how many tabs are ahead or behind. The commands require at least
+one repository tab.
 
-- **Workspace overview** in the app menu.
-- **Overview** in the workspace picker, which the workspace name in the title
-  bar opens. While repositories are behind or ahead it reads, for example,
-  "Overview · 2 to sync".
-- **Workspace Overview** and **Fetch All Repositories in Workspace** in the command palette.
+## Choose what to update
 
-The entries are off, with a reason, while the window has no repository open.
+- **Fetch all** starts immediately. It uses each repository's configured fetch
+  mappings and pruning settings without pulling or checking out files. Custom
+  mappings can update local refs. Pruning can remove missing upstreams. The
+  command palette also offers **Fetch All Repositories in Workspace**.
+- **Update all branches…** fetches branch information and opens a review. This
+  fetch does not prune refs or fetch tags. The preview leaves local branches,
+  upstream settings and working files untouched.
 
-## Rows
+Both actions include tabs [parked by the resource budget](repository-resource-budget.md)
+and tabs you have yet to open. The branch review groups tabs that share a Git
+directory and includes every local branch, even branches checked out in linked
+worktrees **outside the workspace**. GitComet does not scan other saved workspaces.
 
-There is one row per repository tab, in tab order. Each row shows:
+## Review and fast-forward
 
-- The repository's name and its current branch.
-- Commits behind (↓) and ahead (↑) of the branch's upstream, or "in sync".
-- How many files have uncommitted changes.
-- The last fetch: what it changed, such as "2 updated, 1 new branch, 1 pruned,
-  3 tags", or "Up to date", and how long ago. A fetch by automatic fetch shows
-  only its time. "Not fetched this session" means the counts are as old as the
-  last fetch before GitComet started.
+1. Choose **Update all branches…**. Expand a repository to see local branches,
+   their upstreams, worktree paths and the outcome of each check.
+2. Review the checked rows. GitComet selects tracked branches that can advance
+   directly to the fetched commit. Clear individual checkboxes or use the
+   repository and header checkboxes to change the selection in bulk.
+3. For a branch without an upstream, check **Set upstream and fast-forward**
+   only if you want to track the suggested branch. GitComet offers this choice
+   when it can verify a single same-name match across all remotes and a safe
+   fast-forward. Bulk selection never opts into a suggested upstream.
+4. Check the footer for how many worktrees and upstreams will change. Choose
+   **Fast-forward** with the displayed branch count. GitComet rechecks the
+   local branch, its remote-tracking ref and any affected worktrees before
+   each update. It uses the commit you reviewed. Run another preview to pick
+   up commits pushed to the server since the last fetch.
+5. Review the results. **Open worktree** opens the listed checkout.
+   **Open repository** opens the repository on its current branch. Neither
+   action retries the update or switches branches. After resolving a problem,
+   choose **Preview again** in the results, or go **Back** to start a new review.
 
-Where counts do not apply, the row says why instead:
+A fast-forward moves a branch to a later commit that contains its entire
+history. GitComet updates inactive branches without checking them out. For a
+checked-out branch it also updates files in every checkout of that branch.
+Unrelated staged, unstaged and untracked changes stay in place. GitComet
+doesn't stash changes, create merge commits, rebase or push.
 
-| State | Meaning |
+A skipped branch leaves other eligible branches in the queue. **Cancel** skips
+pending work and lets updates already writing files finish. Completed changes
+stay in place. **Close** or Esc hides the dialog. Reopen it to see progress or
+the review. Starting a new fetch from the palette replaces a closed, idle review.
+
+## Understand a result
+
+| Result | What to do |
 | --- | --- |
-| detached | HEAD is not on a branch. |
-| no commits | The branch has no commits yet. |
-| no upstream | The branch tracks no remote branch. |
-| fetch failed | The last fetch failed. The reason is in the ⓘ tooltip. |
-| cannot read | The folder is missing or Git could not read it. The reason is in the tooltip. |
+| Up to date | The local and fetched commits match. |
+| Ahead | The local branch already contains the fetched commits. Review your local commits before pushing. |
+| Diverged | Both sides have commits. Open the repository or worktree to decide how to integrate them. |
+| Skipped | Read the reason on the row. Hover for the full text. Resolve overlapping edits, finish an in-progress Git operation or check the upstream, then preview again. |
+| Not selected | The branch was left out of the confirmed selection. |
+| Updated · upstream not set | The branch advanced. Open its repository to finish configuring tracking for this branch. |
+| Recovery required | Open the worktree and inspect the files. Preview again to see the recovery options. |
 
-The order button switches between tab order and **Needs attention first**:
-failed rows, then rows behind, then rows ahead, then rows with uncommitted
-files.
+GitComet skips branches when it cannot verify a fresh remote tip, when a tip
+or checkout has changed since review, or when incoming files could overwrite
+local work. Unsaved changes in a GitComet editor in any affected worktree
+cause the entire branch to be skipped. Save them before confirming. Detached
+and unborn checkouts have no branch tip to advance.
 
-The arrow keys move the selection, Home and End jump to the ends, and Enter or a
-click opens the repository's tab.
+Open sparse checkouts and worktrees with incoming changes to populated
+submodules to update them manually. Use [git-annex](git-annex.md) for adjusted
+branches, their active base branches and the git-annex metadata branch.
 
-## Row actions
+### Recover an interrupted update
 
-- **Fetch** fetches that repository. While **Fetch all** runs, it joins the
-  batch.
-- **Pull** pulls with fast-forward only. It needs the tab to be open: a tab that
-  is parked or has not been opened yet says "Open this repository first."
-- **Set upstream** opens the upstream picker for the current branch.
+For a checked-out branch, GitComet records the expected state before it writes
+files. If an interruption leaves that record behind, the next preview checks
+the affected repository before offering further updates. Select **Recover
+worktree** to bring files into line with the current branch tip. This can
+restore the original files or finish the update, depending on whether the
+branch advanced.
 
-## Fetch all
+If later edits prevent safe recovery, open the worktree and repair it manually.
+Choose **Clear after manual repair** only when you have checked the files and
+index. Clearing the record changes no files. Both recovery actions require
+individual selection.
 
-**Fetch all** fetches every repository in the window, two at a time, and the
-footer counts them as they finish: "Fetching 3 of 8". **Cancel** skips the
-repositories not yet started. Fetches already running finish. A new batch
-cannot start until they do.
+## Read the repository list
 
-When the batch ends, a toast and the footer show totals such as
-"8 fetched · 3 updated · 1 failed · 2 skipped". One failure does not stop the
-batch.
+Each tab shows its current branch, commits behind and ahead, uncommitted file
+count and last fetch. A tooltip explains fetch and read failures. **Not
+fetched this session** means the counts come from earlier local tracking
+information. Switch **Tab order** to **Needs attention first** to see failed
+rows first, then those behind, ahead or modified.
 
-Fetch all only updates remote-tracking branches and tags. It never pulls,
-merges or rebases.
+Click a row to open the tab. **Fetch** refreshes a single repository.
+[**Pull**](pull.md) uses fast-forward only and requires an open tab.
+**Set upstream** opens the upstream picker.
 
-Worktrees that share a Git directory are fetched once.
+Use Up and Down to move, Home and End to jump, and Enter to open the selected
+row. During review, Left and Right collapse and expand the repository. Space
+toggles the selected row.
 
-A tab whose repository is open fetches exactly as **Fetch all** in its own
-toolbar does: with its progress, its credential prompt and the same
-coordination with [automatic fetch](automatic-fetch.md). Only one credential
-prompt shows at a time, and a dismissed prompt fails only that repository.
+## Fetch progress and sign-in
 
-A tab that is parked by the [resource budget](repository-resource-budget.md),
-or not opened yet, is fetched in the background without waking it, as
-automatic fetch does. That fetch never prompts. If it needs a sign-in, its
-row says the fetch failed. Open the tab and fetch it there to sign in.
+GitComet fetches up to two repositories at a time. Linked tabs share fetch
+results. A failure in one repository leaves the others running. **Fetch all**
+uses the normal credential prompt for open repositories and coordinates with
+[automatic fetch](automatic-fetch.md). Parked and unopened tabs use temporary
+handles without prompting. If a fetch needs credentials, open that repository,
+sign in with **Fetch**, then start a new review.
 
-## Reading parked tabs
-
-Opening the overview refreshes every row. An open tab reloads its tracking as
-usual. A parked or unopened tab is read through a temporary handle, two at a
-time, for its tracking and its uncommitted files. Its full load is never
-started. A tab is read again after the overview fetches it.
-
-## Home
-
-On Home, each workspace open in a window shows its counts, such as
-"2 to sync · 1 modified". A workspace that is not open shows what it showed when
-it was last open in this session. Nothing is read for it.
+The workspace picker and Home use refreshed tab counts. A closed workspace
+keeps its last counts for the session until you reopen it.
