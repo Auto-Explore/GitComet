@@ -1,6 +1,6 @@
 use super::super::bare_lifecycle::{HeldFileLock, coordination_path, lock_named};
 use super::{GixRepo, blocked, checkout};
-use crate::util::{git_workdir_cmd_for, push_read_only_diff_flags, run_git_capture_bytes};
+use crate::util::run_git_capture_bytes;
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::workspace_sync::BranchSyncPlan;
@@ -127,8 +127,7 @@ impl Checkout {
         std::io::copy(&mut File::open(repo.index_path())?, temp.as_file_mut())?;
         let temp = temp.into_temp_path();
         let before = index_id(path, Some(&temp))?;
-        let mut command = git_workdir_cmd_for(path);
-        push_read_only_diff_flags(&mut command);
+        let mut command = checkout::tree_command(path);
         command.env("GIT_INDEX_FILE", &temp).args([
             "-c",
             "core.splitIndex=false",
@@ -159,8 +158,7 @@ impl Checkout {
 }
 
 fn index_id(path: &Path, index: Option<&Path>) -> Result<String> {
-    let mut command = git_workdir_cmd_for(path);
-    push_read_only_diff_flags(&mut command);
+    let mut command = checkout::tree_command(path);
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }

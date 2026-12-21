@@ -159,11 +159,12 @@ impl Journal {
         let old = CommitId(self.old.as_str().into());
         let new = CommitId(self.new.as_str().into());
         let kind = handle.repo().object_hash();
+        super::super::require_original_history(&handle.reopen_repo()?)?;
         if object_id_from_commit_id(&old, kind).is_none()
             || object_id_from_commit_id(&new, kind).is_none()
             || old == new
             || (plan.local != old && plan.local != new)
-            || !handle.commit_is_ancestor_impl(&old, &new)?
+            || !handle.sync_is_fast_forward(&old, &new)?
         {
             return Err(blocked(
                 "The branch no longer matches the recorded fast-forward.",

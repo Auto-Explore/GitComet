@@ -154,6 +154,175 @@ fn preview_offers_only_unique_fresh_suggestions_and_never_configures_them() {
 }
 
 #[test]
+fn linked_checkouts_resolve_relative_remote_urls_from_their_own_folder() {
+    let f = Fixture::new();
+    let parent = f.dir.path().join("elsewhere");
+    fs::create_dir(&parent).unwrap();
+    let linked = parent.join("linked");
+    run_git(
+        &parent,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            &git_remote_url(&f.remote),
+            "remote.git",
+        ],
+    );
+    run_git(
+        &f.work,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            "--track",
+            linked.to_str().unwrap(),
+            "origin/main",
+        ],
+    );
+    run_git(&f.work, &["remote", "set-url", "origin", "../remote.git"]);
+    assert!(matches!(
+        status(&f.preview(), "feature"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    f.advance();
+    let preview = f.preview();
+    assert!(matches!(
+        status(&preview, "feature"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert!(matches!(
+        status(&preview, "main"),
+        BranchSyncStatus::Ready(_)
+    ));
+    assert_eq!(f.apply(&preview, "main"), BranchSyncResult::Updated);
+    assert!(!linked.join("incoming").exists());
+}
+
+#[test]
+fn a_new_graft_stops_an_inactive_branch_update() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "--track", "release", "origin/main"]);
+    let old = tip(&f.work, "release");
+    f.advance();
+    let preview = f.preview();
+    let grafts = f.work.join(".git/info/grafts");
+    fs::create_dir_all(grafts.parent().unwrap()).unwrap();
+    fs::write(&grafts, format!("{old}\n")).unwrap();
+    assert!(
+        matches!(f.apply(&preview,"release"), BranchSyncResult::Skipped(reason) if reason.contains("history"))
+    );
+    assert_eq!(tip(&f.work, "release"), old);
+}
+
+#[test]
+fn linked_checkout_settings_must_match_the_reviewed_upstream() {
+    let f = Fixture::new();
+    let linked = f.dir.path().join("linked");
+    run_git(&f.work, &["config", "extensions.worktreeConfig", "true"]);
+    run_git(
+        &f.work,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            "--track",
+            linked.to_str().unwrap(),
+            "origin/main",
+        ],
+    );
+    let before = tip(&linked, "HEAD");
+    f.advance();
+    let reviewed = f.preview();
+    assert!(matches!(
+        status(&reviewed, "feature"),
+        BranchSyncStatus::Ready(_)
+    ));
+    run_git(
+        &linked,
+        &[
+            "config",
+            "--worktree",
+            "branch.feature.merge",
+            "refs/heads/another",
+        ],
+    );
+    assert!(matches!(
+        f.apply(&reviewed, "feature"),
+        BranchSyncResult::Skipped(_)
+    ));
+    assert_eq!(tip(&linked, "HEAD"), before);
+    assert!(!linked.join("incoming").exists());
+    let preview = f.preview();
+    assert!(matches!(
+        status(&preview, "feature"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert!(matches!(
+        status(&preview, "main"),
+        BranchSyncStatus::Ready(_)
+    ));
+    run_git(
+        &linked,
+        &["config", "--worktree", "--unset", "branch.feature.merge"],
+    );
+    run_git(
+        &linked,
+        &["config", "--worktree", "remote.origin.skipFetchAll", "true"],
+    );
+    assert!(matches!(
+        status(&f.preview(), "feature"),
+        BranchSyncStatus::Skipped(_)
+    ));
+    assert_eq!(f.apply(&reviewed, "main"), BranchSyncResult::Updated);
+}
+
+#[test]
+fn a_replacement_commit_cannot_change_the_tree_after_review() {
+    let f = Fixture::new();
+    let original = tip(&f.work, "HEAD");
+    run_git(&f.work, &["switch", "-c", "alternative"]);
+    fs::write(f.work.join("other-content"), "different tree\n").unwrap();
+    run_git(&f.work, &["add", "other-content"]);
+    run_git(&f.work, &["commit", "-qm", "different content"]);
+    run_git(&f.work, &["switch", "main"]);
+    f.advance();
+    let reviewed = f.preview();
+    let new = tip(&f.work, "origin/main");
+    run_git(&f.work, &["replace", &new, "alternative"]);
+    assert!(matches!(
+        f.apply(&reviewed, "main"),
+        BranchSyncResult::Skipped(_)
+    ));
+    assert_eq!(tip(&f.work, "HEAD"), original);
+    assert!(!f.work.join("incoming").exists());
+    assert!(!f.work.join("other-content").exists());
+    assert!(matches!(
+        status(&f.preview(), "main"),
+        BranchSyncStatus::Skipped(_)
+    ));
+}
+
+#[test]
+fn an_unconfigured_match_is_not_reported_as_a_tracked_branch_without_a_fast_forward() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "--unset-upstream"]);
+    let p = f.preview();
+    assert!(
+        matches!(status(&p, "main"), BranchSyncStatus::Skipped(reason) if reason.contains("upstream"))
+    );
+    assert!(p.branches[0].upstream.is_none());
+    run_git(&f.work, &["commit", "-qm", "local", "--allow-empty"]);
+    let p = f.preview();
+    assert!(
+        matches!(status(&p, "main"), BranchSyncStatus::Skipped(reason) if reason.contains("ahead"))
+    );
+    assert!(p.branches[0].upstream.is_none());
+}
+
+#[test]
 fn detached_and_unborn_checkouts_explain_why_their_files_stay_put() {
     let f = Fixture::new();
     let extra = f.dir.path().join("detached");

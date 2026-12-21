@@ -30,7 +30,8 @@ impl<'a> Update<'a> {
     }
 
     fn verify_source(&self, handle: &GixRepo, repo: &gix::Repository) -> Result<()> {
-        let sources = fetch::Sources::read(handle, repo)?;
+        super::require_original_history(repo)?;
+        let sources = fetch::Sources::read(repo)?;
         if sources.stamp != self.target.remote_stamp
             || !sources.eligible.contains(&self.source.remote)
             || fetch::tracking_ref(repo, self.source)? != self.target.tracking_ref
@@ -46,8 +47,15 @@ impl<'a> Update<'a> {
                 return Err(blocked("The suggested upstream no longer applies."));
             }
         } else if current.as_ref() != Some(self.source) {
-            return Err(blocked("The branch now tracks a different upstream."));
+            return Err(blocked("The upstream settings changed. Preview again."));
         }
+        super::checkout::require_matching_source(
+            handle,
+            &self.plan.name,
+            &self.plan.worktrees,
+            current.as_ref(),
+            sources.stamp,
+        )?;
         fetch::confirm_tip(
             repo,
             self.source,
@@ -64,7 +72,7 @@ impl<'a> Update<'a> {
         let id = fetch::direct_tip(&repo, &local)?;
         if oid_to_arc_str(&id).as_ref() != self.plan.local.as_ref()
             || self.plan.local == self.target.commit
-            || !handle.commit_is_ancestor_impl(&self.plan.local, &self.target.commit)?
+            || !handle.sync_is_fast_forward(&self.plan.local, &self.target.commit)?
         {
             return Err(blocked(
                 "The local branch moved or cannot fast-forward. Preview updates again.",
@@ -80,6 +88,7 @@ impl<'a> Update<'a> {
             &self.target.tracking_ref,
             &self.target.alternative_refs,
         )?;
+        self.verify_source(handle, &handle.reopen_repo()?)?;
         self.verify_checkouts(handle)?;
         Ok(transaction)
     }

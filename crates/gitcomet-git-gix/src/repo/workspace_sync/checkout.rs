@@ -5,7 +5,7 @@ use crate::util::{
     git_workdir_cmd_for, path_buf_from_git_bytes, push_read_only_diff_flags,
     run_git_capture_bytes_cancellable,
 };
-use gitcomet_core::domain::{CommitId, FileStatusKind};
+use gitcomet_core::domain::{CommitId, FileStatusKind, Upstream};
 use gitcomet_core::path_utils::{symlink_free_write_target, validated_repo_relative_path};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice as _;
@@ -158,15 +158,44 @@ impl Checkouts {
     }
 }
 
+pub(super) fn require_matching_source(
+    handle: &GixRepo,
+    name: &str,
+    worktrees: &[PathBuf],
+    expected: Option<&Upstream>,
+    remote_stamp: u64,
+) -> Result<()> {
+    for path in worktrees {
+        let repo =
+            crate::open::open_worktree_repo_with(path, handle.repo().open_options().permissions)
+                .map_err(crate::refs::failure)?;
+        if super::configured(&repo, name)?.as_ref() != expected
+            || super::Sources::read(&repo)?.stamp != remote_stamp
+        {
+            return Err(blocked(format!(
+                "Worktree {} uses different upstream or remote settings.",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn require_checkout(handle: &GixRepo, path: &Path, name: &str) -> Result<()> {
     let mut checkouts = Checkouts::default();
     checkouts.inspect(handle, path, Some(name))?;
     checkouts.require_available(name)
 }
 
-fn read_paths(path: &Path, args: &[&str], cancellation: &CancellationToken) -> Result<Vec<u8>> {
+pub(super) fn tree_command(path: &Path) -> std::process::Command {
     let mut cmd = git_workdir_cmd_for(path);
+    cmd.arg("--no-replace-objects");
     push_read_only_diff_flags(&mut cmd);
+    cmd
+}
+
+fn read_paths(path: &Path, args: &[&str], cancellation: &CancellationToken) -> Result<Vec<u8>> {
+    let mut cmd = tree_command(path);
     cmd.args(args);
     run_git_capture_bytes_cancellable(cmd, "check local edits before fast-forward", cancellation)
 }
@@ -288,8 +317,7 @@ pub(super) fn read_tree(
     dry: bool,
     cancellation: &CancellationToken,
 ) -> Result<()> {
-    let mut command = git_workdir_cmd_for(path);
-    push_read_only_diff_flags(&mut command);
+    let mut command = tree_command(path);
     command.args(["read-tree", "--no-recurse-submodules", "-u", "-m"]);
     if dry {
         command.arg("--dry-run");

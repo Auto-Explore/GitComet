@@ -113,8 +113,8 @@ pub(super) fn write_branch_upstream_config(
 /// `color.ui` alone loses to a user's `color.diff=always`.
 pub(super) const NO_COLOR_CONFIG: [&str; 4] = ["-c", "color.ui=false", "-c", "color.diff=false"];
 
-struct FetchRemotes {
-    names: Vec<String>,
+pub(super) struct FetchRemotes {
+    pub(super) names: Vec<String>,
     /// Fetch exactly `names` with --multiple instead of --all.
     explicit: bool,
 }
@@ -695,6 +695,10 @@ impl GixRepo {
     /// skips says nothing about whether that remote's branches still exist.
     fn fetch_all_remotes(&self) -> Result<FetchRemotes> {
         let repo = self.repo_with_current_config()?;
+        Ok(Self::fetch_all_remotes_for(&repo))
+    }
+
+    pub(super) fn fetch_all_remotes_for(repo: &gix::Repository) -> FetchRemotes {
         let config = repo.config_snapshot();
         let mut names = Vec::new();
         let mut explicit = false;
@@ -712,7 +716,7 @@ impl GixRepo {
                 names.push(name);
             }
         }
-        Ok(FetchRemotes { names, explicit })
+        FetchRemotes { names, explicit }
     }
 
     pub(super) fn fetch_all_remote_names_impl(&self) -> Result<Vec<String>> {
@@ -1103,9 +1107,16 @@ impl GixRepo {
     }
 
     pub(super) fn fetch_config_signature_impl(&self) -> Result<u64> {
+        let repo = self.repo_with_current_config()?;
+        Ok(Self::fetch_config_signature_for(&repo, &self.spec.workdir))
+    }
+
+    pub(super) fn fetch_config_signature_for(
+        repo: &gix::Repository,
+        workdir: &std::path::Path,
+    ) -> u64 {
         use std::hash::{Hash, Hasher};
 
-        let repo = self.repo_with_current_config()?;
         let config = repo.config_snapshot();
         let mut signature = std::hash::DefaultHasher::new();
         for section in config.plumbing().sections() {
@@ -1134,13 +1145,13 @@ impl GixRepo {
                 .url(gix::remote::Direction::Fetch)
                 .filter(|url| url.scheme == gix::url::Scheme::File)
             {
-                match url.canonicalized(&self.spec.workdir) {
+                match url.canonicalized(workdir) {
                     Ok(url) => url.to_bstring().hash(&mut signature),
-                    Err(_) => self.spec.workdir.hash(&mut signature),
+                    Err(_) => workdir.hash(&mut signature),
                 }
             }
         }
-        Ok(signature.finish())
+        signature.finish()
     }
 
     pub(super) fn list_remote_branches_cancellable_impl(

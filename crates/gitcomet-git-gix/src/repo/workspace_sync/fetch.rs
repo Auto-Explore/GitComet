@@ -7,7 +7,6 @@ use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::text_utils::redact_url_userinfo;
 use gix::bstr::ByteSlice as _;
 use std::collections::{BTreeMap, BTreeSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) struct Sources {
     pub names: Vec<String>,
@@ -44,10 +43,12 @@ impl Sources {
         Ok(alternatives)
     }
 
-    pub fn read(handle: &GixRepo, repo: &gix::Repository) -> Result<Self> {
-        let eligible: BTreeSet<_> = handle.fetch_all_remote_names_impl()?.into_iter().collect();
-        let mut hash = DefaultHasher::new();
-        eligible.hash(&mut hash);
+    pub fn read(repo: &gix::Repository) -> Result<Self> {
+        let eligible: BTreeSet<_> = GixRepo::fetch_all_remotes_for(repo)
+            .names
+            .into_iter()
+            .collect();
+        let workdir = repo.workdir().unwrap_or_else(|| repo.git_dir());
         let mut names = Vec::new();
         for name in repo.remote_names() {
             let name = name
@@ -55,22 +56,14 @@ impl Sources {
                 .to_str()
                 .map_err(crate::refs::failure)?
                 .to_owned();
-            name.hash(&mut hash);
-            let remote = repo
-                .find_remote(name.as_str())
+            repo.find_remote(name.as_str())
                 .map_err(crate::refs::failure)?;
-            for url in remote.urls(gix::remote::Direction::Fetch) {
-                url.to_bstring().hash(&mut hash);
-            }
-            for spec in remote.refspecs(gix::remote::Direction::Fetch) {
-                spec.to_ref().to_bstring().hash(&mut hash);
-            }
             names.push(name);
         }
         Ok(Self {
             names,
             eligible,
-            stamp: hash.finish(),
+            stamp: GixRepo::fetch_config_signature_for(repo, workdir),
         })
     }
 }

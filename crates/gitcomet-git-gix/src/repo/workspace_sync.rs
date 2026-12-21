@@ -33,6 +33,8 @@ fn require_repository_environment() -> Result<()> {
         "GIT_COMMON_DIR",
         "GIT_NAMESPACE",
         "GIT_OBJECT_DIRECTORY",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_GRAFT_FILE",
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_PARAMETERS",
     ] {
@@ -41,6 +43,21 @@ fn require_repository_environment() -> Result<()> {
                 "{key} overrides repository settings. Reopen the app outside that environment."
             )));
         }
+    }
+    Ok(())
+}
+
+fn require_original_history(repo: &gix::Repository) -> Result<()> {
+    if repo.common_dir().join("info/grafts").try_exists()?
+        || repo.objects.store_ref().replacements().next().is_some()
+        || crate::refs::view(repo)?
+            .prefixed(b"refs/replace/")?
+            .next()
+            .is_some()
+    {
+        return Err(blocked(
+            "Local history replacements prevent verifying the original commits.",
+        ));
     }
     Ok(())
 }
@@ -76,6 +93,7 @@ struct Inspection<'a> {
     repo: &'a gix::Repository,
     sources: &'a Sources,
     fetched: &'a Fetched,
+    history: Result<()>,
     checkouts: checkout::Checkouts,
     cancellation: &'a CancellationToken,
 }
@@ -85,18 +103,28 @@ impl Inspection<'_> {
         let worktrees = self.checkouts.paths(&name).to_vec();
         let mut upstream = None;
         let result = configured(self.repo, &name).and_then(|configured| {
+            self.checkouts.require_available(&name)?;
+            checkout::require_matching_source(
+                self.handle,
+                &name,
+                &worktrees,
+                configured.as_ref(),
+                self.sources.stamp,
+            )?;
             let set_upstream = configured.is_none();
             let source = match configured {
                 Some(upstream) => upstream,
                 None => self.fetched.suggestion(self.repo, self.sources, &name)?,
             };
-            let source = upstream.insert(source);
-            let status = self.classify(&local, source, set_upstream)?;
+            if !set_upstream {
+                upstream = Some(source.clone());
+            }
+            let status = self.classify(&local, &source, set_upstream)?;
             if let BranchSyncStatus::Ready(target) = &status {
-                self.checkouts.require_available(&name)?;
                 for path in &worktrees {
                     checkout::check_files(path, &local, &target.commit, self.cancellation)?;
                 }
+                upstream = Some(source);
             }
             Ok(status)
         });
@@ -120,18 +148,34 @@ impl Inspection<'_> {
         let commit = self.fetched.verified_tip(source, &tracking_ref)?;
         fetch::confirm_tip(self.repo, source, &tracking_ref, commit, self.cancellation)?;
         if commit == local {
+            if set_upstream {
+                return Err(blocked("No upstream. The same-name branch is up to date."));
+            }
             return Ok(BranchSyncStatus::Current);
         }
+        self.history.clone()?;
         let counts = self
             .handle
             .ref_divergence_impl(local, commit, self.cancellation)?;
         if counts.behind == 0 {
+            if set_upstream {
+                return Err(blocked(format!(
+                    "No upstream. {} ahead of {}/{}.",
+                    counts.ahead, source.remote, source.branch
+                )));
+            }
             return Ok(BranchSyncStatus::Ahead(counts.ahead));
         }
         if counts.ahead > 0 {
+            if set_upstream {
+                return Err(blocked(format!(
+                    "No upstream. Diverged from {}/{}.",
+                    source.remote, source.branch
+                )));
+            }
             return Ok(BranchSyncStatus::Diverged(counts));
         }
-        if !self.handle.commit_is_ancestor_impl(local, commit)? {
+        if !self.handle.sync_is_fast_forward(local, commit)? {
             return Err(blocked("Git could not verify a fast-forward."));
         }
         Ok(BranchSyncStatus::Ready(BranchTarget {
@@ -150,6 +194,10 @@ impl Inspection<'_> {
 }
 
 impl GixRepo {
+    fn sync_is_fast_forward(&self, local: &CommitId, new: &CommitId) -> Result<bool> {
+        Self::commit_is_ancestor_using(checkout::tree_command(&self.spec.workdir), local, new)
+    }
+
     pub(super) fn preview_branch_sync_impl(
         &self,
         cancellation: &CancellationToken,
@@ -160,10 +208,10 @@ impl GixRepo {
         if let Some(recovery) = storage.preview_recovery(self, cancellation)? {
             return Ok(recovery);
         }
-        let sources = Sources::read(self, &self.reopen_repo()?)?;
+        let sources = Sources::read(&self.reopen_repo()?)?;
         let fetched = Fetched::collect(self, &sources, cancellation)?;
         let repo = self.reopen_repo()?;
-        if Sources::read(self, &repo)?.stamp != sources.stamp {
+        if Sources::read(&repo)?.stamp != sources.stamp {
             return Err(blocked(
                 "The remote settings changed during fetch. Preview again.",
             ));
@@ -173,6 +221,7 @@ impl GixRepo {
             repo: &repo,
             sources: &sources,
             fetched: &fetched,
+            history: require_original_history(&repo),
             checkouts: checkout::Checkouts::read(self, cancellation)?,
             cancellation,
         };
