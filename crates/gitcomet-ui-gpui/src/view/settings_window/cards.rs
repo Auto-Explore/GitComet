@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
-use crate::view::branch_sidebar::SidebarSection;
 use crate::view::branch_sidebar::section_order::SectionMove;
 
 /// What the master switch hides, and why it is on by default.
@@ -1980,37 +1979,25 @@ impl SettingsWindowView {
             )
     }
 
-    /// One switch per sidebar section: on is shown. The built-in sections
-    /// come first, in the user's order with buttons that move them, then the
-    /// ones extensions add to an open window, then any hidden one no open
-    /// window can name.
     fn sidebar_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
         use crate::view::panes::hidden_sections;
-        let order = self.sidebar_sections.section_order;
+        let order = &self.sidebar_sections.section_order;
         let hidden = &self.sidebar_sections.hidden_sections;
-        let mut sections: Vec<(Option<SidebarSection>, hidden_sections::HideableSection)> = order
-            .sections()
-            .into_iter()
-            .map(|section| (Some(section), section.hideable()))
-            .collect();
+        let known = hidden_sections::known_contributed_sections(cx);
+        let mut sections = hidden_sections::ordered_sections(order, &known);
+        let movable = sections.len();
         sections.extend(
-            hidden_sections::known_contributed_sections(cx)
+            known
                 .into_iter()
-                .map(|section| (None, section)),
+                .filter(|section| section.placement.is_none()),
         );
         for key in hidden.iter() {
-            if !sections
-                .iter()
-                .any(|(_, section)| section.key.as_ref() == key)
-            {
-                // Its extension is not loaded, so only its key is known.
-                sections.push((
-                    None,
-                    hidden_sections::HideableSection {
-                        key: key.clone().into(),
-                        title: key.clone().into(),
-                    },
-                ));
+            if !sections.iter().any(|section| section.key.as_ref() == key) {
+                sections.push(hidden_sections::HideableSection {
+                    key: key.clone().into(),
+                    title: key.clone().into(),
+                    placement: None,
+                });
             }
         }
         let no_separator = gpui::rgba(0x00000000);
@@ -2018,7 +2005,7 @@ impl SettingsWindowView {
         let mut card = self
             .card("settings_window_sidebar_card", "Sidebar", theme)
             .child(self.subsection_heading("settings_window_sidebar_sections", "Sections", theme));
-        for (ix, (builtin, section)) in sections.into_iter().enumerate() {
+        for (ix, section) in sections.into_iter().enumerate() {
             let shown = !hidden.contains(section.key.as_ref());
             let key = section.key.clone();
             let toggle = self
@@ -2043,7 +2030,7 @@ impl SettingsWindowView {
                     .w_full()
                     .flex()
                     .items_center()
-                    .child(self.sidebar_section_move_buttons(builtin, &section.title, theme, cx))
+                    .child(self.sidebar_section_move_buttons(&section, ix, movable, theme, cx))
                     .child(toggle),
             );
         }
@@ -2075,12 +2062,11 @@ impl SettingsWindowView {
         )
     }
 
-    /// The ▲ and ▼ that move a built-in section, or two blanks of their size
-    /// that keep the other rows' labels in line.
     fn sidebar_section_move_buttons(
         &self,
-        section: Option<SidebarSection>,
-        title: &SharedString,
+        section: &crate::view::panes::hidden_sections::HideableSection,
+        ix: usize,
+        movable: usize,
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
@@ -2095,12 +2081,13 @@ impl SettingsWindowView {
             .gap_1()
             .pl_1()
             .pb_2();
-        let Some(section) = section else {
+        if ix >= movable {
             let blank = || div().flex_none().size(size);
             return column.child(blank()).child(blank());
-        };
-        let order = self.sidebar_sections.section_order;
+        }
+        let title = &section.title;
         let mut button = |way: SectionMove| {
+            let key = section.key.clone();
             let (name, icon, label, blocked) = match way {
                 SectionMove::Up => (
                     "up",
@@ -2115,28 +2102,22 @@ impl SettingsWindowView {
                     format!("{title} is already last."),
                 ),
             };
-            components::Button::new(
-                format!(
-                    "settings_window_sidebar_move_{name}_{}",
-                    section.storage_key()
-                ),
-                "",
-            )
-            .borderless()
-            .square(size)
-            .style(components::ButtonStyle::Subtle)
-            .tooltip(label.clone())
-            .disabled_when(!order.can_move(section, way), blocked)
-            .start_slot(svg_icon(
-                icon,
-                theme.colors.foreground.secondary,
-                self.row_scale(theme).px(12.0),
-            ))
-            .on_click(theme, cx, move |this, _, _window, cx| {
-                this.move_sidebar_section(section, way, cx);
-            })
-            .flex_none()
-            .aria_label(label)
+            components::Button::new(format!("settings_window_sidebar_move_{name}_{key}"), "")
+                .borderless()
+                .square(size)
+                .style(components::ButtonStyle::Subtle)
+                .tooltip(label.clone())
+                .disabled_when(way.neighbour(ix, movable).is_none(), blocked)
+                .start_slot(svg_icon(
+                    icon,
+                    theme.colors.foreground.secondary,
+                    self.row_scale(theme).px(12.0),
+                ))
+                .on_click(theme, cx, move |this, _, _window, cx| {
+                    this.move_sidebar_section(&key, way, cx);
+                })
+                .flex_none()
+                .aria_label(label)
         };
         column
             .child(button(SectionMove::Up))

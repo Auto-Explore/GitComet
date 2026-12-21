@@ -5,7 +5,9 @@
 use super::section_preferences::publish_sidebar_preferences;
 use super::{CollapsedSidebarSection, SidebarPaneView};
 use crate::view::branch_sidebar::SidebarSection;
+use crate::view::branch_sidebar::section_order::SectionOrder;
 use crate::view::{GitCometView, PopoverKind};
+use gitcomet_extension_api::SidebarPlacement;
 use gitcomet_state::model::{RepoId, RepoState};
 use gpui::{App, SharedString};
 use std::sync::Arc;
@@ -15,6 +17,7 @@ use std::sync::Arc;
 pub(in crate::view) struct HideableSection {
     pub(in crate::view) key: SharedString,
     pub(in crate::view) title: SharedString,
+    pub(in crate::view) placement: Option<SidebarPlacement>,
 }
 
 impl SidebarSection {
@@ -23,6 +26,7 @@ impl SidebarSection {
         HideableSection {
             key: self.storage_key().into(),
             title: self.rail_item().title,
+            placement: None,
         }
     }
 }
@@ -49,6 +53,7 @@ pub(in crate::view) fn section_of_menu(
         return Some(HideableSection {
             key: section_key.clone(),
             title: title.clone(),
+            placement: None,
         });
     }
     SidebarSection::DEFAULT_ORDER
@@ -86,6 +91,31 @@ pub(in crate::view) fn known_contributed_sections(cx: &App) -> Vec<HideableSecti
     known
 }
 
+pub(in crate::view) fn ordered_sections(
+    order: &SectionOrder,
+    known: &[HideableSection],
+) -> Vec<HideableSection> {
+    let sections = order.sections();
+    let movable: Vec<_> = known
+        .iter()
+        .filter_map(|s| Some((s, s.placement?)))
+        .collect();
+    let slots = order.insertions(
+        &sections.map(SidebarSection::builtin),
+        movable
+            .iter()
+            .map(|(section, placement)| (section.key.as_ref(), *placement)),
+    );
+    let mut listed = Vec::with_capacity(sections.len() + movable.len());
+    for (ix, slot) in slots.into_iter().enumerate() {
+        listed.extend(slot.into_iter().map(|at| movable[at].0.clone()));
+        if let Some(section) = sections.get(ix) {
+            listed.push(section.hideable());
+        }
+    }
+    listed
+}
+
 impl SidebarPaneView {
     #[cfg(test)]
     pub(in crate::view) fn hidden_sections(&self) -> &Arc<std::collections::BTreeSet<String>> {
@@ -105,11 +135,16 @@ impl SidebarPaneView {
         self.contributions
             .as_ref()
             .map(|contributions| {
-                contributions
-                    .sections()
-                    .sections
+                let data = contributions.sections();
+                data.sections
                     .iter()
-                    .map(|section| HideableSection {
+                    .enumerate()
+                    .map(|(ix, section)| HideableSection {
+                        placement: (!data
+                            .replacing
+                            .iter()
+                            .any(|(_, replacement)| *replacement == ix))
+                        .then_some(section.placement),
                         key: section.id.clone(),
                         title: section.title.clone(),
                     })

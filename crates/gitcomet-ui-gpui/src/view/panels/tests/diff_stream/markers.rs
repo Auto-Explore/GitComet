@@ -41,6 +41,14 @@ pub(super) fn painted_markers(cx: &mut VisualTestContext) -> Vec<f32> {
 }
 
 #[gpui::test]
+fn a_large_stream_maps_more_than_the_immediate_neighbours(cx: &mut TestAppContext) {
+    let (view, cx) = viewport::files(cx, 248);
+    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
+    let (_, span) = map_window(cx, &view);
+    assert!(span >= viewport * 10., "{span:?} for {viewport:?}");
+}
+
+#[gpui::test]
 fn one_sided_sections_get_a_background_only_in_mixed_lists(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 12);
     let paths = (0..12)
