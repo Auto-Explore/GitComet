@@ -588,7 +588,7 @@ impl GixRepo {
         let contents = match area {
             DiffArea::Staged => staged_blob_for_blame(&repo, path)?,
             DiffArea::Unstaged => {
-                let abs_path = self.spec.workdir.join(path);
+                let abs_path = crate::util::worktree_file_path(&self.spec.workdir, path);
                 fs::read(&abs_path).map_err(|error| {
                     Error::from(error).with_context("read worktree blame content", Some(&abs_path))
                 })?

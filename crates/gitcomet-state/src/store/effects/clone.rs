@@ -131,7 +131,10 @@ fn clone_command_label(url: &str, dest: &Path) -> String {
 ///
 /// A destination inside a WSL distribution clones with that distribution's
 /// Git, given Linux paths.
-fn build_clone_command(url: &str, dest: &Path) -> Command {
+fn build_clone_command(
+    url: &str,
+    dest: &Path,
+) -> Result<Command, gitcomet_core::wsl::OtherDistroPath> {
     let location = gitcomet_core::wsl::routing_location(dest);
     let mut cmd = location
         .as_ref()
@@ -144,9 +147,7 @@ fn build_clone_command(url: &str, dest: &Path) -> Command {
     match location {
         Some(location) => {
             let distro = &location.distro;
-            let source = gitcomet_core::wsl::to_linux_path(url, distro)
-                .ok()
-                .flatten();
+            let source = gitcomet_core::wsl::to_linux_path(url, distro)?;
             cmd.arg(source.as_deref().unwrap_or(url))
                 .arg(location.linux_path);
         }
@@ -154,13 +155,13 @@ fn build_clone_command(url: &str, dest: &Path) -> Command {
             cmd.arg(url).arg(dest);
         }
     }
-    cmd
+    Ok(cmd)
 }
 
 /// Starts the clone. A clone into WSL forwards its variables, whose paths are
 /// GitComet's own temporary files on a Windows drive the distribution sees.
 fn spawn_clone(cmd: &mut Command) -> std::io::Result<Child> {
-    let _ = gitcomet_core::wsl::forward_environment(cmd);
+    gitcomet_core::wsl::forward_environment(cmd).map_err(std::io::Error::other)?;
     cmd.spawn()
 }
 
@@ -335,7 +336,20 @@ pub(super) fn schedule_clone_repo(
             return;
         }
 
-        let mut cmd = build_clone_command(&url, &dest);
+        let mut cmd = match build_clone_command(&url, &dest) {
+            Ok(cmd) => cmd,
+            Err(err) => {
+                send_or_log(
+                    &msg_tx,
+                    Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
+                        url,
+                        dest,
+                        result: Err(Error::new(ErrorKind::Backend(err.to_string()))),
+                    }),
+                );
+                return;
+            }
+        };
         // git-lfs is silent on a non-terminal stderr; its progress file is the
         // only sign of life while a large checkout downloads.
         let lfs_progress = tempfile::Builder::new()
@@ -482,6 +496,21 @@ pub(super) fn schedule_clone_repo(
         };
         let stdout_str = stdout_handle.join().unwrap_or_default();
         let mut stderr_bytes = stderr_handle.join().unwrap_or_default();
+        // A clone into WSL that wsl.exe itself could not start says so, as
+        // the Git runners do, instead of showing wsl.exe's raw message.
+        if let Some(distro) = gitcomet_core::wsl::routed_distro(&cmd)
+            && let Ok(status) = status.as_ref()
+            && !status.success()
+            && let Some((message, _)) = gitcomet_core::wsl::wsl_own_failure(
+                status.code(),
+                stdout_str.as_bytes(),
+                &stderr_bytes,
+            )
+        {
+            let program = gitcomet_core::wsl::git_program_of(&cmd).to_string_lossy();
+            stderr_bytes =
+                gitcomet_core::wsl::describe_wsl_failure(&distro, &program, &message).into_bytes();
+        }
         let auth_outcome = if timed_out || active_clone.cancel_requested() {
             AuthOutcome::Unknown
         } else {
@@ -632,7 +661,8 @@ mod tests {
             clone_command_label("https://user:s3cret@example.com/org/repo.git", dest),
             "git clone --progress https://user:***@example.com/org/repo.git /tmp/gitcomet-clone-dest"
         );
-        let cmd = build_clone_command("https://user:s3cret@example.com/org/repo.git", dest);
+        let cmd =
+            build_clone_command("https://user:s3cret@example.com/org/repo.git", dest).unwrap();
         assert!(
             cmd.get_args()
                 .any(|arg| arg == "https://user:s3cret@example.com/org/repo.git"),
@@ -643,7 +673,7 @@ mod tests {
     #[test]
     fn build_clone_command_separates_positionals_from_options() {
         let dest = Path::new("/tmp/gitcomet-clone-dest");
-        let cmd = build_clone_command("git@github.com:org/repo.git", dest);
+        let cmd = build_clone_command("git@github.com:org/repo.git", dest).unwrap();
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(
             args,

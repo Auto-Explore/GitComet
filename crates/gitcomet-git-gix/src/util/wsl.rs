@@ -61,15 +61,11 @@ impl WslRoute {
     }
 }
 
-/// `wsl.exe`'s own exit code when it could not start the program; Linux
-/// programs cannot exit with it.
-const WSL_FAILED: i32 = -1;
-
 /// A command's joined output as GitComet shows it. When `wsl.exe` failed
-/// before Git started, it wrote a UTF-16 message to stdout or stderr: that
-/// message, decoded and explained, becomes stderr. A successful command keeps
-/// its output, which may be a UTF-16 file; a warning `wsl.exe` printed on the
-/// way is only decoded so it reads as text.
+/// before Git started, it wrote a message to stdout or stderr: that message,
+/// explained, becomes stderr (see [`core_wsl::wsl_own_failure`]). Any other
+/// command keeps its output, which may be a UTF-16 file; a notice `wsl.exe`
+/// printed on the way is only decoded so it reads as text.
 pub(super) fn explain_wsl_output<E>(
     route: &Option<WslRoute>,
     status: ExitStatus,
@@ -80,19 +76,16 @@ pub(super) fn explain_wsl_output<E>(
     let Some(route) = route else {
         return (stdout, stderr);
     };
-    if status.success() {
-        let stderr = core_wsl::decode_wsl_message(&stderr).map_or(stderr, String::into_bytes);
-        return (stdout, stderr);
+    if !status.success()
+        && let Some((message, from_stdout)) =
+            core_wsl::wsl_own_failure(status.code(), &stdout, &stderr)
+    {
+        // Only a message wsl.exe wrote there is not Git's output.
+        let stdout = if from_stdout { Vec::new() } else { stdout };
+        return (stdout, route.explain(&message));
     }
-    let message =
-        core_wsl::decode_wsl_message(&stderr).or_else(|| core_wsl::decode_wsl_message(&stdout));
-    match message {
-        Some(message) => (Vec::new(), route.explain(&message)),
-        None if status.code() == Some(WSL_FAILED) && stderr.is_empty() => {
-            (Vec::new(), route.explain(""))
-        }
-        None => (stdout, stderr),
-    }
+    let stderr = core_wsl::decode_wsl_message(&stderr).map_or(stderr, String::into_bytes);
+    (stdout, stderr)
 }
 
 /// [`explain_wsl_output`] for a command whose stdout was parsed as it came,
@@ -106,12 +99,12 @@ pub(super) fn explain_wsl_stderr<E>(
     let Some(route) = route else {
         return stderr;
     };
-    match core_wsl::decode_wsl_message(&stderr) {
-        Some(message) if status.success() => message.into_bytes(),
-        Some(message) => route.explain(&message),
-        None if status.code() == Some(WSL_FAILED) && stderr.is_empty() => route.explain(""),
-        None => stderr,
+    if !status.success()
+        && let Some((message, _)) = core_wsl::wsl_own_failure(status.code(), &[], &stderr)
+    {
+        return route.explain(&message);
     }
+    core_wsl::decode_wsl_message(&stderr).map_or(stderr, String::into_bytes)
 }
 
 impl WslRoute {
@@ -382,9 +375,30 @@ mod tests {
                 .starts_with("wsl: A localhost proxy")
         );
         assert_eq!(
-            explain_wsl_stderr::<()>(&route, ok, Ok(warning)),
+            explain_wsl_stderr::<()>(&route, ok, Ok(warning.clone())),
             "wsl: A localhost proxy configuration was detected but not mirrored into WSL."
                 .as_bytes()
+        );
+        // Git failing on its own beside that warning keeps its output too.
+        let conflict = std::process::Command::new(if cfg!(windows) { "cmd" } else { "false" })
+            .args(if cfg!(windows) {
+                &["/C", "exit 1"][..]
+            } else {
+                &[][..]
+            })
+            .status()
+            .unwrap();
+        let (stdout, stderr) = explain_wsl_output::<()>(
+            &route,
+            conflict,
+            Ok(b"CONFLICT (content)\n".to_vec()),
+            Ok(warning.clone()),
+        );
+        assert_eq!(stdout, b"CONFLICT (content)\n");
+        assert!(
+            String::from_utf8(stderr)
+                .unwrap()
+                .starts_with("wsl: A localhost proxy")
         );
         // A failure of wsl.exe whose message went to a parsed stdout still
         // says WSL failed, from its exit code.

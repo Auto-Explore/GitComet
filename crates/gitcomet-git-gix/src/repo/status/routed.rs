@@ -24,6 +24,7 @@ impl GixRepo {
     pub(super) fn routed_status(
         &self,
         cancellation: &CancellationToken,
+        staged_only: bool,
     ) -> Result<Option<RepoStatus>> {
         cancellation.check_cancelled()?;
         let Some(location) = self.wsl_location() else {
@@ -34,14 +35,14 @@ impl GixRepo {
             return Ok(Some(RepoStatus::default()));
         }
         let mut command = git_workdir_cmd_at(&self.spec.workdir, Some(&location));
-        command.args([
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--untracked-files=all",
-            "--ignore-submodules=none",
-        ]);
+        command.args(["--no-optional-locks", "status", "--porcelain=v2", "-z"]);
+        // The staged list needs neither the untracked files nor a look
+        // inside each submodule, the two slow parts of the scan.
+        command.args(if staged_only {
+            ["--untracked-files=no", "--ignore-submodules=dirty"]
+        } else {
+            ["--untracked-files=all", "--ignore-submodules=none"]
+        });
         let output = run_git_background_output(command, ROUTED_STATUS, cancellation)?;
         if !output.status.success() {
             return Err(git_command_failed_error(ROUTED_STATUS, output));
@@ -69,7 +70,9 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
                     records.next();
                 }
                 let xy = head[1].as_bytes();
-                let path = path_buf_from_git_bytes(path, ROUTED_STATUS)?;
+                let Some(path) = representable_path(path) else {
+                    continue;
+                };
                 let submodule = submodule_changes_field(head[2].as_bytes())
                     .filter(|changes| *changes != SubmoduleChanges::default());
                 if let Some(kind) = status_kind(xy[0]) {
@@ -82,7 +85,9 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
             b'u' => {
                 let (head, path) = split_fields(record, 10)?;
                 let conflict = conflict_kind(head[1].as_bytes());
-                let path = path_buf_from_git_bytes(path, ROUTED_STATUS)?;
+                let Some(path) = representable_path(path) else {
+                    continue;
+                };
                 unstaged.push(entry(path, FileStatusKind::Conflicted, conflict, None));
             }
             b'?' => {
@@ -90,7 +95,9 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
                 // status names it without.
                 let path = record.get(2..).unwrap_or_default();
                 let path = path.strip_suffix(b"/").unwrap_or(path);
-                let path = path_buf_from_git_bytes(path, ROUTED_STATUS)?;
+                let Some(path) = representable_path(path) else {
+                    continue;
+                };
                 unstaged.push(entry(path, FileStatusKind::Untracked, None, None));
             }
             _ => {}
@@ -125,6 +132,12 @@ pub(super) fn parse_porcelain_v2_status(output: &[u8]) -> Result<RepoStatus> {
         staged: std::sync::Arc::new(staged),
         unstaged: std::sync::Arc::new(unstaged),
     })
+}
+
+/// A path Git printed, or `None` for a Linux name that is not UTF-8, which
+/// Windows cannot hold: that one entry is left out, not the whole status.
+fn representable_path(path: &[u8]) -> Option<PathBuf> {
+    path_buf_from_git_bytes(path, ROUTED_STATUS).ok()
 }
 
 /// The first `count` space-separated fields after the record type, and the
@@ -323,5 +336,15 @@ mod tests {
     fn a_truncated_record_is_an_error() {
         assert!(parse_porcelain_v2_status(b"1 M. N... 100644\0").is_err());
         assert!(parse_porcelain_v2_status(b"").unwrap().unstaged.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_name_windows_cannot_hold_is_left_out_and_the_rest_is_listed() {
+        let status = parse_porcelain_v2_status(b"? caf\xe9.txt\0? plain.txt\0").unwrap();
+        assert_eq!(
+            listed(&status.unstaged),
+            [("plain.txt".to_owned(), FileStatusKind::Untracked)]
+        );
     }
 }

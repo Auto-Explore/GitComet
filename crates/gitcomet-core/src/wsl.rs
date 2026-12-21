@@ -70,7 +70,8 @@ pub fn parse_wsl_path(path: &str) -> Option<WslLocation> {
     }
     let mut parts = rest.split('\\').filter(|part| !part.is_empty());
     let distro = parts.next()?;
-    let linux_path = linux_join(parts);
+    // The share shows the characters Windows forbids moved to U+F000 and up.
+    let linux_path = linux_join(parts).chars().map(linux_char).collect();
     Some(WslLocation {
         distro: distro.to_owned(),
         linux_path,
@@ -154,7 +155,12 @@ pub fn to_wsl_env_value(value: &str, distro: &str) -> Result<Option<String>, Oth
     if let Some(path) = to_linux_path(value, distro)? {
         return Ok(Some(path));
     }
-    let Some(inner) = value
+    // `sh '<script>'` runs a script that has no executable bit.
+    let (prefix, quoted) = match value.strip_prefix("sh ") {
+        Some(quoted) => ("sh ", quoted),
+        None => ("", value),
+    };
+    let Some(inner) = quoted
         .strip_prefix('\'')
         .and_then(|value| value.strip_suffix('\''))
     else {
@@ -163,7 +169,8 @@ pub fn to_wsl_env_value(value: &str, distro: &str) -> Result<Option<String>, Oth
     if inner.contains('\'') {
         return Ok(None);
     }
-    Ok(to_linux_path(inner, distro)?.map(|path| crate::text_utils::shell_single_quote(&path)))
+    Ok(to_linux_path(inner, distro)?
+        .map(|path| format!("{prefix}{}", crate::text_utils::shell_single_quote(&path))))
 }
 
 /// A path Git in `distro` printed, as Windows opens it: `/mnt/c/x` → `C:\x`,
@@ -184,7 +191,11 @@ pub fn from_wsl_output(path: &str, distro: &str) -> Option<String> {
 }
 
 fn share_path_text(distro: &str, linux_path: &str) -> String {
-    let tail = linux_path.trim_start_matches('/').replace('/', "\\");
+    let tail: String = linux_path
+        .trim_start_matches('/')
+        .chars()
+        .map(|ch| if ch == '/' { '\\' } else { share_char(ch) })
+        .collect();
     if tail.is_empty() {
         format!(r"\\{SHARE_HOST}\{distro}")
     } else {
@@ -242,9 +253,12 @@ pub fn wslenv<'a>(
     entries.join(":")
 }
 
-/// Never forwarded: a Windows `PATH` would hide Linux programs.
+/// Never forwarded: a Windows `PATH` would hide Linux programs, and
+/// `WSL_UTF8` is for `wsl.exe` itself.
 fn forwarding_excluded(name: &str) -> bool {
-    name.eq_ignore_ascii_case("PATH") || name.eq_ignore_ascii_case("WSLENV")
+    name.eq_ignore_ascii_case("PATH")
+        || name.eq_ignore_ascii_case("WSLENV")
+        || name.eq_ignore_ascii_case("WSL_UTF8")
 }
 
 /// `wsl.exe` writes its own messages in UTF-16LE. Their text, or `None` for
@@ -299,6 +313,40 @@ pub fn classify_wsl_message(message: &str) -> WslFailure {
     } else {
         WslFailure::Other
     }
+}
+
+/// `wsl.exe`'s own exit code when it could not start the program; Linux
+/// programs cannot exit with it.
+pub const WSL_FAILED: i32 = -1;
+
+/// What `wsl.exe` itself said when a routed command failed before its
+/// program ran, and whether it said so on stdout. `None` when the program
+/// ran and failed on its own, whatever notice `wsl.exe` printed beside it:
+/// only its exit code or an error it names says `wsl.exe` failed.
+pub fn wsl_own_failure(
+    exit_code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Option<(String, bool)> {
+    let own_exit = exit_code == Some(WSL_FAILED);
+    for (bytes, from_stdout) in [(stderr, false), (stdout, true)] {
+        // Only wsl.exe writes UTF-16; in UTF-8 its text sits beside Git's.
+        let utf16 = decode_wsl_message(bytes);
+        let text = utf16
+            .clone()
+            .unwrap_or_else(|| String::from_utf8_lossy(bytes).trim().to_owned());
+        let named = match utf16 {
+            Some(_) => classify_wsl_message(&text) != WslFailure::Other,
+            None => {
+                let lower = text.to_ascii_lowercase();
+                lower.contains("wsl_e_") || lower.contains("execvpe")
+            }
+        };
+        if (own_exit || named) && !text.is_empty() {
+            return Some((text, from_stdout));
+        }
+    }
+    own_exit.then(|| (String::new(), false))
 }
 
 /// The message GitComet shows for a failed `wsl.exe`, naming the distribution.
@@ -529,9 +577,19 @@ fn share_char(ch: char) -> char {
     }
 }
 
+/// The Linux character the WSL share shows as `ch`: [`share_char`] undone.
+fn linux_char(ch: char) -> char {
+    match u32::from(ch).checked_sub(0xF000).and_then(char::from_u32) {
+        Some(original) if share_char(original) == ch => original,
+        _ => ch,
+    }
+}
+
 /// Whether `path`, a file on the WSL share, is executable in its
 /// distribution. Windows sees no Linux permissions over the share, so this
-/// asks the distribution; `None` for a path that is not on the share.
+/// asks the distribution; `None` for a path that is not on the share. A
+/// distribution that does not answer in time counts as executable: the
+/// command that then uses the file reports the failure.
 pub fn is_executable_in_distro(path: &Path) -> Option<bool> {
     let location = routing_location(path)?;
     let mut command = wsl_command(&location.distro, "test");
@@ -541,7 +599,24 @@ pub fn is_executable_in_distro(path: &Path) -> Option<bool> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    Some(command.status().is_ok_and(|status| status.success()))
+    let Ok(mut child) = command.spawn() else {
+        return Some(false);
+    };
+    let deadline = std::time::Instant::now() + crate::auth::askpass::git_command_timeout();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.success()),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(true);
+            }
+            Err(_) => return Some(false),
+        }
+    }
 }
 
 fn is_wsl_program(program: &OsStr) -> bool {
@@ -560,6 +635,9 @@ const ROUTING_ARGS: usize = 6;
 pub fn wsl_command(distro: &str, program: &str) -> Command {
     let mut command = crate::process::background_command(WSL_EXE);
     command.args(["-d", distro, "--cd", "/", "--exec", program]);
+    // wsl.exe then writes its own messages in UTF-8, as Git does, so a
+    // notice it prints beside Git's output stays readable.
+    command.env("WSL_UTF8", "1");
     command
 }
 

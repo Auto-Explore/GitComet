@@ -127,7 +127,7 @@ impl GixRepo {
     /// Whether `path` is a file in the working tree that the index does not
     /// hold.
     fn is_untracked_worktree_file(&self, path: &Path) -> bool {
-        if !std::fs::symlink_metadata(self.spec.workdir.join(path))
+        if !std::fs::symlink_metadata(crate::util::worktree_file_path(&self.spec.workdir, path))
             .is_ok_and(|metadata| !metadata.is_dir())
         {
             return false;
@@ -1149,7 +1149,7 @@ impl GixRepo {
                 let full_path = if path.is_absolute() {
                     path.clone()
                 } else {
-                    self.spec.workdir.join(path)
+                    crate::util::worktree_file_path(&self.spec.workdir, path)
                 };
                 if std::fs::metadata(&full_path).is_ok_and(|m| m.is_dir()) {
                     return Ok(None);
@@ -1283,7 +1283,7 @@ impl GixRepo {
         let full_path = if path.is_absolute() {
             path.to_path_buf()
         } else {
-            self.spec.workdir.join(path)
+            crate::util::worktree_file_path(&self.spec.workdir, path)
         };
         if std::fs::symlink_metadata(&full_path).is_ok_and(|m| m.is_dir()) {
             return Ok(None);
@@ -1748,7 +1748,7 @@ fn read_worktree_image_file_bytes_cancellable(
     let full = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        workdir.join(path)
+        crate::util::worktree_file_path(workdir, path)
     };
     let metadata = match std::fs::symlink_metadata(&full) {
         Ok(metadata) if metadata.is_file() => metadata,

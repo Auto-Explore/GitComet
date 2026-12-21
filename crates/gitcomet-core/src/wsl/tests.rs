@@ -349,3 +349,55 @@ fn a_routed_command_refuses_a_path_from_another_distribution() {
     cmd.arg("-C").arg(r"\\wsl.localhost\Debian\home\repo");
     assert!(prepare_routed_command(cmd).is_err());
 }
+
+#[test]
+fn only_wsl_itself_failing_counts_as_a_wsl_failure() {
+    let utf16 =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    // A notice beside a Git command that failed on its own is not a failure
+    // of wsl.exe, in either encoding.
+    let notice = "wsl: A localhost proxy configuration was detected but not mirrored into WSL.";
+    for stderr in [utf16(notice), notice.as_bytes().to_vec()] {
+        assert_eq!(
+            wsl_own_failure(Some(1), b"CONFLICT (content)\n", &stderr),
+            None
+        );
+    }
+    assert_eq!(
+        wsl_own_failure(
+            Some(128),
+            b"",
+            b"fatal: cannot open 'x': No such file or directory\n"
+        ),
+        None
+    );
+    // Its own exit code, or an error it names, is.
+    assert_eq!(
+        wsl_own_failure(Some(WSL_FAILED), b"", b""),
+        Some((String::new(), false))
+    );
+    let named = "Error code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND";
+    assert_eq!(
+        wsl_own_failure(Some(1), named.as_bytes(), b""),
+        Some((named.to_owned(), true))
+    );
+    assert_eq!(
+        wsl_own_failure(Some(1), b"", &utf16(named)),
+        Some((named.to_owned(), false))
+    );
+}
+
+#[test]
+fn a_folder_with_a_name_windows_forbids_keeps_its_linux_name() {
+    let location = parse_wsl_path("\\\\wsl.localhost\\Ubuntu\\home\\me\\proj\u{F03A}v2").unwrap();
+    assert_eq!(location.linux_path, "/home/me/proj:v2");
+    assert_eq!(
+        from_wsl_output("/home/me/wt:1", "Ubuntu").as_deref(),
+        Some("\\\\wsl.localhost\\Ubuntu\\home\\me\\wt\u{F03A}1")
+    );
+    // A script without an executable bit is read by sh.
+    assert_eq!(
+        to_wsl_env_value(r"sh '\\wsl$\Ubuntu\home\me\repo\.git\editor'", "Ubuntu").unwrap(),
+        Some("sh '/home/me/repo/.git/editor'".to_owned())
+    );
+}

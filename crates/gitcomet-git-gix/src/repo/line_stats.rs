@@ -831,7 +831,7 @@ impl<'repo> WorktreeReader<'repo> {
     fn find<'a>(&'a mut self, relative: &'a std::path::Path) -> Option<Found<'a, 'repo>> {
         use gix::attrs::StateRef;
 
-        let full = self.workdir.join(relative);
+        let full = crate::util::worktree_file_path(self.workdir, relative);
         // Before the stat: a pause after it must not age a racy stamp.
         let now = super::racy_check_now(&full);
         let metadata = std::fs::symlink_metadata(&full).ok()?;

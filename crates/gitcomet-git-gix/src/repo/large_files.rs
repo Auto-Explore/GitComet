@@ -603,7 +603,7 @@ impl super::GixRepo {
         if !self.committed_pointer_scan(repo).annex {
             return None;
         }
-        let full = self.spec.workdir.join(path);
+        let full = crate::util::worktree_file_path(&self.spec.workdir, path);
         let metadata = std::fs::symlink_metadata(&full).ok()?;
         if !metadata.is_file()
             || read_pointer_candidate(&full)
