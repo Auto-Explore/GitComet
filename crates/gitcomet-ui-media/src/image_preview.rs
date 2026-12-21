@@ -15,18 +15,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "benchmarks")]
 pub mod benchmarks;
 mod cache;
+mod comparison;
 mod controls;
 mod filter;
+mod onion;
 mod preferences;
 mod resample;
 mod source;
 mod surface;
 pub mod svg;
+mod swipe;
 mod viewport;
 use cache::{Cache, TileKey};
-pub use controls::{OpenMenu, apply_menu_zoom, toolbar, viewport};
+pub use comparison::overlay_viewport;
+pub use controls::{Choose, OpenMenu, apply_menu_zoom, toolbar, viewport};
 pub use filter::{ImageSamplingMode, ImageSmoothFilter};
-pub use preferences::{Preferences, SamplingChoice};
+pub use preferences::{CompareMode, Preferences, SamplingChoice};
 pub use source::Source;
 pub use source::{limit_decoder, raster_format};
 use viewport::Camera;
@@ -82,6 +86,30 @@ pub struct Group {
     cap_fit: bool,
     dragging: Option<(usize, Point<Pixels>)>,
     zoom_wheel: gitcomet_ui_kit::zoom_wheel::ZoomWheel,
+    overlay: comparison::Overlay,
+}
+
+/// Which part of a viewport's width a side paints, as fractions from its left
+/// edge. A swipe paints the old image left of the divider and the new one
+/// right of it; only the full view takes the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Span {
+    Full,
+    Before(f32),
+    After(f32),
+    /// The new image over the old one in the Transparency mode: paints the
+    /// whole view and leaves the pointer to the layer beneath.
+    Overlay,
+}
+
+impl Span {
+    fn range(self) -> (f32, f32) {
+        match self {
+            Self::Full | Self::Overlay => (0.0, 1.0),
+            Self::Before(divider) => (0.0, divider),
+            Self::After(divider) => (divider, 1.0),
+        }
+    }
 }
 
 /// Re-renders an owner when its next animation frame is due.
@@ -143,9 +171,21 @@ impl Group {
     }
 
     fn with_cache(cache: Arc<Cache>, owns_cache: bool, cx: &mut gpui::Context<Self>) -> Self {
-        Preferences::subscribe(cx, |this, cx| {
-            for side in &mut this.sides {
-                side.cancel();
+        let mut prefs = Preferences::current(cx);
+        Preferences::subscribe(cx, move |this, cx| {
+            let next = Preferences::current(cx);
+            // Only sampling changes the drawn tiles; the grid and the layout
+            // reuse them.
+            if next.resamples(prefs) {
+                for side in &mut this.sides {
+                    side.cancel();
+                }
+            }
+            prefs = next;
+            if this.overlay.mode != next.compare {
+                this.overlay.mode = next.compare;
+                this.overlay.dragging = false;
+                this.dragging = None;
             }
             cx.notify();
         })
@@ -172,7 +212,7 @@ impl Group {
                 task: None,
                 requested: Vec::new(),
                 error: None,
-                focus: cx.focus_handle(),
+                focus: gitcomet_ui_kit::focus_order::field(cx),
             }),
             cache,
             owns_cache,
@@ -182,6 +222,7 @@ impl Group {
             cap_fit: false,
             dragging: None,
             zoom_wheel: Default::default(),
+            overlay: comparison::Overlay::new(prefs.compare, cx),
         }
     }
 
@@ -199,6 +240,7 @@ impl Group {
             self.paused = false;
             self.dragging = None;
             self.zoom_wheel = Default::default();
+            self.overlay.reset();
             self.active = inputs.iter().position(|i| i.source.is_some()).unwrap_or(0);
         }
         let mut changed = reset;
@@ -236,7 +278,7 @@ impl Group {
 
     fn natural(&self, index: usize) -> (f64, f64) {
         let dimensions = |side: &Side| side.input.source.as_ref().map_or((0, 0), |s| s.dimensions);
-        let (w, h) = if self.linked {
+        let (w, h) = if self.shares_camera() {
             self.sides
                 .iter()
                 .map(dimensions)
@@ -248,7 +290,7 @@ impl Group {
     }
 
     fn view_size(&self, index: usize) -> (f64, f64) {
-        if !self.linked {
+        if !self.linked || self.active_overlay().is_some() {
             return self.sides[index].device_size;
         }
         self.sides
@@ -264,10 +306,15 @@ impl Group {
     fn layout(&mut self, index: usize) {
         let natural = self.natural(index);
         let view = self.view_size(index);
-        let mut camera = self.sides[if self.linked { self.active } else { index }].camera;
+        let linked = self.shares_camera();
+        let mut camera = self.sides[if linked { self.active } else { index }].camera;
         camera.layout(view, natural, self.cap_fit);
-        if self.linked {
+        if linked {
+            let overlay = self.active_overlay().is_some();
             for side in &mut self.sides {
+                if overlay {
+                    side.device_size = view;
+                }
                 side.camera = camera;
             }
         } else {
@@ -364,6 +411,11 @@ impl Group {
                 .is_some_and(|i| i.frame_count() > 1)
         })
     }
+    /// Whether every side uses one camera: linked, or two images in one
+    /// place, which always share it.
+    pub fn shares_camera(&self) -> bool {
+        self.linked || self.active_overlay().is_some()
+    }
     pub fn comparison(&self) -> bool {
         self.sides
             .iter()
@@ -415,7 +467,7 @@ pub struct ImageViewport {
 impl gpui::RenderOnce for ImageViewport {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         self.group.update(cx, |group, cx| {
-            group.render_viewport(self.side, self.theme, cx)
+            group.render_viewport(self.side, self.theme, Span::Full, cx)
         })
     }
 }

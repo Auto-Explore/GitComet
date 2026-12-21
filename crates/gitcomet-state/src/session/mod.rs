@@ -51,6 +51,8 @@ pub struct UiSession {
     pub ui_scale_percent: Option<u32>,
     pub image_sampling_mode: Option<String>,
     pub image_smooth_filter: Option<String>,
+    pub image_compare_mode: Option<String>,
+    pub image_transparency_grid: Option<bool>,
     pub window_controls_mode: Option<String>,
     pub windows_renderer: Option<String>,
     pub browser_open_target: Option<String>,
@@ -238,6 +240,10 @@ pub(crate) struct UiSessionFile {
     image_sampling_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     image_smooth_filter: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    image_compare_mode: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    image_transparency_grid: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     window_controls_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -605,6 +611,8 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         ui_scale_percent: file.ui_scale_percent,
         image_sampling_mode: file.image_sampling_mode,
         image_smooth_filter: file.image_smooth_filter,
+        image_compare_mode: file.image_compare_mode,
+        image_transparency_grid: file.image_transparency_grid,
         window_controls_mode: file.window_controls_mode,
         windows_renderer: file.windows_renderer,
         browser_open_target: file.browser_open_target,

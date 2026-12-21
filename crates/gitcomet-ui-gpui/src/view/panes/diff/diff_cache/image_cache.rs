@@ -213,16 +213,6 @@ fn swap_rgba_to_bgra(color: &mut [u8]) {
     color.swap(0, 2);
 }
 
-fn swap_rgba_pa_to_bgra(color: &mut [u8]) {
-    swap_rgba_to_bgra(color);
-    if color[3] > 0 {
-        let a = color[3] as f32 / 255.0;
-        color[0] = (color[0] as f32 / a).min(255.0) as u8;
-        color[1] = (color[1] as f32 / a).min(255.0) as u8;
-        color[2] = (color[2] as f32 / a).min(255.0) as u8;
-    }
-}
-
 fn render_image_from_bgra8(buffer: image::RgbaImage) -> Arc<gpui::RenderImage> {
     Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]))
 }
@@ -381,16 +371,20 @@ fn prepare_raster_preview_frame(
         std::mem::take(frame.buffer_mut())
     };
 
+    prepare_preview_pixels(&mut buffer);
+
+    image::Frame::from_parts(buffer, left, top, delay)
+}
+
+fn prepare_preview_pixels(buffer: &mut image::RgbaImage) {
     let mut has_fully_transparent_pixel = false;
     for pixel in buffer.as_chunks_mut::<4>().0 {
         has_fully_transparent_pixel |= pixel[3] == 0;
         swap_rgba_to_bgra(pixel);
     }
     if has_fully_transparent_pixel {
-        extend_transparent_edge_rgb(&mut buffer);
+        extend_transparent_edge_rgb(buffer);
     }
-
-    image::Frame::from_parts(buffer, left, top, delay)
 }
 
 fn prepare_raster_preview_animation_frames(
@@ -536,9 +530,7 @@ pub(in crate::view) fn render_svg_image_diff_preview(
         (0, 0, raster_width, raster_height),
     )
     .ok()?;
-    for pixel in buffer.as_chunks_mut::<4>().0 {
-        swap_rgba_pa_to_bgra(pixel);
-    }
+    prepare_preview_pixels(&mut buffer);
 
     Some(render_image_from_bgra8(buffer))
 }
@@ -912,21 +904,18 @@ impl DiffRenderer {
             return;
         };
 
-        let diff_target_for_task = diff_target.clone();
-        let file_content_signature = file
-            .as_ref()
-            .map(|file| file_image_diff_signature(file.as_ref()));
         let same_repo_and_target = self.file_image_diff_cache_repo_id == Some(repo_id)
-            && self.file_image_diff_cache_target == Some(diff_target.clone())
+            && self.file_image_diff_cache_target.as_ref() == Some(&diff_target)
             && self.file_image_diff_cache_path.as_ref() == Some(&expected_abs_path);
 
         if same_repo_and_target && self.file_image_diff_cache_rev == diff_file_rev {
             return;
         }
 
+        let payload = file.map(|file| (file_image_diff_signature(&file), file));
         if same_repo_and_target
-            && let Some(signature) = file_content_signature
-            && self.file_image_diff_cache_content_signature == Some(signature)
+            && let Some((signature, _)) = &payload
+            && self.file_image_diff_cache_content_signature == Some(*signature)
         {
             if self.file_image_diff_cache_inflight.is_none() {
                 self.file_image_diff_cache_rev = diff_file_rev;
@@ -936,14 +925,12 @@ impl DiffRenderer {
 
         self.file_image_diff_cache_repo_id = Some(repo_id);
         self.file_image_diff_cache_rev = diff_file_rev;
-        self.file_image_diff_cache_target = Some(diff_target);
+        self.file_image_diff_cache_target = Some(diff_target.clone());
         self.reset_file_image_diff_cache_data(cx);
 
-        let Some(file) = file else {
+        let Some((content_signature, file)) = payload else {
             return;
         };
-        let content_signature =
-            file_content_signature.unwrap_or_else(|| file_image_diff_signature(file.as_ref()));
 
         self.file_image_diff_cache_seq = self.file_image_diff_cache_seq.wrapping_add(1);
         let seq = self.file_image_diff_cache_seq;
@@ -973,7 +960,7 @@ impl DiffRenderer {
                     }
                     if this.file_image_diff_cache_repo_id != Some(repo_id)
                         || this.file_image_diff_cache_rev != diff_file_rev
-                        || this.file_image_diff_cache_target != Some(diff_target_for_task.clone())
+                        || this.file_image_diff_cache_target.as_ref() != Some(&diff_target)
                     {
                         return;
                     }

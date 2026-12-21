@@ -279,6 +279,28 @@ fn escape_dismisses_the_right_click_menu_without_changing_layout(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn the_gallery_compares_both_images_and_resets_the_grid_and_layout(cx: &mut TestAppContext) {
+    use gitcomet_ui_media::image_preview::{CompareMode, Preferences};
+    let cx = setup(cx);
+    click(cx, "Media previews");
+    click(cx, "image_grid");
+    click(cx, "image_compare_swipe");
+    assert!(cx.debug_bounds("image_swipe_divider").is_some());
+    click(cx, "image_compare_onion");
+    assert!(cx.debug_bounds("image_onion_opacity").is_some());
+    let prefs = cx.update(|_, cx| Preferences::current(cx));
+    assert!(prefs.transparency_grid);
+    assert_eq!(prefs.compare, CompareMode::Onion);
+    click(cx, "reset");
+    assert!(cx.debug_bounds("image_link").is_some());
+    assert!(cx.debug_bounds("image_onion").is_none());
+    assert_eq!(
+        cx.update(|_, cx| Preferences::current(cx)),
+        Preferences::default()
+    );
+}
+
+#[gpui::test]
 fn pixel_sampling_disables_filters_until_smoothing_is_available(cx: &mut TestAppContext) {
     use gitcomet_ui_media::image_preview::{ImageSamplingMode, ImageSmoothFilter, Preferences};
     let cx = setup(cx);

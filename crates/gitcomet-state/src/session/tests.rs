@@ -154,6 +154,8 @@ fn image_sampling_settings_round_trip_and_survive_other_writers() {
         UiSettings {
             image_sampling_mode: Some("smooth".into()),
             image_smooth_filter: Some("hann".into()),
+            image_compare_mode: Some("swipe".into()),
+            image_transparency_grid: Some(true),
             ..Default::default()
         },
         &path,
@@ -170,6 +172,8 @@ fn image_sampling_settings_round_trip_and_survive_other_writers() {
     let session = load_from_path(&path);
     assert_eq!(session.image_sampling_mode.as_deref(), Some("smooth"));
     assert_eq!(session.image_smooth_filter.as_deref(), Some("hann"));
+    assert_eq!(session.image_compare_mode.as_deref(), Some("swipe"));
+    assert_eq!(session.image_transparency_grid, Some(true));
     assert_eq!(session.theme_mode.as_deref(), Some("dark"));
 }
 

@@ -26,20 +26,25 @@ impl Media {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Preferences::default().set(cx);
         let assets = GitCometAssets::default();
-        let image = |path, format| {
-            let bytes = assets.load(path).unwrap().expect("bundled artwork");
-            Input {
-                source: Some(Source::new(format, &bytes, 16 * 1024 * 1024).expect("valid artwork")),
-                ..Default::default()
-            }
+        let artwork = |path: &str| assets.load(path).unwrap().expect("bundled artwork");
+        let mut icon = std::io::Cursor::new(Vec::new());
+        image::load_from_memory(&artwork("brand/app-icon.png"))
+            .expect("bundled icon")
+            .thumbnail(128, 128)
+            .write_to(&mut icon, image::ImageFormat::Png)
+            .expect("icon thumbnail");
+        let image = |format, bytes: &[u8]| Input {
+            source: Some(Source::new(format, bytes, 16 * 1024 * 1024).expect("valid artwork")),
+            ..Default::default()
         };
         let images = cx.new(Group::new);
         images.update(cx, |group, cx| {
+            group.allow_overlay(true, cx);
             group.set_inputs(
                 "gallery".into(),
                 [
-                    image("brand/app-icon.png", ImageFormat::Png),
-                    image("brand/logo.svg", ImageFormat::Svg),
+                    image(ImageFormat::Png, icon.get_ref()),
+                    image(ImageFormat::Svg, &artwork("brand/logo.svg")),
                     Input::default(),
                 ],
                 false,
@@ -123,11 +128,25 @@ impl Media {
         ))
     }
 
+    fn choose(&mut self, choice: SamplingChoice, _: &mut Window, cx: &mut Context<Self>) {
+        choice.apply(Preferences::current(cx)).set(cx);
+        cx.notify();
+    }
+
     fn comparison(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
-        let toolbar = image_preview::toolbar(self.images.clone(), theme, cx, Self::open_menu);
-        let content = PreviewContent::Diff {
-            old: image_preview::viewport(self.images.clone(), 0, theme, cx, Self::open_menu),
-            new: image_preview::viewport(self.images.clone(), 1, theme, cx, Self::open_menu),
+        let toolbar = image_preview::toolbar(
+            self.images.clone(),
+            theme,
+            cx,
+            Self::open_menu,
+            Self::choose,
+        );
+        let content = match image_preview::overlay_viewport(self.images.clone(), theme, cx) {
+            Some(overlay) => PreviewContent::File(overlay),
+            None => PreviewContent::Diff {
+                old: image_preview::viewport(self.images.clone(), 0, theme, cx, Self::open_menu),
+                new: image_preview::viewport(self.images.clone(), 1, theme, cx, Self::open_menu),
+            },
         };
         let comparison = rendered_preview::render("artwork", content, theme, scale.percent());
         div()
@@ -180,7 +199,7 @@ impl Render for Media {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         column()
-            .child(section(theme, "Image comparison", "Compare the bundled app icon and vector logo. Change sampling or zoom, then unlink the views to pan them separately.", self.comparison(theme, scale, cx)))
+            .child(section(theme, "Image comparison", "Compare the app icon with its vector logo. Drag the Swipe divider or the Transparency slider to see how the edges move. The grid reveals the transparent corners.", self.comparison(theme, scale, cx)))
             .child(section(theme, "Diagram preview", "Switch between the Mermaid source and its rendered diagram.", self.diagram(theme, scale, cx)))
             .children(self.options(theme, scale, window, cx))
     }

@@ -753,15 +753,6 @@ impl GitCometView {
         };
         let store = Arc::new(store);
 
-        image_preview::Preferences {
-            mode: image_preview::ImageSamplingMode::parse(
-                ui_session.image_sampling_mode.as_deref(),
-            ),
-            filter: image_preview::ImageSmoothFilter::parse(
-                ui_session.image_smooth_filter.as_deref(),
-            ),
-        }
-        .initialize(cx);
         crate::session_ui::initialize_view_preferences(&ui_session, cx);
         ui_preferences.appearance.metrics = crate::appearance::current(cx);
         crate::session_ui::ui_scale(&ui_session, cx);

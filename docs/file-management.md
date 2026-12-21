@@ -145,6 +145,37 @@ If the visible image exceeds the 64 MiB tile cache, central tiles retain full
 detail and peripheral areas use the smaller preview. Reducing the pane size
 allows the entire view to fit within that budget.
 
+### Comparing two images
+
+When both revisions have an image, the bottom bar offers three views.
+
+| View | What you see | Controls |
+| --- | --- | --- |
+| **Side by side** | The old and new images in separate panes. This is the default. | Use **Linked zoom & pan** to switch between shared and independent controls. |
+| **Swipe** | A (before) on the left of the divider and B (after) on the right. | Drag the divider to reveal more of either image. Left and Right move it by 2 percentage points. |
+| **Transparency** | A blend of the two images. At 0% you see only A. At 100% you see only B, including its transparent areas. | Click or drag the slider. Left and Right change the share of B by 5 percentage points. |
+
+Use Tab to focus the divider or slider. Home and End take it to either end.
+Double-click to return to 50%. Opening a different file resets both positions.
+
+Swipe and Transparency align the images at their top-left corners. Zoom, pan
+and pause affect both images together. Fit uses the maximum width and height
+across the two images. Swipe loads detail only for the visible part of each
+image.
+
+Added or deleted images and standalone files show one image. Conflict previews
+keep their separate panes.
+
+### Transparency grid
+
+Turn on **Transparency grid** to see a checkerboard through transparent pixels
+in raster images and SVGs. The grid works in all three views, standalone files
+and conflict previews. Its squares stay the same size as you zoom. With the
+grid off, SVGs have a white background.
+
+GitComet remembers the comparison view and grid setting across windows,
+repositories and restarts.
+
 ## Diagram previews
 
 Mermaid files (`.mmd`, `.mermaid`) and Mermaid code blocks in Markdown previews

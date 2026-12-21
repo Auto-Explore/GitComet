@@ -33,6 +33,8 @@ impl DiffRenderer {
                 crate::session_writes::persist_ui_settings(session::UiSettings {
                     image_sampling_mode: Some(prefs.mode.key().into()),
                     image_smooth_filter: Some(prefs.filter.key().into()),
+                    image_compare_mode: Some(prefs.compare.key().into()),
+                    image_transparency_grid: Some(prefs.transparency_grid),
                     ..Default::default()
                 })
             })
@@ -41,7 +43,7 @@ impl DiffRenderer {
                 let _ = view.update(cx, |this, cx| {
                     let report = ErrorReport::message(
                         this.active_repo_id(),
-                        format!("Could not save image sampling preferences: {error}"),
+                        format!("Could not save image preview preferences: {error}"),
                     );
                     this.commands.defer(
                         crate::view::panes::diff::services::DiffCommand::Error(report),
@@ -78,12 +80,14 @@ impl DiffRenderer {
         &mut self,
         inputs: [Input; 3],
         cap_fit: bool,
+        allow_overlay: bool,
         cx: &mut gpui::Context<Self>,
     ) -> Entity<Group> {
         let group = self.image_preview_group.clone();
         self.image_preview_active = inputs.iter().any(|input| input.source.is_some());
         let target = self.image_target();
         group.update(cx, |group, cx| {
+            group.allow_overlay(allow_overlay, cx);
             group.set_inputs(target, inputs, cap_fit, cx)
         });
         group
@@ -116,7 +120,7 @@ impl DiffRenderer {
             .path
             .as_deref()
             .is_some_and(preview_path_uses_scale_down);
-        self.prepare_image_preview(inputs, cap, cx)
+        self.prepare_image_preview(inputs, cap, false, cx)
     }
 
     #[cfg(test)]
@@ -153,6 +157,7 @@ impl DiffRenderer {
             self.theme,
             cx,
             Self::open_image_menu,
+            |this, choice, _, cx| this.set_image_preferences(choice, cx),
         ))
     }
 

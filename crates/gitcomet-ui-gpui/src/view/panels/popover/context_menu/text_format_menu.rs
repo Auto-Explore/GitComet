@@ -394,6 +394,7 @@ mod tests {
         let model = image_sampling_model(Preferences {
             mode: ImageSamplingMode::Pixels,
             filter: ImageSmoothFilter::Hann,
+            ..Preferences::default()
         });
         let mut filters = 0;
         for item in model.items {

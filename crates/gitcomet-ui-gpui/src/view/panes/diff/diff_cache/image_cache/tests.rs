@@ -687,13 +687,13 @@ fn decode_file_image_diff_preview_side_rasterizes_svg_without_path_fallback() {
 }
 
 #[test]
-fn render_svg_image_diff_preview_fills_transparent_viewport_white() {
+fn render_svg_image_diff_preview_keeps_transparent_pixels() {
     let svg = inset_rect_svg(4, 4, 1, 1);
     let render =
         render_svg_image_diff_preview(&svg::parse(&svg).unwrap()).expect("svg render image");
     let size = render.size(0);
 
-    assert_eq!(render_pixel_bgra(&render, 0, 0), [255, 255, 255, 255]);
+    assert_eq!(render_pixel_bgra(&render, 0, 0)[3], 0);
     assert_eq!(
         render_pixel_bgra(
             &render,
@@ -702,6 +702,15 @@ fn render_svg_image_diff_preview_fills_transparent_viewport_white() {
         ),
         [255, 170, 0, 255]
     );
+}
+
+#[test]
+fn svg_preview_preserves_the_color_of_a_translucent_pixel() {
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16">
+        <rect width="32" height="16" fill="#804000" opacity="0.5"/>
+    </svg>"##;
+    let render = render_svg_image_diff_preview(&svg::parse(svg).unwrap()).unwrap();
+    assert_eq!(render_pixel_bgra(&render, 5, 5), [0, 64, 128, 128]);
 }
 
 #[test]

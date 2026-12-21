@@ -133,7 +133,13 @@ impl StandaloneBuffer {
                 root.open_popover_at(request, position, window, cx)
             });
         };
-        let controls = image_preview::toolbar(group.clone(), self.theme, cx, open_menu);
+        let choose: image_preview::Choose<Self> = |this, choice, _, cx| {
+            let _ = this.root.update(cx, |root, cx| {
+                root.diff_renderer
+                    .update(cx, |pane, cx| pane.set_image_preferences(choice, cx))
+            });
+        };
+        let controls = image_preview::toolbar(group.clone(), self.theme, cx, open_menu, choose);
         (
             image_preview::viewport(group, 0, self.theme, cx, open_menu),
             Some(controls),

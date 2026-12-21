@@ -266,6 +266,116 @@ impl DiffRenderer {
         Some(column.into_any_element())
     }
 
+    fn image_preview_content(
+        &mut self,
+        theme: AppTheme,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> crate::view::rendered_preview::PreviewContent {
+        use crate::view::image_preview::{self, Input};
+        use crate::view::rendered_preview::PreviewContent;
+        let old_render = self.file_image_diff_cache_old.clone();
+        let new_render = self.file_image_diff_cache_new.clone();
+        let [old_frame, new_frame] = self.update_file_image_preview_animation(
+            old_render.as_ref(),
+            new_render.as_ref(),
+            window,
+            cx,
+        );
+        let is_content_view = self
+            .active_repo()
+            .is_some_and(|repo| self.bound_diff_state(repo).content_preview);
+        let cap = self
+            .file_image_diff_cache_path
+            .as_deref()
+            .is_some_and(preview_path_uses_scale_down);
+        let mut inputs = [
+            Input {
+                source: self.file_image_sources[0].clone(),
+                preview: old_render,
+                frame: old_frame,
+            },
+            Input {
+                source: self.file_image_sources[1].clone(),
+                preview: new_render,
+                frame: new_frame,
+            },
+            Input::default(),
+        ];
+        let present_side = if inputs[1].source.is_some()
+            || inputs[1].preview.is_some()
+            || self.file_image_diff_cache_new_svg_path.is_some()
+        {
+            1
+        } else {
+            0
+        };
+        // Content, or an added or deleted image: one picture.
+        let single_side = if is_content_view {
+            Some(present_side)
+        } else {
+            self.one_sided_change_side().map(diff_side_index)
+        };
+        if let Some(side) = single_side {
+            inputs[1 - side] = Input::default();
+        }
+        let present = inputs.each_ref().map(|input| input.source.is_some());
+        let group = self.prepare_image_preview(inputs, cap, single_side.is_none(), cx);
+        if let Some(overlay) = image_preview::overlay_viewport(group.clone(), theme, cx) {
+            return PreviewContent::File(overlay);
+        }
+        let fallbacks = [
+            &self.file_image_diff_cache_old,
+            &self.file_image_diff_cache_new,
+        ];
+        let mut image = |side: usize| {
+            if present[side] {
+                self.image_preview_viewport(group.clone(), side, cx)
+            } else if let Some(path) = if side == 0 {
+                self.file_image_diff_cache_old_svg_path.clone()
+            } else {
+                self.file_image_diff_cache_new_svg_path.clone()
+            } {
+                gpui::img(path)
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .with_loading(move || {
+                        div()
+                            .text_size(theme.ui_text(14.0))
+                            .text_color(theme.colors.foreground.secondary)
+                            .child("Processing image...")
+                            .into_any_element()
+                    })
+                    .with_fallback(move || {
+                        div()
+                            .debug_selector(|| "image_preview_unavailable".into())
+                            .text_size(theme.ui_text(14.0))
+                            .text_color(theme.colors.foreground.secondary)
+                            .child("Preview unavailable.")
+                            .into_any_element()
+                    })
+                    .into_any_element()
+            } else if let Some(image) = fallbacks[side].as_ref() {
+                preview_render_image_element(image.clone(), [old_frame, new_frame][side], cap)
+                    .size_full()
+                    .into_any_element()
+            } else {
+                div()
+                    .text_size(theme.ui_text(14.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child("No image")
+                    .into_any_element()
+            }
+        };
+        match single_side {
+            Some(side) => PreviewContent::File(image(side)),
+            None => PreviewContent::Diff {
+                old: image(0),
+                new: image(1),
+            },
+        }
+    }
+
     pub(super) fn render_selected_file_diff(
         &mut self,
         theme: AppTheme,
@@ -360,106 +470,7 @@ impl DiffRenderer {
                         components::empty_state(theme, "Diff", "Preview unavailable.")
                             .into_any_element()
                     } else {
-                        use crate::view::image_preview::Input;
-                        let old_render = self.file_image_diff_cache_old.clone();
-                        let new_render = self.file_image_diff_cache_new.clone();
-                        let fallbacks = [old_render.clone(), new_render.clone()];
-                        let [old_frame, new_frame] = self.update_file_image_preview_animation(
-                            old_render.as_ref(),
-                            new_render.as_ref(),
-                            window,
-                            cx,
-                        );
-                        let is_content_view = self
-                            .active_repo()
-                            .is_some_and(|repo| self.bound_diff_state(repo).content_preview);
-                        let cap = self
-                            .file_image_diff_cache_path
-                            .as_deref()
-                            .is_some_and(preview_path_uses_scale_down);
-                        let mut inputs = [
-                            Input {
-                                source: self.file_image_sources[0].clone(),
-                                preview: old_render,
-                                frame: old_frame,
-                            },
-                            Input {
-                                source: self.file_image_sources[1].clone(),
-                                preview: new_render,
-                                frame: new_frame,
-                            },
-                            Input::default(),
-                        ];
-                        let present_side = if inputs[1].source.is_some()
-                            || inputs[1].preview.is_some()
-                            || self.file_image_diff_cache_new_svg_path.is_some()
-                        {
-                            1
-                        } else {
-                            0
-                        };
-                        // Content, or an added or deleted image: one picture.
-                        let single_side = if is_content_view {
-                            Some(present_side)
-                        } else {
-                            self.one_sided_change_side().map(diff_side_index)
-                        };
-                        if let Some(side) = single_side {
-                            inputs[1 - side] = Input::default();
-                        }
-                        let present = inputs.each_ref().map(|input| input.source.is_some());
-                        let group = self.prepare_image_preview(inputs, cap, cx);
-                        let mut image = |side: usize| {
-                            if present[side] {
-                                self.image_preview_viewport(group.clone(), side, cx)
-                            } else if let Some(path) = if side == 0 {
-                                self.file_image_diff_cache_old_svg_path.clone()
-                            } else {
-                                self.file_image_diff_cache_new_svg_path.clone()
-                            } {
-                                gpui::img(path)
-                                    .size_full()
-                                    .object_fit(gpui::ObjectFit::Contain)
-                                    .with_loading(move || {
-                                        div()
-                                            .text_size(theme.ui_text(14.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .child("Processing image...")
-                                            .into_any_element()
-                                    })
-                                    .with_fallback(move || {
-                                        div()
-                                            .debug_selector(|| "image_preview_unavailable".into())
-                                            .text_size(theme.ui_text(14.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .child("Preview unavailable.")
-                                            .into_any_element()
-                                    })
-                                    .into_any_element()
-                            } else if let Some(image) = fallbacks[side].as_ref() {
-                                preview_render_image_element(
-                                    image.clone(),
-                                    [old_frame, new_frame][side],
-                                    cap,
-                                )
-                                .size_full()
-                                .into_any_element()
-                            } else {
-                                div()
-                                    .text_size(theme.ui_text(14.0))
-                                    .text_color(theme.colors.foreground.secondary)
-                                    .child("No image")
-                                    .into_any_element()
-                            }
-                        };
-                        let content = if let Some(side) = single_side {
-                            crate::view::rendered_preview::PreviewContent::File(image(side))
-                        } else {
-                            crate::view::rendered_preview::PreviewContent::Diff {
-                                old: image(0),
-                                new: image(1),
-                            }
-                        };
+                        let content = self.image_preview_content(theme, window, cx);
                         crate::view::rendered_preview::render(
                             "diff_image",
                             content,

@@ -154,6 +154,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Bare repository browsing and conversion ([docs](docs/bare-repositories.md))
   - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)
   - Inline and side-by-side diffs, line-level staging, and [Difftastic](docs/difftastic.md)
+  - [Image diffs](docs/file-management.md#image-previews) with side-by-side, swipe and transparency views, zoom, pan and a checkerboard grid
   - 2-way and 3-way merge tools
   - Interactive rebase, cherry-pick, blame, stashes, and submodules
   - Built-in editor, embedded terminal, and custom themes
