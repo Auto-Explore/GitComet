@@ -387,6 +387,16 @@ pub(super) fn reject_cancelled_command(
     }
 }
 
+/// Refuses work that runs no Git command for an operation the user stopped.
+pub(crate) fn reject_cancelled_operation() -> Result<()> {
+    reject_cancelled_command(
+        None,
+        git_operation::current()
+            .as_ref()
+            .map(GitOperationContext::cancellation),
+    )
+}
+
 enum GitChild {
     Process(std::process::Child),
     #[cfg(windows)]

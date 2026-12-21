@@ -1,12 +1,12 @@
 use crate::git_cli::{git_command, git_output, run_checked, stdout_text};
 use gitcomet_core::branch_ops::{
-    BRANCH_CHANGED, DIVERGED, FastForwardBranch, PushBranchTo, REMOTE_AHEAD,
+    BRANCH_CHANGED, DIVERGED, FastForwardBranch, PushBranchTo, REMOTE_AHEAD, UPSTREAM_GONE,
 };
 use gitcomet_core::domain::{BranchPublication, CommitId, Upstream};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
 use gitcomet_core::test_support::git_fixture::append_config;
-use gitcomet_core::test_support::script::install_hook;
+use gitcomet_core::test_support::script::{install_hook, write_executable};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -890,4 +890,263 @@ fn publishing_a_pending_upstream_clears_its_marker() {
     repo.push_branch_to_with_output(&request).unwrap();
     assert_eq!(tip(&fx.remote, "review/fresh"), request.new_tip);
     assert!(!git_output(&fx.work, &marker).status.success());
+}
+
+#[test]
+fn a_tag_named_like_the_selected_commit_cannot_redirect_the_push() {
+    let fx = fixture();
+    git(&fx.work, &["checkout", "-q", "topic"]);
+    let selected = commit(&fx.work, "d.txt", "selected");
+    let later = commit(&fx.work, "e.txt", "later");
+    git(&fx.work, &["checkout", "-q", "main"]);
+    git(&fx.work, &["tag", selected.as_ref(), later.as_ref()]);
+
+    open(&fx.work)
+        .push_branch_to_with_output(&push(&fx, selected.clone()))
+        .unwrap();
+
+    assert_eq!(tip(&fx.remote, "topic"), selected);
+}
+
+#[test]
+fn a_push_url_changed_during_the_ancestry_walk_receives_nothing() {
+    let fx = fixture();
+    let root = fx.work.parent().unwrap();
+    let published = tip(&fx.work, "topic");
+    git(
+        root,
+        &["clone", "-q", "--bare", "remote.git", "elsewhere.git"],
+    );
+    git(&fx.work, &["checkout", "-q", "topic"]);
+    let local = commit(&fx.work, "d.txt", "local");
+    git(&fx.work, &["checkout", "-q", "main"]);
+    let repo = open(&fx.work);
+    let listing = repo
+        .list_remotes_with_push_destinations(&CancellationToken::new())
+        .unwrap();
+    let mut request = push(&fx, local);
+    request.expected_destinations = Some(listing.push_destinations["origin"]);
+    // The walk has to download the published commit again, which runs the
+    // remote's upload-pack command: the moment another client edits the remote.
+    write_executable(
+        &root.join("change-push-url.sh"),
+        "#!/bin/sh\n\
+         git config remote.origin.pushurl ../elsewhere.git\n\
+         exec git upload-pack \"$@\"\n",
+    );
+    append_config(
+        &fx.work,
+        &[
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.uploadpack", "sh ../change-push-url.sh"),
+        ],
+    );
+    let (fanout, object) = published.as_ref().split_at(2);
+    fs::remove_file(fx.work.join(".git/objects").join(fanout).join(object)).unwrap();
+
+    let error = error_text(repo.push_branch_to_with_output(&request));
+
+    assert!(error.contains("destinations changed"), "{error}");
+    assert_eq!(tip(&root.join("elsewhere.git"), "topic"), published);
+    assert_eq!(tip(&fx.remote, "topic"), published);
+}
+
+#[test]
+fn a_fetch_refuses_a_remote_ref_that_only_resembles_the_upstream() {
+    for lookalike in ["refs/heads/refs/heads/topic", "refs/tags/refs/heads/topic"] {
+        let fx = fixture();
+        let request = fast_forward(&fx, true);
+        let remote_tip = advance_remote_topic(&fx, "two");
+        git(&fx.remote, &["update-ref", lookalike, remote_tip.as_ref()]);
+        git(&fx.remote, &["update-ref", "-d", "refs/heads/topic"]);
+
+        let error = error_text(open(&fx.work).fast_forward_branch_with_output(&request));
+
+        assert!(error.contains(UPSTREAM_GONE), "{lookalike}: {error}");
+        assert_eq!(tip(&fx.work, "topic"), request.expected_tip, "{lookalike}");
+        assert_eq!(
+            tip(&fx.work, "origin/topic"),
+            request.expected_tip,
+            "{lookalike}"
+        );
+    }
+}
+
+/// Counts the connections that read from the remote, and runs `then` after
+/// the first one has answered.
+fn count_remote_reads(fx: &Fixture, then: &str) -> PathBuf {
+    let root = fx.work.parent().unwrap();
+    write_executable(
+        &root.join("count-reads.sh"),
+        &format!(
+            "#!/bin/sh\n\
+             echo read >> ../remote-reads\n\
+             if mkdir ../first-read 2>/dev/null; then\n\
+             \x20   git upload-pack \"$@\"\n\
+             \x20   status=$?\n\
+             \x20   {then}\n\
+             \x20   exit $status\n\
+             fi\n\
+             exec git upload-pack \"$@\"\n"
+        ),
+    );
+    append_config(
+        &fx.work,
+        &[("remote.origin.uploadpack", "sh ../count-reads.sh")],
+    );
+    root.join("remote-reads")
+}
+
+#[test]
+fn a_tracking_ref_already_at_the_advertised_tip_is_not_fetched_again() {
+    let fx = fixture();
+    let remote_tip = advance_remote_topic(&fx, "two");
+    git(&fx.work, &["fetch", "-q", "origin"]);
+    let reads = count_remote_reads(&fx, ":");
+
+    open(&fx.work)
+        .fast_forward_branch_with_output(&fast_forward(&fx, true))
+        .unwrap();
+
+    assert_eq!(tip(&fx.work, "topic"), remote_tip);
+    assert_eq!(fs::read_to_string(reads).unwrap(), "read\n");
+}
+
+#[test]
+fn an_upstream_that_moves_between_the_listing_and_the_fetch_is_refused() {
+    let fx = fixture();
+    let request = fast_forward(&fx, true);
+    git(&fx.other, &["checkout", "-q", "-b", "side", "origin/topic"]);
+    let moved = commit(&fx.other, "side.txt", "side");
+    git(&fx.other, &["push", "-q", "origin", "side:moved"]);
+    advance_remote_topic(&fx, "listed");
+    let reads = count_remote_reads(&fx, "git -C \"$1\" update-ref refs/heads/topic moved");
+
+    let error = error_text(open(&fx.work).fast_forward_branch_with_output(&request));
+
+    assert!(error.contains(BRANCH_CHANGED), "{error}");
+    assert_eq!(fs::read_to_string(reads).unwrap(), "read\nread\n");
+    assert_eq!(tip(&fx.work, "origin/topic"), moved, "the fetch ran");
+    assert_eq!(tip(&fx.work, "topic"), request.expected_tip);
+}
+
+#[test]
+fn a_checkout_reassigned_during_the_status_check_is_left_alone() {
+    let fx = fixture();
+    let linked = checkout_topic(&fx);
+    advance_remote_topic(&fx, "two");
+    git(&fx.work, &["fetch", "-q", "origin"]);
+    git(&fx.work, &["branch", "other", "topic"]);
+    let mut request = fast_forward(&fx, false);
+    request.expected_worktree = Some(linked.clone());
+    // Git runs the clean filter while `git status` compares the rewritten
+    // file, which is when another client switches the checkout.
+    write_executable(
+        &linked.parent().unwrap().join("reassign.sh"),
+        "#!/bin/sh\n\
+         if mkdir ../reassigned 2>/dev/null; then\n\
+         \x20   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX \\\n\
+         \x20       git switch -q other\n\
+         fi\n\
+         cat\n",
+    );
+    git(
+        &fx.work,
+        &["config", "filter.reassign.clean", "sh ../reassign.sh"],
+    );
+    fs::write(
+        fx.work.join(".git/info/attributes"),
+        "a.txt filter=reassign\n",
+    )
+    .unwrap();
+    fs::write(linked.join("a.txt"), "one").unwrap();
+
+    let error = error_text(open(&fx.work).fast_forward_branch_with_output(&request));
+
+    assert!(error.contains(BRANCH_CHANGED), "{error}");
+    assert_eq!(git(&linked, &["symbolic-ref", "HEAD"]), "refs/heads/other");
+    assert_eq!(tip(&fx.work, "other"), request.expected_tip);
+    assert_eq!(tip(&fx.work, "topic"), request.expected_tip);
+}
+
+#[test]
+fn a_linked_merge_that_leaves_the_branch_behind_is_an_error() {
+    let fx = fixture();
+    let linked = checkout_topic(&fx);
+    let remote_tip = advance_remote_topic(&fx, "two");
+    git(&fx.work, &["fetch", "-q", "origin"]);
+    let mut request = fast_forward(&fx, false);
+    request.expected_worktree = Some(linked.clone());
+    // The replacement makes the upstream tip look like an ancestor of the
+    // branch, so Git answers "Already up to date" and moves nothing.
+    git(
+        &fx.work,
+        &[
+            "replace",
+            "--graft",
+            request.expected_tip.as_ref(),
+            remote_tip.as_ref(),
+        ],
+    );
+
+    let error = error_text(open(&fx.work).fast_forward_branch_with_output(&request));
+
+    assert!(error.contains("did not move topic"), "{error}");
+    assert_eq!(tip(&fx.work, "topic"), request.expected_tip);
+}
+
+#[test]
+fn a_cancelled_fetch_does_not_apply_its_prepared_update() {
+    use gitcomet_core::git_operation::{self, GitOperationContext};
+
+    let fx = fixture();
+    let remote_tip = advance_remote_topic(&fx, "two");
+    let request = fast_forward(&fx, true);
+    let repo = open(&fx.work);
+    let operation = GitOperationContext::new("Fetch and fast-forward", |_, _| {});
+    let _scope = git_operation::attach(&operation);
+    let update = repo.prepare_branch_fast_forward(&request).unwrap();
+    operation.cancellation().cancel();
+
+    let error = update().unwrap_err();
+
+    assert!(
+        matches!(error.kind(), gitcomet_core::error::ErrorKind::Cancelled),
+        "{error}"
+    );
+    assert_eq!(tip(&fx.work, "origin/topic"), remote_tip, "the fetch ran");
+    assert_eq!(tip(&fx.work, "topic"), request.expected_tip);
+}
+
+#[test]
+fn the_linked_merge_runs_with_the_credentials_staged_for_the_fetch() {
+    use gitcomet_core::auth::{GitAuthKind, ScopedStagedGitAuth, StagedGitAuth};
+
+    let _guard = crate::auth_test_lock();
+    let fx = fixture();
+    let linked = checkout_topic(&fx);
+    advance_remote_topic(&fx, "two");
+    let mut request = fast_forward(&fx, true);
+    request.expected_worktree = Some(linked.clone());
+    fs::create_dir_all(fx.work.join(".git/hooks")).unwrap();
+    install_hook(
+        &fx.work,
+        "post-merge",
+        "#!/bin/sh\nprintf '%s' \"${GITCOMET_AUTH_KIND:-none}\" > ../merge-auth\n",
+    );
+    let _staged = ScopedStagedGitAuth::stage(StagedGitAuth {
+        kind: GitAuthKind::UsernamePassword,
+        username: Some("fixture-user".into()),
+        secret: "test-merge-secret".into(),
+        challenge: None,
+    });
+
+    open(&fx.work)
+        .fast_forward_branch_with_output(&request)
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(linked.parent().unwrap().join("merge-auth")).unwrap(),
+        "username_password"
+    );
 }

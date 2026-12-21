@@ -55,7 +55,9 @@ Right-click a different local branch and open **Update or push “dev”**
   alone. The mapping must identify a single remote-tracking ref that no
   other upstream shares. You can try this even if the last fetch showed
   divergent histories or the tracking ref was pruned. GitComet checks
-  whether the newly fetched tip contains your local commits.
+  whether the newly fetched tip contains your local commits. The remote
+  has to list that exact branch. A tag or a branch whose name only ends
+  the same way is never fetched in its place.
 - **Set upstream branch** lets you select a remote branch or configure a
   new one without pushing. **Change upstream branch** lets you switch or
   unlink an existing upstream, even if its remote branch was deleted.
@@ -67,9 +69,13 @@ show its path. GitComet runs a fast-forward-only merge there to update the
 branch, index and files together. Commit or stash local changes there first,
 including untracked files, and finish any Git operation in progress. If more
 than one worktree has the branch checked out, switch the other worktrees to
-different branches first. Your current worktree stays as it is. You can
-keep editing during the fetch. If the target worktree has changes when
-the fetch finishes, GitComet stops before updating its files.
+different branches first.
+
+Your current worktree stays as it is. You can keep editing during the
+fetch. If the target worktree has changes when the fetch finishes, GitComet
+stops before updating its files.
+
+GitComet reports an error if Git leaves the branch behind.
 
 If no worktree has the branch checked out, GitComet moves only the branch
 reference. This also works for the HEAD branch of a bare repository.
@@ -78,7 +84,8 @@ An update needs an upstream. If the local branch already contains the
 upstream's commits, its tip stays put. If the branches have diverged, merge
 or rebase in the target worktree. If the branch tip, upstream or checkout
 changed, reopen the menu and try again. GitComet checks the target again
-after fetching.
+after fetching. **Stop** during the fetch also cancels the update that
+would follow it.
 
 ## Fetching every branch
 
