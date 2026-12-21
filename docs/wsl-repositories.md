@@ -34,13 +34,13 @@ GitComet checks the Git version once per distribution. If that Git is older
 than GitComet supports, you see the same notice as for an old Windows Git,
 naming the distribution.
 
-## Experimental Linux agent
+## Linux agent
 
-Windows builds with the bundled agent can run uncommitted line counts,
-blame and live updates inside WSL. In **Repository Settings → General**,
-choose **Enable agent** for a trusted distribution and restart GitComet.
-The choice applies to all repositories in that distribution and is saved
-on Windows. Use **Disable agent** and restart to turn it off.
+When you open a WSL repository, GitComet automatically starts its bundled
+agent in that distribution. Hover over **WSL** in the status bar to see the
+distribution and the current repository’s live monitoring status. A green
+dot indicates a connected watcher. If the agent is unavailable, you can
+still run Git and refresh manually. WSLg is optional.
 
 The Windows app carries the Linux executable. Every session loads a fresh
 copy into memory using the distribution's existing `/usr/bin/python3` in
@@ -97,30 +97,24 @@ empty-status request and reply in `protocol/smoke.json`. The
 against the Rust implementation. The release script sends them through
 the bundled agent without needing a Python implementation of the codec.
 
-The [delivery plan](wsl-agent-delivery-plan.md) covers the release process.
-Local builds omit the helper unless given a Linux ELF file at compile time.
-From a Linux build environment with the same checkout and CPU architecture,
-run `cargo build --locked --release -p gitcomet-agent`. Copy the stripped
-binary to the Windows checkout under `target/wsl-delivery-agent`. Use the
-same `GITCOMET_AGENT_BUILD_ID` in both builds or leave it unset in both.
+For a local Windows build, run `cargo build` as usual. Cargo builds the
+agent from this checkout using the default WSL distribution’s Linux Rust
+toolchain and the [Linux build dependencies](../README.md). It keeps the
+build output in `target/wsl-agent-build` on Windows. The first build can
+take a few minutes. The installed Windows app needs no Rust toolchain.
+If WSL or the Linux build tools are unavailable, the build warns and the
+app keeps the standard WSL Git route.
 
-```powershell
-$env:GITCOMET_WSL_AGENT_IMAGE = (Resolve-Path target/wsl-delivery-agent).Path
-cargo run --locked -p gitcomet
-```
+The [release pipeline](wsl-agent-delivery-plan.md) builds the Linux agent
+on a Linux runner and checks its architecture, revision and protocol before
+embedding it in the matching Windows executable.
 
-For automated tests, `GITCOMET_WSL_AGENT=bundled` forces the bundled agent
-for every distribution and hides the settings switch. An absolute Linux
-path overrides it with a developer-supplied executable. Remove this variable
-to use the normal per-distribution setting.
-
-To run the Windows integration tests, also set `GITCOMET_WSL_TEST_ROOT` to
+To run the Windows integration tests, set `GITCOMET_WSL_TEST_ROOT` to
 a writable WSL share directory. The tests create temporary repositories,
 check live refresh and blame across index and HEAD changes, and read
 250,000 annotations followed by a small reply on the same connection.
 
 ```powershell
-$env:GITCOMET_WSL_AGENT = 'bundled'
 $env:GITCOMET_WSL_TEST_ROOT = '\\wsl.localhost\Ubuntu\home\me'
 cargo test --locked -p gitcomet-agent --test session -- --include-ignored
 ```
@@ -132,10 +126,10 @@ cargo test --locked -p gitcomet-agent --test session -- --include-ignored
 - GitComet's credential and rebase helpers are shell scripts. Git reaches them
   through the distribution's `/mnt/c` mount, so Windows interop is not needed.
   The default drive mount (`/mnt/<drive>`) must be enabled.
-- Without the experimental agent, native file watching stays off. The change
+- Without the agent, native file watching stays off. The change
   list refreshes when you click **Refresh** and when GitComet regains focus.
 - Status runs in the distribution. History and diffs still read the
-  repository through the share, as does blame by default.
+  repository through the share, as does blame when the agent is unavailable.
 - Windows treats a backslash in a Linux filename as a directory separator.
   If two changed paths differ only in separator spelling, GitComet reports
   the collision. Use Git inside WSL to resolve it. Blame through the agent

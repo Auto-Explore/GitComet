@@ -160,7 +160,6 @@ settings_struct! {
         /// The Linux Git chosen for a repository inside a WSL distribution, by
         /// the repository's share path.
         pub wsl_git_programs: BTreeMap<String, String>,
-        pub wsl_agent_distros: BTreeSet<String>,
     }
 }
 
@@ -448,12 +447,6 @@ pub(crate) struct UiSessionFile {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     wsl_git_programs: BTreeMap<String, String>,
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "BTreeSet::is_empty"
-    )]
-    wsl_agent_distros: BTreeSet<String>,
     #[serde(default, deserialize_with = "lenient_map")]
     repository_preferences: BTreeMap<String, crate::model::SharedRepositoryPreferences>,
     #[serde(default, deserialize_with = "lenient")]
@@ -749,7 +742,6 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         external_diff_command: file.external_diff_command,
         external_merge_command: file.external_merge_command,
         wsl_git_programs: file.wsl_git_programs,
-        wsl_agent_distros: file.wsl_agent_distros,
     }
 }
 

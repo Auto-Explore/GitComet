@@ -656,14 +656,7 @@ fn a_repository_inside_wsl_chooses_its_linux_git_and_others_do_not_offer_it(
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
     redraw(&mut editor);
     assert!(editor.debug_bounds("repository_wsl_git_input").is_some());
-    if gitcomet_core::agent::bundled() && std::env::var_os("GITCOMET_WSL_AGENT").is_none() {
-        for enabled in [true, false] {
-            click_with(&mut editor, "repository_wsl_agent", gpui::Modifiers::none());
-            editor.run_until_parked();
-            redraw(&mut editor);
-            assert_eq!(gitcomet_core::agent::enabled(&location.distro), enabled);
-        }
-    }
+    assert!(editor.debug_bounds("repository_wsl_agent").is_some());
     handle
         .update(&mut editor, |view, _, cx| {
             assert!(!view.dirty(cx));

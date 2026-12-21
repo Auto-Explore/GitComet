@@ -56,17 +56,25 @@ When GitComet opens a repository through `\\wsl.localhost\<distro>` or `\\wsl$\<
    GitComet runs Git inside the distribution for this path, so it needs no
    `safe.directory` entry.
 
-2. Open the printed path in the Windows build. The empty **Unstaged** list (**Untracked** in split view) should have a crossed-out eye and a **Refresh** button. Hover over the eye and check that the tooltip explains the WSL limitation.
+2. Open the printed path in the Windows build. Hover over **WSL** in the bottom bar.
+   On a [supported distribution](wsl-repositories.md#linux-agent), check that the
+   tooltip names your distribution and reports a connected agent. Switch to a
+   Windows repository and check that the badge disappears, then switch back.
 3. In the same shell, schedule a file creation and return to GitComet before it runs.
 
    ```bash
    (sleep 10 && touch "$watch_repo/manual-refresh.txt") &
    ```
 
-   Keep GitComet focused. After ten seconds, click **Refresh** once. A single “Refreshing repository…” toast should appear immediately, and `manual-refresh.txt` should appear in the list.
-4. Wait at least five seconds after the click, because a focus within five seconds of a refresh does not refresh again.
-5. In the WSL shell, run `mv "$watch_repo/manual-refresh.txt" "$watch_repo/focus-refresh.txt"`.
-6. Refocus GitComet and check that the new name replaces the old one automatically. Only the button click should show the refresh toast.
+   Keep GitComet focused. With a connected agent, `manual-refresh.txt` should
+   appear automatically in **Unstaged** (**Untracked** in split view).
+4. If the badge reports an unavailable agent, check for a crossed-out eye
+   and a **Refresh** button. Click **Refresh** once. A single “Refreshing
+   repository…” toast should appear, followed by the new file.
+5. Wait at least five seconds after the last refresh. In the WSL shell, run
+   `mv "$watch_repo/manual-refresh.txt" "$watch_repo/focus-refresh.txt"`.
+6. Refocus GitComet. With either connection, the new name should replace
+   the old one automatically. Only a manual refresh should show the toast.
 
 The WSL share detection is in [`wsl.rs`](../crates/gitcomet-core/src/wsl.rs). The refresh controls are in
 [`watch.rs`](../crates/gitcomet-state/src/model/watch.rs) and

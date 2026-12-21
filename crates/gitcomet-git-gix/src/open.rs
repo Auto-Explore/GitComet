@@ -42,7 +42,7 @@ pub(crate) fn open_worktree_repo_with_options(
     let options = allow_linux_names_in_wsl(options, workdir);
     let mut repo = gix::open_opts(git_dir_for_workdir(workdir), options)?;
     crate::refs::reload_conditional_includes(&mut repo)?;
-    read_index_without_its_checksum(&mut repo)?;
+    configure_repository_reads(&mut repo, workdir)?;
     Ok(repo)
 }
 
@@ -63,17 +63,43 @@ fn allow_linux_names_in_wsl(options: gix::open::Options, workdir: &Path) -> gix:
     options.cli_overrides([LINUX_NAMES])
 }
 
-/// Git checks an index's trailing checksum in `git fsck` alone. gix checks
-/// it on every read, unless configured as for an index written without one,
-/// and hashing a large index takes twice as long as decoding it. Nothing
-/// here writes an index through gix, which the setting would also change.
-fn read_index_without_its_checksum(repo: &mut gix::Repository) -> gix::Result<()> {
+fn configure_repository_reads(repo: &mut gix::Repository, workdir: &Path) -> gix::Result<()> {
+    let wsl = repo.git_dir_trust() == gix::sec::Trust::Reduced
+        && gitcomet_core::wsl::wsl_location(workdir).is_some();
     let mut config = repo.config_snapshot_mut();
+    if wsl {
+        expose_wsl_remotes(&mut config);
+    }
+    // Git verifies the index checksum only during fsck. Hashing it at every
+    // read costs twice as much as decoding it. We never write it through gix.
     config
         .set_raw_value(gix::config::tree::Index::SKIP_HASH, "true")
         .map_err(gix::Error::from_error)?;
     config.commit()?;
     Ok(())
+}
+
+/// Windows cannot establish the Linux owner's identity through the share.
+/// gix then hides the remotes needed to map refs to branches. Limit the
+/// exception to direct repository remote sections, excluding included files.
+fn expose_wsl_remotes(config: &mut gix::config::File) {
+    let ids: Vec<_> = config
+        .sections_by_name("remote")
+        .into_iter()
+        .flatten()
+        .filter(|section| {
+            let meta = section.meta();
+            meta.level == 0
+                && meta.source.kind() == gix::config::source::Kind::Repository
+                && section.header().subsection_name().is_some()
+        })
+        .map(|section| section.id())
+        .collect();
+    for id in ids {
+        if let Some(mut section) = config.section_mut_by_id(id) {
+            section.set_trust(gix::sec::Trust::Full);
+        }
+    }
 }
 
 /// Translate a failed [`open_worktree_repo_with`] into the crate's error type.
@@ -113,6 +139,40 @@ pub(crate) fn map_open_error(error: gix::Error, context: &str, path: &Path) -> E
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wsl_reads_remote_metadata_without_trusting_the_repository() {
+        use crate::test_support::{git_success, init_test_repo};
+        use gix::sec::Trust;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_test_repo(root);
+        git_success(
+            root,
+            &["remote", "add", "origin", "https://example.invalid/git"],
+        );
+        let options = gix::open::Options::default().with_enforced_trust(Trust::Reduced);
+        let mut repo = gix::open_opts(root, options).unwrap();
+        super::configure_repository_reads(&mut repo, root).unwrap();
+        assert!(repo.remote_names().is_empty());
+        super::configure_repository_reads(
+            &mut repo,
+            std::path::Path::new(r"\\wsl.localhost\Ubuntu\home\repo"),
+        )
+        .unwrap();
+        assert!(repo.find_remote("origin").is_ok());
+        assert_eq!(repo.git_dir_trust(), Trust::Reduced);
+        assert!(
+            repo.config_snapshot()
+                .plumbing()
+                .sections_by_name("core")
+                .unwrap()
+                .any(|s| {
+                    s.meta().source == gix::config::Source::Local
+                        && s.meta().trust == Trust::Reduced
+                })
+        );
+    }
+
     #[test]
     fn a_wsl_repository_reads_linux_names_that_windows_forbids() {
         use std::io::Write as _;
