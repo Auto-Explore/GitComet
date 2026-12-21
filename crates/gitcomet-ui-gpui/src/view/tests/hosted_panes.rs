@@ -3817,6 +3817,17 @@ fn grouped_file_lists_pin_the_current_group_without_replanning(cx: &mut gpui::Te
     };
     draw(cx);
     let (id, scroll, builds) = cx.update(|_window, app| list_view.read(app).test_parts());
+    let bar = cx.debug_bounds("hosted_file_list_scrollbar").unwrap();
+    let header = cx
+        .debug_bounds(selector(format!("hosted_file_list_{id}_header")))
+        .unwrap();
+    assert_eq!(bar.top(), header.bottom());
+    assert!(bar.size.height > px(0.));
+    cx.simulate_click(bar.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(scroll.0.borrow().base_handle.offset().y < px(0.));
+    scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+    draw(cx);
     assert!(
         cx.debug_bounds(selector(format!("hosted_file_list_{id}_group_Added")))
             .is_some()

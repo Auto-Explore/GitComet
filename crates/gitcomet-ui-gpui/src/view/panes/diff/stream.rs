@@ -1728,12 +1728,24 @@ impl DiffStreamView {
     ) -> AnyElement {
         let theme = self.theme;
         let scale = ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
-        let layout = controls::HeadingLayout {
-            scale,
-            width: self.scroll.handle().bounds().size.width,
-        };
         let section = &self.sections[ix];
         let entry = &section.entry;
+        let action = self.source.header_button(&entry.target, cx).map(|button| {
+            self.heading_icon(format!("{id}_action_{ix}"), button.icon, scale)
+                .gitcomet_tooltip(theme, button.action.label().clone())
+                .on_activate(false, ControlActivation::Nested, move |_, _, cx| {
+                    button.action.invoke(cx)
+                })
+        });
+        let layout = controls::HeadingLayout {
+            scale,
+            width: self.scroll.handle().bounds().size.width
+                - if action.is_some() {
+                    components::in_row_control_height(scale) + components::icon_pad_x(scale) * 2.
+                } else {
+                    px(0.)
+                },
+        };
         let text: SharedString = entry.key.display().to_string().into();
         let file = (self.source.key(), &entry.key);
         let selection_id = canvas_target("diff_stream_selection", file);
@@ -1815,6 +1827,7 @@ impl DiffStreamView {
             .child(self.section_path(text, ix, id, scale, cx))
             .children(self.section_controls(ix, id, layout, cx))
             .children(edit)
+            .children(action)
             .children(self.section_stage_button(entry, id, ix, layout))
             .into_any_element()
     }

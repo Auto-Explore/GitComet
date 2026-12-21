@@ -577,6 +577,14 @@ pub struct DiffFileDecor {
 /// while a pane draws or while the owner is being updated.
 pub type DiffFileDecorProvider = Rc<dyn Fn(&DiffFile, &mut App) -> DiffFileDecor>;
 
+#[derive(Clone)]
+pub struct DiffHeaderButton {
+    pub icon: &'static str,
+    pub action: crate::HostedAction,
+}
+
+pub type DiffHeaderButtonProvider = Rc<dyn Fn(&DiffTarget, &App) -> Option<DiffHeaderButton>>;
+
 /// The changes Down and F3 step through in `target`, as the pane draws them,
 /// numbered from zero at the top. `count` is the total, and `current` is the
 /// index of the stop the pane's cursor is on. A binary file can have no
@@ -615,6 +623,7 @@ pub struct DiffPaneOptions {
     pub style: DiffRowStyle,
     /// Each loaded file's decoration; `None` decorates none.
     pub file_decor: Option<DiffFileDecorProvider>,
+    pub stream_header_button: Option<DiffHeaderButtonProvider>,
     /// The bottom bar's place in the owner's list and its buttons.
     pub bar: DiffBar,
 }
@@ -953,6 +962,9 @@ pub trait FileListImpl {
     fn set_kind_filter(&self, filter: crate::FileListFilter, cx: &mut App);
     fn set_marks(&self, marks: crate::FileListMarks, cx: &mut App);
     fn set_filter_chips(&self, chips: Vec<crate::FileListFilterChip>, cx: &mut App);
+    fn filter_chip_active(&self, _label: &str, _cx: &App) -> bool {
+        false
+    }
     fn set_header_items(&self, items: Vec<FileListHeaderItem>, cx: &mut App);
     fn set_groups(&self, groups: Option<crate::FileListGroups>, cx: &mut App);
     fn set_visible(&self, visible: Option<crate::FileListVisible>, cx: &mut App);
@@ -1009,6 +1021,9 @@ impl FileList {
     }
     pub fn set_filter_chips(&self, chips: Vec<crate::FileListFilterChip>, cx: &mut App) {
         self.0.set_filter_chips(chips, cx)
+    }
+    pub fn filter_chip_active(&self, label: &str, cx: &App) -> bool {
+        self.0.filter_chip_active(label, cx)
     }
     /// Groups the grouped mode shows instead of change kinds; `None` goes
     /// back to change kinds. A new set of labels expands every group.

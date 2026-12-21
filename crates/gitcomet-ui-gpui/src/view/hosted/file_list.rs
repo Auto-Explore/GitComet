@@ -935,7 +935,26 @@ impl Render for FileListView {
                     )
                 },
             )
-            .child(self.body.clone())
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .pr(components::Scrollbar::visible_gutter(
+                        &self.scroll,
+                        components::ScrollbarAxis::Vertical,
+                    ))
+                    .flex()
+                    .flex_col()
+                    .child(self.body.clone())
+                    .child(
+                        components::Scrollbar::new(
+                            "hosted_file_list_scrollbar",
+                            self.scroll.clone(),
+                        )
+                        .render(theme),
+                    ),
+            )
     }
 }
 
@@ -1031,6 +1050,13 @@ impl FileListImpl for HostedFileList {
             }
         });
     }
+    fn filter_chip_active(&self, label: &str, cx: &App) -> bool {
+        let list = self.entity.read(cx);
+        list.chips.iter().any(|chip| {
+            chip.label().as_ref() == label && chip_active(&list.controller.borrow(), chip)
+        })
+    }
+
     fn set_filter_chips(
         &self,
         chips: Vec<gitcomet_extension_api::FileListFilterChip>,

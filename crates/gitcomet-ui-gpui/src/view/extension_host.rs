@@ -1696,6 +1696,8 @@ pub(in crate::view) struct ExtensionWindow {
     bottom_panels: super::extension_panels::SharedBottomPanels,
     canvas_overlays: super::canvas_overlays::SharedCanvasOverlays,
     diff_panes: SharedDiffPanes,
+    /// Scopes diff shortcuts to the displayed extension tab in Details.
+    pub(in crate::view) details_tab_focus: gpui::FocusHandle,
     external_editor:
         Rc<std::cell::RefCell<Option<gitcomet_state::session::ExternalCodeEditorSetting>>>,
     terminals: SharedTerminals,
@@ -1823,6 +1825,7 @@ impl ExtensionWindow {
             bottom_panels,
             canvas_overlays,
             diff_panes,
+            details_tab_focus: cx.focus_handle(),
             external_editor,
             terminals,
             terminal_target,

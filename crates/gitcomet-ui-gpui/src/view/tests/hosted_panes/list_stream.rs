@@ -75,6 +75,17 @@ fn follow_the_list_decorated(
     policy: DiffPanePolicy,
     file_decor: Option<DiffFileDecorProvider>,
 ) -> Followed<'_> {
+    follow_with_options(
+        cx,
+        DiffPaneOptions {
+            policy,
+            file_decor,
+            ..Default::default()
+        },
+    )
+}
+
+fn follow_with_options(cx: &mut gpui::TestAppContext, options: DiffPaneOptions) -> Followed<'_> {
     let (dir, store, view, app_cx) =
         open_repository_in(cx, Arc::new(TestBackend), repository_of_five_edited_files());
     app_cx.update(|_, app| {
@@ -104,10 +115,8 @@ fn follow_the_list_decorated(
                 &repository,
                 unstaged(FILES[0]),
                 DiffPaneOptions {
-                    policy,
                     on_event: Some(Rc::new(move |event, _| seen.borrow_mut().push(event))),
-                    file_decor,
-                    ..DiffPaneOptions::default()
+                    ..options
                 },
                 app,
             )
@@ -359,6 +368,50 @@ fn a_hosted_stream_stacks_the_files_in_the_order_its_list_shows_them(
         "the filter chip",
         paths(&[FILES[4], FILES[0]]),
     );
+}
+
+#[gpui::test]
+fn a_stream_header_button_acts_on_its_file_without_scrolling(cx: &mut gpui::TestAppContext) {
+    use gitcomet_extension_api::{DiffHeaderButton, HostedAction};
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let record = clicked.clone();
+    let options = DiffPaneOptions {
+        stream_header_button: Some(Rc::new(move |target, _| {
+            let record = record.clone();
+            let target = target.clone();
+            Some(DiffHeaderButton {
+                icon: "icons/check.svg",
+                action: HostedAction::new("Check file", move |_| {
+                    record.borrow_mut().push(target.clone())
+                }),
+            })
+        })),
+        ..Default::default()
+    };
+    let mut followed = follow_with_options(cx, options);
+    followed.scroll_into(FILES[1]);
+    let stream = followed.stream();
+    let top = followed.top_of(FILES[2]) - px(180.);
+    followed
+        .cx
+        .update(|_, app| stream.update(app, |s, cx| s.scroll_to(top, cx)));
+    followed.draw();
+    let top = followed.scroll_top();
+    let viewed = followed.target();
+    for (selector, path) in [
+        ("diff_stream_section_action_2", FILES[2]),
+        ("diff_stream_pinned_action_1", FILES[1]),
+    ] {
+        let button = followed.cx.debug_bounds(selector).expect(selector);
+        followed
+            .cx
+            .simulate_click(button.center(), Default::default());
+        followed.draw();
+        assert_eq!(clicked.borrow_mut().pop(), Some(unstaged(path)));
+        assert_eq!(followed.scroll_top(), top);
+        assert_eq!(followed.target(), viewed);
+        assert_eq!(followed.picks.get(), 0);
+    }
 }
 
 #[gpui::test]
