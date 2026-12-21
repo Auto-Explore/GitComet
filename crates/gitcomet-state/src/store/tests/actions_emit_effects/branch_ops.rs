@@ -387,3 +387,106 @@ fn closing_the_origin_during_fetch_still_refreshes_the_updated_checkout() {
     assert_eq!(state.repos[0].local_worktree_write_rev, 1);
     assert!(effects.iter().any(|effect| matches!(effect, Effect::References(ReferenceEffect::LoadHeadBranch {repo_id}) if *repo_id == target_id)));
 }
+
+#[test]
+fn a_failed_linked_fast_forward_still_refreshes_the_linked_tab() {
+    let (mut repos, ids, mut state) = setup();
+    let target_id = RepoId(2);
+    let path = PathBuf::from("/tmp/linked");
+    let mut tab = RepoState::new_opening(
+        target_id,
+        RepoSpec {
+            workdir: path.clone(),
+        },
+    );
+    tab.open = Loadable::Ready(());
+    state.repos.push(tab);
+    let BranchOp::FastForward(mut request) = fast_forward(false) else {
+        unreachable!()
+    };
+    request.expected_worktree = Some(path);
+
+    let effects = finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        BranchOp::FastForward(request),
+        Err(Error::new(ErrorKind::Backend(
+            "git merge stopped after writing the index".into(),
+        ))),
+    );
+
+    assert_eq!(state.repos[1].local_worktree_write_rev, 1);
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::References(ReferenceEffect::LoadHeadBranch {repo_id}) if *repo_id == target_id)));
+}
+
+fn annex_repo(state: &mut AppState, head: &str) {
+    let mut support = gitcomet_core::large_files::LargeFileSupport::default();
+    support.annex.uuid = Some("u".into());
+    support.annex.has_annex_branch = true;
+    state.repos[0].large_file_support = Loadable::Ready(Arc::new(support));
+    state.repos[0].head_branch = Loadable::Ready(head.to_string());
+}
+
+fn on_branch(mut op: BranchOp, branch: &str) -> BranchOp {
+    match &mut op {
+        BranchOp::Push(request) => request.local_branch = branch.into(),
+        BranchOp::FastForward(request) => request.branch = branch.into(),
+        BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => unreachable!(),
+    }
+    op
+}
+
+#[test]
+fn plain_git_never_pushes_or_fast_forwards_an_adjusted_annex_branch() {
+    const ADJUSTED: &str = "adjusted/main(unlocked)";
+    for head in [ADJUSTED, "main"] {
+        for op in [push('b'), fast_forward(true), fast_forward(false)] {
+            let (mut repos, ids, mut state) = setup();
+            annex_repo(&mut state, head);
+
+            let effects = reduce(
+                &mut repos,
+                &ids,
+                &mut state,
+                Msg::BranchOp {
+                    repo_id: REPO,
+                    op: on_branch(op, ADJUSTED),
+                },
+            );
+
+            assert!(effects.is_empty(), "on {head}: {effects:?}");
+            let repo = &state.repos[0];
+            assert_eq!((repo.push_in_flight, repo.pull_in_flight), (0, 0));
+            let error = repo.feedback.last_error.as_deref().unwrap_or_default();
+            assert!(
+                error.contains("git-annex adjusted branch") && error.contains("main"),
+                "on {head}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_ordinary_branch_beside_an_adjusted_checkout_still_pushes() {
+    let (mut repos, ids, mut state) = setup();
+    annex_repo(&mut state, "adjusted/main(unlocked)");
+
+    let effects = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::BranchOp {
+            repo_id: REPO,
+            op: push('b'),
+        },
+    );
+
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(RepoCommandEffect::BranchOp { .. })]
+        ),
+        "{effects:?}"
+    );
+}

@@ -1441,9 +1441,9 @@ fn refresh_worktrees_after_command(
             ));
         }
     }
-    // The target may still be open even if the initiating tab closed during fetch.
-    if succeeded
-        && let Some(path) = linked
+    // The target may still be open even if the initiating tab closed during
+    // fetch. A merge that fails can already have written its index and files.
+    if let Some(path) = linked
         && let Some(target) = state.repos.iter_mut().find(|tab| {
             tab.id != repo_id
                 && tab.spec.workdir == *path

@@ -265,14 +265,33 @@ pub(super) fn annex_adjusted_refusal(
     if !repo.annex_takes_over_pull_push(&settings) {
         return None;
     }
-    annex_refusal(
-        inputs,
-        state,
-        repo_id,
-        action,
-        "is not available here: adjusted content must not be merged or published through plain Git",
-    )
+    annex_refusal(inputs, state, repo_id, action, ADJUSTED_CONTENT)
 }
+
+/// A push or fast-forward of a named adjusted branch is as unsafe as the
+/// current branch's, whichever branch HEAD is on.
+pub(super) fn annex_adjusted_branch_op_refusal(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    op: &crate::msg::BranchOp,
+) -> Option<Vec<Effect>> {
+    use crate::msg::BranchOp;
+    let (branch, action) = match op {
+        BranchOp::Push(request) => (&request.local_branch, "Push"),
+        BranchOp::FastForward(request) => (&request.branch, "Fast-forward"),
+        BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => return None,
+    };
+    if !state.large_file_settings.annex_pull_push {
+        return None;
+    }
+    let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
+    let (base, _) = repo.annex_adjusted(branch)?;
+    refuse_on_adjusted_branch(inputs, state, repo_id, action, ADJUSTED_CONTENT, base)
+}
+
+const ADJUSTED_CONTENT: &str =
+    "is not available here: adjusted content must not be merged or published through plain Git";
 
 pub(super) fn annex_refusal(
     inputs: &ReducerInputs,
@@ -281,10 +300,22 @@ pub(super) fn annex_refusal(
     action: &str,
     reason: &str,
 ) -> Option<Vec<Effect>> {
-    let repo = state.repos.iter_mut().find(|repo| repo.id == repo_id)?;
+    let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
     let base = repo
         .annex_adjusted_branch()
         .map_or_else(String::new, |(base, _)| base.to_string());
+    refuse_on_adjusted_branch(inputs, state, repo_id, action, reason, &base)
+}
+
+fn refuse_on_adjusted_branch(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    action: &str,
+    reason: &str,
+    base: &str,
+) -> Option<Vec<Effect>> {
+    let repo = state.repos.iter_mut().find(|repo| repo.id == repo_id)?;
     let summary = format!(
         "{action} on a git-annex adjusted branch {reason}. Check out {base} to use plain Git."
     );

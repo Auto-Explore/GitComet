@@ -683,7 +683,8 @@ again before pushing, even when only part of the history has loaded. This
 check uses the parents recorded in each commit because local replacements
 and grafts stay in your repository.
 If the branch, upstream or push destinations change, reopen the menu.
-GitComet reads them again right before it pushes.
+GitComet reads them again right before it pushes. A git-annex adjusted
+branch is never pushed this way.
 If the remote branch has moved since your last fetch, fetch again and
 integrate its changes before retrying. Git runs `pre-push` hooks, including
 Git LFS uploads.

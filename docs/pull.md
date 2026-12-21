@@ -89,6 +89,9 @@ changed, reopen the menu and try again. GitComet checks the target again
 after fetching. **Stop** during the fetch also cancels the update that
 would follow it.
 
+On a git-annex adjusted branch these updates are refused, like every other
+merge through plain Git.
+
 ## Fetching every branch
 
 **Pull fetches every branch of the remote** in Global Settings › Remotes is off by
