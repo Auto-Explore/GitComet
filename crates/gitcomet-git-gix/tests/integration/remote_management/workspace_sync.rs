@@ -154,6 +154,237 @@ fn preview_offers_only_unique_fresh_suggestions_and_never_configures_them() {
 }
 
 #[test]
+fn detached_and_unborn_checkouts_explain_why_their_files_stay_put() {
+    let f = Fixture::new();
+    let extra = f.dir.path().join("detached");
+    run_git(
+        &f.work,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            extra.to_str().unwrap(),
+            "main",
+        ],
+    );
+    run_git(&f.work, &["switch", "--orphan", "empty"]);
+    f.advance();
+    let p = f.preview();
+    assert!(
+        p.issues
+            .iter()
+            .any(|issue| issue.worktree.as_deref() == Some(extra.as_path())
+                && issue.reason.contains("detached")),
+        "{p:?}"
+    );
+    assert!(
+        p.issues
+            .iter()
+            .any(|issue| issue.worktree.as_deref() == Some(f.work.as_path())
+                && issue.reason.contains("no commits")),
+        "{p:?}"
+    );
+    assert_eq!(f.apply(&p, "main"), BranchSyncResult::Updated);
+    for path in [&extra, &f.work] {
+        assert!(!path.join("incoming").exists());
+    }
+}
+
+#[test]
+fn populated_submodule_changes_are_identified_before_any_file_update() {
+    let f = Fixture::new();
+    let module = f.dir.path().join("module");
+    run_git(
+        f.dir.path(),
+        &["clone", "-q", &git_remote_url(&f.remote), "module"],
+    );
+    configure_repo_with_user(&module);
+    run_git(
+        &f.writer,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            &git_remote_url(&module),
+            "lib",
+        ],
+    );
+    run_git(&f.writer, &["commit", "-qm", "add library"]);
+    run_git(&f.writer, &["push", "origin", "main"]);
+    run_git(
+        &f.work,
+        &[
+            "pull",
+            "--ff-only",
+            "--no-recurse-submodules",
+            "origin",
+            "main",
+        ],
+    );
+    run_git(
+        &f.work,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+        ],
+    );
+    let old = tip(&f.work, "HEAD");
+    run_git(
+        &module,
+        &["commit", "--allow-empty", "-qm", "updated library"],
+    );
+    run_git(
+        &f.writer.join("lib"),
+        &["pull", "--ff-only", "origin", "main"],
+    );
+    run_git(&f.writer, &["add", "lib"]);
+    f.advance();
+    let p = f.preview();
+    assert!(
+        matches!(status(&p,"main"),BranchSyncStatus::Skipped(reason) if reason.contains("submodule")),
+        "{p:?}"
+    );
+    assert_eq!(tip(&f.work, "HEAD"), old);
+    assert!(!f.work.join("incoming").exists());
+    assert!(
+        run_git_capture(&f.work, &["status", "--porcelain"])
+            .trim()
+            .is_empty()
+    );
+}
+
+#[test]
+fn sparse_worktree_is_skipped_before_an_out_of_cone_addition() {
+    let f = Fixture::new();
+    run_git(&f.work, &["sparse-checkout", "set", "--cone", "source"]);
+    run_git(&f.work, &["branch", "--track", "inactive", "origin/main"]);
+    fs::create_dir(f.writer.join("docs")).unwrap();
+    fs::write(f.writer.join("docs/page"), "new").unwrap();
+    run_git(&f.writer, &["add", "docs/page"]);
+    f.advance();
+    let p = f.preview();
+    assert!(
+        matches!(status(&p,"main"),BranchSyncStatus::Skipped(reason) if reason.contains("sparse")),
+        "{p:?}"
+    );
+    assert_eq!(f.apply(&p, "inactive"), BranchSyncResult::Updated);
+    assert!(!f.work.join("incoming").exists());
+}
+
+#[test]
+fn active_and_linked_updates_preserve_the_index_and_unrelated_work() {
+    let f = Fixture::new();
+    let linked = f.dir.path().join("linked checkout");
+    run_git(
+        &f.work,
+        &[
+            "worktree",
+            "add",
+            "--track",
+            "-b",
+            "other",
+            linked.to_str().unwrap(),
+            "origin/main",
+        ],
+    );
+    for path in [&f.work, &linked] {
+        fs::write(path.join("file.txt"), "staged\n").unwrap();
+        run_git(path, &["add", "file.txt"]);
+        fs::write(path.join("file.txt"), "unstaged\n").unwrap();
+        fs::write(path.join("draft"), "untracked\n").unwrap();
+    }
+    let old = tip(&f.work, "HEAD");
+    f.advance();
+    let preview = f.preview();
+    assert_eq!(f.apply(&preview, "other"), BranchSyncResult::Updated);
+    assert_eq!(tip(&f.work, "HEAD"), old);
+    assert!(!f.work.join("incoming").exists());
+    assert_eq!(f.apply(&preview, "main"), BranchSyncResult::Updated);
+    for (path, name) in [(&f.work, "main"), (&linked, "other")] {
+        assert_eq!(
+            run_git_capture(path, &["branch", "--show-current"]).trim(),
+            name
+        );
+        assert_eq!(tip(path, "HEAD"), tip(&f.remote, "main"));
+        assert_eq!(
+            run_git_capture(path, &["show", ":file.txt"]).trim(),
+            "staged"
+        );
+        assert_eq!(
+            fs::read_to_string(path.join("file.txt")).unwrap(),
+            "unstaged\n"
+        );
+        assert_eq!(
+            fs::read_to_string(path.join("draft")).unwrap(),
+            "untracked\n"
+        );
+        assert_eq!(fs::read_to_string(path.join("incoming")).unwrap(), "new\n");
+    }
+}
+
+#[test]
+fn a_new_collision_or_operation_after_review_leaves_the_checkout_untouched() {
+    let f = Fixture::new();
+    run_git(&f.work, &["branch", "--track", "inactive", "origin/main"]);
+    let old = tip(&f.work, "HEAD");
+    f.advance();
+    let p = f.preview();
+    assert!(matches!(status(&p, "main"), BranchSyncStatus::Ready(_)));
+    fs::write(f.work.join(".git/info/exclude"), "incoming\n").unwrap();
+    fs::write(f.work.join("incoming"), "new local file").unwrap();
+    assert!(matches!(f.apply(&p, "main"), BranchSyncResult::Skipped(_)));
+    assert_eq!(
+        fs::read_to_string(f.work.join("incoming")).unwrap(),
+        "new local file"
+    );
+    fs::remove_file(f.work.join("incoming")).unwrap();
+    fs::write(f.work.join(".git/MERGE_HEAD"), format!("{old}\n")).unwrap();
+    assert!(matches!(f.apply(&p, "main"), BranchSyncResult::Skipped(_)));
+    assert_eq!(f.apply(&p, "inactive"), BranchSyncResult::Updated);
+    assert_eq!(tip(&f.work, "HEAD"), old);
+    assert!(!f.work.join("incoming").exists());
+}
+
+#[test]
+fn multiple_checkouts_of_one_branch_are_checked_and_applied_together() {
+    let f = Fixture::new();
+    let linked = f.dir.path().join("extra");
+    run_git(
+        &f.work,
+        &[
+            "worktree",
+            "add",
+            "--force",
+            linked.to_str().unwrap(),
+            "main",
+        ],
+    );
+    let old = tip(&f.work, "HEAD");
+    f.advance();
+    let p = f.preview();
+    assert_eq!(p.branches[0].worktrees.len(), 2);
+    fs::write(linked.join("incoming"), "keep").unwrap();
+    assert!(matches!(f.apply(&p, "main"), BranchSyncResult::Skipped(_)));
+    assert!(!f.work.join("incoming").exists());
+    assert_eq!(tip(&f.work, "HEAD"), old);
+    fs::remove_file(linked.join("incoming")).unwrap();
+    assert_eq!(f.apply(&p, "main"), BranchSyncResult::Updated);
+    for path in [&linked, &f.work] {
+        assert_eq!(tip(path, "HEAD"), tip(&f.remote, "main"));
+        assert_eq!(fs::read_to_string(path.join("incoming")).unwrap(), "new\n");
+        assert!(
+            run_git_capture(path, &["status", "--porcelain"])
+                .trim()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn suggestion_requires_the_same_unique_match_and_no_new_configuration() {
     let f = Fixture::new();
     let old = tip(&f.work, "main");
@@ -493,7 +724,10 @@ fn preview_reports_symbolic_heads_without_hiding_ordinary_branches() {
         BranchSyncStatus::Ready(_)
     ));
     assert!(
-        preview.issues.iter().any(|issue| issue.contains("alias")),
+        preview
+            .issues
+            .iter()
+            .any(|issue| issue.reason.contains("alias")),
         "{preview:?}"
     );
     assert_eq!(preview.branches.len(), 1);

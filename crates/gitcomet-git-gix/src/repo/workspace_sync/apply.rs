@@ -2,6 +2,7 @@ use super::super::history_transaction::RefTransaction;
 use super::super::remotes::{UpstreamBranch, write_branch_upstream_config};
 use super::super::{GixRepo, oid_to_arc_str};
 use super::checkout::Checkouts;
+use super::journal::{Journal, Storage};
 use super::{blocked, configured, fetch};
 use gitcomet_core::domain::Upstream;
 use gitcomet_core::services::{CancellationToken, RefUpdate, Result};
@@ -56,11 +57,8 @@ impl<'a> Update<'a> {
         )
     }
 
-    fn prepare(&self, handle: &GixRepo, common_dir: &Path) -> Result<RefTransaction> {
+    fn prepare(&self, handle: &GixRepo) -> Result<RefTransaction> {
         let repo = handle.reopen_repo()?;
-        if super::common_dir(&repo)? != common_dir {
-            return Err(blocked("The repository changed. Preview updates again."));
-        }
         self.verify_source(handle, &repo)?;
         let local = format!("refs/heads/{}", self.plan.name);
         let id = fetch::direct_tip(&repo, &local)?;
@@ -82,6 +80,11 @@ impl<'a> Update<'a> {
             &self.target.tracking_ref,
             &self.target.alternative_refs,
         )?;
+        self.verify_checkouts(handle)?;
+        Ok(transaction)
+    }
+
+    fn verify_checkouts(&self, handle: &GixRepo) -> Result<()> {
         let trees = Checkouts::read(handle, &CancellationToken::new())?;
         trees.require_available(&self.plan.name)?;
         if trees.paths(&self.plan.name) != self.plan.worktrees {
@@ -89,12 +92,36 @@ impl<'a> Update<'a> {
                 "The checked-out worktrees changed. Preview updates again.",
             ));
         }
-        if !self.plan.worktrees.is_empty() {
-            return Err(blocked(
-                "A checked-out branch requires a guarded file update.",
-            ));
+        Ok(())
+    }
+
+    fn apply(&self, handle: &GixRepo, storage: &Storage) -> Result<BranchSyncResult> {
+        storage.require_clear()?;
+        let transaction = self.prepare(handle)?;
+        if self.plan.worktrees.is_empty() {
+            transaction.commit()?;
+        } else {
+            let journal = Journal::prepare(handle, self.plan, &self.target.commit)?;
+            storage.record(&journal)?;
+            let write = || {
+                journal.write_files(handle, &self.plan.local, &self.target.commit)?;
+                self.verify_checkouts(handle)?;
+                self.verify_source(handle, &handle.reopen_repo()?)?;
+                transaction.commit()?;
+                storage.clear()
+            };
+            if let Err(error) = write() {
+                return Ok(BranchSyncResult::RecoveryRequired(format!(
+                    "Check the worktree and preview again to recover. {error}"
+                )));
+            }
         }
-        Ok(transaction)
+        if self.target.set_upstream
+            && let Err(error) = self.configure_upstream(handle)
+        {
+            return Ok(BranchSyncResult::UpstreamFailed(error.to_string()));
+        }
+        Ok(BranchSyncResult::Updated)
     }
 
     fn configure_upstream(&self, handle: &GixRepo) -> Result<()> {
@@ -120,17 +147,28 @@ impl GixRepo {
         common_dir: &Path,
         plan: &BranchSyncPlan,
     ) -> Result<BranchSyncResult> {
-        let update = Update::from_plan(plan)?;
-        let transaction = match update.prepare(self, common_dir) {
-            Ok(transaction) => transaction,
-            Err(error) => return Ok(BranchSyncResult::Skipped(error.to_string())),
-        };
-        transaction.commit()?;
-        if update.target.set_upstream
-            && let Err(error) = update.configure_upstream(self)
-        {
-            return Ok(BranchSyncResult::UpstreamFailed(error.to_string()));
+        super::require_repository_environment()?;
+        if super::common_dir(&self.reopen_repo()?)? != common_dir {
+            return Ok(BranchSyncResult::Skipped(
+                "The repository changed. Preview updates again.".into(),
+            ));
         }
-        Ok(BranchSyncResult::Updated)
+        let storage = Storage::open(common_dir)?;
+        if let BranchSyncStatus::ManualRecovery { record, .. } = &plan.status {
+            return Ok(match storage.acknowledge(self, record) {
+                Ok(()) => BranchSyncResult::Acknowledged,
+                Err(error) => BranchSyncResult::RecoveryRequired(error.to_string()),
+            });
+        }
+        if matches!(plan.status, BranchSyncStatus::Recover { .. }) {
+            return Ok(match storage.recover(self, plan) {
+                Ok(()) => BranchSyncResult::Recovered,
+                Err(error) => BranchSyncResult::RecoveryRequired(error.to_string()),
+            });
+        }
+        let update = Update::from_plan(plan)?;
+        Ok(update
+            .apply(self, &storage)
+            .unwrap_or_else(|error| BranchSyncResult::Skipped(error.to_string())))
     }
 }

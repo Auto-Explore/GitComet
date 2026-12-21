@@ -115,7 +115,7 @@ pub(super) fn git_range_status_changes(
 /// Parses `git diff --raw -z` records:
 /// `:<srcmode> <dstmode> <srcsha> <dstsha> <status>\0<path>\0`, with renames
 /// and copies adding the destination as a second path.
-fn parse_raw_changes(
+pub(super) fn parse_raw_changes(
     output: &[u8],
     cancellation: &CancellationToken,
 ) -> Result<Vec<RangeStatusChange>> {

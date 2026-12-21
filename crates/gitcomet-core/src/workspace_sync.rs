@@ -10,6 +10,9 @@ pub enum SyncFetchMode {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BranchSyncResult {
     Updated,
+    Recovered,
+    Acknowledged,
+    RecoveryRequired(String),
     Skipped(String),
     UpstreamFailed(String),
 }
@@ -18,7 +21,13 @@ pub enum BranchSyncResult {
 pub struct RepositorySyncPreview {
     pub common_dir: PathBuf,
     pub branches: Vec<BranchSyncPlan>,
-    pub issues: Vec<String>,
+    pub issues: Vec<SyncIssue>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncIssue {
+    pub worktree: Option<PathBuf>,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -33,6 +42,14 @@ pub struct BranchSyncPlan {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BranchSyncStatus {
     Ready(BranchTarget),
+    ManualRecovery {
+        record: String,
+        reason: String,
+    },
+    Recover {
+        record: String,
+        branch_advanced: bool,
+    },
     Current,
     Ahead(usize),
     Diverged(UpstreamDivergence),

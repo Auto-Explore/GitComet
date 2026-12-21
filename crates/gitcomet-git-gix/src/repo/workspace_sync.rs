@@ -1,6 +1,7 @@
 mod apply;
 mod checkout;
 mod fetch;
+mod journal;
 
 use super::remotes::configured_upstream_for;
 use super::{GixRepo, oid_to_arc_str};
@@ -10,7 +11,7 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::workspace_sync::{
-    BranchSyncPlan, BranchSyncStatus, BranchTarget, RepositorySyncPreview,
+    BranchSyncPlan, BranchSyncStatus, BranchTarget, RepositorySyncPreview, SyncIssue,
 };
 use gix::bstr::{BStr, ByteSlice as _};
 
@@ -22,6 +23,26 @@ fn common_dir(repo: &gix::Repository) -> Result<std::path::PathBuf> {
     Ok(strip_windows_verbatim_prefix(
         repo.common_dir().canonicalize()?,
     ))
+}
+
+fn require_repository_environment() -> Result<()> {
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+    ] {
+        if std::env::var_os(key).is_some() {
+            return Err(blocked(format!(
+                "{key} overrides the repository settings. Open GitComet outside that environment."
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn configured(repo: &gix::Repository, name: &str) -> Result<Option<Upstream>> {
@@ -134,6 +155,11 @@ impl GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<RepositorySyncPreview> {
         cancellation.check_cancelled()?;
+        require_repository_environment()?;
+        let storage = journal::Storage::open(&self.common_dir_impl())?;
+        if let Some(recovery) = storage.preview_recovery(self, cancellation)? {
+            return Ok(recovery);
+        }
         let sources = Sources::read(self, &self.reopen_repo()?)?;
         let fetched = Fetched::collect(self, &sources, cancellation)?;
         let repo = self.reopen_repo()?;
@@ -173,7 +199,16 @@ impl GixRepo {
             branches.push(inspection.plan(name.to_owned(), local));
         }
         cancellation.check_cancelled()?;
+        let notices = inspection.checkouts.issues;
         issues.extend(fetched.issues.into_values());
+        let issues = issues
+            .into_iter()
+            .map(|reason| SyncIssue {
+                worktree: None,
+                reason,
+            })
+            .chain(notices)
+            .collect();
         Ok(RepositorySyncPreview {
             common_dir: self.common_dir_impl(),
             branches,

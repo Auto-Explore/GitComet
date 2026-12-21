@@ -96,6 +96,15 @@ pub(super) struct RefTransaction {
 }
 
 impl RefTransaction {
+    pub(super) fn verify_branch(command: Command, branch: &str, tip: &CommitId) -> Result<Self> {
+        validate_ref_like_arg(branch, "branch")?;
+        if branch.chars().any(char::is_whitespace) {
+            return Err(failed("Invalid branch for recovery"));
+        }
+        validate_hex_commit_id(tip)?;
+        Self::prepare(command, &format!("verify refs/heads/{branch} {tip}\n"))
+    }
+
     pub(super) fn fast_forward(
         command: Command,
         update: RefUpdate,

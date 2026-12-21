@@ -223,7 +223,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-struct HeldFileLock(File);
+pub(super) struct HeldFileLock(File);
 
 impl Drop for HeldFileLock {
     fn drop(&mut self) {
@@ -322,7 +322,10 @@ fn open_lock(path: &Path) -> Result<File> {
 /// was removed in between: a prune may take an unused file away after it was
 /// opened here, and a lock on a file without a name excludes nobody who opens
 /// the name afterwards.
-fn lock_named(path: &Path, mut lock: impl FnMut(&File) -> Result<()>) -> Result<HeldFileLock> {
+pub(super) fn lock_named(
+    path: &Path,
+    mut lock: impl FnMut(&File) -> Result<()>,
+) -> Result<HeldFileLock> {
     for _ in 0..LOCK_ATTEMPTS {
         let file = open_lock(path)?;
         lock(&file)?;

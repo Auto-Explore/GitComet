@@ -5,7 +5,7 @@ use crate::util::{
     git_workdir_cmd_for, path_buf_from_git_bytes, push_read_only_diff_flags,
     run_git_capture_bytes_cancellable,
 };
-use gitcomet_core::domain::{CommitId, Worktree};
+use gitcomet_core::domain::{CommitId, FileStatusKind};
 use gitcomet_core::path_utils::{symlink_free_write_target, validated_repo_relative_path};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice as _;
@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Checkouts {
     paths: BTreeMap<String, Vec<PathBuf>>,
     held: BTreeMap<String, String>,
+    pub issues: Vec<super::SyncIssue>,
 }
 
 impl Checkouts {
@@ -27,8 +28,27 @@ impl Checkouts {
             if tree.bare {
                 continue;
             }
+            if tree.detached || tree.branch.is_none() {
+                result.issues.push(super::SyncIssue {
+                    worktree: Some(tree.path.clone()),
+                    reason: "HEAD is detached. No branch is checked out here.".into(),
+                });
+                if tree.missing || !tree.path.is_dir() {
+                    continue;
+                }
+            }
             if let Some(name) = &tree.branch {
                 result.add_path(name, &tree.path);
+                if tree
+                    .head
+                    .as_ref()
+                    .is_none_or(|id| id.as_ref().bytes().all(|byte| byte == b'0'))
+                {
+                    result.issues.push(super::SyncIssue {
+                        worktree: Some(tree.path.clone()),
+                        reason: format!("{name} has no commits to fast-forward."),
+                    });
+                }
                 if tree.missing || !tree.path.is_dir() {
                     result.held.insert(
                         name.clone(),
@@ -38,7 +58,7 @@ impl Checkouts {
                 }
             }
             result
-                .inspect(handle, &tree)
+                .inspect(handle, &tree.path, tree.branch.as_deref())
                 .map_err(|error| error.with_context("Verify worktree", Some(&tree.path)))?;
         }
         Ok(result)
@@ -60,8 +80,7 @@ impl Checkouts {
         );
     }
 
-    fn inspect(&mut self, handle: &GixRepo, tree: &Worktree) -> Result<()> {
-        let path = &tree.path;
+    fn inspect(&mut self, handle: &GixRepo, path: &Path, branch: Option<&str>) -> Result<()> {
         let repo =
             crate::open::open_worktree_repo_with(path, handle.repo().open_options().permissions)
                 .map_err(crate::refs::failure)?;
@@ -72,20 +91,23 @@ impl Checkouts {
             return Err(blocked("The worktree now belongs to another repository."));
         }
         let dir = repo.git_dir();
-        let expected = tree
-            .branch
-            .as_ref()
-            .map(|name| format!("refs/heads/{name}"));
+        let expected = branch.map(|name| format!("refs/heads/{name}"));
         let actual = crate::refs::head_name(&repo)?;
         if actual.as_ref().map(|head| head.as_bstr())
             != expected.as_ref().map(|name| name.as_bytes().as_bstr())
         {
             return Err(blocked("The checked-out branch changed. Preview again."));
         }
-        if let Some(name) = &tree.branch {
+        if let Some(name) = branch {
+            if repo.config_snapshot().boolean("core.sparseCheckout") == Some(true) {
+                self.held.insert(
+                    name.to_owned(),
+                    "Open the sparse checkout to update it manually.".into(),
+                );
+            }
             if dir.join("locked").try_exists()? || dir.join("index.lock").try_exists()? {
                 self.held.insert(
-                    name.clone(),
+                    name.to_owned(),
                     "The worktree or its index is locked.".to_owned(),
                 );
             }
@@ -136,6 +158,12 @@ impl Checkouts {
     }
 }
 
+pub(super) fn require_checkout(handle: &GixRepo, path: &Path, name: &str) -> Result<()> {
+    let mut checkouts = Checkouts::default();
+    checkouts.inspect(handle, path, Some(name))?;
+    checkouts.require_available(name)
+}
+
 fn read_paths(path: &Path, args: &[&str], cancellation: &CancellationToken) -> Result<Vec<u8>> {
     let mut cmd = git_workdir_cmd_for(path);
     push_read_only_diff_flags(&mut cmd);
@@ -155,11 +183,23 @@ pub(super) fn check_files(
     new: &CommitId,
     cancellation: &CancellationToken,
 ) -> Result<()> {
+    check_overlap(path, old, new, cancellation)?;
+    read_tree(path, old, new, true, cancellation)
+        .map_err(|error| blocked(format!("Git could not preserve the working files. {error}")))
+}
+
+pub(super) fn check_overlap(
+    path: &Path,
+    old: &CommitId,
+    new: &CommitId,
+    cancellation: &CancellationToken,
+) -> Result<()> {
     let incoming = read_paths(
         path,
         &[
             "diff",
-            "--name-only",
+            "--raw",
+            "--no-abbrev",
             "-z",
             "--no-ext-diff",
             "--no-renames",
@@ -170,24 +210,32 @@ pub(super) fn check_files(
         ],
         cancellation,
     )?;
-    let flags = read_paths(path, &["ls-files", "-v", "-z"], cancellation)?;
-    let mut additions: FxHashSet<_> = paths(&incoming).collect();
-    for tracked in paths(&flags).filter_map(|line| line.get(2..)) {
-        additions.remove(tracked);
-    }
-    for name in additions {
-        let relative = validated_repo_relative_path(&path_buf_from_git_bytes(name, "new file")?)?;
-        if symlink_free_write_target(path, &relative)?.try_exists()? {
+    let incoming = super::super::comparison::parse_raw_changes(&incoming, cancellation)?;
+    for change in &incoming {
+        let relative = validated_repo_relative_path(&change.path)?;
+        if change.is_submodule {
+            let folder = symlink_free_write_target(path, &relative)?;
+            if folder.is_dir() && folder.read_dir()?.next().is_some() {
+                return Err(blocked(format!(
+                    "The update changes a populated submodule at {}. Open the worktree to update it.",
+                    relative.display()
+                )));
+            }
+        }
+        if change.kind == FileStatusKind::Added
+            && symlink_free_write_target(path, &relative)?.try_exists()?
+        {
             return Err(blocked(format!(
                 "A local file or folder would be overwritten at {}.",
                 relative.display()
             )));
         }
     }
-    let incoming = paths(&incoming)
-        .map(|name| path_buf_from_git_bytes(name, "incoming path"))
-        .collect::<Result<Vec<_>>>()?;
-    let changed = incoming.iter().map(PathBuf::as_path).collect();
+    let changed = incoming
+        .iter()
+        .map(|change| change.path.as_path())
+        .collect();
+    let flags = read_paths(path, &["ls-files", "-v", "-z"], cancellation)?;
     let staged = read_paths(
         path,
         &[
@@ -230,8 +278,7 @@ pub(super) fn check_files(
             file.display()
         )));
     }
-    read_tree(path, old, new, true, cancellation)
-        .map_err(|error| blocked(format!("Git could not preserve the working files. {error}")))
+    Ok(())
 }
 
 pub(super) fn read_tree(
