@@ -191,3 +191,53 @@ The Linux CI-profile agent also returned a single 34 MiB line correctly
 and reported a 129 MiB line as unavailable. Both were followed by successful
 stats calls on the same connection. The Windows debug executable passed
 the embedded release-agent manifest check.
+
+## Windows host checks with protocol 4
+
+The Windows test client used a bundled release reader and a running
+Ubuntu-26.04 distribution. The test repository had 100 directories of
+100 tracked text files. Ten files in each directory had one replaced
+line and one appended line. Linux Git reported 1,000 changes. Each timed
+backend call reused one status snapshot and checked 1,000 results with
+two additions and one deletion each. Direct RPC timing includes sending
+the snapshot and decoding the reply. Backend timing also includes the
+operation lock and repository validation. Neither includes rendering.
+
+Five paired runs alternated which build ran first. Each run used a new
+direct connection and a separate backend reader, with seven calls on each.
+The table gives medians for the first backend call (five samples) and the
+six subsequent calls per run (30 samples). The two builds differed in
+whether the host immediately repeated topology checks after taking the
+operation lease. Both used the same Linux binary.
+
+| Windows client | Warm direct RPC | First backend call | Warm backend |
+|---|---:|---:|---:|
+| Duplicate validation | 3.95 ms | 234.08 ms | 52.17 ms |
+| Single validation | 4.02 ms | 215.95 ms | 28.58 ms |
+
+Warm backend times ranged from 30.6 to 80.5 ms before the change and
+19.6 to 31.3 ms after it. The remaining gap includes host filesystem
+operations over the share. The measurements do not separate the costs of
+locking, validation and request preparation.
+
+For cancellation, a second thread signalled after delays from 1 to 200 ms,
+including ten attempts at 30 ms. Each attempt was followed by a fresh
+request for all 1,000 changed files. In the final 19 attempts, nine calls
+returned cancellation and ten completed before the signal. All follow-up
+requests succeeded. The slowest cancellation took 24 ms after the signal
+in this run and 57 ms during concurrent testing. The 10 ms polling
+interval only applies while waiting for a reply. A unit test covers a reply
+already received when parent cancellation becomes visible.
+
+For watcher recovery, a temporary Linux launcher recorded the test agent
+PIDs. Only the fixture's process holding inotify watches was stopped.
+The Windows store regained full coverage in approximately 1.1, 2.1 and
+4.1 seconds. After 31 seconds of coverage, a fourth interruption recovered
+in 1.2 seconds. A file created while disconnected appeared in the store
+without manual refresh. These observations used 100 ms sampling.
+
+The live session tests also check a literal backslash in a filename and
+a collision with a nested path. The status reader reports an error for
+the pair before deduplication. Windows path keys still cannot represent
+the pair independently. Blame and other callers accepting native Windows
+paths still need an unambiguous representation for Git names.

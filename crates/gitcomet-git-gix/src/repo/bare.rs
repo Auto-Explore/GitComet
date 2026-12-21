@@ -117,6 +117,20 @@ impl GixRepo {
         Ok(lease)
     }
 
+    /// Acquiring the lease already checks conversion intent, generation and
+    /// topology. Use the validated mode without repeating those filesystem
+    /// reads over a WSL share immediately after taking the lock.
+    pub(super) fn working_tree_lease(&self) -> Result<super::bare_lifecycle::OperationLease> {
+        if let Some(operation) = gitcomet_core::git_operation::current() {
+            operation.cancellation().check_cancelled()?;
+        }
+        let lease = self.operation_lease()?;
+        if self.opened_topology.mode() == RepositoryMode::Bare {
+            return Err(Error::new(ErrorKind::BareUnsupported));
+        }
+        Ok(lease)
+    }
+
     pub(super) fn require_working_tree(&self) -> Result<()> {
         if self.repository_mode_impl()? == RepositoryMode::Bare {
             return Err(Error::new(ErrorKind::BareUnsupported));

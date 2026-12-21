@@ -180,6 +180,34 @@ fn watch_reports_external_edits_and_stops_on_eof() {
 #[cfg(windows)]
 #[test]
 #[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_literal_backslash_in_status() {
+    use gitcomet_core::services::{CancellationToken, GitBackend};
+    use gitcomet_git_gix::GixBackend;
+
+    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let root = dir.path();
+    fixture(root);
+    // The WSL share exposes a literal backslash as U+F05C.
+    std::fs::write(root.join("foo\u{f05c}bar"), "first\nsecond\n").unwrap();
+    let repo = GixBackend.open(root).unwrap();
+    let cancel = CancellationToken::new();
+    let status = repo.status(&cancel).unwrap();
+    let stats = repo
+        .uncommitted_line_stats_for_status(&status, &cancel)
+        .unwrap();
+    let (path, lines) = stats.unstaged.get_key_value(Path::new(r"foo\bar")).unwrap();
+    assert_eq!(path.as_os_str(), r"foo\bar");
+    assert_eq!(lines.additions, Some(2));
+
+    std::fs::create_dir(root.join("foo")).unwrap();
+    std::fs::write(root.join("foo/bar"), "nested\n").unwrap();
+    let err = repo.status(&cancel).unwrap_err();
+    assert!(err.to_string().contains("cannot distinguish WSL paths"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_store_refresh() {
     use gitcomet_core::services::{CancellationToken, GitBackend};
     use gitcomet_git_gix::GixBackend;
@@ -207,6 +235,13 @@ fn live_wsl_store_refresh() {
     let repo = GixBackend.open(root).unwrap();
     let cancel = CancellationToken::new();
     let status = repo.status(&cancel).unwrap();
+    let stopped = CancellationToken::new();
+    stopped.cancel();
+    assert!(repo.uncommitted_line_stats(&stopped).is_err());
+    assert!(
+        repo.uncommitted_line_stats_for_status(&status, &stopped)
+            .is_err()
+    );
     let stats = repo
         .uncommitted_line_stats_for_status(&status, &cancel)
         .unwrap();
