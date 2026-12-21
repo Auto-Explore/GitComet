@@ -1064,12 +1064,12 @@ pub(crate) fn normalize_bootstrap_target_path(
     }
 
     if let Ok(relative) = target_path.strip_prefix(repo_path) {
-        return relative.to_path_buf();
+        return gitcomet_core::path_utils::git_relative_path(relative);
     }
 
     canonicalize_path(target_path.clone())
         .strip_prefix(repo_path)
-        .map(std::path::Path::to_path_buf)
+        .map(gitcomet_core::path_utils::git_relative_path)
         .unwrap_or(target_path)
 }
 
@@ -1110,7 +1110,7 @@ pub(crate) fn focused_mergetool_target_path(
     }
 
     if let Ok(relative) = conflicted_file_path.strip_prefix(repo_path) {
-        return relative.to_path_buf();
+        return gitcomet_core::path_utils::git_relative_path(relative);
     }
 
     conflicted_file_path.to_path_buf()
