@@ -211,7 +211,14 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
 }
 
 pub fn trash_item(path: &Path) -> io::Result<TrashReceipt> {
-    let path = native(path)?;
+    let mut path = native(path)?;
+    // The shell parses `\` alone. A path joined from a Git path has `/`,
+    // which no Windows file name can hold.
+    for unit in &mut path {
+        if *unit == u16::from(b'/') {
+            *unit = u16::from(b'\\');
+        }
+    }
     let receipt = Arc::new(Mutex::new(None));
     // Use a dedicated STA: the filesystem worker may already belong to another
     // apartment. No COM interface escapes the thread.
