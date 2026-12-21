@@ -712,8 +712,10 @@ push stops before Git runs and a prompt names the submodules and commits:
 only through the selected commit. The check also runs for Push, Push after
 commit, the first push of a branch, force pushes, pushes with tags and the
 push at the end of a Git Flow command. Only first-level submodules whose
-checkouts are initialized are checked. If the check itself fails, the push
-goes ahead.
+checkouts are initialized are checked. For a branch checked out in another
+worktree, the check and the submodule push run there, because each worktree
+has its own submodule checkouts. If that worktree cannot be opened, the push
+stops. If the check itself fails, the push goes ahead.
 
 ## Submodule checkouts
 

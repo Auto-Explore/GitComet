@@ -84,12 +84,13 @@ impl BranchOp {
 
 /// Where a command runs the unpushed-submodule check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SubmodulePushCheck<'a> {
+pub(crate) enum SubmodulePushCheck {
     Unchecked,
     /// Before Git runs, on the commits HEAD would publish.
     Head,
-    /// The branch tip or earlier commit selected for this push.
-    Tip(&'a CommitId),
+    /// In the named push, on the selected commit and in the checkout that
+    /// holds the branch.
+    BranchPushStep,
     /// In the Git Flow runner's push step, on the branches it publishes.
     FlowPushStep,
 }
@@ -324,7 +325,7 @@ pub enum RepoCommandKind {
 
 impl RepoCommandKind {
     /// Whether the push runs the unpushed-submodule check first, and where.
-    pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck<'_> {
+    pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck {
         use super::GitFlowCommandKind as Flow;
         match self {
             Self::Push
@@ -333,7 +334,7 @@ impl RepoCommandKind {
             | Self::ForcePush
             | Self::ForcePushWithLease { .. }
             | Self::PushSetUpstream { .. } => SubmodulePushCheck::Head,
-            Self::BranchOp(BranchOp::Push(request)) => SubmodulePushCheck::Tip(&request.new_tip),
+            Self::BranchOp(BranchOp::Push(_)) => SubmodulePushCheck::BranchPushStep,
             Self::GitFlow(
                 Flow::Start { .. }
                 | Flow::Finish { .. }

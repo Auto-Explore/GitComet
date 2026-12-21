@@ -399,14 +399,9 @@ fn schedule_gated_repo_command<F>(
                 SubmodulePushCheck::Head => {
                     refuse_unpushed_submodule_pointers_at_head(repo.as_ref(), guard)?;
                 }
-                SubmodulePushCheck::Tip(tip) => {
-                    refuse_unpushed_submodule_pointers(
-                        repo.as_ref(),
-                        guard,
-                        std::slice::from_ref(tip),
-                    )?;
-                }
-                SubmodulePushCheck::Unchecked | SubmodulePushCheck::FlowPushStep => {}
+                SubmodulePushCheck::Unchecked
+                | SubmodulePushCheck::BranchPushStep
+                | SubmodulePushCheck::FlowPushStep => {}
             }
             run(repo, command)
         },
@@ -1766,6 +1761,20 @@ fn schedule_push_set_upstream(
     );
 }
 
+/// The checkout whose submodule clones hold `branch`'s commits: the worktree
+/// that has it checked out, or else this one. Every worktree clones its
+/// submodules separately, so a holder that cannot be opened is an error:
+/// this checkout would find nothing to report.
+fn branch_checkout(
+    repo: &Arc<dyn GitRepository>,
+    branch: &str,
+) -> Result<Arc<dyn GitRepository>, Error> {
+    match repo.branch_checked_out_in_other_worktree(branch)? {
+        Some(path) => repo.open_worktree(&path),
+        None => Ok(Arc::clone(repo)),
+    }
+}
+
 fn schedule_push_submodules(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -1776,6 +1785,10 @@ fn schedule_push_submodules(
     auth: Option<StagedGitAuth>,
 ) {
     let command_pointers = pointers.clone();
+    let named_branch = match then.as_ref() {
+        RepoCommandKind::BranchOp(BranchOp::Push(request)) => Some(request.local_branch.clone()),
+        _ => None,
+    };
     schedule_repo_command(
         executor,
         repos,
@@ -1786,10 +1799,14 @@ fn schedule_push_submodules(
             then,
         },
         move |repo| {
+            let checkout = match &named_branch {
+                Some(branch) => branch_checkout(&repo, branch)?,
+                None => repo,
+            };
             run_with_git_auth(auth, || {
                 let outputs = pointers
                     .iter()
-                    .map(|pointer| repo.push_submodule_commit_with_output(pointer))
+                    .map(|pointer| checkout.push_submodule_commit_with_output(pointer))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(CommandOutput::combine("git push", &outputs))
             })
@@ -2340,6 +2357,48 @@ fn schedule_push_tag(
     );
 }
 
+/// The tab whose submodule list reloads after a linked fast-forward moves
+/// them: the checkout's own when it is open. Otherwise the tab the command
+/// started in, so its app-wide notices and errors still show.
+fn fast_forward_tab(
+    thread_state: &Arc<RwLock<Arc<AppState>>>,
+    repo_id: RepoId,
+    op: &BranchOp,
+) -> RepoId {
+    let BranchOp::FastForward(request) = op else {
+        return repo_id;
+    };
+    let Some(path) = &request.expected_worktree else {
+        return repo_id;
+    };
+    let state = thread_state
+        .read()
+        .unwrap_or_else(|error| error.into_inner());
+    state
+        .repos
+        .iter()
+        .find(|tab| tab.spec.workdir == *path)
+        .map_or(repo_id, |tab| tab.id)
+}
+
+/// Runs `update`; when it moves the files of another checkout, that
+/// checkout's submodules follow as they do after a pull there.
+fn fast_forward_following_submodules(
+    repo: &dyn GitRepository,
+    request: &gitcomet_core::branch_ops::FastForwardBranch,
+    follow: Option<(&StoreWorkerSender, RepoId)>,
+    update: impl FnOnce() -> Result<CommandOutput, Error>,
+) -> Result<CommandOutput, Error> {
+    let (Some(path), Some((msg_tx, tab))) = (&request.expected_worktree, follow) else {
+        return update();
+    };
+    // A checkout that cannot be opened fails the update itself.
+    let Ok(checkout) = repo.open_worktree(path) else {
+        return update();
+    };
+    following_submodule_pointers(checkout.as_ref(), true, msg_tx, tab, update)
+}
+
 fn schedule_branch_op(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -2349,6 +2408,9 @@ fn schedule_branch_op(
     auth: Option<StagedGitAuth>,
     thread_state: &Arc<RwLock<Arc<AppState>>>,
 ) {
+    let follow_tx = msg_tx.clone();
+    let follow_tab = super::follow_submodule_pointers(thread_state)
+        .then(|| fast_forward_tab(thread_state, repo_id, &op));
     if matches!(&op, BranchOp::FastForward(request) if request.fetch) {
         // A fetch can wait on credentials. Keep other worktrees writable
         // until we can revalidate and apply the update in one critical section.
@@ -2369,7 +2431,12 @@ fn schedule_branch_op(
                 let _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
                 let _operation = repo.acquire_operation_lease()?;
                 super::super::repository_requirement::check(repo.as_ref(), requirement)?;
-                update()
+                fast_forward_following_submodules(
+                    repo.as_ref(),
+                    request,
+                    follow_tab.map(|tab| (&follow_tx, tab)),
+                    update,
+                )
             },
         );
     }
@@ -2385,8 +2452,9 @@ fn schedule_branch_op(
         repo_id,
         RepoCommandKind::BranchOp(op),
         None,
-        push_override,
+        None,
         move |repo, command| {
+            let guard = submodule_push_guard(push_override.as_ref(), command);
             let RepoCommandKind::BranchOp(op) = command else {
                 unreachable!("scheduled a branch operation")
             };
@@ -2397,10 +2465,21 @@ fn schedule_branch_op(
                 BranchOp::UnsetUpstream { branch } => {
                     repo.unset_upstream_branch_with_output(branch)
                 }
-                BranchOp::FastForward(request) => {
-                    run_with_git_auth(auth, || repo.fast_forward_branch_with_output(request))
-                }
+                BranchOp::FastForward(request) => fast_forward_following_submodules(
+                    repo.as_ref(),
+                    request,
+                    follow_tab.map(|tab| (&follow_tx, tab)),
+                    || run_with_git_auth(auth, || repo.fast_forward_branch_with_output(request)),
+                ),
                 BranchOp::Push(request) => {
+                    // "Push anyway" needs no checkout to look in.
+                    if guard == SubmodulePushGuard::Check {
+                        refuse_unpushed_submodule_pointers(
+                            branch_checkout(&repo, &request.local_branch)?.as_ref(),
+                            guard,
+                            std::slice::from_ref(&request.new_tip),
+                        )?;
+                    }
                     run_with_git_auth(auth, || repo.push_branch_to_with_output(request))
                 }
             }

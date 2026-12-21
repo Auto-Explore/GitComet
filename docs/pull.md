@@ -75,7 +75,9 @@ Your current worktree stays as it is. You can keep editing during the
 fetch. If the target worktree has changes when the fetch finishes, GitComet
 stops before updating its files.
 
-GitComet reports an error if Git leaves the branch behind.
+Submodules in the target worktree follow their new commits as they do after
+a pull there, unless you turned that setting off. GitComet reports an error
+if Git leaves the branch behind.
 
 If no worktree has the branch checked out, GitComet moves only the branch
 reference. This also works for the HEAD branch of a bare repository.

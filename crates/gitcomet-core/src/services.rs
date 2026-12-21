@@ -2481,7 +2481,8 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
-    /// A handle on this repository's worktree at `path`, to read its state.
+    /// A handle on this repository's worktree at `path`, to read its state
+    /// or act on the submodules checked out there.
     fn open_worktree(&self, _path: &Path) -> Result<Arc<dyn GitRepository>> {
         Err(Error::new(ErrorKind::Unsupported(
             "opening another worktree is not implemented for this backend",
