@@ -18,6 +18,10 @@ pub enum ControlEffect {
     RefreshRepositoryMode {
         repo_id: RepoId,
     },
+    RefreshRepository {
+        repo_id: RepoId,
+        change: super::RepoExternalChange,
+    },
     CancelRepoLoads {
         repo_id: RepoId,
         load_epoch: crate::model::RepoLoadEpoch,

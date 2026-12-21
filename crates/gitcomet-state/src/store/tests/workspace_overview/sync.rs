@@ -431,15 +431,42 @@ fn the_real_store_fetches_once_per_repository_and_honors_the_review() {
             &["config", &format!("branch.{name}.merge"), "refs/heads/main"],
         );
     }
+    fs::write(linked.join("a.txt"), "local edit\n").unwrap();
     let (store, _events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
     open_repo_and_wait(&store, &work);
-    open_repo_and_wait(&store, &linked);
+    let linked_id = open_repo_and_wait(&store, &linked);
+    let target = gitcomet_core::domain::DiffTarget::working_tree(
+        "a.txt".into(),
+        gitcomet_core::domain::DiffArea::Unstaged,
+    );
+    wait_until("local edit", || {
+        store.snapshot().repos.iter().any(|r| r.id == linked_id &&
+            matches!(&r.status, Loadable::Ready(status) if status.unstaged.iter().any(|file| file.path == Path::new("a.txt"))))
+    });
+    store.dispatch(Msg::SelectDiff {
+        repo_id: linked_id,
+        target: target.clone(),
+    });
+    let selected_rev = || {
+        store
+            .snapshot()
+            .repos
+            .iter()
+            .find(|r| r.id == linked_id && r.diff_state.diff_target.as_ref() == Some(&target))
+            .map(|r| r.external_checkout_rev)
+    };
+    wait_until("selected worktree diff", || selected_rev().is_some());
+    let before = selected_rev().unwrap();
     let send = |action| store.dispatch(Msg::WorkspaceOverview(WorkspaceOverviewMsg::Sync(action)));
     let snapshot = || store.snapshot().workspace_overview.sync.clone();
     send(SyncAction::Preview);
     wait_until("workspace preview", || {
         snapshot().is_some_and(|s| s.phase == SyncPhase::Review)
     });
+    wait_until("preview refreshed the selected diff", || {
+        selected_rev().is_some_and(|rev| rev > before)
+    });
+    let reviewed = selected_rev().unwrap();
     let preview = snapshot().unwrap();
     assert_eq!(preview.repositories.len(), 1, "{preview:?}");
     assert_eq!(preview.repositories[0].tabs.len(), 2);
@@ -474,6 +501,13 @@ fn the_real_store_fetches_once_per_repository_and_honors_the_review() {
     wait_until("fast-forwards", || {
         snapshot().is_some_and(|s| s.phase == SyncPhase::Finished)
     });
+    wait_until("fast-forward refreshed the selected diff", || {
+        selected_rev().is_some_and(|rev| rev > reviewed)
+    });
+    assert_eq!(
+        fs::read_to_string(linked.join("a.txt")).unwrap(),
+        "local edit\n"
+    );
     let finished = snapshot().unwrap();
     assert_eq!(
         finished

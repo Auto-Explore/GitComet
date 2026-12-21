@@ -1,10 +1,9 @@
-use super::super::external_and_history::repo_externally_changed;
 use super::{
     AppNotificationKind, AppState, Effect, FetchOutcome, LastFetch, ReducerInputs,
     WorkspaceOverviewEffect, is_live, pump_reads, push_notification,
 };
 use crate::model::{RepoId, RepoState};
-use crate::msg::RepoExternalChange;
+use crate::msg::{ControlEffect, RepoExternalChange};
 use crate::workspace_overview::WorkspaceOverviewState;
 use crate::workspace_sync::{
     RepositoryStage, SyncAction, SyncEffect, SyncPhase, SyncReply, SyncTab, WorkspaceSync,
@@ -210,7 +209,10 @@ fn advance(inputs: &ReducerInputs, state: &mut AppState, was: SyncPhase) -> Vec<
             } else {
                 RepoExternalChange::git_state()
             };
-            effects.extend(repo_externally_changed(inputs, state, id, change));
+            effects.push(Effect::Control(ControlEffect::RefreshRepository {
+                repo_id: id,
+                change,
+            }));
         } else if !state.workspace_overview.read_queue.contains(&id) {
             state.workspace_overview.read_queue.push_back(id);
         }

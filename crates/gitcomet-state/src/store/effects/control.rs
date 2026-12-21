@@ -1,5 +1,5 @@
 use super::clone;
-use crate::msg::ControlEffect;
+use crate::msg::{ControlEffect, Msg};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use crate::store::worker_channel::StoreWorkerSender;
 
@@ -23,6 +23,9 @@ pub(super) fn schedule(
         }
         ControlEffect::RefreshRepositoryMode { repo_id } => {
             super::bare_conversion::refresh_mode(executor, repos, msg_tx, repo_id)
+        }
+        ControlEffect::RefreshRepository { repo_id, change } => {
+            super::util::send_or_log(&msg_tx, Msg::RepoExternallyChanged { repo_id, change })
         }
         ControlEffect::CancelRepoLoads {
             repo_id,
