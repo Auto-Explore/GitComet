@@ -2,13 +2,67 @@
 //! knows about WSL. Bump PROTOCOL whenever a wire type changes incompatibly.
 use crate::domain::{BlameSource, FileStatus, UncommittedLineStats};
 use crate::services::BlameLine;
-use crate::wsl;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-pub const PROTOCOL: &str = "repository-agent/1";
+mod launch;
+mod preferences;
+pub use launch::{Launcher, bundled, wsl_launcher};
+pub use preferences::{enabled, install_distributions, last_launch, set_enabled};
+
+pub const PROTOCOL: &str = "repository-agent/2";
+pub const BUILD: &str = match option_env!("GITCOMET_AGENT_BUILD_ID") {
+    Some(id) => id,
+    None => "development",
+};
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Mode {
+    Read,
+    Watch,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Open {
+    pub root: PathBuf,
+    pub mode: Mode,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol: String,
+    pub minor: u16,
+    pub build: String,
+    pub arch: String,
+    pub capabilities: Vec<String>,
+}
+
+impl Hello {
+    pub fn current() -> Self {
+        Self {
+            protocol: PROTOCOL.into(),
+            minor: 0,
+            build: BUILD.into(),
+            arch: std::env::consts::ARCH.into(),
+            capabilities: vec!["stats".into(), "blame".into(), "watch".into()],
+        }
+    }
+
+    pub fn supports(&self, mode: &Mode) -> bool {
+        let required: &[&str] = match mode {
+            Mode::Read => &["stats", "blame"],
+            Mode::Watch => &["watch"],
+        };
+        self.protocol == PROTOCOL
+            && self.build == BUILD
+            && self.arch == std::env::consts::ARCH
+            && required
+                .iter()
+                .all(|cap| self.capabilities.iter().any(|c| c == cap))
+    }
+}
 const LIMIT: usize = 32 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -56,16 +110,6 @@ pub fn read_frame<T: DeserializeOwned>(input: &mut impl Read) -> io::Result<T> {
     let mut bytes = vec![0; len];
     input.read_exact(&mut bytes)?;
     Ok(serde_json::from_slice(&bytes)?)
-}
-
-pub fn wsl_launcher(location: &wsl::WslLocation, mode: &str) -> Option<Command> {
-    let program = std::env::var("GITCOMET_WSL_AGENT").ok()?;
-    if !program.starts_with('/') || wsl::git_program(location) != "git" {
-        return None;
-    }
-    let mut command = wsl::wsl_command(&location.distro, &program);
-    command.args([PROTOCOL, mode, &location.linux_path]);
-    Some(command)
 }
 
 pub struct Session(pub Child);

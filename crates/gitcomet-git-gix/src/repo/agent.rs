@@ -1,12 +1,56 @@
 use super::GixRepo;
 use gitcomet_core::agent::{
-    PROTOCOL, Reply, Request, Session, read_frame, write_frame, wsl_launcher,
+    Launcher, Mode, Reply, Request, Session, read_frame, write_frame, wsl_launcher,
 };
 use gitcomet_core::domain::{BlameSource, RepoStatus, UncommittedLineStats};
 use gitcomet_core::services::{BlameLine, CancellationToken};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
+
+/// Read-only endpoint for the out-of-process agent. The host holds the
+/// operation lease around each RPC. Do not initialize a second set of
+/// coordination files in the distribution or expose mutation methods.
+pub struct AgentReader(GixRepo);
+
+fn relative(path: &Path) -> bool {
+    !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+impl AgentReader {
+    pub fn open(root: &Path) -> gitcomet_core::services::Result<Self> {
+        let root = root.canonicalize()?;
+        let repo = crate::open::open_worktree_repo(&root)
+            .map_err(|error| crate::open::map_open_error(error, "agent open", &root))?;
+        let repo = GixRepo::new(root, repo.into_sync())?;
+        repo.ensure_current()?;
+        Ok(Self(repo))
+    }
+
+    pub fn execute(&self, request: Request) -> Reply {
+        let repo = &self.0;
+        if repo.require_working_tree().is_err() {
+            return Reply::Unavailable;
+        }
+        let token = CancellationToken::new();
+        let result = match request {
+            Request::Stats(None) => repo.uncommitted_line_stats_impl(&token).map(Reply::Stats),
+            Request::Stats(Some(entries)) if entries.iter().all(|e| relative(&e.path)) => repo
+                .line_stats_for_entries_impl(&entries, &token)
+                .map(Reply::Stats),
+            Request::Blame(path, source) if relative(&path) => match source {
+                BlameSource::Revision(rev) => repo.blame_file_impl(&path, rev.as_deref()),
+                BlameSource::WorkingTree(area) => repo.blame_worktree_file_impl(&path, area),
+            }
+            .map(Reply::Blame),
+            _ => return Reply::Unavailable,
+        };
+        // A separate native application could have replaced the repository.
+        result
+            .and_then(|reply| repo.ensure_current().map(|()| reply))
+            .unwrap_or(Reply::Unavailable)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Reader(Mutex<State>);
@@ -24,18 +68,16 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(command: std::process::Command) -> Option<Self> {
-        let mut session = Session::spawn(command).ok()?;
-        let mut input = session.0.stdout.take()?;
-        let mut output = session.0.stdin.take()?;
+    fn start(command: Launcher) -> Option<Self> {
+        let (session, connection) = command.spawn().ok()?;
         let (requests, rx) = mpsc::channel::<Request>();
         let (tx, replies) = mpsc::channel();
         std::thread::Builder::new()
             .name("repo-agent-read".into())
             .spawn(move || {
-                if read_frame::<String>(&mut input).as_deref().ok() != Some(PROTOCOL) {
+                let Ok((mut input, mut output)) = connection.connect() else {
                     return;
-                }
+                };
                 for request in rx {
                     if write_frame(&mut output, &request).is_err() {
                         break;
@@ -80,22 +122,27 @@ impl GixRepo {
         cancel: &CancellationToken,
     ) -> Option<Reply> {
         let location = self.wsl_location()?;
-        let command = wsl_launcher(&location, "read")?;
         // Never queue a refresh behind an expensive blame. A cancelled call
         // discards the whole stream so its late reply cannot be reused.
         let mut state = self.agent.0.try_lock().ok()?;
         if cancel.is_cancelled() || state.unavailable {
             return None;
         }
-        let request = request()?;
-        if state.worker.is_none() {
-            state.worker = Worker::start(command);
+        let starting = state.worker.is_none();
+        if starting {
+            state.worker = Worker::start(wsl_launcher(&location, Mode::Read)?);
+        } else if gitcomet_core::wsl::git_program(&location) != "git" {
+            state.worker = None;
+            return None;
         }
+        let request = request()?;
         let result = state.worker.as_ref().and_then(|w| w.call(request, cancel));
         if result.is_none() {
             state.worker = None;
             // A missing or incompatible binary should cost one failed launch per open.
-            state.unavailable = !cancel.is_cancelled();
+            // A previously healthy pipe can disappear on a WSL restart.
+            // Let the next request attempt a fresh handshake once.
+            state.unavailable = starting && !cancel.is_cancelled();
         }
         result
     }

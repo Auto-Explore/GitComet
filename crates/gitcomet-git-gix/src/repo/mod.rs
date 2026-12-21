@@ -55,7 +55,7 @@ pub(super) fn bstr_to_arc_str(bytes: &[u8]) -> Arc<str> {
     }
 }
 
-mod agent;
+pub(crate) mod agent;
 mod annex;
 mod apply_change;
 pub(crate) mod bare;

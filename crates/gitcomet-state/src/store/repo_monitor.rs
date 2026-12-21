@@ -752,16 +752,14 @@ fn spawn_monitor(
             .name("gitcomet-watch".into())
             .spawn(move || {
                 if gitcomet_core::wsl::routing_location(&workdir).is_some() {
-                    if let Some(command) = agent::launcher(&workdir) {
-                        agent::watch(
-                            command,
-                            repo_id,
-                            msg_tx,
-                            active_repo_id,
-                            monitor_enabled,
-                            config,
-                        );
-                    }
+                    agent::watch(
+                        &workdir,
+                        repo_id,
+                        msg_tx,
+                        active_repo_id,
+                        monitor_enabled,
+                        config,
+                    );
                     return;
                 }
                 repo_monitor_thread(

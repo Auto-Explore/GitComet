@@ -1,9 +1,9 @@
 use super::{
     MonitorConfig, Msg, RepoId, RepoWatchCoverage, StoreWorkerSender, WatchDisabledReason,
 };
+use crate::msg::RepoExternalChange;
 use crate::store::agent_watch::Event;
-use gitcomet_core::agent::{PROTOCOL, Session, read_frame, wsl_launcher};
-use std::process::Command;
+use gitcomet_core::agent::{Launcher, Mode, Session, read_frame, wsl_launcher};
 use std::{
     path::Path,
     sync::{
@@ -15,20 +15,19 @@ use std::{
     time::Duration,
 };
 
-pub(super) fn launcher(root: &Path) -> Option<Command> {
-    wsl_launcher(&gitcomet_core::wsl::routing_location(root)?, "watch")
+pub(super) fn launcher(root: &Path) -> Option<Launcher> {
+    wsl_launcher(&gitcomet_core::wsl::routing_location(root)?, Mode::Watch)
 }
 
-fn connect(command: Command) -> Option<(Session, mpsc::Receiver<Event>)> {
-    let mut session = Session::spawn(command).ok()?;
-    let mut input = session.0.stdout.take()?;
+fn connect(command: Launcher) -> Option<(Session, mpsc::Receiver<Event>)> {
+    let (session, connection) = command.spawn().ok()?;
     let (tx, rx) = mpsc::sync_channel(16);
     thread::Builder::new()
         .name("repo-agent-watch".into())
         .spawn(move || {
-            if read_frame::<String>(&mut input).as_deref().ok() != Some(PROTOCOL) {
+            let Ok((mut input, _keep_alive)) = connection.connect() else {
                 return;
-            }
+            };
             while let Ok(event) = read_frame(&mut input) {
                 if tx.send(event).is_err() {
                     break;
@@ -40,7 +39,7 @@ fn connect(command: Command) -> Option<(Session, mpsc::Receiver<Event>)> {
 }
 
 pub(super) fn watch(
-    command: Command,
+    root: &Path,
     id: RepoId,
     tx: StoreWorkerSender,
     active: Arc<AtomicU64>,
@@ -56,40 +55,61 @@ pub(super) fn watch(
     };
     let disabled = RepoWatchCoverage::Disabled(WatchDisabledReason::WslShare);
     publish(disabled);
-    let Some((_session, rx)) = connect(command) else {
-        return;
+    let deliver = |change| {
+        config.change_generation.fetch_add(1, Ordering::SeqCst);
+        if enabled.load(Ordering::Relaxed)
+            && (active.load(Ordering::SeqCst) == id.0 || config.leased.load(Ordering::Relaxed))
+        {
+            tx.send_repo_monitor_or_log(
+                Msg::RepoExternallyChanged {
+                    repo_id: id,
+                    change,
+                },
+                "agent watch",
+            );
+        }
     };
-    // Wait up to 30 seconds for the initial watch plan. Once installed a
-    // quiet repository can go indefinitely without events.
-    let mut startup_polls = Some(150u32);
-    while enabled.load(Ordering::Relaxed) {
-        match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(Event::Coverage(value)) => {
-                startup_polls = None;
-                publish(value);
+    // Retry a lost connection only after a successful registration. Missing
+    // prerequisites should cost just one attempt per open.
+    let mut registered = false;
+    for delay in [0, 1, 2, 4] {
+        for _ in 0..delay * 10 {
+            if !enabled.load(Ordering::Relaxed) {
+                return;
             }
-            Ok(Event::Change(change)) => {
-                config.change_generation.fetch_add(1, Ordering::SeqCst);
-                if enabled.load(Ordering::Relaxed)
-                    && (active.load(Ordering::SeqCst) == id.0
-                        || config.leased.load(Ordering::Relaxed))
-                {
-                    tx.send_repo_monitor_or_log(
-                        Msg::RepoExternallyChanged {
-                            repo_id: id,
-                            change,
-                        },
-                        "agent watch",
-                    );
+            thread::sleep(Duration::from_millis(100));
+        }
+        if !enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(command) = launcher(root) else {
+            return;
+        };
+        if let Some((_session, rx)) = connect(command) {
+            let mut startup_polls = Some(150u32);
+            while enabled.load(Ordering::Relaxed) {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(Event::Coverage(value)) => {
+                        let first = startup_polls.take().is_some();
+                        registered = true;
+                        publish(value);
+                        // Changes during initial registration or a disconnected
+                        // interval were invisible to the watcher.
+                        if first {
+                            deliver(RepoExternalChange::all())
+                        }
+                    }
+                    Ok(Event::Change(change)) => deliver(change),
+                    Err(mpsc::RecvTimeoutError::Timeout) if startup_polls != Some(0) => {
+                        startup_polls = startup_polls.map(|left| left - 1);
+                    }
+                    Err(_) => break,
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) if startup_polls != Some(0) => {
-                startup_polls = startup_polls.map(|left| left - 1);
-            }
-            Err(_) => {
-                publish(disabled);
-                break;
-            }
+        }
+        publish(disabled);
+        if !registered {
+            return;
         }
     }
 }
