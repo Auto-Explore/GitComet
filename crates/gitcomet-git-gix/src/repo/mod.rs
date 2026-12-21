@@ -8,6 +8,7 @@ use gitcomet_core::domain::{
     RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag, RepoSpec, RepoStatus, StashEntry,
     Submodule, SubmoduleDiffSummary, Tag, Upstream, UpstreamDivergence, Worktree,
 };
+use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
@@ -628,6 +629,22 @@ impl GixRepo {
     /// The WSL distribution Git runs in for this repository, if any.
     pub(super) fn wsl_location(&self) -> Option<gitcomet_core::wsl::WslLocation> {
         gitcomet_core::wsl::routing_location(&self.spec.workdir)
+    }
+
+    /// Git paths from WSL already use '/' as the separator. A backslash is
+    /// part of the Linux filename, even when looking up the index on Windows.
+    fn index_path_key<'a>(&self, path: &'a Path) -> Result<std::borrow::Cow<'a, gix::bstr::BStr>> {
+        let key = gix::path::into_bstr(path).map_err(|error| {
+            Error::new(ErrorKind::Backend(format!(
+                "encoding path {}: {error}",
+                path.display()
+            )))
+        })?;
+        Ok(if self.wsl_location().is_some() {
+            key
+        } else {
+            gix::path::to_unix_separators_on_windows(key)
+        })
     }
 
     /// A thread-local handle for one operation.

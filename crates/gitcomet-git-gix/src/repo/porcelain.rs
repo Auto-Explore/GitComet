@@ -1006,7 +1006,7 @@ impl GixRepo {
             .iter()
             .copied()
             .filter(|path| {
-                fs::symlink_metadata(self.spec.workdir.join(path))
+                fs::symlink_metadata(crate::util::worktree_file_path(&self.spec.workdir, path))
                     .is_ok_and(|metadata| metadata.is_dir())
             })
             .collect();
@@ -1016,13 +1016,7 @@ impl GixRepo {
         let index = super::status::current_index(&self.repo())?;
         let mut replaced = Vec::new();
         for path in directories {
-            let key = gix::path::into_bstr(path).map_err(|error| {
-                Error::new(ErrorKind::Backend(format!(
-                    "encoding path {}: {error}",
-                    path.display()
-                )))
-            })?;
-            let key = gix::path::to_unix_separators_on_windows(key);
+            let key = self.index_path_key(path)?;
             if index.entry_by_path(key.as_ref()).is_some_and(|entry| {
                 entry.stage_raw() == 0 && entry.mode != gix::index::entry::Mode::COMMIT
             }) {

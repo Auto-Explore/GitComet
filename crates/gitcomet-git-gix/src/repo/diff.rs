@@ -132,13 +132,8 @@ impl GixRepo {
         {
             return false;
         }
-        let Ok(key) = gix::path::into_bstr(path) else {
+        let Ok(key) = self.index_path_key(path) else {
             return false;
-        };
-        let key = if self.wsl_location().is_some() {
-            key
-        } else {
-            gix::path::to_unix_separators_on_windows(key)
         };
         self.repo()
             .index_or_empty()

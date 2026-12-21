@@ -218,15 +218,101 @@ fn agent_prefers_the_git_name_over_a_windows_join_in_each_revision() {
 }
 
 #[cfg(windows)]
+fn wsl_fixture() -> tempfile::TempDir {
+    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    fixture(dir.path());
+    dir
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_staging_a_replaced_file_leaves_children_untracked() {
+    use gitcomet_core::{
+        domain::FileStatusKind,
+        services::{CancellationToken, GitBackend},
+        wsl,
+    };
+    use gitcomet_git_gix::GixBackend;
+
+    let dir = wsl_fixture();
+    let root = dir.path();
+    let paths = ["a?b", "a:b", r"a\b", "dir.", "dir "].map(Path::new);
+    let files = paths.map(|path| wsl::share_file_path(root, path).unwrap());
+    for file in &files {
+        std::fs::write(file, "tracked\n").unwrap();
+    }
+    commit_all(root);
+    for file in files {
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        std::fs::write(file.join("child"), "keep untracked\n").unwrap();
+    }
+    let repo = GixBackend.open(root).unwrap();
+    repo.stage(&paths).unwrap();
+    let staged = repo.staged_status(&CancellationToken::new()).unwrap();
+    assert_eq!(staged.len(), paths.len(), "{staged:?}");
+    for file in staged.iter() {
+        assert_eq!(file.kind, FileStatusKind::Deleted);
+        assert!(
+            paths
+                .iter()
+                .any(|path| path.as_os_str() == file.path.as_os_str())
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a writable GITCOMET_WSL_TEST_ROOT share"]
+fn live_wsl_lfs_uses_the_distributions_filter_configuration() {
+    use gitcomet_core::{
+        services::{CancellationToken, GitBackend},
+        wsl,
+    };
+    use gitcomet_git_gix::GixBackend;
+
+    let dir = wsl_fixture();
+    let root = dir.path();
+    // Override any machine defaults, then change only the Linux Git configuration.
+    let linux = wsl::routing_location(root).unwrap().linux_path;
+    let config = root.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[filter \"lfs\"]\n\tclean = git-lfs clean\n\tprocess =\n[includeIf \"gitdir:{linux}/.git\"]\n\tpath = linux-lfs\n"
+    ));
+    std::fs::write(config, text).unwrap();
+    let repo = GixBackend.open(root).unwrap();
+    let cancel = CancellationToken::new();
+    for (clean, process, expected) in [
+        ("", "", false),
+        ("", "git-lfs filter-process", true),
+        ("git-lfs clean", "", true),
+    ] {
+        std::fs::write(
+            root.join(".git/linux-lfs"),
+            format!("[filter \"lfs\"]\n\tclean = {clean}\n\tprocess = {process}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            repo.large_file_support(&cancel)
+                .unwrap()
+                .lfs
+                .filter_configured,
+            expected
+        );
+    }
+}
+
+#[cfg(windows)]
 #[test]
 #[ignore = "requires GITCOMET_WSL_AGENT and a writable GITCOMET_WSL_TEST_ROOT share"]
 fn live_wsl_literal_backslash_in_status() {
     use gitcomet_core::services::{CancellationToken, GitBackend};
     use gitcomet_git_gix::GixBackend;
 
-    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let dir = wsl_fixture();
     let root = dir.path();
-    fixture(root);
     // The WSL share exposes a literal backslash as U+F05C.
     std::fs::write(root.join("foo\u{f05c}bar"), "first\nsecond\n").unwrap();
     let repo = GixBackend.open(root).unwrap();
@@ -265,9 +351,8 @@ fn live_wsl_diff_reads_both_sides_of_the_same_git_path() {
     };
     use gitcomet_git_gix::GixBackend;
 
-    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let dir = wsl_fixture();
     let root = dir.path();
-    fixture(root);
     std::fs::create_dir(root.join("foo")).unwrap();
     std::fs::write(root.join("foo/bar"), "nested\n").unwrap();
     commit_all(root);
@@ -359,9 +444,8 @@ fn live_wsl_store_refresh() {
         sync::Arc,
         time::{Duration, Instant},
     };
-    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let dir = wsl_fixture();
     let root = dir.path();
-    fixture(root);
     let location = gitcomet_core::wsl::routing_location(root).unwrap();
     let (mut child, connection) = gitcomet_core::agent::wsl_launcher(&location, Mode::Read)
         .expect("agent is configured")
@@ -467,9 +551,8 @@ fn live_wsl_large_blame_keeps_reader_available() {
     use gitcomet_core::services::{CancellationToken, GitBackend};
     use gitcomet_git_gix::GixBackend;
 
-    let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
+    let dir = wsl_fixture();
     let root = dir.path();
-    fixture(root);
     // Repeated commit metadata should be stored only once.
     let count = 250_000;
     std::fs::write(root.join("large"), "annotate me\n".repeat(count)).unwrap();

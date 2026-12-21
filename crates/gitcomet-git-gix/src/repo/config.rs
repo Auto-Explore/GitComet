@@ -5,6 +5,16 @@ use gitcomet_core::services::Result;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Git config --null separates key and value with the first newline. A
+/// valueless key has no newline. Preserve order so callers can apply overrides.
+pub(super) fn config_entries(bytes: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    use gix::bstr::ByteSlice as _;
+    bytes
+        .split(|&byte| byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| entry.split_once_str(b"\n").unwrap_or((entry, b"")))
+}
+
 pub(super) struct ConfigRepo {
     repo: Arc<gix::ThreadSafeRepository>,
     inputs: ConfigInputs,

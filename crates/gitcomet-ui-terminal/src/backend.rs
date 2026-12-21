@@ -140,6 +140,13 @@ pub struct GitCometListener {
 
 impl EventListener for GitCometListener {
     fn send_event(&self, event: AlacEvent) {
+        // Alacritty calls this on its I/O thread immediately before the final
+        // nonblocking drain. ConPTY's separate reader can still be forwarding
+        // the last screen update when Windows signals process exit.
+        #[cfg(windows)]
+        if matches!(event, AlacEvent::ChildExit(_)) {
+            std::thread::sleep(std::time::Duration::from_millis(32));
+        }
         let _ = self.events_tx.try_send(event.into());
     }
 }
