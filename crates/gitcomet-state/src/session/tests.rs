@@ -1413,7 +1413,11 @@ fn sidebar_section_order_round_trips_and_defaults_to_none_saved() {
     .unwrap();
     assert!(load_from_path(&path).sidebar_section_order.is_empty());
 
-    let order = vec!["section:tags".to_string(), "section:worktrees".to_string()];
+    let order = vec![
+        "section:tags".to_string(),
+        "section:extension:com.example.agents/agents".to_string(),
+        "section:worktrees".to_string(),
+    ];
     persist_ui_settings_to_path(
         UiSettings {
             sidebar_section_order: Some(order.clone()),
@@ -1425,7 +1429,11 @@ fn sidebar_section_order_round_trips_and_defaults_to_none_saved() {
     let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         json["sidebar_section_order"],
-        serde_json::json!(["section:tags", "section:worktrees"])
+        serde_json::json!([
+            "section:tags",
+            "section:extension:com.example.agents/agents",
+            "section:worktrees"
+        ])
     );
     // A writer that does not own the setting leaves it alone.
     persist_ui_settings_to_path(

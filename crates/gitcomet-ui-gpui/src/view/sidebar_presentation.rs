@@ -1,3 +1,4 @@
+use super::branch_sidebar::section_order::SectionOrder;
 use super::branch_sidebar::{self, BranchSidebarRow};
 use super::caches::{
     BranchSidebarCache, BranchSidebarFingerprint, branch_sidebar_cache_lookup,
@@ -11,8 +12,8 @@ use super::worktree_checkouts::WorktreeCheckouts;
 use super::*;
 use gitcomet_core::text_search::TextSearchOptions;
 use gitcomet_extension_api::{
-    BranchRowKey, BranchRowOverride, BuiltinRowKey, BuiltinSection, SidebarOverrides,
-    SidebarPlacement, SidebarRow, SidebarRowOverride, SidebarSectionRows,
+    BranchRowKey, BranchRowOverride, BuiltinRowKey, BuiltinSection, SidebarOverrides, SidebarRow,
+    SidebarRowOverride, SidebarSectionRows,
 };
 use gitcomet_state::model::SidebarDataRequest;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -160,6 +161,13 @@ pub(in crate::view) struct ContributedSections<'a> {
 }
 
 impl ContributedSections<'_> {
+    pub(in crate::view) fn is_placed(&self, section: usize) -> bool {
+        !self
+            .replacing
+            .iter()
+            .any(|(_, replacement)| *replacement == section)
+    }
+
     fn is_empty(&self) -> bool {
         self.sections.is_empty() && self.overrides.is_empty()
     }
@@ -533,7 +541,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
             raw_pins,
             contributed,
             collapsed_items,
-            hidden_sections,
+            sidebar,
             !search.matcher.is_empty(),
             flyout,
         ),
@@ -863,7 +871,7 @@ fn spliced_tree_cached(
     pins: Rc<[BranchSidebarRow]>,
     contributed: ContributedSections<'_>,
     collapsed_items: &BTreeSet<String>,
-    hidden_sections: &BTreeSet<String>,
+    sidebar: &SidebarPreferences,
     searching: bool,
     flyout: bool,
 ) -> (Rc<[BranchSidebarRow]>, Rc<[BranchSidebarRow]>) {
@@ -879,7 +887,7 @@ fn spliced_tree_cached(
         &tree,
         contributed,
         collapsed_items,
-        hidden_sections,
+        sidebar,
         searching,
         flyout,
     )
@@ -906,6 +914,22 @@ fn section_shows(data: &SidebarSectionRows) -> bool {
     !data.rows.is_empty() || !data.groups.is_empty() || data.empty_caption.is_some()
 }
 
+impl ContributedSections<'_> {
+    fn insertions(&self, builtins: &[BuiltinSection], order: &SectionOrder) -> Vec<Vec<usize>> {
+        let mut slots = order.insertions(
+            builtins,
+            builtins,
+            self.sections
+                .iter()
+                .map(|section| (section.id.as_ref(), section.placement)),
+        );
+        for slot in &mut slots {
+            slot.retain(|ix| section_shows(&self.sections[*ix]) && self.is_placed(*ix));
+        }
+        slots
+    }
+}
+
 /// One section of the branch list, as the collapsed rail lists them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RailSection {
@@ -920,24 +944,10 @@ pub(super) enum RailSection {
 pub(super) fn rail_sections(
     builtins: &[BuiltinSection],
     contributed: ContributedSections<'_>,
+    order: &SectionOrder,
 ) -> Vec<RailSection> {
     let sections = contributed.sections;
-    let slot_of = |wanted: BuiltinSection| builtins.iter().position(|builtin| *builtin == wanted);
-    // `inserts[ix]` goes before `builtins[ix]`; the last entry is the end.
-    let mut inserts: Vec<Vec<usize>> = vec![Vec::new(); builtins.len() + 1];
-    for (section, data) in sections.iter().enumerate() {
-        let replaces = contributed.replacing.iter().any(|(_, ix)| *ix == section);
-        if !section_shows(data) || replaces {
-            continue;
-        }
-        let at = match data.placement {
-            SidebarPlacement::Before(builtin) => slot_of(builtin),
-            SidebarPlacement::After(builtin) => slot_of(builtin).map(|at| at + 1),
-            _ => None,
-        }
-        .unwrap_or(builtins.len());
-        inserts[at].push(section);
-    }
+    let inserts = contributed.insertions(builtins, order);
     let mut listed = Vec::with_capacity(builtins.len() + sections.len());
     for (builtin, before) in builtins.iter().zip(&inserts) {
         listed.extend(before.iter().copied().map(RailSection::Contributed));
@@ -968,7 +978,7 @@ fn splice_contributed(
     tree: &[BranchSidebarRow],
     contributed: ContributedSections<'_>,
     collapsed_items: &BTreeSet<String>,
-    hidden_sections: &BTreeSet<String>,
+    sidebar: &SidebarPreferences,
     searching: bool,
     flyout: bool,
 ) -> Vec<BranchSidebarRow> {
@@ -976,10 +986,6 @@ fn splice_contributed(
     let is_section_header = |row: &BranchSidebarRow| {
         super::sidebar_sticky::header_key(row)
             .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
-    };
-    let header_of = |wanted: BuiltinSection| {
-        tree.iter()
-            .position(|row| builtin_section(row) == Some(wanted))
     };
     let items = |section: usize, group: Option<usize>, prefix: &str, rows: &[SidebarRow]| {
         rows.iter()
@@ -1032,6 +1038,7 @@ fn splice_contributed(
         if data.rows.is_empty()
             && data.groups.is_empty()
             && let Some(text) = &data.empty_caption
+            && !text.is_empty()
         {
             rows.push(BranchSidebarRow::ContributionCaption {
                 section,
@@ -1040,29 +1047,23 @@ fn splice_contributed(
         }
         rows
     };
-    // A section the user hid is not drawn, like one with nothing to show.
     let shows = |data: &SidebarSectionRows| {
-        section_shows(data) && !hidden_sections.contains(data.id.as_ref())
+        section_shows(data) && !sidebar.hidden_sections.contains(data.id.as_ref())
     };
-    // `inserts[ix]` goes before `tree[ix]`; the last entry is the end.
-    let mut inserts: Vec<Vec<BranchSidebarRow>> = vec![Vec::new(); tree.len() + 1];
-    for (section, data) in sections.iter().enumerate() {
-        let replaces = contributed.replacing.iter().any(|(_, ix)| *ix == section);
-        if !shows(data) || replaces {
-            continue;
+    let (headers, builtins): (Vec<_>, Vec<_>) = tree
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, row)| builtin_section(row).map(|section| (ix, section)))
+        .unzip();
+    let mut inserts = vec![Vec::new(); tree.len() + 1];
+    let slots = contributed.insertions(&builtins, &sidebar.section_order);
+    for (at, slot) in headers.into_iter().chain([tree.len()]).zip(slots) {
+        for section in slot {
+            let data = &sections[section];
+            if shows(data) {
+                inserts[at].extend(section_rows(section, data));
+            }
         }
-        let at = match data.placement {
-            SidebarPlacement::Before(builtin) => header_of(builtin),
-            SidebarPlacement::After(builtin) => header_of(builtin).map(|header| {
-                tree[header + 1..]
-                    .iter()
-                    .position(is_section_header)
-                    .map_or(tree.len(), |next| header + 1 + next)
-            }),
-            _ => None,
-        }
-        .unwrap_or(tree.len());
-        inserts[at].extend(section_rows(section, data));
     }
     // A built-in section an extension hid or replaced goes from its header
     // to the next section's; hidden rows go wherever they are.

@@ -1905,8 +1905,14 @@ mod contributed {
             &["a"],
         )];
         let mut local_last = SectionOrder::default();
-        while local_last.can_move(SidebarSection::Local, SectionMove::Down) {
-            local_last = local_last.moved(SidebarSection::Local, SectionMove::Down);
+        while local_last.sections().last() != Some(&SidebarSection::Local) {
+            local_last = crate::view::panes::hidden_sections::move_section(
+                &local_last,
+                SidebarSection::Local.storage_key(),
+                SectionMove::Down,
+                &[],
+                &Default::default(),
+            );
         }
         let build = |cache: &mut SidebarPresentationCache, order: SectionOrder| {
             build_sidebar_presentation_scoped(
@@ -2000,6 +2006,7 @@ mod contributed {
                     replacing,
                     overrides,
                 },
+                &SectionOrder::default(),
             )
         };
         assert_eq!(
@@ -2446,6 +2453,25 @@ mod contributed {
         assert!(matches!(
             &p.rows[header + 1],
             BranchSidebarRow::ContributionCaption { text, .. } if text.as_ref() == "No sessions today."
+        ));
+    }
+
+    #[test]
+    fn an_empty_caption_keeps_only_the_section_header_with_a_zero_count() {
+        let (state, _) = review_cache_fixture();
+        let agents = section("agents", SidebarPlacement::End, &[]).with_empty_caption("");
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            None,
+            1,
+            std::slice::from_ref(&agents),
+        );
+        assert!(matches!(
+            &p.rows[header_ix(&p, &agents.id)..],
+            [BranchSidebarRow::ContributionHeader { count: Some(0), .. }]
         ));
     }
 

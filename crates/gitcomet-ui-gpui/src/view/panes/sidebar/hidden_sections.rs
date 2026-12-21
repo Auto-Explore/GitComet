@@ -5,9 +5,12 @@
 use super::section_preferences::publish_sidebar_preferences;
 use super::{CollapsedSidebarSection, SidebarPaneView};
 use crate::view::branch_sidebar::SidebarSection;
+use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
 use crate::view::{GitCometView, PopoverKind};
+use gitcomet_extension_api::SidebarPlacement;
 use gitcomet_state::model::{RepoId, RepoState};
 use gpui::{App, SharedString};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// A section a user may hide: its header's key and its title.
@@ -15,6 +18,7 @@ use std::sync::Arc;
 pub(in crate::view) struct HideableSection {
     pub(in crate::view) key: SharedString,
     pub(in crate::view) title: SharedString,
+    pub(in crate::view) placement: Option<SidebarPlacement>,
 }
 
 impl SidebarSection {
@@ -23,6 +27,7 @@ impl SidebarSection {
         HideableSection {
             key: self.storage_key().into(),
             title: self.rail_item().title,
+            placement: None,
         }
     }
 }
@@ -49,6 +54,7 @@ pub(in crate::view) fn section_of_menu(
         return Some(HideableSection {
             key: section_key.clone(),
             title: title.clone(),
+            placement: None,
         });
     }
     SidebarSection::DEFAULT_ORDER
@@ -86,6 +92,52 @@ pub(in crate::view) fn known_contributed_sections(cx: &App) -> Vec<HideableSecti
     known
 }
 
+pub(in crate::view) fn ordered_sections(
+    order: &SectionOrder,
+    known: &[HideableSection],
+    hidden: &BTreeSet<String>,
+) -> Vec<HideableSection> {
+    let placed: Vec<_> = known
+        .iter()
+        .filter_map(|section| Some((section, section.placement?)))
+        .collect();
+    let sections = order.sections();
+    let shown: Vec<_> = sections
+        .into_iter()
+        .filter(|section| !hidden.contains(section.storage_key()))
+        .map(SidebarSection::builtin)
+        .collect();
+    let slots = order.insertions(
+        &sections.map(SidebarSection::builtin),
+        &shown,
+        placed
+            .iter()
+            .map(|(section, placement)| (section.key.as_ref(), *placement)),
+    );
+    let mut listed = Vec::with_capacity(sections.len() + placed.len());
+    for (ix, slot) in slots.into_iter().enumerate() {
+        listed.extend(slot.into_iter().map(|at| placed[at].0.clone()));
+        listed.extend(sections.get(ix).map(|section| section.hideable()));
+    }
+    listed
+}
+
+pub(in crate::view) fn move_section(
+    order: &SectionOrder,
+    key: &str,
+    way: SectionMove,
+    known: &[HideableSection],
+    hidden: &BTreeSet<String>,
+) -> SectionOrder {
+    let keys = |order: &SectionOrder| {
+        ordered_sections(order, known, hidden)
+            .into_iter()
+            .map(|section| section.key.to_string())
+            .collect::<Vec<_>>()
+    };
+    order.moved(key, way, &keys(order), &keys(&SectionOrder::default()))
+}
+
 impl SidebarPaneView {
     #[cfg(test)]
     pub(in crate::view) fn hidden_sections(&self) -> &Arc<std::collections::BTreeSet<String>> {
@@ -105,11 +157,12 @@ impl SidebarPaneView {
         self.contributions
             .as_ref()
             .map(|contributions| {
-                contributions
-                    .sections()
-                    .sections
+                let data = contributions.sections();
+                data.sections
                     .iter()
-                    .map(|section| HideableSection {
+                    .enumerate()
+                    .map(|(ix, section)| HideableSection {
+                        placement: data.is_placed(ix).then_some(section.placement),
                         key: section.id.clone(),
                         title: section.title.clone(),
                     })
@@ -144,5 +197,65 @@ impl SidebarPaneView {
                 title,
             },
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gitcomet_extension_api::BuiltinSection;
+
+    fn extension(key: &str, placement: SidebarPlacement) -> HideableSection {
+        HideableSection {
+            key: format!("section:extension:test/{key}").into(),
+            title: key.to_owned().into(),
+            placement: Some(placement),
+        }
+    }
+
+    fn saved_after_worktrees(key: &str) -> SectionOrder {
+        let mut keys: Vec<String> = SidebarSection::DEFAULT_ORDER
+            .iter()
+            .map(|section| section.storage_key().to_owned())
+            .collect();
+        keys.insert(1, format!("section:extension:test/{key}"));
+        SectionOrder::from_keys(&keys)
+    }
+
+    #[test]
+    fn a_saved_extension_keeps_its_slot_below_a_hidden_section_when_another_moves() {
+        let agents = extension("agents", SidebarPlacement::End);
+        let order = saved_after_worktrees("agents");
+        let hidden = BTreeSet::from([SidebarSection::Local.storage_key().to_owned()]);
+        let known = std::slice::from_ref(&agents);
+        assert_eq!(ordered_sections(&order, known, &hidden)[1], agents);
+        let tags = SidebarSection::Tags.storage_key();
+        let moved = move_section(&order, tags, SectionMove::Up, known, &hidden);
+        assert_eq!(moved.keys()[1], agents.key.as_ref());
+    }
+
+    #[test]
+    fn an_unloaded_extension_keeps_its_slot_when_a_new_one_is_listed_ahead() {
+        let order = saved_after_worktrees("gone");
+        let fresh = extension("fresh", SidebarPlacement::Before(BuiltinSection::Worktrees));
+        let tags = SidebarSection::Tags.storage_key();
+        let moved = move_section(&order, tags, SectionMove::Up, &[fresh], &BTreeSet::new());
+        let keys = moved.keys();
+        let worktrees = SidebarSection::Worktrees.storage_key();
+        let after_worktrees = keys.iter().position(|key| key == worktrees).unwrap() + 1;
+        assert_eq!(keys[after_worktrees], "section:extension:test/gone");
+    }
+
+    #[test]
+    fn an_extension_placed_by_a_hidden_section_is_listed_last_like_the_sidebar() {
+        let agents = extension("agents", SidebarPlacement::After(BuiltinSection::Worktrees));
+        let known = std::slice::from_ref(&agents);
+        let order = SectionOrder::default();
+        assert_eq!(ordered_sections(&order, known, &BTreeSet::new())[1], agents);
+        let hidden = BTreeSet::from([SidebarSection::Worktrees.storage_key().to_owned()]);
+        assert_eq!(
+            ordered_sections(&order, known, &hidden).last(),
+            Some(&agents)
+        );
     }
 }

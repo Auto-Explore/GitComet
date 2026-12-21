@@ -1,6 +1,7 @@
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::view::branch_sidebar::EXTENSION_SECTION_KEY_PREFIX;
 use crate::view::rows::sidebar::branch_rows::SidebarRowContext;
 use crate::view::sidebar_presentation::ContributedSections;
 use gitcomet_extension_api::{
@@ -174,34 +175,36 @@ impl SidebarPaneView {
             Some(contributions) => {
                 let listed: Vec<BuiltinSection> =
                     builtins.iter().map(|section| section.builtin()).collect();
-                crate::view::sidebar_presentation::rail_sections(&listed, contributions.sections())
-                    .into_iter()
-                    .filter_map(|listed| match listed {
-                        RailSection::Builtin(wanted) => builtins
-                            .iter()
-                            .find(|section| section.builtin() == wanted)
-                            .map(|section| section.rail_item()),
-                        RailSection::Contributed(section) => {
-                            let data = contributions.sections.get(section)?;
-                            if self
-                                .sidebar_preferences
-                                .hidden_sections
-                                .contains(data.id.as_ref())
-                            {
-                                return None;
-                            }
-                            Some(CollapsedSidebarItem {
-                                section: CollapsedSidebarSection::Contributed(data.id.clone()),
-                                icon: self.contributed_section_icon(section),
-                                title: data.title.clone(),
-                                element_id: format!(
-                                    "collapsed_sidebar_icon_contribution_{section}"
-                                )
-                                .into(),
-                            })
+                crate::view::sidebar_presentation::rail_sections(
+                    &listed,
+                    contributions.sections(),
+                    &self.sidebar_preferences.section_order,
+                )
+                .into_iter()
+                .filter_map(|listed| match listed {
+                    RailSection::Builtin(wanted) => builtins
+                        .iter()
+                        .find(|section| section.builtin() == wanted)
+                        .map(|section| section.rail_item()),
+                    RailSection::Contributed(section) => {
+                        let data = contributions.sections.get(section)?;
+                        if self
+                            .sidebar_preferences
+                            .hidden_sections
+                            .contains(data.id.as_ref())
+                        {
+                            return None;
                         }
-                    })
-                    .collect()
+                        Some(CollapsedSidebarItem {
+                            section: CollapsedSidebarSection::Contributed(data.id.clone()),
+                            icon: self.contributed_section_icon(section),
+                            title: data.title.clone(),
+                            element_id: format!("collapsed_sidebar_icon_contribution_{section}")
+                                .into(),
+                        })
+                    }
+                })
+                .collect()
             }
             None => builtins.iter().map(|section| section.rail_item()).collect(),
         };
@@ -582,7 +585,7 @@ fn push_section(
     id: &gitcomet_extension_api::ContributionId,
     mut section: SidebarSectionRows,
 ) -> usize {
-    section.id = format!("section:extension:{id}/{}", section.id).into();
+    section.id = format!("{EXTENSION_SECTION_KEY_PREFIX}{id}/{}", section.id).into();
     if let Some(files) = &section.files {
         section.rows.extend(files.rows());
     }
