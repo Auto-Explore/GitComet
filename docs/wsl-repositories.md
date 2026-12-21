@@ -62,6 +62,11 @@ pipes so blame cannot block notifications. The monitor reports which
 parts of the repository changed, without individual filenames. Separately
 watched linked panes still rely on activation refresh.
 
+Protocol 3 carries a read reply in up to four 32 MiB frames. The sender
+and receiver buffer the whole JSON message. A reply larger than 128 MiB
+returns `Unavailable` and the client falls back to its local backend.
+Requests, greetings and watch events still fit in a single frame.
+
 If startup fails, GitComet falls back to the usual reads and refresh behavior.
 After a working monitor disconnects it tries again after 1, 2 and 4 seconds.
 Reopen the repository to retry after that. A custom **Linux Git** path skips
@@ -87,9 +92,10 @@ for every distribution and hides the settings switch. An absolute Linux
 path overrides it with a developer-supplied executable. Remove this variable
 to use the normal per-distribution setting.
 
-To run the Windows integration test, also set `GITCOMET_WSL_TEST_ROOT` to
-a writable WSL share directory. The test creates a temporary repository,
-opens it in the app store, then creates and stages a file inside Linux.
+To run the Windows integration tests, also set `GITCOMET_WSL_TEST_ROOT` to
+a writable WSL share directory. The tests create temporary repositories,
+check live refresh and blame across index and HEAD changes, and read
+250,000 annotations followed by a small reply on the same connection.
 
 ```powershell
 $env:GITCOMET_WSL_AGENT = 'bundled'

@@ -1,6 +1,6 @@
 use super::GixRepo;
 use gitcomet_core::agent::{
-    Launcher, Mode, Reply, Request, Session, read_frame, write_frame, wsl_launcher,
+    Launcher, Mode, Reply, Request, Session, read_reply, write_frame, wsl_launcher,
 };
 use gitcomet_core::domain::{BlameSource, RepoStatus, UncommittedLineStats};
 use gitcomet_core::services::{BlameLine, CancellationToken};
@@ -82,7 +82,7 @@ impl Worker {
                     if write_frame(&mut output, &request).is_err() {
                         break;
                     }
-                    let Ok(reply) = read_frame(&mut input) else {
+                    let Ok(reply) = read_reply(&mut input) else {
                         break;
                     };
                     if tx.send(reply).is_err() {

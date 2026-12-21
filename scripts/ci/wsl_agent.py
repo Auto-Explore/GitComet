@@ -8,7 +8,7 @@ import struct
 import subprocess
 import tempfile
 
-PROTOCOL = "repository-agent/2"
+PROTOCOL = "repository-agent/3"
 LOADER = Path("crates/gitcomet-core/src/agent/launch.py")
 
 

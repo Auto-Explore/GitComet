@@ -1,5 +1,5 @@
 //! One repository per process. stdout is reserved for framed replies.
-use gitcomet_core::agent::{Hello, Mode, Open, PROTOCOL, read_frame, write_frame};
+use gitcomet_core::agent::{Hello, Mode, Open, PROTOCOL, read_frame, write_frame, write_reply};
 use gitcomet_git_gix::{AgentReader, GixBackend};
 use std::{io, sync::Arc};
 
@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut input = io::stdin().lock();
             let mut output = io::stdout().lock();
             while let Ok(request) = read_frame(&mut input) {
-                write_frame(&mut output, &repo.execute(request))?;
+                write_reply(&mut output, &repo.execute(request))?;
             }
         }
     }

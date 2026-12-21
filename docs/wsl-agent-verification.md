@@ -6,7 +6,9 @@ The debug desktop executable embedded the development Linux image
 Windows session file and a local bare remote. The distribution started
 stopped. Timings below use a running distribution.
 
-## Findings to resolve
+## Findings at the tested revision
+
+The [blame follow-up](#blame-follow-up) revisits findings 2 and 3.
 
 1. **Path collision.** Commit separate files named `foo/bar` and
    `foo\bar` in Linux. Append one line to the former and two to the
@@ -130,3 +132,33 @@ used real processes with startup probes. Dialogs, credential prompts,
 interactive rebase, terminal, signing, LFS, annex, submodules, external
 servers, other kernels and architectures, forced distribution shutdown
 and signed upgrade tests remain unverified in this run.
+
+## Blame follow-up
+
+The long traversal in the development image came from the debug-only
+consistency check in `gix-blame` 0.21.0. It tokenizes two entire blobs
+and compares lines before checking for an unchanged parent blob. The
+same work happens in the native Windows backend. On a 250,000-line file
+with 30 subsequent unrelated commits, changing only this dependency's
+debug assertions reduced native Windows development time from 5.21 s
+to 85 ms. The workspace now applies this setting to development builds
+of both clients and retains the checks in the CI test profile.
+
+The release backend already omits that check. Three fresh Linux release
+processes on a warm filesystem took 164, 159 and 157 ms to attribute
+250,000 lines at HEAD across 10,001 unrelated commits. Each attributed
+every line to the original commit. These measurements exclude RPC.
+The old release agent reached its single-frame size limit in 576 ms
+on the same HEAD request and exited before returning any annotations.
+
+Protocol 3 returned the 56,388,901-byte JSON reply in two frames. The
+Windows backend took 1.08 s for the first request including agent startup
+and 882 ms for a second request. A separate direct Windows RPC check
+verified all 250,000 line texts and commit IDs twice, with a successful
+100-line request in between. The two large calls took 892 and 863 ms.
+These times include transfer and decoding, and exclude UI rendering.
+
+The Linux agent also returned a single 34 MiB uncommitted line intact.
+A 129 MiB line exceeded the new 128 MiB message ceiling and produced
+`Unavailable`. A subsequent small request succeeded on the same pipe
+in both cases. Both endpoints still buffer a whole serialized reply.
