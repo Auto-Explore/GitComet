@@ -516,8 +516,8 @@ pub(super) fn schedule_effect(
             path,
             source,
         } => {
-            if let Some((msg_tx, _)) = repo_load_context(thread_state, repos, msg_tx, repo_id) {
-                repo_load::schedule_load_blame(executor, repos, msg_tx, repo_id, path, source);
+            if let Some(context) = repo_load_context(thread_state, repos, msg_tx, repo_id) {
+                repo_load::schedule_load_blame(executor, repos, context, repo_id, path, source);
             }
         }
         Effect::LoadWorktrees { repo_id } => {

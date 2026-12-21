@@ -144,6 +144,17 @@ fn mode_guards_preserve_attached_operation_cancellation() {
         repo.require_bare_head_available().unwrap_err().kind(),
         ErrorKind::Cancelled
     ));
+    let path = Path::new("missing.txt");
+    assert!(matches!(
+        repo.blame_file(path, None).unwrap_err().kind(),
+        ErrorKind::Cancelled
+    ));
+    assert!(matches!(
+        repo.blame_worktree_file(path, gitcomet_core::domain::DiffArea::Unstaged)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Cancelled
+    ));
 }
 
 #[test]

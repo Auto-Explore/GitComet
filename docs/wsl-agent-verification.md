@@ -241,3 +241,43 @@ a collision with a nested path. The status reader reports an error for
 the pair before deduplication. Windows path keys still cannot represent
 the pair independently. Blame and other callers accepting native Windows
 paths still need an unambiguous representation for Git names.
+
+## Blame cancellation and concurrent reads
+
+The Windows test client used the same bundled protocol 4 Linux release
+binary for both builds. A fresh Ubuntu-26.04 repository had 1,000 changed
+one-line files and a committed 250,000-line text file. A detached linked
+worktree had the same history and a clean checkout.
+
+Four paired runs alternated build order. Each run took one status snapshot,
+then alternated line counts and committed blame of a single-line file.
+After discarding the first pair of calls per run, each median below covers
+56 calls. The client can reuse the directory identity it just validated
+when the discovery path is the common directory. A linked checkout keeps
+its separate gitfile and directory checks.
+
+| Warm request | Before | After |
+|---|---:|---:|
+| Main checkout, line counts | 28.61 ms | 22.81 ms |
+| Main checkout, single-line blame | 25.50 ms | 19.42 ms |
+| Linked checkout, line counts | 56.81 ms | 56.30 ms |
+| Linked checkout, single-line blame | 56.26 ms | 56.03 ms |
+
+In a separate experiment, each run started with a new repository handle.
+The client started blame of the large file and requested line counts
+100 ms later. With a single busy reader, the Windows fallback took 2.33,
+2.29 and 2.64 seconds. With an additional reader on demand, the counts
+took 276, 261 and 265 ms including startup. All runs checked the 250,000
+annotations and 1,000 results by count and repeated the stats request.
+A temporary Linux launcher recorded two reader PIDs during overlap.
+Both processes were gone after closing the test client.
+
+The launcher also simulated a stalled handshake with a 15-second sleep.
+Cancelling the parent token returned cancellation in 8 ms for revision
+blame and 19 ms for working-tree blame. Both subsequent reads succeeded.
+With the bundled agent, cancellation at 60, 85 and 110 ms during large
+blame returned within 12–18 ms of the signal in an idle run. Two later
+signals arrived after completion. One earlier attempt during a concurrent
+build and test run took 357 ms after cancellation. These are observations,
+not latency guarantees. Synchronous filesystem checks and an in-progress
+local gix traversal can still delay cancellation.

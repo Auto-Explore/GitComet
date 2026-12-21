@@ -237,6 +237,19 @@ fn live_wsl_store_refresh() {
     let status = repo.status(&cancel).unwrap();
     let stopped = CancellationToken::new();
     stopped.cancel();
+    let child_token = CancellationToken::new().with_parent(stopped.clone());
+    for source in [
+        BlameSource::Revision(None),
+        BlameSource::WorkingTree(gitcomet_core::domain::DiffArea::Unstaged),
+    ] {
+        let err = repo
+            .blame_cancellable(Path::new("sample"), &source, &child_token)
+            .unwrap_err();
+        assert!(matches!(
+            err.kind(),
+            gitcomet_core::error::ErrorKind::Cancelled
+        ));
+    }
     assert!(repo.uncommitted_line_stats(&stopped).is_err());
     assert!(
         repo.uncommitted_line_stats_for_status(&status, &stopped)
@@ -251,7 +264,8 @@ fn live_wsl_store_refresh() {
         "hello"
     );
     assert!(gitcomet_core::process::install_git_executable_path(None).is_available());
-    let (store, _events) = AppStore::new(Arc::new(GixBackend));
+    drop(repo);
+    let (store, _events) = AppStore::new_test(Arc::new(GixBackend));
     store.set_auto_fetch_allowed(false);
     store.dispatch(Msg::OpenRepo(root.into()));
     let wait = |name: &str, staged: bool| {
@@ -294,12 +308,22 @@ fn live_wsl_store_refresh() {
             .success()
     );
     wait("external", true);
+    // The WSL share can refuse removal while a refresh still holds a file.
+    store
+        .shutdown_for_test()
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap();
+    drop(store);
+    dir.close().expect("remove WSL watcher fixture");
 }
 
 #[cfg(windows)]
 #[test]
 #[ignore = "large WSL fixture, requires a bundled agent and GITCOMET_WSL_TEST_ROOT"]
 fn live_wsl_large_blame_keeps_reader_available() {
+    use gitcomet_core::services::{CancellationToken, GitBackend};
+    use gitcomet_git_gix::GixBackend;
+
     let dir = tempfile::tempdir_in(std::env::var_os("GITCOMET_WSL_TEST_ROOT").unwrap()).unwrap();
     let root = dir.path();
     fixture(root);
@@ -352,6 +376,29 @@ fn live_wsl_large_blame_keeps_reader_available() {
     }
     drop(output);
     assert!(child.0.wait().unwrap().success());
+
+    // Exercise the Windows backend too. Simultaneous reads must deliver
+    // each response to the right caller, then leave the handle reusable.
+    let repo = GixBackend.open(root).unwrap();
+    let cancel = CancellationToken::new();
+    let status = repo.status(&cancel).unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let blame = scope.spawn(|| {
+            start.wait();
+            repo.blame_file(Path::new("large"), None).unwrap()
+        });
+        start.wait();
+        let stats = repo
+            .uncommitted_line_stats_for_status(&status, &cancel)
+            .unwrap();
+        assert_eq!(stats.unstaged[Path::new("sample")].additions, Some(1));
+        assert_eq!(blame.join().unwrap().len(), count);
+    });
+    assert_eq!(
+        repo.blame_file(Path::new("sample"), None).unwrap()[0].line,
+        "hello"
+    );
 }
 
 #[cfg(windows)]

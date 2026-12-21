@@ -17,4 +17,5 @@ gitcomet-git-gix = { workspace = true }
 gitcomet-state = { workspace = true }
 
 [dev-dependencies]
+gitcomet-state = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
