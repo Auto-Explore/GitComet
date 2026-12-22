@@ -643,8 +643,12 @@ pub(crate) fn resolve_replacement(
         return Ok(id);
     }
     let refs = view_cancellable(repo, cancellation)?;
+    // Git only honors GIT_REPLACE_REF_BASE, which gix maps to this key.
     let mut name = config
-        .string("gitoxide.objects.replaceRefBase")
+        .plumbing()
+        .string_filter("gitoxide.objects.replaceRefBase", |meta| {
+            meta.source == gix::config::Source::EnvOverride
+        })
         .map(|base| base.to_vec())
         .unwrap_or_else(|| b"refs/replace/".to_vec());
     let prefix_len = name.len();

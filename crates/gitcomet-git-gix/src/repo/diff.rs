@@ -37,6 +37,13 @@ const MAX_IMAGE_DIFF_SIDE_BYTES: u64 = 1024;
 
 const IN_PROCESS_BLOB_READ_MAX_BYTES: u64 = super::large_files::LARGE_FILE_TEXT_DIFF_MAX_BYTES;
 
+/// Keep the size check, cache identity and read on the same resolved object.
+struct PreviewBlob {
+    repo: gix::Repository,
+    id: gix::ObjectId,
+    header: gix::odb::find::Header,
+}
+
 impl GixRepo {
     #[cfg(test)]
     pub(super) fn diff_file_text_impl(&self, target: &DiffTarget) -> Result<Option<FileDiffText>> {
@@ -371,36 +378,36 @@ impl GixRepo {
             return Ok(None);
         };
         let old_path = target.old_file_path().unwrap_or(&path);
+        let lookup = |revision: &str, path: &Path| match gix_revision_path_blob_object_id_optional(
+            &repo, revision, path,
+        )? {
+            Some(id) => self.preview_blob(id, cancellation),
+            None => Ok(None),
+        };
         let old = match base {
-            Some(base) => gix_revision_path_blob_entry_optional(&repo, &base, old_path)?,
+            Some(base) => lookup(&base, old_path)?,
             None => None,
         };
-        let new = gix_revision_path_blob_entry_optional(&repo, &tip, &path)?;
+        let new = lookup(&tip, &path)?;
         if old
             .iter()
             .chain(&new)
-            .any(|entry| entry.size > max_blob_bytes)
+            .any(|blob| blob.header.size() > max_blob_bytes)
         {
             return Ok(None);
         }
-        let source =
-            |entry: Option<RevisionPathBlobEntry>,
-             path: &Path,
-             attributes: &gitcomet_core::text_format::TextAttributes| match entry {
-                Some(entry) => self.file_diff_source_from_blob_id(
-                    entry.object_id,
-                    path,
-                    attributes.textconv.as_ref(),
-                    cancellation,
-                ),
-                None => Ok(None),
-            };
         let attributes = self.text_attributes_impl(&path).unwrap_or_default();
         let old_attributes =
             (old_path != path).then(|| self.text_attributes_impl(old_path).unwrap_or_default());
         let sides = [old_attributes.as_ref().unwrap_or(&attributes), &attributes];
-        let old = source(old, old_path, sides[0])?;
-        let new = source(new, &path, sides[1])?;
+        let old = self.file_diff_source_from_blob(
+            old,
+            old_path,
+            sides[0].textconv.as_ref(),
+            cancellation,
+        )?;
+        let new =
+            self.file_diff_source_from_blob(new, &path, sides[1].textconv.as_ref(), cancellation)?;
         // Prefetch converts only to learn whether a side changes. A converted
         // side is dropped, so no converted text outlives a commit nobody opened.
         if old.iter().chain(&new).any(|source| {
@@ -437,7 +444,9 @@ impl GixRepo {
                 .is_some_and(|attr| attr.encoding.is_some())
         });
         let default_reading = encoding.is_none() && !attribute_encoding;
-        if default_reading && let Some(diff) = self.synthetic_simple_commit_path_diff(target)? {
+        if default_reading
+            && let Some(diff) = self.synthetic_simple_commit_path_diff(target, cancellation)?
+        {
             cancellation.check_cancelled()?;
             return Ok(diff);
         }
@@ -502,6 +511,20 @@ impl GixRepo {
             .with_large_sides(old_large, new_large)
     }
 
+    fn preview_blob(
+        &self,
+        blob_id: gix::ObjectId,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<PreviewBlob>> {
+        cancellation.check_cancelled()?;
+        let mut repo = self.large_file_read_repo();
+        // On gix upgrades, recheck whether object reads follow replacement chains
+        // and see ref edits made since the store opened. gix 0.91 does neither.
+        let id = crate::refs::resolve_replacement(&repo, blob_id, cancellation)?;
+        repo.objects.ignore_replacements = true;
+        Ok(gix_blob_header_optional(&repo, id)?.map(|header| PreviewBlob { repo, id, header }))
+    }
+
     fn file_diff_source_from_blob_id(
         &self,
         blob_id: gix::ObjectId,
@@ -509,15 +532,21 @@ impl GixRepo {
         conversion: Option<&TextConversion>,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffTextSource>> {
-        cancellation.check_cancelled()?;
-        let mut repo = self.large_file_read_repo();
-        // On gix upgrades, recheck whether object reads follow replacement chains
-        // and see ref edits made since the store opened. gix 0.91 does neither.
-        let blob_id = crate::refs::resolve_replacement(&repo, blob_id, cancellation)?;
-        repo.objects.ignore_replacements = true;
-        let Some(header) = gix_blob_header_optional(&repo, blob_id)? else {
+        let blob = self.preview_blob(blob_id, cancellation)?;
+        self.file_diff_source_from_blob(blob, logical_path, conversion, cancellation)
+    }
+
+    fn file_diff_source_from_blob(
+        &self,
+        blob: Option<PreviewBlob>,
+        logical_path: &Path,
+        conversion: Option<&TextConversion>,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<FileDiffTextSource>> {
+        let Some(blob) = blob else {
             return Ok(None);
         };
+        let blob_id = blob.id;
         let lease = match conversion {
             Some(conversion) => {
                 let path = to_repo_path(logical_path, &self.spec.workdir)?;
@@ -533,16 +562,8 @@ impl GixRepo {
             }
             None => None,
         };
-        let Some(path) = self.cached_preview_blob_file_path_cancellable(
-            &repo,
-            blob_id,
-            header,
-            logical_path,
-            cancellation,
-        )?
-        else {
-            return Ok(None);
-        };
+        let path =
+            self.cached_preview_blob_file_path_cancellable(&blob, logical_path, cancellation)?;
         let source = FileDiffTextSource::with_identity(path, format!("blob:{blob_id}"));
         Ok(Some(match lease {
             Some(unchanged) => source.with_lease(unchanged),
@@ -1064,62 +1085,36 @@ impl GixRepo {
 
     fn cached_preview_blob_file_path_cancellable(
         &self,
-        repo: &gix::Repository,
-        blob_id: gix::ObjectId,
-        header: gix::odb::find::Header,
+        blob: &PreviewBlob,
         logical_path: &Path,
         cancellation: &CancellationToken,
-    ) -> Result<Option<std::path::PathBuf>> {
+    ) -> Result<PathBuf> {
         cancellation.check_cancelled()?;
-        let cache_path = preview_blob_cache_path(&self.spec.workdir, logical_path, &blob_id);
-        if self.cached_preview_blob_matches(repo, &cache_path, blob_id, cancellation) {
-            return Ok(Some(cache_path));
+        let cache_path = preview_blob_cache_path(&self.spec.workdir, logical_path, &blob.id);
+        if self.cached_preview_blob_matches(&blob.repo, &cache_path, blob.id, cancellation) {
+            return Ok(cache_path);
         }
 
         cancellation.check_cancelled()?;
-        let Some(tmp_file) = self.preview_blob_temp_file(repo, blob_id, header, cancellation)?
-        else {
-            return Ok(None);
-        };
+        let tmp_file =
+            if let Some(bytes) = try_read_preview_bytes(&blob.repo, blob.id, blob.header)? {
+                cancellation.check_cancelled()?;
+                let mut file = tempfile::NamedTempFile::new_in(std::env::temp_dir())?;
+                write_buffer_cancellable(&mut file, &bytes, cancellation)?;
+                file.flush()?;
+                file
+            } else {
+                let mut command = self.git_workdir_cmd();
+                command
+                    .args(["--no-replace-objects", "cat-file", "blob"])
+                    .arg(blob.id.to_string());
+                copy_git_stdout_to_temp_file(command, "git cat-file", cancellation)?
+            };
         cancellation.check_cancelled()?;
         let _ = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
         // Do not memoize newly materialized files. They must be hashed again
         // outside the timestamp race window before their stamp can be trusted.
-        Ok(Some(cache_path))
-    }
-
-    fn preview_blob_temp_file(
-        &self,
-        repo: &gix::Repository,
-        blob_id: gix::ObjectId,
-        header: gix::odb::find::Header,
-        cancellation: &CancellationToken,
-    ) -> Result<Option<tempfile::NamedTempFile>> {
-        use gix::error::{Class, ResourceExhaustionKind};
-
-        // Recheck this on gix upgrades. In 0.91, decoding a delta needs two
-        // buffers sized for the largest base or result plus the instructions.
-        let is_delta = header.num_deltas().is_some_and(|count| count > 0);
-        if !is_delta && header.size() <= IN_PROCESS_BLOB_READ_MAX_BYTES {
-            let alloc_limit = Class::ResourceExhaustion(ResourceExhaustionKind::AllocationLimit);
-            match gix_blob_bytes_from_object_id_optional(repo, blob_id) {
-                Ok(Some(bytes)) => {
-                    cancellation.check_cancelled()?;
-                    let mut file = tempfile::NamedTempFile::new_in(std::env::temp_dir())?;
-                    write_buffer_cancellable(&mut file, &bytes, cancellation)?;
-                    file.flush()?;
-                    return Ok(Some(file));
-                }
-                Ok(None) => return Ok(None),
-                Err(error) if error.dominant_class() == Some(alloc_limit) => {}
-                Err(error) => return Err(blob_read_error(error)),
-            }
-        }
-        let mut command = self.git_workdir_cmd();
-        command
-            .args(["--no-replace-objects", "cat-file", "blob"])
-            .arg(blob_id.to_string());
-        copy_git_stdout_to_temp_file(command, "git cat-file", cancellation).map(Some)
+        Ok(cache_path)
     }
 
     pub(super) fn diff_file_image_impl_cancellable(
@@ -1483,7 +1478,11 @@ impl GixRepo {
         Ok(Some(session))
     }
 
-    fn synthetic_simple_commit_path_diff(&self, target: &DiffTarget) -> Result<Option<Diff>> {
+    fn synthetic_simple_commit_path_diff(
+        &self,
+        target: &DiffTarget,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<Diff>> {
         // The fast path reads one path on both sides; a rename is neither a
         // pure addition nor a deletion, so Git pairs it instead.
         if target.old_file_path().is_some() {
@@ -1501,33 +1500,27 @@ impl GixRepo {
         let new = gix_revision_path_blob_entry_optional(&repo, &new_revision, &path)?;
 
         let (prefix, blob) = match (old, new) {
-            (None, Some(new)) => (
-                UnifiedBlobPrefix::Add,
-                UnifiedBlobDiff {
-                    object_id: new.object_id,
-                    size: new.size,
-                    mode: new.mode,
-                    short_id: new.short_id,
-                },
-            ),
-            (Some(old), None) => (
-                UnifiedBlobPrefix::Remove,
-                UnifiedBlobDiff {
-                    object_id: old.object_id,
-                    size: old.size,
-                    mode: old.mode,
-                    short_id: old.short_id,
-                },
-            ),
+            (None, Some(new)) => (UnifiedBlobPrefix::Add, new),
+            (Some(old), None) => (UnifiedBlobPrefix::Remove, old),
             _ => return Ok(None),
         };
         // Check the cheap header before asking gix to inflate the blob.
-        if !Diff::fits_unified_limits(blob.size, 0) {
+        if !Diff::fits_unified_limits(blob.header.size(), 0) {
             return Ok(None);
         }
-        let Some(body_bytes) = gix_blob_bytes_from_object_id_optional(&repo, blob.object_id)
-            .map_err(blob_read_error)?
-        else {
+        // Let Git produce the patch if either the store or live refs replace
+        // this blob. They can disagree after a ref edit.
+        if repo
+            .objects
+            .store_ref()
+            .replacements()
+            .any(|(id, _)| id == blob.object_id)
+            || crate::refs::resolve_replacement(&repo, blob.object_id, cancellation)?
+                != blob.object_id
+        {
+            return Ok(None);
+        }
+        let Some(body_bytes) = try_read_preview_bytes(&repo, blob.object_id, blob.header)? else {
             return Ok(None);
         };
         // Binary blob: `git diff` answers with "Binary files ... differ". Text
@@ -1819,14 +1812,7 @@ enum IndexUnconflictedBlobId {
 struct RevisionPathBlobEntry {
     tree_id: gix::ObjectId,
     object_id: gix::ObjectId,
-    size: u64,
-    mode: gix::objs::tree::EntryMode,
-    short_id: String,
-}
-
-struct UnifiedBlobDiff {
-    object_id: gix::ObjectId,
-    size: u64,
+    header: gix::odb::find::Header,
     mode: gix::objs::tree::EntryMode,
     short_id: String,
 }
@@ -1835,6 +1821,27 @@ struct UnifiedBlobDiff {
 enum UnifiedBlobPrefix {
     Add,
     Remove,
+}
+
+/// Return `None` to let Git stream the blob or produce the patch.
+fn try_read_preview_bytes(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+    header: gix::odb::find::Header,
+) -> Result<Option<Vec<u8>>> {
+    use gix::error::{Class, ResourceExhaustionKind};
+
+    // Recheck this on gix upgrades. In 0.91, decoding a delta needs two
+    // buffers sized for the largest base or result plus the instructions.
+    let is_delta = header.num_deltas().is_some_and(|count| count > 0);
+    if is_delta || header.size() > IN_PROCESS_BLOB_READ_MAX_BYTES {
+        return Ok(None);
+    }
+    let alloc_limit = Class::ResourceExhaustion(ResourceExhaustionKind::AllocationLimit);
+    match gix_blob_bytes_from_object_id_optional(repo, id) {
+        Err(error) if error.dominant_class() == Some(alloc_limit) => Ok(None),
+        result => result.map_err(blob_read_error),
+    }
 }
 
 fn gix_blob_bytes_from_object_id_optional(
@@ -1947,7 +1954,7 @@ fn gix_revision_path_blob_entry_optional(
     Ok(Some(RevisionPathBlobEntry {
         tree_id,
         object_id,
-        size: header.size(),
+        header,
         mode: entry.mode(),
         short_id: entry.id().shorten_or_id().to_string(),
     }))
@@ -2403,7 +2410,7 @@ fn build_simple_commit_path_diff(
     path: &Path,
     body_text: &str,
     prefix: UnifiedBlobPrefix,
-    blob: &UnifiedBlobDiff,
+    blob: &RevisionPathBlobEntry,
 ) -> Option<Diff> {
     let path_text = path.to_string_lossy();
     let line_count = unified_body_line_count(body_text);

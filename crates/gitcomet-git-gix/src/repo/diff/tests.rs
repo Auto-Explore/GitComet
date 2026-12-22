@@ -36,7 +36,7 @@ fn revision_entries_share_path_lookup_and_only_blob_metadata_requires_a_header()
         git_stdout(root, &["rev-parse", "HEAD^{tree}"])
     );
     assert_eq!(entry.object_id, id);
-    assert_eq!(entry.size, bytes.len() as u64);
+    assert_eq!(entry.header.size(), bytes.len() as u64);
     assert!(entry.mode.is_blob());
     assert!(id.to_string().starts_with(&entry.short_id));
     let remove_loose_object = |id: gix::ObjectId| {
@@ -794,6 +794,8 @@ fn preview_blob_follows_chained_replacements_like_the_git_patch() {
     let new = file.new_source.unwrap();
     assert_eq!(std::fs::read(&new.path).unwrap(), b"final\n");
     assert_eq!(new.identity.as_ref(), format!("blob:{last}"));
+    std::fs::remove_file(new.path).unwrap();
+    std::fs::remove_file(file.old_source.unwrap().path).unwrap();
 }
 
 #[test]
@@ -822,15 +824,52 @@ fn preview_blob_tracks_replacement_changes_even_on_cache_hits() {
         root,
         &["replace", "-f", &original.to_string(), &second.to_string()],
     );
-    assert_eq!(std::fs::read(read(&reopened)).unwrap(), b"second\n");
+    let updated = read(&reopened);
+    assert_eq!(std::fs::read(&updated).unwrap(), b"second\n");
     assert_eq!(std::fs::read(&replaced).unwrap(), b"first\n");
     git_success(root, &["config", "core.useReplaceRefs", "false"]);
     assert_eq!(read(&reopened), initial);
     git_success(root, &["config", "core.useReplaceRefs", "true"]);
-    assert_eq!(std::fs::read(read(&reopened)).unwrap(), b"second\n");
+    assert_eq!(read(&reopened), updated);
+    git_success(
+        root,
+        &["config", "gitoxide.objects.replaceRefBase", "refs/unused/"],
+    );
+    assert_eq!(read(&reopened), updated);
     git_success(root, &["replace", "-d", &original.to_string()]);
     assert_eq!(read(&reopened), initial);
-    assert_eq!(std::fs::read(initial).unwrap(), b"original\n");
+    assert_eq!(std::fs::read(&initial).unwrap(), b"original\n");
+    for path in [initial, replaced, updated] {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn preview_blob_prefetch_and_patch_follow_a_replacement_added_after_open() {
+    use gitcomet_core::services::GitRepository;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let original = stage_blob(root, "notes.txt", b"tiny\n");
+    git_success(root, &["commit", "-qm", "add"]);
+    let larger = stage_blob(root, "larger.txt", b"larger than the prefetch limit\n");
+    let repo = open_repo(root);
+    git_success(
+        root,
+        &["replace", &original.to_string(), &larger.to_string()],
+    );
+    let target = DiffTarget::commit(CommitId("HEAD".into()), "notes.txt".into());
+    let token = CancellationToken::new();
+    assert!(
+        repo.prefetch_file_text_impl(&target, 10, &token)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!preview_blob_cache_path(root, Path::new("notes.txt"), &larger).exists());
+    let patch = repo.diff_unified(&target).unwrap();
+    assert!(patch.contains("+larger than the prefetch limit\n"));
+    let diff = repo.diff_parsed(&target, None, &token).unwrap();
+    assert_eq!(diff, Diff::from_unified(target, &patch));
 }
 
 #[test]
@@ -864,13 +903,21 @@ fn preview_blob_streams_packed_deltas_below_the_size_limit() {
 
 #[test]
 fn preview_blob_streams_when_gix_refuses_the_allocation() {
+    use gitcomet_core::services::GitRepository;
     let tmp = tempfile::tempdir().unwrap();
     init_test_repo(tmp.path());
     let bytes = vec![b'x'; 4097];
     let id = stage_blob(tmp.path(), "notes.txt", &bytes);
+    git_success(tmp.path(), &["commit", "-qm", "add"]);
     git_success(tmp.path(), &["config", "gitoxide.objects.allocLimit", "4k"]);
     let repo = open_repo(tmp.path());
     assert_eq!(read_preview_blob(&repo, id, &bytes), ["git cat-file"]);
+    let target = DiffTarget::commit(CommitId("HEAD".into()), "notes.txt".into());
+    let patch = repo.diff_unified(&target).unwrap();
+    let diff = repo
+        .diff_parsed(&target, None, &CancellationToken::new())
+        .unwrap();
+    assert_eq!(diff, Diff::from_unified(target, &patch));
 }
 
 #[test]
