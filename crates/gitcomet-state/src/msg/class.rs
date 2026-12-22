@@ -580,6 +580,7 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
         InternalMsg::RebaseStateLoaded { .. } => COMPLETION,
         InternalMsg::InteractiveRebaseSetupLoaded { .. } => COMPLETION,
         InternalMsg::InteractiveCherryPickMessagesLoaded { .. } => COMPLETION,
+        InternalMsg::CommitTemplateLoaded { .. } => COMPLETION,
         InternalMsg::MergeCommitMessageLoaded { .. } => COMPLETION,
         InternalMsg::CommitMessageSuggested { .. } => COMPLETION,
         InternalMsg::CommitMessageSuggestionConsumed { .. } => COMPLETION,

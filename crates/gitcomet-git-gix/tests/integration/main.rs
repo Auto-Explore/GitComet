@@ -22,6 +22,7 @@ mod commit_authors;
 #[cfg(unix)]
 mod commit_diff_header;
 mod commit_signature;
+mod commit_template;
 mod comparison;
 mod conflict_base_checkout;
 mod git_cli_scoreboard;

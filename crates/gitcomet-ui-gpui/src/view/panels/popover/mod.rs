@@ -191,6 +191,14 @@ impl DialogFocus {
     }
 }
 
+/// What the Commit Changes dialog keeps beside its message input.
+#[derive(Default)]
+struct CommitPromptMessage {
+    drafts: FxHashMap<RepoId, SharedString>,
+    /// The template the input was filled with; `None` over a draft.
+    filled_with: Option<SharedString>,
+}
+
 pub(in super::super) struct PopoverHost {
     window_id: gpui::WindowId,
     store: crate::view::pane_store::PaneStore,
@@ -439,7 +447,7 @@ pub(in super::super) struct PopoverHost {
     _file_history_file_picker_search_input_subscription: Option<gpui::Subscription>,
     stash_picker_search_input: Option<Entity<components::TextInput>>,
     _stash_picker_search_input_subscription: Option<gpui::Subscription>,
-    commit_prompt_message_drafts: FxHashMap<RepoId, SharedString>,
+    commit_prompt_message: CommitPromptMessage,
     pending_commit_prompts: FxHashMap<RepoId, crate::view::pending_commit::PendingCommit>,
     commit_prompt_message_input: Entity<components::TextInput>,
     commit_prompt_message_scroll: ScrollHandle,

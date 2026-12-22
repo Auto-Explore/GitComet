@@ -266,6 +266,12 @@ pub(super) fn reduce(
             }
             Vec::new()
         }
+        InternalMsg::CommitTemplateLoaded { repo_id, template } => {
+            if let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+                repo_state.set_commit_template(template);
+            }
+            Vec::new()
+        }
         InternalMsg::MergeCommitMessageLoaded { repo_id, result } => {
             external_and_history::merge_commit_message_loaded(inputs, state, repo_id, result)
         }

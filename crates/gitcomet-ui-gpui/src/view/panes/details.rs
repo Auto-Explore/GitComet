@@ -8,6 +8,7 @@ use gitcomet_core::history_find::HistoryFindQuery;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 
+mod commit_box;
 mod file_lists;
 mod parent_message;
 mod review;
@@ -170,9 +171,7 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_skip_hooks_enabled: bool,
     pub(in super::super) pending_commits: FxHashMap<RepoId, PendingCommit>,
     pending_amend_prefill: Option<RepoId>,
-    /// The box's text before amend replaced it with HEAD's message; amend off
-    /// puts it back.
-    pre_amend_draft: Option<SharedString>,
+    commit_box: commit_box::CommitBox,
     /// Suggestion (repo and rev) already offered to the commit box, so git's
     /// prepared message is applied once and never re-applied.
     applied_commit_suggestions: rustc_hash::FxHashMap<RepoId, (u64, Option<String>)>,
@@ -364,6 +363,7 @@ impl DetailsPaneView {
             repo.worktree_dirty_rev.hash(&mut hasher);
             repo.merge_message_rev.hash(&mut hasher);
             repo.suggested_commit_message_rev.hash(&mut hasher);
+            repo.commit_template_rev.hash(&mut hasher);
             repo.recent_commit_messages_rev.hash(&mut hasher);
             repo.commit_authors_rev.hash(&mut hasher);
             repo.head_branch_rev.hash(&mut hasher);
@@ -631,7 +631,7 @@ impl DetailsPaneView {
             commit_skip_hooks_enabled: false,
             pending_commits: FxHashMap::default(),
             pending_amend_prefill: None,
-            pre_amend_draft: None,
+            commit_box: Default::default(),
             applied_commit_suggestions: rustc_hash::FxHashMap::default(),
             extension_commit_items: Vec::new(),
             status_multi_selection: FxHashMap::default(),
@@ -892,8 +892,8 @@ impl DetailsPaneView {
             self.prefill_commit_message_for_amend(cx);
         } else {
             self.pending_amend_prefill = None;
-            let draft = self.pre_amend_draft.take().unwrap_or_default();
-            self.set_commit_message_programmatically(draft.to_string(), cx);
+            let set_aside = self.commit_box.set_aside.take();
+            self.restore_commit_message(set_aside, cx);
         }
         cx.notify();
     }
@@ -942,14 +942,6 @@ impl DetailsPaneView {
         });
     }
 
-    fn commit_message_is_empty(&self, cx: &gpui::Context<Self>) -> bool {
-        self.commit_message_editor
-            .read(cx)
-            .text(cx)
-            .trim()
-            .is_empty()
-    }
-
     /// HEAD's full message once the recent messages and HEAD are known.
     /// The list skips blank messages, so a first entry that is not HEAD means
     /// HEAD has none.
@@ -967,17 +959,6 @@ impl DetailsPaneView {
             Some(message) if message.id == head => AmendMessage::Head(message.message.clone()),
             _ => AmendMessage::None,
         }
-    }
-
-    fn set_commit_message_programmatically(
-        &mut self,
-        message: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.commit_message_editor
-            .update(cx, |editor, cx| editor.set_text(message, cx));
-        self.commit_message_scroll
-            .set_offset(point(px(0.0), px(0.0)));
     }
 
     /// An extension's message for the repository `repo_id` held at `lifetime`:
@@ -1034,8 +1015,7 @@ impl DetailsPaneView {
                 limit: RECENT_COMMIT_MESSAGES_LIMIT,
             });
         }
-        let draft = self.commit_message_editor.read(cx).text(cx);
-        self.pre_amend_draft = Some(draft.into());
+        self.commit_box.set_aside = Some(self.written_message(cx));
         self.set_commit_message_programmatically(String::new(), cx);
         self.pending_amend_prefill = Some(repo_id);
         self.apply_pending_amend_prefill(cx);
@@ -1061,10 +1041,9 @@ impl DetailsPaneView {
         entering: Option<RepoId>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let pre_amend_draft = self.pre_amend_draft.take();
+        let set_aside = self.commit_box.set_aside.take();
         if let Some(leaving) = leaving {
-            let current: SharedString = pre_amend_draft
-                .unwrap_or_else(|| self.commit_message_editor.read(cx).text(cx).into());
+            let current = set_aside.unwrap_or_else(|| self.written_message(cx));
             if current.is_empty() {
                 self.commit_message_drafts.remove(&leaving);
             } else {
@@ -1100,13 +1079,12 @@ impl DetailsPaneView {
                     // A message edited while the amend ran is kept for
                     // another amend, with the draft still set aside.
                     if unchanged {
-                        let next = if pending.amend && self.commit_amend_enabled {
+                        let mut set_aside = None;
+                        if pending.amend && self.commit_amend_enabled {
                             self.commit_amend_enabled = false;
-                            self.pre_amend_draft.take().unwrap_or_default()
-                        } else {
-                            SharedString::default()
-                        };
-                        self.set_commit_message_programmatically(next.to_string(), cx);
+                            set_aside = self.commit_box.set_aside.take();
+                        }
+                        self.restore_commit_message(set_aside, cx);
                         changed = true;
                     }
                 } else if self
@@ -1351,11 +1329,9 @@ impl DetailsPaneView {
                 .borrow_mut()
                 .retain(|(_, list), _| !matches!(list, crate::view::rows::FileListId::Status(_)));
         }
-        let mut restored_commit_message: Option<SharedString> = None;
+        let mut draft_restored = false;
         if switched_repo {
-            self.commit_amend_enabled = false;
-            self.pending_amend_prefill = None;
-            self.switch_message_drafts(prev_active_repo_id, next_repo_id, cx);
+            draft_restored = self.enter_commit_message(prev_active_repo_id, next_repo_id, cx);
 
             self.unstaged_scroll
                 .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
@@ -1364,11 +1340,6 @@ impl DetailsPaneView {
             self.commit_scroll.set_offset(point(px(0.0), px(0.0)));
             self.commit_files_scroll
                 .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-            let restore = next_repo_id
-                .and_then(|repo_id| self.commit_message_drafts.get(&repo_id).cloned())
-                .unwrap_or_default();
-            restored_commit_message = Some(restore.clone());
-            self.set_commit_message_programmatically(restore.to_string(), cx);
         } else if switched_commit {
             self.commit_scroll.set_offset(point(px(0.0), px(0.0)));
             self.commit_files_scroll
@@ -1386,23 +1357,15 @@ impl DetailsPaneView {
             }
             _ => next_merge_message.is_some(),
         };
-        let restored_is_empty = restored_commit_message
-            .as_ref()
-            .map(|message| message.trim().is_empty())
-            .unwrap_or(true);
-        let apply_merge_message = if switched_repo {
-            restored_is_empty
-        } else {
-            true
-        };
         if merge_started
-            && apply_merge_message
+            && !draft_restored
             && let Some(message) = next_merge_message
         {
             self.set_commit_message_programmatically(message, cx);
         }
 
         self.apply_pending_amend_prefill(cx);
+        self.follow_commit_template(cx);
         self.apply_suggested_commit_message(cx);
 
         self.update_commit_details_delay(cx);
@@ -1446,7 +1409,7 @@ impl DetailsPaneView {
                 if let Some((_, Some(previous))) = previous
                     && self.commit_message_editor.read(cx).text(cx) == previous.as_str()
                 {
-                    self.set_commit_message_programmatically(String::new(), cx);
+                    self.start_commit_message(cx);
                 }
             }
         }

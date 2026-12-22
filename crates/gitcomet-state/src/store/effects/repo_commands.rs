@@ -2167,7 +2167,7 @@ fn schedule_revert_commit(
             // commit box the user now has to type in.
             if !commit
                 && output.is_ok()
-                && let Ok(Some(message)) = repo.commit_message_template()
+                && let Ok(Some(message)) = repo.prepared_commit_message()
             {
                 send_or_log(
                     &suggestion_tx,

@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::commit_message::MessageInBox;
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::permalink;
 use gitcomet_core::services::InteractiveRebaseAction;
@@ -176,7 +177,7 @@ pub(in crate::view) fn commit_disabled_reason(
     repo: &RepoState,
     pending: bool,
     amend: bool,
-    message: &str,
+    message: MessageInBox,
 ) -> Option<&'static str> {
     if pending || repo.commit_in_flight > 0 {
         return Some(COMMIT_IN_FLIGHT_REASON);
@@ -198,10 +199,11 @@ pub(in crate::view) fn commit_disabled_reason(
             });
         }
     }
-    message
-        .trim()
-        .is_empty()
-        .then_some("Enter a commit message.")
+    match message {
+        MessageInBox::Blank => Some("Enter a commit message."),
+        MessageInBox::UntouchedTemplate => Some("Edit the commit template first."),
+        MessageInBox::Written => None,
+    }
 }
 
 /// The rebase, apply, cherry-pick, or revert the repository is part-way

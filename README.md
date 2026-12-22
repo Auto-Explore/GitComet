@@ -147,7 +147,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
 - **Privacy**: No account or cloud upload required; works with private repositories
 - **Includes**:
   - Full local-first desktop workflow
-  - Git remotes, [branch-scoped Pull](docs/pull.md), push, staging, commits
+  - Git remotes, [branch-scoped Pull](docs/pull.md), push, staging, commits, [commit templates](docs/commit-templates.md)
   - [Fast-forward a branch without switching to it](docs/pull.md#updating-a-branch-without-checking-it-out) or [push a branch or part of one](docs/appearance-and-push.md#push-a-branch-or-part-of-one)
   - Configurable automatic background fetch across open workspaces ([docs](docs/automatic-fetch.md))
   - Worktrees, branching, and full history, without agent checkpoints and other tool refs ([docs](docs/hidden-refs.md))

@@ -1097,13 +1097,7 @@ pub(super) fn schedule_load_rebase_and_merge_state(
                     result: repo.sequencer_state(&cancellation),
                 }),
             );
-            send_or_log(
-                &msg_tx,
-                Msg::Internal(crate::msg::InternalMsg::MergeCommitMessageLoaded {
-                    repo_id,
-                    result: repo.merge_commit_message(&cancellation),
-                }),
-            );
+            send_commit_messages(&*repo, &msg_tx, repo_id, &cancellation);
         },
         move |msg_tx| {
             send_or_log(
@@ -1124,6 +1118,30 @@ pub(super) fn schedule_load_rebase_and_merge_state(
     );
 }
 
+/// What the commit box can start from. The template goes first, so a finished
+/// merge message load means both are known.
+fn send_commit_messages(
+    repo: &dyn GitRepository,
+    msg_tx: &StoreWorkerSender,
+    repo_id: RepoId,
+    cancellation: &CancellationToken,
+) {
+    send_or_log(
+        msg_tx,
+        Msg::Internal(crate::msg::InternalMsg::CommitTemplateLoaded {
+            repo_id,
+            template: repo.commit_template().map(Into::into),
+        }),
+    );
+    send_or_log(
+        msg_tx,
+        Msg::Internal(crate::msg::InternalMsg::MergeCommitMessageLoaded {
+            repo_id,
+            result: repo.merge_commit_message(cancellation),
+        }),
+    );
+}
+
 pub(super) fn schedule_load_merge_commit_message(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -1138,13 +1156,7 @@ pub(super) fn schedule_load_merge_commit_message(
         repo_id,
         msg_tx,
         move |repo, msg_tx| {
-            send_or_log(
-                &msg_tx,
-                Msg::Internal(crate::msg::InternalMsg::MergeCommitMessageLoaded {
-                    repo_id,
-                    result: repo.merge_commit_message(&cancellation),
-                }),
-            );
+            send_commit_messages(&*repo, &msg_tx, repo_id, &cancellation);
         },
         move |msg_tx| {
             send_or_log(

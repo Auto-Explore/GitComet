@@ -1,4 +1,5 @@
 use super::GixRepo;
+use super::config::configured_comment_prefixes;
 use super::history::{gix_head_id_or_none, peel_commit};
 use crate::util::{
     command_output, git_command_failed_error, run_git_capture, run_git_raw_output,
@@ -895,19 +896,6 @@ fn planned_messages_comment_char(repo: &gix::Repository, msgs_dir: &Path) -> Res
         &configured_comment_prefixes(repo),
         &read_planned_messages(msgs_dir)?,
     )
-}
-
-/// The comment prefixes git's message cleanup would strip lines by.
-fn configured_comment_prefixes(repo: &gix::Repository) -> Vec<Vec<u8>> {
-    let config = repo.config_snapshot();
-    let mut configured: Vec<Vec<u8>> = ["core.commentChar", "core.commentString"]
-        .into_iter()
-        .filter_map(|key| config.string(key).map(|value| value.to_vec()))
-        .collect();
-    if configured.is_empty() {
-        configured.push(b"#".to_vec());
-    }
-    configured
 }
 
 fn comment_char_config(comment_char: u8) -> String {

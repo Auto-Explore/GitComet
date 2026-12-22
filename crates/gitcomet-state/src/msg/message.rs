@@ -1723,6 +1723,11 @@ pub enum InternalMsg {
         requested_ids: Vec<String>,
         result: Result<Vec<(String, String)>, Error>,
     },
+    /// The text of `commit.template`, read beside the merge message.
+    CommitTemplateLoaded {
+        repo_id: RepoId,
+        template: Option<Arc<str>>,
+    },
     MergeCommitMessageLoaded {
         repo_id: RepoId,
         result: Result<Option<String>, Error>,

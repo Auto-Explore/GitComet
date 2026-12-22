@@ -1978,9 +1978,9 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         ),
         (Effect::LoadWorktrees { repo_id }, 1),
         (Effect::LoadSubmodules { repo_id }, 1),
-        (Effect::LoadRebaseAndMergeState { repo_id }, 2),
+        (Effect::LoadRebaseAndMergeState { repo_id }, 3),
         (Effect::LoadRebaseState { repo_id }, 1),
-        (Effect::LoadMergeCommitMessage { repo_id }, 1),
+        (Effect::LoadMergeCommitMessage { repo_id }, 2),
         (
             Effect::LoadCommitDetails {
                 repo_id,
@@ -2879,4 +2879,52 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     foreground.join_workers();
     scans.join_workers();
     other.join_workers();
+}
+
+#[test]
+fn both_git_state_loads_send_the_commit_template_before_the_merge_message() {
+    use crate::msg::InternalMsg;
+
+    let repo_id = RepoId(1);
+    for effect in [
+        Effect::LoadRebaseAndMergeState { repo_id },
+        Effect::LoadMergeCommitMessage { repo_id },
+    ] {
+        let spec = RepoSpec {
+            workdir: PathBuf::from("/unused/mock-repository"),
+        };
+        let mut state = AppState::test_default();
+        let mut repo = RepoState::new_opening(repo_id, spec.clone());
+        repo.open = Loadable::Ready(());
+        state.repos.push(repo);
+        let mut repos = RepositoryRuntimes::default();
+        repos.attach_repository_for_test(
+            repo_id,
+            Arc::new(UnsupportedRepo {
+                spec,
+                delete_branch_calls: None,
+                cancel_delete_branch: None,
+                merge_ref_calls: None,
+            }),
+        );
+        let executor = super::super::executor::TaskExecutor::new(1);
+        let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+        let (tx, rx) = std::sync::mpsc::channel();
+        schedule_effect_with_state_for_test(
+            &executor, &executor, &backend, &mut repos, state, tx, effect,
+        );
+        executor.join();
+        let sent: Vec<_> = rx.try_iter().collect();
+        let template = sent.iter().position(|msg| {
+            matches!(msg, Msg::Internal(InternalMsg::CommitTemplateLoaded { template, .. })
+                if template.as_deref() == Some("Why:"))
+        });
+        let merge = sent.iter().position(|msg| {
+            matches!(
+                msg,
+                Msg::Internal(InternalMsg::MergeCommitMessageLoaded { .. })
+            )
+        });
+        assert!(template.is_some() && template < merge, "{sent:?}");
+    }
 }

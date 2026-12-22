@@ -336,6 +336,53 @@ fn successful_commit_prompt_submission_clears_draft(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn the_commit_dialog_starts_with_the_projects_template(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(23);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let mut repo = open_repo(repo_id, "/tmp/commit-prompt-template");
+    repo.merge_commit_message = Loadable::Ready(Some("Merge branch 'topic'".to_string()));
+    repo.head_branch = Loadable::Ready("feat/ABC-1".into());
+    repo.commit_template = Some("{ticket}: ".into());
+    store.replace_snapshot_for_test(Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(repo_id),
+        ..AppState::test_default()
+    }));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    // The dialog's text and why Commit is off, after typing `text` and
+    // reopening it.
+    let mut reopen = |text: Option<&str>| {
+        cx.update(|window, app| {
+            view.update(app, |this, cx| {
+                this.popover_host.update(cx, |host, cx| {
+                    if let Some(text) = text {
+                        host.commit_prompt_message_input
+                            .update(cx, |input, cx| input.set_text(text.to_string(), cx));
+                    }
+                    host.dismiss_prompt_popover(window, cx);
+                    let anchor = gpui::point(gpui::px(120.0), gpui::px(72.0));
+                    host.open_popover_at(PopoverKind::CommitPrompt { repo_id }, anchor, window, cx);
+                    (
+                        host.commit_prompt_message_input.read(cx).text().to_string(),
+                        host.commit_prompt_disabled_reason(cx),
+                    )
+                })
+            })
+        })
+    };
+    let template = (
+        "ABC-1: ".to_string(),
+        Some("Edit the commit template first."),
+    );
+    assert_eq!(reopen(None), template);
+    assert_eq!(reopen(None), template, "an untouched template is no draft");
+    let typed = "ABC-1: typed";
+    assert_eq!(reopen(Some(typed)), (typed.to_string(), None));
+    assert_eq!(reopen(Some("")), template);
+}
+
+#[gpui::test]
 fn failed_commit_prompt_submission_keeps_draft(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(22);
     let (view, _repo, cx) = submit_prompt_with_staged_repo(cx, repo_id);

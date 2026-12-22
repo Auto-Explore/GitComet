@@ -62,6 +62,7 @@ mod bare_lifecycle;
 mod blame;
 mod branch_ops;
 mod commit_authors;
+mod commit_template;
 mod comparison;
 mod config;
 mod conflict_stages;
@@ -455,6 +456,8 @@ pub(crate) struct GixRepo {
     spec: RepoSpec,
     store: std::sync::RwLock<RepoStore>,
     config_repo: std::sync::Mutex<config::ConfigRepo>,
+    /// Why the commit template could not be read last time, as reported.
+    commit_template_failure: std::sync::Mutex<Option<String>>,
     gitlink_status_capability: std::sync::Mutex<Option<GitlinkStatusCapabilityCacheEntry>>,
     branch_tracking_config: std::sync::Mutex<Option<BranchTrackingConfigCacheEntry>>,
     /// Shared by row, diff and preview readers; refreshed with support metadata.
@@ -525,6 +528,7 @@ impl GixRepo {
                 shared,
             }),
             config_repo: std::sync::Mutex::new(config_repo),
+            commit_template_failure: Default::default(),
             gitlink_status_capability: std::sync::Mutex::new(None),
             branch_tracking_config: std::sync::Mutex::new(None),
             large_file_scan: Default::default(),
@@ -1674,9 +1678,13 @@ impl GitRepository for GixRepo {
         self.cherry_pick_with_output_impl(id, commit, mainline)
     }
 
-    fn commit_message_template(&self) -> Result<Option<String>> {
+    fn prepared_commit_message(&self) -> Result<Option<String>> {
         let _operation = self.operation_lease()?;
-        self.commit_message_template_impl()
+        self.prepared_commit_message_impl()
+    }
+
+    fn commit_template(&self) -> Option<String> {
+        self.commit_template_impl()
     }
 
     fn revert_with_output(

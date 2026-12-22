@@ -91,6 +91,7 @@ fn test_signature(
 
 mod commit_details;
 mod commit_form;
+mod commit_template;
 mod file_lists;
 mod list_layouts;
 mod one_sided_diffs;

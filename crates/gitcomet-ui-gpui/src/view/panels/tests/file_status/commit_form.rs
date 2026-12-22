@@ -1149,7 +1149,7 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
 
 type CommitView = gpui::Entity<super::super::super::GitCometView>;
 
-fn staged_repo(id: u64) -> gitcomet_state::model::RepoState {
+pub(super) fn staged_repo(id: u64) -> gitcomet_state::model::RepoState {
     let mut repo = opening_repo_state(
         gitcomet_state::model::RepoId(id),
         Path::new(&format!("/tmp/repo-commit-result-{id}")),
@@ -1170,7 +1170,7 @@ fn staged_repo(id: u64) -> gitcomet_state::model::RepoState {
 }
 
 /// The repo with one more command result, as the store reports it.
-fn with_command_result(
+pub(super) fn with_command_result(
     repo: &gitcomet_state::model::RepoState,
     command: &str,
     ok: bool,
@@ -1194,7 +1194,7 @@ fn with_command_result(
     repo
 }
 
-fn two_repo_state(
+pub(super) fn two_repo_state(
     a: gitcomet_state::model::RepoState,
     b: gitcomet_state::model::RepoState,
     active: gitcomet_state::model::RepoId,
@@ -1207,7 +1207,11 @@ fn two_repo_state(
 }
 
 /// A window on `state` with the commit box focused.
-fn commit_box_window(cx: &mut gpui::VisualTestContext, view: &CommitView, state: Arc<AppState>) {
+pub(super) fn commit_box_window(
+    cx: &mut gpui::VisualTestContext,
+    view: &CommitView,
+    state: Arc<AppState>,
+) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             push_test_state(this, state, cx);
@@ -1220,7 +1224,7 @@ fn commit_box_window(cx: &mut gpui::VisualTestContext, view: &CommitView, state:
     });
 }
 
-fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text: &str) {
+pub(super) fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text: &str) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
@@ -1231,14 +1235,14 @@ fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text
     });
 }
 
-fn commit_box_text_of(cx: &mut gpui::VisualTestContext, view: &CommitView) -> String {
+pub(super) fn commit_box_text_of(cx: &mut gpui::VisualTestContext, view: &CommitView) -> String {
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
         pane.commit_message_editor.read(app).text(app).to_string()
     })
 }
 
-fn submit_commit_box(cx: &mut gpui::VisualTestContext, view: &CommitView) {
+pub(super) fn submit_commit_box(cx: &mut gpui::VisualTestContext, view: &CommitView) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
@@ -1268,7 +1272,9 @@ fn restage(cx: &mut gpui::VisualTestContext, view: &CommitView, id: u64) {
     cx.run_until_parked();
 }
 
-fn new_commit_view(cx: &mut gpui::TestAppContext) -> (CommitView, &mut gpui::VisualTestContext) {
+pub(super) fn new_commit_view(
+    cx: &mut gpui::TestAppContext,
+) -> (CommitView, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     cx.add_window_view(|window, cx| {
         window.activate();
@@ -1325,7 +1331,7 @@ fn successful_commit_clears_commit_message(cx: &mut gpui::TestAppContext) {
 }
 
 /// A staged repo whose HEAD message has loaded as "head subject".
-fn amendable_repo(id: u64) -> gitcomet_state::model::RepoState {
+pub(super) fn amendable_repo(id: u64) -> gitcomet_state::model::RepoState {
     let mut repo = staged_repo(id);
     repo.detached_head_commit = Some(gitcomet_core::domain::CommitId("commit0".into()));
     repo.recent_commit_messages_rev = 1;
@@ -1333,7 +1339,7 @@ fn amendable_repo(id: u64) -> gitcomet_state::model::RepoState {
     repo
 }
 
-fn toggle_amend(cx: &mut gpui::VisualTestContext, view: &CommitView) {
+pub(super) fn toggle_amend(cx: &mut gpui::VisualTestContext, view: &CommitView) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane
@@ -1811,11 +1817,11 @@ fn leave_behind_prompt_ignores_a_tab_switched_to_while_open(cx: &mut gpui::TestA
 }
 
 const LINKED_PARENT: gitcomet_state::model::RepoId = gitcomet_state::model::RepoId(81);
-const LINKED_CHILD: gitcomet_state::model::RepoId = gitcomet_state::model::RepoId(82);
+pub(super) const LINKED_CHILD: gitcomet_state::model::RepoId = gitcomet_state::model::RepoId(82);
 
 /// `app` records `lib` at `vendor/lib` and has one other file staged; `lib`
 /// is open in a tab of its own with a staged change.
-fn linked_repos() -> (
+pub(super) fn linked_repos() -> (
     gitcomet_state::model::RepoState,
     gitcomet_state::model::RepoState,
 ) {
@@ -1844,7 +1850,7 @@ fn linked_state(active: gitcomet_state::model::RepoId) -> Arc<AppState> {
     two_repo_state(parent, child, active)
 }
 
-fn parent_message_input_of(
+pub(super) fn parent_message_input_of(
     cx: &mut gpui::VisualTestContext,
     view: &CommitView,
 ) -> (String, String) {
