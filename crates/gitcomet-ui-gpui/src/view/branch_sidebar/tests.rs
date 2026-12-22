@@ -1,5 +1,44 @@
 use gitcomet_core::domain::UpstreamDivergence;
 
+/// The filter is compared with a lowercased copy of each name, which the
+/// matcher no longer makes: these are the answers that copy gave.
+#[test]
+fn branch_filters_match_like_a_lowercased_copy_of_the_name() {
+    let names = [
+        "",
+        "a",
+        "main",
+        "Feature/JIRA-12-Add",
+        "ÄÖ-päivitys",
+        "x/y",
+        "aab",
+    ];
+    let filters = [
+        "", "a", "ab", "feature/", "jira-12", "ä", "Ä", "ö-p", "n/x", "origin/", "/", "zz",
+    ];
+    for name in names {
+        for filter in filters {
+            assert_eq!(
+                matches_branch_filter(name, filter),
+                name.to_ascii_lowercase().contains(filter),
+                "{name:?} {filter:?}"
+            );
+            for remote in ["origin", "Up-Stream", ""] {
+                assert_eq!(
+                    matches_remote_branch_filter(remote, name, filter),
+                    format!("{remote}/{name}")
+                        .to_ascii_lowercase()
+                        .contains(filter),
+                    "{remote:?} {name:?} {filter:?}"
+                );
+            }
+        }
+    }
+    // The query can sit across the remote's name and the branch's.
+    assert!(matches_remote_branch_filter("Origin", "Main", "gin/ma"));
+    assert!(!matches_branch_filter("main", "main2"));
+}
+
 #[test]
 fn group_paths_at_remote_root_collects_all_directories_without_an_empty_key() {
     let paths = group_paths_at_or_below("", ["main", "feat/a", "feat/b/c", "fix/d"].into_iter());
