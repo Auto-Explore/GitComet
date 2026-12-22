@@ -485,6 +485,79 @@ fn saved_workspace_state_is_restored_when_a_window_opens(cx: &mut gpui::TestAppC
     cx.update(|app| assert_eq!(review::reviews(app).read(app).count(window_id, &repo), 3));
 }
 
+/// A window on `workdir`, opened and loaded, drawn once before the example
+/// has made its window state, as a restored window is.
+fn open_loaded_window(
+    cx: &mut gpui::TestAppContext,
+    workspace: gitcomet_state::session::Workspace,
+    workdir: &Path,
+) -> gpui::WindowHandle<GitCometView> {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let handle = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut state = (*state_with_repo(RepoId(1), workdir)).clone();
+    state.repos[0].open = Loadable::Ready(());
+    handle
+        .update(cx, |view, _window, cx| {
+            view.adopt_workspace(workspace, cx);
+            test_support::push_test_state(view, Arc::new(state), cx);
+        })
+        .expect("window is open");
+    cx.update_window(handle.into(), |_, window, app| {
+        let _ = window.draw(app);
+    })
+    .expect("window is open");
+    let view = handle.root(cx).expect("root view");
+    cx.update(|app| extension_host::window_opened(&view, app));
+    cx.run_until_parked();
+    handle
+}
+
+/// Whether repository 1's tab shows the example's flag.
+fn tab_is_flagged(handle: gpui::WindowHandle<GitCometView>, cx: &mut gpui::TestAppContext) -> bool {
+    let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
+    test_support::redraw(cx);
+    cx.debug_bounds("repo_tab_status_1").is_some()
+}
+
+#[gpui::test]
+fn a_review_restored_with_the_window_flags_its_repositorys_tab(cx: &mut gpui::TestAppContext) {
+    let repo = PathBuf::from("/tmp/extension-review-tab-restored");
+    let mut workspace = named_workspace("Tab restored");
+    workspace
+        .extensions
+        .set(
+            review::EXTENSION_ID,
+            Some(serde_json::json!({ "reviews": { repo.to_str().unwrap(): 1 } })),
+        )
+        .unwrap();
+    cx.update(|app| {
+        crate::workspaces::initialize_for_test(app, vec![workspace.clone()]);
+        install_example(app);
+    });
+    let window = open_loaded_window(cx, workspace, &repo);
+    assert!(
+        tab_is_flagged(window, cx),
+        "the tab was drawn before the counts came back, and still learns of them"
+    );
+}
+
+#[gpui::test]
+fn marking_a_repository_reviewed_flags_its_tab(cx: &mut gpui::TestAppContext) {
+    let repo = PathBuf::from("/tmp/extension-review-tab-marked");
+    cx.update(install_example);
+    let window = open_loaded_window(cx, named_workspace("Tab marked"), &repo);
+    assert!(!tab_is_flagged(window, cx));
+
+    let host = window
+        .update(cx, |view, _, _| {
+            view.extension_window.as_ref().unwrap().host()
+        })
+        .unwrap();
+    cx.update(|app| review::mark_reviewed(&host, &repo, app));
+    cx.run_until_parked();
+    assert!(tab_is_flagged(window, cx));
+}
+
 /// The action bar's view tabs and the details strip show an icon on every
 /// tab: the built-in one's own and each contribution's.
 #[gpui::test]

@@ -1,5 +1,5 @@
 //! Descriptor annotations are painted inside existing rows, without child views.
-use crate::{HostedMenuItem, RepositoryViewContext, SlotSignal, ViewBuilder};
+use crate::{HostedMenuItem, RepositoryViewContext, SidebarTone, SlotSignal, ViewBuilder};
 use gitcomet_core::domain::Commit;
 use gitcomet_ui_kit::gpui::{AnyView, App, Hsla, SharedString, Window};
 use std::ops::Range;
@@ -210,5 +210,70 @@ impl HistoryAnnotator {
     ) -> Self {
         self.mark_menu = Some(Rc::new(menu));
         self
+    }
+}
+
+/// What an extension has going on in a repository, drawn in the status slot
+/// of the repository's tab in place of its incoming count and badge,
+/// whichever tab is active. A tab keeps its busy spinner while that shows,
+/// and a repository that is missing on disk keeps its warning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RepositoryTabStatus {
+    /// An svg asset path, such as `extensions/<id>/icons/flag.svg`.
+    pub icon: SharedString,
+    /// The icon's colour, read from the window's theme when it is drawn.
+    pub tone: SidebarTone,
+    /// Fades in and out, for work that is going on.
+    pub pulses: bool,
+    /// Leads the tab's tooltip.
+    pub tooltip: Option<SharedString>,
+}
+
+impl RepositoryTabStatus {
+    pub fn new(icon: impl Into<SharedString>, tone: SidebarTone) -> Self {
+        Self {
+            icon: icon.into(),
+            tone,
+            pulses: false,
+            tooltip: None,
+        }
+    }
+
+    pub fn pulsing(mut self) -> Self {
+        self.pulses = true;
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+}
+
+pub type RepositoryTabStatusProvider =
+    Rc<dyn Fn(&RepositoryViewContext, &App) -> Option<RepositoryTabStatus>>;
+
+/// Gives repository tabs a status. Asked for every open repository when
+/// `signal`'s revision or the open repositories change; bump it and
+/// invalidate [`crate::Slot::RepositoryTabs`] after the answer moves. Where
+/// several decorators answer for one repository, the one registered last
+/// wins.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct RepositoryTabDecorator {
+    pub signal: SlotSignal,
+    pub status: RepositoryTabStatusProvider,
+}
+
+impl RepositoryTabDecorator {
+    pub fn new(
+        signal: SlotSignal,
+        status: impl Fn(&RepositoryViewContext, &App) -> Option<RepositoryTabStatus> + 'static,
+    ) -> Self {
+        Self {
+            signal,
+            status: Rc::new(status),
+        }
     }
 }

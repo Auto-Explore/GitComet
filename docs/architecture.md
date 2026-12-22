@@ -82,6 +82,16 @@ An extension shows its own long work in the card the host draws for fetch and pu
 - **Update:** `ProgressCard::set(ProgressUpdate { phase, percent, detail })`. For `ProgressDetail::Transfer { done, total }` the host writes both byte counts as sizes and works out the speed.
 - **End:** closing or dropping the handle removes the card. Report the outcome with an ordinary `toast`.
 
+### Repository tab status
+
+An extension says what it has going on in a repository in the status slot of that repository's tab, so work in a background tab stays visible. [Tab status API](../crates/gitcomet-extension-api/src/annotations.rs)
+
+- **Register:** `Registrar::repository_tab_decorator(id, RepositoryTabDecorator::new(signal, status))`. The host asks `status` for every open repository; `None` leaves that tab as it is.
+- **Draw:** a `RepositoryTabStatus` is an icon in a `SidebarTone`, which the tab reads from the window's theme. It takes the slot in place of the incoming count and the badge. `pulsing()` fades it in and out, and its tooltip leads the tab's own.
+- **Update:** the host asks again only when the decorator's `SlotSignal` revision or the open repositories change. After the answer moves, bump the signal and invalidate `Slot::RepositoryTabs` in each window.
+
+A tab keeps its busy spinner while that shows, and a repository that is missing on disk keeps its warning and tooltip. Where several decorators answer for one repository, the one registered last wins. The example product flags the tab of a repository marked reviewed. [Example tab status](../crates/gitcomet-extension-example/src/review.rs)
+
 ### Restarting into an installed build
 
 An extension that installs a new build calls `WindowHost::request_restart(executable)` with the installed path. The application quits as it does for the user, with every close guard asked, and then starts that executable. Cancelling a guard's prompt cancels the restart.
