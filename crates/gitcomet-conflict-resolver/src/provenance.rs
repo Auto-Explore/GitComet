@@ -107,9 +107,20 @@ pub fn text_contains_conflict_markers(text: &str) -> bool {
         Theirs,
     }
 
+    const OPENING_MARKER: &str = "<<<<<<<";
+
+    // No line before the first opening marker can start a block, so the scan
+    // by line begins at the line that holds it.
+    let Some(first_marker) = memchr::memmem::find(text.as_bytes(), OPENING_MARKER.as_bytes())
+    else {
+        return false;
+    };
+    let scan_start =
+        memchr::memrchr(b'\n', &text.as_bytes()[..first_marker]).map_or(0, |newline| newline + 1);
+
     let mut state = MarkerState::Outside;
-    for line in text.lines() {
-        if line.starts_with("<<<<<<<") {
+    for line in text[scan_start..].lines() {
+        if line.starts_with(OPENING_MARKER) {
             state = MarkerState::Ours;
             continue;
         }
