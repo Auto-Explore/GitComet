@@ -168,6 +168,7 @@ impl GitBackend for GixBackend {
         let repo = crate::open::open_worktree_repo(&workdir).map_err(|error| {
             crate::open::map_open_error(error, "repository tab tracking", &workdir)
         })?;
+        let _discovery = crate::repo::bare::discovery_lock(repo.common_dir())?;
         crate::repo::tab_tracking(&repo, cancellation)
     }
 
