@@ -5,6 +5,8 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+    # A draft skips every job below; run CI on one by hand with workflow_dispatch.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       cold-cache:
@@ -59,12 +61,14 @@ concurrency:
 
 jobs:
   rust:
+    if: github.event.pull_request.draft != true
     uses: ./.github/workflows/rust.yml
     with:
       cold-cache: ${{ inputs.cold-cache || false }}
       test-schedule: ${{ inputs.test-schedule || 'serial' }}
       fixture-timings: ${{ inputs.fixture-timings || false }}
   platforms:
+    if: github.event.pull_request.draft != true
     uses: ./.github/workflows/cross-platform-tests.yml
     with:
       rust-checks-included: true
@@ -79,6 +83,7 @@ jobs:
       batch-pure-tests: ${{ inputs.batch-pure-tests || 'auto' }}
       ui-threads: ${{ inputs.ui-threads || '' }}
   benchmarks:
+    if: github.event.pull_request.draft != true
     uses: ./.github/workflows/benchmark-targets.yml
     with:
       cold-cache: ${{ inputs.cold-cache || false }}
@@ -86,7 +91,7 @@ jobs:
     name: CI complete
     runs-on: ubuntu-22.04
     timeout-minutes: 5
-    if: always()
+    if: always() && github.event.pull_request.draft != true
     needs: [rust, platforms, benchmarks]
     permissions:
       contents: read

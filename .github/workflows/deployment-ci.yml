@@ -3,6 +3,8 @@ name: Deployment CI
 on:
   pull_request:
     branches: ["main", "dev"]
+    # A draft skips every job below; run this on one by hand with workflow_dispatch.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/deployment-ci.yml"
       - ".github/workflows/build-release-artifacts.yml"
@@ -93,6 +95,7 @@ env:
 
 jobs:
   formula-script-validation:
+    if: github.event.pull_request.draft != true
     name: Validate release helper scripts and workflow YAML
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -410,6 +413,7 @@ jobs:
           popd >/dev/null
 
   release-tooling-backfill-smoke:
+    if: github.event.pull_request.draft != true
     name: Validate old-tag release tooling backfill
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -445,6 +449,7 @@ jobs:
         run: dump_syms --version
 
   aur-metadata-smoke:
+    if: github.event.pull_request.draft != true
     name: Validate AUR metadata and package payloads
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -475,6 +480,7 @@ jobs:
         run: su builder -c "cd '$GITHUB_WORKSPACE' && scripts/test-aur-packaging.sh"
 
   linux-packaging-smoke:
+    if: github.event.pull_request.draft != true
     name: Validate Linux packaging script
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -574,6 +580,7 @@ jobs:
           EOF
 
   apt-repo-generation-smoke:
+    if: github.event.pull_request.draft != true
     name: Validate APT repo generation script
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -709,6 +716,7 @@ jobs:
             | grep -F '0.0.0~ci1' >/dev/null
 
   macos-packaging-smoke:
+    if: github.event.pull_request.draft != true
     name: macOS packaging smoke (${{ matrix.target_platform }})
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 90
