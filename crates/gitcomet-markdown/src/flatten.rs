@@ -659,7 +659,12 @@ impl<'a> Flattener<'a> {
         let start = self.text.len();
         if self.in_table_row() {
             // Cells are joined by tabs, so a tab inside one would open a column.
-            self.text.push_str(&text.replace('\t', " "));
+            for (ix, part) in text.split('\t').enumerate() {
+                if ix > 0 {
+                    self.text.push(' ');
+                }
+                self.text.push_str(part);
+            }
         } else {
             self.text.push_str(text);
         }
