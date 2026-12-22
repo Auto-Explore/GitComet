@@ -6,10 +6,9 @@ use super::walk::{CancellableLogWalkFind, FirstParentChains, LogWalkCancellation
 use crate::repo::ShallowSnapshot;
 use crate::repo::config::{ConfigInputs, ConfigStamp, reload_changed_packed_refs};
 use crate::repo::shared::SharedStore;
-use gitcomet_core::domain::{Commit, CommitId, HistoryMode, LogPage};
+use gitcomet_core::domain::{Commit, CommitId, HistoryMode, HistorySubject, LogPage};
 use gitcomet_core::services::Result;
 use std::collections::hash_map::Entry;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -148,7 +147,7 @@ pub(super) struct LogPageCacheEntry {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct LogFileFollowCacheKey {
     pub(super) head_oid: Option<gix::ObjectId>,
-    pub(super) path: PathBuf,
+    pub(super) subject: HistorySubject,
     pub(super) shallow: Option<crate::repo::config::ConfigStamp>,
 }
 
@@ -169,7 +168,7 @@ impl LogFileFollowCacheEntry {
     ) -> usize {
         const ARC_HEADER: usize = 2 * size_of::<usize>();
         let mut bytes = size_of::<Self>()
-            + key.path.capacity()
+            + key.subject.path().as_os_str().len()
             + ARC_HEADER
             + size_of::<Vec<Commit>>()
             + capacity * size_of::<Commit>();

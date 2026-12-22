@@ -1,4 +1,5 @@
 mod comparison;
+mod folder_change;
 
 use super::*;
 use rustc_hash::FxHashMap;

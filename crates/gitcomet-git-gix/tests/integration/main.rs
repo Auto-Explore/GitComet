@@ -25,6 +25,7 @@ mod commit_signature;
 mod comparison;
 mod conflict_base_checkout;
 mod file_monitor;
+mod folder_history;
 mod git_cli_scoreboard;
 mod git_flow;
 mod git_flow_finish;

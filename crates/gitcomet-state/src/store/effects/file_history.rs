@@ -3,6 +3,7 @@ use super::util::{send_or_log, spawn_with_repo};
 use crate::model::AppState;
 use crate::msg::{FileHistoryPageRequest, Msg};
 use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::domain::HistorySubject;
 use std::sync::{Arc, RwLock};
 
 pub(super) fn schedule(
@@ -16,7 +17,7 @@ pub(super) fn schedule(
         repo_id,
         request,
         cancellation,
-        path,
+        subject,
         limit,
         cursor,
     } = page;
@@ -29,7 +30,15 @@ pub(super) fn schedule(
         if cancellation.is_cancelled() {
             return;
         }
-        let result = repo.log_file_page_cancellable(&path, limit, cursor.as_ref(), &cancellation);
+        let cursor_ref = cursor.as_ref();
+        let result = match &subject {
+            HistorySubject::File(path) => {
+                repo.log_file_page_cancellable(path, limit, cursor_ref, &cancellation)
+            }
+            HistorySubject::Folder(folder) => {
+                repo.log_folder_page_cancellable(folder, limit, cursor_ref, &cancellation)
+            }
+        };
         if cancellation.is_cancelled() {
             return;
         }
@@ -38,7 +47,7 @@ pub(super) fn schedule(
             Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
                 request,
                 repo_id,
-                path,
+                subject,
                 cursor,
                 result,
             }),

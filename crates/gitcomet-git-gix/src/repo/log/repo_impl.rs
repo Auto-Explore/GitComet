@@ -123,7 +123,7 @@ impl GixRepo {
     /// refs rewritten without a newer mtime.
     pub(super) fn log_file_follow_cache_key(
         &self,
-        path: &Path,
+        subject: HistorySubject,
     ) -> Result<super::LogFileFollowCacheKey> {
         let (repo, _) = self.current_history_store()?;
         let repo = repo.to_thread_local();
@@ -133,7 +133,7 @@ impl GixRepo {
             .and_then(|file| crate::repo::config::ConfigStamp::read(&file).ok());
         Ok(super::LogFileFollowCacheKey {
             head_oid: gix_head_id_or_none(&repo)?,
-            path: path.to_path_buf(),
+            subject,
             shallow,
         })
     }
@@ -462,7 +462,7 @@ impl GixRepo {
     /// walk answers every commit, so it is kept until `HEAD` moves: selecting
     /// commits under older names would otherwise walk the history each time.
     fn followed_names(&self, path: &Path) -> Result<Arc<super::FollowedNames>> {
-        let key = self.log_file_follow_cache_key(path)?;
+        let key = self.log_file_follow_cache_key(HistorySubject::File(path.to_path_buf()))?;
         let cache = &self.history_cache.followed_names;
         {
             let mut cache = cache.lock().expect("followed names cache");
@@ -643,33 +643,47 @@ impl GixRepo {
         Ok(renames)
     }
 
-    /// `span` of `path`'s history followed from `from`. Where Git reads it, the
-    /// rows start at the first and `from` may be missing for `HEAD`.
-    fn log_follow_commits(
+    /// `span` of the subject's history from `from`: a file's is followed through
+    /// renames, which Git does for one file only. Where Git reads it, the rows
+    /// start at the first and `from` may be missing for `HEAD`.
+    fn log_subject_commits(
         &self,
-        path: &Path,
+        subject: &HistorySubject,
         from: Option<gix::ObjectId>,
         span: &Span,
         cancellation: &CancellationToken,
     ) -> Result<FollowedRows> {
-        if let Some(from) = from
-            && let Some(followed) = self.followed_commits(path, from, span, cancellation)?
-            && let Some(commits) = self.followed_rows(&followed.commits, cancellation)?
-        {
-            return Ok(FollowedRows {
-                commits,
-                complete: followed.complete,
-                followed: followed.commits,
-            });
-        }
+        let (follow, pathspec) = match subject {
+            HistorySubject::File(path) => {
+                if let Some(from) = from
+                    && let Some(followed) = self.followed_commits(path, from, span, cancellation)?
+                    && let Some(commits) = self.followed_rows(&followed.commits, cancellation)?
+                {
+                    return Ok(FollowedRows {
+                        commits,
+                        complete: followed.complete,
+                        followed: followed.commits,
+                    });
+                }
+                ("--follow", path.as_os_str().to_owned())
+            }
+            HistorySubject::Folder(path) => {
+                // The slash leaves out a file that once had the folder's name,
+                // and still matches a submodule there.
+                let mut pathspec = path.as_os_str().to_owned();
+                pathspec.push("/");
+                // `log.follow=true` would follow this single path.
+                ("--no-follow", pathspec)
+            }
+        };
         let mut cmd = self.git_log_rows_cmd();
-        cmd.arg("--follow");
+        cmd.arg(follow);
         if span.max_count != usize::MAX {
             cmd.arg(format!("-n{}", span.max_count));
         }
         cmd.args(from.map(|id| id.to_string()));
-        push_literal_paths(&mut cmd, [path]);
-        let commits = self.git_log_rows(cmd, "git log --follow", cancellation)?;
+        push_literal_paths(&mut cmd, [pathspec]);
+        let commits = self.git_log_rows(cmd, &format!("git log {follow}"), cancellation)?;
         Ok(FollowedRows {
             complete: commits.len() < span.max_count,
             commits,
@@ -1197,16 +1211,39 @@ impl GixRepo {
             return Ok(Arc::new(empty_log_page()));
         }
         let source = self.staged_rename_source_cancellable(path, cancellation);
-        cancellation.check_cancelled()?;
-        let path = source.as_deref().unwrap_or(path);
+        let path = source.unwrap_or_else(|| path.to_path_buf());
+        self.log_subject_page(HistorySubject::File(path), limit, cursor, cancellation)
+    }
 
+    pub(in super::super) fn log_folder_page_impl(
+        &self,
+        folder: &Path,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<LogPage>> {
+        if limit == 0 {
+            return Ok(Arc::new(empty_log_page()));
+        }
+        let subject = HistorySubject::Folder(folder.to_path_buf());
+        self.log_subject_page(subject, limit, cursor, cancellation)
+    }
+
+    fn log_subject_page(
+        &self,
+        subject: HistorySubject,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<LogPage>> {
+        cancellation.check_cancelled()?;
         let check = |commit| {
             cancellation.check_cancelled()?;
             Ok(commit)
         };
         let Some(cursor) = cursor else {
             // Without a commit to start from, Git reads the page or says why not.
-            let head = self.log_file_follow_cache_key(path).ok();
+            let head = self.log_file_follow_cache_key(subject.clone()).ok();
             let head = head.and_then(|key| key.head_oid);
             // One past the limit tells the page whether more follow. A slow
             // answer about a rename must not hold back the rows before it, but
@@ -1216,7 +1253,7 @@ impl GixRepo {
                 rename_wait: (limit != usize::MAX).then_some(FIRST_PAGE_RENAME_WAIT),
                 ..Span::ALL
             };
-            let rows = self.log_follow_commits(path, head, &span, cancellation)?;
+            let rows = self.log_subject_commits(&subject, head, &span, cancellation)?;
             let mut page = paginate_commits(rows.commits.into_iter().map(check), limit, None)?;
             let last = page.commits.last().filter(|_| !rows.complete);
             page.next_cursor = last.map(|last| LogCursor {
@@ -1232,7 +1269,7 @@ impl GixRepo {
             return Ok(Arc::new(page));
         };
 
-        let key = self.log_file_follow_cache_key(path)?;
+        let key = self.log_file_follow_cache_key(subject)?;
         // A list read for one cursor starts at its row, so it may lack another's.
         let cached = self
             .cached_log_file_follow_commits(&key)
@@ -1245,7 +1282,7 @@ impl GixRepo {
                 Some((row, Name::from(name.as_bytes())))
             });
             let span = Span { first, ..Span::ALL };
-            let rows = self.log_follow_commits(path, key.head_oid, &span, cancellation)?;
+            let rows = self.log_subject_commits(&key.subject, key.head_oid, &span, cancellation)?;
             let commits = Arc::new(rows.commits);
             self.store_log_file_follow_commits(key, Arc::clone(&commits), cancellation)?;
             commits

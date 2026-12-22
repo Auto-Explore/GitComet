@@ -1353,7 +1353,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         commit_file_model,
         "H",
-        ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &commit_file_path
+        ContextMenuAction::OpenFileHistory { repo_id: rid, subject } if *rid == repo_id && *subject == gitcomet_core::domain::HistorySubject::File(commit_file_path.clone())
     );
     assert_shortcut_action!(
         commit_file_model,
@@ -1385,7 +1385,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         unstaged_status_model,
         "Ctrl+H",
-        ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &unstaged_path
+        ContextMenuAction::OpenFileHistory { repo_id: rid, subject } if *rid == repo_id && *subject == gitcomet_core::domain::HistorySubject::File(unstaged_path.clone())
     );
     assert_shortcut_action!(
         unstaged_status_model,
@@ -1435,7 +1435,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         staged_status_model,
         "Ctrl+H",
-        ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &staged_path
+        ContextMenuAction::OpenFileHistory { repo_id: rid, subject } if *rid == repo_id && *subject == gitcomet_core::domain::HistorySubject::File(staged_path.clone())
     );
     assert_shortcut_action!(
         staged_status_model,
@@ -1482,7 +1482,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         conflicted_status_model,
         "Ctrl+H",
-        ContextMenuAction::OpenFileHistory { repo_id: rid, path } if *rid == repo_id && path == &conflicted_path
+        ContextMenuAction::OpenFileHistory { repo_id: rid, subject } if *rid == repo_id && *subject == gitcomet_core::domain::HistorySubject::File(conflicted_path.clone())
     );
     assert_shortcut_action!(
         conflicted_status_model,
@@ -1584,8 +1584,8 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         diff_editor_unstaged_model,
         "Ctrl+H",
-        ContextMenuAction::OpenFileHistory { repo_id: rid, path }
-            if *rid == repo_id && path == &unstaged_path
+        ContextMenuAction::OpenFileHistory { repo_id: rid, subject }
+            if *rid == repo_id && *subject == gitcomet_core::domain::HistorySubject::File(unstaged_path.clone())
     );
     assert_shortcut_action!(
         diff_editor_unstaged_model,
@@ -1634,8 +1634,8 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         diff_editor_staged_model,
         "Ctrl+H",
-        ContextMenuAction::OpenFileHistory { repo_id: rid, path }
-            if *rid == repo_id && path == &staged_path
+        ContextMenuAction::OpenFileHistory { repo_id: rid, subject }
+            if *rid == repo_id && *subject == gitcomet_core::domain::HistorySubject::File(staged_path.clone())
     );
     assert_shortcut_action!(
         diff_editor_staged_model,

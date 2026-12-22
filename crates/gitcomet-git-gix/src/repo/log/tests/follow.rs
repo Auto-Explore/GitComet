@@ -1,12 +1,12 @@
 use super::{init_test_repo, open_repo};
 use crate::repo::log::LogFileFollowCacheKey;
-use gitcomet_core::domain::{Commit, CommitId};
+use gitcomet_core::domain::{Commit, CommitId, HistorySubject};
 use std::sync::Arc;
 
 fn key(i: usize) -> LogFileFollowCacheKey {
     LogFileFollowCacheKey {
         head_oid: None,
-        path: format!("tracked-{i}.txt").into(),
+        subject: HistorySubject::File(format!("tracked-{i}.txt").into()),
         shallow: None,
     }
 }
@@ -65,6 +65,22 @@ fn follow_cache_counts_heap_text_and_rejects_oversize_without_eviction() {
     let entries = repo.history_cache.file_follow.lock().unwrap();
     assert_eq!(entries.len(), before);
     assert_eq!(entries.last().unwrap().key, key(15));
+}
+
+#[test]
+fn a_folder_is_not_answered_from_a_file_of_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    let repo = open_repo(dir.path());
+    let file = key(1);
+    repo.store_log_file_follow_commits(file.clone(), commits(1, 10), &Default::default())
+        .unwrap();
+    let folder = LogFileFollowCacheKey {
+        subject: HistorySubject::Folder(file.subject.path().to_path_buf()),
+        ..file.clone()
+    };
+    assert!(repo.cached_log_file_follow_commits(&folder).is_none());
+    assert!(repo.cached_log_file_follow_commits(&file).is_some());
 }
 
 #[test]

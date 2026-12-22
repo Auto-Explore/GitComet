@@ -11,7 +11,7 @@ use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{
     DiffArea, DiffTarget, FileConflictKind, FileEntry, FileEntryKind, FileSource, FileStatus,
-    LogScope, RemoteBranch, RepoSpec,
+    HistorySubject, LogScope, RemoteBranch, RepoSpec,
 };
 use gitcomet_core::domain::{LogCursor, LogPage};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -186,7 +186,7 @@ fn unknown_repo_handlers_are_noops() {
             &mut state,
             repo_id,
             crate::model::FileHistoryRequestId::default(),
-            path.clone(),
+            HistorySubject::File(path.clone()),
             None,
             Ok(Arc::new(empty_log_page()))
         )
@@ -248,7 +248,9 @@ fn unknown_repo_handlers_are_noops() {
         .is_empty()
     );
     assert!(load_reflog(&mut state, repo_id).is_empty());
-    assert!(load_file_history(&mut state, repo_id, path.clone(), 25).is_empty());
+    assert!(
+        load_file_history(&mut state, repo_id, HistorySubject::File(path.clone()), 25).is_empty()
+    );
     assert!(
         load_blame(
             &mut state,
@@ -384,7 +386,7 @@ fn unknown_repo_handlers_are_noops() {
 fn file_history_loaded_updates_only_matching_path_and_reports_errors() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let tracked = PathBuf::from("tracked.txt");
+    let tracked = HistorySubject::File(PathBuf::from("tracked.txt"));
 
     let request = file_history_request(&load_file_history(&mut state, repo_id, tracked.clone(), 2));
     file_history_loaded(
@@ -392,7 +394,7 @@ fn file_history_loaded_updates_only_matching_path_and_reports_errors() {
         &mut state,
         repo_id,
         request,
-        PathBuf::from("other.txt"),
+        HistorySubject::File(PathBuf::from("other.txt")),
         None,
         Ok(Arc::new(empty_log_page())),
     );
@@ -458,14 +460,14 @@ fn file_history_ids(state: &mut AppState, repo_id: RepoId) -> Vec<String> {
 fn load_file_history(
     state: &mut AppState,
     repo_id: RepoId,
-    path: PathBuf,
+    subject: HistorySubject,
     limit: usize,
 ) -> Vec<Effect> {
     file_history::reduce(
         state,
         repo_id,
         crate::msg::FileHistoryAction::Open {
-            path,
+            subject,
             limit,
             opening: Default::default(),
         },
@@ -484,7 +486,7 @@ fn file_history_request(effects: &[Effect]) -> crate::model::FileHistoryRequestI
 fn file_history_duplicate_first_page_cannot_replace_completed_continuation() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let path = PathBuf::from("tracked.txt");
+    let path = HistorySubject::File(PathBuf::from("tracked.txt"));
     let request = file_history_request(&load_file_history(&mut state, repo_id, path.clone(), 2));
     let cursor = file_history_cursor("first");
     let inputs = crate::store::reducer::test_inputs::clock();
@@ -526,7 +528,7 @@ fn file_history_duplicate_first_page_cannot_replace_completed_continuation() {
 fn file_history_reopened_path_rejects_older_first_page_error() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let path = PathBuf::from("tracked.txt");
+    let path = HistorySubject::File(PathBuf::from("tracked.txt"));
     let old = file_history_request(&load_file_history(&mut state, repo_id, path.clone(), 2));
     let fresh = file_history_request(&load_file_history(&mut state, repo_id, path.clone(), 2));
     let inputs = crate::store::reducer::test_inputs::clock();
@@ -562,9 +564,14 @@ fn file_history_reopened_path_rejects_older_first_page_error() {
 fn file_history_return_to_path_rejects_older_first_page() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let path = PathBuf::from("tracked.txt");
+    let path = HistorySubject::File(PathBuf::from("tracked.txt"));
     let old = file_history_request(&load_file_history(&mut state, repo_id, path.clone(), 2));
-    load_file_history(&mut state, repo_id, PathBuf::from("other.txt"), 2);
+    load_file_history(
+        &mut state,
+        repo_id,
+        HistorySubject::File(PathBuf::from("other.txt")),
+        2,
+    );
     let fresh = file_history_request(&load_file_history(&mut state, repo_id, path.clone(), 2));
     let inputs = crate::store::reducer::test_inputs::clock();
     file_history_loaded(
@@ -592,7 +599,7 @@ fn file_history_return_to_path_rejects_older_first_page() {
 fn file_history_reopened_path_rejects_older_equal_cursor_error() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let path = PathBuf::from("tracked.txt");
+    let path = HistorySubject::File(PathBuf::from("tracked.txt"));
     let cursor = file_history_cursor("same");
     let inputs = crate::store::reducer::test_inputs::clock();
     let old = file_history_request(&load_file_history(&mut state, repo_id, path.clone(), 2));
@@ -653,7 +660,7 @@ fn file_history_close_releases_only_the_matching_opening_and_ignores_late_result
     use crate::msg::FileHistoryAction;
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let path = PathBuf::from("tracked.txt");
+    let path = HistorySubject::File(PathBuf::from("tracked.txt"));
     load_file_history(&mut state, repo_id, path.clone(), 2);
     let old = state.repos[0]
         .history_state
@@ -697,7 +704,7 @@ fn file_history_close_releases_only_the_matching_opening_and_ignores_late_result
         "a closed picker cannot queue a continuation"
     );
     let history = &state.repos[0].history_state;
-    assert!(history.file_history_path.is_none());
+    assert!(history.file_history_subject.is_none());
     assert!(matches!(history.file_history, Loadable::NotLoaded));
 }
 
@@ -707,7 +714,7 @@ fn file_history_close_releases_only_the_matching_opening_and_ignores_late_result
 fn file_history_first_page_with_more_requests_the_rest() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let tracked = PathBuf::from("tracked.txt");
+    let tracked = HistorySubject::File(PathBuf::from("tracked.txt"));
     let effects = load_file_history(&mut state, repo_id, tracked.clone(), 2);
     assert_eq!(effects.len(), 1);
     let request = file_history_request(&effects);
@@ -735,11 +742,11 @@ fn file_history_first_page_with_more_requests_the_rest() {
             cancellation,
             request: continuation_request,
             repo_id: rid,
-            path,
+            subject,
             limit: usize::MAX,
             cursor: Some(c),
         })] if cancellation.same_request(&first)
-              && *rid == repo_id && path == &tracked && *c == cursor && *continuation_request == request
+              && *rid == repo_id && subject == &tracked && *c == cursor && *continuation_request == request
     ));
     assert_eq!(file_history_ids(&mut state, repo_id), ["a", "b"]);
 
@@ -761,11 +768,11 @@ fn file_history_first_page_with_more_requests_the_rest() {
 fn file_history_remainder_extends_the_page_that_requested_it() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let tracked = PathBuf::from("tracked.txt");
+    let tracked = HistorySubject::File(PathBuf::from("tracked.txt"));
     let cursor = file_history_cursor("b");
     {
         let repo = repo_mut(&mut state, repo_id);
-        repo.history_state.file_history_path = Some(tracked.clone());
+        repo.history_state.file_history_subject = Some(tracked.clone());
         repo.history_state.file_history = Loadable::Ready(Arc::new(file_history_page(
             &["a", "b"],
             Some(cursor.clone()),
@@ -789,6 +796,47 @@ fn file_history_remainder_extends_the_page_that_requested_it() {
     assert!(page.next_cursor.is_none());
 }
 
+/// The rest of a folder's history is bounded, and a list that ends there asks
+/// for no more, says so, and is not taken for one still loading.
+#[test]
+fn a_folder_history_ends_at_its_limit() {
+    use crate::model::{FOLDER_HISTORY_LIMIT, OlderFileHistory};
+
+    let repo_id = RepoId(1);
+    let folder = HistorySubject::Folder(PathBuf::from("src"));
+    let ids: Vec<_> = (0..FOLDER_HISTORY_LIMIT).map(|ix| ix.to_string()).collect();
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    let (first, rest) = ids.split_at(2);
+    for (rest, more, older) in [
+        (rest, true, OlderFileHistory::LeftOut),
+        (rest, false, OlderFileHistory::None),
+        (&rest[..1], false, OlderFileHistory::None),
+    ] {
+        let mut state = new_state_with_repo(repo_id);
+        let request =
+            file_history_request(&load_file_history(&mut state, repo_id, folder.clone(), 2));
+        let cursor = file_history_cursor("1");
+        let page = |ids: &[&str], cursor| Ok(Arc::new(file_history_page(ids, cursor)));
+        let mut answer = |cursor, page| {
+            let clock = crate::store::reducer::test_inputs::clock();
+            let subject = folder.clone();
+            file_history_loaded(&clock, &mut state, repo_id, request, subject, cursor, page)
+        };
+        let effects = answer(None, page(first, Some(cursor.clone())));
+        let [Effect::LoadFileHistory(next)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        assert_eq!(next.limit, FOLDER_HISTORY_LIMIT - 2);
+
+        let end = more.then(|| file_history_cursor("end"));
+        assert!(answer(Some(cursor), page(rest, end)).is_empty());
+        let history = &mut repo_mut(&mut state, repo_id).history_state;
+        assert_eq!(history.older_file_history(), older);
+        history.clear_incomplete_file_history();
+        assert!(history.file_history.ready().is_some());
+    }
+}
+
 /// Every open of the popover reloads the first page. A remainder answering an
 /// earlier open — or one that arrives while the first page is still loading —
 /// belongs to a page that is gone, and appending it would duplicate rows.
@@ -796,11 +844,11 @@ fn file_history_remainder_extends_the_page_that_requested_it() {
 fn file_history_remainder_for_another_page_is_dropped() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let tracked = PathBuf::from("tracked.txt");
+    let tracked = HistorySubject::File(PathBuf::from("tracked.txt"));
     let stale = file_history_cursor("old");
     {
         let repo = repo_mut(&mut state, repo_id);
-        repo.history_state.file_history_path = Some(tracked.clone());
+        repo.history_state.file_history_subject = Some(tracked.clone());
         repo.history_state.file_history = Loadable::Loading;
     }
 
@@ -848,11 +896,11 @@ fn file_history_remainder_for_another_page_is_dropped() {
 fn file_history_remainder_error_keeps_the_first_page() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
-    let tracked = PathBuf::from("tracked.txt");
+    let tracked = HistorySubject::File(PathBuf::from("tracked.txt"));
     let cursor = file_history_cursor("b");
     {
         let repo = repo_mut(&mut state, repo_id);
-        repo.history_state.file_history_path = Some(tracked.clone());
+        repo.history_state.file_history_subject = Some(tracked.clone());
         repo.history_state.file_history = Loadable::Ready(Arc::new(file_history_page(
             &["a", "b"],
             Some(cursor.clone()),
@@ -1096,7 +1144,7 @@ fn load_requests_set_loading_and_emit_effects() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
     let conflict_path = PathBuf::from("conflict.txt");
-    let history_path = PathBuf::from("src/lib.rs");
+    let history_path = HistorySubject::File(PathBuf::from("src/lib.rs"));
     let blame_path = PathBuf::from("src/main.rs");
     mark_repo_open_ready(&mut state, repo_id);
 
@@ -1148,15 +1196,15 @@ fn load_requests_set_loading_and_emit_effects() {
             cancellation: _,
             request: _,
             repo_id: rid,
-            ref path,
+            ref subject,
             limit,
             cursor: None,
-        }) if rid == repo_id && path == &history_path && limit == 25
+        }) if rid == repo_id && subject == &history_path && limit == 25
     ));
     {
         let repo = repo_mut(&mut state, repo_id);
         assert_eq!(
-            repo.history_state.file_history_path.as_ref(),
+            repo.history_state.file_history_subject.as_ref(),
             Some(&history_path)
         );
         assert!(repo.history_state.file_history.is_loading());

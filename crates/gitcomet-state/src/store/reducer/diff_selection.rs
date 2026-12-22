@@ -1074,6 +1074,8 @@ pub(super) fn open_inline_submodule_diff(
         return Vec::new();
     }
 
+    // It covers the diff a follow would open, without a new target.
+    super::diff_follow::cancel(repo_state);
     let target = entries[selected_ix].target.clone();
     let load_plan = inline_submodule_selected_diff_load_plan(&target);
     let rev = next_inline_submodule_diff_rev(repo_state);

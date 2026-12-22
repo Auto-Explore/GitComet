@@ -503,7 +503,7 @@ pub(super) fn recover_descriptor_exhaustion(
 }
 
 pub(in crate::store::reducer) enum SelectedHistoryReload {
-    FileHistory(PathBuf),
+    FileHistory(gitcomet_core::domain::HistorySubject),
     Blame {
         path: PathBuf,
         source: gitcomet_core::domain::BlameSource,
@@ -518,9 +518,9 @@ pub(in crate::store::reducer) fn selected_history_reloads_for_activation(
     let mut reloads = SmallVec::new();
 
     if matches!(repo_state.history_state.file_history, Loadable::NotLoaded)
-        && let Some(path) = repo_state.history_state.file_history_path.clone()
+        && let Some(subject) = repo_state.history_state.file_history_subject.clone()
     {
-        reloads.push(SelectedHistoryReload::FileHistory(path));
+        reloads.push(SelectedHistoryReload::FileHistory(subject));
     }
 
     if matches!(repo_state.diff_state.blame, Loadable::NotLoaded)
@@ -552,12 +552,12 @@ pub(in crate::store::reducer) fn append_selected_history_reload_effects(
 ) {
     for reload in reloads {
         match reload {
-            SelectedHistoryReload::FileHistory(path) => {
+            SelectedHistoryReload::FileHistory(subject) => {
                 let opening = repo_state.history_state.file_history_cancellation.clone();
                 if !opening.is_cancelled() {
                     effects.push_effect(super::file_history::begin_read(
                         repo_state,
-                        path,
+                        subject,
                         REACTIVATED_FILE_HISTORY_LIMIT,
                         opening,
                     ));

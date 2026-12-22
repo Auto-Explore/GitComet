@@ -12,6 +12,42 @@ pub(super) struct FolderMenu<'a> {
     pub(super) apply_source: Option<&'a ApplyChangeSource>,
 }
 
+/// `action(collapsed, recursive)` folds or opens the folder.
+fn push_collapse_entries(
+    items: &mut Vec<ContextMenuItem>,
+    collapsed: bool,
+    action: impl Fn(bool, bool) -> Box<ContextMenuAction>,
+) {
+    items.push(ContextMenuItem::Entry {
+        label: if collapsed { "Expand" } else { "Collapse" }.into(),
+        icon: Some(
+            if collapsed {
+                "icons/chevron_down.svg"
+            } else {
+                "icons/chevron_up.svg"
+            }
+            .into(),
+        ),
+        shortcut: None,
+        disabled_reason: None,
+        action: action(!collapsed, false),
+    });
+    items.push(ContextMenuItem::Entry {
+        label: "Expand all under here".into(),
+        icon: Some("icons/chevron_down.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: action(false, true),
+    });
+    items.push(ContextMenuItem::Entry {
+        label: "Collapse all under here".into(),
+        icon: Some("icons/chevron_up.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: action(true, true),
+    });
+}
+
 /// Context menu for a folder row in a file list's tree view: opening and
 /// closing it, its files' actions applied to the whole folder, and its path.
 pub(super) fn model(
@@ -53,34 +89,7 @@ pub(super) fn model(
         components::ContextMenuText::path_single_line(path.display().to_string()),
     ));
     items.push(ContextMenuItem::Separator);
-    items.push(ContextMenuItem::Entry {
-        label: if collapsed { "Expand" } else { "Collapse" }.into(),
-        icon: Some(
-            if collapsed {
-                "icons/chevron_down.svg"
-            } else {
-                "icons/chevron_up.svg"
-            }
-            .into(),
-        ),
-        shortcut: None,
-        disabled_reason: None,
-        action: collapse_action(!collapsed, false),
-    });
-    items.push(ContextMenuItem::Entry {
-        label: "Expand all under here".into(),
-        icon: Some("icons/chevron_down.svg".into()),
-        shortcut: None,
-        disabled_reason: None,
-        action: collapse_action(false, true),
-    });
-    items.push(ContextMenuItem::Entry {
-        label: "Collapse all under here".into(),
-        icon: Some("icons/chevron_up.svg".into()),
-        shortcut: None,
-        disabled_reason: None,
-        action: collapse_action(true, true),
-    });
+    push_collapse_entries(&mut items, collapsed, collapse_action);
 
     match list {
         FileListId::Status(section) => {
@@ -138,8 +147,11 @@ pub(super) fn model(
                     }),
                 });
             }
+            items.push(folder_history_entry(repo_id, path));
         }
         FileListId::CommitFiles | FileListId::RangeFiles => {
+            items.push(ContextMenuItem::Separator);
+            items.push(folder_history_entry(repo_id, path));
             // Submodules are left out of `files`; a folder of nothing else
             // has no file change to apply.
             if let Some(source) = apply_source
@@ -156,6 +168,7 @@ pub(super) fn model(
                 ));
             }
         }
+        // Another checkout, whose history this tab does not list.
         FileListId::WorktreeFiles => {}
     }
 

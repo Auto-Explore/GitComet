@@ -659,7 +659,7 @@ pub(in crate::view) enum ContextMenuAction {
     },
     OpenFileHistory {
         repo_id: RepoId,
-        path: std::path::PathBuf,
+        subject: gitcomet_core::domain::HistorySubject,
     },
     OpenPopover {
         kind: PopoverKind,

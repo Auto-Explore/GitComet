@@ -1354,7 +1354,7 @@ fn diff_editor_menu_opens_file_history_for_a_repository_file(cx: &mut gpui::Test
     let [file, snapshot, no_path] = models;
     assert!(matches!(
         context_menu_action_for(&file, "File history"),
-        ContextMenuAction::OpenFileHistory { repo_id: rid, path: p } if rid == repo_id && p == path
+        ContextMenuAction::OpenFileHistory { repo_id: rid, subject } if rid == repo_id && subject == gitcomet_core::domain::HistorySubject::File(path)
     ));
     let labels = file.entry_labels();
     let history = labels.iter().position(|label| *label == "File history");
@@ -1715,6 +1715,7 @@ fn file_browser_folder_menu_groups_working_tree_actions_in_order(cx: &mut gpui::
             "Add to .gitignore",
             "—",
             "Open folder location",
+            "Folder history",
             "Copy absolute path",
             "Copy relative path",
             "—",
@@ -1977,6 +1978,11 @@ fn file_browser_folder_menu_hides_os_actions_for_a_commit_source(cx: &mut gpui::
     assert!(!context_menu_has_entry(&model, "Open folder location"));
     assert!(!context_menu_has_entry(&model, "Open in code editor"));
     assert!(context_menu_has_entry(&model, "Expand"));
+    assert!(matches!(
+        context_menu_action_for(&model, "Folder history"),
+        ContextMenuAction::OpenFileHistory { subject, .. }
+            if subject == gitcomet_core::domain::HistorySubject::Folder("src".into())
+    ));
     assert!(context_menu_has_entry(&model, "Copy absolute path"));
     assert!(context_menu_has_entry(&model, "Copy relative path"));
 }

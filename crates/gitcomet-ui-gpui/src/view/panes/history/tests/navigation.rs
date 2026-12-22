@@ -1,6 +1,7 @@
 use super::*;
 
 mod external_diff;
+mod folder_history;
 mod side_panels;
 
 struct NavigationFixture {
