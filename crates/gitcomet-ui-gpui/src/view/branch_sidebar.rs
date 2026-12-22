@@ -2900,20 +2900,38 @@ fn push_slash_tree_child_rows(
 /// `filter` is expected to be already trimmed and lowercased; an empty filter
 /// matches everything.
 fn matches_branch_filter(name: &str, filter: &str) -> bool {
-    if filter.is_empty() {
-        return true;
-    }
-    name.to_ascii_lowercase().contains(filter)
+    ascii_folded_contains(name.bytes(), filter)
 }
 
 /// Matches a remote branch against the filter using its full `remote/name` form,
 /// so a query can hit either the remote or the branch portion.
 fn matches_remote_branch_filter(remote: &str, branch: &str, filter: &str) -> bool {
-    if filter.is_empty() {
-        return true;
+    ascii_folded_contains(
+        remote
+            .bytes()
+            .chain(std::iter::once(b'/'))
+            .chain(branch.bytes()),
+        filter,
+    )
+}
+
+/// Whether `filter`, already ASCII-lowercased, occurs in `haystack` once its
+/// ASCII letters are lowercased. It reads the bytes where they are: a filter
+/// keystroke asks this of every branch, and a lowercased copy of each name
+/// was an allocation per branch.
+fn ascii_folded_contains(mut haystack: impl Iterator<Item = u8> + Clone, filter: &str) -> bool {
+    loop {
+        let mut at = haystack.clone();
+        if filter.bytes().all(|wanted| {
+            at.next()
+                .is_some_and(|byte| byte.to_ascii_lowercase() == wanted)
+        }) {
+            return true;
+        }
+        if haystack.next().is_none() {
+            return false;
+        }
     }
-    let full = format!("{remote}/{branch}");
-    full.to_ascii_lowercase().contains(filter)
 }
 
 /// Unfiltered pins in local-then-remote order. Missing or ambiguous refs are
