@@ -56,7 +56,9 @@ impl GixRepo {
         blob_id: gix::ObjectId,
         path: &Path,
     ) -> Result<Option<PathBuf>> {
-        self.cached_preview_blob_file_path_cancellable(blob_id, path, &CancellationToken::new())
+        Ok(self
+            .file_diff_source_from_blob_id(blob_id, path, None, &CancellationToken::new())?
+            .map(|source| source.path))
     }
     #[cfg(test)]
     pub(super) fn cached_git_normalized_worktree_file_source(
@@ -510,11 +512,16 @@ impl GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffTextSource>> {
         cancellation.check_cancelled()?;
+        let mut repo = self.large_file_read_repo();
+        // On gix upgrades, recheck whether object reads follow replacement chains
+        // and see ref edits made since the store opened. gix 0.91 does neither.
+        let blob_id = crate::refs::resolve_replacement(&repo, blob_id, cancellation)?;
+        repo.objects.ignore_replacements = true;
+        let Some(blob_size) = gix_blob_size_optional(&repo, blob_id)? else {
+            return Ok(None);
+        };
         let lease = match conversion {
             Some(conversion) => {
-                if gix_blob_size_optional(&self.large_file_read_repo(), blob_id)?.is_none() {
-                    return Ok(None);
-                }
                 let path = to_repo_path(logical_path, &self.spec.workdir)?;
                 let lease = self.converted_blob_lease(blob_id, &path, conversion, cancellation)?;
                 if let Some(converted) = lease.path() {
@@ -528,8 +535,13 @@ impl GixRepo {
             }
             None => None,
         };
-        let Some(path) =
-            self.cached_preview_blob_file_path_cancellable(blob_id, logical_path, cancellation)?
+        let Some(path) = self.cached_preview_blob_file_path_cancellable(
+            &repo,
+            blob_id,
+            blob_size,
+            logical_path,
+            cancellation,
+        )?
         else {
             return Ok(None);
         };
@@ -1055,25 +1067,22 @@ impl GixRepo {
         Ok(Some(source.into_preview(side, None)))
     }
 
-    pub(super) fn cached_preview_blob_file_path_cancellable(
+    fn cached_preview_blob_file_path_cancellable(
         &self,
+        repo: &gix::Repository,
         blob_id: gix::ObjectId,
+        blob_size: u64,
         logical_path: &Path,
         cancellation: &CancellationToken,
     ) -> Result<Option<std::path::PathBuf>> {
         cancellation.check_cancelled()?;
-        let repo = self.large_file_read_repo();
-        let Some(blob_size) = gix_blob_size_optional(&repo, blob_id)? else {
-            return Ok(None);
-        };
-
         let cache_path = preview_blob_cache_path(&self.spec.workdir, logical_path, &blob_id);
-        if self.cached_preview_blob_matches(&repo, &cache_path, blob_id, cancellation) {
+        if self.cached_preview_blob_matches(repo, &cache_path, blob_id, cancellation) {
             return Ok(Some(cache_path));
         }
 
         let tmp_file = if blob_size <= IN_PROCESS_BLOB_READ_MAX_BYTES {
-            let Some(bytes) = gix_blob_bytes_from_object_id_optional(&repo, blob_id)? else {
+            let Some(bytes) = gix_blob_bytes_from_object_id_optional(repo, blob_id)? else {
                 return Ok(None);
             };
             cancellation.check_cancelled()?;
@@ -1084,7 +1093,9 @@ impl GixRepo {
             tmp_file
         } else {
             let mut command = self.git_workdir_cmd();
-            command.arg("cat-file").arg("blob").arg(blob_id.to_string());
+            command
+                .args(["--no-replace-objects", "cat-file", "blob"])
+                .arg(blob_id.to_string());
             copy_git_stdout_to_temp_file(command, "git cat-file", cancellation)?
         };
 

@@ -753,6 +753,73 @@ fn preview_blob_is_materialized_without_a_git_process() {
 }
 
 #[test]
+fn preview_blob_follows_chained_replacements_like_the_git_patch() {
+    use gitcomet_core::services::GitRepository;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    stage_blob(root, "notes.txt", b"before\n");
+    git_success(root, &["commit", "-qm", "before"]);
+    let original = stage_blob(root, "notes.txt", b"original\n");
+    git_success(root, &["commit", "-qm", "after"]);
+    let middle = stage_blob(root, "middle.txt", b"intermediate\n");
+    let last = stage_blob(root, "final.txt", b"final\n");
+    git_success(
+        root,
+        &["replace", &original.to_string(), &middle.to_string()],
+    );
+    git_success(root, &["replace", &middle.to_string(), &last.to_string()]);
+
+    let repo = open_repo(root);
+    let target = DiffTarget::commit(CommitId("HEAD".into()), "notes.txt".into());
+    assert!(repo.diff_unified(&target).unwrap().contains("+final\n"));
+    let file = repo
+        .diff_file_text(&target, None, &CancellationToken::new())
+        .unwrap()
+        .unwrap();
+    let new = file.new_source.unwrap();
+    assert_eq!(std::fs::read(&new.path).unwrap(), b"final\n");
+    assert_eq!(new.identity.as_ref(), format!("blob:{last}"));
+}
+
+#[test]
+fn preview_blob_tracks_replacement_changes_even_on_cache_hits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let original = stage_blob(root, "notes.txt", b"original\n");
+    let first = stage_blob(root, "first.txt", b"first\n");
+    let second = stage_blob(root, "second.txt", b"second\n");
+    let repo = open_repo(root);
+    let read = |repo: &GixRepo| {
+        repo.cached_preview_blob_file_path(original, Path::new("notes.txt"))
+            .unwrap()
+            .unwrap()
+    };
+    let initial = read(&repo);
+    git_success(
+        root,
+        &["replace", &original.to_string(), &first.to_string()],
+    );
+    let replaced = read(&repo);
+    assert_eq!(std::fs::read(&replaced).unwrap(), b"first\n");
+    let reopened = open_repo(root);
+    git_success(
+        root,
+        &["replace", "-f", &original.to_string(), &second.to_string()],
+    );
+    assert_eq!(std::fs::read(read(&reopened)).unwrap(), b"second\n");
+    assert_eq!(std::fs::read(&replaced).unwrap(), b"first\n");
+    git_success(root, &["config", "core.useReplaceRefs", "false"]);
+    assert_eq!(read(&reopened), initial);
+    git_success(root, &["config", "core.useReplaceRefs", "true"]);
+    assert_eq!(std::fs::read(read(&reopened)).unwrap(), b"second\n");
+    git_success(root, &["replace", "-d", &original.to_string()]);
+    assert_eq!(read(&reopened), initial);
+    assert_eq!(std::fs::read(initial).unwrap(), b"original\n");
+}
+
+#[test]
 fn preview_blob_over_the_in_process_limit_streams_from_git() {
     let tmp = tempfile::tempdir().expect("tempdir");
     init_test_repo(tmp.path());
