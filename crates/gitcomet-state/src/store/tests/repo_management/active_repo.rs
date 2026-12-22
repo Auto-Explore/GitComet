@@ -358,17 +358,10 @@ fn inactive_open_result_does_not_schedule_refresh_or_tags() {
         }),
     );
 
-    // Nothing else reads the unselected tab's mark.
-    assert!(
-        matches!(
-            effects.as_slice(),
-            [Effect::ReadRepoTabs(tabs)] if matches!(
-                tabs.as_slice(),
-                [read] if read.workdir == Path::new("/tmp/repo1")
-            )
-        ),
-        "{effects:?}"
-    );
+    // Opening the second repository left this one and sent it to the tab
+    // sweep; that read is still out, so the open adds nothing.
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(state.tab_sweep, crate::model::TabSweep::Running);
     assert!(repos.has_repository(&inactive_repo));
     let repo_state = state
         .repos

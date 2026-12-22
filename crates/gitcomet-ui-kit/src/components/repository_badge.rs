@@ -1,4 +1,6 @@
-use crate::theme::{AppTheme, composite_over, readable_chip_foreground, with_alpha};
+use crate::theme::{
+    AppTheme, composite_over, contrast_ratio, mix_colors, readable_chip_foreground, with_alpha,
+};
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, Pixels, SharedString, TextRun, Window, div, point, px};
@@ -235,7 +237,7 @@ impl RepositoryTracking {
 
     /// Pull is amber and push green, as on the action bar. Stale counts fall
     /// back to the neutral mark palette so only current counts draw the eye.
-    fn colors(self, theme: AppTheme, stale: bool) -> (MarkText, gpui::Rgba) {
+    fn colors(self, theme: AppTheme, stale: bool, surface: gpui::Rgba) -> (MarkText, gpui::Rgba) {
         let label = self.label();
         if stale {
             let ink = theme.colors.foreground.primary;
@@ -250,20 +252,43 @@ impl RepositoryTracking {
         let pull = theme.colors.status.warning.foreground;
         let push = theme.colors.status.success.foreground;
         let fill = |color| with_alpha(color, if theme.is_dark { 0.18 } else { 0.12 });
+        let ink = |color, fill| readable_mark_ink(theme, color, fill, surface);
         match self {
-            Self::Behind(_) => (MarkText::plain(label, pull), fill(pull)),
-            Self::Ahead(_) => (MarkText::plain(label, push), fill(push)),
+            Self::Behind(_) => (MarkText::plain(label, ink(pull, fill(pull))), fill(pull)),
+            Self::Ahead(_) => (MarkText::plain(label, ink(push, fill(push))), fill(push)),
             Self::Diverged => (
                 MarkText {
                     text: label,
-                    runs: [('↓'.len_utf8(), pull), ('↑'.len_utf8(), push)]
-                        .into_iter()
-                        .collect(),
+                    runs: [
+                        ('↓'.len_utf8(), ink(pull, fill(pull))),
+                        ('↑'.len_utf8(), ink(push, fill(pull))),
+                    ]
+                    .into_iter()
+                    .collect(),
                 },
                 fill(pull),
             ),
         }
     }
+}
+
+/// The status colour where it reads as text on its fill, otherwise blended
+/// toward the theme's readable foreground until it does: the hue survives in
+/// themes whose status colours are too light or too dark for 8.5px text.
+fn readable_mark_ink(
+    theme: AppTheme,
+    ink: gpui::Rgba,
+    fill: gpui::Rgba,
+    surface: gpui::Rgba,
+) -> gpui::Rgba {
+    const MIN_TEXT_CONTRAST: f32 = 4.5;
+    const BLEND_STEPS: u8 = 10;
+    let face = composite_over(surface, fill);
+    let readable = readable_chip_foreground(theme, face, theme.colors.foreground.primary);
+    (0..BLEND_STEPS)
+        .map(|step| mix_colors(ink, readable, f32::from(step) / f32::from(BLEND_STEPS)))
+        .find(|candidate| contrast_ratio(*candidate, face) >= MIN_TEXT_CONTRAST)
+        .unwrap_or(readable)
 }
 
 /// Width of [`repository_tracking_box`]: the mark's square, widened only
@@ -289,15 +314,17 @@ pub fn repository_tracking_box_width(
         .max(scale.px(REPOSITORY_BADGE_SIZE_PX))
 }
 
-/// Incoming and unpushed commits drawn in the repository mark's place.
+/// Incoming and unpushed commits drawn in the repository mark's place, on
+/// `surface`: the mark's inks keep text contrast on the fill it shows there.
 pub fn repository_tracking_box(
     theme: AppTheme,
     scale: impl Into<UiScale>,
     tracking: RepositoryTracking,
     width: Pixels,
     stale: bool,
+    surface: gpui::Rgba,
 ) -> Div {
-    let (text, background) = tracking.colors(theme, stale);
+    let (text, background) = tracking.colors(theme, stale, surface);
     repository_mark_box(scale.into(), text, background, width)
 }
 
@@ -386,7 +413,6 @@ fn repository_mark_box(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::contrast_ratio;
 
     #[test]
     fn active_submodule_initials_stay_readable_without_recoloring_the_lane() {
@@ -419,6 +445,52 @@ mod tests {
                 assert_eq!(square.colors(theme, true, Some(lane)).initials, lane);
             }
         }
+    }
+
+    #[test]
+    fn pull_and_push_marks_read_as_text_on_every_tab_surface_of_every_bundled_theme() {
+        for (key, _) in crate::theme::bundled_theme_keys() {
+            let theme = AppTheme::from_key(&key).expect("bundled theme");
+            let panel = theme.colors.surface.panel;
+            let lifted = mix_colors(
+                panel,
+                gpui::rgba(0xffffffff),
+                if theme.is_dark { 0.06 } else { 0.03 },
+            );
+            for surface in [theme.colors.surface.chrome, panel, lifted] {
+                for tracking in [
+                    RepositoryTracking::Behind(3),
+                    RepositoryTracking::Ahead(3),
+                    RepositoryTracking::Diverged,
+                ] {
+                    let (text, fill) = tracking.colors(theme, false, surface);
+                    let face = composite_over(surface, fill);
+                    for &(_, ink) in &text.runs {
+                        assert!(
+                            contrast_ratio(ink, face) >= 4.5,
+                            "{key} {tracking:?} on {surface:?}: ink {ink:?} on {face:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_mark_keeps_its_status_colour_where_that_reads_and_blends_it_where_it_does_not() {
+        let theme = AppTheme::from_key("gitcomet_dark").expect("bundled theme");
+        let pull = theme.colors.status.warning.foreground;
+        let push = theme.colors.status.success.foreground;
+        let chrome = theme.colors.surface.chrome;
+        let (behind, _) = RepositoryTracking::Behind(3).colors(theme, false, chrome);
+        let (ahead, _) = RepositoryTracking::Ahead(3).colors(theme, false, chrome);
+        assert_eq!(behind.runs[0].1, pull);
+        assert_eq!(ahead.runs[0].1, push);
+
+        // The same green on a surface close to its own luminance cannot stay.
+        let (ahead, fill) = RepositoryTracking::Ahead(3).colors(theme, false, push);
+        assert_ne!(ahead.runs[0].1, push);
+        assert!(contrast_ratio(ahead.runs[0].1, composite_over(push, fill)) >= 4.5);
     }
 
     #[test]

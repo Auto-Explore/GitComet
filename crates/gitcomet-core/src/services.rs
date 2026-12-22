@@ -2039,7 +2039,7 @@ pub trait GitRepository: Send + Sync {
             "listing the remotes a fetch contacts is not implemented for this backend",
         )))
     }
-    /// Hash of what decides this worktree's incoming count, without counting:
+    /// Hash of what decides this worktree's ahead and behind counts, without counting:
     /// HEAD, its branch's upstream configuration and every reference.
     fn tracking_stamp(&self, cancellation: &CancellationToken) -> Result<u64> {
         cancellation.check_cancelled()?;

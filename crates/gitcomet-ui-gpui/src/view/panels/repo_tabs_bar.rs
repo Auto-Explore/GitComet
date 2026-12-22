@@ -1213,7 +1213,13 @@ impl RepoTabsBarView {
             .child(close_button)
     }
 
-    fn checkout_badge(&self, repo: &RepoState, measured: &RepoTabLabel, cx: &App) -> gpui::Div {
+    fn checkout_badge(
+        &self,
+        repo: &RepoState,
+        measured: &RepoTabLabel,
+        label_bg: gpui::Rgba,
+        cx: &App,
+    ) -> gpui::Div {
         let theme = AppTheme::current(cx);
         let repo_id = repo.id;
         let is_active = self.active_repo_id() == Some(repo_id);
@@ -1266,6 +1272,7 @@ impl RepoTabsBarView {
                         tracking,
                         status_width,
                         repo.tracking_is_stale(),
+                        label_bg,
                     )
                     .debug_selector(move || format!("repo_tab_tracking_{}", repo_id.0)),
                 )
@@ -1294,7 +1301,7 @@ impl RepoTabsBarView {
     ) -> gpui::Div {
         let theme = AppTheme::current(cx);
         let repo_id = repo.id;
-        let badge = self.checkout_badge(repo, &measured, cx);
+        let badge = self.checkout_badge(repo, &measured, label_bg, cx);
         let RepoTabLabel {
             name: label,
             checkout,

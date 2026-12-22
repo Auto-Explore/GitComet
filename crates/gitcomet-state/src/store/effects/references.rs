@@ -138,7 +138,7 @@ mod tests {
     use std::{sync::mpsc, time::Duration};
 
     #[test]
-    fn incoming_tracking_unsupported_capability_keeps_the_scalar_read_path() {
+    fn tracking_unsupported_capability_keeps_the_scalar_read_path() {
         let repo = gitcomet_core::test_support::UnconfiguredRepository::new("/repo");
         let reply = run(
             ReferenceEffect::LoadUpstreamDivergence { repo_id: RepoId(1) },

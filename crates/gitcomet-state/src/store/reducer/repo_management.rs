@@ -333,6 +333,11 @@ fn append_cancel_loads_for_deactivated_repo(
                 worktrees: repo.sidebar_data_request.worktrees,
                 ..Default::default()
             });
+            // Leaving cut its open or its tracking read short, or it never
+            // had one: the tab sweep reads it once another tab is selected.
+            if !matches!(repo.tracking, crate::model::RepoTrackingState::Current(_)) {
+                repo.tab_read = crate::model::TabRead::Queued;
+            }
         }
     }
 }
@@ -737,6 +742,7 @@ fn open_repo_with_mode(
     if mode != OpenRepoMode::DocumentBackground {
         state.active_repo = Some(repo_id);
         append_cancel_loads_for_deactivated_repo(state, previous_active, &mut effects);
+        effects.extend(super::repo_tabs::start_sweep(state));
     }
     effects.push(Effect::OpenRepo {
         repo_id,
@@ -1322,6 +1328,7 @@ fn fill_set_active_repo_inline_impl(
         }
     }
     state.active_repo = Some(repo_id);
+    effects.extend(super::repo_tabs::start_sweep(state));
     let persist_effect = (changed && persist_on_change)
         .then(|| persist_session_effect(Vec::new(), Some(repo_id), "switching active repository"));
     let git_log_settings = state.git_log_settings;

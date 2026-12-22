@@ -78,7 +78,12 @@ impl Identity {
         ] {
             let width = repository_tracking_box_width(tracking, scale, window);
             badges = badges.child(repository_tracking_box(
-                theme, scale, tracking, width, stale,
+                theme,
+                scale,
+                tracking,
+                width,
+                stale,
+                theme.colors.surface.chrome,
             ));
         }
         badges

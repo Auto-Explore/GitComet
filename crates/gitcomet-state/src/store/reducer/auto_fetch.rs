@@ -29,8 +29,8 @@ pub(super) fn updated(
     repo.auto_fetch_revision = revision;
     repo.auto_fetch = snapshot;
     let unchecked = match &repo.tracking {
-        crate::model::RepoTrackingState::Current(incoming) => {
-            skipped_upstream(repo, &incoming.tracking)
+        crate::model::RepoTrackingState::Current(snapshot) => {
+            skipped_upstream(repo, &snapshot.tracking)
         }
         _ => false,
     };

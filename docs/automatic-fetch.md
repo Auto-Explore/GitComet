@@ -15,8 +15,8 @@ The setting applies to every open workspace window. Enabling it queues a fetch
 for repositories already open. Opening or restoring a repository also queues a
 fetch, including tabs that have not been selected, unless Git fetched it within
 the interval, including from the command line. Such a tab shows its last known
-incoming count instead. Repositories restored when GitComet starts wait a minute
-before their first automatic fetch. Fetches continue while the app is minimized.
+pull and push mark instead. Repositories restored when GitComet starts wait a
+minute before their first automatic fetch. Fetches continue while the app is minimized.
 Saved workspaces whose windows are closed do not participate.
 
 ## Fetch behavior
