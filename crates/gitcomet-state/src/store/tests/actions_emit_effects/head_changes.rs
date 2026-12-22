@@ -20,6 +20,7 @@ fn commit_emits_effect() {
         Msg::Commit {
             repo_id: RepoId(1),
             request: crate::model::CommitRequest {
+                push_plan: None,
                 amend: false,
                 message: "hello".to_string(),
                 push_after_commit: false,
@@ -125,6 +126,7 @@ fn commit_amend_emits_effect() {
         Msg::Commit {
             repo_id: RepoId(1),
             request: crate::model::CommitRequest {
+                push_plan: None,
                 amend: true,
                 message: "amended".to_string(),
                 push_after_commit: false,
@@ -284,6 +286,7 @@ fn commit_bumps_ops_rev() {
         Msg::Commit {
             repo_id,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 amend: false,
                 message: "test commit".to_string(),
                 push_after_commit: false,
@@ -326,6 +329,7 @@ fn commit_finished_clears_commit_state_and_requests_primary_refreshes() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: String::new(),
                 amend: false,
                 push_after_commit: false,
@@ -396,6 +400,7 @@ fn commit_finished_invalidates_loaded_blame() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: String::new(),
                 amend: false,
                 push_after_commit: false,
@@ -624,6 +629,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: String::new(),
                 amend: false,
                 push_after_commit: false,
@@ -662,6 +668,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: String::new(),
                 amend: false,
                 push_after_commit: false,
@@ -689,6 +696,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: String::new(),
                 amend: true,
                 push_after_commit: false,
@@ -715,6 +723,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: String::new(),
                 amend: true,
                 push_after_commit: false,
@@ -740,6 +749,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: String::new(),
                 amend: false,
                 push_after_commit: false,
@@ -757,6 +767,7 @@ fn commit_and_amend_finished_cover_success_error_and_unknown_repo_paths() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: String::new(),
                 amend: true,
                 push_after_commit: false,

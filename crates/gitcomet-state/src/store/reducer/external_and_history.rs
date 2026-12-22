@@ -8,7 +8,7 @@ use super::repo_management::{
     selected_history_reloads_for_activation,
 };
 use super::util::{
-    SelectedConflictTarget, append_auto_background_metadata_effects,
+    SelectedConflictTarget, append_auto_background_metadata_effects, append_branch_refresh_effects,
     append_requested_status_refresh_effects, diff_reload_effects, error_loadable, push_diagnostic,
     refresh_full_effects, refresh_primary_effects, selected_conflict_target,
 };
@@ -259,16 +259,7 @@ pub(super) fn repo_externally_changed(
         // push command validates the branch and HEAD again before pushing.
         repo_state.set_recent_commit_messages(Loadable::NotLoaded);
         let mut effects = refresh_primary_effects(repo_state);
-        if repo_state.loads_in_flight.request(LoadKind::Branches) {
-            effects.push(Effect::References(ReferenceEffect::LoadBranches {
-                repo_id,
-            }));
-        }
-        if repo_state.loads_in_flight.request(LoadKind::RemoteBranches) {
-            effects.push(Effect::References(ReferenceEffect::LoadRemoteBranches {
-                repo_id,
-            }));
-        }
+        append_branch_refresh_effects(repo_state, &mut effects);
         if let Some(effect) = super::effects::request_worktree_dirty_effect(repo_state) {
             effects.push(effect);
         }
@@ -874,16 +865,7 @@ fn finish_repo_action(
     if is_active {
         // Re-issue branch lists when one was in flight before (refresh_primary_effects does not
         // cover them); request() returns true now that the flag was cleared.
-        if repo_state.loads_in_flight.request(LoadKind::Branches) {
-            effects.push(Effect::References(ReferenceEffect::LoadBranches {
-                repo_id,
-            }));
-        }
-        if repo_state.loads_in_flight.request(LoadKind::RemoteBranches) {
-            effects.push(Effect::References(ReferenceEffect::LoadRemoteBranches {
-                repo_id,
-            }));
-        }
+        append_branch_refresh_effects(repo_state, &mut effects);
 
         // Re-issue sidebar data loads (worktrees, submodules, stashes) that were
         // cancelled above; request() returns true now that the flags were cleared.

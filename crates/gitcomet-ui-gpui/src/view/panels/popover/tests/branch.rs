@@ -573,6 +573,42 @@ impl GitRepository for TrackingRepo {
     }
 
     fn push_with_output(&self) -> Result<CommandOutput> {
+        self.record("push".into());
+        Ok(CommandOutput::empty_success("git push"))
+    }
+
+    fn push_head_with_output(
+        &self,
+        request: &gitcomet_core::branch_ops::PushHead,
+    ) -> Result<CommandOutput> {
+        self.record(format!(
+            "push-head:{}:{}/{}:{}:set={}:check-default={}",
+            request.local_branch,
+            request.destination.remote,
+            request.destination.branch,
+            request
+                .local_head
+                .as_ref()
+                .map_or("current", |head| head.as_ref()),
+            request.set_upstream,
+            request.check_default_branch
+        ));
+        Ok(CommandOutput::empty_success("git push"))
+    }
+
+    fn push_with_tags(
+        &self,
+        request: &gitcomet_core::tag_push::TagPushRequest,
+    ) -> Result<CommandOutput> {
+        self.record(format!(
+            "push-tags:{}:{}/{}:{}:set={}:check-default={}",
+            request.mode.flag(),
+            request.remote,
+            request.branch,
+            request.head,
+            request.set_upstream,
+            request.check_default_branch
+        ));
         Ok(CommandOutput::empty_success("git push"))
     }
 
@@ -594,11 +630,12 @@ impl GitRepository for TrackingRepo {
         request: &gitcomet_core::branch_ops::PushBranchTo,
     ) -> Result<CommandOutput> {
         self.record(format!(
-            "push:{}:{}/{}:{}",
+            "push:{}:{}/{}:{}:check-default={}",
             request.local_branch,
             request.remote,
             request.remote_branch,
-            request.new_tip.as_ref()
+            request.new_tip.as_ref(),
+            request.check_default_branch
         ));
         Ok(CommandOutput::empty_success("git push"))
     }
@@ -669,8 +706,8 @@ impl GitRepository for TrackingRepo {
         lease: &gitcomet_core::services::ForcePushLease,
     ) -> Result<CommandOutput> {
         self.record(format!(
-            "force-push:{}/{}:{}",
-            lease.remote, lease.branch, lease.expected
+            "force-push:{}/{}:{}:check-default={}",
+            lease.remote, lease.branch, lease.expected, lease.check_default_branch
         ));
         Ok(CommandOutput::empty_success(
             "git push --force-with-lease=…",
@@ -3196,7 +3233,7 @@ mod checkout_picker {
             ),
             (
                 BranchPickerPurpose::Push,
-                "push:feat/badges:origin/review:399f41d0000000000000000000000000000000aa",
+                "push:feat/badges:origin/review:399f41d0000000000000000000000000000000aa:check-default=true",
             ),
         ] {
             let mut repo = repo_with_branches(repo_id);

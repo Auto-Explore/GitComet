@@ -857,7 +857,7 @@ fn tag_confirmation_refuses_a_branch_switch_even_at_the_same_commit(cx: &mut gpu
             state.repos[0].head_branch = Loadable::Ready("release".into());
             store.replace_snapshot_for_test(Arc::new(state.clone()));
             // The UI can still show the old branch for a frame.
-            host.submit_push_set_upstream(cx);
+            host.submit_push_set_upstream(window, cx);
             assert!(host.pending_tag_push.is_some());
             host.state = store.snapshot();
             assert!(host.tag_push_requests(cx).is_none());
@@ -865,7 +865,7 @@ fn tag_confirmation_refuses_a_branch_switch_even_at_the_same_commit(cx: &mut gpu
                 host.push_set_upstream_disabled_reason(cx),
                 Some(super::super::tag_push::CHANGED)
             );
-            host.submit_push_set_upstream(cx);
+            host.submit_push_set_upstream(window, cx);
             assert!(matches!(
                 host.popover,
                 Some(PopoverKind::PushSetUpstreamPrompt { .. })
@@ -876,7 +876,7 @@ fn tag_confirmation_refuses_a_branch_switch_even_at_the_same_commit(cx: &mut gpu
             store.replace_snapshot_for_test(Arc::new(state));
             host.state = store.snapshot();
             assert!(host.push_set_upstream_disabled_reason(cx).is_none());
-            host.submit_push_set_upstream(cx);
+            host.submit_push_set_upstream(window, cx);
             assert!(host.pending_tag_push.is_none());
             assert!(host.popover.is_none());
         });
@@ -914,13 +914,13 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
             assert!(host.push_set_upstream_disabled_reason(cx).is_none());
             state.repos[0].remotes = Loadable::Ready(Arc::new(vec![origin.clone()]));
             store.replace_snapshot_for_test(Arc::new(state.clone()));
-            host.submit_push_set_upstream(cx);
+            host.submit_push_set_upstream(window, cx);
             assert!(host.pending_tag_push.is_some());
             host.state = store.snapshot();
             assert_eq!(host.selected_push_upstream_remote(), None);
             assert!(host.tag_push_requests(cx).is_none());
             assert!(host.push_set_upstream_disabled_reason(cx).is_some());
-            host.submit_push_set_upstream(cx);
+            host.submit_push_set_upstream(window, cx);
             assert!(host.pending_tag_push.is_some());
             super::super::push_set_upstream_prompt::toggle_remote_menu(host, cx);
             assert!(host.push_upstream_remote_menu_open);
@@ -930,7 +930,7 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
             let pushed = gitcomet_core::tag_push::PushDestinations::from_urls(["/main", "/second"]);
             state.repos[0].push_destinations = Arc::new([("origin".into(), pushed)].into());
             store.replace_snapshot_for_test(Arc::new(state.clone()));
-            host.submit_push_set_upstream(cx);
+            host.submit_push_set_upstream(window, cx);
             assert!(
                 host.pending_tag_push.is_some(),
                 "push URLs changed even though the fetch URL stayed the same"
@@ -949,7 +949,7 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
             };
             state.repos[0].remotes = Loadable::Ready(Arc::new(vec![changed]));
             store.replace_snapshot_for_test(Arc::new(state));
-            host.submit_push_set_upstream(cx);
+            host.submit_push_set_upstream(window, cx);
             assert!(host.pending_tag_push.is_some());
             host.state = store.snapshot();
             assert!(host.push_set_upstream_disabled_reason(cx).is_some());

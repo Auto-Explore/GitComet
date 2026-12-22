@@ -170,6 +170,17 @@ impl GitRepository for UnpushedSubmoduleRepo {
         repo.clone()
             .ok_or_else(|| Error::new(ErrorKind::Backend("the worktree is gone".into())))
     }
+    fn push_head_with_output(
+        &self,
+        request: &gitcomet_core::branch_ops::PushHead,
+    ) -> Result<CommandOutput> {
+        self.record(format!(
+            "push {} {}/{}",
+            request.local_head.as_ref().expect("a pinned tip"),
+            request.destination.remote,
+            request.destination.branch
+        ))
+    }
     fn push_branch_to_with_output(&self, request: &PushBranchTo) -> Result<CommandOutput> {
         self.record(format!("push {}", request.new_tip))
     }
@@ -336,6 +347,8 @@ impl Fixture {
 
 fn lease() -> ForcePushLease {
     ForcePushLease {
+        check_default_branch: false,
+        expected_destinations: None,
         remote: "origin".into(),
         branch: "topic".into(),
         expected: CommitId("e".repeat(40).into()),
@@ -346,6 +359,7 @@ fn lease() -> ForcePushLease {
 
 fn after_commit_target() -> SafePushAfterCommitTarget {
     SafePushAfterCommitTarget {
+        guard: Default::default(),
         remote: "origin".into(),
         branch: "topic".into(),
         local_branch: "topic".into(),
@@ -407,8 +421,40 @@ fn every_guarded_push_stops_before_git_and_opens_the_prompt() {
     }
 }
 
+#[test]
+fn a_confirmed_push_keeps_its_tip_and_destination_through_submodule_recovery() {
+    let mut fixture = fixture();
+    let op = BranchOp::PushHead(gitcomet_core::branch_ops::PushHead {
+        previous_upstream: None,
+        check_default_branch: false,
+        local_branch: "feature".into(),
+        local_head: Some(head()),
+        destination: gitcomet_core::domain::Upstream {
+            remote: "fork".into(),
+            branch: "stable".into(),
+        },
+        expected_destinations: None,
+        set_upstream: false,
+    });
+    fixture.run_msg(Msg::BranchOp {
+        repo_id: REPO,
+        op: op.clone(),
+    });
+    assert_eq!(fixture.prompt().push, RepoCommandKind::BranchOp(op));
+    assert!(fixture.pushes().is_empty());
+    assert_eq!(fixture.state.repos[0].push_in_flight, 0);
+    fixture.answer(UnpushedSubmodulesAnswer::PushAnyway);
+    assert_eq!(
+        fixture.pushes(),
+        vec![format!("push {} fork/stable", head())]
+    );
+    assert_eq!(*fixture.checked_tips.lock().unwrap(), vec![head()]);
+    assert_eq!(fixture.state.submodule_push_override, None);
+}
+
 fn push_up_to(selected: &CommitId) -> BranchOp {
     BranchOp::Push(PushBranchTo {
+        check_default_branch: false,
         remote: "origin".into(),
         expected_destinations: None,
         remote_branch: "topic".into(),
@@ -501,6 +547,8 @@ fn a_push_with_tags_stops_before_git() {
     let push = crate::msg::TagPushCommand {
         opening,
         request: gitcomet_core::tag_push::TagPushRequest {
+            check_default_branch: false,
+            previous_upstream: None,
             mode: gitcomet_core::tag_push::TagPushMode::FollowAnnotated,
             remote: "origin".into(),
             expected_destinations: None,
@@ -627,6 +675,8 @@ fn push_anyway_that_starts_no_push_leaves_the_check_on() {
     let stale = crate::msg::TagPushCommand {
         opening: crate::model::RepoLifetime::allocate(),
         request: gitcomet_core::tag_push::TagPushRequest {
+            check_default_branch: false,
+            previous_upstream: None,
             mode: gitcomet_core::tag_push::TagPushMode::FollowAnnotated,
             remote: "origin".into(),
             expected_destinations: None,

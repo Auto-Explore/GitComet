@@ -25,6 +25,7 @@ fn fast_forward(fetch: bool) -> BranchOp {
 
 fn push(new_tip: char) -> BranchOp {
     BranchOp::Push(PushBranchTo {
+        check_default_branch: false,
         remote: "origin".into(),
         expected_destinations: None,
         remote_branch: "topic".into(),
@@ -34,6 +35,58 @@ fn push(new_tip: char) -> BranchOp {
         local_tip: commit('c'),
         set_upstream: false,
     })
+}
+
+fn confirmed_push() -> BranchOp {
+    BranchOp::PushHead(gitcomet_core::branch_ops::PushHead {
+        previous_upstream: None,
+        check_default_branch: false,
+        local_branch: "feat/work".into(),
+        local_head: Some(commit('c')),
+        destination: Upstream {
+            remote: "fork".into(),
+            branch: "trunk".into(),
+        },
+        expected_destinations: Some(gitcomet_core::tag_push::PushDestinations::from_urls([
+            "upstream",
+        ])),
+        set_upstream: false,
+    })
+}
+
+#[test]
+fn only_a_successful_head_push_clears_a_pending_force_lease() {
+    let (mut repos, ids, mut state) = setup();
+    state.repos[0].head_branch = Loadable::Ready("feat/work".into());
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::BranchOp {
+            repo_id: REPO,
+            op: confirmed_push(),
+        },
+    );
+    assert!(state.repos[0].current_branch_push_in_flight());
+    let lease = test_force_push_lease();
+    state.repos[0].pending.force_push_lease = Some(lease.clone());
+    finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        confirmed_push(),
+        Err(Error::new(ErrorKind::Backend("rejected".into()))),
+    );
+    assert!(!state.repos[0].current_branch_push_in_flight());
+    assert_eq!(state.repos[0].pending.force_push_lease, Some(lease));
+    finish(
+        &mut repos,
+        &ids,
+        &mut state,
+        confirmed_push(),
+        Ok(CommandOutput::empty_success("git push")),
+    );
+    assert_eq!(state.repos[0].pending.force_push_lease, None);
 }
 
 fn setup() -> (RepositoryRuntimes, AtomicU64, AppState) {
@@ -262,40 +315,42 @@ fn a_partial_push_names_its_commit_and_a_refusal_shows_as_the_error() {
 #[test]
 fn a_sign_in_failure_retries_the_same_request_with_the_credentials() {
     let _lock = super::super::staged_auth_test_lock();
-    let (mut repos, ids, mut state) = setup();
-    finish(
-        &mut repos,
-        &ids,
-        &mut state,
-        fast_forward(true),
-        Err(Error::new(ErrorKind::Backend(
-            "git fetch failed: fatal: could not read Username for 'https://example.com': terminal prompts disabled".into(),
-        ))),
-    );
-    let prompt = state.auth_prompt.clone().expect("a prompt");
-    assert_eq!(prompt.kind, AuthPromptKind::UsernamePassword);
-    assert_eq!(
-        prompt.operation,
-        AuthRetryOperation::RepoCommand {
-            repo_id: REPO,
-            command: RepoCommandKind::BranchOp(fast_forward(true)),
-        }
-    );
-    let effects = reduce(
-        &mut repos,
-        &ids,
-        &mut state,
-        Msg::SubmitAuthPrompt {
-            generation: prompt.generation,
-            username: Some("alice".into()),
-            secret: "token".into(),
-        },
-    );
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::BranchOp { op, auth: Some(_), .. })]
-            if *op == fast_forward(true)
-    ));
+    for expected in [fast_forward(true), confirmed_push()] {
+        let (mut repos, ids, mut state) = setup();
+        let failure =
+            "fatal: could not read Username for 'https://example.com': terminal prompts disabled";
+        finish(
+            &mut repos,
+            &ids,
+            &mut state,
+            expected.clone(),
+            Err(Error::new(ErrorKind::Backend(failure.into()))),
+        );
+        let prompt = state.auth_prompt.clone().expect("a prompt");
+        assert_eq!(prompt.kind, AuthPromptKind::UsernamePassword);
+        assert_eq!(
+            prompt.operation,
+            AuthRetryOperation::RepoCommand {
+                repo_id: REPO,
+                command: RepoCommandKind::BranchOp(expected.clone()),
+            }
+        );
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::SubmitAuthPrompt {
+                generation: prompt.generation,
+                username: Some("alice".into()),
+                secret: "token".into(),
+            },
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(RepoCommandEffect::BranchOp { op, auth: Some(_), .. })]
+                if *op == expected
+        ));
+    }
 }
 
 #[test]
@@ -432,7 +487,9 @@ fn on_branch(mut op: BranchOp, branch: &str) -> BranchOp {
     match &mut op {
         BranchOp::Push(request) => request.local_branch = branch.into(),
         BranchOp::FastForward(request) => request.branch = branch.into(),
-        BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => unreachable!(),
+        BranchOp::PushHead(_) | BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => {
+            unreachable!()
+        }
     }
     op
 }

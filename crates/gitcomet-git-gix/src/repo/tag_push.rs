@@ -30,13 +30,15 @@ impl GixRepo {
         }
         // The fetch URL shown in the sidebar can stay unchanged while Git
         // changes, adds or removes a push URL. Recheck even on auth retries.
-        if let Some(expected) = request.expected_destinations {
-            let repo = self.reopen_repo()?;
-            let current = repo.find_remote(request.remote.as_str()).ok();
-            if current.as_ref().map(super::remotes::push_destinations) != Some(expected) {
-                return Err(Error::new(ErrorKind::Backend(
-                    "The push destinations changed. Open Push again to confirm them.".into(),
-                )));
+        self.check_push_destinations(&request.remote, request.expected_destinations)?;
+        if !preview {
+            self.check_push_upstream(&request.local_branch, request.previous_upstream.as_ref())?;
+            if request.check_default_branch {
+                self.check_unconfirmed_destination(
+                    &request.local_branch,
+                    &request.remote,
+                    &request.branch,
+                )?;
             }
         }
         let mut cmd = self.git_workdir_cmd();

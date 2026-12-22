@@ -4,7 +4,10 @@ use gitcomet_core::branch_ops::{
 };
 use gitcomet_core::domain::{BranchPublication, CommitId, Upstream};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
+use gitcomet_core::services::{
+    CancellationToken, CommitPushGuard, GitBackend, GitHooks, GitRepository,
+    SafePushAfterCommitContext, SafePushAfterCommitDecision,
+};
 use gitcomet_core::test_support::git_fixture::append_config;
 use gitcomet_core::test_support::script::{install_hook, write_executable};
 use gitcomet_git_gix::GixBackend;
@@ -629,6 +632,7 @@ fn fast_forward_in_a_bare_repository_moves_its_head_branch() {
 
 fn push(fx: &Fixture, new_tip: CommitId) -> PushBranchTo {
     PushBranchTo {
+        check_default_branch: false,
         remote: "origin".into(),
         expected_destinations: None,
         remote_branch: "topic".into(),
@@ -782,6 +786,7 @@ fn first_push(fx: &Fixture) -> PushBranchTo {
     git(&fx.work, &["branch", "fresh", "main"]);
     let main = tip(&fx.work, "main");
     PushBranchTo {
+        check_default_branch: false,
         remote: "origin".into(),
         expected_destinations: None,
         remote_branch: "fresh".into(),
@@ -890,6 +895,415 @@ fn publishing_a_pending_upstream_clears_its_marker() {
     repo.push_branch_to_with_output(&request).unwrap();
     assert_eq!(tip(&fx.remote, "review/fresh"), request.new_tip);
     assert!(!git_output(&fx.work, &marker).status.success());
+}
+
+#[test]
+fn confirmed_head_push_checks_branch_tip_upstream_and_push_urls() {
+    let fx = fixture();
+    let repo = open(&fx.work);
+    git(&fx.work, &["remote", "set-head", "origin", "main"]);
+    git(
+        &fx.work,
+        &["checkout", "-qb", "feat/one", "--track", "origin/main"],
+    );
+    let old = tip(&fx.remote, "main");
+    let new = commit(&fx.work, "a.txt", "two");
+    let listing = repo
+        .list_remotes_with_push_destinations(&CancellationToken::new())
+        .unwrap();
+    assert_eq!(listing.remotes[0].default_branch.as_deref(), Some("main"));
+    let request = gitcomet_core::branch_ops::PushHead {
+        previous_upstream: None,
+        check_default_branch: false,
+        local_branch: "feat/one".into(),
+        local_head: Some(new.clone()),
+        destination: Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        expected_destinations: Some(listing.push_destinations["origin"]),
+        set_upstream: false,
+    };
+
+    let mut unconfirmed = request.clone();
+    unconfirmed.check_default_branch = true;
+    let error = repo.push_head_with_output(&unconfirmed).unwrap_err();
+    assert!(error.to_string().contains("default branch"), "{error}");
+
+    git(&fx.work, &["branch", "-u", "origin/topic"]);
+    let error = repo.push_head_with_output(&request).unwrap_err();
+    assert!(error.to_string().contains("upstream changed"), "{error}");
+    git(&fx.work, &["branch", "-u", "origin/main"]);
+    git(
+        &fx.work,
+        &[
+            "config",
+            "remote.origin.pushurl",
+            fx.other.to_str().unwrap(),
+        ],
+    );
+    let error = repo.push_head_with_output(&request).unwrap_err();
+    assert!(
+        error.to_string().contains("destinations changed"),
+        "{error}"
+    );
+    git(&fx.work, &["config", "--unset", "remote.origin.pushurl"]);
+    git(&fx.work, &["checkout", "-qb", "feat/two"]);
+    repo.push_head_with_output(&request).unwrap_err();
+    git(&fx.work, &["checkout", "-q", "feat/one"]);
+    commit(&fx.work, "b.txt", "three");
+    repo.push_head_with_output(&request).unwrap_err();
+    assert_eq!(tip(&fx.remote, "main"), old);
+    git(&fx.work, &["reset", "--hard", new.as_ref()]);
+    repo.push_head_with_output(&request).unwrap();
+    assert_eq!(tip(&fx.remote, "main"), new);
+    assert_eq!(tip(&fx.remote, "topic"), old);
+    assert_eq!(git(&fx.work, &["branch", "--show-current"]), "feat/one");
+}
+
+#[test]
+fn commit_and_push_rechecks_the_approved_destination_before_and_after_preflight() {
+    let fx = fixture();
+    let repo = open(&fx.work);
+    git(&fx.work, &["remote", "set-head", "origin", "main"]);
+    git(
+        &fx.work,
+        &["checkout", "-qb", "feat/one", "--track", "origin/main"],
+    );
+    let old = tip(&fx.remote, "main");
+    let listing = repo
+        .list_remotes_with_push_destinations(&CancellationToken::new())
+        .unwrap();
+    let expected = gitcomet_core::branch_ops::PushHead {
+        previous_upstream: None,
+        check_default_branch: false,
+        local_branch: "feat/one".into(),
+        local_head: Some(old.clone()),
+        destination: Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        expected_destinations: Some(listing.push_destinations["origin"]),
+        set_upstream: false,
+    };
+    let guard = CommitPushGuard::Expected(Arc::new(expected));
+    repo.check_commit_push(&guard).unwrap();
+    let error = error_text(repo.check_commit_push(&CommitPushGuard::CheckDefault));
+    assert!(error.contains("default branch"), "{error}");
+    let mut context = SafePushAfterCommitContext {
+        guard,
+        local_branch: Some("feat/one".into()),
+        pre_head: Some(old.clone()),
+        post_head: Some(commit(&fx.work, "a.txt", "two")),
+        amend: false,
+        hooks: GitHooks::Run,
+    };
+    git(&fx.work, &["branch", "-u", "origin/topic"]);
+    let error = error_text(repo.safe_push_after_commit(&context));
+    assert!(error.contains("destination changed"), "{error}");
+    git(&fx.work, &["branch", "-u", "origin/main"]);
+    let SafePushAfterCommitDecision::Push { target } =
+        repo.safe_push_after_commit(&context).unwrap()
+    else {
+        panic!("approved main was a fast forward");
+    };
+    git(&fx.work, &["branch", "-u", "origin/topic"]);
+    let error = error_text(repo.push_after_commit_with_output(&target));
+    assert!(error.contains("upstream changed"), "{error}");
+    git(&fx.work, &["branch", "-u", "origin/main"]);
+    context.guard = CommitPushGuard::CheckDefault;
+    let error = error_text(repo.safe_push_after_commit(&context));
+    assert!(error.contains("default branch"), "{error}");
+    assert_eq!(tip(&fx.remote, "main"), old);
+    assert_eq!(tip(&fx.remote, "topic"), old);
+}
+
+#[test]
+fn branch_and_tag_pushes_stop_when_the_destination_becomes_the_default() {
+    use gitcomet_core::tag_push::{TagPushMode, TagPushRequest};
+    let fx = fixture();
+    git(&fx.work, &["checkout", "-q", "topic"]);
+    git(&fx.work, &["branch", "-u", "origin/main"]);
+    git(&fx.work, &["remote", "set-head", "origin", "topic"]);
+    let old = tip(&fx.remote, "main");
+    let new = commit(&fx.work, "a.txt", "two");
+    git(&fx.work, &["tag", "v2"]);
+    let mut branch = push(&fx, new.clone());
+    branch.remote_branch = "main".into();
+    branch.check_default_branch = true;
+    let mut tags = TagPushRequest {
+        check_default_branch: true,
+        mode: TagPushMode::All,
+        local_branch: branch.local_branch.clone(),
+        head: new.clone(),
+        remote: branch.remote.clone(),
+        branch: branch.remote_branch.clone(),
+        expected_destinations: None,
+        previous_upstream: Some(Upstream {
+            remote: branch.remote.clone(),
+            branch: branch.remote_branch.clone(),
+        }),
+        set_upstream: false,
+    };
+    let repo = open(&fx.work);
+    git(&fx.work, &["remote", "set-head", "origin", "main"]);
+    let error = error_text(repo.push_branch_to_with_output(&branch));
+    assert!(error.contains("default branch"), "{error}");
+    let error = error_text(repo.push_with_tags(&tags));
+    assert!(error.contains("default branch"), "{error}");
+    assert_eq!(tip(&fx.remote, "main"), old);
+    assert_eq!(git(&fx.remote, &["tag", "-l"]), "");
+
+    branch.check_default_branch = false;
+    repo.push_branch_to_with_output(&branch).unwrap();
+    tags.check_default_branch = false;
+    repo.push_with_tags(&tags).unwrap();
+    assert_eq!(tip(&fx.remote, "main"), new);
+    assert_eq!(tip(&fx.remote, "v2"), new);
+}
+
+#[test]
+fn a_force_push_to_a_differently_named_upstream_refuses_a_changed_tracking_branch() {
+    let fx = fixture();
+    git(&fx.work, &["remote", "set-head", "origin", "topic"]);
+    git(
+        &fx.work,
+        &["checkout", "-qb", "feat/one", "--track", "origin/main"],
+    );
+    let old = tip(&fx.remote, "main");
+    let mut lease = gitcomet_core::services::ForcePushLease {
+        check_default_branch: true,
+        local_branch: "feat/one".into(),
+        local_head: commit(&fx.work, "a.txt", "two"),
+        remote: "origin".into(),
+        branch: "main".into(),
+        expected: old.clone(),
+        expected_destinations: None,
+    };
+    let repo = open(&fx.work);
+    git(&fx.work, &["remote", "set-head", "origin", "main"]);
+    let error = error_text(repo.push_force_with_lease_with_output(&lease));
+    assert!(error.contains("default branch"), "{error}");
+    lease.check_default_branch = false;
+    git(&fx.work, &["branch", "-u", "origin/topic"]);
+    let error = error_text(repo.push_force_with_lease_with_output(&lease));
+    assert!(error.contains("upstream changed"), "{error}");
+    assert_eq!(tip(&fx.remote, "main"), old);
+    git(&fx.work, &["branch", "-u", "origin/main"]);
+    repo.push_force_with_lease_with_output(&lease).unwrap();
+    assert_eq!(tip(&fx.remote, "main"), lease.local_head);
+    assert_eq!(tip(&fx.remote, "topic"), old);
+}
+
+#[test]
+fn confirmed_first_push_sets_only_the_selected_upstream() {
+    let fx = fixture();
+    git(&fx.work, &["checkout", "-qb", "feat/first"]);
+    let request = gitcomet_core::branch_ops::PushHead {
+        previous_upstream: None,
+        check_default_branch: false,
+        local_branch: "feat/first".into(),
+        local_head: Some(commit(&fx.work, "a.txt", "two")),
+        destination: Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        expected_destinations: None,
+        set_upstream: true,
+    };
+    let repo = open(&fx.work);
+    let old = tip(&fx.remote, "main");
+    git(&fx.work, &["branch", "-u", "origin/topic"]);
+    let error = repo.push_head_with_output(&request).unwrap_err();
+    assert!(error.to_string().contains("upstream changed"), "{error}");
+    assert_eq!(tip(&fx.remote, "main"), old);
+    assert_eq!(
+        git(&fx.work, &["rev-parse", "--abbrev-ref", "@{u}"]),
+        "origin/topic"
+    );
+    git(&fx.work, &["branch", "--unset-upstream"]);
+    repo.push_head_with_output(&request).unwrap();
+    assert_eq!(Some(tip(&fx.remote, "main")), request.local_head);
+    assert_eq!(
+        git(&fx.work, &["rev-parse", "--abbrev-ref", "@{u}"]),
+        "origin/main"
+    );
+}
+
+#[test]
+fn a_first_push_names_upstream_settings_that_are_not_a_remote_branch() {
+    let fx = fixture();
+    let request = first_push(&fx);
+    git(&fx.work, &["branch", "--set-upstream-to=main", "fresh"]);
+    assert_eq!(git(&fx.work, &["config", "branch.fresh.remote"]), ".");
+    let error = error_text(open(&fx.work).push_branch_to_with_output(&request));
+    assert_eq!(
+        error,
+        "This branch tracks something other than a remote branch. Set its upstream branch first."
+    );
+    assert!(
+        !git_output(&fx.remote, &["rev-parse", "--verify", "refs/heads/fresh"])
+            .status
+            .success()
+    );
+    assert_eq!(git(&fx.work, &["config", "branch.fresh.remote"]), ".");
+}
+
+#[test]
+fn a_first_push_publishes_a_branch_the_fetch_mapping_leaves_out() {
+    let fx = fixture();
+    let request = first_push(&fx);
+    git(
+        &fx.work,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    );
+    open(&fx.work).push_branch_to_with_output(&request).unwrap();
+    assert_eq!(tip(&fx.remote, "fresh"), request.new_tip);
+    assert_eq!(git(&fx.work, &["config", "branch.fresh.remote"]), "origin");
+    assert_eq!(
+        git(&fx.work, &["config", "branch.fresh.merge"]),
+        "refs/heads/fresh"
+    );
+}
+
+#[test]
+fn an_unmapped_push_still_refuses_a_remote_branch_it_did_not_expect() {
+    let fx = fixture();
+    let mut request = first_push(&fx);
+    request.remote_branch = "topic".into();
+    let newer = commit(&fx.work, "b.txt", "two");
+    git(&fx.work, &["branch", "-f", "fresh", newer.as_ref()]);
+    request.new_tip = newer.clone();
+    request.local_tip = newer;
+    let old = tip(&fx.remote, "topic");
+    git(
+        &fx.work,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    );
+    assert!(open(&fx.work).push_branch_to_with_output(&request).is_err());
+    assert_eq!(tip(&fx.remote, "topic"), old);
+}
+
+#[test]
+fn a_first_push_saves_the_upstream_when_the_branch_moves_during_the_push() {
+    let fx = fixture();
+    let request = first_push(&fx);
+    let newer = commit(&fx.work, "b.txt", "two");
+    fs::create_dir_all(fx.work.join(".git/hooks")).unwrap();
+    install_hook(
+        &fx.work,
+        "pre-push",
+        &format!("#!/bin/sh\ngit update-ref refs/heads/fresh {newer}\n"),
+    );
+    let output = open(&fx.work).push_branch_to_with_output(&request).unwrap();
+    assert_eq!(tip(&fx.work, "fresh"), newer);
+    assert_eq!(tip(&fx.remote, "fresh"), request.new_tip);
+    assert_eq!(
+        git(&fx.work, &["config", "branch.fresh.merge"]),
+        "refs/heads/fresh"
+    );
+    assert!(
+        !output
+            .stderr
+            .contains("unable to write upstream branch configuration"),
+        "{}",
+        output.stderr
+    );
+}
+
+/// The fetch and the checkout's merge are two commands. A filter that
+/// downloads content during the merge needs the same sign-in as the fetch.
+#[cfg(unix)]
+#[test]
+fn fetch_and_fast_forward_shares_staged_credentials_with_the_linked_checkout() {
+    use gitcomet_core::auth::{GitAuthKind, ScopedStagedGitAuth, StagedGitAuth};
+    let fx = fixture();
+    let linked = checkout_topic(&fx);
+    git(
+        &fx.work,
+        &[
+            "config",
+            "filter.signin.smudge",
+            r#"sh -c 'secret=$("$GIT_ASKPASS" "Password:" 2>/dev/null); [ "$secret" = "ff-test-secret" ] || exit 1; cat'"#,
+        ],
+    );
+    git(&fx.work, &["config", "filter.signin.required", "true"]);
+    git(&fx.other, &["checkout", "-q", "topic"]);
+    fs::write(fx.other.join(".gitattributes"), "*.bin filter=signin\n").unwrap();
+    git(&fx.other, &["add", ".gitattributes"]);
+    let remote_tip = commit(&fx.other, "b.bin", "payload");
+    git(&fx.other, &["push", "-q", "origin", "topic"]);
+    let mut request = fast_forward(&fx, true);
+    request.expected_worktree = Some(linked.clone());
+    let repo = open(&fx.work);
+    let _auth_lock = crate::auth_test_lock();
+    let _auth = ScopedStagedGitAuth::stage(StagedGitAuth {
+        challenge: None,
+        kind: GitAuthKind::UsernamePassword,
+        username: Some("test".into()),
+        secret: "ff-test-secret".into(),
+    });
+    let update = repo.prepare_branch_fast_forward(&request).unwrap();
+    update().unwrap();
+    assert_eq!(tip(&linked, "HEAD"), remote_tip);
+    assert_eq!(fs::read_to_string(linked.join("b.bin")).unwrap(), "payload");
+}
+
+fn head_push(local_head: Option<CommitId>) -> gitcomet_core::branch_ops::PushHead {
+    gitcomet_core::branch_ops::PushHead {
+        previous_upstream: None,
+        check_default_branch: false,
+        local_branch: "main".into(),
+        local_head,
+        destination: Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        expected_destinations: None,
+        set_upstream: false,
+    }
+}
+
+#[test]
+fn an_unpinned_head_push_publishes_a_commit_made_after_the_request() {
+    let fx = fixture();
+    let repo = open(&fx.work);
+    let request = head_push(None);
+    let newer = commit(&fx.work, "a.txt", "two");
+    repo.push_head_with_output(&request).unwrap();
+    assert_eq!(tip(&fx.remote, "main"), newer);
+
+    commit(&fx.work, "a.txt", "three");
+    git(&fx.work, &["checkout", "-q", "topic"]);
+    let error = error_text(repo.push_head_with_output(&request));
+    assert!(error.contains("current branch is topic"), "{error}");
+    assert_eq!(tip(&fx.remote, "main"), newer);
+}
+
+#[test]
+fn a_commit_and_push_plan_holds_after_another_commit_on_the_branch() {
+    let fx = fixture();
+    let repo = open(&fx.work);
+    let stale = tip(&fx.work, "main");
+    commit(&fx.work, "a.txt", "two");
+    repo.check_commit_push(&CommitPushGuard::Expected(Arc::new(head_push(None))))
+        .unwrap();
+    let error = error_text(
+        repo.check_commit_push(&CommitPushGuard::Expected(Arc::new(head_push(Some(stale))))),
+    );
+    assert!(error.contains("stale Commit & Push"), "{error}");
+    git(&fx.work, &["checkout", "-q", "topic"]);
+    let error =
+        error_text(repo.check_commit_push(&CommitPushGuard::Expected(Arc::new(head_push(None)))));
+    assert!(error.contains("current branch is topic"), "{error}");
 }
 
 #[test]

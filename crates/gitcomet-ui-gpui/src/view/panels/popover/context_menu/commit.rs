@@ -410,7 +410,7 @@ fn model_with_header(
         }),
     });
     let actions = repo
-        .map(|repo| commit_actions(repo, commit_id))
+        .map(|repo| commit_actions(repo, &this.state.large_file_settings, commit_id))
         .unwrap_or_default();
     items.extend(actions.push.map(|offer| push_up_to_entry(repo_id, offer)));
     let current_branch = super::super::merge_commit_confirm::merge_commit_destination_label(repo);
@@ -543,7 +543,7 @@ mod tests {
     fn head_commit_is_its_own_ancestor() {
         let repo = with_log(repo_state(), "a", vec![commit("a", &[])]);
 
-        assert!(commit_actions(&repo, &CommitId("a".into())).in_head);
+        assert!(commit_actions(&repo, &Default::default(), &CommitId("a".into())).in_head);
     }
 
     #[test]
@@ -555,7 +555,7 @@ mod tests {
             vec![commit("c", &["b"]), commit("b", &["a"]), commit("a", &[])],
         );
 
-        assert!(commit_actions(&repo, &CommitId("a".into())).in_head);
+        assert!(commit_actions(&repo, &Default::default(), &CommitId("a".into())).in_head);
     }
 
     #[test]
@@ -567,14 +567,14 @@ mod tests {
             vec![commit("b", &["a"]), commit("a", &[])],
         );
 
-        assert!(!commit_actions(&repo, &CommitId("x".into())).in_head);
+        assert!(!commit_actions(&repo, &Default::default(), &CommitId("x".into())).in_head);
     }
 
     #[test]
     fn no_head_commit_is_not_ancestor() {
         let repo = repo_state();
 
-        assert!(!commit_actions(&repo, &CommitId("a".into())).in_head);
+        assert!(!commit_actions(&repo, &Default::default(), &CommitId("a".into())).in_head);
     }
 
     #[test]
@@ -585,7 +585,7 @@ mod tests {
             vec![commit("c", &["b"]), commit("b", &[])],
         );
 
-        assert!(commit_actions(&repo, &CommitId("b".into())).in_head);
-        assert!(!commit_actions(&repo, &CommitId("missing".into())).in_head);
+        assert!(commit_actions(&repo, &Default::default(), &CommitId("b".into())).in_head);
+        assert!(!commit_actions(&repo, &Default::default(), &CommitId("missing".into())).in_head);
     }
 }

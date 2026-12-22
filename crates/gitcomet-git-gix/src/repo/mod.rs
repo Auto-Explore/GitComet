@@ -2197,6 +2197,19 @@ impl GitRepository for GixRepo {
         update()
     }
 
+    fn check_commit_push(&self, guard: &gitcomet_core::services::CommitPushGuard) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.check_commit_push_impl(guard)
+    }
+
+    fn push_head_with_output(
+        &self,
+        request: &gitcomet_core::branch_ops::PushHead,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.push_head_impl(request)
+    }
+
     fn push_branch_to_with_output(
         &self,
         request: &gitcomet_core::branch_ops::PushBranchTo,

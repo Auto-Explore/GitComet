@@ -65,6 +65,7 @@ pub struct SharedRepositoryPreferences {
         skip_serializing_if = "Option::is_none"
     )]
     pub custom_name: Option<String>,
+    pub warn_on_default_branch_push: bool,
     #[serde(with = "history_mode_serde")]
     pub history_mode: HistoryMode,
     pub pinned_items: BTreeSet<String>,
@@ -83,6 +84,7 @@ impl Default for SharedRepositoryPreferences {
     fn default() -> Self {
         Self {
             custom_name: None,
+            warn_on_default_branch_push: true,
             history_mode: HistoryMode::default(),
             pinned_items: BTreeSet::new(),
             collapsed_items: BTreeSet::new(),
@@ -99,6 +101,7 @@ impl Default for SharedRepositoryPreferences {
 #[derive(Clone, Debug)]
 pub enum RepositoryPreferenceUpdate {
     CustomName(Option<String>),
+    WarnOnDefaultBranchPush(bool),
     HistoryMode(HistoryMode),
     Pin {
         key: String,
@@ -145,6 +148,9 @@ impl SharedRepositoryPreferences {
         match update {
             RepositoryPreferenceUpdate::CustomName(name) => {
                 self.custom_name = name.as_deref().and_then(normalize_custom_name)
+            }
+            RepositoryPreferenceUpdate::WarnOnDefaultBranchPush(enabled) => {
+                self.warn_on_default_branch_push = *enabled;
             }
             RepositoryPreferenceUpdate::HistoryMode(mode) => self.history_mode = *mode,
             RepositoryPreferenceUpdate::Pin { key, pinned } => {

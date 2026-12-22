@@ -1100,6 +1100,7 @@ fn cancelled_action_uses_its_inner_log_refresh_without_an_extra_head_query() {
             InternalMsg::CommitFinished {
                 shelve: None,
                 request: crate::model::CommitRequest {
+                    push_plan: None,
                     message: String::new(),
                     amend: false,
                     push_after_commit: false,

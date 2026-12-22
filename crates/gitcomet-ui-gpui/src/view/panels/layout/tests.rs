@@ -454,11 +454,15 @@ fn commit_options_carry_the_hook_choice_to_commit_and_amend() {
                 } else {
                     GitHooks::Run
                 };
-                match options.msg(repo_id, "message".to_string(), None, None) {
+                match options
+                    .submission(repo_id, "message".to_string(), None, None)
+                    .into_message()
+                {
                     Msg::Commit {
                         repo_id: id,
                         request:
                             gitcomet_state::model::CommitRequest {
+                                push_plan: None,
                                 message,
                                 amend: sent_amend,
                                 push_after_commit,
@@ -477,7 +481,7 @@ fn commit_options_carry_the_hook_choice_to_commit_and_amend() {
                 };
                 assert!(
                     matches!(
-                        options.msg(repo_id, "message".to_string(), Some(shelve.clone()), None),
+                        options.submission(repo_id, "message".to_string(), Some(shelve.clone()), None).into_message(),
                         Msg::CommitShelvingSubmodules { shelve: sent, .. } if sent == shelve
                     ),
                     "{options:?}"

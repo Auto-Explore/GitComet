@@ -947,12 +947,19 @@ fn append_history_and_branch_effects(
     repo_state: &mut RepoState,
     effects: &mut impl EffectAccumulator,
 ) {
-    let repo_id = repo_state.id;
     let log_request = refresh_log_request(repo_state);
     if let Some(effect) = request_log_effect(repo_state, log_request) {
         repo_state.set_log_loading_more(false);
         effects.push_effect(effect);
     }
+    append_branch_refresh_effects(repo_state, effects);
+}
+
+pub(super) fn append_branch_refresh_effects(
+    repo_state: &mut RepoState,
+    effects: &mut impl EffectAccumulator,
+) {
+    let repo_id = repo_state.id;
     if repo_state.loads_in_flight.request(LoadKind::Branches) {
         effects.push_effect(Effect::References(ReferenceEffect::LoadBranches {
             repo_id,
@@ -1343,7 +1350,9 @@ fn branch_op_summary(op: &crate::msg::BranchOp, output: &CommandOutput) -> Strin
             "Branch {}: Fast-forwarded to {}/{}",
             request.branch, request.upstream.remote, request.upstream.branch
         ),
-        BranchOp::Push(_) => format!("{}: {}", op.detail(), push_outcome_or(output, "Pushed")),
+        BranchOp::Push(_) | BranchOp::PushHead(_) => {
+            format!("{}: {}", op.detail(), push_outcome_or(output, "Pushed"))
+        }
     }
 }
 

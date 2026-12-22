@@ -268,17 +268,21 @@ pub(super) fn annex_adjusted_refusal(
     annex_refusal(inputs, state, repo_id, action, ADJUSTED_CONTENT)
 }
 
-/// A push or fast-forward of a named adjusted branch is as unsafe as the
-/// current branch's, whichever branch HEAD is on.
-pub(super) fn annex_adjusted_branch_op_refusal(
+/// A push of an adjusted HEAD goes through git-annex. A push or fast-forward
+/// of a named adjusted branch is as unsafe as the current branch's, whichever
+/// branch HEAD is on, so it is refused.
+pub(super) fn annex_adjusted_branch_op(
     inputs: &ReducerInputs,
+    repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
     op: &crate::msg::BranchOp,
 ) -> Option<Vec<Effect>> {
     use crate::msg::BranchOp;
     let (branch, action) = match op {
-        BranchOp::Push(request) => (&request.local_branch, "Push"),
+        BranchOp::PushHead(_) => return annex_takeover(inputs, repos, state, repo_id, false),
+        BranchOp::Push(request) if request.partial() => (&request.local_branch, "Push up to here"),
+        BranchOp::Push(request) => (&request.local_branch, "Push branch"),
         BranchOp::FastForward(request) => (&request.branch, "Fast-forward"),
         BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => return None,
     };
@@ -902,6 +906,11 @@ pub(super) fn commit_finished(
             state,
             repo_id,
             SafePushAfterCommitContext {
+                guard: request
+                    .push_plan
+                    .as_ref()
+                    .map(|plan| plan.guard(repo_id))
+                    .unwrap_or_default(),
                 amend: request.amend,
                 local_branch: outcome.local_branch,
                 pre_head: outcome.pre_head,
@@ -922,8 +931,9 @@ pub(super) fn push_after_commit_of(
     repo_id: RepoId,
     context: SafePushAfterCommitContext,
 ) -> Vec<Effect> {
-    annex_takeover(inputs, repos, state, repo_id, false)
-        .unwrap_or_else(|| actions_emit_effects::safe_push_after_commit(state, repo_id, context))
+    annex_takeover(inputs, repos, state, repo_id, false).unwrap_or_else(|| {
+        actions_emit_effects::safe_push_after_commit(state, repo_id, context, false)
+    })
 }
 
 pub(super) fn safe_push_after_commit_finished(

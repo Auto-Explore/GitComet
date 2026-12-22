@@ -671,6 +671,7 @@ fn an_operation_that_closes_the_diff_ends_the_stream() {
                 shelve: None,
                 repo_id: REPO,
                 request: crate::model::CommitRequest {
+                    push_plan: None,
                     message: "commit".to_string(),
                     amend: false,
                     push_after_commit: false,

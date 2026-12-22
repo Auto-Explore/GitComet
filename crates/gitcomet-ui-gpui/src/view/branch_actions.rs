@@ -61,8 +61,39 @@ impl<'a> BranchActions<'a> {
         self.local?.upstream.as_ref()
     }
 
+    pub fn configured_upstream(&self) -> Option<&'a Upstream> {
+        self.local?.configured_upstream()
+    }
+
     pub fn has_live_upstream(&self) -> bool {
         upstream_is_live(self.repo, self.upstream())
+    }
+
+    pub fn default_branch_push_warning(&self) -> Option<gpui::SharedString> {
+        let local = self.local?;
+        let upstream = local.configured_upstream()?;
+        if self.annex
+            || !self.repo.warns_on_default_branch_push(
+                &local.name,
+                &upstream.remote,
+                &upstream.branch,
+            )
+        {
+            return None;
+        }
+        let target = format!("{}/{}", upstream.remote, upstream.branch);
+        let message = if local.upstream.is_some() {
+            format!(
+                "{} tracks {target}, the remote’s default branch.",
+                local.name
+            )
+        } else {
+            format!(
+                "The upstream for {} is {target}, the remote’s default branch. The local tracking ref is missing.",
+                local.name
+            )
+        };
+        Some(format!("{message}\nYou can disable this warning in Repository Settings.").into())
     }
 
     /// Why a named branch cannot be pulled into the checked-out one now.
@@ -167,12 +198,15 @@ impl<'a> BranchActions<'a> {
                 && destination.local.name == original.local_branch
                 && destination.local.target == original.head
                 && destination.configure == original.set_upstream
+                && destination.local.configured_upstream() == original.previous_upstream.as_ref()
         })
     }
 
     pub fn tag_request(&self, mode: TagPushMode) -> Option<TagPushRequest> {
         let destination = self.tag_destination().ok()?;
         Some(TagPushRequest {
+            check_default_branch: false,
+            previous_upstream: destination.local.configured_upstream().cloned(),
             mode,
             remote: destination.remote.to_owned(),
             expected_destinations: self.repo.push_destinations.get(destination.remote).copied(),

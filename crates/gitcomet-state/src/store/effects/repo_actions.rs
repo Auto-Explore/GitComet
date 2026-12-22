@@ -8,7 +8,8 @@ use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
 use gitcomet_core::git_flow::branch_keys::{clear_branch_keys, move_branch_keys};
 use gitcomet_core::services::{
-    CancellationToken, CheckoutRemoteBranchMode, GitBackend, GitHooks, GitRepository,
+    CancellationToken, CheckoutRemoteBranchMode, CommitPushGuard, GitBackend, GitHooks,
+    GitRepository,
 };
 use gitcomet_core::submodule_checkout::{SubmoduleCheckoutPolicy, SubmoduleCheckoutReport};
 use std::path::{Path, PathBuf};
@@ -1184,6 +1185,12 @@ pub(super) fn schedule_commit(
     let context = commit_context(&request.message, request.hooks);
     let (message, amend, hooks) = (request.message.clone(), request.amend, request.hooks);
     let finished_shelve = shelve.as_ref().map(|(_, shelve)| shelve.clone());
+    let push_plan = request.push_plan.clone();
+    let parent = push_plan
+        .as_ref()
+        .and_then(|plan| plan.parent.as_ref())
+        .and_then(|tab| repos.repository(&tab.repo_id))
+        .cloned();
     let stranded_tx = msg_tx.clone();
     schedule_repo_action_with_result(
         executor,
@@ -1193,6 +1200,17 @@ pub(super) fn schedule_commit(
         if amend { "Amend commit" } else { "Commit" },
         context,
         move |repo| {
+            if let Some(plan) = &push_plan {
+                repo.check_commit_push(&plan.current.guard)?;
+                if let Some(tab) = &plan.parent
+                    && tab.guard != CommitPushGuard::Disabled
+                {
+                    parent
+                        .as_ref()
+                        .ok_or_else(|| missing_repo_error(tab.repo_id))?
+                        .check_commit_push(&tab.guard)?;
+                }
+            }
             let report_stranded = |message: String| {
                 send_or_log(
                     &stranded_tx,
@@ -1246,7 +1264,7 @@ pub(super) fn schedule_record_submodule_commit(
 ) {
     use crate::model::SubmoduleRecord;
     let (label, context) = match &record {
-        SubmoduleRecord::New { message } => ("Commit", commit_context(message, hooks)),
+        SubmoduleRecord::New { message, .. } => ("Commit", commit_context(message, hooks)),
         SubmoduleRecord::Amend { .. } => ("Amend commit", Some(path.display().to_string())),
     };
     schedule_repo_action_with_result(
@@ -1257,10 +1275,12 @@ pub(super) fn schedule_record_submodule_commit(
         label,
         context,
         move |repo| match record {
-            SubmoduleRecord::New { message } => {
+            SubmoduleRecord::New { message, guard } => {
+                repo.check_commit_push(&guard)?;
                 repo.record_submodule_commit(&path, &message, identity.as_ref(), hooks)
             }
-            SubmoduleRecord::Amend { expected } => {
+            SubmoduleRecord::Amend { expected, guard } => {
+                repo.check_commit_push(&guard)?;
                 repo.amend_submodule_record(&path, &expected, identity.as_ref(), hooks)
             }
         },

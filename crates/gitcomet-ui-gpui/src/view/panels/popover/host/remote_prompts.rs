@@ -238,9 +238,11 @@ impl PopoverHost {
 
     pub(in crate::view::panels::popover) fn submit_push_set_upstream(
         &mut self,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(kind @ PopoverKind::PushSetUpstreamPrompt { .. }) = self.popover.clone() else {
+        let Some(kind @ PopoverKind::PushSetUpstreamPrompt { repo_id, .. }) = self.popover.clone()
+        else {
             return;
         };
         if self.push_set_upstream_disabled_reason(cx).is_some() {
@@ -296,7 +298,8 @@ impl PopoverHost {
             };
             message
         };
-        self.store.dispatch(message);
-        self.close_popover(cx);
+        if !self.submit_push(repo_id, message, window, cx) {
+            self.close_popover(cx);
+        }
     }
 }

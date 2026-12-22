@@ -678,6 +678,53 @@ explanation.
 - The minimized sidebar's section popovers open no details, and neither does
   a row held at the top or bottom edge of the list.
 
+## Pushing to a remote’s default branch
+
+A warning triangle replaces the up arrow on **Push** when your current
+branch tracks the remote’s default branch under a different name. Hover
+over **Push** to see the warning along with the usual push details.
+
+For example, if the default on `team` is `release/stable`, GitComet warns
+when `feat/login` tracks `team/release/stable`. A local `release/stable`
+tracking that same branch needs no warning.
+
+GitComet reads the default Git has recorded locally for that remote, in
+this case `refs/remotes/team/HEAD`. The indicator updates when you change
+the upstream or run `git remote set-head` outside GitComet.
+If the local tracking ref goes missing, the triangle still identifies
+the configured upstream. If Git has no default recorded, pushes work
+as usual.
+
+Before pushing, check the source and destination in the confirmation.
+This also applies to **Push branch**, **Push up to here**, pushes with tags,
+and the destination you choose when setting an upstream and pushing for
+the first time. Setting an upstream without pushing needs no confirmation.
+**Force push with lease** includes the warning in its existing dialog.
+If the destination changes while a confirmation is open, GitComet stops
+the push. It also checks again on retry in case the destination became
+the default while you were signing in. Review the destination and start
+the push again if GitComet reports a change.
+
+A confirmed push publishes the branch tip you approved. If the branch has
+new commits by then, GitComet stops and asks you to open Push again. A push
+that needs no confirmation publishes the tip the branch has when it runs.
+
+**Commit & Push** and **Amend & Push** ask before creating a commit.
+Cancel keeps your message, staged changes and any unshelved submodule
+changes in place. If you also record the submodule in its parent, one
+dialog lists each default branch that needs confirmation. Cancel stops
+both commits. On approval GitComet pushes the submodule first, then its
+parent. Each repository uses its own warning setting.
+
+If a hook or another Git operation changes a confirmed destination after
+the commit, GitComet leaves the commit local. Check the upstream before
+pushing again.
+
+To turn off the triangle and these confirmations for this clone, clear
+**Warn before pushing to the default branch** in
+[Repository Settings → General](repository-settings.md#general).
+The force-push dialog still appears.
+
 ## Push with tags
 
 The Push dropdown has two additional actions:
@@ -729,10 +776,17 @@ If saving fails, the commits are already on the remote. Use **Set upstream
 branch** to finish linking the branch. If a previously configured upstream
 has disappeared, use **Change upstream branch** to switch or unlink it.
 
+A branch that tracks a local branch or a URL has no upstream GitComet can
+push to. Use **Change upstream branch** to pick a remote branch first.
+When the remote's fetch mapping leaves the branch out, such as in a
+single-branch clone, GitComet has no tracking ref to compare. The push
+then succeeds only if the remote has no branch of that name yet.
+
 To publish only part of the current branch, right-click one of its commits in
 the history and choose **Push up to here**. GitComet pushes that commit and
 its ancestors and keeps newer commits local, so you can finish them before
-anyone sees them. Merge commits work too.
+anyone sees them. Merge commits work too. The entry is disabled on an
+[adjusted git-annex branch](git-annex.md#adjusted-branches).
 
 Both pushes refuse to drop commits. When the loaded history shows that a
 commit is already published or that the remote has commits the push would

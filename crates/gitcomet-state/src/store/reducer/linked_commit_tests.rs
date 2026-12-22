@@ -43,6 +43,7 @@ fn state() -> AppState {
 
 fn request(message: &str, push: bool) -> CommitRequest {
     CommitRequest {
+        push_plan: None,
         message: message.into(),
         amend: false,
         push_after_commit: push,
@@ -202,7 +203,7 @@ fn a_committed_submodule_is_recorded_in_the_parent_alone() {
         [Effect::RecordSubmoduleCommit {
             repo_id: PARENT,
             path,
-            record: SubmoduleRecord::New { message },
+            record: SubmoduleRecord::New { message, guard: gitcomet_core::services::CommitPushGuard::Disabled },
             hooks: GitHooks::Skip,
             identity: None,
         }] if path == Path::new("vendor/lib") && message == "Update vendor/lib: Fix x"
@@ -433,7 +434,7 @@ fn a_rebased_submodule_is_recorded_again_before_pushing() {
         effects.as_slice(),
         [Effect::RecordSubmoduleCommit {
             repo_id: PARENT,
-            record: SubmoduleRecord::Amend { expected },
+            record: SubmoduleRecord::Amend { expected, guard: gitcomet_core::services::CommitPushGuard::Disabled },
             ..
         }] if expected.0.as_ref() == "p1"
     ));
@@ -509,6 +510,7 @@ fn the_unpushed_submodule_guard_on_the_parent_push_keeps_the_plan_until_dismisse
     ));
     let push = RepoCommandKind::PushAfterCommit {
         target: gitcomet_core::services::SafePushAfterCommitTarget {
+            guard: Default::default(),
             remote: "origin".into(),
             branch: "main".into(),
             local_branch: "main".into(),

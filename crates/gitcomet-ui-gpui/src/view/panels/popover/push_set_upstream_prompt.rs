@@ -296,8 +296,8 @@ pub(super) fn panel(
                     .disabled_reason(disabled_reason)
                     .separated_end_slot(super::hotkey_hint(theme, "push_upstream_go_hint", "Enter"))
                     .style(components::ButtonStyle::Filled)
-                    .on_click(theme, cx, |this, _e, _w, cx| {
-                        this.submit_push_set_upstream(cx);
+                    .on_click(theme, cx, |this, _e, window, cx| {
+                        this.submit_push_set_upstream(window, cx);
                     }),
                 ),
         )

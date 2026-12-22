@@ -90,9 +90,7 @@ pub(super) fn panel(
                 shelve: shelve.clone(),
             };
             this.close_popover_and_restore_focus(window, cx);
-            cx.defer(move |cx| {
-                let _ = root_view.request(request, None, cx);
-            });
+            root_view.defer_window_request(request, window, cx);
         }
     };
     let shelve = SubmoduleShelve {

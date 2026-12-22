@@ -290,6 +290,7 @@ fn commit_and_push_preflight_reaps_automatic_transport_before_fetching_its_targe
     fixture.store.dispatch(Msg::SafePushAfterCommit {
         repo_id: fixture.repo_id,
         context: gitcomet_core::services::SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: false,
             local_branch: Some("main".into()),
             pre_head: Some(head.clone()),

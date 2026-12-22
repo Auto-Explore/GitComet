@@ -20,6 +20,8 @@ fn running_removals(state: &AppState) -> Vec<PathBuf> {
 
 fn test_force_push_lease() -> gitcomet_core::services::ForcePushLease {
     gitcomet_core::services::ForcePushLease {
+        check_default_branch: false,
+        expected_destinations: None,
         remote: "origin".to_string(),
         branch: "main".to_string(),
         expected: CommitId("1111111111111111111111111111111111111111".into()),

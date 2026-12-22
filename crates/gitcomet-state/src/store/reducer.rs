@@ -1785,10 +1785,7 @@ fn reduce_inner(
             linked_commit::answer_push_prompt(inputs, repos, state, prompt, choice)
         }
         Msg::SafePushAfterCommit { repo_id, context } => {
-            match annex_takeover(inputs, repos, state, repo_id, false) {
-                Some(effects) => effects,
-                None => actions_emit_effects::safe_push_after_commit(state, repo_id, context),
-            }
+            auth::push_after_commit_of(inputs, repos, state, repo_id, context)
         }
         Msg::Fetch(crate::msg::FetchMsg::All { repo_id }) => {
             actions_emit_effects::fetch_all(repos, state, repo_id)
@@ -2053,10 +2050,7 @@ fn reduce_inner(
             name,
         } => actions_emit_effects::delete_remote_tag(repos, state, repo_id, remote, name),
         Msg::BranchOp { repo_id, op } => {
-            match auth::annex_adjusted_branch_op_refusal(inputs, state, repo_id, &op) {
-                Some(effects) => effects,
-                None => actions_emit_effects::branch_op(repos, state, repo_id, op),
-            }
+            actions_emit_effects::branch_op(inputs, repos, state, repo_id, op)
         }
         Msg::AddRemote { repo_id, name, url } => {
             begin_local_action(state, repo_id);

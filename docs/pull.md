@@ -73,7 +73,8 @@ different branches first.
 
 Your current worktree stays as it is. You can keep editing during the
 fetch. If the target worktree has changes when the fetch finishes, GitComet
-stops before updating its files.
+stops before updating its files. One sign-in covers the fetch and any content
+the merge downloads, such as Git LFS files.
 
 Submodules in the target worktree follow their new commits as they do after
 a pull there, unless you turned that setting off. GitComet reports an error

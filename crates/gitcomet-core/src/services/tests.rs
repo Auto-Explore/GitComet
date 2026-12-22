@@ -160,6 +160,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     let repo = UnconfiguredRepository::new("/tmp/provided-defaults");
     let commit = CommitId("abc123".into());
     let safe_push_target = SafePushAfterCommitTarget {
+        guard: Default::default(),
         remote: "origin".to_string(),
         branch: "main".to_string(),
         local_branch: "main".to_string(),
@@ -326,6 +327,7 @@ fn backends_that_cannot_skip_hooks_refuse_instead_of_running_them() {
 
     let repo = UnconfiguredRepository::new("/tmp/hook-defaults");
     let target = SafePushAfterCommitTarget {
+        guard: Default::default(),
         remote: "origin".to_string(),
         branch: "main".to_string(),
         local_branch: "main".to_string(),

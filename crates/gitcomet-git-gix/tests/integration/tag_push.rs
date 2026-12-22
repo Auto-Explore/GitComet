@@ -59,6 +59,8 @@ impl Fixture {
 
     fn request(&self, mode: TagPushMode) -> TagPushRequest {
         TagPushRequest {
+            check_default_branch: false,
+            previous_upstream: None,
             mode,
             remote: "origin".into(),
             expected_destinations: None,
@@ -363,4 +365,26 @@ fn preview_does_not_consume_credentials_staged_for_a_push() {
     let pending = take_staged_git_auth().expect("preview must leave the push's credentials staged");
     assert_eq!(pending.username.as_deref(), Some("alice"));
     assert_eq!(pending.secret, "test-token");
+}
+
+#[test]
+fn first_push_with_tags_preserves_an_upstream_added_while_waiting() {
+    let fixture = Fixture::new();
+    let repo = GixBackend.open(&fixture.local).unwrap();
+    let request = fixture.request(TagPushMode::All);
+    git(&fixture.local, &["config", "branch.main.remote", "origin"]);
+    git(
+        &fixture.local,
+        &["config", "branch.main.merge", "refs/heads/another"],
+    );
+    let error = repo.push_with_tags(&request).unwrap_err();
+    assert!(error.to_string().contains("upstream changed"), "{error}");
+    assert_eq!(
+        git_bare(&fixture.remote, &["for-each-ref", "--format=%(refname)"]),
+        ""
+    );
+    assert_eq!(
+        git(&fixture.local, &["config", "branch.main.merge"]),
+        "refs/heads/another"
+    );
 }

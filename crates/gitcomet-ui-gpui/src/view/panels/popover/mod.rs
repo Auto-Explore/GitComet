@@ -27,6 +27,7 @@ pub(in super::super) mod context_menu;
 pub(in crate::view) use context_menu::compare_with_mark_label;
 mod create_branch_from_ref_prompt;
 mod create_tag_prompt;
+mod default_branch_push_confirm;
 mod delete_branches_confirm;
 mod delete_permanently_confirm;
 mod delete_remote_branch_confirm;
@@ -805,6 +806,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::RebaseReword { .. }
             | PopoverKind::BranchExistsPrompt { .. }
             | PopoverKind::DeleteBranchesConfirm { .. }
+            | PopoverKind::DefaultBranchPushConfirm { .. }
             | PopoverKind::UnpushedSubmodulesConfirm(_)
             | PopoverKind::LinkedPushConfirm(_)
             | PopoverKind::SubmoduleCheckoutConfirm(_)
@@ -1229,6 +1231,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)
+        | PopoverKind::DefaultBranchPushConfirm { .. }
         | PopoverKind::UnpushedSubmodulesConfirm(_)
         | PopoverKind::LinkedPushConfirm(_)
         | PopoverKind::SubmoduleCheckoutConfirm(_)
@@ -1359,6 +1362,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         }
         PopoverKind::PullReconcilePrompt { .. }
         | PopoverKind::AddToGitignorePrompt { .. }
+        | PopoverKind::DefaultBranchPushConfirm { .. }
         | PopoverKind::UnpushedSubmodulesConfirm(_)
         | PopoverKind::LinkedPushConfirm(_) => Some(DIALOG_440_WIDTH),
         PopoverKind::AppMenu => Some(APP_MENU_WIDTH),

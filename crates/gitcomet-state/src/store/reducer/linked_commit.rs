@@ -16,8 +16,8 @@ use gitcomet_core::domain::short_commit_id;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::large_files::LargeFileCommand;
 use gitcomet_core::services::{
-    CommandOutput, CommitOperationOutcome, PullMode, SafePushAfterCommitContext,
-    SafePushAfterCommitDecision,
+    CommandOutput, CommitOperationOutcome, CommitPushGuard, GitHooks, PullMode,
+    SafePushAfterCommitContext, SafePushAfterCommitDecision,
 };
 
 /// Commits `child`, recorded in its parent unless the parent's tab is gone
@@ -99,9 +99,6 @@ fn record(state: &mut AppState, plan: &LinkedCommit, record: SubmoduleRecord) ->
     }]
 }
 
-/// Pushes a commit the plan made as Commit & Push does, keeping its hooks
-/// choice; a commit a pull rewrote is pushed plainly. Neither commit was
-/// published before, so neither push is an amend's.
 fn push(
     inputs: &ReducerInputs,
     repos: &RepositoryRuntimes,
@@ -110,22 +107,46 @@ fn push(
     repo_id: RepoId,
     commit: Option<&CommitOperationOutcome>,
 ) -> Vec<Effect> {
-    match commit {
-        Some(commit) => super::auth::push_after_commit_of(
+    let guard = plan.push_guard(repo_id, None);
+    if let Some(commit) = commit {
+        return super::auth::push_after_commit_of(
             inputs,
             repos,
             state,
             repo_id,
             SafePushAfterCommitContext {
+                guard,
                 amend: false,
                 local_branch: commit.local_branch.clone(),
                 pre_head: commit.pre_head.clone(),
                 post_head: commit.post_head.clone(),
                 hooks: plan.hooks,
             },
-        ),
-        None => actions_emit_effects::push(repos, state, repo_id),
+        );
     }
+    let local_branch = match &guard {
+        CommitPushGuard::Disabled => return actions_emit_effects::push(repos, state, repo_id),
+        CommitPushGuard::Expected(expected) => Some(expected.local_branch.clone()),
+        CommitPushGuard::CheckDefault => state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .and_then(|repo| repo.head_branch.ready())
+            .map(ToString::to_string),
+    };
+    actions_emit_effects::safe_push_after_commit(
+        state,
+        repo_id,
+        SafePushAfterCommitContext {
+            guard,
+            amend: false,
+            local_branch,
+            pre_head: None,
+            post_head: None,
+            hooks: GitHooks::Run,
+        },
+        true,
+    )
 }
 
 fn push_child(
@@ -176,7 +197,8 @@ pub(super) fn child_commit_finished(
             };
             let message = plan.parent_message.clone();
             state.linked_commit = Some(plan.clone());
-            record(state, &plan, SubmoduleRecord::New { message })
+            let guard = plan.push_guard(plan.parent, None);
+            record(state, &plan, SubmoduleRecord::New { message, guard })
         }
         // A signing passphrase or sign-in retries the commit from its prompt.
         Err(_) if retried_by_auth_prompt(state, &plan) => Vec::new(),
@@ -432,7 +454,8 @@ fn pulled(
             .and_then(|c| c.post_head.clone())
     {
         set_stage(state, LinkedCommitStage::RerecordInParent);
-        return record(state, plan, SubmoduleRecord::Amend { expected });
+        let guard = plan.push_guard(plan.parent, Some(&expected));
+        return record(state, plan, SubmoduleRecord::Amend { expected, guard });
     }
     // After a merge the recorded commit is part of what gets pushed.
     let plan = LinkedCommit {

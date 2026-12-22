@@ -138,6 +138,7 @@ pub(super) fn safe_push_after_commit(
     state: &mut AppState,
     repo_id: RepoId,
     context: gitcomet_core::services::SafePushAfterCommitContext,
+    after_pull: bool,
 ) -> Vec<Effect> {
     if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
         repo.push_preflights_in_flight = repo.push_preflights_in_flight.saturating_add(1);
@@ -145,6 +146,7 @@ pub(super) fn safe_push_after_commit(
     vec![Effect::RepoCommand(
         RepoCommandEffect::SafePushAfterCommit {
             repo_id,
+            after_pull,
             context,
             auth: None,
         },
@@ -353,8 +355,33 @@ pub(super) fn pull(
     mode: PullMode,
 ) -> Vec<Effect> {
     bump_in_flight(repos, state, repo_id, InFlightKind::WorktreePull);
+    let guard = state
+        .linked_commit
+        .as_ref()
+        .filter(|plan| {
+            plan.child == repo_id
+                && matches!(
+                    plan.stage,
+                    crate::model::LinkedCommitStage::ReconcileChild { .. }
+                )
+        })
+        .map(|plan| {
+            let committed = plan
+                .child_commit
+                .as_ref()
+                .and_then(|commit| commit.post_head.as_ref());
+            let current = state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .and_then(|repo| repo.current_local_branch())
+                .map(|branch| &branch.target);
+            plan.push_guard(repo_id, committed.or(current))
+        })
+        .unwrap_or_default();
     vec![Effect::RepoCommand(RepoCommandEffect::Pull {
         repo_id,
+        guard,
         mode,
         scope: state.remote_settings.pull_fetch_scope,
         auth: None,
@@ -660,11 +687,16 @@ pub(super) fn push_tag(
 }
 
 pub(super) fn branch_op(
+    inputs: &ReducerInputs,
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
     op: BranchOp,
 ) -> Vec<Effect> {
+    if let Some(effects) = super::auth::annex_adjusted_branch_op(inputs, repos, state, repo_id, &op)
+    {
+        return effects;
+    }
     match &op {
         BranchOp::Push(request) => bump_in_flight(
             repos,
@@ -672,6 +704,7 @@ pub(super) fn branch_op(
             repo_id,
             InFlightKind::NamedPush(&request.local_branch),
         ),
+        BranchOp::PushHead(_) => bump_in_flight(repos, state, repo_id, InFlightKind::Push),
         BranchOp::FastForward(_) => bump_in_flight(repos, state, repo_id, InFlightKind::Pull),
         BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => {
             super::begin_local_action(state, repo_id)
@@ -1003,7 +1036,9 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::AddWorktree { .. }
         | RepoCommandKind::RemoveWorktree { .. }
         | RepoCommandKind::ForceRemoveWorktree { .. }
-        | RepoCommandKind::BranchOp(BranchOp::FastForward(_) | BranchOp::Push(_)) => false,
+        | RepoCommandKind::BranchOp(
+            BranchOp::FastForward(_) | BranchOp::Push(_) | BranchOp::PushHead(_),
+        ) => false,
     }
 }
 
@@ -1037,6 +1072,7 @@ fn command_clears_pending_force_push_lease(command: &RepoCommandKind) -> bool {
             | RepoCommandKind::MergeRef { .. }
             | RepoCommandKind::SquashRef { .. }
             | RepoCommandKind::PushWithTags { .. }
+            | RepoCommandKind::BranchOp(BranchOp::PushHead(_))
             | RepoCommandKind::Push
             | RepoCommandKind::PushAfterCommit { .. }
             | RepoCommandKind::ForcePush
@@ -1281,7 +1317,7 @@ pub(super) fn repo_command_finished(
         | RepoCommandKind::DeleteRemoteBranches { .. }
         | RepoCommandKind::PushTag { .. }
         | RepoCommandKind::DeleteRemoteTag { .. }
-        | RepoCommandKind::BranchOp(BranchOp::Push(_)) => {
+        | RepoCommandKind::BranchOp(BranchOp::Push(_) | BranchOp::PushHead(_)) => {
             finish_push(repo_state, &command);
             repo_state.bump_ops_rev();
         }

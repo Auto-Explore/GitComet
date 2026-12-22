@@ -994,14 +994,11 @@ pub(crate) use repos::load_repo_session_preferences_from_path;
 mod tests;
 
 mod repository_preferences;
-pub(crate) fn repository_names(path: &Path) -> BTreeMap<String, String> {
+pub(crate) fn saved_repository_preferences(
+    path: &Path,
+) -> BTreeMap<String, crate::model::SharedRepositoryPreferences> {
     load_file(path)
-        .map(|file| {
-            file.repository_preferences
-                .into_iter()
-                .filter_map(|(key, prefs)| prefs.custom_name.map(|name| (key, name)))
-                .collect()
-        })
+        .map(|file| file.repository_preferences)
         .unwrap_or_default()
 }
 pub(crate) use repository_preferences::{
