@@ -34,6 +34,7 @@ impl Msg {
             | Self::AppendGitattributesRule { repo_id, .. }
             | Self::AppendGitignorePatterns { repo_id, .. }
             | Self::ApplyFileChange { repo_id, .. }
+            | Self::RestorePaths { repo_id, .. }
             | Self::ApplyPatch { repo_id, .. }
             | Self::ApplyPreparedDiffPatch { repo_id, .. }
             | Self::ApplyStash { repo_id, .. }

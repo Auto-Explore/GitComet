@@ -222,6 +222,18 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
         &crate::domain::ApplyChangeTarget::commit(commit.clone(), path.to_path_buf()),
         false,
     ));
+    assert_unsupported(repo.preview_restore_paths(
+        &commit,
+        &[path.to_path_buf()],
+        &super::CancellationToken::new(),
+    ));
+    assert_unsupported(repo.restore_paths_from_commit_with_output(
+        &crate::domain::RestorePathsTarget {
+            commit_id: commit.clone(),
+            paths: vec![path.to_path_buf()],
+            agreed: Default::default(),
+        },
+    ));
     assert_unsupported(repo.rebase_with_output("main"));
     assert_unsupported(repo.rebase_continue_with_output());
     assert_unsupported(repo.rebase_abort_with_output());

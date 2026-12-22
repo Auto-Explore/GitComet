@@ -124,6 +124,7 @@ mod picker;
 mod refs;
 mod remote_branch_picker;
 mod repository_switcher;
+mod restore_paths;
 mod section_menus;
 mod sidebar_details;
 mod stash;

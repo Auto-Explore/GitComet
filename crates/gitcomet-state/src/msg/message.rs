@@ -919,6 +919,11 @@ pub enum Msg {
         commit: bool,
         commit_retry: Option<gitcomet_core::domain::ApplyFileChangeRetry>,
     },
+    /// Writes files as a commit has them to the worktree.
+    RestorePaths {
+        repo_id: RepoId,
+        target: gitcomet_core::domain::RestorePathsTarget,
+    },
     CreateBranch {
         repo_id: RepoId,
         name: String,

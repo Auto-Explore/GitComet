@@ -1415,6 +1415,7 @@ fn failure_label(
         RepoCommandKind::CherryPick { .. } => "Cherry-pick",
         RepoCommandKind::Revert { .. } => "Revert",
         RepoCommandKind::ApplyFileChange { .. } => "Apply change",
+        RepoCommandKind::RestorePaths { .. } => "Restore files",
         RepoCommandKind::MergeAbort => "Merge",
         RepoCommandKind::CreateTag { .. } => "Tag",
         RepoCommandKind::DeleteTag { .. } => "Tag",
@@ -1450,6 +1451,23 @@ fn failure_label(
                 "Patch"
             }
         }
+    }
+}
+
+fn restore_paths_summary(
+    target: &gitcomet_core::domain::RestorePathsTarget,
+    output: &CommandOutput,
+) -> String {
+    let revision = target.commit_id.short();
+    let unchanged = output
+        .stdout
+        .contains(gitcomet_core::services::RESTORE_PATHS_UNCHANGED_SENTINEL);
+    if unchanged {
+        return target.unchanged_notice();
+    }
+    match target.paths.as_slice() {
+        [path] => format!("Restored {} to {revision}", path.display()),
+        paths => format!("Restored {} items to {revision}", paths.len()),
     }
 }
 
@@ -1777,6 +1795,7 @@ fn summarize_command(
                 ),
             }
         }
+        RepoCommandKind::RestorePaths { target } => restore_paths_summary(target, output),
         RepoCommandKind::Revert {
             commit_id,
             commit,

@@ -33,7 +33,7 @@ struct StatusViewInputs {
 impl StatusViewInputs {
     fn action_disabled_reason(&self) -> Option<&'static str> {
         self.local_actions_in_flight
-            .then_some("Wait for the current Git operation to finish.")
+            .then_some(crate::view::OPERATION_RUNNING_REASON)
     }
 
     fn stage_section_disabled_reason(

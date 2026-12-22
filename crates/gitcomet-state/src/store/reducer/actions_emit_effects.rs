@@ -888,6 +888,7 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::MergeAbort
         | RepoCommandKind::ApplyPatch { .. }
         | RepoCommandKind::ApplyFileChange { .. }
+        | RepoCommandKind::RestorePaths { .. }
         | RepoCommandKind::SaveWorktreeFile { .. }
         | RepoCommandKind::AppendGitattributesRule { .. }
         // Annex repositories are listed under their remote names.
@@ -952,6 +953,7 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::CherryPick { .. }
         | RepoCommandKind::Revert { .. }
         | RepoCommandKind::ApplyFileChange { .. }
+        | RepoCommandKind::RestorePaths { .. }
         | RepoCommandKind::MergeAbort
         | RepoCommandKind::CreateTag { .. }
         | RepoCommandKind::DeleteTag { .. }

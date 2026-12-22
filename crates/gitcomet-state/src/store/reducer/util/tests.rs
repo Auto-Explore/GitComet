@@ -1318,6 +1318,31 @@ fn summarize_command_success_covers_status_variants() {
         assert_eq!(summary, expected);
     }
 
+    for (paths, stdout, expected) in [
+        (&["src/a.rs"][..], "", "Restored src/a.rs to abcdef1"),
+        (&["a", "b"][..], "", "Restored 2 items to abcdef1"),
+        (
+            &["src/a.rs"][..],
+            gitcomet_core::services::RESTORE_PATHS_UNCHANGED_SENTINEL,
+            "src/a.rs already matches abcdef1.",
+        ),
+    ] {
+        let kind = RepoCommandKind::RestorePaths {
+            target: gitcomet_core::domain::RestorePathsTarget {
+                commit_id: CommitId("abcdef1234567890".into()),
+                paths: paths.iter().map(PathBuf::from).collect(),
+                agreed: Default::default(),
+            },
+        };
+        let (_, summary) = summarize_command(
+            &kind,
+            &command_output("git restore", stdout, ""),
+            true,
+            None,
+        );
+        assert_eq!(summary, expected);
+    }
+
     let revert = |commit: bool, summary: &str| RepoCommandKind::Revert {
         commit_id: CommitId("abcdef1234567890".into()),
         commit,

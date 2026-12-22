@@ -268,6 +268,9 @@ impl PopoverHost {
             PopoverKind::ApplyFileChangeConfirm { repo_id, target } => {
                 apply_file_change_confirm::panel(self, repo_id, target, cx)
             }
+            PopoverKind::RestorePathsConfirm { repo_id, target } => {
+                restore_paths_confirm::panel(self, repo_id, target, cx)
+            }
             PopoverKind::MergeCommitConfirm {
                 repo_id,
                 commit_id,

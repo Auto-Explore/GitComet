@@ -107,7 +107,11 @@ impl GixRepo {
 /// What restoring `path` would delete that `discarded` does not remove first:
 /// a directory now at `path` holding anything else, or a file or symlink
 /// standing where one of its parent directories goes.
-fn checkout_blocker(workdir: &Path, path: &Path, discarded: &FxHashSet<&Path>) -> Option<PathBuf> {
+pub(super) fn checkout_blocker(
+    workdir: &Path,
+    path: &Path,
+    discarded: &FxHashSet<&Path>,
+) -> Option<PathBuf> {
     for parent in path.ancestors().skip(1) {
         if parent.as_os_str().is_empty() || discarded.contains(parent) {
             continue;

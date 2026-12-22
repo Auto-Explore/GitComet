@@ -63,6 +63,7 @@ mod rename_branch_prompt;
 mod repo_picker;
 mod repository_requirements;
 mod reset_prompt;
+mod restore_paths_confirm;
 mod revert_commit_confirm;
 pub(in crate::view) mod rows_cache;
 mod search_inputs;
@@ -799,6 +800,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::InteractiveCherryPickConfirm { .. }
             | PopoverKind::RevertCommitConfirm { .. }
             | PopoverKind::ApplyFileChangeConfirm { .. }
+            | PopoverKind::RestorePathsConfirm { .. }
             | PopoverKind::MergeCommitConfirm { .. }
             | PopoverKind::MergeAbortConfirm { .. }
             | PopoverKind::RebaseOntoConfirm { .. }
@@ -930,6 +932,9 @@ pub(super) struct ConfirmDialog {
 }
 
 impl ConfirmDialog {
+    /// The rows of files that fit above the buttons in the smallest window.
+    pub(super) const MAX_LISTED_FILES: usize = 8;
+
     pub(super) fn new(title: impl Into<SharedString>, width: PopoverWidthSpec) -> Self {
         Self {
             title: title.into(),
@@ -1029,7 +1034,17 @@ impl ConfirmDialog {
     }
 
     /// Monospace list of the affected files.
-    pub(super) fn file_list(mut self, theme: AppTheme, files: &[SharedString]) -> Self {
+    pub(super) fn file_list(self, theme: AppTheme, files: &[SharedString]) -> Self {
+        self.file_list_capped(theme, files, Self::MAX_LISTED_FILES)
+    }
+
+    /// For a dialog with several lists, which share [`Self::MAX_LISTED_FILES`].
+    pub(super) fn file_list_capped(
+        mut self,
+        theme: AppTheme,
+        files: &[SharedString],
+        max: usize,
+    ) -> Self {
         self.sections.push(
             div()
                 .px_2()
@@ -1042,14 +1057,18 @@ impl ConfirmDialog {
                         .flex_col()
                         // Capped: a long list would push the buttons out of the
                         // dialog, and the count above already says how many.
-                        .children(files.iter().take(8).map(|label| {
+                        .children(files.iter().take(max).map(|label| {
                             div()
                                 .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
                                 .ml_2()
                                 .child(label.clone())
                         }))
-                        .when(files.len() > 8, |d| {
-                            d.child(div().ml_2().child(format!("…and {} more", files.len() - 8)))
+                        .when(files.len() > max, |d| {
+                            d.child(
+                                div()
+                                    .ml_2()
+                                    .child(format!("…and {} more", files.len() - max)),
+                            )
                         }),
                 )
                 .into_any_element(),
@@ -1222,6 +1241,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::InteractiveCherryPickConfirm { .. }
         | PopoverKind::RevertCommitConfirm { .. }
         | PopoverKind::ApplyFileChangeConfirm { .. }
+        | PopoverKind::RestorePathsConfirm { .. }
         | PopoverKind::MergeCommitConfirm { .. }
         | PopoverKind::MergeAbortConfirm { .. }
         | PopoverKind::BranchExistsPrompt { .. }
@@ -1341,6 +1361,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::DeleteBranchesConfirm { .. }
         | PopoverKind::DiscardChangesConfirm { .. }
         | PopoverKind::DiscardFolderChangesConfirm { .. }
+        | PopoverKind::RestorePathsConfirm { .. }
         | PopoverKind::StageConflictMarkersConfirm { .. } => Some(DIALOG_420_WIDTH),
         PopoverKind::PushSetUpstreamPrompt { .. } => Some(DIALOG_320_WIDTH),
         PopoverKind::ResetPrompt { .. }

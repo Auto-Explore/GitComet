@@ -50,6 +50,7 @@ mod refs_api_guard;
 mod refs_review_regressions;
 mod reftable;
 mod remote_management;
+mod restore_paths;
 mod revert;
 mod sha256;
 mod squash;

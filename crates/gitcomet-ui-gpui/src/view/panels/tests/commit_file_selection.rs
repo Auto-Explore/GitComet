@@ -302,6 +302,16 @@ fn commit_folder_menu_applies_the_folders_shown_files(cx: &mut gpui::TestAppCont
         .find(|(label, _)| label.starts_with("Apply"))
         .expect("an apply entry");
     assert_eq!(filtered.0, "Apply change", "only the shown file is applied");
+    let restore = folder_menu_entries(cx, &view, &kind)
+        .into_iter()
+        .find(|(label, _)| label.starts_with("Restore"))
+        .expect("a restore entry");
+    assert_eq!(restore.0, "Restore to this commit");
+    assert!(matches!(
+        restore.1,
+        ContextMenuAction::RestorePaths { commit_id, paths, .. }
+            if commit_id.as_ref() == SHA_A && paths == [std::path::PathBuf::from("src/a.rs")]
+    ));
 }
 
 /// "Collapse all under here" folds the folder and every folder inside it;

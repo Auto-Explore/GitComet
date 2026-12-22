@@ -1458,6 +1458,14 @@ fn reduce_inner(
                 auth: None,
             })]
         }
+        Msg::RestorePaths { repo_id, target } => {
+            begin_local_action(state, repo_id);
+            vec![Effect::RepoCommand(RepoCommandEffect::RestorePaths {
+                repo_id,
+                target,
+                auth: None,
+            })]
+        }
         Msg::CreateBranch {
             repo_id,
             name,

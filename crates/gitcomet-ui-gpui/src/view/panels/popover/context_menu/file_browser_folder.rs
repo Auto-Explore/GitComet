@@ -76,6 +76,18 @@ pub(super) fn model(
         push_group(&mut items, |items| ops.push_clipboard(items));
         push_group(&mut items, |items| ops.push_rename_ignore(items));
     }
+    if let FileSource::Commit(commit_id) = &source
+        && !root
+    {
+        push_group(&mut items, |items| {
+            items.push(super::commit_file::restore_paths_entry(
+                this,
+                repo_id,
+                commit_id,
+                vec![path.to_path_buf()],
+            ));
+        });
+    }
     push_group(&mut items, |items| {
         // A folder listed from a commit or a branch has no guaranteed counterpart
         // on disk, so the OS actions are working-tree only — the same line the file

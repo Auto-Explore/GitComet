@@ -768,6 +768,11 @@ impl PopoverHost {
                 );
                 return;
             }
+            ContextMenuAction::RestorePaths {
+                repo_id,
+                commit_id,
+                paths,
+            } => self.ask_to_restore_paths(repo_id, commit_id, paths, window, cx),
             ContextMenuAction::RevertCommit { repo_id, commit_id } => {
                 let anchor = self.popover_anchor_point();
                 self.open_popover_at(

@@ -1432,6 +1432,25 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
         );
     }
 
+    // An LFS file's content may still be on the server.
+    let restore_target = gitcomet_core::domain::RestorePathsTarget {
+        commit_id: CommitId("deadbeef".into()),
+        paths: vec!["a.bin".into()],
+        agreed: gitcomet_core::domain::RestorePathsLosses {
+            removed: Vec::new(),
+            overwritten: vec!["a.bin".into()],
+        },
+    };
+    let restore_effects = replay_case(RepoCommandKind::RestorePaths {
+        target: restore_target.clone(),
+    });
+    assert!(
+        matches!(restore_effects.as_slice(), [Effect::RepoCommand(RepoCommandEffect::RestorePaths {
+            repo_id: RepoId(1), target, auth: Some(_),
+        })] if target == &restore_target),
+        "{restore_effects:?}"
+    );
+
     let non_replayable_effects = replay_case(RepoCommandKind::StageHunk);
     assert!(non_replayable_effects.is_empty());
 }

@@ -417,6 +417,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CherryPickCommit { .. } => GIT,
         Msg::RevertCommit { .. } => GIT,
         Msg::ApplyFileChange { .. } => GIT,
+        Msg::RestorePaths { .. } => GIT,
         Msg::CreateBranch { .. } => GIT,
         Msg::CreateBranchAndCheckout { .. } => GIT,
         Msg::ResolveBranchExistsPrompt { .. } => PLAIN,

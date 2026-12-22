@@ -464,6 +464,12 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         target: gitcomet_core::domain::ApplyChangeTarget,
     },
+    /// Works out what "Restore to this commit" takes away, then asks.
+    RestorePaths {
+        repo_id: RepoId,
+        commit_id: CommitId,
+        paths: Vec<std::path::PathBuf>,
+    },
     /// Opens the squash confirmation prompt for the current multi-selection.
     SquashSelectedCommits {
         repo_id: RepoId,

@@ -455,6 +455,10 @@ pub const REVERT_NOTHING_TO_REVERT_SENTINEL: &str = "GITCOMET_REVERT_NOTHING_TO_
 pub const APPLY_FILE_CHANGE_ALREADY_APPLIED_SENTINEL: &str =
     "GITCOMET_APPLY_CHANGE_ALREADY_APPLIED";
 
+/// Marker a restore puts in its output when the worktree already matches the
+/// commit, so nothing was written.
+pub const RESTORE_PATHS_UNCHANGED_SENTINEL: &str = "GITCOMET_RESTORE_PATHS_UNCHANGED";
+
 /// The revision an applied change comes from, as messages name it:
 /// `abc1234`, or `abc1234..def5678` for a comparison.
 pub fn apply_change_revision(source: &ApplyChangeSource) -> String {
@@ -1685,6 +1689,32 @@ pub trait GitRepository: Send + Sync {
     ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "committing an applied file change is not implemented for this backend",
+        )))
+    }
+
+    /// The restore of `paths` to `commit_id` for the user to agree to, without
+    /// the paths that are in neither the commit nor the worktree. `None` when
+    /// the files already match.
+    fn preview_restore_paths(
+        &self,
+        _commit_id: &CommitId,
+        _paths: &[PathBuf],
+        _cancellation: &CancellationToken,
+    ) -> Result<Option<crate::domain::RestorePathsTarget>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "restoring files from a commit is not implemented for this backend",
+        )))
+    }
+
+    /// Writes `target`'s files as its commit has them to the worktree, leaving
+    /// the index and HEAD alone. A folder ends up with exactly the commit's
+    /// tracked files. Refused when it would lose more than `target.agreed`.
+    fn restore_paths_from_commit_with_output(
+        &self,
+        _target: &crate::domain::RestorePathsTarget,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "restoring files from a commit is not implemented for this backend",
         )))
     }
 
