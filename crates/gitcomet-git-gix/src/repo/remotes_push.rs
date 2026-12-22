@@ -440,13 +440,12 @@ impl GixRepo {
         set_upstream: bool,
         hooks: GitHooks,
     ) -> Result<CommandOutput> {
-        let source = target.local_head.to_string();
-        let refspec = format!("{source}:refs/heads/{}", target.branch);
-        let flags = if hooks.skipped() { " --no-verify" } else { "" };
-        let command_label = format!(
-            "git push{flags} {} {}:refs/heads/{}",
-            target.remote, source, target.branch
+        let refspec = format!(
+            "{}^{{commit}}:refs/heads/{}",
+            target.local_head, target.branch
         );
+        let flags = if hooks.skipped() { " --no-verify" } else { "" };
+        let command_label = format!("git push{flags} {} {refspec}", target.remote);
 
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("push");

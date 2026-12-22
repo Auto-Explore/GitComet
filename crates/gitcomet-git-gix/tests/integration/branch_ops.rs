@@ -1307,6 +1307,25 @@ fn a_commit_and_push_plan_holds_after_another_commit_on_the_branch() {
 }
 
 #[test]
+fn a_tag_named_like_the_approved_head_cannot_redirect_the_push() {
+    let fx = fixture();
+    git(
+        &fx.work,
+        &["checkout", "-qb", "feature", "--track", "origin/main"],
+    );
+    let approved = commit(&fx.work, "a.txt", "approved");
+    let other = commit(&fx.work, "b.txt", "not approved");
+    git(&fx.work, &["reset", "--hard", approved.as_ref()]);
+    git(&fx.work, &["tag", approved.as_ref(), other.as_ref()]);
+    let mut request = head_push(Some(approved.clone()));
+    request.local_branch = "feature".into();
+
+    open(&fx.work).push_head_with_output(&request).unwrap();
+
+    assert_eq!(tip(&fx.remote, "main"), approved);
+}
+
+#[test]
 fn a_tag_named_like_the_selected_commit_cannot_redirect_the_push() {
     let fx = fixture();
     git(&fx.work, &["checkout", "-q", "topic"]);
