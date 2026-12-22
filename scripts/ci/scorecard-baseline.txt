@@ -220,7 +220,7 @@ notify-fingerprint-fns gitcomet-ui-gpui 8 -
 real-time-waits gitcomet-state 217 -
 root-view-updates gitcomet-ui-gpui 23 -
 set-theme-fns gitcomet-ui-gpui 4 -
-store-snapshot-syncs gitcomet-ui-gpui 141 -
+store-snapshot-syncs gitcomet-ui-gpui 138 -
 struct-fields gitcomet-ui-gpui::DiffRenderer 335 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
 struct-fields gitcomet-ui-gpui::GitCometView 169 -
 upward-refs gitcomet-ui-gpui::panes->panels 4 -

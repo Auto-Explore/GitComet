@@ -46,10 +46,7 @@ fn escape_from_unrelated_diff_does_not_open_first_status_file(cx: &mut gpui::Tes
         window.focus(&focus, app);
     });
     cx.simulate_keystrokes("escape");
-    wait_until(cx, "unrelated preview closed", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).is_none()
-    });
+    wait_for_review_diff_to_close(cx, &view);
     assert!(graph_focused(cx, &view));
 }
 
@@ -96,10 +93,7 @@ fn returning_to_graph_ends_temporary_diff_engine(cx: &mut gpui::TestAppContext) 
             .is_some()
     }));
     cx.simulate_keystrokes("escape");
-    wait_until(cx, "diff viewer closed", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).is_none()
-    });
+    wait_for_review_diff_to_close(cx, &view);
     assert!(cx.update(|_, app| {
         view.read(app)
             .diff_renderer
