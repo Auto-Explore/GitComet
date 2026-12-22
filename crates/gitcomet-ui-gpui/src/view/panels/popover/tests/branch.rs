@@ -3990,6 +3990,21 @@ fn branch_section_menu_model(
 }
 
 #[gpui::test]
+fn remote_section_menu_omits_the_actions_of_one_remote(cx: &mut gpui::TestAppContext) {
+    let model = branch_section_menu_model(cx, BranchSection::Remote, &[]);
+    let labels = branch_group_entry_labels(&model);
+    for label in [
+        "Edit fetch URL",
+        "Edit push URL",
+        "Remove remote",
+        "Delete remote branch",
+        "Add branch",
+    ] {
+        assert!(!labels.iter().any(|have| have == label), "{label}");
+    }
+}
+
+#[gpui::test]
 fn branch_section_menu_counts_only_its_own_section(cx: &mut gpui::TestAppContext) {
     let model = branch_section_menu_model(
         cx,
