@@ -966,6 +966,7 @@ pub(super) fn repo_command_finished(
     command: RepoCommandKind,
     result: Result<CommandOutput, Error>,
 ) -> Vec<Effect> {
+    worktree_removal::settle(state, repo_id, &command, result.is_ok());
     let auth_prompt = result
         .as_ref()
         .err()

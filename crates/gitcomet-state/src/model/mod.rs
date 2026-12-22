@@ -19,6 +19,7 @@ mod reword;
 mod signature_map;
 mod stash;
 mod watch;
+mod worktree_removal;
 
 pub use app::*;
 pub use auto_fetch::*;
@@ -39,6 +40,7 @@ pub use reword::*;
 pub use signature_map::CommitSignatureMap;
 pub use stash::{LoadedStashes, StashKey, StashTarget};
 pub use watch::{RepoWatchCoverage, WatchDisabledReason};
+pub use worktree_removal::{WorktreeRemovalRecord, WorktreeRemovalStatus, WorktreeRemovals};
 
 pub type Shared<T> = Arc<T>;
 

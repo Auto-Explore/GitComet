@@ -38,7 +38,7 @@ pub(super) fn request(
         }
         missing = repo.worktree_is_missing(&path);
         repo.worktrees_in_flight = repo.worktrees_in_flight.saturating_add(1);
-        repo.worktree_removals_in_flight.push(path.clone());
+        state.worktree_removals.start(repo_id, path.clone());
     }
     let removal = if missing {
         WorktreeRemoval::UnregisterMissing
@@ -53,6 +53,25 @@ pub(super) fn request(
         delete_branch,
         removal,
     })]
+}
+
+/// The record settles even when the tab that asked has closed.
+pub(super) fn settle(
+    state: &mut AppState,
+    repo_id: RepoId,
+    command: &RepoCommandKind,
+    succeeded: bool,
+) {
+    if let RepoCommandKind::RemoveWorktree { path, .. }
+    | RepoCommandKind::ForceRemoveWorktree { path, .. } = command
+    {
+        state.worktree_removals.settle(repo_id, path, succeeded);
+    }
+}
+
+pub(super) fn acknowledge(state: &mut AppState, ids: &[u64]) -> Vec<Effect> {
+    state.worktree_removals.acknowledge(ids);
+    Vec::new()
 }
 
 /// A plain removal Git refused for a reason `--force` overrides.

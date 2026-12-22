@@ -867,6 +867,7 @@ fn reduce_inner(
             state.filesystem.completed.retain(|r| !ids.contains(&r.id));
             vec![]
         }
+        Msg::AcknowledgeWorktreeRemovals(ids) => worktree_removal::acknowledge(state, &ids),
         Msg::FilesystemJournalUpdated { undo, redo } => {
             state.filesystem.undo_available = undo;
             state.filesystem.redo_available = redo;

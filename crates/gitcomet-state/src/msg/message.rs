@@ -376,6 +376,8 @@ pub enum Msg {
     FilesystemRequest(gitcomet_core::filesystem::Request),
     FilesystemProgress(gitcomet_core::filesystem::Progress),
     AcknowledgeFilesystemResults(Vec<gitcomet_core::filesystem::OperationId>),
+    /// The UI has read how these worktree removals ended.
+    AcknowledgeWorktreeRemovals(Vec<u64>),
     FilesystemJournalUpdated {
         undo: bool,
         redo: bool,

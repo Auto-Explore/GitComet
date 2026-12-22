@@ -506,6 +506,7 @@ impl GitCometView {
         follow_up_msgs: &mut Vec<Msg>,
         cx: &mut gpui::Context<Self>,
     ) {
+        follow_up_msgs.extend(settled_worktree_removals(next));
         let hook_activity_workflow_repo = self
             .hook_activity_workflow_repo_id(cx)
             .or_else(|| self.pending_hook_activity_open.map(|(repo_id, _)| repo_id));
@@ -1015,6 +1016,18 @@ fn canvas_requested(prev: &AppState, next: &AppState) -> bool {
             .map(|repo| repo.navigation.canvas_requests)
     };
     matches!((requests(prev), requests(next)), (Some(prev), Some(next)) if prev != next)
+}
+
+/// Settled removal records are read once and then dropped from the store.
+fn settled_worktree_removals(state: &AppState) -> Option<Msg> {
+    let settled: Vec<u64> = state
+        .worktree_removals
+        .records
+        .iter()
+        .filter(|record| record.status != gitcomet_state::model::WorktreeRemovalStatus::Running)
+        .map(|record| record.id)
+        .collect();
+    (!settled.is_empty()).then_some(Msg::AcknowledgeWorktreeRemovals(settled))
 }
 
 #[cfg(test)]

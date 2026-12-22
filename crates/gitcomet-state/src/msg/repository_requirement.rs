@@ -289,6 +289,7 @@ impl Msg {
             | Self::FilesystemRequest(..)
             | Self::FilesystemProgress(..)
             | Self::AcknowledgeFilesystemResults(..)
+            | Self::AcknowledgeWorktreeRemovals(..)
             | Self::FilesystemJournalUpdated { .. }
             | Self::FilesystemFinished(..)
             | Self::FilesystemPathsChanged { .. }

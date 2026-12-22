@@ -171,6 +171,7 @@ pub struct NavigationPublication(pub(crate) CancellationToken);
 #[derive(Clone, Debug, Default)]
 pub struct AppState {
     pub filesystem: FilesystemState,
+    pub worktree_removals: super::WorktreeRemovals,
     /// Recent failed opens remain observable after their provisional tab is removed.
     pub repository_open_failures:
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,

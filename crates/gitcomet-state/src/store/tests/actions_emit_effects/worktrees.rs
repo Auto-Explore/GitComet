@@ -618,10 +618,7 @@ fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
             },
         );
     }
-    assert_eq!(
-        state.repos[0].worktree_removals_in_flight,
-        [first.clone(), second.clone()]
-    );
+    assert_eq!(running_removals(&state), [first.clone(), second.clone()]);
     finish_removal(
         &mut state,
         RepoCommandKind::RemoveWorktree {
@@ -630,10 +627,7 @@ fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
         },
         Err(removal_blocked_by_submodules("/tmp/feature")),
     );
-    assert_eq!(
-        state.repos[0].worktree_removals_in_flight,
-        std::slice::from_ref(&second)
-    );
+    assert_eq!(running_removals(&state), std::slice::from_ref(&second));
     reduce(
         &mut repos,
         &id_alloc,
@@ -652,10 +646,7 @@ fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
         },
         Ok(CommandOutput::empty_success("git worktree remove /tmp/fix")),
     );
-    assert_eq!(
-        state.repos[0].worktree_removals_in_flight,
-        std::slice::from_ref(&first)
-    );
+    assert_eq!(running_removals(&state), std::slice::from_ref(&first));
     finish_removal(
         &mut state,
         RepoCommandKind::ForceRemoveWorktree {
@@ -666,8 +657,137 @@ fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
             "git worktree remove --force /tmp/feature",
         )),
     );
-    assert!(state.repos[0].worktree_removals_in_flight.is_empty());
+    assert!(running_removals(&state).is_empty());
     assert_eq!(state.repos[0].worktrees_in_flight, 0);
+}
+
+#[test]
+fn a_worktree_removal_record_says_how_it_ended_until_acknowledged() {
+    use crate::model::WorktreeRemovalStatus::{Failed, Finished, Running};
+    let mut state = state_with_origin_repo();
+    let mut repos = RepositoryRuntimes::default();
+    let id_alloc = AtomicU64::new(1);
+    let refused = PathBuf::from("/tmp/feature");
+    let removed = PathBuf::from("/tmp/fix");
+    for path in [&refused, &removed] {
+        reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::RemoveWorktree {
+                repo_id: RepoId(1),
+                path: path.clone(),
+                delete_branch: None,
+            },
+        );
+    }
+    let statuses = |state: &AppState| {
+        state
+            .worktree_removals
+            .records
+            .iter()
+            .map(|record| (record.id, record.path.clone(), record.status))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        statuses(&state),
+        [(1, refused.clone(), Running), (2, removed.clone(), Running)]
+    );
+
+    finish_removal(
+        &mut state,
+        RepoCommandKind::RemoveWorktree {
+            path: refused.clone(),
+            delete_branch: None,
+        },
+        Err(removal_blocked_by_submodules("/tmp/feature")),
+    );
+    finish_removal(
+        &mut state,
+        RepoCommandKind::RemoveWorktree {
+            path: removed.clone(),
+            delete_branch: None,
+        },
+        Ok(CommandOutput::empty_success("git worktree remove /tmp/fix")),
+    );
+    assert_eq!(
+        statuses(&state),
+        [(1, refused.clone(), Failed), (2, removed, Finished)]
+    );
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::AcknowledgeWorktreeRemovals(vec![2]),
+    );
+    assert_eq!(statuses(&state), [(1, refused, Failed)]);
+}
+
+#[test]
+fn a_running_worktree_removal_is_not_dropped_by_an_acknowledgement() {
+    let mut state = state_with_origin_repo();
+    let mut repos = RepositoryRuntimes::default();
+    let id_alloc = AtomicU64::new(1);
+    let path = PathBuf::from("/tmp/feature");
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RemoveWorktree {
+            repo_id: RepoId(1),
+            path: path.clone(),
+            delete_branch: None,
+        },
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::AcknowledgeWorktreeRemovals(vec![1]),
+    );
+    assert_eq!(running_removals(&state), [path]);
+}
+
+#[test]
+fn a_worktree_removal_outlives_the_tab_that_asked_for_it() {
+    let mut state = state_with_origin_repo();
+    let mut repos = RepositoryRuntimes::default();
+    let id_alloc = AtomicU64::new(1);
+    let path = PathBuf::from("/tmp/feature");
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RemoveWorktree {
+            repo_id: RepoId(1),
+            path: path.clone(),
+            delete_branch: None,
+        },
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::CloseRepo { repo_id: RepoId(1) },
+    );
+    assert!(state.repos.is_empty());
+    assert_eq!(running_removals(&state), std::slice::from_ref(&path));
+
+    finish_removal(
+        &mut state,
+        RepoCommandKind::RemoveWorktree {
+            path,
+            delete_branch: None,
+        },
+        Ok(CommandOutput::empty_success(
+            "git worktree remove /tmp/feature",
+        )),
+    );
+    assert_eq!(
+        state.worktree_removals.records[0].status,
+        crate::model::WorktreeRemovalStatus::Finished
+    );
 }
 
 /// The prompt keeps the removal as data: a path ending in a space is still

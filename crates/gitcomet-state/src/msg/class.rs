@@ -277,6 +277,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::FilesystemRequest(..) => PLAIN,
         Msg::FilesystemProgress(..) => PLAIN,
         Msg::AcknowledgeFilesystemResults(..) => PLAIN,
+        Msg::AcknowledgeWorktreeRemovals(..) => PLAIN,
         Msg::FilesystemJournalUpdated { .. } => PLAIN,
         Msg::FilesystemFinished(..) => PLAIN.prepares(QUERIES),
         Msg::FilesystemPathsChanged { .. } => PLAIN.prepares(QUERIES),
