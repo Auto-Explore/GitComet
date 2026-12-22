@@ -5,6 +5,7 @@ use gitcomet_core::services::InteractiveRebaseAction;
 use gitcomet_ui_kit::focus_order::{self, TabScope};
 use std::rc::Rc;
 
+mod abort_wait;
 mod add_repo_menu;
 mod add_to_gitignore_prompt;
 mod annex_prompt;
@@ -247,6 +248,8 @@ pub(in super::super) struct PopoverHost {
     tag_push_cancellations: Vec<gitcomet_core::services::CancellationToken>,
     pending_tag_push: Option<tag_push::PendingTagPush>,
     popover: Option<PopoverKind>,
+    /// The confirmed abort the open confirmation waits to run.
+    abort_wait: Option<abort_wait::AbortWait>,
     popover_anchor: Option<PopoverAnchor>,
     hook_activity_selected: Option<GitOperationId>,
     hook_activity_text: hook_activity::TextState,

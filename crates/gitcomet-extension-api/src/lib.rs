@@ -57,15 +57,16 @@ pub mod storage;
 pub use services::{RepositoryReader, StoreView, SyntaxService};
 
 pub use contributions::{
-    BottomPanelDescriptor, CanvasOverlayDescriptor, CanvasOverlayObserver, CanvasOverlayVisibility,
-    ChromeDescriptor, CloseDecision, CloseGuard, CloseRequest, CloseScope, CommandContext,
-    CommandDescriptor, CommandHandler, CommitBoxItemDescriptor, CrashReportAction,
-    CrashReportDismiss, DetailsTabDescriptor, EntryOrigin, GateDecision, MenuLocation, PanelArea,
-    PanelContentPolicy, PanelTabDescriptor, RefMenuContext, RefMenuHandler, RefMenuItemDescriptor,
-    RefMenuTarget, RepositoryEntryGate, RepositoryEntryRequest, RepositoryViewContext,
-    RepositoryViewDescriptor, SettingsPageContext, SettingsPageDescriptor, SettingsTarget,
-    SidebarTabDescriptor, StatusItemDescriptor, UpdateCheckAction, ViewBuilder, ViewFocus,
-    ViewTarget, WindowGateDescriptor, WindowGatePredicate,
+    ABORT_HOOK_WAIT, AbortHook, AbortRequest, BottomPanelDescriptor, CanvasOverlayDescriptor,
+    CanvasOverlayObserver, CanvasOverlayVisibility, ChromeDescriptor, CloseDecision, CloseGuard,
+    CloseRequest, CloseScope, CommandContext, CommandDescriptor, CommandHandler,
+    CommitBoxItemDescriptor, CrashReportAction, CrashReportDismiss, DetailsTabDescriptor,
+    EntryOrigin, GateDecision, MenuLocation, PanelArea, PanelContentPolicy, PanelTabDescriptor,
+    RefMenuContext, RefMenuHandler, RefMenuItemDescriptor, RefMenuTarget, RepositoryEntryGate,
+    RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, SettingsPageContext,
+    SettingsPageDescriptor, SettingsTarget, SidebarTabDescriptor, StatusItemDescriptor,
+    UpdateCheckAction, ViewBuilder, ViewFocus, ViewTarget, WindowGateDescriptor,
+    WindowGatePredicate,
 };
 /// Revision-pinned state types hosted panes take.
 pub use gitcomet_state::diff_session::ChangeSource;

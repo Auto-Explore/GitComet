@@ -1,8 +1,9 @@
 //! Confirming Abort of a paused Git Flow command, or discarding paused
 //! state that can't be read.
 
+use super::super::abort_wait::AbortOperation;
 use super::super::{ConfirmDialog, DIALOG_420_WIDTH, PopoverHost, dialog_cancel_button};
-use super::availability::{GitFlowPause, git_flow_pause};
+use super::availability::{GitFlowPause, git_flow_holds_git_operation, git_flow_pause};
 use super::undo::{other_checkout, put_back_text};
 use crate::theme::AppTheme;
 use crate::view::components;
@@ -89,6 +90,9 @@ pub(in crate::view::panels::popover) fn panel(
             )
         }
     };
+    let aborts_git_operation =
+        matches!(message, GitFlowMsg::Abort { .. }) && git_flow_holds_git_operation(repo);
+    let abort = components::Button::new(button_id, label).style(components::ButtonStyle::Danger);
     let mut dialog = ConfirmDialog::new(title, DIALOG_420_WIDTH).text(theme, body);
     if let Some(problem) = problem {
         dialog = dialog.note(theme, problem);
@@ -101,12 +105,18 @@ pub(in crate::view::panels::popover) fn panel(
             theme,
             cx,
         ),
-        components::Button::new(button_id, label)
-            .style(components::ButtonStyle::Danger)
-            .on_click(theme, cx, move |this, _e, window, cx| {
-                this.store.dispatch(Msg::GitFlow(message.clone()));
-                this.close_popover_and_restore_focus(window, cx);
-            }),
+        this.abort_button(abort, repo_id, theme, cx).on_click(
+            theme,
+            cx,
+            move |this, _e, window, cx| {
+                if aborts_git_operation {
+                    this.confirm_abort(repo_id, AbortOperation::GitFlow, window, cx);
+                } else {
+                    this.store.dispatch(Msg::GitFlow(message.clone()));
+                    this.close_popover_and_restore_focus(window, cx);
+                }
+            },
+        ),
         cx,
     )
 }

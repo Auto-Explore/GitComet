@@ -91,6 +91,7 @@ fn check_filtered_row_menu_enter(
 
 pub(super) use crate::view::test_support::TestBackend;
 
+mod abort_wait;
 mod add_repo_menu;
 mod app_menu;
 mod author_filter;

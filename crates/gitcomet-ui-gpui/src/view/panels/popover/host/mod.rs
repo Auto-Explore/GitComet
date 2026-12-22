@@ -318,6 +318,9 @@ impl PopoverHost {
             Some(StaleCheckoutPrompt::RepoClosed) => self.close_popover(cx),
             None => {}
         }
+        if self.abort_waits_for_closed_repository() {
+            self.close_popover(cx);
+        }
 
         self.sync_open_prompts(cx);
 
@@ -884,6 +887,7 @@ impl PopoverHost {
             checkout_remote_branch_focus,
             stash_message_input,
             stash_prompt: None,
+            abort_wait: None,
             stash_focus,
             stash_picker_prompt_selected_index: None,
             file_history_file_picker_selected_index: None,
@@ -1690,6 +1694,7 @@ impl PopoverHost {
     }
 
     fn sync_popover_overlays(&mut self, kind: Option<&PopoverKind>, cx: &mut gpui::Context<Self>) {
+        self.abort_wait = None;
         self.dismiss_git_flow_dialog();
         self.menu_generation = self.menu_generation.wrapping_add(1);
         self.submenus.clear();
@@ -1881,6 +1886,7 @@ impl PopoverHost {
             }
         }
         self.save_commit_prompt_draft(cx);
+        self.warn_of_displaced_abort(cx);
         self.sync_popover_overlays(Some(&kind), cx);
         self.request_lazy_popover_repo_data(&kind);
         if matches!(

@@ -87,6 +87,49 @@ fn contributions_keep_registration_order_across_extensions() {
 }
 
 #[test]
+fn abort_hooks_keep_registration_order_and_a_name_registered_twice_is_rejected() {
+    let registry = build(vec![
+        Fixture {
+            id: "com.example.a",
+            register: |r| {
+                r.abort_hook("stop-work", Rc::new(|_, _| None));
+            },
+        },
+        Fixture {
+            id: "com.example.b",
+            register: |r| {
+                r.abort_hook("stop-work", Rc::new(|_, _| None));
+            },
+        },
+    ])
+    .expect("valid registrations");
+    let hooks: Vec<String> = registry
+        .abort_hooks()
+        .iter()
+        .map(|(id, _)| id.to_string())
+        .collect();
+    assert_eq!(
+        hooks,
+        ["com.example.a/stop-work", "com.example.b/stop-work"]
+    );
+
+    let errors = build(vec![Fixture {
+        id: "com.example.a",
+        register: |r| {
+            r.abort_hook("stop-work", Rc::new(|_, _| None))
+                .abort_hook("stop-work", Rc::new(|_, _| None));
+        },
+    }])
+    .err()
+    .expect("a hook declared twice");
+    let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        messages,
+        ["com.example.a: abort hook com.example.a/stop-work is declared twice"]
+    );
+}
+
+#[test]
 fn duplicates_unknown_commands_and_bad_names_are_rejected_before_install() {
     let errors = build(vec![
         Fixture {

@@ -1,7 +1,7 @@
 //! Collecting, validating, and freezing extension declarations.
 
 use crate::contributions::{
-    BottomPanelDescriptor, CanvasOverlayDescriptor, ChromeDescriptor, CloseGuard,
+    AbortHook, BottomPanelDescriptor, CanvasOverlayDescriptor, ChromeDescriptor, CloseGuard,
     CommandDescriptor, CommitBoxItemDescriptor, CrashReportAction, CrashReportDismiss,
     DetailsTabDescriptor, MenuLocation, RefMenuItemDescriptor, RepositoryEntryGate,
     RepositoryViewDescriptor, SettingsPageDescriptor, SidebarTabDescriptor, StatusItemDescriptor,
@@ -94,6 +94,7 @@ pub struct Registrar {
     entry_gates: Vec<(ContributionId, RepositoryEntryGate)>,
     window_gates: Vec<(ContributionId, WindowGateDescriptor)>,
     close_guards: Vec<(ContributionId, CloseGuard)>,
+    abort_hooks: Vec<(ContributionId, AbortHook)>,
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
@@ -129,6 +130,7 @@ impl Registrar {
             entry_gates: Vec::new(),
             window_gates: Vec::new(),
             close_guards: Vec::new(),
+            abort_hooks: Vec::new(),
             startup_workflows: Vec::new(),
             crash_report_actions: Vec::new(),
             update_check_actions: Vec::new(),
@@ -531,6 +533,17 @@ impl Registrar {
         }
         self
     }
+
+    pub fn abort_hook(
+        &mut self,
+        local: impl Into<Cow<'static, str>>,
+        hook: AbortHook,
+    ) -> &mut Self {
+        if let Some(id) = self.id(local) {
+            self.abort_hooks.push((id, hook));
+        }
+        self
+    }
 }
 
 /// The validated, frozen set of every extension's contributions, in
@@ -563,6 +576,7 @@ pub struct Registry {
     entry_gates: Vec<(ContributionId, RepositoryEntryGate)>,
     window_gates: Vec<(ContributionId, WindowGateDescriptor)>,
     close_guards: Vec<(ContributionId, CloseGuard)>,
+    abort_hooks: Vec<(ContributionId, AbortHook)>,
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
@@ -691,6 +705,10 @@ impl Registry {
                 "close guard",
                 duplicates(registry.close_guards.iter().map(|(id, _)| id)),
             ),
+            (
+                "abort hook",
+                duplicates(registry.abort_hooks.iter().map(|(id, _)| id)),
+            ),
         ] {
             for id in dupes {
                 error(id.extension(), format!("{kind} {id} is declared twice"));
@@ -795,6 +813,7 @@ impl Registry {
         self.entry_gates.extend(registrar.entry_gates);
         self.window_gates.extend(registrar.window_gates);
         self.close_guards.extend(registrar.close_guards);
+        self.abort_hooks.extend(registrar.abort_hooks);
         self.startup_workflows.extend(registrar.startup_workflows);
         self.names_history_places |= registrar.names_history_places;
     }
@@ -966,6 +985,10 @@ impl Registry {
 
     pub fn close_guards(&self) -> &[(ContributionId, CloseGuard)] {
         &self.close_guards
+    }
+
+    pub fn abort_hooks(&self) -> &[(ContributionId, AbortHook)] {
+        &self.abort_hooks
     }
 }
 
