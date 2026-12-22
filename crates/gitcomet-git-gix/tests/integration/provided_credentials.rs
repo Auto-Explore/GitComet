@@ -185,6 +185,8 @@ fn a_tag_push_preview_signs_in_with_the_provided_credential_and_asks_no_other_he
     let served = served_repository();
     let head = commit(&served.local, "file.txt", "local\n");
     let request = TagPushRequest {
+        check_default_branch: false,
+        previous_upstream: None,
         mode: TagPushMode::All,
         remote: "origin".into(),
         expected_destinations: None,

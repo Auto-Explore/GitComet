@@ -62,7 +62,7 @@ fn open_editor(
 ) {
     cx.update(|app| {
         crate::app::bind_text_input_keys_for_test(app);
-        show_section(settings, target, RepositorySection::GitFlow, app);
+        show_section(settings, target, true, RepositorySection::GitFlow, app);
     });
     let handle = cx.update(|app| windows(app)[0]);
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
@@ -680,6 +680,7 @@ fn a_linked_worktree_shortcut_cannot_redirect_a_git_flow_draft(cx: &mut gpui::Te
         show_section(
             settings.clone(),
             linked.clone(),
+            true,
             RepositorySection::GitFlow,
             app,
         )
@@ -696,7 +697,15 @@ fn a_linked_worktree_shortcut_cannot_redirect_a_git_flow_draft(cx: &mut gpui::Te
     assert_eq!(config(handle, cx), FlowPreset::GitHubFlow.config("main"));
     click(&mut editor, "git_flow_reload");
     team_file(&linked.workdir);
-    cx.update(|app| show_section(settings, linked.clone(), RepositorySection::GitFlow, app));
+    cx.update(|app| {
+        show_section(
+            settings,
+            linked.clone(),
+            true,
+            RepositorySection::GitFlow,
+            app,
+        )
+    });
     cx.run_until_parked();
     assert_eq!(
         handle

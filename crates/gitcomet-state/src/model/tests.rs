@@ -1320,6 +1320,50 @@ fn set_tags_skips_rev_bump_when_unchanged() {
 }
 
 #[test]
+fn default_branch_push_warning_uses_the_destinations_full_name_and_own_remote() {
+    let mut repo = new_repo();
+    assert!(!repo.warns_on_default_branch_push("topic", "origin", "dev"));
+    let remote = |name: &str, default: Option<&str>| Remote {
+        name: name.into(),
+        url: None,
+        default_branch: default.map(str::to_owned),
+    };
+    repo.set_remotes(Loadable::Ready(vec![
+        remote("origin", Some("dev")),
+        remote("upstream", Some("trunk")),
+        remote("fork", Some("release/stable")),
+        remote("unknown", None),
+    ]));
+    for (local, remote, branch, expected) in [
+        ("feat/foo_bar", "origin", "dev", true),
+        ("dev", "origin", "dev", false),
+        ("Dev", "origin", "dev", true),
+        ("feature/login", "upstream", "trunk", true),
+        ("feature/login", "upstream", "dev", false),
+        ("release/stable", "fork", "release/stable", false),
+        ("stable", "fork", "release/stable", true),
+        ("feature/login", "origin", "testing", false),
+        ("feature/login", "unknown", "main", false),
+        ("feature/login", "missing", "dev", false),
+    ] {
+        assert_eq!(
+            repo.warns_on_default_branch_push(local, remote, branch),
+            expected,
+            "{local} → {remote}/{branch}"
+        );
+    }
+    repo.shared_preferences = Some(RepositoryPreferencesSnapshot {
+        key: repo.repository_key(),
+        revision: 1,
+        preferences: Arc::new(SharedRepositoryPreferences {
+            warn_on_default_branch_push: false,
+            ..Default::default()
+        }),
+    });
+    assert!(!repo.warns_on_default_branch_push("topic", "origin", "dev"));
+}
+
+#[test]
 fn set_remotes_skips_rev_bump_when_unchanged() {
     let mut repo = new_repo();
     repo.set_remotes(Loadable::Loading);

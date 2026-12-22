@@ -8,6 +8,7 @@ use super::{
     SubmoduleAddProgressState, TagPushPreviewState,
 };
 use crate::session;
+use gitcomet_core::branch_ops::PushHead;
 use gitcomet_core::domain::*;
 use gitcomet_core::git_operation::GitOperationId;
 use gitcomet_core::services::SequencerState;
@@ -714,6 +715,45 @@ impl RepoState {
         self.remotes = remotes;
         self.remotes_rev = self.remotes_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();
+    }
+
+    /// `local_head` pins the push to a tip; `None` leaves it to the backend.
+    pub fn push_head_target(
+        &self,
+        local: &Branch,
+        local_head: Option<CommitId>,
+        destination: Upstream,
+        set_upstream: bool,
+    ) -> PushHead {
+        PushHead {
+            local_branch: local.name.clone(),
+            local_head,
+            expected_destinations: self.push_destinations.get(&destination.remote).copied(),
+            destination,
+            previous_upstream: if set_upstream {
+                local.configured_upstream().cloned()
+            } else {
+                None
+            },
+            check_default_branch: true,
+            set_upstream,
+        }
+    }
+
+    pub fn default_branch_warning_enabled(&self) -> bool {
+        self.shared_preferences
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.preferences.warn_on_default_branch_push)
+    }
+
+    pub fn warns_on_default_branch_push(&self, local: &str, remote: &str, branch: &str) -> bool {
+        local != branch
+            && self.default_branch_warning_enabled()
+            && self.remotes.ready().is_some_and(|remotes| {
+                remotes.iter().any(|candidate| {
+                    candidate.name == remote && candidate.default_branch.as_deref() == Some(branch)
+                })
+            })
     }
 
     pub(crate) fn matches_tag_destination(

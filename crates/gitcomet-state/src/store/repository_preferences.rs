@@ -191,7 +191,11 @@ impl PreferenceHub {
             .persistence
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let explicit_save = matches!(update, RepositoryPreferenceUpdate::CustomName(_));
+        let explicit_save = matches!(
+            update,
+            RepositoryPreferenceUpdate::CustomName(_)
+                | RepositoryPreferenceUpdate::WarnOnDefaultBranchPush(_)
+        );
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if explicit_save && !state.records.contains_key(&key) {
             return Err(std::io::Error::other(

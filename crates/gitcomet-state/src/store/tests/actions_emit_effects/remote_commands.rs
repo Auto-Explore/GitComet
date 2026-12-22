@@ -1003,6 +1003,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
     state.repos[0].local_actions_in_flight = 1;
     state.repos[0].commit_in_flight = 1;
     state.repos[0].pending.commit_retry = Some(crate::model::CommitRequest {
+        push_plan: None,
         message: "ship".to_string(),
         amend: false,
         push_after_commit: true,
@@ -1016,6 +1017,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "ship".to_string(),
                 amend: false,
                 push_after_commit: true,
@@ -1046,6 +1048,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
     state.repos[0].local_actions_in_flight = 1;
     state.repos[0].commit_in_flight = 1;
     state.repos[0].pending.commit_retry = Some(crate::model::CommitRequest {
+        push_plan: None,
         message: "ship".to_string(),
         amend: false,
         push_after_commit: true,
@@ -1059,6 +1062,7 @@ fn commit_finished_push_after_commit_enqueues_safe_push_only_on_success() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "ship".to_string(),
                 amend: false,
                 push_after_commit: true,
@@ -1094,6 +1098,7 @@ fn a_finished_commit_pushes_by_its_own_request_not_the_latest_one() {
         },
     ));
     let first = crate::model::CommitRequest {
+        push_plan: None,
         message: "first".to_string(),
         amend: false,
         push_after_commit: true,
@@ -1102,6 +1107,7 @@ fn a_finished_commit_pushes_by_its_own_request_not_the_latest_one() {
     for request in [
         first.clone(),
         crate::model::CommitRequest {
+            push_plan: None,
             message: "second".to_string(),
             amend: false,
             push_after_commit: false,
@@ -1176,6 +1182,7 @@ fn skipped_hooks_follow_the_commit_to_the_push_after_it() {
         Msg::Commit {
             repo_id,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 amend: false,
                 message: "wip".to_string(),
                 push_after_commit: true,
@@ -1188,6 +1195,7 @@ fn skipped_hooks_follow_the_commit_to_the_push_after_it() {
             effects.as_slice(),
             [Effect::Commit {
                 request: crate::model::CommitRequest {
+                    push_plan: None,
                     hooks: GitHooks::Skip,
                     ..
                 },
@@ -1212,6 +1220,7 @@ fn skipped_hooks_follow_the_commit_to_the_push_after_it() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 amend: false,
                 message: "wip".to_string(),
                 push_after_commit: true,
@@ -1237,6 +1246,7 @@ fn skipped_hooks_follow_the_commit_to_the_push_after_it() {
     assert_eq!(context.hooks, GitHooks::Skip);
 
     let target = gitcomet_core::services::SafePushAfterCommitTarget {
+        guard: Default::default(),
         remote: "origin".to_string(),
         branch: "main".to_string(),
         local_branch: "main".to_string(),
@@ -1276,6 +1286,7 @@ fn skipped_hooks_follow_the_commit_to_the_push_after_it() {
         Msg::Internal(crate::msg::InternalMsg::SafePushAfterCommitFinished {
             repo_id,
             context: gitcomet_core::services::SafePushAfterCommitContext {
+                guard: Default::default(),
                 amend: false,
                 local_branch: Some("main".to_string()),
                 pre_head: Some(CommitId("1111111111111111111111111111111111111111".into())),
@@ -1311,6 +1322,7 @@ fn safe_push_after_commit_decision_push_enqueues_checked_push() {
     let mut state = AppState::test_default();
     let repo_id = RepoId(1);
     let target = gitcomet_core::services::SafePushAfterCommitTarget {
+        guard: Default::default(),
         remote: "origin".to_string(),
         branch: "main".to_string(),
         local_branch: "main".to_string(),
@@ -1337,6 +1349,7 @@ fn safe_push_after_commit_decision_push_enqueues_checked_push() {
         Msg::Internal(crate::msg::InternalMsg::SafePushAfterCommitFinished {
             repo_id,
             context: gitcomet_core::services::SafePushAfterCommitContext {
+                guard: Default::default(),
                 amend: false,
                 local_branch: Some("main".to_string()),
                 pre_head: None,
@@ -1370,6 +1383,7 @@ fn safe_push_after_commit_decision_push_set_upstream_enqueues_checked_push() {
     let mut state = AppState::test_default();
     let repo_id = RepoId(1);
     let target = gitcomet_core::services::SafePushAfterCommitTarget {
+        guard: Default::default(),
         remote: "origin".to_string(),
         branch: "feature".to_string(),
         local_branch: "feature".to_string(),
@@ -1390,6 +1404,7 @@ fn safe_push_after_commit_decision_push_set_upstream_enqueues_checked_push() {
         Msg::Internal(crate::msg::InternalMsg::SafePushAfterCommitFinished {
             repo_id,
             context: gitcomet_core::services::SafePushAfterCommitContext {
+                guard: Default::default(),
                 amend: false,
                 local_branch: Some("feature".to_string()),
                 pre_head: None,
@@ -1431,6 +1446,8 @@ fn safe_push_after_commit_published_amend_block_stores_lease_offer() {
     ));
     let expected = CommitId("1111111111111111111111111111111111111111".into());
     let lease = gitcomet_core::services::ForcePushLease {
+        check_default_branch: false,
+        expected_destinations: None,
         remote: "origin".to_string(),
         branch: "main".to_string(),
         expected: expected.clone(),
@@ -1445,6 +1462,7 @@ fn safe_push_after_commit_published_amend_block_stores_lease_offer() {
         Msg::Internal(crate::msg::InternalMsg::SafePushAfterCommitFinished {
             repo_id,
             context: gitcomet_core::services::SafePushAfterCommitContext {
+                guard: Default::default(),
                 amend: true,
                 local_branch: Some("main".to_string()),
                 pre_head: Some(expected.clone()),
@@ -1492,6 +1510,8 @@ fn safe_push_after_commit_published_amend_lease_survives_followup_git_state_refr
     ));
     let expected = CommitId("1111111111111111111111111111111111111111".into());
     let lease = gitcomet_core::services::ForcePushLease {
+        check_default_branch: false,
+        expected_destinations: None,
         remote: "origin".to_string(),
         branch: "main".to_string(),
         expected: expected.clone(),
@@ -1506,6 +1526,7 @@ fn safe_push_after_commit_published_amend_lease_survives_followup_git_state_refr
         Msg::Internal(crate::msg::InternalMsg::SafePushAfterCommitFinished {
             repo_id,
             context: gitcomet_core::services::SafePushAfterCommitContext {
+                guard: Default::default(),
                 amend: true,
                 local_branch: Some("main".to_string()),
                 pre_head: Some(expected),

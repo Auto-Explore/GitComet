@@ -59,6 +59,42 @@ fn command_decisions_resolve_only_the_branch_they_need(cx: &mut gpui::TestAppCon
 }
 
 #[test]
+fn default_branch_push_warning_follows_git_push_and_excludes_annex_takeover() {
+    let mut repo = repo_with_push_state(
+        Some(Upstream {
+            remote: "fork".into(),
+            branch: "trunk".into(),
+        }),
+        Loadable::Ready(Arc::new(vec![Remote {
+            name: "fork".into(),
+            url: None,
+            default_branch: Some("trunk".into()),
+        }])),
+    );
+    let settings = gitcomet_state::model::LargeFileSettings::default();
+    let warning = |repo: &RepoState, settings: &gitcomet_state::model::LargeFileSettings| {
+        BranchActions::new(repo, settings).default_branch_push_warning()
+    };
+    assert!(warning(&repo, &settings).is_some());
+    repo.head_branch = Loadable::Ready("HEAD".into());
+    assert!(warning(&repo, &settings).is_none());
+    let adjusted = "adjusted/topic(unlocked)";
+    repo.head_branch = Loadable::Ready(adjusted.into());
+    if let Loadable::Ready(branches) = &mut repo.branches {
+        Arc::make_mut(branches)[0].name = adjusted.into();
+    }
+    let mut support = gitcomet_core::large_files::LargeFileSupport::default();
+    support.annex.uuid = Some("u".into());
+    repo.large_file_support = Loadable::Ready(Arc::new(support));
+    assert!(warning(&repo, &settings).is_none());
+    let git = gitcomet_state::model::LargeFileSettings {
+        annex_pull_push: false,
+        ..settings
+    };
+    assert!(warning(&repo, &git).is_some());
+}
+
+#[test]
 fn tag_actions_need_the_configured_remote_but_allow_a_missing_tracking_ref() {
     use gitcomet_core::tag_push::TagPushMode;
     let upstream = Some(Upstream {

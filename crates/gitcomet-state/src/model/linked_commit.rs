@@ -4,8 +4,9 @@
 
 use super::{AppState, CommitRequest, RepoId};
 use gitcomet_core::domain::CommitId;
-use gitcomet_core::services::{CommitOperationOutcome, GitHooks};
+use gitcomet_core::services::{CommitOperationOutcome, CommitPushGuard, GitHooks};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The open tab of the worktree a submodule tab is checked out in, and the
 /// submodule's path there.
@@ -33,6 +34,7 @@ pub enum LinkedCommitStage {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LinkedCommit {
+    pub push_plan: Option<Arc<super::CommitPushPlan>>,
     pub child: RepoId,
     pub parent: RepoId,
     /// The submodule's path in the parent.
@@ -49,6 +51,17 @@ pub struct LinkedCommit {
 }
 
 impl LinkedCommit {
+    pub(crate) fn push_guard(&self, repo_id: RepoId, head: Option<&CommitId>) -> CommitPushGuard {
+        let Some(plan) = &self.push_plan else {
+            return CommitPushGuard::Disabled;
+        };
+        let mut guard = plan.guard(repo_id);
+        if let (CommitPushGuard::Expected(push), Some(head)) = (&mut guard, head) {
+            Arc::make_mut(push).local_head = Some(head.clone());
+        }
+        guard
+    }
+
     /// The repository a pushing stage pushes.
     pub fn pushing(&self) -> Option<RepoId> {
         match self.stage {
@@ -74,6 +87,7 @@ impl LinkedCommit {
             path: tab.path,
             parent_message,
             push: request.push_after_commit,
+            push_plan: request.push_plan.clone(),
             hooks: request.hooks,
             stage: LinkedCommitStage::CommitChild,
             child_commit: None,
@@ -100,11 +114,13 @@ pub fn default_parent_message(path: &Path, child_message: &str) -> String {
 pub enum SubmoduleRecord {
     New {
         message: String,
+        guard: CommitPushGuard,
     },
     /// Re-records the submodule in `expected`, which must still be HEAD,
     /// keeping its message.
     Amend {
         expected: CommitId,
+        guard: CommitPushGuard,
     },
 }
 

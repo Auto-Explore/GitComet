@@ -185,6 +185,7 @@ pub enum RepoCommandEffect {
     SafePushAfterCommit {
         repo_id: RepoId,
         context: SafePushAfterCommitContext,
+        after_pull: bool,
         auth: Option<StagedGitAuth>,
     },
     FetchAll {
@@ -218,6 +219,7 @@ pub enum RepoCommandEffect {
     },
     Pull {
         repo_id: RepoId,
+        guard: gitcomet_core::services::CommitPushGuard,
         mode: PullMode,
         scope: PullFetchScope,
         auth: Option<StagedGitAuth>,
@@ -433,7 +435,10 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::DeleteRemoteTag { auth: $auth, .. }
             | RepoCommandEffect::BranchOp {
                 auth: $auth,
-                op: super::BranchOp::Push(_) | super::BranchOp::FastForward(_),
+                op:
+                    super::BranchOp::Push(_)
+                    | super::BranchOp::PushHead(_)
+                    | super::BranchOp::FastForward(_),
                 ..
             }
             | RepoCommandEffect::GitFlow(GitFlowRun { auth: $auth, .. }) => $then,

@@ -6,6 +6,8 @@ pub const BRANCH_CHANGED: &str = "The branch changed. Try again.";
 pub const DIVERGED: &str =
     "Local and upstream have diverged. Check out the branch to merge or rebase.";
 pub const NO_UPSTREAM: &str = "Set an upstream first.";
+pub const UNSUPPORTED_UPSTREAM: &str =
+    "This branch tracks something other than a remote branch. Set its upstream branch first.";
 pub const UPSTREAM_GONE: &str = "The upstream branch no longer exists on the remote.";
 pub const REMOTE_AHEAD: &str =
     "The remote branch has commits this push would drop. Fetch and integrate them first.";
@@ -31,10 +33,24 @@ impl FastForwardBranch {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PushHead {
+    pub local_branch: String,
+    /// The tip the user approved. `None` pushes the branch's tip as it is
+    /// when the push runs, as a plain `git push` does.
+    pub local_head: Option<CommitId>,
+    pub destination: Upstream,
+    pub previous_upstream: Option<Upstream>,
+    pub check_default_branch: bool,
+    pub expected_destinations: Option<crate::tag_push::PushDestinations>,
+    pub set_upstream: bool,
+}
+
 /// Publishes `new_tip`, the tip of `local_branch` or one of its ancestors, as
 /// `remote_branch` on `remote`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct PushBranchTo {
+    pub check_default_branch: bool,
     pub remote: String,
     /// Captured push URLs when the backend provides them, also checked on retry.
     pub expected_destinations: Option<crate::tag_push::PushDestinations>,

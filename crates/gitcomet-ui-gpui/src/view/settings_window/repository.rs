@@ -1,4 +1,5 @@
 use super::{SettingsCategory, ThemeMode, layout, settings_window_options};
+use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::kit::window_chrome::{TitleBarState, TitledWindow};
 use crate::menu_labels::REPOSITORY_SETTINGS;
 use crate::theme::AppTheme;
@@ -40,14 +41,18 @@ pub(super) fn open_section(
     cx.spawn(async move |cx| {
         let reader = settings.clone();
         let result = crate::ui_runtime::background_compute(move || {
-            reader
-                .lookup()
+            let lookup = reader.lookup();
+            lookup
                 .resolve(&path)
+                .map(|target| {
+                    let warn = lookup.default_branch_warning_enabled(&target.key);
+                    (target, warn)
+                })
                 .map_err(|error| (path, error.to_string()))
         })
         .await;
         cx.update(move |cx| match result {
-            Ok(target) => show_section(settings, target, section, cx),
+            Ok((target, warn)) => show_section(settings, target, warn, section, cx),
             Err((path, reason)) => {
                 let _ = origin.update(cx, |_, window, cx| {
                     window.prompt(
@@ -75,6 +80,7 @@ pub(super) fn open_windows(
 fn show_section(
     settings: RepositorySettings,
     target: RepositorySettingsTarget,
+    warn_on_default_branch_push: bool,
     section: RepositorySection,
     cx: &mut App,
 ) {
@@ -130,7 +136,14 @@ fn show_section(
             false
         });
         cx.new(|cx| {
-            let mut view = RepositoryWindow::new(settings, target, title, window, cx);
+            let mut view = RepositoryWindow::new(
+                settings,
+                target,
+                warn_on_default_branch_push,
+                title,
+                window,
+                cx,
+            );
             view.select_section(section, window, cx);
             view
         })
@@ -149,6 +162,19 @@ enum SaveState {
     Failed { name: String, error: String },
 }
 
+async fn save_result(
+    saved: smol::channel::Receiver<gitcomet_core::services::Result<()>>,
+) -> Result<(), String> {
+    let result = if crate::ui_runtime::current().uses_background_compute() {
+        saved.recv().await
+    } else {
+        saved.recv_blocking()
+    };
+    result
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) struct RepositoryWindow {
     toast_host: Entity<super::ToastHost>,
     title_bar: TitleBarState,
@@ -165,15 +191,19 @@ pub(crate) struct RepositoryWindow {
     git_flow: GitFlowPage,
     input: Entity<components::TextInput>,
     save_state: SaveState,
+    warn_on_default_branch_push: bool,
+    saving_push_warning: bool,
+    push_warning_error: Option<String>,
     confirming: bool,
 }
 
-const SAVING_NAME: &str = "Wait for the current save to finish.";
+const SAVING_REASON: &str = "Wait for the current save to finish.";
 
 impl RepositoryWindow {
     fn new(
         settings: RepositorySettings,
         target: RepositorySettingsTarget,
+        warn_on_default_branch_push: bool,
         title: SharedString,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -255,6 +285,9 @@ impl RepositoryWindow {
             git_flow: GitFlowPage::default(),
             input,
             save_state: SaveState::Idle,
+            warn_on_default_branch_push,
+            saving_push_warning: false,
+            push_warning_error: None,
             confirming: false,
         }
     }
@@ -271,7 +304,9 @@ impl RepositoryWindow {
     }
 
     fn saving(&self) -> bool {
-        matches!(self.save_state, SaveState::Saving) || self.git_flow.saving()
+        matches!(self.save_state, SaveState::Saving)
+            || self.saving_push_warning
+            || self.git_flow.saving()
     }
 
     fn dirty(&self, cx: &App) -> bool {
@@ -288,20 +323,12 @@ impl RepositoryWindow {
         }
         let name = self.input.read(cx).text().trim().to_owned();
         self.input.update(cx, |input, cx| {
-            input.set_edit_disabled_reason(Some(SAVING_NAME), cx)
+            input.set_edit_disabled_reason(Some(SAVING_REASON), cx)
         });
         self.save_state = SaveState::Saving;
         let saved = self.settings.save_name(self.target.clone(), name.clone());
         cx.spawn(async move |view, cx| {
-            // The store already runs the write on its own executor. Only the
-            // deterministic UI runtime needs to wait for it before parking.
-            let result = if crate::ui_runtime::current().uses_background_compute() {
-                saved.recv().await
-            } else {
-                saved.recv_blocking()
-            }
-            .map_err(|error| error.to_string())
-            .and_then(|result| result.map_err(|error| error.to_string()));
+            let result = save_result(saved).await;
             let _ = view.update(cx, |this, cx| {
                 this.input
                     .update(cx, |input, cx| input.set_read_only(false, cx));
@@ -319,6 +346,60 @@ impl RepositoryWindow {
         })
         .detach();
         cx.notify();
+    }
+
+    fn toggle_push_warning(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.saving_push_warning {
+            return;
+        }
+        self.push_warning_error = None;
+        self.saving_push_warning = true;
+        let enabled = !self.warn_on_default_branch_push;
+        let saved = self
+            .settings
+            .save_default_branch_warning(self.target.clone(), enabled);
+        cx.spawn(async move |view, cx| {
+            let result = save_result(saved).await;
+            let _ = view.update(cx, |this, cx| {
+                this.saving_push_warning = false;
+                match result {
+                    Ok(()) => this.warn_on_default_branch_push = enabled,
+                    Err(error) => this.push_warning_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn push_warning_row(
+        &self,
+        theme: AppTheme,
+        percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let scale = ui_scale::UiScale::from_percent(percent).with_appearance(theme.metrics);
+        let id = "repository_default_branch_push_warning";
+        let label = "Warn before pushing to the default branch";
+        let enabled = self.warn_on_default_branch_push;
+        if self.saving_push_warning {
+            return components::settings_disabled_toggle_row(
+                id,
+                label,
+                enabled,
+                SAVING_REASON,
+                theme,
+                scale,
+            );
+        }
+        components::settings_toggle_row(id, label, enabled, theme, scale).on_activate(
+            false,
+            ControlActivation::Action,
+            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.toggle_push_warning(cx);
+            }),
+        )
     }
 
     pub(crate) fn request_close(
@@ -371,7 +452,12 @@ impl RepositoryWindow {
         .detach();
     }
 
-    fn general_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
+    fn general_card(
+        &self,
+        theme: AppTheme,
+        percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
         let target = &self.target;
         let name = repository_names::label(
             &target.workdir,
@@ -387,7 +473,7 @@ impl RepositoryWindow {
         let unchanged = (!self.name_dirty(cx)).then_some("The repository name has not changed.");
         let (button, reason) = match self.save_state {
             SaveState::Idle => ("Save", unchanged),
-            SaveState::Saving => ("Saving…", Some(SAVING_NAME)),
+            SaveState::Saving => ("Saving…", Some(SAVING_REASON)),
             SaveState::Failed { .. } => ("Retry", unchanged),
         };
         let save = components::Button::new("repository_name_save", button)
@@ -459,6 +545,20 @@ impl RepositoryWindow {
                     )
                 },
             )
+            .child(self.push_warning_row(theme, percent, cx))
+            .child(
+                secondary().px_2().child(
+                    "Ask before pushing to a remote’s default branch from a differently named local branch.",
+                ),
+            )
+            .when_some(self.push_warning_error.as_ref(), |card, error| {
+                card.child(
+                    secondary()
+                        .px_2()
+                        .text_color(theme.colors.status.danger.foreground)
+                        .child(format!("Could not save the push warning. {error}")),
+                )
+            })
     }
 }
 
@@ -497,7 +597,7 @@ impl Render for RepositoryWindow {
         let page = layout::page(
             self.navigation(theme, percent, cx),
             match self.section {
-                RepositorySection::General => self.general_card(theme, cx),
+                RepositorySection::General => self.general_card(theme, percent, cx),
                 RepositorySection::GitFlow => self.git_flow_card(theme, percent, window, cx),
             },
             &self.settings_window_scroll,

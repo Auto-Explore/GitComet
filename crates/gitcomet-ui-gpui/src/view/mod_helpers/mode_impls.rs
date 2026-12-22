@@ -308,6 +308,10 @@ pub(crate) enum PopoverKind {
         /// None uses the current branch (including pushes with tags).
         target: Option<crate::view::branch_ops::NamedUpstream>,
     },
+    DefaultBranchPushConfirm {
+        repo_id: RepoId,
+        prompt: Arc<crate::view::default_branch_push::DefaultBranchPushPrompt>,
+    },
     ForcePushConfirm {
         repo_id: RepoId,
     },

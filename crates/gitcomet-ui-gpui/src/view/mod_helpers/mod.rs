@@ -103,7 +103,11 @@ pub(in crate::view) fn force_push_lease(
     repo: &RepoState,
 ) -> Option<gitcomet_core::services::ForcePushLease> {
     if let Some(lease) = &repo.pending.force_push_lease {
-        return Some(lease.clone());
+        let mut lease = lease.clone();
+        lease.expected_destinations = lease
+            .expected_destinations
+            .or_else(|| repo.push_destinations.get(&lease.remote).copied());
+        return Some(lease);
     }
     let local_branch = repo.head_branch.ready()?;
     let branch = super::branch_actions::local_branch(&repo.head_branch, &repo.branches)?;
@@ -112,6 +116,8 @@ pub(in crate::view) fn force_push_lease(
         candidate.remote == upstream.remote && candidate.name == upstream.branch
     })?;
     Some(gitcomet_core::services::ForcePushLease {
+        check_default_branch: false,
+        expected_destinations: repo.push_destinations.get(&upstream.remote).copied(),
         remote: upstream.remote.clone(),
         branch: upstream.branch.clone(),
         expected: remote_tip.target.clone(),

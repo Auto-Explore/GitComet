@@ -66,8 +66,17 @@ backup directory=/media/usb/annex
 **Global Settings → Large files** has three options:
 
 - **Hide git-annex bookkeeping branches** is on by default.
-- **Use git-annex pull and push on adjusted branches** is on by default. On an adjusted branch, Pull, Push and commit & push run `git annex pull` and `git annex push`. A plain merge into an adjusted branch would commit the adjusted files to the wrong branch, and a plain push would publish the adjusted branch. Pull from another branch, push with tags and force push have no git-annex equivalent, so GitComet refuses them there; check out the base branch to use them. Without git-annex installed, Pull and Push are refused on an adjusted branch for the same reason.
+- **Use git-annex pull and push on adjusted branches** is on by default.
 - **git-annex pull, push and sync also move file content** is off by default, so these commands only exchange branches.
+
+### Adjusted branches
+
+A plain merge into an adjusted branch would commit the adjusted files to the wrong branch, and a plain push would publish the adjusted branch. With the setting on, GitComet handles each command there in one of two ways:
+
+- **Through git-annex:** Pull, Push and commit & push run `git annex pull` and `git annex push`.
+- **Refused:** Pull from another branch, push with tags, force push and **Push up to here** have no git-annex equivalent.
+
+Check out the base branch to use a refused command. Without git-annex installed, Pull and Push are refused on an adjusted branch for the same reason.
 
 ## Troubleshooting
 

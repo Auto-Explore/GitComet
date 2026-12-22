@@ -12,7 +12,10 @@ use std::sync::Arc;
 mod git_flow;
 
 fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut App) {
-    show_section(settings, target, RepositorySection::General, cx)
+    let warn = settings
+        .lookup()
+        .default_branch_warning_enabled(&target.key);
+    show_section(settings, target, warn, RepositorySection::General, cx)
 }
 
 fn windows(cx: &App) -> Vec<gpui::WindowHandle<RepositoryWindow>> {
@@ -39,6 +42,48 @@ fn fixture() -> (
     let settings = RepositorySettings::shared(Arc::new(gitcomet_git_gix::GixBackend));
     let target = settings.lookup().resolve(dir.path()).unwrap();
     (dir, settings, target)
+}
+
+#[gpui::test]
+fn default_branch_push_warning_saves_without_changing_the_name_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, settings, target) = fixture();
+    cx.update(|app| show(settings.clone(), target.clone(), app));
+    let handle = cx.update(|app| windows(app)[0]);
+    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    handle
+        .update(&mut editor, |view, _, cx| {
+            assert!(view.warn_on_default_branch_push);
+            view.input
+                .update(cx, |input, cx| input.set_text("Draft", cx));
+            view.search_input
+                .update(cx, |input, cx| input.set_text("default branch push", cx));
+        })
+        .unwrap();
+    editor.run_until_parked();
+    redraw(&mut editor);
+    assert!(RepositorySection::General.matches("default branch push"));
+    for enabled in [false, true] {
+        click_with(
+            &mut editor,
+            "repository_default_branch_push_warning",
+            gpui::Modifiers::default(),
+        );
+        editor.run_until_parked();
+        redraw(&mut editor);
+        handle
+            .read_with(&editor, |view, cx| {
+                assert_eq!(view.warn_on_default_branch_push, enabled);
+                assert_eq!(view.input.read(cx).text(), "Draft");
+                assert!(view.name_dirty(cx));
+                assert!(!view.saving());
+            })
+            .unwrap();
+        let lookup = settings.lookup();
+        assert_eq!(lookup.default_branch_warning_enabled(&target.key), enabled);
+        assert_eq!(lookup.resolve(&target.workdir).unwrap().custom_name, None);
+    }
 }
 
 #[gpui::test]

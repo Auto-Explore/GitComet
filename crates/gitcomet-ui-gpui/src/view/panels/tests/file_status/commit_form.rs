@@ -1,6 +1,7 @@
 //! Commit form: message drafts, amend and merge prefills, commit dispatch.
 
 use super::*;
+mod default_branch_push;
 
 /// Read the painted quad and the IME anchor independently of caret row lookup.
 fn draw_and_assert_commit_end_caret(
@@ -2022,6 +2023,7 @@ fn a_running_linked_commit_keeps_the_next_commit_out_of_the_parent(cx: &mut gpui
     let mut other = staged_repo(83);
     other.spec.workdir = "/tmp/linked/app/vendor/other".into();
     let running = gitcomet_state::model::LinkedCommit {
+        push_plan: None,
         child: other.id,
         parent: LINKED_PARENT,
         path: "vendor/other".into(),
@@ -2081,6 +2083,7 @@ fn closing_the_push_stopped_prompt_keeps_both_commits_local(cx: &mut gpui::TestA
     let (view, cx) = new_commit_view(cx);
     let (parent, child) = linked_repos();
     let plan = gitcomet_state::model::LinkedCommit {
+        push_plan: None,
         child: LINKED_CHILD,
         parent: LINKED_PARENT,
         path: "vendor/lib".into(),

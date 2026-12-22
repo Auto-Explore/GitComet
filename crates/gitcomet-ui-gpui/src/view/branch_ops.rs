@@ -8,7 +8,7 @@ use gitcomet_core::branch_ops::{
 };
 use gitcomet_core::domain::{Branch, BranchPublication, CommitId};
 use gitcomet_core::history_index::MISSING_PARENT;
-use gitcomet_state::model::RepoState;
+use gitcomet_state::model::{LargeFileSettings, RepoState};
 use gpui::SharedString;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
@@ -35,6 +35,8 @@ const CURRENT_BRANCH: &str = "Use Pull or Push in the toolbar for the current br
 const UP_TO_DATE: &str = "Already up to date with the upstream.";
 const NOTHING_TO_PUSH: &str = "Nothing to push.";
 const ALREADY_PUBLISHED: &str = "This commit is already published.";
+const ANNEX_ADJUSTED: &str =
+    "git-annex publishes this adjusted branch. Use Push in the toolbar instead.";
 
 fn other_branch<'a>(repo: &'a RepoState, name: &str) -> Offer<&'a Branch> {
     if repo.branches.ready().is_none() {
@@ -161,6 +163,7 @@ fn push_to(repo: &RepoState, local: &Branch, new_tip: CommitId) -> Offer<PushBra
         return Err(REPOSITORY_LOADING_REASON.into());
     }
     Ok(PushBranchTo {
+        check_default_branch: false,
         expected_destinations: repo.push_destinations.get(&remote).copied(),
         expected_remote_tip: tracking_tip(repo, &remote, &remote_branch),
         remote,
@@ -237,7 +240,11 @@ pub(in crate::view) struct CommitActions {
 
 /// Share the HEAD walk between Merge and Push up to here. Use the compact
 /// index when it is loaded, otherwise borrow a single page of parent IDs.
-pub(in crate::view) fn commit_actions(repo: &RepoState, commit: &CommitId) -> CommitActions {
+pub(in crate::view) fn commit_actions(
+    repo: &RepoState,
+    settings: &LargeFileSettings,
+    commit: &CommitId,
+) -> CommitActions {
     let Some(head) = repo.head_commit_id() else {
         return CommitActions::default();
     };
@@ -280,6 +287,9 @@ pub(in crate::view) fn commit_actions(repo: &RepoState, commit: &CommitId) -> Co
         .current_local_branch()
         .filter(|local| local.target == head && on_branch != Some(false))
         .map(|local| {
+            if settings.annex_pull_push && repo.annex_adjusted_branch().is_some() {
+                return Err(ANNEX_ADJUSTED.into());
+            }
             if history.indexed.range_index.is_none() && history.log.ready().is_none() {
                 return Err(REPOSITORY_LOADING_REASON.into());
             }
