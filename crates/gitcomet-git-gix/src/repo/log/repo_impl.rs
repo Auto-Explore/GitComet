@@ -380,7 +380,7 @@ impl GixRepo {
         commit: &CommitId,
     ) -> Result<Option<PathBuf>> {
         // A commit from before the file existed would walk to the root.
-        if !self.tree_holds_a_followed_name(names, commit)? {
+        if !self.tree_may_hold_the_followed_file(names, commit)? {
             return Ok(None);
         }
         let repo = self.repo();
@@ -410,12 +410,18 @@ impl GixRepo {
         Ok(None)
     }
 
-    fn tree_holds_a_followed_name(
+    /// Whether `commit`'s tree holds a name the walk printed. A deletion
+    /// renamed the file to a name the walk did not print, so it rules
+    /// nothing out.
+    fn tree_may_hold_the_followed_file(
         &self,
         names: &super::FollowedNames,
         commit: &CommitId,
     ) -> Result<bool> {
         for status_line in names.status_lines() {
+            if status_line.starts_with('D') {
+                return Ok(true);
+            }
             for field in status_line.split('\t').skip(1) {
                 let name = name_status_path(field)?;
                 if self.entry_mode_in_commit_tree(commit, &name).is_some() {
