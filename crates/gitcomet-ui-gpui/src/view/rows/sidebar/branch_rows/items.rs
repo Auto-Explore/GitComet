@@ -86,7 +86,7 @@ impl SidebarPaneView {
 
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string());
         let tag_menu = this.item_menu(ctx, ix);
-        let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
+        let patch = ctx.patch_for(&menu_key);
         let toggle = ctx.details_toggle(slot);
         let label = div()
             .debug_selector(move || format!("tag_label_{ix}"))
@@ -271,7 +271,7 @@ impl SidebarPaneView {
         let listed = this.listed_worktree(&path);
         let missing = listed.is_some_and(|worktree| worktree.missing);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
-        let patch = ctx.patch_for(menu_key.clone()).cloned();
+        let patch = ctx.patch_for(&menu_key).cloned();
         let selected = this.item_selected(ctx, ix);
         let activity: SharedString = listed
             .and_then(|worktree| worktree.last_activity)
