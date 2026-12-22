@@ -967,3 +967,31 @@ fn tab_is_the_shells_while_the_terminal_has_focus(cx: &mut gpui::TestAppContext)
         }
     });
 }
+
+/// The editor font is any installed family, and a symbol or emoji face has no
+/// Latin letters to measure a cell with.
+#[gpui::test]
+fn an_editor_font_without_the_letter_m_still_lays_out_the_grid(cx: &mut gpui::TestAppContext) {
+    // Bundled, and holds emoji alone.
+    const EMOJI_FAMILY: &str = "Noto Emoji";
+
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    cx.update(|app| {
+        gitcomet_ui_kit::bundled_fonts::register(app).expect("the bundled fonts");
+        gitcomet_ui_kit::font_preferences::set_current(
+            app,
+            EMOJI_FAMILY.to_string(),
+            EMOJI_FAMILY.to_string(),
+            false,
+        );
+    });
+    let (view, cx) = test_viewport(test_term_with_lines(3), cx);
+    let metrics = cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.layout_cache = None;
+            view.terminal_layout_snapshot(window, cx).metrics
+        })
+    });
+    assert!(metrics.cell_width >= px(1.0));
+    assert!(metrics.cell_width <= metrics.font_size);
+}

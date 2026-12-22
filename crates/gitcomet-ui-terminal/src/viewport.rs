@@ -1830,11 +1830,11 @@ fn terminal_layout_cache(mut base_style: gpui::TextStyle, window: &Window) -> Te
     let line_height = terminal_line_height(font_size);
     base_style.line_height = line_height.into();
     let font_id = window.text_system().resolve_font(&base_style.font());
+    // A symbol or emoji face has no "m"; a monospace cell is about 0.6 em wide.
     let cell_width = window
         .text_system()
         .advance(font_id, font_size, 'm')
-        .unwrap()
-        .width
+        .map_or(font_size * 0.6, |advance| advance.width)
         .max(px(1.0));
     let metrics = TerminalTextMetrics {
         font_size,
