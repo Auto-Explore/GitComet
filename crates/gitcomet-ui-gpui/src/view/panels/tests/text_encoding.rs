@@ -308,15 +308,16 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
     use gitcomet_core::services::GitBackend as _;
     use gitcomet_core::text_format::SideKind;
     let (view, cx) = open_window(cx);
-    let repo_id = gitcomet_state::model::RepoId(9520);
-    for (original, encoding) in [
-        (b"caf\xe9\n".as_slice(), TextEncoding::WINDOWS_1252),
-        (b"\xff\xfea\0\n\0".as_slice(), TextEncoding::UTF_16LE),
+    for (id, original, encoding) in [
+        (9520, b"caf\xe9\n".as_slice(), TextEncoding::WINDOWS_1252),
+        (9521, b"\xff\xfea\0\n\0".as_slice(), TextEncoding::UTF_16LE),
         (
+            9522,
             b"\x87\x90\n".as_slice(),
             TextEncoding::from_label("shift_jis").unwrap(),
         ),
     ] {
+        let repo_id = gitcomet_state::model::RepoId(id);
         let (base, _) = ConflictPayload::decode(
             Some(Arc::from(original)),
             None,

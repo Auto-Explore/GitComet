@@ -165,7 +165,7 @@ fn the_saved_file_is_written_as_the_local_side_is(cx: &mut gpui::TestAppContext)
         encode(text, format).unwrap().into_owned()
     };
     let cafe = "Caf\u{e9} cr\u{e8}me br\u{fb}l\u{e9}e\r\n";
-    let cases: [(&str, [Vec<u8>; 3], Vec<u8>); 3] = [
+    let cases: [(&str, [Vec<u8>; 3], Vec<u8>); 4] = [
         (
             "CRLF",
             [
@@ -174,6 +174,15 @@ fn the_saved_file_is_written_as_the_local_side_is(cx: &mut gpui::TestAppContext)
                 b"one\nremote\n".to_vec(),
             ],
             b"one\r\nremote\r\n".to_vec(),
+        ),
+        (
+            "LF beside CRLF",
+            [
+                b"one\r\nbase\r\n".to_vec(),
+                b"one\nlocal\n".to_vec(),
+                b"one\r\nremote\r\n".to_vec(),
+            ],
+            b"one\nremote\n".to_vec(),
         ),
         (
             "UTF-16 with a byte-order mark",
@@ -197,6 +206,27 @@ fn the_saved_file_is_written_as_the_local_side_is(cx: &mut gpui::TestAppContext)
         assert_eq!(merge.output().unwrap(), expected, "{name}");
         assert_eq!(merge.exit_code(), 0, "{name}");
     }
+}
+
+/// Such sides get no line-by-line plan, but there is still a side to pick.
+#[gpui::test]
+fn sides_too_large_to_compare_open_as_one_conflict(cx: &mut gpui::TestAppContext) {
+    let side = |name: &str| {
+        (0..10_000)
+            .map(|line| format!("{name}-{line}\n"))
+            .collect::<String>()
+    };
+    let [base, local, remote] = ["base", "local", "remote"].map(side);
+    let sides = [base.as_bytes(), local.as_bytes(), remote.as_bytes()];
+    let (merge, cx) = Merge::open(cx, sides, Some(b""));
+    let conflicts = merge
+        .renderer(cx)
+        .update(cx, |pane, _| pane.conflict_resolver_conflict_count());
+    assert_eq!(conflicts, 1);
+    assert!(merge.save_is_blocked(cx));
+    merge.pick(cx, ConflictChoice::Theirs);
+    merge.save_and_close(cx);
+    assert_eq!(merge.output().unwrap(), remote.as_bytes());
 }
 
 /// The merge itself has CRLF; pasted text need not.
@@ -231,6 +261,16 @@ fn a_side_that_does_not_decode_is_never_saved(cx: &mut gpui::TestAppContext) {
     merge.save_and_close(cx);
     assert_eq!(merge.output().unwrap(), b"");
     assert_ne!(merge.exit_code(), 0);
+    draw_and_drain_test_window(cx);
+    let errors = cx.update(|_, app| {
+        let toasts = merge.view.read(app).toast_host.read(app);
+        toasts.toasts_for_tests(app)
+    });
+    assert!(
+        errors.iter().any(|(_, text)| text
+            .contains("The Remote side isn't valid UTF-16LE, so saving would lose bytes.")),
+        "{errors:?}"
+    );
 }
 
 #[gpui::test]
