@@ -117,15 +117,21 @@ pub(crate) fn classify_supported_html(html: &str) -> HtmlHandling {
     if lower.starts_with("<!--") {
         return HtmlHandling::Ignore;
     }
-    if let Some(summary_source) = extract_html_summary_content(trimmed) {
+    // Each of these helpers lowercases the fragment again to find its tag, so
+    // ask the copy already made whether the tag is there at all.
+    if lower.contains("<summary")
+        && let Some(summary_source) = extract_html_summary_content(trimmed)
+    {
         return HtmlHandling::DetailsSummary(summary_source);
     }
-    let images = extract_html_images(trimmed);
-    if !images.is_empty() {
-        return HtmlHandling::Images(images);
-    }
-    if let Some(alt_text) = extract_html_image_alt(trimmed) {
-        return HtmlHandling::AppendText(alt_text);
+    if lower.contains("<img") {
+        let images = extract_html_images(trimmed);
+        if !images.is_empty() {
+            return HtmlHandling::Images(images);
+        }
+        if let Some(alt_text) = extract_html_image_alt(trimmed) {
+            return HtmlHandling::AppendText(alt_text);
+        }
     }
     if is_single_html_tag(trimmed) {
         return classify_html_tag(trimmed);

@@ -750,6 +750,11 @@ impl<'a> Flattener<'a> {
     fn html(&mut self, html: &str, range: Range<usize>, block: bool) -> Option<()> {
         if self.table.is_none()
             && !self.html_containers_inert()
+            // Checked on the first bytes before the whole fragment is copied.
+            && html
+                .as_bytes()
+                .get(..6)
+                .is_some_and(|start| start.eq_ignore_ascii_case(b"<table"))
             && is_html_open_tag(&html.to_ascii_lowercase(), "table")
         {
             let mut buffer = HtmlBlockBuffer::default();
