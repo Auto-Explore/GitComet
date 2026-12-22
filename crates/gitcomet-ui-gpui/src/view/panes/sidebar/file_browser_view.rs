@@ -476,15 +476,12 @@ impl SidebarPaneView {
         };
 
         let matchers = self.cached_file_matchers();
-        let has_search = !matchers.is_empty();
-
-        let mut tree_rows = if has_search {
-            search_tree_rows(entries, &matchers)
-        } else {
+        let mut tree_rows = if matchers.is_empty() {
             expanded_tree_rows(entries, &repo.file_browser.expanded_dirs)
+        } else {
+            search_tree_rows(entries, &matchers)
         };
 
-        let mut rows = self.unsaved_file_edit_rows(unsaved);
         tree_rows.retain(|row| {
             row.entry_index().is_none_or(|ix| {
                 let path = &entries[ix].path;
@@ -500,6 +497,10 @@ impl SidebarPaneView {
                         || !gitcomet_state::explorer::is_hidden_path(path))
             })
         });
+        let mut rows = self.unsaved_file_edit_rows(unsaved);
+        if rows.is_empty() {
+            return tree_rows;
+        }
         rows.append(&mut tree_rows);
         rows
     }
