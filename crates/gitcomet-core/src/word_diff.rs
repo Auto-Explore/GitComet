@@ -233,15 +233,26 @@ fn ascii_word_diff_fast_ranges(
         return Some((WordDiffRanges::Empty, WordDiffRanges::Empty));
     }
 
+    let (old_differs, new_differs) = (prefix < old_end, prefix < new_end);
     let mut old_start = prefix;
-    if old_start < old_end {
+    if old_differs {
         old_start = retreat_ascii_token_start(old_bytes, old_start);
         old_end = advance_ascii_token_end(old_bytes, old_end);
     }
     let mut new_start = prefix;
-    if new_start < new_end {
+    if new_differs {
         new_start = retreat_ascii_token_start(new_bytes, new_start);
         new_end = advance_ascii_token_end(new_bytes, new_end);
+    }
+    // A token that grew or shrank (`30` -> `300`) differs on one side alone.
+    // Its other side starts where it does and ends the length difference
+    // earlier, which is empty for a whole token added beside others.
+    if new_differs && !old_differs {
+        old_start = new_start;
+        old_end = new_end - (new_bytes.len() - old_bytes.len());
+    } else if old_differs && !new_differs {
+        new_start = old_start;
+        new_end = old_end - (old_bytes.len() - new_bytes.len());
     }
 
     if !is_single_ascii_token_range(old_bytes, old_start..old_end)
@@ -905,6 +916,69 @@ mod tests {
 
         assert_eq!(old_ranges, vec![0..old.len()]);
         assert_eq!(new_ranges, vec![0..new.len()]);
+    }
+
+    /// A token that only grew or shrank shares all of one side with the
+    /// other, so that side had no highlight at all.
+    #[test]
+    fn a_token_that_grew_or_shrank_is_marked_on_both_sides() {
+        // Past the token diff's limit a line has only this path to name the token.
+        let long_line = "word ".repeat(200);
+        let cases = [
+            (
+                "timeout: 30".to_string(),
+                "timeout: 300".to_string(),
+                "30",
+                "300",
+            ),
+            (
+                "timeout: 300".to_string(),
+                "timeout: 30".to_string(),
+                "300",
+                "30",
+            ),
+            (
+                "let count = 1;".to_string(),
+                "let counter = 1;".to_string(),
+                "count",
+                "counter",
+            ),
+            (
+                "let precount = 1;".to_string(),
+                "let count = 1;".to_string(),
+                "precount",
+                "count",
+            ),
+            (
+                format!("{long_line}30"),
+                format!("{long_line}300"),
+                "30",
+                "300",
+            ),
+        ];
+        for (old, new, old_token, new_token) in &cases {
+            let (old_ranges, new_ranges) = word_diff_ranges(old, new);
+            let marked = |text: &str, ranges: Vec<Range<usize>>| {
+                ranges
+                    .into_iter()
+                    .map(|range| text[range].to_string())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                (marked(old, old_ranges), marked(new, new_ranges)),
+                (vec![old_token.to_string()], vec![new_token.to_string()]),
+                "{old_token:?} -> {new_token:?}"
+            );
+        }
+    }
+
+    /// A whole token added beside others leaves the old side unmarked.
+    #[test]
+    fn an_inserted_token_marks_only_its_own_side() {
+        let (old_ranges, new_ranges) = word_diff_ranges("return a;", "return !a;");
+        assert!(old_ranges.is_empty());
+        assert_eq!(new_ranges.len(), 1);
+        assert_eq!(&"return !a;"[new_ranges[0].clone()], "!");
     }
 
     #[test]
