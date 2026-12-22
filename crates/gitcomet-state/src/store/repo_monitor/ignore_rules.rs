@@ -36,6 +36,7 @@ impl IgnoreCacheSlots {
 }
 
 pub(super) const GITIGNORE_CACHE_MAX_ENTRIES: usize = 4_096;
+pub(super) const GITIGNORE_CACHE_EVICTION_BATCH: usize = GITIGNORE_CACHE_MAX_ENTRIES / 8;
 pub(super) const GITIGNORE_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 pub(super) const GITIGNORE_CACHE_PRUNE_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -136,17 +137,18 @@ impl IgnoreRules {
         });
 
         if self.cache.len() > GITIGNORE_CACHE_MAX_ENTRIES {
-            // Only the overflow's keys are cloned: the oldest `overflow`
+            // Only the evicted keys are cloned: the oldest `evict_count`
             // entries are selected in place rather than by sorting a copy of
             // every key.
-            let overflow = self.cache.len() - GITIGNORE_CACHE_MAX_ENTRIES;
+            let evict_count =
+                self.cache.len() + GITIGNORE_CACHE_EVICTION_BATCH - GITIGNORE_CACHE_MAX_ENTRIES;
             let mut by_age: Vec<(Instant, &PathBuf)> = self
                 .cache
                 .iter()
                 .map(|(path, slots)| (slots.newest_cached_at().unwrap_or(now), path))
                 .collect();
-            by_age.select_nth_unstable_by_key(overflow - 1, |(cached_at, _)| *cached_at);
-            let evict: Vec<PathBuf> = by_age[..overflow]
+            by_age.select_nth_unstable_by_key(evict_count - 1, |(cached_at, _)| *cached_at);
+            let evict: Vec<PathBuf> = by_age[..evict_count]
                 .iter()
                 .map(|(_, path)| (*path).clone())
                 .collect();

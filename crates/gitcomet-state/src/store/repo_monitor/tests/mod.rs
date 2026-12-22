@@ -1170,7 +1170,7 @@ fn gitignore_cache_enforces_max_size() {
         );
     }
 
-    assert_eq!(rules.cache.len(), GITIGNORE_CACHE_MAX_ENTRIES);
+    assert!(rules.cache.len() <= GITIGNORE_CACHE_MAX_ENTRIES);
     assert!(
         !rules
             .cache
@@ -1182,6 +1182,24 @@ fn gitignore_cache_enforces_max_size() {
             .cache
             .contains_key(&cache_key(format!("path-{}.tmp", total - 1), Some(false)).rel),
         "newest entry should remain in cache"
+    );
+}
+
+#[test]
+fn gitignore_cache_overflow_leaves_room_for_later_inserts() {
+    let mut rules = TestRules::default();
+    let now = Instant::now();
+    for idx in 0..=GITIGNORE_CACHE_MAX_ENTRIES {
+        rules.cache_insert(
+            cache_key(format!("path-{idx}.tmp"), Some(false)),
+            false,
+            now + Duration::from_millis(idx as u64),
+        );
+    }
+
+    assert!(
+        rules.cache.len() + 256 <= GITIGNORE_CACHE_MAX_ENTRIES,
+        "an overflow that evicts one entry makes every later insert scan the whole cache"
     );
 }
 
@@ -1583,4 +1601,26 @@ fn timing_monitor_index_reload_real_repos() {
             "timing monitor_index_reload {name} reload={reload:.2}ms watch_inputs={inputs:.2}ms ignore_rules={rules_ms:.2}ms"
         );
     }
+}
+
+/// Cost of the ignore lookups for a burst of paths the cache has not seen, as
+/// a checkout or a formatter run produces, most of them after the cache is full.
+#[test]
+#[ignore = "timing probe"]
+fn timing_ignore_cache_distinct_paths() {
+    let mut rules = TestRules::default();
+    rules.workdir = Some(PathBuf::from("/repo"));
+    let paths: Vec<PathBuf> = (0..20_000)
+        .map(|ix| PathBuf::from(format!("src/d{}/f{ix}.rs", ix % 512)))
+        .collect();
+    let start = Instant::now();
+    for path in &paths {
+        std::hint::black_box(rules.is_ignored_rel(path, None));
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "timing ignore_cache lookups {} total {elapsed:?} per_lookup {:?}",
+        paths.len(),
+        elapsed / paths.len() as u32
+    );
 }
