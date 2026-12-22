@@ -64,6 +64,7 @@ fn tracking_discards_a_completed_read_when_replacement_is_pending() {
     let mut state = state();
     let inputs = crate::store::reducer::test_inputs::clock();
     let repo = &mut state.repos[0];
+    repo.set_missing_on_disk(true);
     assert!(repo.loads_in_flight.request(LoadKind::UpstreamDivergence));
     assert!(!repo.loads_in_flight.request(LoadKind::UpstreamDivergence));
     let effects =
@@ -72,11 +73,13 @@ fn tracking_discards_a_completed_read_when_replacement_is_pending() {
         &state.repos[0].tracking,
         RepoTrackingState::Stale(snapshot) if snapshot.tracking == tracking("main", 3)
     ));
+    assert!(state.repos[0].feedback.missing_on_disk);
     assert!(effects.iter().any(|effect| matches!(
         effect,
         Effect::References(ReferenceEffect::LoadUpstreamDivergence { repo_id: RepoId(1) })
     )));
     super::super::head_tracking_loaded(&inputs, &mut state, RepoId(1), Ok(tracking("other", 0)));
+    assert!(!state.repos[0].feedback.missing_on_disk);
     assert!(matches!(
         &state.repos[0].tracking,
         RepoTrackingState::Current(snapshot) if snapshot.tracking == tracking("other", 0)

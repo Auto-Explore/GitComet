@@ -138,7 +138,6 @@ pub(super) fn tracked(
             Ok(tracking) => {
                 let returned = repo.feedback.missing_on_disk;
                 repo.refresh_read_failed = false;
-                repo.set_missing_on_disk(false);
                 super::effects::set_head_tracking(repo, tracking, inputs.now());
                 // The selected tab's folder is back: open it as selecting it would.
                 if returned && Some(repo.id) == active {

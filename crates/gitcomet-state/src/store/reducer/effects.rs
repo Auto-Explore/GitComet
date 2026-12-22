@@ -2795,6 +2795,7 @@ pub(super) fn set_head_tracking(
     tracking: gitcomet_core::domain::HeadTracking,
     checked_at: std::time::SystemTime,
 ) {
+    repo.set_missing_on_disk(false);
     let divergence = tracking.divergence();
     let snapshot = crate::model::RepoTrackingSnapshot {
         tracking,
