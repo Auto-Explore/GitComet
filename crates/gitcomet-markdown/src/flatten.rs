@@ -1433,7 +1433,11 @@ impl<'a> Flattener<'a> {
             return push_image_block_row(&mut self.rows, only, &row, decoration);
         }
 
-        row.inline_images = Arc::from(pending_images);
+        // Most rows hold no picture and keep the shared empty list they were
+        // made with, which costs no allocation.
+        if !pending_images.is_empty() {
+            row.inline_images = Arc::from(pending_images);
+        }
         push_row(&mut self.rows, row, decoration)
     }
 
@@ -1520,11 +1524,13 @@ impl<'a> Flattener<'a> {
             // its source offset says. The last row sweeps up anything that did
             // not resolve, so nothing is dropped.
             let is_last = ix + 1 == segment_count;
-            let (mine, rest) = pending_images.into_iter().partition(|inline| {
+            let (mine, rest): (Vec<_>, _) = pending_images.into_iter().partition(|inline| {
                 is_last || byte_offset_to_line(inline.source_byte, self.line_starts) == line_ix
             });
             pending_images = rest;
-            row.inline_images = Arc::from(mine);
+            if !mine.is_empty() {
+                row.inline_images = Arc::from(mine);
+            }
             let decoration = MarkdownPreviewRowDecoration {
                 details: self.current_details(),
                 ordered_list_start: self.ordered_list_start(),

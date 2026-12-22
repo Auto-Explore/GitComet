@@ -426,7 +426,9 @@ impl DetailsPaneView {
             this.worktree_files_path_alignment_group
                 .visible_rows(visible_signature)
         });
-        let worktree_path = summary.path.clone();
+        // Shared by every row's handlers; a row copies the path only when its
+        // menu opens.
+        let worktree_path: Arc<Path> = Arc::from(summary.path.as_path());
 
         let rows: Vec<(usize, crate::view::rows::FileListRow)> = range
             .filter_map(|row_ix| {
@@ -459,13 +461,15 @@ impl DetailsPaneView {
                 let source_ix = *projection.source_indices.get(ordinal.0)?;
                 let (f, presentation) = files.get(source_ix).zip(file_rows.get(source_ix))?;
                 let selected = selected_ix_now == Some(source_ix);
-                let target_for_click = inputs.entries.get(source_ix)?.target.clone();
-                let target_for_menu = target_for_click.clone();
-                let worktree_path_for_menu = worktree_path.clone();
-                let menu_invoker =
-                    worktree_file_menu_invoker(repo_id, &worktree_path, &target_for_click);
+                // The handlers read the target from the list's inputs, which
+                // they share, instead of each holding a copy of it.
+                let target = &inputs.entries.get(source_ix)?.target;
+                let inputs_for_click = Arc::clone(&inputs);
+                let inputs_for_menu = Arc::clone(&inputs);
+                let worktree_path_for_menu = Arc::clone(&worktree_path);
+                let menu_invoker = worktree_file_menu_invoker(repo_id, &worktree_path, target);
                 let context_menu_active = active_menu.as_ref() == Some(&menu_invoker);
-                let worktree_path_for_click = worktree_path.clone();
+                let worktree_path_for_click = Arc::clone(&worktree_path);
 
                 let row = changed_file_row(
                     ChangedFileRow {
@@ -494,10 +498,13 @@ impl DetailsPaneView {
                             if !e.standard_click() {
                                 return;
                             }
+                            let Some(entry) = inputs_for_click.entries.get(source_ix) else {
+                                return;
+                            };
                             this.open_worktree_file_diff(
                                 repo_id,
                                 &worktree_path_for_click,
-                                &target_for_click,
+                                &entry.target,
                                 window,
                                 cx,
                             );
@@ -508,11 +515,14 @@ impl DetailsPaneView {
                         MouseButton::Right,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
+                            let Some(entry) = inputs_for_menu.entries.get(source_ix) else {
+                                return;
+                            };
                             this.open_popover_at(
                                 PopoverKind::WorktreeFileMenu {
                                     repo_id,
-                                    worktree_path: worktree_path_for_menu.clone(),
-                                    target: target_for_menu.clone(),
+                                    worktree_path: worktree_path_for_menu.to_path_buf(),
+                                    target: entry.target.clone(),
                                 }
                                 .invoked_by(menu_invoker.clone()),
                                 e.position,

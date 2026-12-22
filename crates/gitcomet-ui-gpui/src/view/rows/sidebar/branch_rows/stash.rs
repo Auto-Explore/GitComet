@@ -37,7 +37,7 @@ impl SidebarPaneView {
         let age = created_at.map(|at| ctx.short_time(at)).unwrap_or_default();
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Stash(id.clone());
         let stash_menu = this.item_menu(ctx, ix);
-        let patch = ctx.patch_for(menu_key.clone()).cloned();
+        let patch = ctx.patch_for(&menu_key).cloned();
         let toggle = ctx.details_toggle(slot);
 
         // An extension's note follows the title. Short of room the branch

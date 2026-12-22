@@ -369,14 +369,18 @@ pub fn unix_seconds(time: std::time::SystemTime) -> i64 {
     }
 }
 
-/// Convert unix seconds to a `SystemTime`, handling pre-epoch values.
+/// Convert unix seconds to a `SystemTime`, handling pre-epoch values. A time
+/// the platform's clock cannot hold becomes the epoch: Git stores any number
+/// as a date, and Windows stops near the year 30828.
 pub fn system_time_from_unix(secs: i64) -> std::time::SystemTime {
     use std::time::{Duration, UNIX_EPOCH};
+    let offset = Duration::from_secs(secs.unsigned_abs());
     if secs >= 0 {
-        UNIX_EPOCH + Duration::from_secs(secs as u64)
+        UNIX_EPOCH.checked_add(offset)
     } else {
-        UNIX_EPOCH - Duration::from_secs(secs.unsigned_abs())
+        UNIX_EPOCH.checked_sub(offset)
     }
+    .unwrap_or(UNIX_EPOCH)
 }
 
 /// Count, singular unit and abbreviation shared by both age formats.
@@ -465,6 +469,28 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn a_unix_time_the_clock_cannot_hold_becomes_the_epoch() {
+        assert_eq!(
+            system_time_from_unix(86_400),
+            UNIX_EPOCH + Duration::from_secs(86_400)
+        );
+        assert_eq!(
+            system_time_from_unix(-86_400),
+            UNIX_EPOCH - Duration::from_secs(86_400)
+        );
+        // Git accepts `--date=@999999999999999`; Windows' clock ends near 30828.
+        for secs in [999_999_999_999_999, i64::MAX, i64::MIN] {
+            let offset = Duration::from_secs(secs.unsigned_abs());
+            let expected = if secs >= 0 {
+                UNIX_EPOCH.checked_add(offset)
+            } else {
+                UNIX_EPOCH.checked_sub(offset)
+            };
+            assert_eq!(system_time_from_unix(secs), expected.unwrap_or(UNIX_EPOCH));
+        }
+    }
 
     #[test]
     fn age_or_date_is_short_and_relative_for_two_weeks_then_a_date() {

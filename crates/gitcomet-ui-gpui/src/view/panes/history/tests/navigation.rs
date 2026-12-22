@@ -478,6 +478,77 @@ fn indexed_history_paging_without_selection_enters_at_the_first_row(cx: &mut gpu
     paging_without_selection_enters_at_the_first_row(cx, true);
 }
 
+/// With nothing selected, Down enters the list at its first row in both
+/// modes. Indexed history stepped from row 0 and selected the second row.
+fn down_without_selection_enters_at_the_first_row(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 100);
+    let mut state = (*fixture.store.snapshot()).clone();
+    state.repos[0].history_state.selected_commit = None;
+    fixture
+        .store
+        .replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &fixture.root, Arc::new(state));
+    sync_view_with_store(cx, &fixture.root);
+    cx.simulate_keystrokes("down");
+    fixture.assert_commit(cx, 0);
+}
+
+#[gpui::test]
+fn cached_history_down_without_selection_enters_at_the_first_row(cx: &mut gpui::TestAppContext) {
+    down_without_selection_enters_at_the_first_row(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_down_without_selection_enters_at_the_first_row(cx: &mut gpui::TestAppContext) {
+    down_without_selection_enters_at_the_first_row(cx, true);
+}
+
+/// With "Uncommitted changes" shown and the selected commit not listed, a key
+/// enters the list at the first commit in both modes. Indexed history entered
+/// on the row above it for the page keys.
+fn keys_without_a_listed_selection_enter_below_uncommitted_changes(
+    cx: &mut gpui::TestAppContext,
+    indexed: bool,
+) {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind};
+
+    let (fixture, cx) = mount_navigation(cx, indexed, 100);
+    for key in ["down", "pageup", "pagedown"] {
+        let mut state = (*fixture.store.snapshot()).clone();
+        let repo = &mut state.repos[0];
+        repo.history_state.selected_commit = Some(CommitId("f".repeat(40).into()));
+        repo.history_state.selected_commit_rev += 1;
+        repo.worktree_status = Loadable::Ready(Arc::new(vec![FileStatus {
+            path: "README.md".into(),
+            kind: FileStatusKind::Modified,
+            conflict: None,
+            submodule: None,
+        }]));
+        repo.worktree_status_rev += 1;
+        fixture
+            .store
+            .replace_snapshot_for_test(Arc::new(state.clone()));
+        set_history_view_state_for_tests(cx, &fixture.root, Arc::new(state));
+        sync_view_with_store(cx, &fixture.root);
+        cx.simulate_keystrokes(key);
+        fixture.assert_commit(cx, 0);
+    }
+}
+
+#[gpui::test]
+fn cached_history_keys_without_a_listed_selection_enter_below_uncommitted_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    keys_without_a_listed_selection_enter_below_uncommitted_changes(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_keys_without_a_listed_selection_enter_below_uncommitted_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    keys_without_a_listed_selection_enter_below_uncommitted_changes(cx, true);
+}
+
 /// Holding a page key at either end must not re-select the same row on every
 /// repeat; each re-selection dispatches to the store and re-scrolls.
 fn paging_at_a_boundary_keeps_the_selection(cx: &mut gpui::TestAppContext, indexed: bool) {

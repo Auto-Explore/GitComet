@@ -33,20 +33,16 @@ impl PagedPosition {
         if step == HistoryStep::CommitRow && self.unlisted_commit {
             return None;
         }
-        let (list_len, offset) = (
-            self.list_len,
-            usize::from(self.plan.show_working_tree_summary_row()),
-        );
+        let list_len = self.list_len;
         let next = match (self.current, direction.is_negative()) {
             (Some(current), true) => current.saturating_sub(rows),
             (Some(current), false) => current.saturating_add(rows).min(list_len - 1),
             // Home/End (`rows == usize::MAX`) go to the list edge, even with no selection.
             (None, true) if rows == usize::MAX => 0,
             (None, false) if rows == usize::MAX => list_len - 1,
-            // A page key enters the list at its first row, as in indexed history.
-            (None, _) if paging => offset,
+            (None, _) if paging => self.plan.entry_row(),
             (None, true) => list_len.saturating_sub(1),
-            (None, false) => offset,
+            (None, false) => self.plan.entry_row(),
         };
         match step {
             HistoryStep::AnyRow => Some(next),
@@ -554,7 +550,7 @@ impl HistoryView {
             let available = |direction| {
                 moves(
                     position.current,
-                    position.destination(plan, direction, 1, false, step),
+                    position.destination(plan, direction, 1, step),
                 )
             };
             return (available(-1), available(1));
