@@ -596,6 +596,12 @@ fn probe_git_runtime(
     }
 }
 
+/// [`bytes_to_text_preserving_utf8`] for output the caller owns: valid UTF-8,
+/// which is nearly all of it, becomes the text without being copied.
+pub fn text_from_bytes_preserving_utf8(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|error| bytes_to_text_preserving_utf8(error.as_bytes()))
+}
+
 /// Renders byte output as UTF-8 text, escaping each invalid byte as `\xNN`.
 pub fn bytes_to_text_preserving_utf8(bytes: &[u8]) -> String {
     use std::fmt::Write as _;

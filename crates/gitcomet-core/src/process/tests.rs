@@ -589,6 +589,22 @@ fn bytes_to_text_preserving_utf8_escapes_truncated_multibyte_tail() {
 }
 
 #[test]
+fn owned_bytes_become_the_same_text_as_borrowed_ones() {
+    for input in [
+        &b""[..],
+        "cafe 日本語\n".as_bytes(),
+        b"ok \xff\xfe tail",
+        b"snowman \xe2\x98",
+        b"\x80 leading",
+    ] {
+        assert_eq!(
+            text_from_bytes_preserving_utf8(input.to_vec()),
+            bytes_to_text_preserving_utf8(input)
+        );
+    }
+}
+
+#[test]
 fn bytes_to_text_preserving_utf8_handles_empty_input() {
     assert_eq!(bytes_to_text_preserving_utf8(b""), "");
 }
