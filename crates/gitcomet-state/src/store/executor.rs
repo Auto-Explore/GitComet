@@ -91,6 +91,20 @@ pub(super) fn filesystem_queue() -> TaskExecutor {
 pub(super) static FILESYSTEM_QUEUE: std::sync::LazyLock<TaskExecutor> =
     std::sync::LazyLock::new(filesystem_queue);
 
+/// Worktree removals take a repository's mutation gate exclusively, so they run
+/// one at a time on a thread every store shares: a batch of them waits here
+/// instead of parking the primary pool's workers on the gate.
+pub(super) static WORKTREE_REMOVAL_QUEUE: std::sync::LazyLock<TaskExecutor> =
+    std::sync::LazyLock::new(|| {
+        static NAME: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+                "{}-worktree-removal",
+                gitcomet_core::identity::current().executable_name()
+            )
+        });
+        TaskExecutor::named(&NAME, 1)
+    });
+
 /// A panicking task must not take its worker thread with it. These pools are
 /// small — [`repo_load_worker_threads`] caps at two — so a thread lost to an
 /// unwind shrinks the pool for the rest of the process and can leave repo
