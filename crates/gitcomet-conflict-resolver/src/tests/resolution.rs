@@ -747,6 +747,44 @@ fn no_false_positives_for_clean_text() {
 }
 
 #[test]
+fn conflict_marker_scan_starts_at_the_line_of_the_first_opening_marker() {
+    assert!(text_contains_conflict_markers(
+        "let shifted = value <<<<<<< 2;\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n"
+    ));
+    assert!(text_contains_conflict_markers(
+        "a\r\n<<<<<<< HEAD\r\nours\r\n=======\r\ntheirs\r\n>>>>>>> branch\r\n"
+    ));
+    assert!(!text_contains_conflict_markers(
+        "let shifted = value <<<<<<< 2;\n=======\n>>>>>>> branch\n"
+    ));
+    assert!(!text_contains_conflict_markers(
+        "=======\n>>>>>>> branch\n<<<<<<< HEAD\nours\n"
+    ));
+}
+
+/// `cargo test -p gitcomet-conflict-resolver --lib timing_conflict_marker_scan --
+/// --ignored --nocapture`: the marker check on resolved output without markers,
+/// which the conflict footer and the save bar each run on a render.
+#[test]
+#[ignore = "timing probe"]
+fn timing_conflict_marker_scan() {
+    for lines in [10_000usize, 100_000, 400_000] {
+        let text: String = (0..lines)
+            .map(|ix| format!("    let value_{ix} = compute(ix, {ix});\n"))
+            .collect();
+        let best = (0..21)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                assert!(!std::hint::black_box(text_contains_conflict_markers(&text)));
+                started.elapsed()
+            })
+            .min()
+            .unwrap_or_default();
+        println!("timing conflict_marker_scan lines {lines} best {best:?}");
+    }
+}
+
+#[test]
 fn stage_safety_blocks_unresolved_blocks_without_markers() {
     let input = "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\nb\n";
     let segments = parse_conflict_markers(input);
