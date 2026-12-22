@@ -1,7 +1,7 @@
 //! Load orchestration: repository loads gated on their load epoch, and tag
 //! push previews superseded by generation and cancellation token.
 
-use super::reduce_prepared;
+use super::reduce_message;
 use crate::model::{AppState, Loadable, RepoId};
 use crate::msg::{Effect, InternalMsg, Msg};
 use crate::store::reducer::prepared::ReducerInputs;
@@ -100,7 +100,7 @@ pub(super) fn repo_load_finished(
             load_epoch,
             repo_load_trace::internal_msg_name(&message)
         );
-        reduce_prepared(inputs, repos, id_alloc, state, Msg::Internal(*message))
+        reduce_message(inputs, repos, id_alloc, state, Msg::Internal(*message))
     } else {
         repo_load_trace::trace!(
             "drop_stale_repo_load_finished repo_id={:?} load_epoch={} current_load_epoch={:?} inner={}",
