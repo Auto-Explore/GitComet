@@ -96,6 +96,7 @@ mod large_files;
 
 mod branch_ops;
 mod command_completion;
+mod commit_rewrite;
 mod head_changes;
 mod remote_commands;
 mod reword;

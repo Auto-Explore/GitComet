@@ -1,10 +1,10 @@
 use super::*;
 use crate::model::RepoId;
-use gitcomet_core::history_index::{HistoryIndexBuilder, HistoryIndexHandle};
+use gitcomet_core::history_index::{HistoryIndexBuilder, HistoryIndexHandle, HistoryRange};
 use gitcomet_core::services::{CancellationToken, HistorySnapshot};
 use gitcomet_core::squash::FirstParentPosition;
 
-fn id(value: u8) -> CommitId {
+pub(in crate::model) fn id(value: u8) -> CommitId {
     CommitId(format!("{value:02x}").repeat(20).into())
 }
 
@@ -18,7 +18,7 @@ fn commit(value: u8, parents: &[u8]) -> Commit {
     }
 }
 
-fn page(topology: &[(u8, &[u8])]) -> Shared<LogPage> {
+pub(in crate::model) fn page(topology: &[(u8, &[u8])]) -> Shared<LogPage> {
     Arc::new(LogPage {
         commits: topology
             .iter()
@@ -28,7 +28,7 @@ fn page(topology: &[(u8, &[u8])]) -> Shared<LogPage> {
     })
 }
 
-fn index(snapshot: &str, topology: &[(u8, &[u8])]) -> HistoryIndexHandle {
+pub(in crate::model) fn index(snapshot: &str, topology: &[(u8, &[u8])]) -> HistoryIndexHandle {
     let mut builder = HistoryIndexBuilder::new(
         HistorySnapshot(snapshot.into()),
         HistoryMode::FullReachable,
@@ -66,6 +66,25 @@ fn repo() -> RepoState {
     ])));
     repo.history_state.log_snapshot = Some(HistorySnapshot("initial".into()));
     repo
+}
+
+#[test]
+fn a_loaded_commit_is_found_in_the_index_the_history_page_and_the_file_history() {
+    let mut repo = repo();
+    repo.history_state.file_history = Loadable::Ready(page(&[(8, &[])]));
+    let index = index("initial", &[(9, &[4]), (4, &[])]);
+    let range = HistoryRange {
+        snapshot: index.snapshot.clone(),
+        start: 0,
+        commits: vec![commit(9, &[4])],
+    };
+    repo.history_state.indexed.range_index = Some(index);
+    repo.history_state.indexed.ranges.insert(0, Arc::new(range));
+    for loaded in [9, 4, 8] {
+        let commit = repo.loaded_commit(&id(loaded));
+        assert_eq!(commit.map(|commit| &commit.id), Some(&id(loaded)));
+    }
+    assert!(repo.loaded_commit(&id(7)).is_none());
 }
 
 #[test]

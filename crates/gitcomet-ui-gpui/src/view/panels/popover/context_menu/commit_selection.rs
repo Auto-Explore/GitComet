@@ -8,7 +8,9 @@ pub(super) fn selected_commits<'a>(
     clicked: &CommitId,
 ) -> Option<&'a [CommitId]> {
     let selection = &repo.history_state.multi_selection;
-    (selection.is_multi() && selection.contains(clicked)).then_some(selection.commits.as_slice())
+    selection
+        .is_multi_with(clicked)
+        .then_some(selection.commits.as_slice())
 }
 
 /// The history rows of `commits`, oldest first, or `None` when the history on

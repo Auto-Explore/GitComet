@@ -102,6 +102,7 @@ mod cherry_pick;
 mod clone;
 mod commit;
 mod commit_messages;
+mod commit_rewrite;
 mod context_shortcuts;
 mod deferred_requests;
 mod dialog;

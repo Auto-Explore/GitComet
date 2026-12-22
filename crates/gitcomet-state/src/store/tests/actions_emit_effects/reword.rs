@@ -15,7 +15,7 @@ fn rewritten() -> CommitId {
     CommitId("5555555555555555555555555555555555555555".into())
 }
 
-fn signing_error(rejected: bool) -> Error {
+pub(super) fn signing_error(rejected: bool) -> Error {
     let challenge = AuthChallenge {
         kind: GitAuthKind::Passphrase,
         prompt: "Signing passphrase:".into(),

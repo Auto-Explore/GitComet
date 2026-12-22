@@ -1,8 +1,9 @@
 //! Editing the shown commit's message in the commit details.
 
 use super::*;
-use gitcomet_core::domain::{CommitDetails, FileStatusKind};
+use gitcomet_core::domain::CommitDetails;
 use gitcomet_core::squash::FirstParentPosition;
+use gitcomet_state::model::WorktreeBlocker;
 
 /// Whether and how the shown commit's message can be edited, worked out
 /// once per render.
@@ -46,7 +47,9 @@ pub(in crate::view) fn commit_reword_availability(
         FirstParentPosition::Linear { .. } if details.parent_ids.is_empty() => {
             Some("The root commit's message can only be edited while it is HEAD")
         }
-        FirstParentPosition::Linear { .. } => uncommitted_changes_blocker(repo),
+        FirstParentPosition::Linear { .. } => {
+            repo.worktree_rewrite_blocker().map(worktree_blocker_reason)
+        }
         FirstParentPosition::BelowMerge => {
             Some("A merge after this commit keeps its message from being edited")
         }
@@ -55,7 +58,7 @@ pub(in crate::view) fn commit_reword_availability(
         }
     };
     let published_on = match (blocker, position) {
-        (None, FirstParentPosition::Linear { distance }) => published_upstream(repo, distance),
+        (None, FirstParentPosition::Linear { distance }) => repo.published_upstream(distance),
         _ => None,
     };
     CommitRewordAvailability {
@@ -72,48 +75,14 @@ pub(in crate::view) fn commit_reword_blocker(
     commit_reword_availability(repo, details).blocker
 }
 
-/// The current branch's upstream, as `remote/branch`, when it already has the
-/// commit `distance` first parents below HEAD. The `ahead` commits are those
-/// the upstream lacks; on a linear chain from HEAD they are its top commits,
-/// whether or not the branch is also behind, so the commit is published
-/// exactly when it sits at least `ahead` steps down. `None` without an
-/// upstream or a known divergence.
-fn published_upstream(repo: &RepoState, distance: usize) -> Option<String> {
-    let Loadable::Ready(head) = &repo.head_branch else {
-        return None;
-    };
-    let Loadable::Ready(branches) = &repo.branches else {
-        return None;
-    };
-    let branch = branches.iter().find(|branch| branch.name == *head)?;
-    let upstream = branch.upstream.as_ref()?;
-    let ahead = match (&branch.divergence, &repo.upstream_divergence) {
-        (Some(divergence), _) | (None, Loadable::Ready(Some(divergence))) => divergence.ahead,
-        _ => return None,
-    };
-    (distance >= ahead).then(|| format!("{}/{}", upstream.remote, upstream.branch))
-}
-
-/// Changes `git rebase` refuses to run over, or a status not known yet.
-/// Untracked files don't count.
-fn uncommitted_changes_blocker(repo: &RepoState) -> Option<&'static str> {
-    let (Some(unstaged), Some(staged)) =
-        (repo.worktree_status_entries(), repo.staged_status_entries())
-    else {
-        let failed = matches!(repo.worktree_status, Loadable::Error(_))
-            || matches!(repo.staged_status, Loadable::Error(_))
-            || matches!(repo.status, Loadable::Error(_));
-        return Some(if failed {
-            "The working tree status couldn't be loaded"
-        } else {
-            "Loading the working tree status…"
-        });
-    };
-    let dirty = !staged.is_empty()
-        || unstaged
-            .iter()
-            .any(|entry| entry.kind != FileStatusKind::Untracked);
-    dirty.then_some("Commit or stash your changes to edit an older commit's message")
+fn worktree_blocker_reason(blocker: WorktreeBlocker) -> &'static str {
+    match blocker {
+        WorktreeBlocker::StatusFailed => "The working tree status couldn't be loaded",
+        WorktreeBlocker::StatusLoading => "Loading the working tree status…",
+        WorktreeBlocker::UncommittedChanges => {
+            "Commit or stash your changes to edit an older commit's message"
+        }
+    }
 }
 
 /// Whether `draft` would change the commit: not blank, and different from
@@ -450,26 +419,15 @@ impl DetailsPaneView {
             .min_w(px(0.0))
             .child(self.commit_reword_message_editor.clone());
         let warning = published_on.map(|upstream| {
-            div()
-                .debug_selector(|| "commit_reword_published_warning".to_string())
-                .flex()
-                .items_start()
-                .gap_1()
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.status.warning.foreground)
-                .child(
-                    svg_icon(
-                        "icons/warning.svg",
-                        theme.colors.status.warning.foreground,
-                        ui_scale.px(12.0),
-                    )
-                    .flex_none()
-                    .mt(ui_scale.px(2.0)),
-                )
-                .child(div().flex_1().min_w(px(0.0)).child(format!(
+            crate::view::warning_note(
+                theme,
+                ui_scale,
+                format!(
                     "This commit is already on {upstream}. Updating it rewrites published \
                      history and will need a force push."
-                )))
+                ),
+            )
+            .debug_selector(|| "commit_reword_published_warning".to_string())
         });
         let cancel = components::Button::new(
             "commit_reword_cancel",

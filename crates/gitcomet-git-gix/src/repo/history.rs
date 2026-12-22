@@ -334,7 +334,9 @@ impl GixRepo {
         // The squash commit reuses HEAD's tree with the range's base as its
         // parent, so the worktree and index are never touched.
         let mut cmd = self.git_workdir_cmd();
-        cmd.arg("commit-tree");
+        // The author and message are UTF-8. A configured legacy encoding would
+        // label them as its own.
+        cmd.args(["-c", "i18n.commitEncoding=UTF-8", "commit-tree"]);
         if sign {
             cmd.arg("-S");
         }

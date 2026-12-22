@@ -96,6 +96,7 @@ impl Msg {
             | Self::RebaseContinue { repo_id, .. }
             | Self::RemoveSubmodule { repo_id, .. }
             | Self::RevertCommit { repo_id, .. }
+            | Self::RewriteCommit { repo_id, .. }
             | Self::RewordCommit { repo_id, .. }
             | Self::ContinueRewordCommit { repo_id, .. }
             | Self::SaveWorktreeFile { repo_id, .. }

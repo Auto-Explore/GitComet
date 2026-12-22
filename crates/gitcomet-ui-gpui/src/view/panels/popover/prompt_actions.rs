@@ -594,6 +594,14 @@ impl PopoverHost {
             | PopoverKind::SubmoduleInnerDiffMenu { .. }
             | PopoverKind::AppMenu
             | PopoverKind::AddRepoMenu) => self.context_menu_view(kind, cx),
+            PopoverKind::CommitRewriteConfirm {
+                repo_id,
+                commit_id,
+                expected_head,
+                rewrite,
+            } => {
+                commit_rewrite_confirm::panel(self, repo_id, commit_id, expected_head, rewrite, cx)
+            }
             PopoverKind::RebaseOntoConfirm { repo_id, onto } => {
                 rebase_onto_confirm::panel(self, repo_id, onto, cx)
             }

@@ -4,9 +4,9 @@ use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward,
-    PullFetchScope, PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitContext,
-    SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
+    CommitRewrite, ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry,
+    MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind, ResetMode,
+    SafePushAfterCommitContext, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
 
@@ -298,6 +298,14 @@ pub enum RepoCommandEffect {
         message: String,
         count: usize,
     },
+    RewriteCommit {
+        repo_id: RepoId,
+        commit_id: CommitId,
+        expected_head: CommitId,
+        rewrite: CommitRewrite,
+        /// Signing auth staged when a rolled-back rewrite runs again.
+        auth: Option<StagedGitAuth>,
+    },
     RewordCommit {
         repo_id: RepoId,
         request_id: crate::model::RewordRequestId,
@@ -428,6 +436,7 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::DeleteRemoteBranch { auth: $auth, .. }
             | RepoCommandEffect::DeleteRemoteBranches { auth: $auth, .. }
             | RepoCommandEffect::RebaseContinue { auth: $auth, .. }
+            | RepoCommandEffect::RewriteCommit { auth: $auth, .. }
             | RepoCommandEffect::RewordCommit { auth: $auth, .. }
             | RepoCommandEffect::PushTag { auth: $auth, .. }
             | RepoCommandEffect::DeleteRemoteTag { auth: $auth, .. }
@@ -892,6 +901,20 @@ impl RepoCommandEffect {
                     expected_head,
                     message,
                     count,
+                }
+                .finished(repo_id, Err(error)),
+            ),
+            RepoCommandEffect::RewriteCommit {
+                repo_id,
+                commit_id,
+                expected_head,
+                rewrite,
+                ..
+            } => Some(
+                RepoCommandKind::RewriteCommit {
+                    commit_id,
+                    expected_head,
+                    rewrite,
                 }
                 .finished(repo_id, Err(error)),
             ),
