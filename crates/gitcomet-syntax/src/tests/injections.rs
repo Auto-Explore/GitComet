@@ -1390,3 +1390,44 @@ fn ruby_and_swift_treesitter_capture_regex_aliases() {
         );
     }
 }
+
+/// PHP's grammar reads a line with no opening tag as template text. A line
+/// highlighted on its own, as in a Markdown ```php fence or a patch row, is
+/// usually inside a PHP block and has none, so it came out plain.
+#[test]
+fn a_php_line_without_an_opening_tag_is_highlighted_as_php() {
+    let tokens = |line: &'static str| -> Vec<(SyntaxTokenKind, &'static str)> {
+        syntax_tokens_for_line(line, DiffSyntaxLanguage::Php, DiffSyntaxMode::Auto)
+            .iter()
+            .map(|token| (token.kind, &line[token.range.clone()]))
+            .collect()
+    };
+
+    let code = tokens("return new Client(\"s\", 42);");
+    for token in [
+        (SyntaxTokenKind::Keyword, "return"),
+        (SyntaxTokenKind::String, "\"s\""),
+        (SyntaxTokenKind::Number, "42"),
+    ] {
+        assert!(code.contains(&token), "{token:?} missing from {code:?}");
+    }
+
+    // Markup inside a string does not make the line a template.
+    let markup_in_a_string = tokens("return \"<p>hi</p>\";");
+    for token in [
+        (SyntaxTokenKind::Keyword, "return"),
+        (SyntaxTokenKind::String, "\"<p>hi</p>\""),
+    ] {
+        assert!(
+            markup_in_a_string.contains(&token),
+            "{token:?} missing from {markup_in_a_string:?}"
+        );
+    }
+
+    // A template line is still markup around its own PHP tags.
+    let template = tokens("<p class=\"note\"><?= $name ?></p>");
+    assert!(
+        template.contains(&(SyntaxTokenKind::Tag, "p")),
+        "the markup lost its tag tokens: {template:?}"
+    );
+}
