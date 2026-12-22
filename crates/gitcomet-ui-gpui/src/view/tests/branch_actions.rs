@@ -87,11 +87,17 @@ fn default_branch_push_warning_follows_git_push_and_excludes_annex_takeover() {
     support.annex.uuid = Some("u".into());
     repo.large_file_support = Loadable::Ready(Arc::new(support));
     assert!(warning(&repo, &settings).is_none());
+    assert!(
+        BranchActions::new(&repo, &settings)
+            .tag_push_unavailable()
+            .is_some_and(|reason| reason.contains("git-annex"))
+    );
     let git = gitcomet_state::model::LargeFileSettings {
         annex_pull_push: false,
         ..settings
     };
     assert!(warning(&repo, &git).is_some());
+    assert_eq!(BranchActions::new(&repo, &git).tag_push_unavailable(), None);
 }
 
 #[test]

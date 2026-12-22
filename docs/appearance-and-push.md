@@ -736,7 +736,9 @@ The Push dropdown has two additional actions:
 
 Both actions become available when GitComet loads the destination remote.
 If the branch has an upstream, that remote must still be configured. You can
-push a new branch before its remote tracking ref exists.
+push a new branch before its remote tracking ref exists. When git-annex
+handles pushes on an [adjusted branch](git-annex.md#adjusted-branches),
+check out the base branch to push with tags.
 
 Both show a background preview of new tags for the selected destination.
 The count excludes up-to-date tags. Hover to see up to 20 new tag names and

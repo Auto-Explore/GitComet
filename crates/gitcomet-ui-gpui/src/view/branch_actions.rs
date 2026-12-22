@@ -159,6 +159,9 @@ impl<'a> BranchActions<'a> {
         if self.repo.detached_head_commit.is_some() {
             return Err("HEAD is detached — check out a branch first");
         }
+        if self.annex {
+            return Err("Push with tags is unavailable while git-annex handles pushes");
+        }
         let local = self.local.ok_or(REPOSITORY_LOADING_REASON)?;
         if let Some(upstream) = &local.upstream {
             require_upstream_remote(self.repo, upstream)?;
