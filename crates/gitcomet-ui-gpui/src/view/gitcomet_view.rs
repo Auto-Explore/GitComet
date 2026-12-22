@@ -234,6 +234,8 @@ impl GitCometView {
         if self.reveal_commit_open {
             self.close_reveal_commit(window, cx);
         }
+        self.popover_host
+            .update(cx, |host, cx| host.dismiss_waiting_abort(cx));
         self.dismiss_hover_popovers(cx);
         self.command_palette_open = true;
         let restore_focus = window

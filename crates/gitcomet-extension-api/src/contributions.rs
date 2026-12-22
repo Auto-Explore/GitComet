@@ -9,11 +9,12 @@
 //! break an extension.
 
 use crate::host::{RepositoryHandle, WindowHost};
-use gitcomet_ui_kit::gpui::{AnyView, App, FocusHandle, Focusable, SharedString, Window};
+use gitcomet_ui_kit::gpui::{AnyView, App, FocusHandle, Focusable, SharedString, Task, Window};
 use gitcomet_ui_kit::theme::AppTheme;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 /// Builds a contribution's view for one window or repository.
 pub type ViewBuilder<C> = Rc<dyn Fn(C, &mut Window, &mut App) -> AnyView>;
@@ -629,6 +630,29 @@ pub enum CloseDecision {
 /// Runs before a close, after the host's own unsaved-edit, terminal, and Git
 /// operation guards.
 pub type CloseGuard = Rc<dyn Fn(&CloseRequest, &App) -> CloseDecision>;
+
+/// The abort of a paused Git operation that the user has confirmed.
+#[derive(Clone, Debug)]
+pub struct AbortRequest {
+    pub window: WindowHost,
+    pub repository: RepositoryHandle,
+}
+
+/// How long the host waits for the tasks abort hooks return before it runs
+/// the abort without them.
+pub const ABORT_HOOK_WAIT: Duration = Duration::from_secs(5);
+
+/// Runs once the user has confirmed aborting a paused merge, rebase, patch
+/// apply, cherry-pick or revert, or a Git Flow command paused inside one,
+/// before the host runs the abort. A hook that has work running on the
+/// repository stops it and returns a task that ends once it has stopped; the
+/// host keeps its confirmation open and waits for every returned task, at
+/// most [`ABORT_HOOK_WAIT`], then aborts. The abort does not follow when the
+/// confirmation closes first: the user dismisses it, another prompt replaces
+/// it, or the repository closes. A returned task runs to its end either way,
+/// also after the host has stopped waiting for it. Hooks run in registration
+/// order.
+pub type AbortHook = Rc<dyn Fn(&AbortRequest, &mut App) -> Option<Task<()>>>;
 
 /// A full-window gate. Bump `signal` and notify `Slot::Gate` when its condition changes.
 /// Gates are tested in registration order; only the first active gate is built.

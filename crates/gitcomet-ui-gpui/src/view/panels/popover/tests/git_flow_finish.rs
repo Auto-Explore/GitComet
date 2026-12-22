@@ -540,7 +540,7 @@ fn tab_walks_the_boxes_in_order(cx: &mut gpui::TestAppContext) {
     }
 }
 
-fn paused(pause: Option<FlowPause>) -> Loadable<Arc<GitFlowSnapshot>> {
+pub(super) fn paused(pause: Option<FlowPause>) -> Loadable<Arc<GitFlowSnapshot>> {
     let Loadable::Ready(snapshot) = classic_snapshot() else {
         unreachable!("classic_snapshot is loaded")
     };

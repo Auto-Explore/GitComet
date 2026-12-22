@@ -649,6 +649,16 @@ impl GitRepository for TrackingRepo {
         Ok(CommandOutput::empty_success("git branch --set-upstream-to"))
     }
 
+    fn merge_abort_with_output(&self) -> Result<CommandOutput> {
+        self.record("merge-abort".to_string());
+        Ok(CommandOutput::empty_success("git merge --abort"))
+    }
+
+    fn rebase_abort_with_output(&self) -> Result<CommandOutput> {
+        self.record("sequencer-abort".to_string());
+        Ok(CommandOutput::empty_success("git rebase --abort"))
+    }
+
     fn push_force_with_output(&self) -> Result<CommandOutput> {
         self.record("force-push".to_string());
         Ok(CommandOutput::empty_success("git push --force-with-lease"))
