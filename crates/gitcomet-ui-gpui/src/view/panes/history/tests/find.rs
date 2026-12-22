@@ -2409,6 +2409,8 @@ fn indexed_history_find_manual_navigation_cancels_the_first_match_jump(
 ) {
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     open_and_find(cx, &view, &store, "fix");
+    // The first step enters the list at row 0, which is also the first match.
+    select_next_row(cx, &view);
     select_next_row(cx, &view);
     wait_for_selection(cx, &view, &store, &indexed_find_id(1));
     report_matches(cx, &view, &store, &[0, 5], true);
