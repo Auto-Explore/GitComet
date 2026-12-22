@@ -9,6 +9,119 @@ use crate::msg::{
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{FileStatus, FileStatusKind, HistoryFocusSet};
 
+/// The Reflog panel kept its old rows, with every `HEAD@{n}` label one off,
+/// after HEAD moved: nothing read a loaded reflog again.
+#[test]
+fn a_loaded_reflog_is_read_again_when_head_may_have_moved() {
+    let repo_id = RepoId(1);
+    let entry = gitcomet_core::domain::ReflogEntry {
+        index: 0,
+        new_id: CommitId("1111111111111111111111111111111111111111".into()),
+        message: "commit: first".into(),
+        time: None,
+        selector: "HEAD@{0}".into(),
+        author: "".into(),
+    };
+    let head_moves = || {
+        [
+            (
+                "outside the app",
+                Msg::RepoExternallyChanged {
+                    repo_id,
+                    change: crate::msg::RepoExternalChange::GitState,
+                },
+            ),
+            (
+                "commit",
+                Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+                    repo_id,
+                    request: crate::model::CommitRequest {
+                        message: "second".into(),
+                        amend: false,
+                        push_after_commit: false,
+                        hooks: gitcomet_core::services::GitHooks::Run,
+                    },
+                    shelve: None,
+                    result: Ok(Default::default()),
+                }),
+            ),
+            (
+                "reset",
+                Msg::Internal(
+                    RepoCommandKind::Reset {
+                        mode: gitcomet_core::services::ResetMode::Hard,
+                        target: "HEAD~1".into(),
+                    }
+                    .finished(repo_id, Ok(CommandOutput::empty_success("git reset"))),
+                ),
+            ),
+            (
+                "checkout",
+                Msg::Internal(crate::msg::InternalMsg::RepoActionFinished {
+                    repo_id,
+                    action: RepoActionKind::CheckoutBranch,
+                    result: Ok(()),
+                }),
+            ),
+        ]
+    };
+    let reduce_with_reflog = |reflog: Loadable<Vec<gitcomet_core::domain::ReflogEntry>>,
+                              message: Msg| {
+        let mut repo = RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: "/repo".into(),
+            },
+        );
+        repo.set_open(Loadable::Ready(()));
+        repo.set_reflog(reflog);
+        let mut state = AppState {
+            repos: vec![repo],
+            active_repo: Some(repo_id),
+            ..AppState::test_default()
+        };
+        let effects = reduce(
+            &mut RepositoryRuntimes::default(),
+            &AtomicU64::new(2),
+            &mut state,
+            message,
+        );
+        let reflog_read = effects.iter().position(
+            |effect| matches!(effect, Effect::LoadReflog { repo_id: id, .. } if *id == repo_id),
+        );
+        let last_pane_load = effects.iter().rposition(|effect| {
+            matches!(
+                effect,
+                Effect::LoadLog { .. } | Effect::Status(StatusEffect::LoadStatus { .. })
+            )
+        });
+        (
+            reflog_read.is_some(),
+            last_pane_load.is_some() && reflog_read > last_pane_load,
+            state.repos.remove(0).reflog,
+        )
+    };
+
+    for (label, message) in head_moves() {
+        let (reads_reflog, after_the_panes, reflog) =
+            reduce_with_reflog(Loadable::Ready(vec![entry.clone()]), message);
+        assert!(reads_reflog, "{label}: a loaded reflog must be read again");
+        assert!(
+            after_the_panes,
+            "{label}: the status and the log are on screen, so they load first"
+        );
+        assert!(
+            matches!(&reflog, Loadable::Ready(rows) if rows.as_slice() == [entry.clone()]),
+            "{label}: the rows stay until the new ones arrive"
+        );
+    }
+    for (label, message) in head_moves() {
+        let (reads_reflog, _, reflog) = reduce_with_reflog(Loadable::NotLoaded, message);
+        assert!(!reads_reflog, "{label}: nobody asked for this reflog");
+        assert!(matches!(reflog, Loadable::NotLoaded), "{label}");
+    }
+}
+
 #[test]
 fn checkout_and_rename_start_one_worktree_scan_after_cancelling_old_loads() {
     for action in [

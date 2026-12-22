@@ -1,6 +1,6 @@
 use super::util::{
-    EffectAccumulator, apply_selected_diff_load_plan_state, diff_reload_effects, error_loadable,
-    push_diagnostic, push_notification, selected_diff_load_plan,
+    EffectAccumulator, REFLOG_LIMIT, apply_selected_diff_load_plan_state, diff_reload_effects,
+    error_loadable, push_diagnostic, push_notification, selected_diff_load_plan,
 };
 use crate::model::{
     AppNotificationKind, AppState, CommitMultiSelection, ComparisonSource, ConflictFileLoadMode,
@@ -1295,8 +1295,6 @@ pub(super) fn ensure_sidebar_data(
 
 /// Stash entries the stash list loads.
 const STASH_LIST_LIMIT: usize = 50;
-/// Reflog entries the reflog view loads.
-const REFLOG_LIMIT: usize = 200;
 
 /// Marks a lane loading and requests its load, once the repository is open.
 fn request_open_repo_lane<T>(
