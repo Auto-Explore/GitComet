@@ -437,8 +437,7 @@ The locate buttons unfold the section that holds the item they scroll to.
 
 Click the **Sort** icon in the **Worktrees** header to choose an order.
 The icon stays visible when the section is folded and in the minimized
-sidebar’s Worktrees popover. In a narrow sidebar, use **⋮ → Add worktree**
-to add a checkout.
+sidebar’s Worktrees popover.
 
 - **Git order** follows Git’s listing and is the default.
 - **Last activity** puts the newest or oldest worktree first. Worktrees
