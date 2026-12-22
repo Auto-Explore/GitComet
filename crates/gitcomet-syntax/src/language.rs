@@ -32,13 +32,13 @@ language_registry! {
         "glade", "ui", "iml",
     ],
     DiffSyntaxLanguage::Css => ["css", "less", "sass", "scss", "postcss", "pcss"],
-    DiffSyntaxLanguage::Hcl => ["hcl", "tf", "tfvars", "terraform"],
+    DiffSyntaxLanguage::Hcl => ["hcl", "tf", "tfvars"],
     DiffSyntaxLanguage::Bicep => ["bicep"],
     DiffSyntaxLanguage::Lua => ["lua"],
     DiffSyntaxLanguage::Nix => ["nix"],
     DiffSyntaxLanguage::Makefile => ["mk", "make", "makefile", "gnumakefile"],
     DiffSyntaxLanguage::Cmake => ["cmake", "cmakelists.txt"],
-    DiffSyntaxLanguage::Dockerfile => ["dockerfile", "containerfile", "docker"],
+    DiffSyntaxLanguage::Dockerfile => ["dockerfile", "containerfile"],
     // systemd unit types, `.desktop` entries, and the dotted and undotted
     // spellings of git's own config -- all INI, none of them named `.ini`.
     DiffSyntaxLanguage::Ini => [
@@ -117,7 +117,7 @@ language_registry! {
     // is what we want -- both are assembly. `.asm` covers the MASM/NASM side.
     DiffSyntaxLanguage::Assembly => ["asm", "s", "nasm", "assembly"],
     DiffSyntaxLanguage::Rust => ["rs", "rust"],
-    DiffSyntaxLanguage::Python => ["py", "python", "python3", "pyi", "mpy"],
+    DiffSyntaxLanguage::Python => ["py", "python", "pyi", "mpy"],
     // `.json5` is JavaScript, not JSON. Its additions over JSON -- comments,
     // unquoted keys, single quotes, trailing commas -- are all ordinary
     // ECMAScript object-literal syntax, so tree-sitter-javascript parses the
@@ -164,7 +164,7 @@ language_registry! {
         "yaml", "yml", "pixi.lock", ".clang-format", "clang-format", ".clang-tidy",
         "clang-tidy", ".clangd", "clangd", "bst",
     ],
-    DiffSyntaxLanguage::Sql => ["sql", "postgresql", "mysql"],
+    DiffSyntaxLanguage::Sql => ["sql"],
     DiffSyntaxLanguage::Diff => ["diff", "patch"],
     DiffSyntaxLanguage::GitCommit => [
         "commit_editmsg", "merge_msg", "tag_editmsg", "notes_editmsg", "edit_description",
@@ -240,6 +240,19 @@ pub fn diff_syntax_language_for_path(
     })
 }
 
+/// Names written after a code fence for a grammar the table lists under
+/// another. Not in the table, where each would also match as a file
+/// extension: `.env.docker` is not a Dockerfile.
+fn language_for_code_fence_alias(name: &str) -> Option<DiffSyntaxLanguage> {
+    match name {
+        "terraform" => Some(DiffSyntaxLanguage::Hcl),
+        "docker" => Some(DiffSyntaxLanguage::Dockerfile),
+        "postgresql" | "mysql" => Some(DiffSyntaxLanguage::Sql),
+        "python3" => Some(DiffSyntaxLanguage::Python),
+        _ => None,
+    }
+}
+
 pub fn diff_syntax_language_for_code_fence_info(info: &str) -> Option<DiffSyntaxLanguage> {
     let token = info
         .trim()
@@ -250,6 +263,7 @@ pub fn diff_syntax_language_for_code_fence_info(info: &str) -> Option<DiffSyntax
     let token = token.strip_prefix("language-").unwrap_or(token);
     let token = ascii_lowercase_for_match(token);
     diff_syntax_language_for_identifier(token.as_ref())
+        .or_else(|| language_for_code_fence_alias(token.as_ref()))
         .or_else(|| diff_syntax_language_for_path(token.as_ref()))
 }
 

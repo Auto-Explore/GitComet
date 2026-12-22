@@ -281,6 +281,9 @@ fn common_file_names_resolve_to_their_bundled_grammar() {
         (".env.local", Dotenv),
         (".env.example", Dotenv),
         ("config/.env.production", Dotenv),
+        // A suffix that is only a code-fence name does not decide.
+        (".env.docker", Dotenv),
+        ("Dockerfile.mysql", Dockerfile),
         ("Gemfile", Ruby),
         ("Rakefile", Ruby),
         ("Podfile", Ruby),
