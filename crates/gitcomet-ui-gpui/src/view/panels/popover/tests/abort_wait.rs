@@ -361,8 +361,8 @@ fn a_prompt_that_displaces_the_waiting_confirmation_says_the_abort_did_not_run(
         toasts(&fixture, cx),
         [(
             components::ToastKind::Warning,
-            "The abort did not run: another prompt opened while GitComet waited for running \
-             work to stop. Abort again to run it."
+            "The abort did not run: another prompt opened before running work had stopped. \
+             Abort again to run it."
                 .to_owned()
         )]
     );

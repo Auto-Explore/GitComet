@@ -15,8 +15,8 @@ use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gpui::{App, Task, WeakEntity, Window};
 
 const WAITING_REASON: &str = "Waiting for running work to stop";
-const REPLACED_MESSAGE: &str = "The abort did not run: another prompt opened while GitComet \
-     waited for running work to stop. Abort again to run it.";
+const REPLACED_MESSAGE: &str = "The abort did not run: another prompt opened before running \
+     work had stopped. Abort again to run it.";
 
 /// What a confirmation aborts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
