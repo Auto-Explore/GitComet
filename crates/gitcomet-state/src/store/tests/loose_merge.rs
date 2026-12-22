@@ -102,6 +102,74 @@ fn an_unwritten_output_loads_its_sides_at_once() {
     }
 }
 
+/// Another program writes the output while the sides are being read.
+struct WrittenDuringLoad {
+    files: Arc<dyn GitRepository>,
+}
+
+impl GitRepository for WrittenDuringLoad {
+    fn spec(&self) -> &RepoSpec {
+        self.files.spec()
+    }
+    fn conflict_output_is_unwritten(&self, path: &Path) -> bool {
+        self.files.conflict_output_is_unwritten(path)
+    }
+    fn conflict_session(
+        &self,
+        path: &Path,
+        encoding: Option<gitcomet_core::text_format::TextEncoding>,
+    ) -> Result<Option<gitcomet_core::conflict_session::ConflictSession>> {
+        let session = self.files.conflict_session(path, encoding);
+        fs::write(self.spec().workdir.join(OUTPUT), "written meanwhile\n").expect("write");
+        session
+    }
+
+    gitcomet_core::unimplemented_repository_methods!(
+        log_head_page,
+        commit_details,
+        reflog_head,
+        current_branch,
+        list_branches,
+        list_remotes,
+        list_remote_branches,
+        status,
+        diff_unified,
+        create_branch,
+        delete_branch,
+        checkout_branch,
+        checkout_commit,
+        stash_create,
+        stash_list,
+        stash_apply,
+        stash_drop,
+        stage,
+        unstage,
+        commit_with_outcome,
+        fetch_all,
+        pull,
+        push_with_output,
+        discard_worktree_changes_with_submodules,
+    );
+}
+
+/// A save may only replace what the window showed.
+#[test]
+fn an_output_written_during_the_load_is_shown() {
+    let merge = Merge::new();
+    let store = merge.store();
+    let repo_id = open_repo_and_wait(&store, &merge.root);
+    let files = store
+        .repository(repo_id, repo(&store).lifetime())
+        .expect("the open files");
+    store.insert_repo_for_test(repo_id, Arc::new(WrittenDuringLoad { files }));
+    store.barrier_for_test().recv().expect("the store");
+    load(&store, repo_id, ConflictFileLoadMode::CurrentOnly);
+    let Loadable::Ready(Some(file)) = repo(&store).conflict_state.conflict_file else {
+        panic!("the load answers");
+    };
+    assert_eq!(file.current.as_deref(), Some("written meanwhile\n"));
+}
+
 /// An empty file is what the user has in a Git worktree, not a missing merge.
 #[test]
 fn an_empty_file_in_a_repository_is_its_content() {

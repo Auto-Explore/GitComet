@@ -196,9 +196,32 @@ pub fn with_crlf_of(text: String, file: &str) -> String {
     out
 }
 
+/// `text` with the line endings `file` has throughout, for a new file that
+/// should look like `file`. A lone CR stays, as in [`with_crlf_of`].
+pub fn with_line_endings_of(text: String, file: &str) -> String {
+    let stats = LineEndingStats::from_bytes(file.as_bytes());
+    if stats.uniform() == Some(LineEnding::Lf) && text.contains("\r\n") {
+        return text.replace("\r\n", "\n");
+    }
+    with_crlf_of(text, file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_line_endings_of_follows_a_file_with_one_style() {
+        for (file, expected) in [
+            ("x\ny\n", "a\nb\nold\rc\n"),
+            ("x\r\ny\r\n", "a\r\nb\r\nold\rc\r\n"),
+            ("x\ny\r\n", "a\r\nb\nold\rc\r\n"),
+            ("x", "a\r\nb\nold\rc\r\n"),
+        ] {
+            let text = "a\r\nb\nold\rc\r\n".to_string();
+            assert_eq!(with_line_endings_of(text, file), expected, "{file:?}");
+        }
+    }
 
     #[test]
     fn counts_each_style() {

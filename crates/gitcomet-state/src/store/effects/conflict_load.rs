@@ -181,8 +181,13 @@ pub(super) fn schedule_load_conflict_file(
         });
 
         let mut result = finish_conflict_read(&repo.spec().workdir, &path, session_ref, stages);
-        if unwritten && let Ok(Some(file)) = &mut result {
-            // Kept by its disk version alone, which the save compares.
+        if unwritten
+            && let Ok(Some(file)) = &mut result
+            && file.current_bytes.as_deref().is_none_or(<[u8]>::is_empty)
+            && file.current.as_deref().is_none_or(str::is_empty)
+        {
+            // Kept by its disk version alone, which the save compares. Text
+            // another program wrote during this load stays, to be shown.
             file.current = None;
             file.current_bytes = None;
         }
