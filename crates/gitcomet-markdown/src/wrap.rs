@@ -150,7 +150,7 @@ impl<'a> MarkdownPreviewRowInput<'a> {
             indent_level,
             blockquote_level,
             image: None,
-            inline_images: Arc::from(Vec::new()),
+            inline_images: Arc::default(),
         }
     }
 
