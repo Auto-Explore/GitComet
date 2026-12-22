@@ -223,13 +223,6 @@ pub fn persist_from_state_to_path(state: &AppState, path: &Path) -> io::Result<(
     persist_repos_snapshot_to_path(&snapshot, path)
 }
 
-pub fn persist_repos_snapshot(snapshot: &SessionReposSnapshot) -> io::Result<()> {
-    let Some(path) = default_session_file_path() else {
-        return Ok(());
-    };
-    persist_repos_snapshot_to_path(snapshot, &path)
-}
-
 pub fn persist_repos_snapshot_to_path(
     snapshot: &SessionReposSnapshot,
     path: &Path,

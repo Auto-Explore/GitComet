@@ -110,12 +110,6 @@ impl SigningToolsState {
     }
 }
 
-/// Probes the signing programs of the currently installed Git runtime. Blocks
-/// for a few process spawns, so call it off the UI thread.
-pub fn detect_signing_tools() -> SigningToolsState {
-    detect_signing_tools_cancellable(&CancellationToken::new())
-}
-
 pub fn detect_signing_tools_cancellable(cancellation: &CancellationToken) -> SigningToolsState {
     let runtime = current_git_runtime();
     if !runtime.is_available() || cancellation.is_cancelled() {

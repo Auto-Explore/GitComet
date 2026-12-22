@@ -138,19 +138,9 @@ impl From<HistoryModeSetting> for HistoryMode {
     }
 }
 
-pub fn load_default_history_mode() -> Option<HistoryMode> {
-    let session_file_path = default_session_file_path()?;
-    load_default_history_mode_from_path(&session_file_path)
-}
-
 pub fn load_default_history_mode_from_path(session_file_path: &Path) -> Option<HistoryMode> {
     let file = load_file(session_file_path)?;
     file.default_history_mode.map(Into::into)
-}
-
-pub fn load_repo_history_mode(workdir: &Path) -> Option<HistoryMode> {
-    let session_file_path = default_session_file_path()?;
-    load_repo_history_mode_from_path(workdir, &session_file_path)
 }
 
 pub fn load_repo_history_mode_from_path(
@@ -161,13 +151,6 @@ pub fn load_repo_history_mode_from_path(
     let file = load_file(session_file_path)?;
     let modes = file.repo_history_modes?;
     modes.get(&workdir_key).copied().map(Into::into)
-}
-
-pub fn load_repo_history_modes() -> BTreeMap<String, HistoryMode> {
-    let Some(session_file_path) = default_session_file_path() else {
-        return BTreeMap::new();
-    };
-    load_repo_history_modes_from_path(&session_file_path)
 }
 
 pub fn load_repo_history_modes_from_path(
@@ -181,13 +164,6 @@ pub fn load_repo_history_modes_from_path(
         .into_iter()
         .map(|(k, v)| (k, v.into()))
         .collect()
-}
-
-pub fn persist_repo_history_mode(workdir: &Path, mode: HistoryMode) -> io::Result<()> {
-    let Some(session_file_path) = default_session_file_path() else {
-        return Ok(());
-    };
-    persist_repo_history_mode_to_path(workdir, mode, &session_file_path)
 }
 
 fn repo_history_mode_setting_from_file(

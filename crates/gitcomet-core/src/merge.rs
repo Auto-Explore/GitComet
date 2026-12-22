@@ -269,16 +269,6 @@ pub fn build_merge_plan_bytes_with_optional_base(
     ))
 }
 
-/// Alias for [`merge_file_bytes_with_optional_base`].
-pub fn merge_file_bytes_optional_base(
-    base: Option<&[u8]>,
-    ours: &[u8],
-    theirs: &[u8],
-    options: &MergeOptions,
-) -> Result<MergeResult, MergeError> {
-    merge_file_bytes_with_optional_base(base, ours, theirs, options)
-}
-
 /// Perform a three-way merge of text files.
 ///
 /// Diffs `base` against both `ours` and `theirs`, then walks the two edit
@@ -301,16 +291,6 @@ pub fn merge_file_with_optional_base(
 ) -> MergeResult {
     let plan = build_merge_plan_with_optional_base(base, ours, theirs, options);
     render_merge_plan(&plan, options)
-}
-
-/// Alias for [`merge_file_with_optional_base`].
-pub fn merge_file_optional_base(
-    base: Option<&str>,
-    ours: &str,
-    theirs: &str,
-    options: &MergeOptions,
-) -> MergeResult {
-    merge_file_with_optional_base(base, ours, theirs, options)
 }
 
 /// How the sides relate within one aligned run.

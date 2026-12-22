@@ -2,22 +2,6 @@ use crate::diff::AnnotatedDiffLine;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
-pub fn enclosing_hunk_src_ix(diff: &[AnnotatedDiffLine], src_ix: usize) -> Option<usize> {
-    let src_ix = src_ix.min(diff.len().saturating_sub(1));
-    for ix in (0..=src_ix).rev() {
-        let line = diff.get(ix)?;
-        if matches!(line.kind, crate::domain::DiffLineKind::Header)
-            && line.text.starts_with("diff --git ")
-        {
-            break;
-        }
-        if matches!(line.kind, crate::domain::DiffLineKind::Hunk) {
-            return Some(ix);
-        }
-    }
-    None
-}
-
 pub trait UnifiedDiffLine {
     fn kind(&self) -> crate::domain::DiffLineKind;
     fn text(&self) -> &str;

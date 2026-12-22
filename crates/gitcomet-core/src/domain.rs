@@ -34,13 +34,6 @@ impl RepositoryRequirement {
     pub fn needs_working_tree(self) -> bool {
         self == Self::WorkingTree
     }
-
-    pub fn is_satisfied_by(self, mode: RepositoryMode) -> bool {
-        match (self, mode) {
-            (Self::Repository, _) | (Self::WorkingTree, RepositoryMode::WorkingTree) => true,
-            (Self::WorkingTree, RepositoryMode::Bare) => false,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -196,10 +189,6 @@ impl HistoryMode {
 
     pub fn guarantees_head_visibility(self) -> bool {
         matches!(self, Self::FullReachable | Self::FirstParent)
-    }
-
-    pub fn uses_first_parent_pagination(self) -> bool {
-        matches!(self, Self::FirstParent)
     }
 }
 
