@@ -266,7 +266,7 @@ fn table_rows(block: &HtmlBlockBuffer) -> Option<Vec<RowSource>> {
         } else if is_html_close_tag(&lower, "td") || is_html_close_tag(&lower, "th") {
             close_cell(&mut cell, &mut row, range.start)?;
         } else {
-            let handling = classify_html_tag(tag);
+            let handling = classify_html_tag(tag, &lower);
             if handling == HtmlHandling::AppendLiteral
                 || (cell.is_none() && handling != HtmlHandling::Ignore)
             {
@@ -575,9 +575,10 @@ impl Flattener<'_> {
             let token = match token {
                 HtmlToken::Tag(token) => {
                     let token = token.start + range.start..token.end + range.start;
+                    let tag = &block.text[token.clone()];
                     self.apply_html(
-                        classify_html_tag(&block.text[token.clone()]),
-                        &block.text[token.clone()],
+                        classify_html_tag(tag, &tag.to_ascii_lowercase()),
+                        tag,
                         block.source_range(token),
                         false,
                     )?;
