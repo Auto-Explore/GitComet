@@ -1061,6 +1061,20 @@ fn unix_seconds_to_system_time_clamps_negative_to_epoch() {
 }
 
 #[test]
+fn unix_seconds_the_clock_cannot_hold_do_not_panic() {
+    // `git commit --date=@999999999999999` is accepted, and Windows' clock
+    // ends near the year 30828.
+    for seconds in [999_999_999_999_999, i64::MAX] {
+        let expected = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds as u64));
+        assert_eq!(unix_seconds_to_system_time(seconds), expected);
+        assert_eq!(
+            unix_seconds_to_system_time_or_epoch(seconds),
+            expected.unwrap_or(SystemTime::UNIX_EPOCH)
+        );
+    }
+}
+
+#[test]
 fn parse_remote_branches_handles_path_components_from_gitpython_fixture() {
     let raw = std::str::from_utf8(GITPY_FOR_EACH_REF_WITH_PATH_COMPONENT)
         .expect("fixture should be valid UTF-8");
