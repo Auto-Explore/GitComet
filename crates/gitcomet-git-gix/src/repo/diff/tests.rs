@@ -735,21 +735,11 @@ fn preview_blob_cache_ignores_pre_planted_file_with_other_content() {
 fn preview_blob_is_materialized_without_a_git_process() {
     let tmp = tempfile::tempdir().expect("tempdir");
     init_test_repo(tmp.path());
-    let logical_path = Path::new("notes.txt");
-    let blob_id = stage_blob(tmp.path(), "notes.txt", b"blob bytes\n");
+    let bytes = b"blob bytes\n";
+    let blob_id = stage_blob(tmp.path(), "notes.txt", bytes);
     let repo = open_repo(tmp.path());
-
-    let (served, commands) = crate::command_trace::capture(|| {
-        repo.cached_preview_blob_file_path(blob_id, logical_path)
-            .expect("materialize blob")
-            .expect("blob exists")
-    });
-
-    let served_bytes = std::fs::read(&served).expect("read served file");
-    std::fs::remove_file(&served).expect("remove test cache file");
-    assert_eq!(served_bytes, b"blob bytes\n");
-    let labels: Vec<_> = commands.iter().map(|command| &command.label).collect();
-    assert!(labels.is_empty(), "ran {labels:?}");
+    let commands = read_preview_blob(&repo, blob_id, bytes);
+    assert!(commands.is_empty(), "ran {commands:?}");
 }
 
 #[test]
@@ -820,28 +810,72 @@ fn preview_blob_tracks_replacement_changes_even_on_cache_hits() {
 }
 
 #[test]
+fn preview_blob_streams_packed_deltas_below_the_size_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let text: String = (0..8192).map(|i| format!("{i:07}\n")).collect();
+    let first = stage_blob(root, "notes.txt", text.as_bytes());
+    git_success(root, &["commit", "-qm", "base"]);
+    let next = format!("{text}another line\n");
+    let second = stage_blob(root, "notes.txt", next.as_bytes());
+    git_success(root, &["commit", "-qm", "edit"]);
+    git_success(root, &["repack", "-adf"]);
+
+    let repo = open_repo(root);
+    let mut deltas = 0;
+    for (id, expected) in [(first, text), (second, next)] {
+        let header = repo.repo().try_find_header(id).unwrap().unwrap();
+        let is_delta = header.num_deltas().expect("packed blob") > 0;
+        deltas += usize::from(is_delta);
+        let commands = read_preview_blob(&repo, id, expected.as_bytes());
+        if is_delta {
+            assert_eq!(commands, ["git cat-file"]);
+        } else {
+            assert!(commands.is_empty());
+        }
+    }
+    assert_eq!(deltas, 1, "the fixture must exercise a delta and its base");
+}
+
+#[test]
+fn preview_blob_streams_when_gix_refuses_the_allocation() {
+    let tmp = tempfile::tempdir().unwrap();
+    init_test_repo(tmp.path());
+    let bytes = vec![b'x'; 4097];
+    let id = stage_blob(tmp.path(), "notes.txt", &bytes);
+    git_success(tmp.path(), &["config", "gitoxide.objects.allocLimit", "4k"]);
+    let repo = open_repo(tmp.path());
+    assert_eq!(read_preview_blob(&repo, id, &bytes), ["git cat-file"]);
+}
+
+#[test]
 fn preview_blob_over_the_in_process_limit_streams_from_git() {
     let tmp = tempfile::tempdir().expect("tempdir");
     init_test_repo(tmp.path());
-    let logical_path = Path::new("big.txt");
     let content = vec![b'x'; IN_PROCESS_BLOB_READ_MAX_BYTES as usize + 1];
-    let blob_id = stage_blob(tmp.path(), "big.txt", &content);
+    let at_limit = &content[..content.len() - 1];
+    let smaller_id = stage_blob(tmp.path(), "notes.txt", at_limit);
+    let blob_id = stage_blob(tmp.path(), "notes.txt", &content);
     let repo = open_repo(tmp.path());
+    assert!(read_preview_blob(&repo, smaller_id, at_limit).is_empty());
+    assert_eq!(
+        read_preview_blob(&repo, blob_id, &content),
+        ["git cat-file"]
+    );
+}
 
+fn read_preview_blob(repo: &GixRepo, blob_id: gix::ObjectId, expected: &[u8]) -> Vec<String> {
     let (served, commands) = crate::command_trace::capture(|| {
-        repo.cached_preview_blob_file_path(blob_id, logical_path)
+        repo.cached_preview_blob_file_path(blob_id, Path::new("notes.txt"))
             .expect("materialize blob")
             .expect("blob exists")
     });
 
     let served_bytes = std::fs::read(&served).expect("read served file");
     std::fs::remove_file(&served).expect("remove test cache file");
-    assert!(served_bytes == content);
-    let labels: Vec<_> = commands
-        .iter()
-        .map(|command| command.label.as_str())
-        .collect();
-    assert_eq!(labels, ["git cat-file"]);
+    assert!(served_bytes == expected);
+    commands.into_iter().map(|command| command.label).collect()
 }
 
 /// `cargo test -p gitcomet-git-gix --lib timing_preview_blob -- --ignored
