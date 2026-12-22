@@ -1178,11 +1178,6 @@ pub struct GitCometView {
     pub(super) pending_quit_other_views: Vec<gpui::WeakEntity<GitCometView>>,
     pub(super) pending_pull_reconcile_prompt: Option<RepoId>,
     pub(super) pending_branch_exists_prompt: Option<BranchExistsPromptState>,
-    pub(super) pending_force_delete_branch_prompt:
-        Option<gitcomet_state::model::ForceDeleteBranchPrompt>,
-    pub(super) pending_force_delete_branch_centered: bool,
-    pub(super) pending_force_remove_worktree_prompt:
-        Option<gitcomet_state::model::ForceRemoveWorktreePrompt>,
     pub(super) pending_submodule_prompts: PendingSubmodulePrompts,
     /// Hook chains queued to open once render has a `Window`. A chain is
     /// identified by the outer Git operation, so pre- and post-hooks from one

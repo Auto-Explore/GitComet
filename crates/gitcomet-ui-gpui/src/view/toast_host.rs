@@ -9,9 +9,12 @@ use gitcomet_state::model::SubmoduleAddProgressState;
 
 mod prompts;
 pub(super) use prompts::{
-    AnnexRemoteCheckToast, AuthPromptToast, PromptToast, PromptToastAction, StartupCrashReportToast,
+    AnnexRemoteCheckToast, AuthPromptToast, ForceDeleteBranchToast, ForceRemoveWorktreeToast,
+    PromptToast, PromptToastAction, StartupCrashReportToast,
 };
 
+/// The toast layer's padding on each side, before the UI scale.
+const TOAST_LAYER_PADDING_PX: f32 = 16.0;
 const PROGRESS_PERCENT_SAMPLE: &str = "100%";
 const PROGRESS_ESTIMATED_PERCENT_SAMPLE: &str = "~100%";
 const PROGRESS_BYTES_SAMPLE: &str = "1023.99 MiB";
@@ -313,12 +316,22 @@ impl ToastHost {
             .id("toast_layer")
             .absolute()
             .inset_0()
-            .p(scaled_px(16.0))
+            .p(scaled_px(TOAST_LAYER_PADDING_PX))
             .flex()
             .flex_col()
             .gap(scaled_px(12.0))
             .justify_end()
             .items_start()
+    }
+
+    /// The widest and tallest a toast can be inside the layer's padding.
+    fn layer_room(window: &Window, ui_scale_percent: u32) -> (Pixels, Pixels) {
+        let padding = crate::ui_scale::scaler(ui_scale_percent)(2.0 * TOAST_LAYER_PADDING_PX);
+        let viewport = window.viewport_size();
+        (
+            (viewport.width - padding).max(px(0.0)),
+            (viewport.height - padding).max(px(0.0)),
+        )
     }
 
     fn new(root_view: Option<WeakEntity<GitCometView>>) -> Self {
@@ -2123,11 +2136,9 @@ impl Render for ToastHost {
         {
             progress_toasts.push(self.render_hosted_progress_toast(progress, now, window, cx));
         }
-        let max_width = (window.viewport_size().width - scaled_px(32.0)).max(px(0.0));
-        // Nearest the corner: the toast the user has to act on.
-        for prompt in self.prompts.clone() {
-            progress_toasts.push(self.render_prompt_toast(&prompt, max_width, cx));
-        }
+        let (max_width, max_height) = Self::layer_room(window, ui_scale_percent);
+        // Nearest the corner: the toasts the user has to act on.
+        progress_toasts.extend(self.render_prompt_toasts(max_width, max_height, cx));
         let has_progress = !progress_toasts.is_empty();
         let max_other = if has_progress { 2 } else { 3 };
         let visible = self.toasts.iter().rev();

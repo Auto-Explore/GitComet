@@ -1370,7 +1370,7 @@ impl PopoverHost {
     fn close_popover_with_resolution(&mut self, resolved: bool, cx: &mut gpui::Context<Self>) {
         self.stash_prompt = None;
         if !resolved {
-            self.dismiss_open_force_prompt();
+            self.dismiss_open_state_prompt();
         }
         if let Some(PopoverKind::Repo {
             repo_id,
@@ -1560,14 +1560,9 @@ impl PopoverHost {
         ) || self.popover.as_ref().is_some_and(popover_is_confirm_dialog)
     }
 
-    /// A force prompt lives in shared state and must be dismissed there too,
-    /// or the same refusal could not offer it again.
-    fn dismiss_open_force_prompt(&self) {
-        if let Some(PopoverKind::ForceRemoveWorktreeConfirm(prompt)) = self.popover.as_ref() {
-            self.store.dispatch(Msg::DismissForceRemoveWorktreePrompt {
-                prompt: prompt.clone(),
-            });
-        }
+    /// A submodule or linked-push prompt lives in shared state: closing its
+    /// dialog unanswered dismisses it there, or it could not be offered again.
+    fn dismiss_open_state_prompt(&self) {
         if let Some(PopoverKind::UnpushedSubmodulesConfirm(prompt)) = self.popover.as_ref() {
             self.store.dispatch(Msg::DismissUnpushedSubmodulesPrompt {
                 prompt: prompt.clone(),
@@ -1582,11 +1577,6 @@ impl PopoverHost {
         }
         if let Some(PopoverKind::SubmoduleCheckoutConfirm(prompt)) = self.popover.as_ref() {
             self.store.dispatch(Msg::DismissSubmoduleCheckoutPrompt {
-                prompt: prompt.clone(),
-            });
-        }
-        if let Some(PopoverKind::ForceDeleteBranchConfirm(prompt)) = self.popover.as_ref() {
-            self.store.dispatch(Msg::DismissForceDeleteBranchPrompt {
                 prompt: prompt.clone(),
             });
         }
@@ -1865,7 +1855,7 @@ impl PopoverHost {
         // collision cannot emit a fresh prompt later.
         if self.popover.as_ref() != Some(&kind) {
             self.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
-            self.dismiss_open_force_prompt();
+            self.dismiss_open_state_prompt();
             // An extension's dialog this popover does not show is gone, and
             // its extension is told.
             if self.extension_dialog.as_ref().is_some_and(

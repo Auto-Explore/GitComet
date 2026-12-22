@@ -25,6 +25,7 @@ mod effects;
 mod external_and_history;
 mod file_history;
 mod filesystem;
+mod force_offers;
 mod git_flow;
 mod git_hook_activity;
 mod git_operations;
@@ -1486,9 +1487,7 @@ fn reduce_inner(
         }
         Msg::ShowBranchExistsPrompt { prompt } => branch_exists_prompt::show(state, prompt),
         Msg::DismissForceDeleteBranchPrompt { prompt } => {
-            if state.force_delete_branch_prompt.as_ref() == Some(&prompt) {
-                state.force_delete_branch_prompt = None;
-            }
+            force_offers::dismiss_branch(state, &prompt);
             Vec::new()
         }
         Msg::RenameBranch {
@@ -1509,18 +1508,12 @@ fn reduce_inner(
             actions_emit_effects::rename_branch(repo_id, old_name, new_name, force)
         }
         Msg::DeleteBranch { repo_id, name } => {
+            force_offers::clear_branch(state, repo_id, &name);
             begin_local_action(state, repo_id);
             actions_emit_effects::delete_branch(repo_id, name, false)
         }
         Msg::ForceDeleteBranch { repo_id, name } => {
-            // Forcing answers the prompt that offered it.
-            if state
-                .force_delete_branch_prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.repo_id == repo_id && prompt.name == name)
-            {
-                state.force_delete_branch_prompt = None;
-            }
+            force_offers::clear_branch(state, repo_id, &name);
             begin_local_action(state, repo_id);
             actions_emit_effects::delete_branch(repo_id, name, true)
         }
@@ -1531,6 +1524,9 @@ fn reduce_inner(
         } => {
             if names.is_empty() {
                 return Vec::new();
+            }
+            for name in &names {
+                force_offers::clear_branch(state, repo_id, name);
             }
             begin_local_action(state, repo_id);
             vec![Effect::DeleteBranches {
@@ -1587,9 +1583,7 @@ fn reduce_inner(
             delete_branch,
         } => worktree_removal::request(inputs, state, repo_id, path, delete_branch, true),
         Msg::DismissForceRemoveWorktreePrompt { prompt } => {
-            if state.force_remove_worktree_prompt.as_ref() == Some(&prompt) {
-                state.force_remove_worktree_prompt = None;
-            }
+            force_offers::dismiss_worktree(state, &prompt);
             Vec::new()
         }
         Msg::AnswerUnpushedSubmodulesPrompt { prompt, answer } => {

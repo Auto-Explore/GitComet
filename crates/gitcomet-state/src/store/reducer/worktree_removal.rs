@@ -16,14 +16,6 @@ pub(super) fn request(
     delete_branch: Option<String>,
     force: bool,
 ) -> Vec<Effect> {
-    if force
-        && state
-            .force_remove_worktree_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.repo_id == repo_id && prompt.path == path)
-    {
-        state.force_remove_worktree_prompt = None;
-    }
     let mut missing = false;
     if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
         if repo.worktree_status_is_stale(&path) {
@@ -40,6 +32,8 @@ pub(super) fn request(
         repo.worktrees_in_flight = repo.worktrees_in_flight.saturating_add(1);
         state.worktree_removals.start(repo_id, path.clone());
     }
+    // A request that starts answers the offer; one refused above keeps it.
+    super::force_offers::clear_worktree(state, repo_id, &path);
     let removal = if missing {
         WorktreeRemoval::UnregisterMissing
     } else if force {

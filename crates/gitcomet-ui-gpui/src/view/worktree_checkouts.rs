@@ -5,6 +5,22 @@ use gpui::SharedString;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
+pub(in crate::view) const STALE_WORKTREE_STATUS: &str =
+    "Worktree status is unavailable. Refresh before removing it.";
+
+/// Removing a worktree waits for a fresh status scan of it.
+pub(in crate::view) fn worktree_status_is_stale(
+    state: &AppState,
+    repo_id: RepoId,
+    path: &Path,
+) -> bool {
+    state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .is_some_and(|repo| repo.worktree_status_is_stale(path))
+}
+
 /// What a worktree has checked out. An open tab's live HEAD wins over the
 /// listing, which can lag behind it.
 #[derive(Clone, Debug, Eq, PartialEq)]

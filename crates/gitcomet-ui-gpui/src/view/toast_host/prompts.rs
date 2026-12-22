@@ -3,6 +3,9 @@
 
 use super::*;
 use crate::kit::focus_order::TabScopeExt as _;
+use crate::view::worktree_checkouts::STALE_WORKTREE_STATUS;
+use gitcomet_core::error::WorktreeRemovalBlocker;
+use gitcomet_state::model::{ForceDeleteBranchPrompt, ForceRemoveWorktreePrompt};
 
 /// What a prompt toast's buttons ask the root view to do.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -32,6 +35,10 @@ pub(in crate::view) enum PromptToastAction {
     },
     ReportStartupCrash,
     DismissStartupCrash,
+    ForceDeleteBranch(ForceDeleteBranchPrompt),
+    DismissForceDeleteBranch(ForceDeleteBranchPrompt),
+    ForceRemoveWorktree(ForceRemoveWorktreePrompt),
+    DismissForceRemoveWorktree(ForceRemoveWorktreePrompt),
 }
 
 /// A question the user has to answer before something can go on.
@@ -40,6 +47,8 @@ pub(in crate::view) enum PromptToast {
     Auth(AuthPromptToast),
     AnnexRemoteCheck(AnnexRemoteCheckToast),
     StartupCrashReport(StartupCrashReportToast),
+    ForceDeleteBranch(ForceDeleteBranchToast),
+    ForceRemoveWorktree(ForceRemoveWorktreeToast),
 }
 
 /// A credential, passphrase, PIN or host key git is waiting for.
@@ -103,6 +112,77 @@ pub(in crate::view) struct StartupCrashReportToast {
     pub(in crate::view) can_report: bool,
 }
 
+/// Git refused to delete a branch that is not fully merged.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct ForceDeleteBranchToast {
+    pub(in crate::view) prompt: ForceDeleteBranchPrompt,
+    /// The repository's folder name: the toast shows over any tab.
+    pub(in crate::view) repository: SharedString,
+}
+
+impl ForceDeleteBranchToast {
+    pub(in crate::view) fn target(&self) -> String {
+        format!(
+            "Branch \u{201c}{}\u{201d} in {}",
+            self.prompt.name, self.repository
+        )
+    }
+
+    pub(in crate::view) fn command(&self) -> String {
+        format!("git branch -D {}", self.prompt.name)
+    }
+}
+
+/// Git refused a plain worktree removal that `--force` would carry out.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct ForceRemoveWorktreeToast {
+    pub(in crate::view) prompt: ForceRemoveWorktreePrompt,
+    /// The repository's folder name: the toast shows over any tab.
+    pub(in crate::view) repository: SharedString,
+    /// Removal waits for a fresh status scan of the worktree.
+    pub(in crate::view) status_is_stale: bool,
+}
+
+impl ForceRemoveWorktreeToast {
+    fn title(&self) -> &'static str {
+        if self.prompt.delete_branch.is_some() {
+            "Delete worktree and branch anyway?"
+        } else {
+            "Delete worktree anyway?"
+        }
+    }
+
+    fn reason(&self) -> String {
+        let reason = match self.prompt.blocker {
+            WorktreeRemovalBlocker::Changes => "This worktree has modified or untracked files.",
+            WorktreeRemovalBlocker::Submodules => {
+                "This worktree has initialized submodules, so Git removes it only when forced. \
+                 Uncommitted changes and any submodule commits that exist only in this worktree \
+                 are lost."
+            }
+        };
+        match self.prompt.delete_branch.as_ref() {
+            Some(branch) => format!(
+                "{reason} {} will force-remove it, then delete the local branch '{branch}'.",
+                crate::view::product_name()
+            ),
+            None => reason.to_string(),
+        }
+    }
+
+    pub(in crate::view) fn target(&self) -> String {
+        format!(
+            "Worktree {} of {}",
+            self.prompt.path.display(),
+            self.repository
+        )
+    }
+
+    pub(in crate::view) fn command(&self) -> String {
+        format!("git worktree remove --force {}", self.prompt.path.display())
+    }
+}
+
 impl PromptToast {
     /// Stable while the same question is up, so its entrance plays once.
     fn animation_key(&self) -> (&'static str, u64) {
@@ -110,12 +190,45 @@ impl PromptToast {
             Self::Auth(prompt) => ("prompt_toast_auth", prompt.generation),
             Self::AnnexRemoteCheck(check) => ("prompt_toast_annex", check.repo_id.0),
             Self::StartupCrashReport(_) => ("prompt_toast_crash", 0),
+            Self::ForceDeleteBranch(offer) => {
+                ("prompt_toast_force_delete_branch", offer.prompt.generation)
+            }
+            Self::ForceRemoveWorktree(offer) => (
+                "prompt_toast_force_remove_worktree",
+                offer.prompt.generation,
+            ),
+        }
+    }
+
+    /// A delete git refused, which can be forced.
+    fn is_force_offer(&self) -> bool {
+        matches!(
+            self,
+            Self::ForceDeleteBranch(_) | Self::ForceRemoveWorktree(_)
+        )
+    }
+
+    /// Several force offers can be up at once, so theirs name the offer.
+    fn card_id(&self) -> SharedString {
+        match self {
+            Self::Auth(_) => "auth_prompt_toast".into(),
+            Self::AnnexRemoteCheck(_) => "annex_remote_check".into(),
+            Self::StartupCrashReport(_) => "startup_crash_report".into(),
+            Self::ForceDeleteBranch(offer) => {
+                format!("force_delete_branch_toast_{}", offer.prompt.generation).into()
+            }
+            Self::ForceRemoveWorktree(offer) => {
+                format!("force_remove_worktree_toast_{}", offer.prompt.generation).into()
+            }
         }
     }
 
     fn kind(&self) -> components::ToastKind {
         match self {
             Self::Auth(prompt) if prompt.error.is_some() => components::ToastKind::Error,
+            Self::ForceDeleteBranch(_) | Self::ForceRemoveWorktree(_) => {
+                components::ToastKind::Error
+            }
             Self::Auth(_) | Self::AnnexRemoteCheck(_) | Self::StartupCrashReport(_) => {
                 components::ToastKind::Warning
             }
@@ -142,7 +255,7 @@ impl ToastHost {
 
     fn prompt_button(
         &self,
-        id: &'static str,
+        id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         style: components::ButtonStyle,
         action: PromptToastAction,
@@ -155,7 +268,7 @@ impl ToastHost {
     #[allow(clippy::too_many_arguments)]
     fn prompt_button_disabled(
         &self,
-        id: &'static str,
+        id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         style: components::ButtonStyle,
         disabled_reason: Option<&'static str>,
@@ -178,7 +291,57 @@ impl ToastHost {
             })
     }
 
-    pub(super) fn render_prompt_toast(
+    /// Every open question, no taller than the window. The force offers
+    /// scroll above the other prompts, which always stay in view.
+    pub(super) fn render_prompt_toasts(
+        &self,
+        max_width: Pixels,
+        max_height: Pixels,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.prompts.is_empty() {
+            return None;
+        }
+        let gap = crate::ui_scale::scaler(crate::ui_scale::current(cx).percent)(12.0);
+        let (offers, others): (Vec<_>, Vec<_>) = self
+            .prompts
+            .clone()
+            .into_iter()
+            .partition(PromptToast::is_force_offer);
+        let mut render = |prompts: Vec<PromptToast>| {
+            prompts
+                .iter()
+                .map(|prompt| self.render_prompt_toast(prompt, max_width, cx))
+                .collect::<Vec<_>>()
+        };
+        let offers = render(offers);
+        let others = render(others);
+        let column = |id: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_string())
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(gap)
+        };
+        Some(
+            column("prompt_toasts")
+                .max_h(max_height)
+                .when(!offers.is_empty(), |this| {
+                    this.child(
+                        restrict_scroll_to_vertical_axis(
+                            column("force_offer_toasts").min_h_0().overflow_y_scroll(),
+                        )
+                        .children(offers),
+                    )
+                })
+                .children(others)
+                .into_any_element(),
+        )
+    }
+
+    fn render_prompt_toast(
         &self,
         prompt: &PromptToast,
         max_width: Pixels,
@@ -197,20 +360,24 @@ impl ToastHost {
             PromptToast::StartupCrashReport(report) => {
                 self.render_startup_crash_report(report, theme, cx)
             }
+            PromptToast::ForceDeleteBranch(offer) => {
+                self.render_force_delete_branch(offer, theme, ui_scale_percent, cx)
+            }
+            PromptToast::ForceRemoveWorktree(offer) => {
+                self.render_force_remove_worktree(offer, theme, ui_scale_percent, cx)
+            }
         };
-        let id = match prompt {
-            PromptToast::Auth(_) => "auth_prompt_toast",
-            PromptToast::AnnexRemoteCheck(_) => "annex_remote_check",
-            PromptToast::StartupCrashReport(_) => "startup_crash_report",
-        };
+        let id = prompt.card_id();
+        let selector = id.clone();
         // No close button, so the card needs no room kept for one.
         let card = components::toast(theme, ui_scale_percent, prompt.kind(), body)
             .pr(ui_scale.px(14.0))
             .max_w(max_width);
         div()
             .id(id)
-            .debug_selector(move || id.to_string())
+            .debug_selector(move || selector.to_string())
             .relative()
+            .flex_none()
             .child(card)
             .with_animation(
                 prompt.animation_key(),
@@ -433,6 +600,77 @@ impl ToastHost {
             report_button.into_iter().chain([dismiss]),
         ))
     }
+
+    fn render_force_delete_branch(
+        &self,
+        offer: &ForceDeleteBranchToast,
+        theme: AppTheme,
+        ui_scale_percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let generation = offer.prompt.generation;
+        let delete = self.prompt_button(
+            format!("force_delete_branch_go_{generation}"),
+            "Delete anyway",
+            components::ButtonStyle::Danger,
+            PromptToastAction::ForceDeleteBranch(offer.prompt.clone()),
+            theme,
+            cx,
+        );
+        let cancel = self.prompt_button(
+            format!("force_delete_branch_cancel_{generation}"),
+            "Cancel",
+            components::ButtonStyle::Outlined,
+            PromptToastAction::DismissForceDeleteBranch(offer.prompt.clone()),
+            theme,
+            cx,
+        );
+        prompt_form(
+            theme,
+            "Delete branch anyway?",
+            "This will permanently delete the local branch, even if it is not fully merged.",
+        )
+        .child(prompt_target(theme, offer.target(), offer.command()))
+        .child(prompt_buttons(ui_scale_percent, [delete, cancel]))
+    }
+
+    fn render_force_remove_worktree(
+        &self,
+        offer: &ForceRemoveWorktreeToast,
+        theme: AppTheme,
+        ui_scale_percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let generation = offer.prompt.generation;
+        let remove = self.prompt_button_disabled(
+            format!("force_remove_worktree_go_{generation}"),
+            "Remove anyway",
+            components::ButtonStyle::Danger,
+            offer.status_is_stale.then_some(STALE_WORKTREE_STATUS),
+            PromptToastAction::ForceRemoveWorktree(offer.prompt.clone()),
+            theme,
+            cx,
+        );
+        let cancel = self.prompt_button(
+            format!("force_remove_worktree_cancel_{generation}"),
+            "Cancel",
+            components::ButtonStyle::Outlined,
+            PromptToastAction::DismissForceRemoveWorktree(offer.prompt.clone()),
+            theme,
+            cx,
+        );
+        prompt_form(theme, offer.title(), offer.reason())
+            .child(prompt_target(theme, offer.target(), offer.command()))
+            .when(offer.status_is_stale, |this| {
+                this.child(
+                    div()
+                        .text_size(theme.ui_text(12.0))
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(STALE_WORKTREE_STATUS),
+                )
+            })
+            .child(prompt_buttons(ui_scale_percent, [remove, cancel]))
+    }
 }
 
 /// A prompt's title and the line under it, as tall as the badge beside them.
@@ -473,6 +711,22 @@ fn prompt_details(
             .text_color(theme.colors.foreground.secondary)
             .child(text.into()),
     )
+}
+
+/// What an offer acts on, and the command that carries it out.
+fn prompt_target(theme: AppTheme, target: String, command: String) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .text_size(theme.ui_text(12.0))
+        .child(target)
+        .child(
+            div()
+                .font_family(UI_MONOSPACE_FONT_FAMILY)
+                .text_color(theme.colors.foreground.secondary)
+                .child(command),
+        )
 }
 
 fn prompt_buttons(

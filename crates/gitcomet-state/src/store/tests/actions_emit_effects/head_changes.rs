@@ -1070,13 +1070,21 @@ fn refuse_unmerged_delete(
     repos: &mut RepositoryRuntimes,
     state: &mut AppState,
 ) -> crate::model::ForceDeleteBranchPrompt {
+    refuse_unmerged_delete_of(repos, state, "feature")
+}
+
+fn refuse_unmerged_delete_of(
+    repos: &mut RepositoryRuntimes,
+    state: &mut AppState,
+    name: &str,
+) -> crate::model::ForceDeleteBranchPrompt {
     reduce(
         repos,
         &AtomicU64::new(1),
         state,
         Msg::DeleteBranch {
             repo_id: RepoId(1),
-            name: "feature".to_string(),
+            name: name.to_string(),
         },
     );
     reduce(
@@ -1085,10 +1093,15 @@ fn refuse_unmerged_delete(
         state,
         Msg::Internal(crate::msg::InternalMsg::BranchNotFullyMerged {
             repo_id: RepoId(1),
-            name: "feature".to_string(),
+            name: name.to_string(),
         }),
     );
-    state.force_delete_branch_prompt.clone().expect("prompt")
+    state
+        .force_delete_branch_prompts
+        .iter()
+        .find(|prompt| prompt.name == name)
+        .cloned()
+        .expect("prompt")
 }
 
 fn state_with_repo() -> AppState {
@@ -1133,7 +1146,7 @@ fn forcing_the_delete_answers_its_prompt() {
             name: "feature".to_string(),
         },
     );
-    assert_eq!(state.force_delete_branch_prompt, None);
+    assert_eq!(state.force_delete_branch_prompts, []);
 }
 
 #[test]
@@ -1150,7 +1163,10 @@ fn dismissing_clears_only_the_force_delete_prompt_it_answers() {
         &mut state,
         Msg::DismissForceDeleteBranchPrompt { prompt: first },
     );
-    assert_eq!(state.force_delete_branch_prompt.as_ref(), Some(&second));
+    assert_eq!(
+        state.force_delete_branch_prompts,
+        std::slice::from_ref(&second)
+    );
 
     reduce(
         &mut repos,
@@ -1158,7 +1174,92 @@ fn dismissing_clears_only_the_force_delete_prompt_it_answers() {
         &mut state,
         Msg::DismissForceDeleteBranchPrompt { prompt: second },
     );
-    assert_eq!(state.force_delete_branch_prompt, None);
+    assert_eq!(state.force_delete_branch_prompts, []);
+}
+
+/// A second refusal used to overwrite the first, leaving its branch behind.
+#[test]
+fn refusals_of_two_branches_keep_both_offers_and_answering_one_keeps_the_other() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let mut state = state_with_repo();
+    let first = refuse_unmerged_delete_of(&mut repos, &mut state, "one");
+    let second = refuse_unmerged_delete_of(&mut repos, &mut state, "two");
+    assert_eq!(
+        state.force_delete_branch_prompts,
+        [first.clone(), second.clone()]
+    );
+
+    reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::ForceDeleteBranch {
+            repo_id: RepoId(1),
+            name: "one".to_string(),
+        },
+    );
+    assert_eq!(
+        state.force_delete_branch_prompts,
+        std::slice::from_ref(&second)
+    );
+
+    let first = refuse_unmerged_delete_of(&mut repos, &mut state, "one");
+    reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::DismissForceDeleteBranchPrompt { prompt: second },
+    );
+    assert_eq!(state.force_delete_branch_prompts, [first]);
+}
+
+#[test]
+fn two_refusals_of_one_branch_leave_one_offer_under_a_new_generation() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let mut state = state_with_repo();
+    let other = refuse_unmerged_delete_of(&mut repos, &mut state, "other");
+    let first = refuse_unmerged_delete(&mut repos, &mut state);
+    // The refusal alone replaces the offer; no request cleared it first.
+    reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::BranchNotFullyMerged {
+            repo_id: RepoId(1),
+            name: "feature".to_string(),
+        }),
+    );
+
+    let [kept, second] = state.force_delete_branch_prompts.as_slice() else {
+        panic!("offers: {:?}", state.force_delete_branch_prompts);
+    };
+    assert_eq!(kept, &other);
+    assert_eq!(second.name, "feature");
+    assert!(second.generation > first.generation);
+}
+
+#[test]
+fn a_new_delete_request_clears_the_branch_offer() {
+    let requests = [
+        Msg::DeleteBranch {
+            repo_id: RepoId(1),
+            name: "feature".to_string(),
+        },
+        Msg::DeleteBranches {
+            repo_id: RepoId(1),
+            names: vec!["unrelated".to_string(), "feature".to_string()],
+            force: false,
+        },
+    ];
+    for request in requests {
+        let mut repos: RepositoryRuntimes = Default::default();
+        let mut state = state_with_repo();
+        let other = refuse_unmerged_delete_of(&mut repos, &mut state, "other");
+        refuse_unmerged_delete(&mut repos, &mut state);
+
+        reduce(&mut repos, &AtomicU64::new(1), &mut state, request);
+        assert_eq!(state.force_delete_branch_prompts, [other]);
+    }
 }
 
 #[test]
@@ -1173,7 +1274,7 @@ fn closing_the_repo_drops_its_force_delete_prompt() {
         &mut state,
         Msg::CloseRepo { repo_id: RepoId(1) },
     );
-    assert_eq!(state.force_delete_branch_prompt, None);
+    assert_eq!(state.force_delete_branch_prompts, []);
 }
 
 /// `git stash branch` checks the new branch out before it applies the stash,

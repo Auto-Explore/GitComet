@@ -127,21 +127,21 @@ fn pending_operation_prompts_pin_only_their_repository_until_dismissed() {
             ..AppState::test_default()
         },
         AppState {
-            force_delete_branch_prompt: Some(ForceDeleteBranchPrompt {
+            force_delete_branch_prompts: vec![ForceDeleteBranchPrompt {
                 generation: 1,
                 repo_id: id,
                 name: "topic".into(),
-            }),
+            }],
             ..AppState::test_default()
         },
         AppState {
-            force_remove_worktree_prompt: Some(ForceRemoveWorktreePrompt {
+            force_remove_worktree_prompts: vec![ForceRemoveWorktreePrompt {
                 generation: 1,
                 repo_id: id,
                 path: "/linked".into(),
                 delete_branch: None,
                 blocker: gitcomet_core::error::WorktreeRemovalBlocker::Changes,
-            }),
+            }],
             ..AppState::test_default()
         },
         AppState {
@@ -217,8 +217,8 @@ fn pending_operation_prompts_pin_only_their_repository_until_dismissed() {
 
         state.auth_prompt = None;
         state.branch_exists_prompt = None;
-        state.force_delete_branch_prompt = None;
-        state.force_remove_worktree_prompt = None;
+        state.force_delete_branch_prompts.clear();
+        state.force_remove_worktree_prompts.clear();
         state.submodule_trust_prompt = None;
         state.submodule_trust_check_pending = None;
         park_inactive(&mut state, &mut runtimes, SystemTime::now());

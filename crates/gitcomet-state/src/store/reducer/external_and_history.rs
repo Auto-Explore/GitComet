@@ -918,13 +918,7 @@ pub(super) fn branch_not_fully_merged(
     name: String,
 ) -> Vec<Effect> {
     if state.repos.iter().any(|repo| repo.id == repo_id) {
-        let generation = state.force_delete_branch_prompt_generation.wrapping_add(1);
-        state.force_delete_branch_prompt_generation = generation;
-        state.force_delete_branch_prompt = Some(crate::model::ForceDeleteBranchPrompt {
-            generation,
-            repo_id,
-            name,
-        });
+        super::force_offers::offer_branch_delete(state, repo_id, name);
     }
     finish_repo_action(
         inputs,

@@ -689,13 +689,6 @@ impl GitCometView {
         if previous.branch_exists_prompt != self.state.branch_exists_prompt {
             self.pending_branch_exists_prompt = self.state.branch_exists_prompt.clone();
         }
-        if previous.force_delete_branch_prompt != self.state.force_delete_branch_prompt {
-            self.pending_force_delete_branch_prompt = self.state.force_delete_branch_prompt.clone();
-        }
-        if previous.force_remove_worktree_prompt != self.state.force_remove_worktree_prompt {
-            self.pending_force_remove_worktree_prompt =
-                self.state.force_remove_worktree_prompt.clone();
-        }
         if previous.unpushed_submodules_prompt != self.state.unpushed_submodules_prompt {
             self.pending_submodule_prompts.unpushed = self.state.unpushed_submodules_prompt.clone();
         }
@@ -937,12 +930,13 @@ impl GitCometView {
     }
 }
 
-/// Whether a prompt the next render opens came, went or changed.
+/// Whether a prompt the next render opens or shows as a toast came, went or
+/// changed.
 fn prompts_changed(previous: &AppState, next: &AppState) -> bool {
+    use super::prompt_toasts::force_offer_toasts;
     previous.auth_prompt != next.auth_prompt
         || previous.branch_exists_prompt != next.branch_exists_prompt
-        || previous.force_delete_branch_prompt != next.force_delete_branch_prompt
-        || previous.force_remove_worktree_prompt != next.force_remove_worktree_prompt
+        || force_offer_toasts(previous).ne(force_offer_toasts(next))
         || previous.unpushed_submodules_prompt != next.unpushed_submodules_prompt
         || previous.linked_push_prompt != next.linked_push_prompt
         || previous.submodule_checkout_prompt != next.submodule_checkout_prompt
@@ -1175,6 +1169,57 @@ mod tests {
                 &next
             ),
             vec![PathBuf::from("/tmp/repo-new")]
+        );
+    }
+
+    /// The removal toast's button follows its worktree's status, so the root
+    /// has to render again when only that status changed.
+    #[test]
+    fn a_force_removal_offer_follows_its_worktree_status() {
+        let path = std::path::PathBuf::from("/tmp/ws/feature");
+        let mut repo = RepoState::new_opening(
+            RepoId(1),
+            gitcomet_core::domain::RepoSpec {
+                workdir: "/tmp/ws/main".into(),
+            },
+        );
+        repo.worktree_dirty = Loadable::Ready(Arc::new(vec![
+            gitcomet_core::domain::WorktreeDirtySummary {
+                path: path.clone(),
+                modified: 1,
+                ..Default::default()
+            },
+        ]));
+        let mut stale_repo = repo.clone();
+        Arc::make_mut(&mut stale_repo.worktree_status_unknown).insert(path.clone());
+        let state = |repo: &RepoState, offered: bool| AppState {
+            repos: vec![repo.clone()],
+            force_remove_worktree_prompts: offered
+                .then(|| gitcomet_state::model::ForceRemoveWorktreePrompt {
+                    generation: 1,
+                    repo_id: RepoId(1),
+                    path: path.clone(),
+                    delete_branch: None,
+                    blocker: gitcomet_core::error::WorktreeRemovalBlocker::Changes,
+                })
+                .into_iter()
+                .collect(),
+            ..AppState::test_default()
+        };
+
+        assert!(prompts_changed(
+            &state(&repo, true),
+            &state(&stale_repo, true)
+        ));
+        assert!(prompts_changed(
+            &state(&stale_repo, true),
+            &state(&repo, true)
+        ));
+        assert!(prompts_changed(&state(&repo, false), &state(&repo, true)));
+        assert!(!prompts_changed(&state(&repo, true), &state(&repo, true)));
+        assert!(
+            !prompts_changed(&state(&repo, false), &state(&stale_repo, false)),
+            "no offer shows the status"
         );
     }
 }

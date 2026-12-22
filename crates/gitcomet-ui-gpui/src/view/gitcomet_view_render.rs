@@ -137,42 +137,6 @@ impl Render for GitCometView {
             );
         }
 
-        if self
-            .pending_force_delete_branch_prompt
-            .as_ref()
-            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.repo_id))
-            && let Some(prompt) = self.pending_force_delete_branch_prompt.take()
-        {
-            if self.pending_force_delete_branch_centered {
-                self.open_popover_centered(
-                    PopoverKind::ForceDeleteBranchConfirm(prompt),
-                    window,
-                    cx,
-                );
-            } else {
-                self.open_popover_at(
-                    PopoverKind::ForceDeleteBranchConfirm(prompt),
-                    self.last_mouse_pos,
-                    window,
-                    cx,
-                );
-            }
-        }
-
-        if self
-            .pending_force_remove_worktree_prompt
-            .as_ref()
-            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.repo_id))
-            && let Some(prompt) = self.pending_force_remove_worktree_prompt.take()
-        {
-            self.open_popover_at(
-                PopoverKind::ForceRemoveWorktreeConfirm(prompt),
-                self.last_mouse_pos,
-                window,
-                cx,
-            );
-        }
-
         self.open_pending_submodule_prompts(window, cx);
 
         if let Some((repo_id, operation_id)) = self.pending_hook_activity_open.take() {

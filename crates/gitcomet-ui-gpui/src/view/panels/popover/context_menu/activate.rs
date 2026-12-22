@@ -792,8 +792,6 @@ impl PopoverHost {
                 self.store.dispatch(Msg::CheckoutBranch { repo_id, name });
             }
             ContextMenuAction::DeleteBranch { repo_id, name } => {
-                self.root_view
-                    .request(RootRequest::SetForceDeleteBranchCentered(false), None, cx);
                 self.store.dispatch(Msg::DeleteBranch { repo_id, name });
             }
             ContextMenuAction::ToggleSidebarPin { repo_id, key } => {

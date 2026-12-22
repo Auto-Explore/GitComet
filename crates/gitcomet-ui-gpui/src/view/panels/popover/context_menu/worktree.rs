@@ -5,6 +5,7 @@
 use super::*;
 
 use crate::kit::components::secondary_shortcut;
+use crate::view::worktree_checkouts::{STALE_WORKTREE_STATUS, worktree_status_is_stale};
 
 pub(super) fn row_model(
     this: &PopoverHost,
@@ -17,7 +18,7 @@ pub(super) fn row_model(
         .as_ref()
         .filter(|(cached_path, _)| cached_path == path)
         .and_then(|(_, available)| *available);
-    let stale = worktree_remove_confirm::stale(this, repo_id, path);
+    let stale = worktree_status_is_stale(&this.state, repo_id, path);
     let branch = branch.filter(|_| !stale).map(|name| {
         (
             name,
@@ -117,7 +118,7 @@ fn model(
         label: "Remove worktree".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled_reason: stale.then(|| worktree_remove_confirm::STALE_STATUS.into()),
+        disabled_reason: stale.then(|| STALE_WORKTREE_STATUS.into()),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::worktree(
                 repo_id,
@@ -284,10 +285,7 @@ mod tests {
             true,
         );
         for (entry, reason) in [
-            (
-                "Remove worktree",
-                Some(worktree_remove_confirm::STALE_STATUS),
-            ),
+            ("Remove worktree", Some(STALE_WORKTREE_STATUS)),
             ("Open in new tab", None),
         ] {
             let index = menu.items.iter().position(|item| {
