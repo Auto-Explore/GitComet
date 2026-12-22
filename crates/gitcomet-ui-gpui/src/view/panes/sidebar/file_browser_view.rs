@@ -4,8 +4,8 @@ use super::{
     AnyElement, AppTheme, Arc, CollapsedSidebarSection, ElementId,
     FILE_BROWSER_UNSAVED_SECTION_KEY, FileBrowserVisibleRow, FileEntry, FileEntryKind, FontWeight,
     FxHashSet, Loadable, MouseButton, Msg, PathBuf, PopoverKind, Range, Rc, RepoState,
-    SharedString, SidebarPaneView, UnsavedFileRowCtx, Window, branch_sidebar, components, controls,
-    div, explorer_operations, file_browser_row_label_color, file_icons,
+    SharedString, SidebarPaneView, TextSearchMatcher, UnsavedFileRowCtx, Window, branch_sidebar,
+    components, controls, div, explorer_operations, file_browser_row_label_color, file_icons,
     file_search_highlight_ranges, file_search_matches, px, restrict_scroll_to_vertical_axis,
     selected_row_bg, sidebar_list_row_height, ui_scale, uniform_list, unsaved_file_row, with_alpha,
 };
@@ -112,6 +112,53 @@ impl FileSearchFolds {
         });
         rows
     }
+}
+
+fn tree_row(entry_index: usize, entry: &FileEntry, is_expanded: bool) -> FileBrowserVisibleRow {
+    FileBrowserVisibleRow::Entry {
+        entry_index,
+        depth: entry.depth,
+        is_directory: entry.kind == FileEntryKind::Directory,
+        is_expanded,
+    }
+}
+
+fn search_tree_rows(
+    entries: &[FileEntry],
+    matchers: &[TextSearchMatcher],
+) -> Vec<FileBrowserVisibleRow> {
+    let mut rows = Vec::new();
+    let mut next_visible_depth = 0;
+    for (ix, entry) in entries.iter().enumerate().rev() {
+        let has_visible_child = entry.depth < next_visible_depth;
+        if has_visible_child || file_search_matches(matchers, &entry.path.to_string_lossy()) {
+            rows.push(tree_row(ix, entry, entry.kind == FileEntryKind::Directory));
+            next_visible_depth = entry.depth;
+        }
+    }
+    rows.reverse();
+    rows
+}
+
+/// Rows of an unfiltered tree: each entry outside a collapsed directory.
+fn expanded_tree_rows(
+    entries: &[FileEntry],
+    expanded: &FxHashSet<Arc<PathBuf>>,
+) -> Vec<FileBrowserVisibleRow> {
+    let mut rows = Vec::new();
+    let mut ix = 0;
+    while let Some(entry) = entries.get(ix) {
+        let is_expanded = entry.kind == FileEntryKind::Directory && expanded.contains(&entry.path);
+        rows.push(tree_row(ix, entry, is_expanded));
+        ix += 1;
+        if entry.kind == FileEntryKind::Directory && !is_expanded {
+            ix += entries[ix..]
+                .iter()
+                .take_while(|below| below.depth > entry.depth)
+                .count();
+        }
+    }
+    rows
 }
 
 impl SidebarPaneView {
@@ -429,66 +476,12 @@ impl SidebarPaneView {
         };
 
         let matchers = self.cached_file_matchers();
-        let has_search = !matchers.is_empty();
-
-        let mut tree_rows: Vec<FileBrowserVisibleRow> = if has_search {
-            let mut matching_entry_indices = FxHashSet::default();
-            let mut ancestor_paths = FxHashSet::default();
-
-            for (i, entry) in entries.iter().enumerate() {
-                let path_str = entry.path.to_string_lossy();
-                if file_search_matches(&matchers, path_str.as_ref()) {
-                    matching_entry_indices.insert(i);
-                    let mut parent = entry.path.parent();
-                    while let Some(p) = parent {
-                        if !p.as_os_str().is_empty() {
-                            ancestor_paths.insert(Arc::new(p.to_path_buf()));
-                        }
-                        parent = p.parent();
-                    }
-                }
-            }
-
-            entries
-                .iter()
-                .enumerate()
-                .filter(|(i, entry)| {
-                    matching_entry_indices.contains(i) || ancestor_paths.contains(&entry.path)
-                })
-                .map(|(i, entry)| {
-                    let is_expanded = match entry.kind {
-                        FileEntryKind::Directory => true,
-                        FileEntryKind::File => false,
-                    };
-                    FileBrowserVisibleRow::Entry {
-                        entry_index: i,
-                        depth: entry.depth,
-                        is_directory: entry.kind == FileEntryKind::Directory,
-                        is_expanded,
-                    }
-                })
-                .collect()
+        let mut tree_rows = if matchers.is_empty() {
+            expanded_tree_rows(entries, &repo.file_browser.expanded_dirs)
         } else {
-            let visible_mask = self.file_browser_visible_mask(entries);
-
-            entries
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| visible_mask.contains(i))
-                .map(|(i, entry)| {
-                    let is_expanded = entry.kind == FileEntryKind::Directory
-                        && repo.file_browser.expanded_dirs.contains(&entry.path);
-                    FileBrowserVisibleRow::Entry {
-                        entry_index: i,
-                        depth: entry.depth,
-                        is_directory: entry.kind == FileEntryKind::Directory,
-                        is_expanded,
-                    }
-                })
-                .collect()
+            search_tree_rows(entries, &matchers)
         };
 
-        let mut rows = self.unsaved_file_edit_rows(unsaved);
         tree_rows.retain(|row| {
             row.entry_index().is_none_or(|ix| {
                 let path = &entries[ix].path;
@@ -504,6 +497,10 @@ impl SidebarPaneView {
                         || !gitcomet_state::explorer::is_hidden_path(path))
             })
         });
+        let mut rows = self.unsaved_file_edit_rows(unsaved);
+        if rows.is_empty() {
+            return tree_rows;
+        }
         rows.append(&mut tree_rows);
         rows
     }
@@ -545,39 +542,6 @@ impl SidebarPaneView {
             }));
         }
         rows
-    }
-
-    pub(super) fn file_browser_visible_mask(&self, entries: &[FileEntry]) -> FxHashSet<usize> {
-        let Some(repo) = self.active_repo() else {
-            return FxHashSet::default();
-        };
-        let expanded = &repo.file_browser.expanded_dirs;
-
-        let mut visible = FxHashSet::default();
-        let mut skip_until_sibling: Option<(usize, usize)> = None;
-
-        for (i, entry) in entries.iter().enumerate() {
-            if let Some((skip_depth, sibling_end)) = skip_until_sibling {
-                if i < sibling_end && entry.depth > skip_depth {
-                    continue;
-                }
-                skip_until_sibling = None;
-            }
-
-            visible.insert(i);
-
-            if entry.kind == FileEntryKind::Directory && !expanded.contains(&entry.path) {
-                let skip_depth = entry.depth;
-                let sibling_end = entries[i + 1..]
-                    .iter()
-                    .position(|e| e.depth <= skip_depth)
-                    .map(|pos| i + 1 + pos)
-                    .unwrap_or(entries.len());
-                skip_until_sibling = Some((skip_depth, sibling_end));
-            }
-        }
-
-        visible
     }
 
     pub(in super::super::super) fn render_file_browser_rows(
@@ -1168,3 +1132,6 @@ impl SidebarPaneView {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;
