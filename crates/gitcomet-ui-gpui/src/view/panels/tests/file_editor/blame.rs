@@ -420,6 +420,60 @@ fn open_annotated_editor(
     cx.run_until_parked();
 }
 
+/// A buffer has one more row than line breaks, and blame has one entry per
+/// line. Counting the empty row after the final newline as a line put every
+/// annotation below an edit on the line above's commit.
+#[gpui::test]
+async fn an_edit_that_adds_no_line_keeps_blame_on_its_lines(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+
+    let repo_id = gitcomet_state::model::RepoId(961);
+    let workdir = unique_workdir("file_editor_blame_line_delta");
+    let file_rel = std::path::PathBuf::from("main.rs");
+    std::fs::write(workdir.join(&file_rel), "fn main() {}\nfn other() {}\n")
+        .expect("write fixture");
+    open_annotated_editor(cx, &view, repo_id, &workdir, &file_rel);
+    let diff_renderer = diff_renderer(cx, &view);
+    let type_at_the_start = |cx: &mut gpui::VisualTestContext, text: &str| {
+        cx.update(|_window, app| {
+            diff_renderer.update(app, |pane, cx| {
+                pane.file_editor_input.update(cx, |input, cx| {
+                    input.replace_utf8_range(0..0, text, cx);
+                });
+            });
+        });
+        cx.run_until_parked();
+    };
+    let blame_line_of_the_last_row = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = diff_renderer.read(app);
+            let last_row = pane.file_editor_input.read(app).text().lines().count() - 1;
+            file_editor_blame_line_for_editor_line(
+                last_row,
+                pane.file_editor_first_dirty_line(),
+                pane.file_editor_blame_line_delta(app),
+            )
+        })
+    };
+
+    type_at_the_start(cx, "pub ");
+    assert_eq!(
+        blame_line_of_the_last_row(cx),
+        Some(2),
+        "`fn other` is still the revision's second line"
+    );
+
+    type_at_the_start(cx, "// header\n");
+    assert_eq!(
+        blame_line_of_the_last_row(cx),
+        Some(2),
+        "one line was added above it"
+    );
+
+    let _ = std::fs::remove_dir_all(&workdir);
+}
+
 /// Left offset of the annotate resize handle within the editor. Panics if the
 /// handle is absent.
 fn editor_annotate_handle_offset(cx: &mut gpui::VisualTestContext) -> Pixels {
