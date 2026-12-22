@@ -180,6 +180,61 @@ fn yaml_auto_single_line_highlights_mapping_punctuation_and_plain_scalars() {
     );
 }
 
+/// A colon makes a key only before a space or the end of the line. A URL or
+/// a `host:port` list item was split into a key and a value at its first colon.
+#[test]
+fn yaml_heuristic_reads_a_colon_inside_a_scalar_as_part_of_it() {
+    let tokens = |line: &'static str| -> Vec<(SyntaxTokenKind, &'static str)> {
+        syntax_tokens_for_line_heuristic(line, DiffSyntaxLanguage::Yaml)
+            .into_iter()
+            .map(|token| (token.kind, &line[token.range]))
+            .collect()
+    };
+    use SyntaxTokenKind::{Boolean, Number, Property, Punctuation, String};
+    for (line, expected) in [
+        (
+            "  - https://example.com/a",
+            vec![(Punctuation, "-"), (String, "https://example.com/a")],
+        ),
+        (
+            "      - 8080:80",
+            vec![(Punctuation, "-"), (String, "8080:80")],
+        ),
+        ("  - example", vec![(Punctuation, "-"), (String, "example")]),
+        ("  - 42", vec![(Punctuation, "-"), (Number, "42")]),
+        ("  - true", vec![(Punctuation, "-"), (Boolean, "true")]),
+        (
+            "  - name:\tbuild",
+            vec![
+                (Punctuation, "-"),
+                (Property, "name"),
+                (Punctuation, ":"),
+                (String, "build"),
+            ],
+        ),
+        // An item that is a mapping entry keeps its key.
+        (
+            "  - name: build",
+            vec![
+                (Punctuation, "-"),
+                (Property, "name"),
+                (Punctuation, ":"),
+                (String, "build"),
+            ],
+        ),
+    ] {
+        assert_eq!(tokens(line), expected, "{line:?}");
+    }
+    assert!(
+        tokens("image: nginx:1.27").contains(&(SyntaxTokenKind::Property, "image")),
+        "a key before `: ` is still a key"
+    );
+    assert!(
+        tokens("steps:").contains(&(SyntaxTokenKind::Property, "steps")),
+        "a key that ends its line is still a key"
+    );
+}
+
 #[test]
 fn yaml_heuristic_handles_malformed_and_unicode_scalars_without_invalid_ranges() {
     for text in [
