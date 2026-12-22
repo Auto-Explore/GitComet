@@ -495,15 +495,16 @@ pub(crate) fn is_html_open_tag(lower_html: &str, tag_name: &str) -> bool {
         || rest.starts_with(char::is_whitespace)
 }
 
-pub(crate) fn is_html_close_tag(lower_html: &str, tag_name: &str) -> bool {
-    let Some(rest) = lower_html.strip_prefix("</") else {
+pub(crate) fn is_html_close_tag(html: &str, tag_name: &str) -> bool {
+    let Some(rest) = html.strip_prefix("</") else {
         return false;
     };
-    let Some(rest) = rest.strip_prefix(tag_name) else {
+    let Some((name, rest)) = rest.split_at_checked(tag_name.len()) else {
         return false;
     };
 
-    rest.is_empty() || rest.starts_with('>') || rest.starts_with(char::is_whitespace)
+    name.eq_ignore_ascii_case(tag_name)
+        && (rest.is_empty() || rest.starts_with('>') || rest.starts_with(char::is_whitespace))
 }
 
 pub(crate) fn extract_html_summary_content(html: &str) -> Option<String> {

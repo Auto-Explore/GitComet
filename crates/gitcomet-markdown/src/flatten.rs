@@ -1026,8 +1026,7 @@ impl<'a> Flattener<'a> {
                             return None;
                         };
                         let tag = tag.start + at..tag.end + at;
-                        is_html_close_tag(&block.text[tag.clone()].to_ascii_lowercase(), "summary")
-                            .then_some(tag)
+                        is_html_close_tag(&block.text[tag.clone()], "summary").then_some(tag)
                     })
                 })
                 .flatten();

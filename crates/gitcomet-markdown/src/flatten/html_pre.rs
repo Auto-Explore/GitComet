@@ -6,19 +6,11 @@ pub(super) struct PendingHtmlPre {
 }
 
 pub(super) fn pre_end(html: &str, after: usize) -> Option<Range<usize>> {
-    // Compared where it is, in any case: a lowercased copy of everything after
-    // `after` was made for each `<pre>` in the block.
     let rest = &html[after..];
-    let start = rest.match_indices("</").map(|(at, _)| at).find(|at| {
-        let name = at + "</".len();
-        rest.as_bytes()
-            .get(name..name + "pre".len())
-            .is_some_and(|tag| tag.eq_ignore_ascii_case(b"pre"))
-            && {
-                let tail = &rest[name + "pre".len()..];
-                tail.is_empty() || tail.starts_with('>') || tail.starts_with(char::is_whitespace)
-            }
-    })? + after;
+    let (offset, _) = rest
+        .match_indices("</")
+        .find(|(at, _)| is_html_close_tag(&rest[*at..], "pre"))?;
+    let start = after + offset;
     let end = html[start..].find('>')? + start + 1;
     Some(start..end)
 }
