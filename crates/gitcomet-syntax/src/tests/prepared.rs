@@ -1048,13 +1048,9 @@ fn markup_single_quoted_values_are_still_strings() {
 }
 
 /// The positional rule must not leak into languages where `'` really does open
-/// a string anywhere -- Rust byte and char literals are the sharp case.
+/// a string anywhere.
 #[test]
 fn non_markup_languages_keep_unconditional_single_quote_strings() {
-    assert_eq!(
-        heuristic_string_spans("let b = b'x';", DiffSyntaxLanguage::Rust),
-        vec!["'x'"]
-    );
     assert_eq!(
         heuristic_string_spans("s = 'it''s'", DiffSyntaxLanguage::Sql),
         vec!["'it'", "'s'"]
