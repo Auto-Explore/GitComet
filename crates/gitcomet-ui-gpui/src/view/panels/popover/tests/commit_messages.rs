@@ -140,6 +140,29 @@ fn selected_commit_messages_copy_whole_and_oldest_first(cx: &mut gpui::TestAppCo
     assert_eq!(clipboard(cx), copied);
 }
 
+/// A changed filter reloads history while the pane keeps its earlier rows.
+#[gpui::test]
+fn selected_commit_messages_copy_while_history_reloads(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = Fixture::new(cx);
+    let older = commit(&fixture, "Older");
+    let newer = commit(&fixture, "Newer");
+    select(&fixture, cx, 10, &[&newer, &older]);
+    cx.update(|_, app| {
+        fixture.view.update(app, |view, cx| {
+            let mut state = (*view.state).clone();
+            let history = &mut state.repos[0].history_state;
+            let shown = std::mem::replace(&mut history.log, Loadable::Loading);
+            history.retained_log_while_loading = shown.ready().cloned();
+            crate::view::panels::tests::push_test_state(view, Arc::new(state), cx);
+        });
+    });
+    cx.run_until_parked();
+
+    copy(&fixture, cx, &newer, "Copy 2 commit messages");
+
+    assert_eq!(clipboard(cx).as_deref(), Some("Older\n\nNewer"));
+}
+
 #[gpui::test]
 fn a_commit_outside_the_selection_copies_only_its_own_message(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = Fixture::new(cx);

@@ -1,4 +1,5 @@
-use super::{CommitId, Loadable, RepoState};
+use super::{CommitId, RepoState};
+use crate::view::panes::HistoryView;
 use rustc_hash::FxHashMap;
 use std::cmp::Reverse;
 
@@ -10,8 +11,8 @@ pub(super) fn selected_commits<'a>(
     (selection.is_multi() && selection.contains(clicked)).then_some(selection.commits.as_slice())
 }
 
-/// The history rows of `commits`, oldest first, or `None` when history does
-/// not list all of them.
+/// The history rows of `commits`, oldest first, or `None` when the history on
+/// screen does not list all of them.
 pub(super) fn rows_oldest_first<'a>(
     repo: &RepoState,
     commits: &'a [CommitId],
@@ -23,9 +24,8 @@ pub(super) fn rows_oldest_first<'a>(
             .map(|id| Some((index.position(id.as_ref())?, id)))
             .collect::<Option<Vec<_>>>()?
     } else {
-        let Loadable::Ready(page) = &history.log else {
-            return None;
-        };
+        // The page the pane shows, which stays up while history reloads.
+        let page = HistoryView::display_log_page_for_repo(repo)?;
         let positions: FxHashMap<&CommitId, usize> = page
             .commits
             .iter()
