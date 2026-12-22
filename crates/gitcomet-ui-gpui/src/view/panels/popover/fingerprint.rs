@@ -104,7 +104,7 @@ pub(super) fn notify_fingerprint(
                 let diff = binding
                     .and_then(|binding| binding.diff(repo))
                     .unwrap_or(&repo.diff_state);
-                hash_repo_for_popover(repo, diff, popover, &mut hasher);
+                hash_repo_for_popover(state, repo, diff, popover, &mut hasher);
             } else {
                 state.active_repo.hash(&mut hasher);
             }
@@ -152,7 +152,7 @@ pub(super) fn notify_fingerprint(
                 let diff = binding
                     .and_then(|binding| binding.diff(repo))
                     .unwrap_or(&repo.diff_state);
-                hash_repo_for_popover(repo, diff, popover, &mut hasher);
+                hash_repo_for_popover(state, repo, diff, popover, &mut hasher);
             } else {
                 state.active_repo.hash(&mut hasher);
             }
@@ -362,6 +362,7 @@ fn hash_worktree_status(repo: &RepoState, hasher: &mut impl Hasher) {
 }
 
 fn hash_repo_for_popover<H: Hasher>(
+    state: &AppState,
     repo: &RepoState,
     diff: &gitcomet_state::model::DiffState,
     popover: &PopoverKind,
@@ -405,6 +406,10 @@ fn hash_repo_for_popover<H: Hasher>(
         }
 
         PopoverKind::Repo { kind, .. } => hash_repo_popover_kind(repo, kind, hasher),
+
+        PopoverKind::CommitPrompt { .. } => {
+            (state.commit_identity_resolver_installed, repo.commit_authors_rev).hash(hasher);
+        }
 
         // Its worktree note reads the worktree list and HEAD.
         PopoverKind::BranchExistsPrompt { .. } => {
@@ -527,7 +532,6 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::KeyboardShortcuts
         | PopoverKind::Hosted { .. }
-        | PopoverKind::CommitPrompt { .. }
         // A menu repaints when its model changes, whatever state that read.
         | PopoverKind::BranchMenu { .. }
         | PopoverKind::BranchSectionMenu { .. }
@@ -786,6 +790,22 @@ mod tests {
             &PopoverKind::remote(RepoId(2), RemotePopoverKind::OpenInBrowserMenu),
             None
         ));
+    }
+
+    #[test]
+    fn commit_prompt_repaints_when_the_author_or_the_resolver_changes() {
+        use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
+
+        let repo_id = RepoId(9);
+        let repo = opening_repo_state(repo_id, std::path::Path::new("/tmp/main"));
+        let mut state = (*app_state_with_repo(repo, repo_id)).clone();
+        let prompt = PopoverKind::CommitPrompt { repo_id };
+        let empty = notify_fingerprint(&state, &prompt, None);
+        state.repos[0].commit_authors_rev += 1;
+        let answered = notify_fingerprint(&state, &prompt, None);
+        assert_ne!(empty, answered);
+        state.commit_identity_resolver_installed = true;
+        assert_ne!(answered, notify_fingerprint(&state, &prompt, None));
     }
 
     #[test]

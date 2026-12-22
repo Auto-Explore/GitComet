@@ -429,7 +429,7 @@ fn prepare_retained_selection(state: &mut AppState, target: &DiffTarget) {
 
 #[test]
 fn unchanged_tab_switch_skips_retained_selection_inputs() {
-    use crate::msg::{PersistenceEffect, RepoCommandEffect};
+    use crate::msg::{PersistenceEffect, ReferenceEffect, RepoCommandEffect};
     use crate::store::reducer::prepared::PreparedReduction;
 
     let directory = tempfile::tempdir().unwrap();
@@ -467,6 +467,11 @@ fn unchanged_tab_switch_skips_retained_selection_inputs() {
                 .iter()
                 .any(|effect| matches!(effect, Effect::LoadWorktreeDirty { .. }))
         );
+        // The monitor does not watch the user's Git configuration.
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::References(ReferenceEffect::LoadCommitAuthors { repo_id: RepoId(1) })
+        )));
         assert!(effects.iter().any(|effect| matches!(
             effect,
             Effect::Persistence(PersistenceEffect::PersistSession { .. })

@@ -6,6 +6,7 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use gpui::{AnyElement, Div, Stateful};
 
+mod commit_author_line;
 mod commit_card;
 mod commit_details;
 mod commit_form;
@@ -18,6 +19,7 @@ pub(super) mod status_view;
 mod worktree_uncommitted;
 
 // Free helpers the sibling modules and the tests share.
+pub(super) use commit_author_line::CommitAuthorSlot;
 pub(in crate::view) use commit_form::{CommitOptions, submodules_left_behind};
 use commit_metadata::*;
 pub(in crate::view) use commit_reword::commit_reword_availability;

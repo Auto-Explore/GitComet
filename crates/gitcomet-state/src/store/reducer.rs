@@ -9,6 +9,7 @@ pub(super) use auth::detect_auth_prompt_kind;
 mod auto_fetch;
 mod bare_conversion;
 mod branch_exists_prompt;
+mod commit_authors;
 #[cfg(test)]
 mod comparison_tests;
 mod conflict_interactions;
@@ -988,6 +989,9 @@ fn reduce_inner(
         Msg::SetLargeFileToolsState(tools) => settings::set_large_file_tools_state(state, tools),
         Msg::SetSigningToolsState(tools) => settings::set_signing_tools_state(state, tools),
         Msg::SetRemoteUrlPolicy(policy) => settings::set_remote_url_policy(state, policy),
+        Msg::CommitIdentityResolverChanged { installed } => {
+            commit_authors::resolver_changed(state, installed)
+        }
         Msg::SetGitLogSettings {
             show_history_tags,
             tag_fetch_mode,

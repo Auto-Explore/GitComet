@@ -2755,6 +2755,10 @@ pub(super) fn head_branch_loaded(
         if moved && let Some(effect) = request_large_file_support_effect(repo_state) {
             effects.push(effect);
         }
+        effects.extend(super::commit_authors::request(
+            repo_state,
+            state.commit_identity_resolver_installed,
+        ));
     }
     effects
 }

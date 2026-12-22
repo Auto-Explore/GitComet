@@ -286,6 +286,18 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         )
     }
 
+    /// A tooltip whose text can change or go away under a resting pointer:
+    /// `text` is asked at each draw. Dialogs show it too, unlike
+    /// [`Self::gitcomet_tooltip`].
+    fn gitcomet_live_tooltip(
+        self,
+        theme: AppTheme,
+        text: impl Fn() -> Option<SharedString> + 'static,
+    ) -> Self {
+        let text = move || text().unwrap_or_default();
+        live_text_tooltip(self, theme, text, Vec::new(), true)
+    }
+
     fn gitcomet_control_tooltip(
         self,
         theme: AppTheme,
@@ -342,6 +354,16 @@ fn text_tooltip<E: gpui::StatefulInteractiveElement>(
     shortcuts: Vec<SharedString>,
     disabled: bool,
 ) -> E {
+    live_text_tooltip(element, theme, move || text.clone(), shortcuts, disabled)
+}
+
+fn live_text_tooltip<E: gpui::StatefulInteractiveElement>(
+    element: E,
+    theme: AppTheme,
+    text: impl Fn() -> SharedString + 'static,
+    shortcuts: Vec<SharedString>,
+    shown_in_overlay: bool,
+) -> E {
     let captured = Rc::new(OnceCell::<CurrentTooltip>::new());
     let for_hover = captured.clone();
     let shortcuts = Rc::from(shortcuts);
@@ -349,9 +371,9 @@ fn text_tooltip<E: gpui::StatefulInteractiveElement>(
     element
         .on_prepaint(move |_, window, _| {
             let next = TooltipContent {
-                text: text.clone(),
+                text: text(),
                 shortcuts: Rc::clone(&shortcuts),
-                in_overlay: disabled && (menu || BUILDING_OVERLAY.get()),
+                in_overlay: shown_in_overlay && (menu || BUILDING_OVERLAY.get()),
             };
             window.with_global_id("control_tooltip".into(), |id, window| {
                 window.with_element_state(id, |previous: Option<CurrentTooltip>, _| {
@@ -507,7 +529,9 @@ impl TooltipBubbleView {
         if !content.in_overlay && tooltips_suppressed_by_overlay(cx) {
             return div();
         }
-        if self.body.owner_left_pointer(window) {
+        if self.body.owner_left_pointer(window)
+            || (matches!(self.body, TooltipBody::Text) && content.text.is_empty())
+        {
             return div();
         }
 

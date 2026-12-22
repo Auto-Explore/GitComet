@@ -48,11 +48,14 @@ fn commit_prompt_field_aligns_with_its_footer_and_scrolls_inside_the_border(
             }
             let field = cx.debug_bounds("scrollable_text_input_field").unwrap();
             let submit = cx.debug_bounds("commit_prompt_submit").unwrap();
+            let author = cx
+                .debug_bounds("commit_prompt_author_line_empty")
+                .expect("space for the author");
             let rule = cx.debug_bounds("commit_prompt_rule").unwrap();
             assert!(
-                ((field.top() - rule.bottom()) - (submit.top() - field.bottom())).abs()
+                ((field.top() - rule.bottom()) - (submit.top() - author.bottom())).abs()
                     <= gpui::px(1.0),
-                "the field must have equal spacing above and below"
+                "the field and the author must have equal spacing above and below"
             );
             assert!(
                 (field.right() - submit.right()).abs() <= gpui::px(1.0),
@@ -67,6 +70,69 @@ fn commit_prompt_field_aligns_with_its_footer_and_scrolls_inside_the_border(
             assert!(viewport.left() >= field.left() && viewport.right() <= field.right());
         }
     }
+}
+
+#[gpui::test]
+fn commit_prompt_shows_the_author_as_soon_as_git_answers(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::commit_identity::{CommitAuthors, CommitIdentity, CommitIdentityState};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let repo_id = RepoId(1);
+    let mut state = AppState {
+        repos: vec![open_repo(repo_id, "/tmp/commit-prompt-author")],
+        active_repo: Some(repo_id),
+        ..AppState::test_default()
+    };
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let push = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+        let state = Arc::new(state.clone());
+        cx.update(|_, app| {
+            view.update(app, |this, cx| {
+                crate::view::test_support::push_test_state(this, state, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    let host = cx.update(|_, app| view.read(app).popover_host.clone());
+    cx.update(|window, app| {
+        host.update(app, |host, cx| {
+            host.open_popover_centered(PopoverKind::CommitPrompt { repo_id }, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let empty = cx
+        .debug_bounds("commit_prompt_author_line_empty")
+        .expect("space for the answer");
+
+    let me = CommitIdentityState::Known(CommitIdentity {
+        name: "me".into(),
+        email: "me@example.invalid".into(),
+    });
+    state.repos[0].commit_authors = Some(Arc::new(CommitAuthors {
+        author: me.clone(),
+        committer: me,
+        picked: None,
+        amended: None,
+    }));
+    state.repos[0].commit_authors_rev += 1;
+    push(cx, &state);
+    assert_eq!(cx.debug_bounds("commit_prompt_author_line"), Some(empty));
+
+    let picked = CommitIdentity {
+        name: "picked".into(),
+        email: "picked@example.invalid".into(),
+    };
+    Arc::make_mut(state.repos[0].commit_authors.as_mut().unwrap()).picked = Some(picked);
+    state.repos[0].commit_authors_rev += 1;
+    push(cx, &state);
+    let tooltip = crate::kit::test_support::hover_tooltip(cx, "commit_prompt_author_line");
+    assert!(tooltip.is_some_and(|text| text.starts_with("The cherry-pick keeps")));
+
+    state.commit_identity_resolver_installed = true;
+    push(cx, &state);
+    assert!(cx.debug_bounds("commit_prompt_submit").is_some());
+    assert!(cx.debug_bounds("commit_prompt_author_line").is_none());
 }
 
 #[gpui::test]

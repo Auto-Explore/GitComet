@@ -33,6 +33,8 @@ pub enum LoadKind {
     LfsLocks,
     /// Serialized because each scan rewrites the numbering used by dropunused.
     AnnexUnused,
+    /// Who a commit made now would be from; follows every HEAD-branch load.
+    CommitAuthors,
 }
 
 impl LoadKind {

@@ -188,6 +188,9 @@ pub(super) fn reduce(
         } => {
             effects::uncommitted_line_stats_loaded(state, repo_id, generation, result, large_files)
         }
+        InternalMsg::CommitAuthorsLoaded { repo_id, result } => {
+            super::commit_authors::loaded(state, repo_id, result)
+        }
         InternalMsg::LargeFileSupportLoaded { repo_id, result } => {
             effects::large_file_support_loaded(inputs, state, repo_id, result)
         }

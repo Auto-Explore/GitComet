@@ -1721,6 +1721,16 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Whom Git would record for a commit made now.
+    fn commit_authors(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::commit_identity::CommitAuthors> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit authors are not implemented for this backend",
+        )))
+    }
+
     /// Identity override for this operation. Existing implementations remain
     /// compatible and refuse overrides until they implement this method.
     fn commit_with_identity(

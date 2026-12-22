@@ -214,6 +214,10 @@ pub(super) fn descriptor_read_failure(message: &InternalMsg) -> Option<RepoId> {
             repo_id,
             result: Err(error),
         }
+        | InternalMsg::CommitAuthorsLoaded {
+            repo_id,
+            result: Err(error),
+        }
         | InternalMsg::LargeFileSupportLoaded {
             repo_id,
             result: Err(error),

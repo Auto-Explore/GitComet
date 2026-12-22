@@ -61,6 +61,7 @@ pub(crate) mod bare;
 mod bare_lifecycle;
 mod blame;
 mod branch_ops;
+mod commit_authors;
 mod comparison;
 mod config;
 mod conflict_stages;
@@ -1780,6 +1781,14 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.commit_amend_with_outcome_impl(message)
+    }
+
+    fn commit_authors(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::commit_identity::CommitAuthors> {
+        let _operation = self.operation_lease()?;
+        self.commit_authors_impl(cancellation)
     }
 
     fn commit_with_identity(
