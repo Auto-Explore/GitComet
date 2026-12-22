@@ -4,7 +4,7 @@ use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{FileConflictKind, FileStatusKind};
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
-use gitcomet_core::text_format::{TextEncoding, TextFormat, encode};
+use gitcomet_core::text_format::{LineEnding, TextEncoding, TextFormat, encode};
 use gitcomet_git_gix::{LooseMergeBackend, LooseMergeFiles};
 use std::fs;
 use std::path::Path;
@@ -195,6 +195,36 @@ fn a_side_that_does_not_decode_leaves_the_output_unwritable() {
         assert!(format.malformed, "side {bad}");
         assert!(!format.is_writable(), "side {bad}");
     }
+}
+
+/// Choosing another encoding makes the first kind writable and not the second,
+/// so the second is the one to report.
+#[test]
+fn a_side_that_does_not_decode_counts_over_one_that_would_not_write_back() {
+    let encoding = TextEncoding::from_label("gb18030").unwrap();
+    // The euro sign in a form that is read but never written.
+    let lossy = b"\x80\n";
+    let malformed = b"\xff\n";
+    for [local, remote] in [[lossy, malformed], [malformed, lossy]] {
+        let session = Merge::new(Some(b"base\n"), local, remote)
+            .open()
+            .conflict_session(Path::new(OUTPUT), Some(encoding))
+            .unwrap()
+            .unwrap();
+        assert!(session.output_format.unwrap().malformed);
+    }
+}
+
+#[test]
+fn an_output_moved_to_utf_8_keeps_the_local_sides_line_endings() {
+    let local = b"Caf\xe9 cr\xe8me br\xfbl\xe9e\r\n";
+    let remote = "\u{6771}\u{4eac}\n".as_bytes();
+    let format = Merge::new(None, local, remote)
+        .session()
+        .output_format
+        .unwrap();
+    assert_eq!(format.format, TextFormat::UTF_8);
+    assert_eq!(format.line_endings.dominant(), Some(LineEnding::CrLf));
 }
 
 #[test]

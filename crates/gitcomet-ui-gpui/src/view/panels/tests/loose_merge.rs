@@ -199,6 +199,24 @@ fn the_saved_file_is_written_as_the_local_side_is(cx: &mut gpui::TestAppContext)
     }
 }
 
+/// The merge itself has CRLF; pasted text need not.
+#[gpui::test]
+fn text_put_in_the_output_gets_the_local_sides_line_endings(cx: &mut gpui::TestAppContext) {
+    let sides: [&[u8]; 3] = [b"base\r\n", b"local\r\n", b"remote\n"];
+    let (merge, cx) = Merge::open(cx, sides, Some(b""));
+    merge.pick(cx, ConflictChoice::Theirs);
+    let renderer = merge.renderer(cx);
+    renderer.update(cx, |pane, cx| {
+        pane.conflict_resolver_input.update(cx, |input, cx| {
+            let end = input.text().len();
+            input.replace_utf8_range(end..end, "pasted\n", cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    merge.save_and_close(cx);
+    assert_eq!(merge.output().unwrap(), b"remote\r\npasted\r\n");
+}
+
 /// The text on screen has replacement characters the side does not have.
 #[gpui::test]
 fn a_side_that_does_not_decode_is_never_saved(cx: &mut gpui::TestAppContext) {
