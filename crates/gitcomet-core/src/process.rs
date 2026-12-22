@@ -599,43 +599,39 @@ fn probe_git_runtime(
 /// [`bytes_to_text_preserving_utf8`] for output the caller owns: valid UTF-8,
 /// which is nearly all of it, becomes the text without being copied.
 pub fn text_from_bytes_preserving_utf8(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes).unwrap_or_else(|error| bytes_to_text_preserving_utf8(error.as_bytes()))
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| escape_invalid_utf8(error.as_bytes(), error.utf8_error()))
 }
 
 /// Renders byte output as UTF-8 text, escaping each invalid byte as `\xNN`.
 pub fn bytes_to_text_preserving_utf8(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(error) => escape_invalid_utf8(bytes, error),
+    }
+}
+
+fn escape_invalid_utf8(mut bytes: &[u8], mut error: std::str::Utf8Error) -> String {
     use std::fmt::Write as _;
 
-    let mut out = String::with_capacity(bytes.len());
-    let mut cursor = 0usize;
-    while cursor < bytes.len() {
-        match std::str::from_utf8(&bytes[cursor..]) {
+    const EXTRA_BYTES_PER_ESCAPE: usize = r"\x00".len() - 1;
+    let mut out = String::with_capacity(bytes.len() + EXTRA_BYTES_PER_ESCAPE);
+    loop {
+        let (valid, rest) = bytes.split_at(error.valid_up_to());
+        out.push_str(std::str::from_utf8(valid).expect("valid_up_to identifies valid UTF-8"));
+        let (invalid, tail) = rest.split_at(error.error_len().unwrap_or(rest.len()));
+        for byte in invalid {
+            let _ = write!(out, "\\x{byte:02x}");
+        }
+        bytes = tail;
+        match std::str::from_utf8(bytes) {
             Ok(valid) => {
                 out.push_str(valid);
-                break;
+                return out;
             }
-            Err(err) => {
-                let valid_len = err.valid_up_to();
-                if valid_len > 0 {
-                    let valid = &bytes[cursor..cursor + valid_len];
-                    out.push_str(
-                        std::str::from_utf8(valid)
-                            .expect("slice identified by valid_up_to must be valid UTF-8"),
-                    );
-                    cursor += valid_len;
-                }
-
-                let invalid_len = err.error_len().unwrap_or(1);
-                let invalid_end = cursor.saturating_add(invalid_len).min(bytes.len());
-                for byte in &bytes[cursor..invalid_end] {
-                    let _ = write!(out, "\\x{byte:02x}");
-                }
-                cursor = invalid_end;
-            }
+            Err(next) => error = next,
         }
     }
-
-    out
 }
 
 /// Writes one diagnostic line to stderr, ignoring any write failure.
