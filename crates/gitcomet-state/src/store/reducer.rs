@@ -16,6 +16,7 @@ mod conflict_interactions;
 mod conflict_load;
 mod conflict_region_commands;
 mod conflict_region_mapping;
+mod containing_refs;
 mod diff_follow;
 #[cfg(test)]
 mod diff_follow_tests;
@@ -2308,6 +2309,7 @@ fn reduce_inner(
         Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),
+        Msg::ContainingRefs(event) => containing_refs::reduce(state, event),
         Msg::HistoryFind(event) => history_find::reduce(state, event),
         Msg::Internal(msg) => internal::reduce(inputs, repos, id_alloc, state, msg),
     }

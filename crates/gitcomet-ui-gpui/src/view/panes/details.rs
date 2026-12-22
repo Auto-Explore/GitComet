@@ -192,6 +192,8 @@ pub(in super::super) struct DetailsPaneView {
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
     /// The repository, commit and scroll position of the expanded ref list.
     pub(in super::super) commit_refs_expanded: Option<(RepoId, CommitId, UniformListScrollHandle)>,
+    pub(in super::super) commit_containing_open:
+        Option<crate::view::commit_card_refs::ContainingRefsRow>,
     /// Comparison cards memoized on the revs that feed them; they walked
     /// the whole log page and cloned every selected commit 2-3 times per frame.
     pub(in super::super) range_comparison_commits_cache:
@@ -353,6 +355,8 @@ impl DetailsPaneView {
                 repo.remotes_rev.hash(&mut hasher);
                 repo.tags_rev.hash(&mut hasher);
             }
+            history.containing_refs.rev.hash(&mut hasher);
+            repo.annex_refs_hidden.hash(&mut hasher);
             history.commit_details_rev.hash(&mut hasher);
             repo.stashes_rev.hash(&mut hasher);
             // Only the shown commit's signature, not each verified batch.
@@ -398,6 +402,7 @@ impl DetailsPaneView {
         self.notify_fingerprint = next_fingerprint;
         self.apply_state_snapshot(next, cx);
         self.request_selected_stash();
+        self.ensure_containing_refs(false);
         self.answer_pending_diff_follow();
         cx.notify();
     }
@@ -641,6 +646,7 @@ impl DetailsPaneView {
             commit_details_delay_seq: 0,
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
             commit_refs_expanded: None,
+            commit_containing_open: None,
             range_comparison_commits_cache: std::cell::RefCell::new(None),
             comparison_order: None,
             comparison_order_pending: None,
@@ -1327,6 +1333,7 @@ impl DetailsPaneView {
             self.reset_review_search(cx);
         }
         if switched_repo || switched_commit {
+            self.fold_containing_refs();
             self.commit_file_filter = crate::view::rows::CommitFileFilter::All;
             // A per-list layout flip lasts as long as the thing it was made for;
             // a different commit re-reads the global default.

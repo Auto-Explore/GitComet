@@ -24,6 +24,7 @@ mod commit_diff_header;
 mod commit_signature;
 mod comparison;
 mod conflict_base_checkout;
+mod containing_refs;
 mod git_cli_scoreboard;
 mod git_flow;
 mod git_flow_finish;

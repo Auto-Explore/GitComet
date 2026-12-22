@@ -413,6 +413,7 @@ pub enum Msg {
     IndexedHistory(crate::indexed_history::IndexedHistoryMsg),
     DiffSession(crate::diff_session::DiffSessionMsg),
     HistoryAuthors(crate::history_authors::HistoryAuthorsMsg),
+    ContainingRefs(crate::containing_refs::ContainingRefsMsg),
     HistoryFind(crate::history_find::HistoryFindMsg),
     OpenRepo(PathBuf),
     /// Opens a repository candidate supplied by an external file-system drop.

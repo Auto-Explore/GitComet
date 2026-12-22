@@ -66,6 +66,7 @@ impl HistoryState {
     pub(crate) fn cancel_pending_reads(&self) {
         self.commit_signatures_cancellation.cancel();
         self.authors.cancellation.cancel();
+        self.containing_refs.cancel();
         self.file_history_cancellation.cancel();
     }
 
@@ -169,6 +170,7 @@ pub struct DiffFollowRow {
 pub struct HistoryState {
     pub indexed: crate::indexed_history::IndexedHistoryState,
     pub authors: crate::history_authors::HistoryAuthorsState,
+    pub containing_refs: crate::containing_refs::ContainingRefsState,
     pub find: crate::history_find::HistoryFindState,
     pub history_scope: LogScope,
     /// Case-insensitive author filter for the history, or `None` for all
@@ -356,6 +358,7 @@ impl Default for HistoryState {
         Self {
             indexed: Default::default(),
             authors: Default::default(),
+            containing_refs: Default::default(),
             find: Default::default(),
             history_scope: LogScope::default(),
             history_author_filter: None,
@@ -937,6 +940,7 @@ impl RepoState {
             self.history_state.selected_commit_id_rev =
                 self.history_state.selected_commit_id_rev.wrapping_add(1);
             self.history_state.selected_commit = v;
+            self.history_state.containing_refs.reset();
         }
         self.history_state.selected_commit_rev =
             self.history_state.selected_commit_rev.wrapping_add(1);

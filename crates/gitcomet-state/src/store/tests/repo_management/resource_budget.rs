@@ -426,8 +426,11 @@ fn parked_tab_reopens_without_resetting_its_lifetime_or_navigation() {
     repo.file_browser.search_query = "needle".into();
     let snapshot = repo.main_view_snapshot();
     repo.navigation.main_history.reconcile(snapshot, true);
+    repo.history_state.containing_refs.answer = Some(Default::default());
     park_repository(repo, &mut repos);
     repos.release_retired();
+    let containing = &state.repos[0].history_state.containing_refs;
+    assert!(containing.answer.is_none(), "every tip in the repository");
 
     let effects = reduce(
         &mut repos,

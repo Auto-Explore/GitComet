@@ -354,6 +354,17 @@ The card shows up to four refs at first. Select **+N** to see the rest.
 Long lists scroll inside the card. Select **Show less** to return to the
 first four refs. The arrow on a branch or stash badge opens its actions.
 
+### Contained in
+
+Open **Contained in** to list the branches, remote branches and tags whose
+history has the commit. The current branch comes first. Tags run from oldest
+to newest, so the first tag is the first release with the commit. Select a
+name to go to the commit it points at.
+
+GitComet asks Git only while the row is open. In a large repository without a
+[commit-graph file](https://git-scm.com/docs/git-commit-graph), the first
+answer can take a few seconds.
+
 ## Repository tab context menu
 
 In both the tab menu and the repository picker, **Open repository location**

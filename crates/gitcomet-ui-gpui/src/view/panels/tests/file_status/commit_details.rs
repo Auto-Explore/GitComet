@@ -234,7 +234,7 @@ fn a_preserved_press_leaves_a_text_input_selection_alone(cx: &mut gpui::TestAppC
 ///
 /// GPUI's executor does not drive the store's worker thread, so
 /// `run_until_parked` can return before `Msg::SelectCommit` has been reduced.
-fn wait_for_store_selected_commit(
+pub(super) fn wait_for_store_selected_commit(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
@@ -1148,7 +1148,7 @@ fn commit_card_parent_click_selects_and_scrolls_to_the_parent(cx: &mut gpui::Tes
 }
 
 /// A window showing one commit with a parent, for the card's SHA chips.
-fn commit_card_chip_fixture(
+pub(super) fn commit_card_chip_fixture(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<crate::view::GitCometView>,
@@ -1199,8 +1199,8 @@ fn commit_card_fixture_with_parents<'a>(
     (view, cx)
 }
 
-const CHIP_COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
-const CHIP_PARENT_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
+pub(super) const CHIP_COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+pub(super) const CHIP_PARENT_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
 const CHIP_SECOND_PARENT_SHA: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const CHIP_THIRD_PARENT_SHA: &str = "00112233445566778899aabbccddeeff00112233";
 

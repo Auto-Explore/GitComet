@@ -332,6 +332,7 @@ mod color;
 mod command_palette;
 pub(crate) mod command_shortcuts;
 mod commands;
+mod commit_card_refs;
 mod commit_message_editor;
 mod commit_message_hover;
 mod commit_message_text;
