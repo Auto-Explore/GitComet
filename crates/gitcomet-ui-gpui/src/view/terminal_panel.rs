@@ -543,10 +543,7 @@ impl GitCometView {
                                 {
                                     pty.write(input.into_bytes());
                                 }
-                                instance.viewport.update(cx, |viewport, cx| {
-                                    viewport.content_epoch = viewport.content_epoch.wrapping_add(1);
-                                    cx.notify();
-                                });
+                                instance.viewport.update(cx, |_, cx| cx.notify());
                                 cx.notify();
                             }
                             TerminalBackendEvent::PtyWrite(data) => {

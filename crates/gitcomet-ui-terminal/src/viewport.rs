@@ -68,7 +68,6 @@ pub(crate) struct TerminalCachedRow {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct TerminalViewportCacheKey {
-    pub(crate) content_epoch: u64,
     pub(crate) scrollback: usize,
     pub(crate) rows: u16,
     pub(crate) cols: u16,
@@ -99,7 +98,6 @@ pub struct TerminalViewportView {
     pub cursor_blink_seq: u64,
     /// Blinks since the last keystroke, click or focus.
     pub(crate) cursor_idle_blinks: u32,
-    pub content_epoch: u64,
     pub(crate) paint_retry_scheduled: bool,
     pub last_content: Option<crate::backend::TerminalContent>,
     pub viewport_bounds: Option<Bounds<Pixels>>,
@@ -410,7 +408,6 @@ impl TerminalViewportView {
             cursor_blink_task_scheduled: false,
             cursor_blink_seq: 0,
             cursor_idle_blinks: 0,
-            content_epoch: 1,
             paint_retry_scheduled: false,
             last_content: None,
             viewport_bounds: None,
@@ -724,7 +721,6 @@ impl TerminalViewportView {
             self.last_content = Some(make_terminal_content(&term));
         }
         self.clear_selection();
-        self.content_epoch = self.content_epoch.wrapping_add(1);
         self.render_cache = TerminalRenderCache::default();
         self.reset_cursor_blink(cx);
         cx.notify();
@@ -1488,7 +1484,6 @@ impl TerminalViewportView {
             let cols = next_size.cols as usize;
 
             let viewport_key = TerminalViewportCacheKey {
-                content_epoch: self.content_epoch,
                 scrollback: display_offset,
                 rows,
                 cols: cols as u16,

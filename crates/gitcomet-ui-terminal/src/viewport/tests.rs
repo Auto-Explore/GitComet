@@ -559,6 +559,34 @@ fn select_all_covers_the_whole_buffer_and_stays_visible_when_scrolled(
 }
 
 #[gpui::test]
+fn output_on_one_row_shapes_only_that_row_again(cx: &mut gpui::TestAppContext) {
+    let term = test_term_with_lines(TEST_ROWS);
+    let (view, cx) = test_viewport(term.clone(), cx);
+    with_viewport(&view, cx, |view, window, cx| {
+        let before = view.build_terminal_canvas_paint_state(test_viewport_bounds(), window, cx);
+        term.lock().input('!');
+        let after = view.build_terminal_canvas_paint_state(test_viewport_bounds(), window, cx);
+
+        let layouts = |state: &TerminalCanvasPaintState| -> Vec<*const gpui::LineLayout> {
+            state
+                .lines
+                .iter()
+                .map(|(line, _, _)| std::ptr::from_ref::<gpui::LineLayout>(line))
+                .collect()
+        };
+        let (before, after) = (layouts(&before), layouts(&after));
+        let typed_row = TEST_ROWS - 1;
+        assert_eq!(before.len(), TEST_ROWS);
+        assert_eq!(
+            before[..typed_row],
+            after[..typed_row],
+            "rows the output left alone keep their shaped lines"
+        );
+        assert_ne!(before[typed_row], after[typed_row]);
+    });
+}
+
+#[gpui::test]
 fn clear_screen_and_scrollback_cancels_drag_and_repaints_without_backend_output(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -577,10 +605,8 @@ fn clear_screen_and_scrollback_cancels_drag_and_repaints_without_backend_output(
                 .any(|(line, _, _)| !line.text.trim().is_empty())
         );
         assert!(!before.selection_rects.is_empty());
-        let epoch = view.content_epoch;
         let drag_seq = view.selection_autoscroll_seq;
         view.clear_screen_and_scrollback(cx);
-        assert_ne!(view.content_epoch, epoch);
         assert_ne!(view.selection_autoscroll_seq, drag_seq);
         assert!(view.render_cache.viewport_key.is_none());
         assert!(view.render_cache.rows.is_empty());
