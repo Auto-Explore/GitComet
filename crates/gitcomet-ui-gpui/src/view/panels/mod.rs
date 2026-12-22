@@ -8,6 +8,8 @@ pub(in crate::view) const COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX: f32 = 200.0;
 
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum AppMenuAction {
+    /// A built-in command, run as the command palette runs it.
+    Command(super::commands::Command),
     CommandPalette,
     /// Reveal the open file in the sidebar's file explorer.
     LocateFileInExplorer,

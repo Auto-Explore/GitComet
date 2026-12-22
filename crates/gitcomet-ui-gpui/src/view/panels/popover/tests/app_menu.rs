@@ -207,7 +207,7 @@ fn app_menu_owns_keyboard_focus_and_escape_dismisses_it(cx: &mut gpui::TestAppCo
                 .read(app)
                 .context_menu_selected_ix,
             Some(1),
-            "Tab should select Global Settings"
+            "Tab should select Clone repository"
         );
     });
 
@@ -219,7 +219,7 @@ fn app_menu_owns_keyboard_focus_and_escape_dismisses_it(cx: &mut gpui::TestAppCo
                 .read(app)
                 .context_menu_selected_ix,
             Some(0),
-            "Shift+Tab should select Command Palette"
+            "Shift+Tab should select Open repository"
         );
     });
 
@@ -620,4 +620,143 @@ fn app_menu_takes_the_keyboard_back_on_tab(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         assert!(!view.read(app).popover_host.read(app).is_open());
     });
+}
+
+#[gpui::test]
+fn app_menu_starts_with_the_rows_of_the_add_repository_menu(cx: &mut gpui::TestAppContext) {
+    fn rows(model: &ContextMenuModel) -> Vec<(SharedString, Option<SharedString>)> {
+        model
+            .items
+            .iter()
+            .map_while(|item| match item {
+                ContextMenuItem::Entry {
+                    label, shortcut, ..
+                } => Some((label.clone(), shortcut.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+    let (view, cx) = open_app_menu(cx);
+    let app_menu =
+        cx.update(|_, app| super::super::app_menu::model(view.read(app).popover_host.read(app)));
+    let expected = rows(&super::super::add_repo_menu::model());
+    assert_eq!(expected.len(), 3);
+    assert_eq!(rows(&app_menu), expected);
+}
+
+/// Opens the clone prompt from the title bar's app menu, as a user does.
+/// macOS has these rows in its menu bar, and no app menu button.
+#[cfg(not(target_os = "macos"))]
+fn click_clone_in_app_menu(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+    for control in ["app_menu", "app_menu_clone"] {
+        let bounds = cx.debug_bounds(control).expect(control);
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        crate::view::test_support::redraw(cx);
+    }
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(host.popover_kind_for_tests(), Some(PopoverKind::CloneRepo));
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn app_menu_clone_row_opens_the_clone_prompt_clear_of_the_title_bar(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    crate::view::test_support::redraw(cx);
+    click_clone_in_app_menu(cx, &view);
+    let prompt = cx.debug_bounds("app_popover").expect("the prompt is open");
+    cx.update(|window, _| {
+        assert!(prompt.top() >= crate::kit::window_chrome::TITLE_BAR_HEIGHT);
+        let off_center = prompt.center().x - window.viewport_size().width / 2.0;
+        assert!(off_center.abs() <= gpui::px(1.0), "{prompt:?}");
+    });
+}
+
+/// A keyboard shortcut does nothing in either state, but a click must.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn app_menu_clone_row_works_where_a_shortcut_would_not(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    crate::view::test_support::redraw(cx);
+
+    // AltGr+Q is "@" on a German layout, which Windows reports as Ctrl+Alt+Q.
+    cx.update(|window, app| {
+        window.dispatch_keystroke(
+            gpui::Keystroke {
+                modifiers: gpui::Modifiers {
+                    control: true,
+                    alt: true,
+                    ..Default::default()
+                },
+                key: "q".into(),
+                key_char: Some("@".into()),
+            },
+            app,
+        );
+        assert!(view.read(app).keystroke_types_character);
+    });
+    click_clone_in_app_menu(cx, &view);
+    cx.simulate_keystrokes("escape");
+    cx.update(|_, app| assert!(!view.read(app).keystroke_types_character));
+
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            this.popover_host
+                .update(cx, |host, cx| host.close_popover(cx));
+            this.set_sidebar_collapsed(true, cx);
+            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Files, cx);
+        });
+    });
+    crate::view::tests::finish_pane_transitions(cx, &view);
+    cx.update(|_, app| assert!(view.read(app).background_hovers_blocked(app)));
+    click_clone_in_app_menu(cx, &view);
+}
+
+#[gpui::test]
+fn app_menu_cannot_add_a_repository_without_git(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::process::{GitExecutableAvailability, GitRuntimeState};
+
+    let (view, cx) = open_app_menu(cx);
+    let mut reasons = Vec::new();
+    for availability in [
+        GitExecutableAvailability::Checking,
+        GitExecutableAvailability::Unavailable {
+            detail: "missing".into(),
+        },
+    ] {
+        let mut state = AppState::test_default();
+        state.git_runtime = GitRuntimeState {
+            availability,
+            ..GitRuntimeState::default()
+        };
+        cx.update(|_, app| {
+            view.update(app, |this, cx| {
+                crate::view::panels::tests::push_test_state(this, Arc::new(state), cx);
+            });
+        });
+        crate::view::test_support::redraw(cx);
+        for row in ["app_menu_open", "app_menu_clone", "app_menu_init"] {
+            let bounds = cx.debug_bounds(row).expect(row);
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            crate::view::test_support::redraw(cx);
+            cx.update(|_, app| {
+                let host = view.read(app).popover_host.read(app);
+                assert_eq!(host.popover_kind_for_tests(), Some(PopoverKind::AppMenu));
+            });
+        }
+        reasons.push(cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            host.repository_entry_blocked_reason()
+        }));
+    }
+    assert_eq!(
+        reasons,
+        [
+            Some("Checking Git. Try again in a moment."),
+            Some("Choose a Git executable in Global Settings first."),
+        ]
+    );
 }

@@ -84,15 +84,20 @@ pub(super) fn panel(
 }
 
 impl PopoverHost {
-    pub(in crate::view) fn close_for_gate(
+    pub(in crate::view) fn set_window_gated(
         &mut self,
+        gated: bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self
-            .popover
-            .as_ref()
-            .is_some_and(|kind| !kind.survives_gate())
+        self.window_gated = gated;
+        // An open menu shows which of its rows the gate blocks.
+        cx.notify();
+        if gated
+            && self
+                .popover
+                .as_ref()
+                .is_some_and(|kind| !kind.survives_gate())
         {
             self.close_popover_and_restore_focus(window, cx);
         }

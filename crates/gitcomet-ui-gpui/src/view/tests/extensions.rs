@@ -215,12 +215,20 @@ fn the_examples_chrome_rows_and_gate_reach_a_main_window(cx: &mut gpui::TestAppC
     };
     cx.update(|_window, app| assert!(view.read(app).window_gated));
     assert!(external_diff_blocked(cx), "a gate holds the diff's window");
+    let add_repository_blocked = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let host = view.read(app).popover_host.read(app);
+            host.repository_entry_blocked_reason().is_some()
+        })
+    };
+    assert!(add_repository_blocked(cx), "the app menu outlives the gate");
 
     cx.update(|_window, app| review::set_gated(false, app));
     cx.run_until_parked();
     test_support::redraw(cx);
     assert!(cx.debug_bounds("example_gate").is_none());
     assert!(!external_diff_blocked(cx), "and lets go when it lifts");
+    assert!(!add_repository_blocked(cx));
 }
 
 /// The example's "Mark reviewed" row is one line: its count is a note after

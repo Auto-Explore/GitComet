@@ -23,6 +23,7 @@ pub(in crate::view) enum RootRequest {
     OpenInExternalEditor(PathBuf),
     OpenReflogPanel(RepoId),
     CheckForUpdates,
+    RunCommand(super::commands::Command),
     RunExtensionCommand {
         id: String,
         repo: Option<RepoId>,
@@ -260,6 +261,7 @@ impl GitCometView {
             }
             RootRequest::OpenReflogPanel(repo_id) => self.open_reflog_panel(repo_id, cx),
             RootRequest::CheckForUpdates => self.check_for_updates_manually(cx),
+            RootRequest::RunCommand(command) => self.execute_command(command.id(), window, cx),
             RootRequest::RunExtensionCommand { id, repo: None } => {
                 self.run_extension_command(&id, cx);
             }

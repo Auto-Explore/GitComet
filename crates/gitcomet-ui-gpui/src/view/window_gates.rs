@@ -124,10 +124,10 @@ impl GitCometView {
             );
             self.main_pane
                 .update(cx, |pane, cx| pane.set_external_diff_blocked(gated, cx));
+            self.popover_host
+                .update(cx, |host, cx| host.set_window_gated(gated, window, cx));
             if gated {
                 self.cancel_navigation();
-                self.popover_host
-                    .update(cx, |host, cx| host.close_for_gate(window, cx));
                 if self.command_palette_open {
                     self.close_command_palette(window, cx);
                 }

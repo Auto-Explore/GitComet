@@ -54,6 +54,30 @@ fn push_settings_entries(
     );
 }
 
+/// The "+" menu's rows, for people who look for them behind the logo. Without
+/// icons, like the rest of this menu, which starts with them. A gated window
+/// hides the "+" button but keeps this menu, so here they can be disabled.
+fn add_repository_entries(
+    blocked_reason: Option<&'static str>,
+) -> (Vec<ContextMenuItem>, FxHashMap<usize, SharedString>) {
+    let mut items = Vec::new();
+    let mut debug_selectors = FxHashMap::default();
+    for entry in add_repo_menu::ENTRIES {
+        debug_selectors.insert(items.len(), format!("app_menu_{}", entry.id).into());
+        items.push(ContextMenuItem::Entry {
+            label: entry.label.into(),
+            icon: None,
+            shortcut: entry.shortcut.label().map(SharedString::from),
+            disabled_reason: blocked_reason.map(Into::into),
+            action: Box::new(ContextMenuAction::AppMenu(AppMenuAction::Command(
+                entry.command,
+            ))),
+        });
+    }
+    items.push(ContextMenuItem::Separator);
+    (items, debug_selectors)
+}
+
 fn push_zoom_entries(
     items: &mut Vec<ContextMenuItem>,
     debug_selectors: &mut FxHashMap<usize, SharedString>,
@@ -96,8 +120,8 @@ pub(super) fn model_with_update_checks_disabled(
     let external_editor_configured = this.external_editor_available();
     let show_command_palette = command_palette_available(this.root_view_mode);
 
-    let mut items = Vec::new();
-    let mut debug_selectors = FxHashMap::default();
+    let (mut items, mut debug_selectors) =
+        add_repository_entries(this.repository_entry_blocked_reason());
 
     if show_command_palette {
         push_entry(
@@ -263,6 +287,13 @@ pub(super) fn activate(
     cx: &mut gpui::Context<PopoverHost>,
 ) {
     match action {
+        AppMenuAction::Command(command) => {
+            this.close_popover_and_restore_focus(window, cx);
+            // Deferred: a command can open a popover, which updates this host
+            // again.
+            this.root_view
+                .defer_window_request(RootRequest::RunCommand(command), window, cx);
+        }
         AppMenuAction::CommandPalette => {
             this.close_popover_and_restore_focus(window, cx);
             window.dispatch_action(Box::new(ToggleCommandPalette), cx);

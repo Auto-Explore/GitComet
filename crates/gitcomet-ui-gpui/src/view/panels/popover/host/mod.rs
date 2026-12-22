@@ -510,15 +510,14 @@ impl PopoverHost {
             input
         });
 
-        let mut prompt_input_subscriptions = Vec::new();
-        prompt_input_subscriptions.push(cx.observe(
-            &commit_prompt_message_input,
-            |this, _input, cx| {
-                if matches!(this.popover, Some(PopoverKind::CommitPrompt { .. })) {
-                    cx.notify();
-                }
-            },
-        ));
+        let mut prompt_input_subscriptions =
+            vec![
+                cx.observe(&commit_prompt_message_input, |this, _input, cx| {
+                    if matches!(this.popover, Some(PopoverKind::CommitPrompt { .. })) {
+                        cx.notify();
+                    }
+                }),
+            ];
         for input in [&clone_repo_url_input, &clone_repo_parent_dir_input] {
             prompt_input_subscriptions.push(Self::prompt_enter_subscription(
                 input,
@@ -751,6 +750,7 @@ impl PopoverHost {
             notify_fingerprint: fingerprint::NotifyFingerprint::default(),
             root_view,
             root_view_mode,
+            window_gated: false,
             extension_editor_available: false,
             tooltip_host,
             diff_renderer,
