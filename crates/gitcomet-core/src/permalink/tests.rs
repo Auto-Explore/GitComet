@@ -221,6 +221,45 @@ fn file_permalink_encodes_path_and_uses_blob_path() {
     );
 }
 
+/// A raw `#` starts the URL fragment, so the link opened the branch's parent
+/// path, and a raw `%` is a malformed escape.
+#[test]
+fn file_permalink_encodes_the_branch_name_on_every_forge() {
+    for (url, expected) in [
+        (
+            "git@github.com:org/repo.git",
+            "https://github.com/org/repo/blob/fix/%23123%25/src/main.rs",
+        ),
+        (
+            "git@gitlab.com:group/repo.git",
+            "https://gitlab.com/group/repo/-/blob/fix/%23123%25/src/main.rs",
+        ),
+        (
+            "git@bitbucket.org:team/repo.git",
+            "https://bitbucket.org/team/repo/src/fix/%23123%25/src/main.rs",
+        ),
+        (
+            "git@codeberg.org:org/repo.git",
+            "https://codeberg.org/org/repo/src/branch/fix/%23123%25/src/main.rs",
+        ),
+        (
+            "ssh://git-codecommit.us-east-1.amazonaws.com/v1/repos/my-repo",
+            "https://us-east-1.console.aws.amazon.com/codesuite/codecommit/repositories/my-repo/browse/refs/heads/fix/%23123%25/--/src/main.rs",
+        ),
+        (
+            "https://dev.azure.com/org/project/_git/repo",
+            "https://dev.azure.com/org/project/_git/repo?path=/src/main.rs&version=GBfix/%23123%25&_a=contents",
+        ),
+    ] {
+        let remotes = [remote("origin", url)];
+        assert_eq!(
+            file_permalink(&remotes, &SshConfig::EMPTY, "fix/#123%", "src/main.rs").as_deref(),
+            Some(expected),
+            "{url}"
+        );
+    }
+}
+
 #[test]
 fn file_permalink_normalizes_backslashes_to_forward_slashes() {
     let remotes = [remote("origin", "git@github.com:org/repo.git")];
