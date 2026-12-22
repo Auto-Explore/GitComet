@@ -89,6 +89,49 @@ fn streamed_slices_resume_inside_batch_line_comments() {
     }
 }
 
+/// A lifetime early in a long Rust line left the scanner in the string state,
+/// so every later slice was painted as a string. And a slice that ends inside
+/// a character literal must read far enough to see the literal close.
+#[test]
+fn streamed_rust_slices_tell_a_lifetime_from_a_character_literal() {
+    const CHECKPOINT_SPACING: usize = 32 * 1024;
+    reset_streamed_heuristic_line_cache();
+
+    let body = "note ".repeat(CHECKPOINT_SPACING / 5 + 64);
+    let text = format!("fn name() -> &'static str {{ {body}let c = 'x'; }}");
+    let raw_text = gitcomet_core::file_diff::FileDiffLineText::shared(Arc::from(text.clone()));
+    let tokens_in = |slice: std::ops::Range<usize>| {
+        let (_, resolved) = raw_text
+            .slice_text_resolved(slice.clone())
+            .expect("ASCII slice should resolve");
+        syntax_tokens_for_streamed_line_slice_heuristic(
+            &raw_text,
+            DiffSyntaxLanguage::Rust,
+            slice,
+            resolved,
+        )
+        .expect("streamed slice should be supported")
+    };
+
+    let past_the_checkpoint = CHECKPOINT_SPACING + 64;
+    let plain = tokens_in(past_the_checkpoint..past_the_checkpoint + 128);
+    assert!(
+        plain
+            .iter()
+            .all(|token| token.kind != SyntaxTokenKind::String),
+        "the lifetime opened a string that reached this slice: {plain:?}"
+    );
+
+    let literal = text.find("'x'").expect("the character literal");
+    let cut_before_the_closing_quote = tokens_in(literal - 8..literal + 2);
+    assert!(
+        cut_before_the_closing_quote
+            .iter()
+            .any(|token| token.kind == SyntaxTokenKind::String && token.range == (8..10)),
+        "`'x` is the visible part of a character literal: {cut_before_the_closing_quote:?}"
+    );
+}
+
 /// The two block comments the batch touched: Haskell's `{- -}` is a new spec,
 /// and OCaml reuses the F# `(* *)` spec. Both are resumed from a checkpoint
 /// here, where a spec's delimiters are matched across lines rather than by the

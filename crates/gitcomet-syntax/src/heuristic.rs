@@ -6,7 +6,9 @@ mod keywords;
 const STREAMED_HEURISTIC_LINE_CACHE_MAX_ENTRIES: usize = 16;
 const STREAMED_HEURISTIC_CHECKPOINT_SPACING_BYTES: usize = 32 * 1024;
 const STREAMED_HEURISTIC_SCAN_CHUNK_BYTES: usize = 256 * 1024;
-const STREAMED_HEURISTIC_SCAN_CHUNK_LOOKAHEAD_BYTES: usize = 4;
+/// The longest read past a delimiter: a 4-byte character and the quote that
+/// closes its literal.
+const STREAMED_HEURISTIC_SCAN_CHUNK_LOOKAHEAD_BYTES: usize = 5;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum HeuristicOpenState {
@@ -964,8 +966,14 @@ pub(super) fn syntax_tokens_for_streamed_line_slice_heuristic(
         checkpoint
     })?;
 
+    // Past the slice, so a quote at its end can see how its literal closes.
+    // The tokens are clipped to the visible range.
+    let segment_end = visible_range
+        .end
+        .saturating_add(STREAMED_HEURISTIC_SCAN_CHUNK_LOOKAHEAD_BYTES)
+        .min(line_len);
     let (segment_text, resolved_segment_range) =
-        raw_text.slice_text_resolved(checkpoint.offset..visible_range.end)?;
+        raw_text.slice_text_resolved(checkpoint.offset..segment_end)?;
     let mut tokens = Vec::new();
     match checkpoint.state {
         HeuristicOpenState::Normal => {
@@ -1069,8 +1077,7 @@ fn heuristic_string_end(text: &str, start: usize, quote: char) -> usize {
 /// What a `'` means to the heuristic scanner, which has no grammar to ask.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HeuristicSingleQuote {
-    /// Opens a string anywhere. The C-family default, and what Rust byte and char
-    /// literals (`b'x'`, `'\n'`) need.
+    /// Opens a string anywhere. The C-family default.
     String,
     /// Opens a string only where a value can start.
     ///
@@ -1082,6 +1089,10 @@ pub(super) enum HeuristicSingleQuote {
     /// operator, an opening delimiter or whitespace (`class='x'`,
     /// `{{ x|default('n/a') }}`).
     ValuePositionOnly,
+    /// Opens a string only when it closes as a character literal (`'x'`,
+    /// `'\n'`). Rust also writes a lifetime (`'a`, `'static`) and F# a type
+    /// variable (`'T`) with one tick, which ran a string to the end of the line.
+    CharLiteralOnly,
     /// Never a string; part of an identifier instead.
     ///
     /// Nix: `'` is a legal identifier character, so `lib.foldl'` and `mapAttrs'` are
@@ -1141,6 +1152,9 @@ pub(super) fn heuristic_single_quote_role(language: DiffSyntaxLanguage) -> Heuri
         | DiffSyntaxLanguage::Vue
         | DiffSyntaxLanguage::Svelte
         | DiffSyntaxLanguage::Jinja => HeuristicSingleQuote::ValuePositionOnly,
+        DiffSyntaxLanguage::Rust | DiffSyntaxLanguage::FSharp => {
+            HeuristicSingleQuote::CharLiteralOnly
+        }
         _ => HeuristicSingleQuote::String,
     }
 }
@@ -1153,6 +1167,17 @@ fn heuristic_single_quote_opens_string(
     match role {
         HeuristicSingleQuote::String => true,
         HeuristicSingleQuote::Identifier => false,
+        HeuristicSingleQuote::CharLiteralOnly => {
+            let after_quote = bytes.get(index + 1..).unwrap_or_default();
+            match after_quote.first() {
+                Some(b'\\') => true,
+                // The byte after one character, however many bytes it takes.
+                Some(_) => {
+                    after_quote[1..].iter().find(|byte| (**byte & 0xC0) != 0x80) == Some(&b'\'')
+                }
+                None => false,
+            }
+        }
         HeuristicSingleQuote::ValuePositionOnly => index
             .checked_sub(1)
             .and_then(|prev| bytes.get(prev))
@@ -1161,6 +1186,36 @@ fn heuristic_single_quote_opens_string(
                     && !matches!(prev, b'_' | b'}' | b')' | b']' | b'>' | b'"' | b'\'')
             }),
     }
+}
+
+/// What the quote at `start` begins, and where it ends: a string, or with no
+/// token a Rust lifetime or F# type variable, whose name is not a keyword.
+fn heuristic_quote_span(
+    text: &str,
+    start: usize,
+    single_quote: HeuristicSingleQuote,
+    allow_backtick_strings: bool,
+) -> Option<(usize, Option<SyntaxTokenKind>)> {
+    let bytes = text.as_bytes();
+    let quote = bytes[start];
+    let opens_string = match quote {
+        b'"' => true,
+        b'\'' => heuristic_single_quote_opens_string(single_quote, bytes, start),
+        b'`' => allow_backtick_strings,
+        _ => return None,
+    };
+    if opens_string {
+        let end = heuristic_string_end(text, start, quote as char);
+        return Some((end, Some(SyntaxTokenKind::String)));
+    }
+    if quote != b'\'' || single_quote != HeuristicSingleQuote::CharLiteralOnly {
+        return None;
+    }
+    let name_len = bytes[start + 1..]
+        .iter()
+        .take_while(|byte| **byte == b'_' || byte.is_ascii_alphanumeric())
+        .count();
+    Some((start + 1 + name_len, None))
 }
 
 /// Lisp names run over hyphens (`do-something`, `when-let`); elsewhere `-` is
@@ -1529,16 +1584,14 @@ pub fn syntax_tokens_for_line_heuristic_into(
             continue;
         }
 
-        if (byte == b'"'
-            || (byte == b'\'' && heuristic_single_quote_opens_string(single_quote, bytes, i)))
-            || (allow_backtick_strings && byte == b'`')
+        if let Some((end, kind)) =
+            heuristic_quote_span(text, i, single_quote, allow_backtick_strings)
         {
-            let j = heuristic_string_end(text, i, byte as char);
-            tokens.push(SyntaxToken {
-                range: i..j,
-                kind: SyntaxTokenKind::String,
-            });
-            i = j;
+            tokens.extend(kind.map(|kind| SyntaxToken {
+                range: i..end,
+                kind,
+            }));
+            i = end;
             continue;
         }
 
