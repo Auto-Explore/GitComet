@@ -78,7 +78,7 @@ pub(super) fn panel(
             .command(
                 theme,
                 format!(
-                    "git push --force-with-lease=refs/heads/{}:{} {} {}:refs/heads/{}",
+                    "git push --force-with-lease=refs/heads/{}:{} {} {}^{{commit}}:refs/heads/{}",
                     lease.branch, lease.expected, lease.remote, lease.local_head, lease.branch
                 ),
             )
