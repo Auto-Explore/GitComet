@@ -74,6 +74,54 @@ fn markdown_save_uses_the_callers_disk_baseline_without_a_loaded_conflict() {
     );
 }
 
+/// The repository stayed busy for the life of its tab after a rule was added:
+/// the tab kept its spinner, and hunk staging and rebases were refused.
+#[test]
+fn a_finished_gitattributes_rule_releases_its_count() {
+    for result in [
+        Ok(CommandOutput::empty_success("gitattributes")),
+        Err(Error::new(ErrorKind::Backend("read-only".into()))),
+    ] {
+        let mut repos = RepositoryRuntimes::default();
+        let id_alloc = AtomicU64::new(1);
+        let mut state = AppState::test_default();
+        let repo_id = RepoId(1);
+        state.repos.push(RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("/tmp/repo"),
+            },
+        ));
+        let rule = "*.dat encoding=KOI8-R".to_string();
+        let effects = reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::AppendGitattributesRule {
+                repo_id,
+                rule: rule.clone(),
+            },
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(
+                RepoCommandEffect::AppendGitattributesRule { .. }
+            )]
+        ));
+        assert_eq!(state.repos[0].local_actions_in_flight, 1);
+
+        reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::Internal(
+                RepoCommandKind::AppendGitattributesRule { rule }.finished(repo_id, result),
+            ),
+        );
+        assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    }
+}
+
 #[test]
 fn checkout_conflict_base_emits_effect() {
     let mut repos: RepositoryRuntimes = Default::default();

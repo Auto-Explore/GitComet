@@ -935,50 +935,76 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
     }
 }
 
+/// Whether the command was counted in `local_actions_in_flight` when it
+/// started. Exhaustive, so a new command must be classified here.
 fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
-    matches!(
-        command,
+    match command {
         RepoCommandKind::MergeRef { .. }
-            | RepoCommandKind::SquashRef { .. }
-            | RepoCommandKind::Reset { .. }
-            | RepoCommandKind::SquashCommits { .. }
-            | RepoCommandKind::RewordCommit { .. }
-            | RepoCommandKind::Rebase { .. }
-            | RepoCommandKind::RebaseContinue
-            | RepoCommandKind::RebaseAbort
-            | RepoCommandKind::InteractiveRebase { .. }
-            | RepoCommandKind::InteractiveCherryPick { .. }
-            | RepoCommandKind::CherryPick { .. }
-            | RepoCommandKind::Revert { .. }
-            | RepoCommandKind::ApplyFileChange { .. }
-            | RepoCommandKind::MergeAbort
-            | RepoCommandKind::CreateTag { .. }
-            | RepoCommandKind::DeleteTag { .. }
-            | RepoCommandKind::GitFlow(_)
-            | RepoCommandKind::AddRemote { .. }
-            | RepoCommandKind::RemoveRemote { .. }
-            | RepoCommandKind::SetRemoteUrl { .. }
-            | RepoCommandKind::BranchOp(
-                BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. }
-            )
-            | RepoCommandKind::CheckoutConflict { .. }
-            | RepoCommandKind::AcceptConflictDeletion { .. }
-            | RepoCommandKind::CheckoutConflictBase { .. }
-            | RepoCommandKind::LaunchMergetool { .. }
-            | RepoCommandKind::SaveWorktreeFile { .. }
-            | RepoCommandKind::AppendGitignorePatterns { .. }
-            | RepoCommandKind::LargeFile { .. }
-            | RepoCommandKind::ExportPatch { .. }
-            | RepoCommandKind::ApplyPatch { .. }
-            | RepoCommandKind::AddSubmodule { .. }
-            | RepoCommandKind::UpdateSubmodules { .. }
-            | RepoCommandKind::LoadSubmodule { .. }
-            | RepoCommandKind::ChangeSubmodulePointer { .. }
-            | RepoCommandKind::RemoveSubmodule { .. }
-            | RepoCommandKind::StageHunk
-            | RepoCommandKind::UnstageHunk
-            | RepoCommandKind::ApplyWorktreePatch { .. }
-    )
+        | RepoCommandKind::SquashRef { .. }
+        | RepoCommandKind::Reset { .. }
+        | RepoCommandKind::SquashCommits { .. }
+        | RepoCommandKind::RewordCommit { .. }
+        | RepoCommandKind::Rebase { .. }
+        | RepoCommandKind::RebaseContinue
+        | RepoCommandKind::RebaseAbort
+        | RepoCommandKind::InteractiveRebase { .. }
+        | RepoCommandKind::InteractiveCherryPick { .. }
+        | RepoCommandKind::CherryPick { .. }
+        | RepoCommandKind::Revert { .. }
+        | RepoCommandKind::ApplyFileChange { .. }
+        | RepoCommandKind::MergeAbort
+        | RepoCommandKind::CreateTag { .. }
+        | RepoCommandKind::DeleteTag { .. }
+        | RepoCommandKind::GitFlow(_)
+        | RepoCommandKind::AddRemote { .. }
+        | RepoCommandKind::RemoveRemote { .. }
+        | RepoCommandKind::SetRemoteUrl { .. }
+        | RepoCommandKind::BranchOp(
+            BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. },
+        )
+        | RepoCommandKind::CheckoutConflict { .. }
+        | RepoCommandKind::AcceptConflictDeletion { .. }
+        | RepoCommandKind::CheckoutConflictBase { .. }
+        | RepoCommandKind::LaunchMergetool { .. }
+        | RepoCommandKind::SaveWorktreeFile { .. }
+        | RepoCommandKind::AppendGitignorePatterns { .. }
+        | RepoCommandKind::AppendGitattributesRule { .. }
+        | RepoCommandKind::LargeFile { .. }
+        | RepoCommandKind::ExportPatch { .. }
+        | RepoCommandKind::ApplyPatch { .. }
+        | RepoCommandKind::AddSubmodule { .. }
+        | RepoCommandKind::UpdateSubmodules { .. }
+        | RepoCommandKind::LoadSubmodule { .. }
+        | RepoCommandKind::ChangeSubmodulePointer { .. }
+        | RepoCommandKind::RemoveSubmodule { .. }
+        | RepoCommandKind::StageHunk
+        | RepoCommandKind::UnstageHunk
+        | RepoCommandKind::ApplyWorktreePatch { .. } => true,
+        // Counted as a pull, a push or a worktree operation, or not at all.
+        RepoCommandKind::FetchAll
+        | RepoCommandKind::FetchRemote { .. }
+        | RepoCommandKind::FetchRefspecs { .. }
+        | RepoCommandKind::PruneMergedBranches
+        | RepoCommandKind::PruneLocalTags
+        | RepoCommandKind::RunMaintenance
+        | RepoCommandKind::Pull { .. }
+        | RepoCommandKind::PullBranch { .. }
+        | RepoCommandKind::Push
+        | RepoCommandKind::PushWithTags { .. }
+        | RepoCommandKind::PushAfterCommit { .. }
+        | RepoCommandKind::ForcePush
+        | RepoCommandKind::ForcePushWithLease { .. }
+        | RepoCommandKind::PushSetUpstream { .. }
+        | RepoCommandKind::PushSubmodules { .. }
+        | RepoCommandKind::DeleteRemoteBranch { .. }
+        | RepoCommandKind::DeleteRemoteBranches { .. }
+        | RepoCommandKind::PushTag { .. }
+        | RepoCommandKind::DeleteRemoteTag { .. }
+        | RepoCommandKind::AddWorktree { .. }
+        | RepoCommandKind::RemoveWorktree { .. }
+        | RepoCommandKind::ForceRemoveWorktree { .. }
+        | RepoCommandKind::BranchOp(BranchOp::FastForward(_) | BranchOp::Push(_)) => false,
+    }
 }
 
 /// Mirror of `sequencer_effect_repo`: the commands whose effects are counted
