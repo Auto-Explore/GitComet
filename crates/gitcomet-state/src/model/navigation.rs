@@ -304,7 +304,9 @@ pub struct NavigationVisit {
 /// entry.
 #[derive(Clone, Debug)]
 pub struct NavStack<T> {
-    entries: Vec<NavEntry<T>>,
+    /// Shared with the snapshots cloned from this stack until a navigation
+    /// writes it, since every dispatch clones the state.
+    entries: Arc<Vec<NavEntry<T>>>,
     pub cursor: usize,
     next_id: u64,
     initial_id: NavEntryId,
@@ -351,7 +353,7 @@ struct Retirement {
 impl<T> Default for NavStack<T> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Arc::default(),
             cursor: 0,
             next_id: 0,
             initial_id: NavEntryId(0),
@@ -360,7 +362,7 @@ impl<T> Default for NavStack<T> {
     }
 }
 
-impl<T> NavStack<T> {
+impl<T: Clone> NavStack<T> {
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -374,6 +376,11 @@ impl<T> NavStack<T> {
         self.entries.iter().map(|entry| &entry.value)
     }
 
+    #[cfg(test)]
+    pub(crate) fn shares_entries_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.entries, &other.entries)
+    }
+
     /// A known move preserves an identity. A removed target stays unavailable when another
     /// file takes its path; only `restored_by`, the inverse of its removal, brings it back.
     pub(crate) fn update_live_entries(
@@ -381,7 +388,7 @@ impl<T> NavStack<T> {
         restored_by: Option<JournalMove>,
         mut update: impl FnMut(&mut T) -> bool,
     ) {
-        for entry in &mut self.entries {
+        for entry in Arc::make_mut(&mut self.entries) {
             if entry.retired.is_none() && !update(&mut entry.value) {
                 entry.retired = Some(Retirement { restored_by });
             }
@@ -392,7 +399,7 @@ impl<T> NavStack<T> {
         let retirement = Some(Retirement {
             restored_by: Some(restored_by),
         });
-        for entry in &mut self.entries {
+        for entry in Arc::make_mut(&mut self.entries) {
             if entry.retired == retirement && restored(&entry.value) {
                 entry.retired = None;
             }
@@ -452,7 +459,7 @@ impl<T> NavStack<T> {
     }
 
     fn push_replacing(&mut self, entry: T, replaced: Option<Arc<[NavEntryId]>>) {
-        self.entries.push(NavEntry {
+        Arc::make_mut(&mut self.entries).push(NavEntry {
             id: NavEntryId(self.next_id),
             value: entry,
             retired: None,
@@ -469,7 +476,7 @@ impl<T> NavStack<T> {
         {
             self.push(*tail);
         }
-        self.entries.truncate(self.cursor.saturating_add(1));
+        Arc::make_mut(&mut self.entries).truncate(self.cursor.saturating_add(1));
         self.push(entry);
         self.bound_tail();
     }
@@ -477,7 +484,7 @@ impl<T> NavStack<T> {
     fn bound_tail(&mut self) {
         if self.entries.len() > NAV_HISTORY_CAP {
             let overflow = self.entries.len() - NAV_HISTORY_CAP;
-            self.entries.drain(0..overflow);
+            Arc::make_mut(&mut self.entries).drain(0..overflow);
         }
         self.cursor = self.entries.len() - 1;
     }
@@ -486,7 +493,7 @@ impl<T> NavStack<T> {
     /// (full reload / reopen): saved snapshots may reference commits or file
     /// revisions that no longer resolve, so back/forward must start fresh.
     pub fn clear(&mut self) {
-        self.entries.clear();
+        self.entries = Arc::default();
         self.initial_id = NavEntryId(self.next_id);
         self.unrecorded_tail = None;
         self.cursor = 0;
@@ -571,12 +578,13 @@ impl<T: Clone + PartialEq> NavStack<T> {
     /// before it removes the tail instead of leaving a duplicate. Either way the
     /// entry that continues the tail records the ids it replaced.
     fn replace_tail(&mut self, entry: T) {
+        let entries = Arc::make_mut(&mut self.entries);
         let replaced = match self.unrecorded_tail.take() {
             Some(_) => None,
-            None => self.entries.pop(),
+            None => entries.pop(),
         };
         if self.cursor > 0
-            && let Some(previous) = self.entries.get_mut(self.cursor - 1)
+            && let Some(previous) = entries.get_mut(self.cursor - 1)
             && previous.retired.is_none()
             && previous.value == entry
         {
@@ -649,7 +657,7 @@ impl NavStack<MainViewSnapshot> {
         }
         let added = self.reconcile(view, push);
         if kept.is_some()
-            && let Some(entry) = self.entries.get_mut(self.cursor)
+            && let Some(entry) = Arc::make_mut(&mut self.entries).get_mut(self.cursor)
         {
             entry.retired = kept;
         }
@@ -658,8 +666,9 @@ impl NavStack<MainViewSnapshot> {
 
     pub(crate) fn reset_on_open(&mut self, first_open: bool) {
         if first_open && self.initial_root().is_some() {
-            self.entries.truncate(1);
-            self.entries[0].replaced = None;
+            let entries = Arc::make_mut(&mut self.entries);
+            entries.truncate(1);
+            entries[0].replaced = None;
             self.unrecorded_tail = None;
             self.cursor = 0;
         } else {
