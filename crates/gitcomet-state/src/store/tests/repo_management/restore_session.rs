@@ -333,6 +333,47 @@ fn a_read_marks_the_tab_and_a_missing_folder_warns_until_a_read_finds_it_again()
 }
 
 #[test]
+fn large_unchanged_sweeps_bound_publications_and_preserve_revisions() {
+    let mut repos = RepositoryRuntimes::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let (_dir, _paths, initial) = restore_tabs(&mut repos, &id_alloc, &mut state, 1_000);
+    let finish =
+        |repos: &mut RepositoryRuntimes, state: &mut AppState, mut effects: Vec<Effect>| {
+            let mut reads = 0;
+            let mut replies = 0;
+            while let Some(batch) = tab_reads(&effects) {
+                reads += batch.len();
+                replies += 1;
+                effects = reduce(repos, &id_alloc, state, tracked(batch, |_| Ok(behind(2))));
+            }
+            assert_eq!(reads, 999);
+            replies
+        };
+    finish(&mut repos, &mut state, initial);
+    let revisions = |state: &AppState| {
+        state
+            .repos
+            .iter()
+            .map(|repo| repo.upstream_divergence_rev)
+            .collect::<Vec<_>>()
+    };
+    let before = revisions(&state);
+    let recheck = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck),
+    );
+    let replies = finish(&mut repos, &mut state, recheck);
+    assert!(
+        replies <= 16,
+        "{replies} store publications for an unchanged sweep"
+    );
+    assert_eq!(revisions(&state), before);
+}
+
+#[test]
 fn a_read_that_fails_greys_the_mark_without_reporting_a_failed_fetch() {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);

@@ -41,8 +41,10 @@ pub(super) fn attach_listed_submodule(repo: &mut RepoState, open: &[RepoState]) 
     }
 }
 
-/// Reads handed out at once: one reply, and so one reduction, per batch.
-const TAB_READ_BATCH: usize = 16;
+// Keep small batches for ordinary windows. Each reply scans the tab list
+// and can copy a shared snapshot, so bound the number of replies per pass.
+const MIN_BATCH_SIZE: usize = 16;
+const MAX_BATCHES_PER_PASS: usize = 16;
 
 /// Starts reading the queued tabs unless a batch is out; its reply goes on.
 pub(super) fn start_sweep(state: &mut AppState) -> Option<Effect> {
@@ -97,6 +99,11 @@ pub(super) fn reads_own_tracking(repo: &RepoState, active: Option<RepoId>) -> bo
 
 fn take_batch(state: &mut AppState) -> Vec<RepoTabRead> {
     let active = state.active_repo;
+    let limit = state
+        .repos
+        .len()
+        .div_ceil(MAX_BATCHES_PER_PASS)
+        .max(MIN_BATCH_SIZE);
     let mut batch = Vec::new();
     for repo in &mut state.repos {
         if repo.tab_read != TabRead::Queued {
@@ -106,7 +113,7 @@ fn take_batch(state: &mut AppState) -> Vec<RepoTabRead> {
             repo.tab_read = TabRead::Idle;
             continue;
         }
-        if batch.len() == TAB_READ_BATCH {
+        if batch.len() == limit {
             break;
         }
         repo.tab_read = TabRead::Reading;
@@ -152,7 +159,12 @@ pub(super) fn tracked(
             Ok(tracking) => {
                 let returned = repo.feedback.missing_on_disk;
                 repo.refresh_read_failed = false;
-                super::effects::set_head_tracking(repo, tracking, inputs.now());
+                super::effects::set_head_tracking(
+                    repo,
+                    tracking,
+                    inputs.now(),
+                    super::effects::TrackingSource::Sweep,
+                );
                 // The selected tab's folder is back: open it as selecting it would.
                 if returned && Some(repo.id) == active {
                     super::repo_management::append_open_repo_effect_if_not_loaded(

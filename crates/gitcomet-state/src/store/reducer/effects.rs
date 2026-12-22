@@ -2779,7 +2779,7 @@ pub(super) fn head_tracking_loaded(
         return vec![effect];
     }
     match result {
-        Ok(tracking) => set_head_tracking(repo, tracking, inputs.now()),
+        Ok(tracking) => set_head_tracking(repo, tracking, inputs.now(), TrackingSource::Handle),
         Err(error) => {
             repo.tracking.mark_stale();
             apply_upstream_divergence_result(inputs, repo, background, Err(error));
@@ -2788,29 +2788,46 @@ pub(super) fn head_tracking_loaded(
     Vec::new()
 }
 
+pub(super) enum TrackingSource {
+    Handle,
+    Sweep,
+}
+
 /// A read counts as last-known while the fetch that would confirm it runs,
 /// failed, or left out the remote it follows.
 pub(super) fn set_head_tracking(
     repo: &mut crate::model::RepoState,
     tracking: gitcomet_core::domain::HeadTracking,
     checked_at: std::time::SystemTime,
+    source: TrackingSource,
 ) {
+    use crate::model::{RepoTrackingSnapshot, RepoTrackingState};
     repo.set_missing_on_disk(false);
     let divergence = tracking.divergence();
-    let snapshot = crate::model::RepoTrackingSnapshot {
+    let snapshot = RepoTrackingSnapshot {
         tracking,
         checked_at,
     };
-    repo.tracking = if matches!(
+    let next = if matches!(
         repo.auto_fetch.status,
         crate::model::AutoFetchStatus::Running | crate::model::AutoFetchStatus::Failed { .. }
     ) || super::auto_fetch::skipped_upstream(repo, &snapshot.tracking)
     {
-        crate::model::RepoTrackingState::Stale(snapshot)
+        RepoTrackingState::Stale(snapshot)
     } else {
-        crate::model::RepoTrackingState::Current(snapshot)
+        RepoTrackingState::Current(snapshot)
     };
-    repo.set_upstream_divergence(Loadable::Ready(divergence));
+    // Handle reads always invalidate an outstanding sweep, even at the
+    // same count. A sweep that only refreshed the timestamp need not.
+    let unchanged = matches!(source, TrackingSource::Sweep)
+        && matches!((&repo.tracking, &next),
+            (RepoTrackingState::Current(old), RepoTrackingState::Current(new))
+                if old.tracking == new.tracking)
+        && repo.upstream_divergence == Loadable::Ready(divergence);
+    repo.tracking = next;
+    if !unchanged {
+        repo.set_upstream_divergence(Loadable::Ready(divergence));
+    }
 }
 
 pub(super) fn upstream_divergence_loaded(
