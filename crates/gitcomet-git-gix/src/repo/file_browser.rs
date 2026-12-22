@@ -149,7 +149,16 @@ fn flatten_worktree_paths(paths: Vec<(String, bool)>) -> Vec<FileEntry> {
         let mut components = path.split('/').filter(|c| !c.is_empty()).peekable();
         while let Some(component) = components.next() {
             if components.peek().is_some() || is_directory {
-                node = node.dirs.entry(component.to_string()).or_default();
+                // Nearly every component names a directory already seen, and
+                // `entry` wants an owned key even then.
+                if !node.dirs.contains_key(component) {
+                    node.dirs
+                        .insert(component.to_string(), WorktreeDir::default());
+                }
+                let Some(child) = node.dirs.get_mut(component) else {
+                    break;
+                };
+                node = child;
             } else {
                 node.files.insert(component.to_string());
             }

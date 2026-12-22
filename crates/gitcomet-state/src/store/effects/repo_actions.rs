@@ -212,6 +212,15 @@ fn send_refresh_branches_on_success(
     }
 }
 
+/// `dedup_paths` for paths that are only borrowed: the same order, without a
+/// copy of each path.
+fn sorted_unique_paths(paths: &[PathBuf]) -> Vec<&Path> {
+    let mut unique = paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+    unique.sort();
+    unique.dedup();
+    unique
+}
+
 fn dedup_paths(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths.sort();
     paths.dedup();
@@ -900,11 +909,7 @@ pub(super) fn schedule_stage(
             }
             match selection {
                 StageSelection::Path(path) => repo.stage(&[&path]),
-                StageSelection::Paths(paths) => {
-                    let unique = dedup_paths(paths.as_slice().to_vec());
-                    let refs = unique.iter().map(|path| path.as_path()).collect::<Vec<_>>();
-                    repo.stage(&refs)
-                }
+                StageSelection::Paths(paths) => repo.stage(&sorted_unique_paths(paths.as_slice())),
             }
         },
         |_msg_tx, _repo_id, _result| {},
@@ -963,11 +968,7 @@ pub(super) fn schedule_unstage_paths(
         repo_id,
         RepoActionKind::UnstagePaths,
         context,
-        move |repo, _cancellation| {
-            let unique = dedup_paths(paths.as_slice().to_vec());
-            let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
-            repo.unstage(&refs)
-        },
+        move |repo, _cancellation| repo.unstage(&sorted_unique_paths(paths.as_slice())),
         |_msg_tx, _repo_id, _result| {},
         move |repo_id, result| InternalMsg::RepoPathsActionFinished {
             repo_id,
@@ -1578,6 +1579,29 @@ impl StashAction {
                 result
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod sorted_unique_paths_tests {
+    use super::{dedup_paths, sorted_unique_paths};
+    use std::path::PathBuf;
+
+    #[test]
+    fn borrowed_paths_come_out_like_the_owned_ones() {
+        let paths: Vec<PathBuf> = ["b/z.rs", "a.rs", "b/a.rs", "a.rs", "b", "b/z.rs", "B/a.rs"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let borrowed = sorted_unique_paths(&paths);
+        assert_eq!(borrowed.len(), 5);
+        assert!(
+            borrowed
+                .iter()
+                .copied()
+                .eq(dedup_paths(paths.clone()).iter().map(PathBuf::as_path))
+        );
+        assert!(sorted_unique_paths(&[]).is_empty());
     }
 }
 
