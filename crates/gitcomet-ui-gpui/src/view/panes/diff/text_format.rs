@@ -211,8 +211,8 @@ impl DiffRenderer {
         }
     }
 
-    /// Why an output without bytes of its own cannot be written: the side
-    /// whose bytes the merge could not read exactly.
+    /// Why an output without bytes of its own cannot be written: the first
+    /// side with the problem its format reports.
     fn unreadable_side_reason(&self, repo_id: RepoId, path: &std::path::Path) -> Option<String> {
         let format = self
             .conflict_output_text_format()
@@ -232,7 +232,9 @@ impl DiffRenderer {
                 return false;
             };
             let decoded = gitcomet_core::text_format::decode_in_format(bytes, format);
-            !decoded.format.is_writable() && decoded.text == **text
+            !decoded.format.is_writable()
+                && decoded.format.malformed == format.malformed
+                && decoded.text == **text
         })?;
         let encoding = format.format.encoding;
         Some(if format.malformed {
