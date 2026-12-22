@@ -631,6 +631,38 @@ pub(crate) fn head_oid(repo: &gix::Repository) -> Result<Option<gix::ObjectId>> 
 pub(crate) fn head_name(repo: &gix::Repository) -> Result<Option<gix::refs::FullName>> {
     view(repo)?.head_name()
 }
+
+pub(crate) fn resolve_replacement(
+    repo: &gix::Repository,
+    mut id: gix::ObjectId,
+    cancellation: &CancellationToken,
+) -> Result<gix::ObjectId> {
+    const GIT_MAX_REPLACE_DEPTH: usize = 5;
+    let config = repo.config_snapshot();
+    if config.boolean("core.useReplaceRefs") == Some(false) {
+        return Ok(id);
+    }
+    let refs = view_cancellable(repo, cancellation)?;
+    // Git only honors GIT_REPLACE_REF_BASE, which gix maps to this key.
+    let mut name = config
+        .plumbing()
+        .string_filter("gitoxide.objects.replaceRefBase", |meta| {
+            meta.source == gix::config::Source::EnvOverride
+        })
+        .map(|base| base.to_vec())
+        .unwrap_or_else(|| b"refs/replace/".to_vec());
+    let prefix_len = name.len();
+    for _ in 0..GIT_MAX_REPLACE_DEPTH {
+        name.truncate(prefix_len);
+        id.write_hex_to(&mut name).map_err(Error::from)?;
+        let Some((replacement, _)) = refs.resolve_exact(&name)? else {
+            return Ok(id);
+        };
+        id = replacement;
+    }
+    Err(failure("replacement chain exceeds Git's limit"))
+}
+
 pub(crate) fn find_exact<'r>(
     repo: &'r gix::Repository,
     name: impl AsRef<[u8]>,
