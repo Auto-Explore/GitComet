@@ -1,3 +1,4 @@
+use super::auth::{AnnexAction, annex_takeover};
 use super::conflict_load::{start_conflict_target_reload, start_current_conflict_target_reload};
 use super::git_flow;
 use super::util::{
@@ -349,22 +350,20 @@ pub(super) fn prune_local_tags(
 }
 
 pub(super) fn pull(
+    inputs: &ReducerInputs,
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
     mode: PullMode,
 ) -> Vec<Effect> {
+    if let Some(effects) = annex_takeover(inputs, repos, state, repo_id, AnnexAction::Pull) {
+        return effects;
+    }
     bump_in_flight(repos, state, repo_id, InFlightKind::WorktreePull);
     let guard = state
         .linked_commit
         .as_ref()
-        .filter(|plan| {
-            plan.child == repo_id
-                && matches!(
-                    plan.stage,
-                    crate::model::LinkedCommitStage::ReconcileChild { .. }
-                )
-        })
+        .filter(|plan| plan.reconciling(repo_id))
         .map(|plan| {
             let committed = plan
                 .child_commit
@@ -450,6 +449,7 @@ pub(super) fn push(
 }
 
 pub(super) fn push_after_commit(
+    inputs: &ReducerInputs,
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
@@ -457,6 +457,10 @@ pub(super) fn push_after_commit(
     set_upstream: bool,
     hooks: GitHooks,
 ) -> Vec<Effect> {
+    let action = AnnexAction::Push(Some(&target.local_branch));
+    if let Some(effects) = annex_takeover(inputs, repos, state, repo_id, action) {
+        return effects;
+    }
     push_after_commit_with_auth(repos, state, repo_id, target, set_upstream, hooks, None)
 }
 
