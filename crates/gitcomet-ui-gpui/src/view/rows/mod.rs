@@ -385,12 +385,28 @@ pub(in crate::view) fn status_section_sorted_indexes(
 
     // Same shape as `build_commit_file_projection`: files with unknown sizes
     // sort last, and path order breaks every tie so the result is stable.
+    // Each file's stats, looked up once: the comparator asks for them on every
+    // comparison, and each lookup hashed the file's path.
+    let needs_stats = matches!(
+        sort,
+        CommitFileSort::EditSizeAscending
+            | CommitFileSort::EditSizeDescending
+            | CommitFileSort::Edits
+    );
+    let mut stats_by_ix = vec![None; if needs_stats { entries.len() } else { 0 }];
+    if let Some(stats) = stats.filter(|_| needs_stats) {
+        for &ix in indexes {
+            if let Some((slot, entry)) = stats_by_ix.get_mut(ix).zip(entries.get(ix)) {
+                *slot = stats.get(&entry.path);
+            }
+        }
+    }
+    let stats_of = |ix: usize| stats_by_ix.get(ix).copied().flatten();
     let edit_size = |ix: usize| -> Option<u64> {
-        let entry = entries.get(ix)?;
-        let stats = stats?.get(&entry.path)?;
+        let stats = stats_of(ix)?;
         Some(u64::from(stats.additions?) + u64::from(stats.deletions?))
     };
-    let edit = |ix: usize| -> Option<EditSignature> { stats?.get(&entries.get(ix)?.path)?.edit };
+    let edit = |ix: usize| -> Option<EditSignature> { stats_of(ix)?.edit };
     let clusters = (sort == CommitFileSort::Edits)
         .then(|| EditClusters::new(sortable.iter().map(|item| (edit(item.0), item.1.as_str()))));
     let by_path = |left: &(usize, String, String), right: &(usize, String, String)| {

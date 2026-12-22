@@ -2672,6 +2672,87 @@ fn a_followed_file_resolves_to_its_name_in_every_commit() {
     }
 }
 
+/// A commit that left a renamed file alone is not in `git log --follow`.
+/// The file's name there read as unknown, so "Open file at parent" asked
+/// that commit for the newest name, which its tree does not have.
+#[test]
+fn a_followed_file_resolves_in_commits_that_left_it_alone() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let workdir = tmp.path();
+    init_test_repo(workdir);
+    // Long enough that one changed line still reads as a rename.
+    let body = |edited: usize| -> String {
+        (0..40)
+            .map(|line| format!("line {line} {}\n", usize::from(line == edited)))
+            .collect()
+    };
+    let head = || CommitId(git_stdout(workdir, &["rev-parse", "HEAD"]).trim().into());
+
+    commit_file(workdir, "other.txt", "zero\n", "before the file exists");
+    let before_the_file = head();
+    commit_file(workdir, "old.txt", &body(0), "add old.txt");
+    commit_file(workdir, "other.txt", "one\n", "unrelated");
+    let after_the_add = head();
+    commit_file(workdir, "old.txt", &body(1), "edit old.txt");
+    commit_file(workdir, "other.txt", "two\n", "unrelated again");
+    let before_the_rename = head();
+    git_success(workdir, &["mv", "old.txt", "new.txt"]);
+    git_success(workdir, &["commit", "-m", "rename to new.txt"]);
+    commit_file(workdir, "other.txt", "three\n", "unrelated once more");
+    let after_the_rename = head();
+
+    let repo = open_repo(workdir);
+    for (commit, name) in [
+        (&before_the_file, None),
+        (&after_the_add, Some("old.txt")),
+        (&before_the_rename, Some("old.txt")),
+        (&after_the_rename, Some("new.txt")),
+    ] {
+        // From the newest name back, and from the oldest name forward.
+        for path in ["new.txt", "old.txt"] {
+            assert_eq!(
+                repo.resolve_file_path_at_commit_impl(Path::new(path), commit)
+                    .expect("resolve"),
+                name.map(PathBuf::from),
+                "{path} at {commit:?}"
+            );
+        }
+    }
+}
+
+/// Followed from its oldest name, a file renamed twice is listed only up to
+/// its first rename. The name that rename gave it is not one a later
+/// commit's tree holds, so it is not the answer there.
+#[test]
+fn a_followed_file_never_resolves_to_a_name_the_commit_lacks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let workdir = tmp.path();
+    init_test_repo(workdir);
+    let body: String = (0..40).map(|line| format!("line {line}\n")).collect();
+    let head = || CommitId(git_stdout(workdir, &["rev-parse", "HEAD"]).trim().into());
+
+    commit_file(workdir, "old.txt", &body, "add old.txt");
+    git_success(workdir, &["mv", "old.txt", "middle.txt"]);
+    git_success(workdir, &["commit", "-m", "rename to middle.txt"]);
+    commit_file(workdir, "other.txt", "one\n", "unrelated");
+    let under_the_middle_name = head();
+    git_success(workdir, &["mv", "middle.txt", "new.txt"]);
+    git_success(workdir, &["commit", "-m", "rename to new.txt"]);
+    commit_file(workdir, "other.txt", "two\n", "unrelated again");
+    let under_the_new_name = head();
+
+    let repo = open_repo(workdir);
+    let resolve = |commit: &CommitId| {
+        repo.resolve_file_path_at_commit_impl(Path::new("old.txt"), commit)
+            .expect("resolve")
+    };
+    assert_eq!(
+        resolve(&under_the_middle_name),
+        Some(PathBuf::from("middle.txt"))
+    );
+    assert_eq!(resolve(&under_the_new_name), None);
+}
+
 #[test]
 fn selecting_commits_under_older_names_walks_the_renames_once() {
     let tmp = tempfile::tempdir().expect("tempdir");

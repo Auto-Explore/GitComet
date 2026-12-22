@@ -202,17 +202,19 @@ impl SettingsWindowView {
             .text()
             .trim()
             .to_lowercase();
-        let options = self
-            .font_pickers
-            .fallback_options
+        // Which of the installed fonts are offered, by position: the names
+        // stay in the shared list instead of being copied on every render.
+        let all_options = Arc::clone(&self.font_pickers.fallback_options);
+        let options = all_options
             .iter()
-            .filter(|name| {
+            .enumerate()
+            .filter(|(_, name)| {
                 !families
                     .iter()
                     .any(|family| family.eq_ignore_ascii_case(name))
             })
-            .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
-            .cloned()
+            .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
+            .map(|(position, _)| position)
             .collect::<Vec<_>>();
         let count = options.len();
         let id = "settings_fallback_font_options_container";
@@ -223,7 +225,10 @@ impl SettingsWindowView {
         }
         let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
             range
-                .filter_map(|index| options.get(index).map(|name| (index, name.clone())))
+                .filter_map(|index| {
+                    let name = all_options.get(*options.get(index)?)?;
+                    Some((index, name.clone()))
+                })
                 .map(|(index, name)| {
                     this.font_option_row_for_family(
                         "settings_fallback_font_option",

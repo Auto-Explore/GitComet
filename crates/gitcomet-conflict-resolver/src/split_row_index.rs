@@ -221,34 +221,35 @@ impl SparseLineIndex {
         self.matching_lines_from_positions(bytes, line_limit, positions)
     }
 
-    fn line_range(&self, text: &str, line_ix: usize) -> Option<Range<usize>> {
-        if line_ix >= self.line_count {
-            return None;
-        }
-
-        let checkpoint_line = (line_ix / CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE)
-            * CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE;
-        let checkpoint_ix = checkpoint_line / CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE;
-        let mut byte_ix = usize::try_from(self.checkpoints.get(checkpoint_ix).copied()?).ok()?;
+    /// Byte ranges of the lines from `start_line_ix` on, newlines excluded. One
+    /// scan forward from the nearest checkpoint, so a run of lines costs one
+    /// pass where a lookup per line rescans up to a stride of them.
+    fn line_ranges_from<'a>(
+        &self,
+        text: &'a str,
+        start_line_ix: usize,
+    ) -> impl Iterator<Item = Range<usize>> + use<'a> {
         let bytes = text.as_bytes();
-        let mut current_line = checkpoint_line;
+        let checkpoint_ix = start_line_ix / CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE;
+        let checkpoint_line = checkpoint_ix * CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE;
+        let mut next_start = self
+            .checkpoints
+            .get(checkpoint_ix)
+            .and_then(|&offset| usize::try_from(offset).ok());
+        let mut lines_left = self.line_count.saturating_sub(checkpoint_line);
+        std::iter::from_fn(move || {
+            let start = next_start?;
+            let rest = bytes.get(start..)?;
+            lines_left = lines_left.checked_sub(1)?;
+            let end = memchr::memchr(b'\n', rest).map_or(bytes.len(), |pos| start + pos);
+            next_start = Some((end + 1).min(bytes.len()));
+            Some(start..end)
+        })
+        .skip(start_line_ix - checkpoint_line)
+    }
 
-        while current_line <= line_ix && byte_ix <= bytes.len() {
-            let line_start = byte_ix;
-            while byte_ix < bytes.len() && bytes[byte_ix] != b'\n' {
-                byte_ix = byte_ix.saturating_add(1);
-            }
-            let line_end = byte_ix;
-            if byte_ix < bytes.len() && bytes[byte_ix] == b'\n' {
-                byte_ix = byte_ix.saturating_add(1);
-            }
-            if current_line == line_ix {
-                return Some(line_start..line_end);
-            }
-            current_line = current_line.saturating_add(1);
-        }
-
-        None
+    fn line_range(&self, text: &str, line_ix: usize) -> Option<Range<usize>> {
+        self.line_ranges_from(text, line_ix).next()
     }
 
     fn line_ranges(
@@ -276,34 +277,20 @@ impl SparseLineIndex {
 
         let target_len = (self.line_count - start_line_ix).min(max_lines);
         out.reserve(target_len.saturating_sub(out.capacity()));
+        out.extend(self.line_ranges_from(text, start_line_ix).take(target_len));
+    }
 
-        let checkpoint_line = (start_line_ix / CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE)
-            * CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE;
-        let checkpoint_ix = checkpoint_line / CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE;
-        let Some(mut byte_ix) = self
-            .checkpoints
-            .get(checkpoint_ix)
-            .copied()
-            .and_then(|offset| usize::try_from(offset).ok())
-        else {
-            return;
-        };
-
-        let bytes = text.as_bytes();
-        let mut current_line = checkpoint_line;
-        while current_line < self.line_count && byte_ix <= bytes.len() && out.len() < target_len {
-            let line_start = byte_ix;
-            while byte_ix < bytes.len() && bytes[byte_ix] != b'\n' {
-                byte_ix = byte_ix.saturating_add(1);
+    pub(super) fn for_each_line_text<'a>(
+        &self,
+        text: &'a str,
+        range: Range<usize>,
+        mut visit: impl FnMut(usize, &'a str),
+    ) {
+        let lines = self.line_ranges_from(text, range.start).take(range.len());
+        for (line_ix, line_range) in range.zip(lines) {
+            if let Some(line) = text.get(line_range) {
+                visit(line_ix, line);
             }
-            let line_end = byte_ix;
-            if byte_ix < bytes.len() && bytes[byte_ix] == b'\n' {
-                byte_ix = byte_ix.saturating_add(1);
-            }
-            if current_line >= start_line_ix {
-                out.push(line_start..line_end);
-            }
-            current_line = current_line.saturating_add(1);
         }
     }
 

@@ -86,6 +86,18 @@ An extension shows its own long work in the card the host draws for fetch and pu
 - **Update:** `ProgressCard::set(ProgressUpdate { phase, percent, detail })`. For `ProgressDetail::Transfer { done, total }` the host writes both byte counts as sizes and works out the speed.
 - **End:** closing or dropping the handle removes the card. Report the outcome with an ordinary `toast`.
 
+### Repository tab status
+
+An extension says what it has going on in a repository on that repository's tab, so work in a background tab stays visible. [Tab status API](../crates/gitcomet-extension-api/src/annotations.rs)
+
+- **Register:** `Registrar::repository_tab_decorator(id, RepositoryTabDecorator::new(signal, status))` marks the tab's leading edge, and `.trailing()` its trailing edge. The host asks `status` for every open repository; `None` leaves that edge as it is.
+- **Draw:** a `RepositoryTabStatus` is an icon in a `SidebarTone`, which the tab reads from the window's theme. `pulsing()` fades it in and out, and its tooltip is a line ahead of the tab's own.
+- **Leading edge:** the status takes the slot ahead of the name, in place of the pull and push mark and the badge. A tab keeps its busy spinner there while that shows.
+- **Trailing edge:** the status follows the name and the tab's terminal glyph. The tab's content grows by the icon, so the name shortens where the strip is full. A hovered tab's close button covers it.
+- **Update:** the host asks again only when the decorator's `SlotSignal` revision or the open repositories change. After the answer moves, bump the signal and invalidate `Slot::RepositoryTabs` in each window.
+
+A repository that is missing on disk shows neither edge's status and keeps its warning and tooltip. Where several decorators of one edge answer for one repository, the one registered last wins; the two edges do not compete. The example product flags the tab of a repository marked reviewed. [Example tab status](../crates/gitcomet-extension-example/src/review.rs)
+
 ### Restarting into an installed build
 
 An extension that installs a new build calls `WindowHost::request_restart(executable)` with the installed path. The application quits as it does for the user, with every close guard asked, and then starts that executable. Cancelling a guard's prompt cancels the restart.

@@ -4,6 +4,7 @@ use gitcomet_state::model::{LoadKind, RepoTrackingSnapshot, RepoTrackingState};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
+use test_support::publish_state as publish;
 
 fn behind_state(behind: usize) -> RepoTrackingState {
     tracking_state(0, behind)
@@ -43,16 +44,6 @@ fn tab_state() -> AppState {
         repos: vec![active, inactive],
         ..AppState::test_default()
     }
-}
-
-fn publish(view: &Entity<GitCometView>, state: AppState, cx: &mut gpui::VisualTestContext) {
-    cx.update(|_window, app| {
-        view.update(app, |view, cx| {
-            test_support::push_test_state(view, Arc::new(state), cx)
-        });
-    });
-    cx.run_until_parked();
-    test_support::redraw(cx);
 }
 
 #[gpui::test]

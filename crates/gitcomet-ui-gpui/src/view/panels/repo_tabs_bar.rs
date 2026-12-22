@@ -8,6 +8,7 @@ use crate::view::lane_colors::{
 };
 use crate::view::repository_names;
 use gitcomet_core::domain::HeadTracking;
+use gitcomet_extension_api::RepositoryTabEdge;
 use gitcomet_state::model::RepoTrackingState;
 use gitcomet_state::msg::RepoTabSource;
 use layout::{Content, GroupSpan, Header, Slot};
@@ -17,6 +18,7 @@ use std::path::Path;
 
 mod drag;
 mod layout;
+mod status;
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -57,6 +59,8 @@ pub(in super::super) struct RepoTabsBarView {
     pending_reveal: Option<(RepoId, u8)>,
     /// Timestamp of the last edge-drag auto-scroll step, for pacing the next.
     drag_scroll_tick: Option<Instant>,
+    /// What extensions say goes on in each open repository.
+    tab_statuses: Option<status::TabStatuses>,
 }
 
 #[derive(Clone, Debug)]
@@ -130,6 +134,8 @@ const REPO_TAB_DRAG_SCROLL_MAX_STEP: Duration = Duration::from_millis(50);
 const REPO_TAB_FONT_SIZE_PX: f32 = 13.0;
 const REPO_TAB_CONTENT_HEIGHT_PX: f32 = 18.0;
 const REPO_TAB_STATUS_SIZE_PX: f32 = components::REPOSITORY_BADGE_SIZE_PX;
+/// An extension's status icon, drawn inside the box its edge keeps for it.
+const REPO_TAB_STATUS_ICON_SIZE_PX: f32 = 14.0;
 const REPO_TAB_LABEL_GAP_PX: f32 = 6.0;
 const REPO_TAB_CLOSE_FADE_WIDTH_PX: f32 = 16.0;
 pub(in crate::view) const REPO_TAB_SIDE_PADDING_PX: f32 = 14.0;
@@ -515,6 +521,12 @@ impl RepoTabsBarView {
         if self.open_terminal_repo_ids.contains(&repo.id) {
             width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
         }
+        if self
+            .extension_status(repo, RepositoryTabEdge::Trailing)
+            .is_some()
+        {
+            width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
+        }
         if in_shared_tab || slot.group.is_some() {
             width = width.ceil() + px(2.0);
         }
@@ -760,6 +772,37 @@ impl RepoTabsBarView {
         repo.feedback.missing_on_disk && !show_spinner
     }
 
+    /// What an extension has going on in `repo`, for that edge of its tab
+    /// and for its tooltip.
+    fn extension_status(
+        &self,
+        repo: &RepoState,
+        edge: RepositoryTabEdge,
+    ) -> Option<&gitcomet_extension_api::RepositoryTabStatus> {
+        self.tab_statuses.as_ref()?.of(repo, edge)
+    }
+
+    /// Asks the extensions for each open repository's status again, when
+    /// their signals or the open repositories moved. Reads the window's
+    /// root view for its host, so only from this view's own render.
+    fn sync_extension_statuses(&mut self, cx: &App) {
+        let Some(statuses) = &mut self.tab_statuses else {
+            return;
+        };
+        let host = self
+            .root_view
+            .read_with(cx, |root, _| {
+                root.extension_window
+                    .as_ref()
+                    .map(|extension| extension.host())
+            })
+            .ok()
+            .flatten();
+        if let Some(host) = host {
+            statuses.sync(&self.state, &host, cx);
+        }
+    }
+
     fn repo_tab_click_message(
         active_repo: Option<RepoId>,
         repo_id: RepoId,
@@ -883,6 +926,7 @@ impl RepoTabsBarView {
             revealed_repo: None,
             pending_reveal: None,
             drag_scroll_tick: None,
+            tab_statuses: status::TabStatuses::new(cx),
         };
         this.update_repo_tab_spinner_delay(cx);
         this
@@ -1224,12 +1268,21 @@ impl RepoTabsBarView {
         let repo_id = repo.id;
         let is_active = self.active_repo_id() == Some(repo_id);
         let show_spinner = self.shows_spinner(repo);
+        // The spinner and the warning keep the slot as they always have; an
+        // extension's leading status takes it from the tracking mark and
+        // the badge.
+        let extension_status = self
+            .extension_status(repo, RepositoryTabEdge::Leading)
+            .filter(|_| !show_spinner);
         let status_width = measured.status_width;
         let show_missing_warning = Self::repo_tab_shows_missing_warning(repo, show_spinner);
         let tracking = measured
             .tracking
-            .filter(|_| !show_spinner && !show_missing_warning);
-        let show_initials = !show_spinner && !show_missing_warning && tracking.is_none();
+            .filter(|_| extension_status.is_none() && !show_spinner && !show_missing_warning);
+        let show_initials = extension_status.is_none()
+            && !show_spinner
+            && !show_missing_warning
+            && tracking.is_none();
         let status_color = with_alpha(
             theme.colors.foreground.primary,
             if theme.is_dark { 0.72 } else { 0.62 },
@@ -1246,6 +1299,9 @@ impl RepoTabsBarView {
             .flex()
             .items_center()
             .justify_center()
+            .when_some(extension_status, |slot, extension| {
+                status::drawn_in(slot, extension, repo_id, RepositoryTabEdge::Leading, theme)
+            })
             .when(show_spinner, |d| {
                 d.debug_selector(move || format!("repo_tab_busy_spinner_{}", repo_id.0))
                     .child(
@@ -1350,7 +1406,7 @@ impl RepoTabsBarView {
             .when_some(checkout, |d, checkout| {
                 d.child(
                     div()
-                        .flex_none()
+                        .min_w(px(0.0))
                         .max_w(relative(0.65))
                         .truncate()
                         .text_ellipsis_start()
@@ -1364,6 +1420,7 @@ impl RepoTabsBarView {
             .when(self.open_terminal_repo_ids.contains(&repo_id), |d| {
                 d.child(
                     div()
+                        .flex_none()
                         .debug_selector(move || format!("repo_tab_terminal_{}", repo_id.0))
                         .child(svg_icon(
                             "icons/terminal.svg",
@@ -1372,6 +1429,23 @@ impl RepoTabsBarView {
                         )),
                 )
             })
+            .when_some(
+                self.extension_status(repo, RepositoryTabEdge::Trailing),
+                |d, extension| {
+                    d.child(status::drawn_in(
+                        div()
+                            .flex_none()
+                            .size(px(REPO_TAB_STATUS_SIZE_PX))
+                            .flex()
+                            .items_center()
+                            .justify_center(),
+                        extension,
+                        repo_id,
+                        RepositoryTabEdge::Trailing,
+                        theme,
+                    ))
+                },
+            )
     }
 
     fn tab_selection(&self, active_color: Option<gpui::Rgba>) -> RepoTabSelection {
@@ -1462,6 +1536,14 @@ impl RepoTabsBarView {
         let mut tooltip = Self::repo_tab_tooltip(repo);
         if grouped && !repo.is_submodule() && Self::repo_tab_tracking(repo).is_none() {
             tooltip = format!("{}\n{tooltip}", measured.name).into();
+        }
+        for edge in [RepositoryTabEdge::Trailing, RepositoryTabEdge::Leading] {
+            if let Some(line) = self
+                .extension_status(repo, edge)
+                .and_then(|status| status.tooltip.as_ref())
+            {
+                tooltip = format!("{line}\n{tooltip}").into();
+            }
         }
         let tab_label = self
             .checkout_label(repo, measured, grouped, label_bg, cx)
@@ -1916,6 +1998,7 @@ impl Render for RepoTabsBarView {
         if self.repo_tab_drag_visual.is_some() && !cx.has_active_drag() {
             self.repo_tab_drag_visual = None;
         }
+        self.sync_extension_statuses(cx);
         let theme = AppTheme::current(cx);
         let names = repository_names::RepositoryNames::snapshot(cx);
         let state = self.state.clone();

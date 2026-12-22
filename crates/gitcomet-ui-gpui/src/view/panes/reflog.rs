@@ -835,10 +835,26 @@ fn reflog_entry_matches(entry: &ReflogEntry, query_lowercase: &str) -> bool {
     }
     let sha = entry.new_id.as_ref();
     let short_sha = sha.get(0..8).unwrap_or(sha);
-    entry.selector.to_lowercase().contains(query_lowercase)
-        || short_sha.to_lowercase().contains(query_lowercase)
-        || entry.message.to_lowercase().contains(query_lowercase)
-        || entry.author.to_lowercase().contains(query_lowercase)
+    lowercased_contains(&entry.selector, query_lowercase)
+        || lowercased_contains(short_sha, query_lowercase)
+        || lowercased_contains(&entry.message, query_lowercase)
+        || lowercased_contains(&entry.author, query_lowercase)
+}
+
+/// `text.to_lowercase().contains(query_lowercase)`, without the lowercased
+/// copy when `text` is ASCII, as selectors, hashes and most messages are.
+/// Text with other letters still goes through `to_lowercase`, whose result
+/// ASCII folding cannot give.
+fn lowercased_contains(text: &str, query_lowercase: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().contains(query_lowercase);
+    }
+    let query = query_lowercase.as_bytes();
+    query.is_empty()
+        || text
+            .as_bytes()
+            .windows(query.len())
+            .any(|window| window.eq_ignore_ascii_case(query))
 }
 
 fn reflog_placeholder(theme: AppTheme, text: impl Into<SharedString>) -> AnyElement {

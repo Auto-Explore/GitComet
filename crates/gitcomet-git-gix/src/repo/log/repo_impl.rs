@@ -357,16 +357,79 @@ impl GixRepo {
     /// Reads `commit`'s entry of `git log --follow --name-status`: a rename
     /// yields its destination; a plain change yields its path; a deletion (the
     /// followed name was renamed away at `commit`) is resolved to the rename's
-    /// destination via `git diff-tree -M`.
+    /// destination via `git diff-tree -M`. A commit that left the file alone
+    /// has no entry and holds the name an ancestor gave the file.
     pub(super) fn resolve_renamed_path_at_commit(
         &self,
         path: &Path,
         commit: &CommitId,
     ) -> Result<Option<PathBuf>> {
-        match self.followed_names(path)?.status_line(commit.as_ref()) {
+        let names = self.followed_names(path)?;
+        match names.status_line(commit.as_ref()) {
             Some(status_line) => self.interpret_name_status_for_commit(status_line, commit),
-            None => Ok(None),
+            None => self.name_from_followed_ancestor(&names, commit),
         }
+    }
+
+    /// The name the nearest ancestor of `commit` that changed the followed
+    /// file left it with, when `commit`'s tree still holds that name. Newest
+    /// first, so the walk ends at the last change before `commit`.
+    fn name_from_followed_ancestor(
+        &self,
+        names: &super::FollowedNames,
+        commit: &CommitId,
+    ) -> Result<Option<PathBuf>> {
+        // A commit from before the file existed would walk to the root.
+        if !self.tree_may_hold_the_followed_file(names, commit)? {
+            return Ok(None);
+        }
+        let repo = self.repo();
+        let Ok(start) = find_commit_by_id(&repo, commit) else {
+            return Ok(None);
+        };
+        let walk = repo
+            .rev_walk([start.id])
+            .sorting(gix::revision::walk::Sorting::ByCommitTime(
+                gix::traverse::commit::simple::CommitTimeOrder::NewestFirst,
+            ))
+            .all()
+            .map_err(|e| Error::new(ErrorKind::Backend(format!("gix rev_walk: {e}"))))?;
+        for info in walk {
+            let info = info
+                .map_err(|e| Error::new(ErrorKind::Backend(format!("gix rev_walk item: {e}"))))?;
+            let Some(status_line) = names.status_line_of(&info.id) else {
+                continue;
+            };
+            let ancestor = CommitId(info.id.to_string().into());
+            if let Some(name) = self.interpret_name_status_for_commit(status_line, &ancestor)?
+                && self.entry_mode_in_commit_tree(commit, &name).is_some()
+            {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether `commit`'s tree holds a name the walk printed. A deletion
+    /// renamed the file to a name the walk did not print, so it rules
+    /// nothing out.
+    fn tree_may_hold_the_followed_file(
+        &self,
+        names: &super::FollowedNames,
+        commit: &CommitId,
+    ) -> Result<bool> {
+        for status_line in names.status_lines() {
+            if status_line.starts_with('D') {
+                return Ok(true);
+            }
+            for field in status_line.split('\t').skip(1) {
+                let name = name_status_path(field)?;
+                if self.entry_mode_in_commit_tree(commit, &name).is_some() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// Every commit's name-status line for `path` followed from `HEAD`. One

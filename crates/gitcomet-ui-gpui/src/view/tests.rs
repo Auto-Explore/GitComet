@@ -376,6 +376,7 @@ mod nav_timeline;
 mod notifications;
 mod panel_headers;
 mod previews;
+mod repo_tab_status;
 mod repo_tab_tracking;
 mod routing_palette;
 mod selection;

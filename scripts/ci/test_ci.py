@@ -1331,6 +1331,22 @@ class CacheTests(unittest.TestCase):
             step, = [block for block in complete.split("\n      - ") if operation in block]
             self.assertIn("if: always() && env.PRUNE_CACHES == 'true'", step)
 
+    def test_pull_request_workflows_wait_until_a_draft_is_ready(self):
+        gate = "github.event.pull_request.draft != true"
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        gated = set()
+        for path in workflows.glob("*.yml"):
+            triggers, jobs = path.read_text(encoding="utf-8").split("\njobs:\n")
+            if "\n  pull_request:\n" not in triggers:
+                continue
+            gated.add(path.name)
+            self.assertIn("\n    types: [opened, synchronize, reopened, ready_for_review]\n", triggers, path.name)
+            bodies = re.split(r"^  [\w-]+:\n", jobs, flags=re.MULTILINE)[1:]
+            for body in bodies:
+                conditions = re.findall(r"^    if: (.+)$", body, flags=re.MULTILINE)
+                self.assertIn(conditions, ([gate], [f"always() && {gate}"]), path.name)
+        self.assertEqual(gated, {"ci.yml", "deployment-ci.yml"})
+
     def test_build_experiments_are_manual_and_packing_stays_local(self):
         github = Path(__file__).resolve().parents[2] / ".github"
         workflow = (github / "workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
