@@ -9,7 +9,12 @@ pub(super) fn model(host: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
     let focused_refs = repo
         .filter(|repo| !repo.history_state.history_focus.is_empty())
         .map(|repo| crate::view::history_focus::history_focus_count(repo).focused);
-    model_for_scope(repo_id, current_scope, focused_refs)
+    let mut model = model_for_scope(repo_id, current_scope, focused_refs);
+    if let Some(repo) = repo {
+        let hidden = super::history_visibility::section(repo_id, repo.hidden_from_history());
+        model.items.extend(hidden);
+    }
+    model
 }
 
 fn model_for_scope(

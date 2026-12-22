@@ -194,6 +194,12 @@ fn push_view_entries(
     };
     items.extend(super::ref_menu::entries(this, repo_id, extension_target));
     items.push(super::focus::entry(this, repo_id, target.history_focus()));
+    items.push(super::history_visibility::branch_entry(
+        repo_id,
+        repo,
+        target.hidden_branch(),
+        false,
+    ));
     items.push(branch_entry(
         "Copy branch name",
         "icons/copy.svg",

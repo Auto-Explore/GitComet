@@ -7,7 +7,8 @@ use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, App, AvailableSpace, Bounds, Context, Element, ElementId, FontWeight,
     GlobalElementId, HighlightStyle, InspectorElementId, IntoElement, LayoutId, Pixels, Rgba,
-    SharedString, TextAlign, TextStyle, WeakEntity, Window, div, point, px, size,
+    SharedString, StrikethroughStyle, TextAlign, TextStyle, WeakEntity, Window, div, point, px,
+    size,
 };
 use palette::IntoColor;
 use rustc_hash::FxHasher;
@@ -85,6 +86,7 @@ pub struct TruncatedText {
     text_size: AbsoluteLength,
     font_weight: Option<FontWeight>,
     font_family: Option<SharedString>,
+    line_through: bool,
     flex: TruncatedTextFlex,
     truncated: Rc<Cell<bool>>,
 }
@@ -106,6 +108,7 @@ impl TruncatedText {
             text_size: text_size.into(),
             font_weight: None,
             font_family: None,
+            line_through: false,
             flex: TruncatedTextFlex::default(),
             truncated: Rc::default(),
         }
@@ -179,6 +182,11 @@ impl TruncatedText {
         self
     }
 
+    pub fn line_through(mut self, line_through: bool) -> Self {
+        self.line_through = line_through;
+        self
+    }
+
     /// How this text behaves as a flex item on the line that holds it.
     pub fn flex(mut self, flex: TruncatedTextFlex) -> Self {
         self.flex = flex;
@@ -239,6 +247,7 @@ impl TruncatedText {
             text_size: self.text_size,
             font_weight: self.font_weight,
             font_family: self.font_family,
+            line_through: self.line_through,
         };
 
         let mut root = div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap();
@@ -314,6 +323,7 @@ struct TruncatedTextElement {
     text_size: AbsoluteLength,
     font_weight: Option<FontWeight>,
     font_family: Option<SharedString>,
+    line_through: bool,
 }
 
 impl TruncatedTextElement {
@@ -386,6 +396,7 @@ impl Element for TruncatedTextElement {
         // force: a layout measured from the window's root runs after they
         // are gone, and would shape in the window's default face.
         let inherited = window.text_style();
+        let line_through = self.line_through;
 
         let layout_id = window.request_measured_layout(
             Default::default(),
@@ -413,6 +424,12 @@ impl Element for TruncatedTextElement {
                 }
                 #[cfg(any(test, feature = "test-support"))]
                 shaped_families::record(&text, &base_style.font_family);
+                if line_through {
+                    base_style.strikethrough = Some(StrikethroughStyle {
+                        thickness: px(1.0),
+                        color: None,
+                    });
+                }
                 let line = shape_truncated_line_cached_with_path_anchor(
                     window,
                     cx,

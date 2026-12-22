@@ -2687,11 +2687,14 @@ fn remote_menu_offers_to_hide_shown_remotes_and_show_hidden_ones(cx: &mut gpui::
                     assert!(
                         matches!(
                             action.as_ref(),
-                            ContextMenuAction::SetRemoteHistoryVisibility {
+                            ContextMenuAction::SetHistoryVisibility {
                                 repo_id: rid,
-                                remote,
+                                entries,
                                 hidden,
-                            } if *rid == repo_id && remote == name && *hidden == shown
+                            } if *rid == repo_id
+                                && entries.remotes.iter().eq([name])
+                                && entries.branches.is_empty()
+                                && *hidden == shown
                         ),
                         "{name}: choosing it flips the remote's visibility"
                     );

@@ -906,18 +906,17 @@ impl PopoverHost {
                     ignored,
                 });
             }
-            ContextMenuAction::SetRemoteHistoryVisibility {
+            ContextMenuAction::SetHistoryVisibility {
                 repo_id,
-                remote,
+                entries,
                 hidden,
             } => {
                 self.store.dispatch(Msg::UpdateRepositoryPreference {
                     repo_id,
-                    update:
-                        gitcomet_state::model::RepositoryPreferenceUpdate::RemoteHistoryVisibility {
-                            remote,
-                            hidden,
-                        },
+                    update: gitcomet_state::model::RepositoryPreferenceUpdate::HistoryVisibility {
+                        entries,
+                        hidden,
+                    },
                 });
             }
             ContextMenuAction::SetChangeTrackingView { view } => {

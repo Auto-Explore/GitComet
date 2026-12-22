@@ -36,6 +36,7 @@ mod focus;
 mod git_flow;
 mod history_branch_filter;
 mod history_refs;
+mod history_visibility;
 mod large_file;
 mod local_file_link;
 mod mergetool_settings;

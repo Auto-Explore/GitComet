@@ -531,9 +531,9 @@ pub(in crate::view) enum ContextMenuAction {
         hidden: Option<bool>,
         ignored: Option<bool>,
     },
-    SetRemoteHistoryVisibility {
+    SetHistoryVisibility {
         repo_id: RepoId,
-        remote: String,
+        entries: gitcomet_state::model::HiddenFromHistory,
         hidden: bool,
     },
     SetChangeTrackingView {

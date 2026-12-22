@@ -559,3 +559,17 @@ fn sidebar_notify_fingerprint_tracks_the_history_focus() {
         "clearing the focus returns the sidebar to its unfocused painting"
     );
 }
+
+#[test]
+fn sidebar_repaints_when_what_is_hidden_from_history_changes() {
+    let mut state = AppState {
+        repos: vec![repo_state(RepoId(1), "/tmp/repo")],
+        active_repo: Some(RepoId(1)),
+        ..AppState::test_default()
+    };
+    crate::view::test_support::hide_in_history(&mut state.repos[0], Default::default());
+    let initial = SidebarNotifyFingerprint::from_state(&state);
+    let branch = gitcomet_core::hidden_branches::HiddenBranch::branch(None, "wip");
+    crate::view::test_support::hide_in_history(&mut state.repos[0], branch.into());
+    assert_ne!(SidebarNotifyFingerprint::from_state(&state), initial);
+}

@@ -10,6 +10,8 @@ use crate::view::caches::{
     next_history_stash_tip_for_commit_ix, related_commit_contains,
 };
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use crate::view::hidden_from_history::{SHOW_IN_HISTORY, hidden_from_history_note};
+use crate::view::worktree_checkouts::WorktreeHead;
 use gitcomet_state::history_filter::HistoryFilterMsg;
 use gitcomet_state::model::SelectedWorkingTree;
 use rustc_hash::FxHasher;
@@ -169,6 +171,9 @@ struct PendingHistoryReveal {
     repo_id: RepoId,
     commit_id: CommitId,
     fallback_scope: Option<LogScope>,
+    /// What the user hid that keeps this commit's branch out of the log.
+    /// Without it in the shown log, the reveal says so and changes nothing.
+    hidden_by: Option<SharedString>,
     target: HistoryRevealTarget,
 }
 
@@ -196,11 +201,9 @@ impl PendingHistoryReveal {
             return false;
         }
         let hidden = &history.hidden_refs;
-        repo.branches.ready().is_some_and(|branches| {
-            branches.iter().any(|branch| {
-                branch.target == self.commit_id
-                    && !hidden.excludes(format!("refs/heads/{}", branch.name))
-            })
+        repo.history_branches_iter().any(|branch| {
+            branch.target == self.commit_id
+                && !hidden.excludes(format!("refs/heads/{}", branch.name))
         }) || repo.history_remote_branches_iter().any(|branch| {
             branch.target == self.commit_id
                 && !hidden.excludes(format!("refs/remotes/{}/{}", branch.remote, branch.name))
@@ -977,9 +980,7 @@ impl HistoryView {
             repo.history_state.history_scope.hash(&mut hasher);
             repo.head_branch_rev.hash(&mut hasher);
             repo.detached_head_commit.hash(&mut hasher);
-            repo.branches_rev.hash(&mut hasher);
-            repo.remote_branches_rev.hash(&mut hasher);
-            repo.history_hidden_remotes().hash(&mut hasher);
+            HistoryBranchesKey::of(repo).hash(&mut hasher);
             if show_history_tags {
                 repo.tags_rev.hash(&mut hasher);
             }
@@ -1399,8 +1400,7 @@ impl HistoryView {
             base_request: self.history_base_cache_request_for_repo(repo, page),
             head_branch_rev: repo.head_branch_rev,
             detached_head_commit: lane_colors::detached_head(repo).cloned(),
-            branches_rev: repo.branches_rev,
-            remote_branches: HistoryRemoteBranchesKey::of(repo),
+            branches: HistoryBranchesKey::of(repo),
             tags_rev: if self.history_show_tags {
                 repo.tags_rev
             } else {
@@ -1420,13 +1420,41 @@ impl HistoryView {
             repo_id,
             commit_id,
             fallback_scope,
+            None,
             HistoryRevealTarget::Commit,
             cx,
         );
     }
 
-    /// Reveal tag `name`'s commit in any branch's history, and say so when no
-    /// branch reaches it.
+    /// Reveal the tip of `branch`. One the user hid is not looked for outside
+    /// the shown log: no mode shows it.
+    pub(in crate::view) fn request_reveal_branch(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        branch: &BranchMenuTarget,
+        fallback_scope: Option<LogScope>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.request_reveal_commit_inner(
+            repo_id,
+            commit_id,
+            fallback_scope,
+            self.branch_hidden_by(repo_id, branch),
+            HistoryRevealTarget::Commit,
+            cx,
+        );
+    }
+
+    fn branch_hidden_by(&self, repo_id: RepoId, branch: &BranchMenuTarget) -> Option<SharedString> {
+        let repo = self.state.repos.iter().find(|repo| repo.id == repo_id)?;
+        let (remote, name) = branch.parts();
+        let hidden_by = repo.branch_hidden_by(remote, name)?;
+        Some(SharedString::new(hidden_by.label()))
+    }
+
+    /// Reveal tag `name`'s commit in any shown branch's history, and say so when
+    /// none reaches it.
     pub(in crate::view) fn request_reveal_tag(
         &mut self,
         repo_id: RepoId,
@@ -1438,6 +1466,7 @@ impl HistoryView {
             repo_id,
             commit_id,
             Some(LogScope::AllBranches),
+            None,
             HistoryRevealTarget::Tag(name),
             cx,
         );
@@ -1478,9 +1507,20 @@ impl HistoryView {
             WorktreeRevealTarget::Commit {
                 head,
                 fallback_scope,
-            } => self.request_reveal_commit(repo_id, head, fallback_scope, cx),
+            } => match self.worktree_branch(repo_id, &path) {
+                Some(branch) => {
+                    self.request_reveal_branch(repo_id, head, &branch, fallback_scope, cx)
+                }
+                None => self.request_reveal_commit(repo_id, head, fallback_scope, cx),
+            },
             WorktreeRevealTarget::Nothing => {}
         }
+    }
+
+    fn worktree_branch(&self, repo_id: RepoId, path: &std::path::Path) -> Option<BranchMenuTarget> {
+        WorktreeHead::at(&self.state, repo_id, path)?
+            .branch()
+            .map(|name| BranchMenuTarget::local(name.clone()))
     }
 
     /// Select the pinned uncommitted-changes row at the top of the log.
@@ -1520,10 +1560,14 @@ impl HistoryView {
             repo_id,
             path: worktree_path.clone(),
         });
+        let hidden_by = self
+            .worktree_branch(repo_id, &worktree_path)
+            .and_then(|branch| self.branch_hidden_by(repo_id, &branch));
         self.request_reveal_commit_inner(
             repo_id,
             commit_id,
             fallback_scope,
+            hidden_by,
             HistoryRevealTarget::LinkedWorktree(worktree_path),
             cx,
         );
@@ -1534,6 +1578,7 @@ impl HistoryView {
         repo_id: RepoId,
         commit_id: CommitId,
         fallback_scope: Option<LogScope>,
+        hidden_by: Option<SharedString>,
         target: HistoryRevealTarget,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -1542,7 +1587,8 @@ impl HistoryView {
         let next = PendingHistoryReveal {
             repo_id,
             commit_id,
-            fallback_scope,
+            fallback_scope: fallback_scope.filter(|_| hidden_by.is_none()),
+            hidden_by,
             target,
         };
         if self.pending_history_reveal.as_ref() != Some(&next) {
@@ -1904,13 +1950,20 @@ impl HistoryView {
         );
     }
 
-    /// Say why a tag's reveal found no row: the log shows branches, and no
-    /// branch reaches this tag's commit.
-    fn note_tag_not_in_log(&self, tag: &str, cx: &mut gpui::Context<Self>) {
-        let note = format!(
-            "Tag {tag} is on no branch, so the log cannot show it. \
-             Focus the tag to see its history."
-        );
+    /// Say why a reveal found no row: the user hid its branch, or it aimed at
+    /// a tag that no shown branch reaches.
+    fn note_not_in_log(&self, pending: &PendingHistoryReveal, cx: &mut gpui::Context<Self>) {
+        let note = match (&pending.hidden_by, &pending.target) {
+            (Some(hidden_by), _) => format!(
+                "{} To show it, right-click it and choose {SHOW_IN_HISTORY}.",
+                hidden_from_history_note(hidden_by)
+            ),
+            (None, HistoryRevealTarget::Tag(tag)) => format!(
+                "Tag {tag} is on no branch shown in the history graph. \
+                 Focus the tag to see its history."
+            ),
+            (None, _) => return,
+        };
         // Deferred: this runs while the root may be updating this pane.
         let root = self.root_view.clone();
         cx.defer(move |cx| {
@@ -2065,10 +2118,8 @@ impl HistoryView {
         {
             return;
         }
-        if decision.not_found
-            && let HistoryRevealTarget::Tag(tag) = &pending.target
-        {
-            self.note_tag_not_in_log(tag, cx);
+        if decision.not_found {
+            self.note_not_in_log(&pending, cx);
         }
 
         match (&pending.target, decision.select_commit) {
@@ -2631,10 +2682,7 @@ impl HistoryView {
             Loadable::Ready(h) => Some(h.clone()),
             _ => None,
         };
-        let branches = match &repo.branches {
-            Loadable::Ready(b) => Arc::clone(b),
-            _ => Arc::new(Vec::new()),
-        };
+        let branches = repo.history_branches();
         let remote_branches = repo.history_remote_branches();
         let tags = if self.history_show_tags {
             match &repo.tags {

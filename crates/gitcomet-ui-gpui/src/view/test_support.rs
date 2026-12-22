@@ -96,12 +96,25 @@ pub(in crate::view) fn marker_tick_centers(
 /// Hides `remotes` from the history graph, as the repository's shared
 /// preferences would after the menu toggle.
 pub(crate) fn hide_remotes_in_history(repo: &mut RepoState, remotes: &[&str]) {
+    hide_in_history(
+        repo,
+        gitcomet_state::model::HiddenFromHistory {
+            remotes: remotes.iter().map(|remote| remote.to_string()).collect(),
+            ..Default::default()
+        },
+    );
+}
+
+pub(crate) fn hide_in_history(
+    repo: &mut RepoState,
+    hidden_from_history: gitcomet_state::model::HiddenFromHistory,
+) {
     repo.shared_preferences = Some(gitcomet_state::model::RepositoryPreferencesSnapshot {
         key: gitcomet_state::model::RepositoryKey::Worktree(repo.spec.workdir.clone()),
         revision: 1,
         preferences: Arc::new(gitcomet_state::model::SharedRepositoryPreferences {
             history_mode: repo.history_state.history_scope,
-            history_hidden_remotes: remotes.iter().map(|remote| remote.to_string()).collect(),
+            hidden_from_history,
             ..Default::default()
         }),
     });

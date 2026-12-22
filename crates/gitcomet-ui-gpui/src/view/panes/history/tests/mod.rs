@@ -377,8 +377,7 @@ fn lane_branch_labels(
         head_branch_rev: 0,
         detached_head_commit: None,
         head_branch_target: None,
-        branches_rev: 0,
-        remote_branches: Default::default(),
+        branches: Default::default(),
         stashes_rev: 0,
         graph_style: Default::default(),
     };
@@ -397,8 +396,7 @@ fn lane_branch_labels(
             base_request,
             head_branch_rev: 0,
             detached_head_commit: None,
-            branches_rev: 0,
-            remote_branches: Default::default(),
+            branches: Default::default(),
             tags_rev: 0,
         },
         &page,
@@ -439,6 +437,7 @@ mod columns;
 mod comparison_mark;
 mod find;
 mod graph_gradient;
+mod hidden_branches;
 mod host_reveal;
 mod interaction;
 mod lane_attribution;

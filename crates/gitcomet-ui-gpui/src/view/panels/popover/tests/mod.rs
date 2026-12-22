@@ -113,6 +113,7 @@ mod git_flow;
 mod git_flow_finish;
 mod git_flow_undo;
 mod git_flow_update;
+mod history_visibility;
 mod interaction;
 mod layout;
 mod menu_models;

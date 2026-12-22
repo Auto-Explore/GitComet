@@ -1242,6 +1242,7 @@ fn a_new_paged_selection_cancels_the_old_reveal_before_a_row_arrives(
                 repo_id: RepoId(1),
                 commit_id: fixture.commits[4].id.clone(),
                 fallback_scope: None,
+                hidden_by: None,
                 target: HistoryRevealTarget::Commit,
             });
             history.history_select_adjacent_commit(1, cx);

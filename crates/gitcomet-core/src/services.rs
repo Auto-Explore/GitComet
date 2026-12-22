@@ -1,6 +1,7 @@
 use crate::conflict_session::ConflictSession;
 use crate::domain::*;
 use crate::error::{Error, ErrorKind};
+use crate::hidden_branches::HiddenBranches;
 use crate::text_format::TextAttributes;
 use std::path::Path;
 use std::path::PathBuf;
@@ -793,7 +794,7 @@ pub trait GitRepository: Send + Sync {
         cancellation: &CancellationToken,
     ) -> Result<Arc<[Arc<str>]>> {
         let _ = focus;
-        refuse_hidden_remotes(walk)?;
+        refuse_hidden_branches(walk)?;
         let mode = walk.mode();
         let mut authors = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -871,7 +872,7 @@ pub trait GitRepository: Send + Sync {
         on_chunk: &mut dyn FnMut(LogChunk),
     ) -> Result<HistoryReadResult> {
         let _ = focus;
-        refuse_hidden_remotes(walk)?;
+        refuse_hidden_branches(walk)?;
         let mode = walk.mode();
         let page = match request {
             HistoryReadRequest::Page {
@@ -2900,7 +2901,7 @@ fn prefix_covers(sorted: &[Arc<str>], name: &[u8]) -> bool {
         || listed(name)
 }
 
-/// What a history walk starts from: its mode, and the remotes and ref
+/// What a history walk starts from: its mode, and the remotes, branches and ref
 /// namespaces an all-branches walk leaves out. A hidden remote's refs are the
 /// remote-tracking refs its fetch refspecs write, unless a shown remote's
 /// refspecs write them too. Other modes walk only HEAD, so they hide nothing.
@@ -2908,6 +2909,7 @@ fn prefix_covers(sorted: &[Arc<str>], name: &[u8]) -> bool {
 pub struct HistoryWalk {
     mode: HistoryMode,
     hidden_remotes: Arc<[Arc<str>]>,
+    hidden_branches: HiddenBranches,
     hidden_refs: HistoryRefFilter,
 }
 
@@ -2927,8 +2929,18 @@ impl HistoryWalk {
         Self {
             mode,
             hidden_remotes: hidden.into(),
+            hidden_branches: HiddenBranches::default(),
             hidden_refs: HistoryRefFilter::default(),
         }
+    }
+
+    /// Leaves `branches` out of an all-branches walk. A remote branch is found
+    /// through its remote's fetch refspecs, as a hidden remote's are.
+    pub fn with_hidden_branches(mut self, branches: HiddenBranches) -> Self {
+        if self.mode.is_all_branches() {
+            self.hidden_branches = branches;
+        }
+        self
     }
 
     /// Leaves `filter`'s namespaces out of an all-branches walk. Backends
@@ -2948,6 +2960,10 @@ impl HistoryWalk {
     /// Sorted remote names.
     pub fn hidden_remotes(&self) -> &[Arc<str>] {
         &self.hidden_remotes
+    }
+
+    pub fn hidden_branches(&self) -> &HiddenBranches {
+        &self.hidden_branches
     }
 
     pub fn hidden_refs(&self) -> &HistoryRefFilter {
@@ -2985,10 +3001,10 @@ impl RepositoryOptions {
     }
 }
 
-fn refuse_hidden_remotes(walk: &HistoryWalk) -> Result<()> {
-    if !walk.hidden_remotes().is_empty() {
+fn refuse_hidden_branches(walk: &HistoryWalk) -> Result<()> {
+    if !walk.hidden_remotes().is_empty() || !walk.hidden_branches().is_empty() {
         return Err(Error::new(ErrorKind::Unsupported(
-            "hiding remotes from history is not supported by this backend",
+            "hiding remotes or branches from history is not supported by this backend",
         )));
     }
     Ok(())

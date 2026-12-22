@@ -4,7 +4,7 @@ use super::{CommitSignatureMap, Loadable, RepoState, Shared};
 use gitcomet_core::domain::*;
 use gitcomet_core::services::{CancellationToken, HistoryRefFilter, HistoryWalk};
 use rustc_hash::FxHashSet;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -771,44 +771,15 @@ impl RepoState {
         self.history_state.log_scan_progress = scanned;
     }
 
-    /// Remotes the history graph leaves out, from the shared repository
-    /// preferences.
-    pub fn history_hidden_remotes(&self) -> &BTreeSet<String> {
-        static NONE: BTreeSet<String> = BTreeSet::new();
-        self.shared_preferences.as_ref().map_or(&NONE, |snapshot| {
-            &snapshot.preferences.history_hidden_remotes
-        })
-    }
-
-    /// The remote branches the history graph shows: the loaded ones, without
-    /// the hidden remotes'.
-    pub fn history_remote_branches_iter(&self) -> impl Iterator<Item = &RemoteBranch> {
-        let hidden = self.history_hidden_remotes();
-        self.remote_branches
-            .ready()
-            .into_iter()
-            .flat_map(|branches| branches.iter())
-            .filter(move |branch| !hidden.contains(&branch.remote))
-    }
-
-    /// [`Self::history_remote_branches_iter`] as an owned list, shared with the
-    /// loaded one while nothing is hidden.
-    pub fn history_remote_branches(&self) -> Shared<Vec<RemoteBranch>> {
-        match &self.remote_branches {
-            Loadable::Ready(branches) if self.history_hidden_remotes().is_empty() => {
-                Shared::clone(branches)
-            }
-            _ => Shared::new(self.history_remote_branches_iter().cloned().collect()),
-        }
-    }
-
-    /// What the history pane walks: its mode, without the hidden remotes and
-    /// ref namespaces.
+    /// What the history pane walks: its mode, without the hidden remotes,
+    /// branches and ref namespaces.
     pub fn history_walk(&self) -> HistoryWalk {
+        let hidden = self.hidden_from_history();
         HistoryWalk::new(
             self.history_state.history_scope,
-            self.history_hidden_remotes().iter().map(String::as_str),
+            hidden.remotes.iter().map(String::as_str),
         )
+        .with_hidden_branches(hidden.branches.clone())
         .with_hidden_refs(self.history_state.hidden_refs.clone())
     }
 

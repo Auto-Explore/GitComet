@@ -6,6 +6,7 @@ use super::*;
 use gitcomet_core::domain::{
     Branch, BranchPublication, LogPage, LogScope, RemoteBranch, StashEntry, Tag,
 };
+use gitcomet_state::model::HiddenFromHistory;
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 use std::cell::{Cell, RefCell};
@@ -61,15 +62,14 @@ impl HistoryGraphStyle {
         repo: &RepoState,
         colors: &lane_colors::BranchLaneColors,
     ) -> Self {
-        let branches = repo
-            .branches
-            .ready()
-            .map_or(&[][..], |branches| branches.as_slice());
         let remotes = repo
             .remote_branches
             .ready()
             .map_or(&[][..], |remotes| remotes.as_slice());
-        let mut tips = colors.tip_colors(branches, repo.history_remote_branches_iter());
+        let mut tips = colors.tip_colors(
+            repo.history_branches_iter(),
+            repo.history_remote_branches_iter(),
+        );
         tips.worktree = colors.current_worktree(repo);
         Self::new(remotes, tips)
     }
@@ -124,26 +124,47 @@ pub(super) struct HistoryBaseCacheRequest {
     pub(super) head_branch_rev: u64,
     pub(super) detached_head_commit: Option<CommitId>,
     pub(super) head_branch_target: Option<CommitId>,
-    pub(super) branches_rev: u64,
-    pub(super) remote_branches: HistoryRemoteBranchesKey,
+    pub(super) branches: HistoryBranchesKey,
     pub(super) stashes_rev: u64,
     pub(super) graph_style: Arc<HistoryGraphStyle>,
 }
 
-/// The remote branches the graph shows: the loaded list's revision and the
-/// remotes hidden from the history.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct HistoryRemoteBranchesKey {
-    pub(super) rev: u64,
-    pub(super) hidden: std::collections::BTreeSet<String>,
+/// The branches the graph names: both loaded lists, and what decides which of
+/// their hidden branches it still shows.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub(super) struct HistoryBranchesKey {
+    pub(super) local_rev: u64,
+    pub(super) remote_rev: u64,
+    pub(super) hidden: HiddenFromHistory,
+    pub(super) head_branch: Option<String>,
+    pub(super) focus: gitcomet_core::domain::HistoryFocusSet,
 }
 
-impl HistoryRemoteBranchesKey {
+impl HistoryBranchesKey {
     pub(super) fn of(repo: &RepoState) -> Self {
         Self {
-            rev: repo.remote_branches_rev,
-            hidden: repo.history_hidden_remotes().clone(),
+            local_rev: repo.branches_rev,
+            remote_rev: repo.remote_branches_rev,
+            hidden: repo.hidden_from_history().clone(),
+            head_branch: repo.head_branch.ready().cloned(),
+            focus: repo.history_state.history_focus.clone(),
         }
+    }
+
+    /// `*self == Self::of(repo)`, without the copies.
+    pub(super) fn is_of(&self, repo: &RepoState) -> bool {
+        let Self {
+            local_rev,
+            remote_rev,
+            hidden,
+            head_branch,
+            focus,
+        } = self;
+        *local_rev == repo.branches_rev
+            && *remote_rev == repo.remote_branches_rev
+            && hidden == repo.hidden_from_history()
+            && head_branch.as_ref() == repo.head_branch.ready()
+            && *focus == repo.history_state.history_focus
     }
 }
 
@@ -153,8 +174,7 @@ pub(super) struct HistoryDecorationCacheRequest {
     pub(super) base_request: HistoryBaseCacheRequest,
     pub(super) head_branch_rev: u64,
     pub(super) detached_head_commit: Option<CommitId>,
-    pub(super) branches_rev: u64,
-    pub(super) remote_branches: HistoryRemoteBranchesKey,
+    pub(super) branches: HistoryBranchesKey,
     pub(super) tags_rev: u64,
 }
 

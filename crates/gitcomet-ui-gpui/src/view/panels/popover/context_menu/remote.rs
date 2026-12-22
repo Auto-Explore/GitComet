@@ -3,7 +3,6 @@ use gitcomet_core::permalink;
 
 pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextMenuModel {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-    let shown_in_history = !repo.is_some_and(|repo| repo.history_hidden_remotes().contains(name));
     let remote_url = repo
         .and_then(|repo| repo.remotes.ready())
         .and_then(|remotes| remotes.iter().find(|remote| remote.name == name))
@@ -33,22 +32,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
         });
     }
     items.push(ContextMenuItem::Separator);
-    let (history_label, history_icon) = if shown_in_history {
-        ("Hide from history graph", "icons/eye_off.svg")
-    } else {
-        ("Show in history graph", "icons/eye.svg")
-    };
-    items.push(ContextMenuItem::Entry {
-        label: history_label.into(),
-        icon: Some(history_icon.into()),
-        shortcut: None,
-        disabled_reason: None,
-        action: Box::new(ContextMenuAction::SetRemoteHistoryVisibility {
-            repo_id,
-            remote: name.to_owned(),
-            hidden: shown_in_history,
-        }),
-    });
+    items.push(super::history_visibility::remote_entry(repo_id, repo, name));
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
         label: "Fetch".into(),
