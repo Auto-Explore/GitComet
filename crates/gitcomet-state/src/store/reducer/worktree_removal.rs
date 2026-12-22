@@ -2,7 +2,7 @@
 //! deleting the branch the user asked to remove with the worktree.
 
 use super::prepared::ReducerInputs;
-use crate::model::{AppState, ForceRemoveWorktreePrompt, RepoId};
+use crate::model::{AppNotificationKind, AppState, ForceRemoveWorktreePrompt, RepoId};
 use crate::msg::{Effect, RepoCommandEffect, RepoCommandKind, WorktreeRemoval};
 use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
 use gitcomet_core::services::CommandOutput;
@@ -66,6 +66,49 @@ pub(super) fn settle(
 pub(super) fn acknowledge(state: &mut AppState, ids: &[u64]) -> Vec<Effect> {
     state.worktree_removals.acknowledge(ids);
     Vec::new()
+}
+
+/// With its tab closed, nothing else says how a removal ended: the failure has
+/// no repository to report to, and the branch delete that follows cannot run.
+pub(super) fn report_without_repository(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    command: &RepoCommandKind,
+    result: &Result<CommandOutput, Error>,
+) {
+    let (RepoCommandKind::RemoveWorktree {
+        path,
+        delete_branch,
+    }
+    | RepoCommandKind::ForceRemoveWorktree {
+        path,
+        delete_branch,
+    }) = command
+    else {
+        return;
+    };
+    if state.repos.iter().any(|repo| repo.id == repo_id) {
+        return;
+    }
+    let (kind, message) = match (result, delete_branch) {
+        (Err(error), _) => (
+            AppNotificationKind::Error,
+            super::util::format_failure_summary(
+                &format!("Removing the worktree at {}", path.display()),
+                error,
+            ),
+        ),
+        (Ok(_), Some(branch)) => (
+            AppNotificationKind::Warning,
+            format!(
+                "The worktree at {} was removed, but the branch '{branch}' was not deleted: its repository tab was closed.",
+                path.display()
+            ),
+        ),
+        (Ok(_), None) => return,
+    };
+    super::util::push_notification(inputs, state, kind, message);
 }
 
 /// A plain removal Git refused for a reason `--force` overrides.

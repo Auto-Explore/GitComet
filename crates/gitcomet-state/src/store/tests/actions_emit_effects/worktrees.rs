@@ -790,6 +790,67 @@ fn a_worktree_removal_outlives_the_tab_that_asked_for_it() {
     );
 }
 
+/// The removal a closed tab asked for still ends somewhere the user sees.
+#[test]
+fn a_removal_that_ends_after_its_tab_closed_reports_what_was_left_undone() {
+    use crate::model::AppNotificationKind::{Error as Failed, Warning};
+    let removal = |delete_branch: Option<&str>| RepoCommandKind::RemoveWorktree {
+        path: PathBuf::from("/tmp/feature"),
+        delete_branch: delete_branch.map(str::to_owned),
+    };
+    let removed = || {
+        Ok(CommandOutput::empty_success(
+            "git worktree remove /tmp/feature",
+        ))
+    };
+    let notices = |tab_open: bool,
+                   command: RepoCommandKind,
+                   result: std::result::Result<CommandOutput, Error>| {
+        let mut state = state_with_origin_repo();
+        if !tab_open {
+            state.repos.clear();
+        }
+        finish_removal(&mut state, command, result);
+        state
+            .notifications
+            .iter()
+            .map(|notice| (notice.kind, notice.message.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        notices(false, removal(Some("topic")), removed()),
+        [(
+            Warning,
+            "The worktree at /tmp/feature was removed, but the branch 'topic' was not deleted: its repository tab was closed.".to_string()
+        )]
+    );
+    let refused = notices(
+        false,
+        removal(None),
+        Err(removal_blocked_by_submodules("/tmp/feature")),
+    );
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].0, Failed);
+    assert!(
+        refused[0]
+            .1
+            .starts_with("Removing the worktree at /tmp/feature failed:\n\n"),
+        "{refused:?}"
+    );
+
+    assert_eq!(notices(false, removal(None), removed()), []);
+    assert_eq!(notices(true, removal(Some("topic")), removed()), []);
+    assert_eq!(
+        notices(
+            true,
+            removal(None),
+            Err(removal_blocked_by_submodules("/tmp/feature"))
+        ),
+        []
+    );
+}
+
 /// The prompt keeps the removal as data: a path ending in a space is still
 /// the one forced, and the branch ticked in the first dialog still goes.
 #[test]

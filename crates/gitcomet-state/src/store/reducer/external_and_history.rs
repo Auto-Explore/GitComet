@@ -919,6 +919,16 @@ pub(super) fn branch_not_fully_merged(
 ) -> Vec<Effect> {
     if state.repos.iter().any(|repo| repo.id == repo_id) {
         super::force_offers::offer_branch_delete(state, repo_id, name);
+    } else {
+        // No tab is left to hold the offer.
+        super::util::push_notification(
+            inputs,
+            state,
+            crate::model::AppNotificationKind::Warning,
+            format!(
+                "The branch '{name}' was not deleted: it is not fully merged, and its repository tab was closed."
+            ),
+        );
     }
     finish_repo_action(
         inputs,

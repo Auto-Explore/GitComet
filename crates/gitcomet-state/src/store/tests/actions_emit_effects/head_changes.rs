@@ -1309,3 +1309,30 @@ fn stash_branch_clears_stale_force_push_lease_and_recent_messages() {
     ));
     assert_eq!(state.repos[0].local_actions_in_flight, 1);
 }
+
+#[test]
+fn an_unmerged_refusal_after_its_tab_closed_is_reported_instead_of_offered() {
+    let mut state = AppState::test_default();
+    reduce(
+        &mut RepositoryRuntimes::default(),
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::BranchNotFullyMerged {
+            repo_id: RepoId(1),
+            name: "topic".to_string(),
+        }),
+    );
+    assert!(state.force_delete_branch_prompts.is_empty());
+    let notices: Vec<_> = state
+        .notifications
+        .iter()
+        .map(|notice| (notice.kind, notice.message.as_str()))
+        .collect();
+    assert_eq!(
+        notices,
+        [(
+            crate::model::AppNotificationKind::Warning,
+            "The branch 'topic' was not deleted: it is not fully merged, and its repository tab was closed."
+        )]
+    );
+}
