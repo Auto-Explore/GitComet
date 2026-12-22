@@ -1159,3 +1159,33 @@ fn rows_split_by_html_leave_no_edge_spaces() {
     let doc = parse("Some text <p>x</p> more\n");
     assert_eq!(row_texts(&doc), vec!["Some text", "x", "more"]);
 }
+
+/// The opening tag's quoted attributes are not where the block ends: the
+/// closing tag was found inside them, before the tag's own end, and the body
+/// between the two was a reversed range.
+#[test]
+fn html_preformatted_block_with_a_close_tag_in_an_attribute_keeps_its_body() {
+    for source in [
+        "<pre title=\"</pre>\">code</pre>\n",
+        "<div>\n<pre title=\"</pre>\">code</pre>\n</div>\n",
+    ] {
+        let doc = parse(source);
+        let code: Vec<&str> = doc
+            .rows
+            .iter()
+            .filter(|row| matches!(row.kind, MarkdownPreviewRowKind::CodeLine { .. }))
+            .map(|row| row.text.as_ref())
+            .collect();
+        assert_eq!(code, ["code"], "{source:?}");
+    }
+}
+
+#[test]
+fn html_preformatted_block_with_an_unclosed_quote_does_not_panic() {
+    for source in [
+        "<pre class=\"x></pre>\n",
+        "<pre class=\"x>\n\ncode\n</pre>\n",
+    ] {
+        parse(source);
+    }
+}

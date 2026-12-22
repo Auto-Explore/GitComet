@@ -62,10 +62,14 @@ impl Flattener<'_> {
             pending
         } else {
             self.split_row_at(block.source_range(0..0).start)?;
-            PendingHtmlPre {
-                block: block.slice(0..block.text.len()),
-                scanned: 0,
-            }
+            let block = block.slice(0..block.text.len());
+            // The closing tag is looked for after the opening one, whose
+            // quoted attributes may hold the text `</pre`.
+            let scanned = match html_tokens(&block.text).next() {
+                Some(HtmlToken::Tag(open)) => open.end,
+                _ => 0,
+            };
+            PendingHtmlPre { block, scanned }
         };
         let Some(closing) = pre_end(&pending.block.text, pending.scanned) else {
             pending.scanned = pending
@@ -94,7 +98,9 @@ impl Flattener<'_> {
         let Some(HtmlToken::Tag(open)) = html_tokens(&block.text).next() else {
             return Some(());
         };
-        let mut body = open.end..end;
+        // An opening tag that never closes, or whose end moved as the block
+        // grew, can reach past `end`; the body is then empty.
+        let mut body = open.end.min(end)..end;
         let mut language = None;
         let mut raw = &block.text[body.clone()];
         let after_whitespace = raw.trim_ascii_start();
