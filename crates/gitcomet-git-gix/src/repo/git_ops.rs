@@ -10,7 +10,8 @@ use crate::refs::files::{cached_commit_id, try_collect_loose_local_branches_fast
 use crate::util::GitOutput;
 use crate::util::{bytes_to_text_preserving_utf8, run_git_capture, run_git_raw_output};
 use gitcomet_core::domain::{
-    Branch, BranchPublication, CommitId, HeadTracking, RefMetadata, Upstream, UpstreamDivergence,
+    Branch, BranchPublication, CommitId, DIVERGENCE_COUNT_CAP, HeadTracking, RefMetadata, Upstream,
+    UpstreamDivergence,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -609,8 +610,6 @@ fn count_unique_commits(
     }
     Ok(count)
 }
-
-const DIVERGENCE_COUNT_CAP: usize = 100_000;
 
 impl GixRepo {
     pub(super) fn ref_divergence_impl(

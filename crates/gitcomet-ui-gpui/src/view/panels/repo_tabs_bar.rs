@@ -7,7 +7,7 @@ use crate::view::lane_colors::{
     BranchLaneColors, BranchLaneColorsCache, LaneTone, SelectedLaneColors, detached_head, lane_rgba,
 };
 use crate::view::repository_names;
-use gitcomet_core::domain::HeadTracking;
+use gitcomet_core::domain::{DIVERGENCE_COUNT_CAP, HeadTracking};
 use gitcomet_extension_api::RepositoryTabEdge;
 use gitcomet_state::model::RepoTrackingState;
 use gitcomet_state::msg::RepoTabSource;
@@ -735,6 +735,7 @@ impl RepoTabsBarView {
                 let upstream = format!("{}/{}", upstream.remote, upstream.branch);
                 let commits = |count: usize| match count {
                     1 => "1 commit".to_owned(),
+                    DIVERGENCE_COUNT_CAP => format!("at least {count} commits"),
                     count => format!("{count} commits"),
                 };
                 match divergence.map(|divergence| (divergence.ahead, divergence.behind)) {
@@ -2364,6 +2365,12 @@ mod tests {
                 3,
                 RepositoryTracking::Diverged,
                 "main is 3 commits behind and 2 commits ahead of origin/main.",
+            ),
+            (
+                100_000,
+                99_999,
+                RepositoryTracking::Diverged,
+                "main is 99999 commits behind and at least 100000 commits ahead of origin/main.",
             ),
         ] {
             repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {

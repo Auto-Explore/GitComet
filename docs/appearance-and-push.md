@@ -140,9 +140,11 @@ branch and its upstream differ.
 | **↓↑** | Commits wait on both sides. |
 
 Counts above 99 show as **99+**. Hover the tab to see the branch, its
-upstream and the exact counts. A branch that is up to date, a detached HEAD
-and a branch without an upstream keep the initials. While a tab shows its
-loading spinner or its missing-folder warning, that takes the mark's place.
+upstream and the counts in each direction. GitComet stops counting at
+100,000 commits per direction and shows that count as a lower bound.
+A branch that is up to date, a detached HEAD and a branch without an
+upstream keep the initials. While a tab shows its loading spinner or its
+missing-folder warning, that takes the mark's place.
 
 Every tab is marked, selected or not. The selected tab is open and keeps
 its own mark current. GitComet reads each other restored tab once when the
