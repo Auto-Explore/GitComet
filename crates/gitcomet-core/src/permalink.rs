@@ -91,7 +91,8 @@ pub fn branch_exists_on_permalink_remote(
 /// e.g. `https://github.com/Auto-Explore/GitComet/blob/<ref>/src/main.rs` or
 /// `https://dev.azure.com/…/_git/repo?path=/src/main.rs&version=GB<ref>`.
 /// The path must be repository-relative; backslashes and URL-unsafe characters
-/// are normalized/percent-encoded.
+/// are normalized/percent-encoded. URL-unsafe characters in the reference are
+/// percent-encoded too: a branch may be named `fix/#123`.
 pub fn file_permalink(
     remotes: &[Remote],
     ssh: &SshConfig,
@@ -105,13 +106,14 @@ pub fn file_permalink(
         return None;
     }
     let encoded_path = encode_path(path);
+    let encoded_ref = encode_path(reference);
     Some(match base.kind {
         ForgeKind::GitHub | ForgeKind::Generic => {
-            format!("{}/blob/{reference}/{encoded_path}", base.web_root)
+            format!("{}/blob/{encoded_ref}/{encoded_path}", base.web_root)
         }
-        ForgeKind::GitLab => format!("{}/-/blob/{reference}/{encoded_path}", base.web_root),
+        ForgeKind::GitLab => format!("{}/-/blob/{encoded_ref}/{encoded_path}", base.web_root),
         ForgeKind::Bitbucket => {
-            format!("{}/src/{reference}/{encoded_path}", base.web_root)
+            format!("{}/src/{encoded_ref}/{encoded_path}", base.web_root)
         }
         ForgeKind::Gitea => {
             // Gitea's canonical file URL distinguishes branches (`src/branch`)
@@ -122,7 +124,7 @@ pub fn file_permalink(
                 "branch"
             };
             format!(
-                "{}/src/{ref_kind}/{reference}/{encoded_path}",
+                "{}/src/{ref_kind}/{encoded_ref}/{encoded_path}",
                 base.web_root
             )
         }
@@ -130,16 +132,15 @@ pub fn file_permalink(
             // CodeCommit browses branches via `refs/heads/…` and commits by
             // their id, with `--` separating the reference from the path.
             let browse_ref = if is_full_sha(reference) {
-                reference.to_string()
+                encoded_ref
             } else {
-                format!("refs/heads/{reference}")
+                format!("refs/heads/{encoded_ref}")
             };
             format!("{}/browse/{browse_ref}/--/{encoded_path}", base.web_root)
         }
         ForgeKind::AzureDevOps => {
             // Azure DevOps addresses the version in a query parameter and
             // needs to know whether the reference is a branch or a commit.
-            let encoded_ref = encode_path(reference);
             let version = if is_full_sha(reference) {
                 format!("GC{encoded_ref}")
             } else {
