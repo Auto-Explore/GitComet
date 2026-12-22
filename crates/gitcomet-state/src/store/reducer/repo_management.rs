@@ -365,6 +365,7 @@ pub(in crate::store) fn park_repository(repo: &mut RepoState, repos: &mut Reposi
     repos.defer_data_release((
         repo.history_state.indexed.clone(),
         repo.history_state.find.clone(),
+        repo.history_state.containing_refs.answer.clone(),
         repo.history_state.commit_signatures.clone(),
         repo.history_state.log.clone(),
         repo.history_state.retained_log_while_loading.clone(),
@@ -390,6 +391,7 @@ pub(in crate::store) fn park_repository(repo: &mut RepoState, repos: &mut Reposi
     repo.backend_parked = repo.repository_mode.is_some() || repos.has_repository(&repo.id);
     repo.history_state.indexed.reset_query();
     repo.history_state.find.close();
+    repo.history_state.containing_refs.reset();
     repo.clear_commit_signatures();
     repo.set_log(Loadable::NotLoaded);
     repo.history_state.retained_log_while_loading = None;

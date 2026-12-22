@@ -3,6 +3,7 @@
 
 #[cfg(feature = "benchmarks")]
 pub mod benchmarks;
+pub mod containing_refs;
 pub mod diff_session;
 pub mod explorer;
 pub mod history_authors;

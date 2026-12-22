@@ -31,6 +31,7 @@ crates/gitcomet-git-gix/src/util/trace2.rs identifier 2 Git trace2 and LFS progr
 crates/gitcomet-state/src/history_find.rs identifier 1 worker thread name (profiler attribution)
 crates/gitcomet-state/src/session/mod.rs identifier 2 session path encoding markers (file format)
 crates/gitcomet-state/src/store/effects/clone.rs identifier 1 LFS clone progress temporary file prefix
+crates/gitcomet-state/src/store/effects/containing_refs.rs identifier 1 worker thread name (profiler attribution)
 crates/gitcomet-state/src/store/effects/history_authors.rs identifier 1 worker thread name (profiler attribution)
 crates/gitcomet-state/src/store/effects/indexed_history.rs identifier 1 worker thread name (profiler attribution)
 crates/gitcomet-state/src/store/executor.rs identifier 8 worker thread names and diagnostic prefix
