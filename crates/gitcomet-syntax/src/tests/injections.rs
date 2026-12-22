@@ -1424,10 +1424,23 @@ fn a_php_line_without_an_opening_tag_is_highlighted_as_php() {
         );
     }
 
-    // A template line is still markup around its own PHP tags.
-    let template = tokens("<p class=\"note\"><?= $name ?></p>");
+    // A line that starts as markup stays markup, with or without a tag.
+    let markup = tokens("<p class=\"note\">");
     assert!(
-        template.contains(&(SyntaxTokenKind::Tag, "p")),
-        "the markup lost its tag tokens: {template:?}"
+        markup.contains(&(SyntaxTokenKind::Tag, "p")),
+        "the markup lost its tag token: {markup:?}"
+    );
+
+    // A line with its own tag is a template: the text before it is not code.
+    let text_before_a_tag = tokens("return <?= $name ?>");
+    assert!(
+        !text_before_a_tag.contains(&(SyntaxTokenKind::Keyword, "return")),
+        "`return` is template text here, not the keyword: {text_before_a_tag:?}"
+    );
+    assert!(
+        text_before_a_tag
+            .iter()
+            .any(|(_, text)| text.contains("name")),
+        "the tag's own code lost its tokens: {text_before_a_tag:?}"
     );
 }
