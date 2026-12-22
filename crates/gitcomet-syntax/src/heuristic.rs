@@ -966,8 +966,14 @@ pub(super) fn syntax_tokens_for_streamed_line_slice_heuristic(
         checkpoint
     })?;
 
+    // Past the slice, so a quote at its end can see how its literal closes.
+    // The tokens are clipped to the visible range.
+    let segment_end = visible_range
+        .end
+        .saturating_add(STREAMED_HEURISTIC_SCAN_CHUNK_LOOKAHEAD_BYTES)
+        .min(line_len);
     let (segment_text, resolved_segment_range) =
-        raw_text.slice_text_resolved(checkpoint.offset..visible_range.end)?;
+        raw_text.slice_text_resolved(checkpoint.offset..segment_end)?;
     let mut tokens = Vec::new();
     match checkpoint.state {
         HeuristicOpenState::Normal => {
