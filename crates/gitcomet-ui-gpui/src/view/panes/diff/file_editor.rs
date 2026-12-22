@@ -2108,6 +2108,23 @@ impl DiffRenderer {
         .into_any_element()
     }
 
+    /// How many lines the unsaved buffer has gained (or lost) against the
+    /// revision blame was computed for. Below the first edit, this is what
+    /// puts each row back on the line it came from.
+    pub(in crate::view) fn file_editor_blame_line_delta(&self, cx: &App) -> i64 {
+        self.file_editor_blame.as_ref().map_or(0, |blame| {
+            let buffer = self.file_editor_input.read(cx).text_snapshot();
+            // Blame has an entry per line; the buffer also has a row after
+            // its final line break, or one empty row when it holds nothing.
+            let ends_a_line = buffer
+                .reversed_chars_at(buffer.len())
+                .next()
+                .is_none_or(|last| last == '\n');
+            let buffer_lines = buffer.line_count() - usize::from(ends_a_line);
+            buffer_lines as i64 - blame.line_count() as i64
+        })
+    }
+
     fn render_file_editor_gutter_rows(
         this: &mut Self,
         range: Range<usize>,
@@ -2122,13 +2139,7 @@ impl DiffRenderer {
         let ui_scale_percent = ui_scale::current(cx).percent;
         let first_dirty_line = this.file_editor_first_dirty_line();
         let annot_hover = this.blame_annot_hover;
-        // How many lines the unsaved buffer has gained (or lost) against the
-        // revision blame was computed for. Below the first edit, this is what
-        // puts each row back on the line it came from.
-        let blame_line_delta = blame_ctx.as_ref().map_or(0i64, |ctx| {
-            let buffer_lines = this.file_editor_input.read(cx).text_snapshot().line_count() as i64;
-            buffer_lines - ctx.line_count() as i64
-        });
+        let blame_line_delta = this.file_editor_blame_line_delta(cx);
         let entity = cx.entity();
 
         range
