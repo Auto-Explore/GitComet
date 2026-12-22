@@ -1,7 +1,10 @@
 //! Borrow the branch facts used by one command, menu or palette snapshot.
 //! A prompt or mutation must resolve them again against its current snapshot.
 
-use super::{head_is_detached, mod_helpers::REPOSITORY_LOADING_REASON};
+use super::{
+    head_is_detached,
+    mod_helpers::{REPOSITORY_LOADING_REASON, head_branch_is_unborn},
+};
 use gitcomet_core::domain::{Branch, Upstream, WORKING_TREE_REQUIRED_MESSAGE};
 use gitcomet_core::tag_push::{TagPushMode, TagPushRequest};
 use gitcomet_state::model::{LargeFileSettings, Loadable, RepoState};
@@ -27,8 +30,12 @@ pub(super) fn local_branch<'a>(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum PushRequest<'a> {
     Push,
-    SetUpstream { remote: &'a str },
+    SetUpstream {
+        remote: &'a str,
+    },
     NoRemotes,
+    /// The checked-out branch has no commit yet, so there is nothing to push.
+    NoCommits,
     NotReady,
 }
 
@@ -36,11 +43,14 @@ impl PushRequest<'_> {
     pub(in crate::view) fn unavailable_reason(self) -> Option<&'static str> {
         match self {
             Self::NotReady => Some(REPOSITORY_LOADING_REASON),
+            Self::NoCommits => Some(NO_COMMITS_REASON),
             Self::NoRemotes => Some("Add a remote to push to first"),
             Self::Push | Self::SetUpstream { .. } => None,
         }
     }
 }
+
+const NO_COMMITS_REASON: &str = "Make a commit on this branch first";
 
 pub(in crate::view) struct BranchActions<'a> {
     repo: &'a RepoState,
@@ -54,6 +64,15 @@ impl<'a> BranchActions<'a> {
             repo,
             local: local_branch(&repo.head_branch, &repo.branches),
             annex: repo.annex_takes_over_pull_push(settings),
+        }
+    }
+
+    /// Why the checked-out branch is not among the loaded branches.
+    fn missing_branch(&self) -> PushRequest<'a> {
+        if head_branch_is_unborn(self.repo) {
+            PushRequest::NoCommits
+        } else {
+            PushRequest::NotReady
         }
     }
 
@@ -101,7 +120,7 @@ impl<'a> BranchActions<'a> {
             return PushRequest::Push;
         }
         let Some(branch) = self.local else {
-            return PushRequest::NotReady;
+            return self.missing_branch();
         };
         // A missing tracking ref is still a valid push destination.
         if branch.upstream.is_some() || self.annex {
@@ -125,10 +144,14 @@ impl<'a> BranchActions<'a> {
     /// Tag previews name a remote explicitly. A configured upstream can
     /// outlive the remote itself, or its tracking ref may not exist yet.
     fn tag_destination(&self) -> Result<TagDestination<'a>, &'static str> {
-        if self.repo.detached_head_commit.is_some() {
+        if head_is_detached(self.repo) {
             return Err("HEAD is detached — check out a branch first");
         }
-        let local = self.local.ok_or(REPOSITORY_LOADING_REASON)?;
+        let local = self.local.ok_or_else(|| {
+            self.missing_branch()
+                .unavailable_reason()
+                .unwrap_or(REPOSITORY_LOADING_REASON)
+        })?;
         if let Some(upstream) = &local.upstream {
             require_upstream_remote(self.repo, upstream)?;
             return Ok(TagDestination {

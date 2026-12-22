@@ -1162,7 +1162,7 @@ impl PopoverHost {
                         );
                         return;
                     }
-                    PushRequest::NoRemotes | PushRequest::NotReady => {}
+                    PushRequest::NoRemotes | PushRequest::NoCommits | PushRequest::NotReady => {}
                 }
             }
             ContextMenuAction::LoadInteractiveRebaseSetup { repo_id, base } => {

@@ -274,6 +274,44 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
     );
 }
 
+/// A branch with no commit yet is not in the branch list. Push took that for
+/// a repository still loading, and said so until the first commit.
+#[test]
+fn push_on_a_branch_without_commits_says_so() {
+    let origin = Remote {
+        name: "origin".to_string(),
+        url: Some("https://example.com/repo.git".to_string()),
+        default_branch: None,
+    };
+    let mut repo = repo_with_push_state(None, Loadable::Ready(Arc::new(vec![origin])));
+    repo.branches = Loadable::Ready(Arc::new(Vec::new()));
+    let reason = Some("Make a commit on this branch first");
+    assert_eq!(
+        push_request(&repo, &Default::default()).unavailable_reason(),
+        reason
+    );
+    assert_eq!(
+        crate::view::branch_actions::BranchActions::new(&repo, &Default::default())
+            .tag_push_unavailable(),
+        reason
+    );
+
+    repo.branches = Loadable::Loading;
+    assert_eq!(
+        push_request(&repo, &Default::default()).unavailable_reason(),
+        Some("The repository is still loading")
+    );
+
+    // A detached HEAD names no branch, and its commit may not be loaded yet.
+    repo.branches = Loadable::Ready(Arc::new(Vec::new()));
+    repo.head_branch = Loadable::Ready("HEAD".to_string());
+    assert_eq!(
+        crate::view::branch_actions::BranchActions::new(&repo, &Default::default())
+            .tag_push_unavailable(),
+        Some("HEAD is detached — check out a branch first")
+    );
+}
+
 #[test]
 fn push_request_distinguishes_no_remotes_from_loading_data() {
     let no_remotes = repo_with_push_state(None, Loadable::Ready(Arc::new(Vec::new())));

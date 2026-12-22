@@ -1182,7 +1182,9 @@ impl BarItemOwner for ActionBarView {
                                 window,
                                 cx,
                             ),
-                            PushRequest::NoRemotes | PushRequest::NotReady => {}
+                            PushRequest::NoRemotes
+                            | PushRequest::NoCommits
+                            | PushRequest::NotReady => {}
                         }
                     },
                     move |this, _e, bounds, window, cx| {

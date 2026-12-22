@@ -633,7 +633,7 @@ impl GitCometView {
                             );
                         }
                     }
-                    PushRequest::NoRemotes | PushRequest::NotReady => {}
+                    PushRequest::NoRemotes | PushRequest::NoCommits | PushRequest::NotReady => {}
                 }
             }
             Command::ForcePush => {
