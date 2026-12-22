@@ -1,5 +1,7 @@
 use super::*;
+use crate::view::shell_policy::{ActionDisposition, ShellAction, ShellPolicy, action_disposition};
 use gitcomet_core::domain::{FileSource, WORKING_TREE_REQUIRED_MESSAGE};
+use gitcomet_core::process::GitExecutableAvailability;
 
 /// The diff reads this repository's working tree.
 fn reads_own_working_tree(target: &DiffTarget) -> bool {
@@ -206,7 +208,8 @@ impl PopoverHost {
                 .find(|entry| entry.id == *id)
                 .filter(|entry| entry.repository_requirement.needs_working_tree())
                 .and(self.active_repo_id()),
-            AppMenuAction::CommandPalette
+            AppMenuAction::Command(_)
+            | AppMenuAction::CommandPalette
             | AppMenuAction::LocateFileInExplorer
             | AppMenuAction::OpenRemoteInBrowser
             | AppMenuAction::Settings
@@ -222,6 +225,29 @@ impl PopoverHost {
             | AppMenuAction::CloseWindow => None,
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             AppMenuAction::InstallDesktopIntegration => None,
+        }
+    }
+
+    /// Why this window cannot open, clone or create a repository now.
+    pub(in crate::view) fn repository_entry_blocked_reason(&self) -> Option<&'static str> {
+        let git = &self.state.git_runtime;
+        let policy = ShellPolicy {
+            gated: self.window_gated,
+            repository_window: self.root_view_mode == GitCometViewMode::Normal,
+            git_available: git.is_available(),
+            has_repository: self.active_repo_id().is_some(),
+        };
+        match action_disposition(policy, ShellAction::RepositoryEntry) {
+            ActionDisposition::Allow => None,
+            ActionDisposition::Block => Some(match git.availability {
+                GitExecutableAvailability::Unavailable { .. } => {
+                    "Choose a Git executable in Global Settings first."
+                }
+                GitExecutableAvailability::Checking => "Checking Git. Try again in a moment.",
+                GitExecutableAvailability::Available { .. } => {
+                    "Finish what this window asks for first."
+                }
+            }),
         }
     }
 

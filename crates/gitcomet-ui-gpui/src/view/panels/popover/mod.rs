@@ -225,6 +225,8 @@ pub(in super::super) struct PopoverHost {
     /// Held here because menu models are built while the root view's update
     /// borrow is active, so its entity can't be read at that point.
     root_view_mode: GitCometViewMode,
+    /// The window shows a gate instead of its repository.
+    window_gated: bool,
     pub(in crate::view) extension_editor_available: bool,
     tooltip_host: WeakEntity<TooltipHost>,
     diff_renderer: Entity<DiffRenderer>,
