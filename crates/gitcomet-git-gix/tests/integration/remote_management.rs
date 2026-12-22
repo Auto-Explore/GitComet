@@ -662,6 +662,65 @@ fn prune_merged_branches_with_output_reports_noop_when_nothing_to_prune() {
     );
 }
 
+/// `git branch --track topic main` gives the branch an upstream outside
+/// `refs/remotes`. It read as gone, so the merged branch was deleted.
+#[test]
+fn prune_merged_branches_keeps_a_merged_branch_that_tracks_a_local_branch() {
+    let _guard = remote_management_test_lock();
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = dir.path();
+
+    let remote_repo = root.join("remote.git");
+    let work_repo = root.join("work");
+    fs::create_dir_all(&remote_repo).expect("create remote repo dir");
+    fs::create_dir_all(&work_repo).expect("create work repo dir");
+    run_git(&remote_repo, &["init", "--bare"]);
+    init_repo_with_user(&work_repo);
+
+    let remote_str = git_remote_url(&remote_repo);
+    run_git(&work_repo, &["remote", "add", "origin", &remote_str]);
+    fs::write(work_repo.join("file.txt"), "base\n").expect("write base file");
+    run_git(&work_repo, &["add", "file.txt"]);
+    run_git(
+        &work_repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "base"],
+    );
+    run_git(&work_repo, &["push", "-u", "origin", "HEAD"]);
+    let base = run_git_capture(&work_repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .trim()
+        .to_string();
+    run_git(&work_repo, &["branch", "--track", "topic", &base]);
+    assert_eq!(
+        run_git_capture(&work_repo, &["config", "--get", "branch.topic.remote"]).trim(),
+        "."
+    );
+
+    let backend = GixBackend;
+    let opened = backend.open(&work_repo).expect("open work repo");
+    let output = opened
+        .prune_merged_branches_with_output()
+        .expect("prune merged branches");
+
+    assert!(
+        output.stdout.contains("No merged local branches to prune."),
+        "a branch whose local upstream exists must not be deleted: {}",
+        output.stdout
+    );
+    assert!(
+        run_git_status(
+            &work_repo,
+            &["show-ref", "--verify", "--quiet", "refs/heads/topic"],
+        )
+        .success(),
+        "the branch tracking a local branch must survive"
+    );
+    assert_eq!(
+        run_git_capture(&work_repo, &["config", "--get", "branch.topic.merge"]).trim(),
+        format!("refs/heads/{base}"),
+        "its upstream must stay configured"
+    );
+}
+
 #[test]
 fn prune_merged_branches_unlinks_but_keeps_an_unmerged_local_branch() {
     let _guard = remote_management_test_lock();

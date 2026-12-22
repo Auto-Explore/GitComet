@@ -149,10 +149,11 @@ fn parse_refname_set(output: &str) -> FxHashSet<String> {
         .collect()
 }
 
+/// Merged branches whose upstream Git reports as gone. Each line of
+/// `branches_output` is a branch and its `%(upstream:track,nobracket)`.
 fn branches_to_prune(
     branches_output: &str,
     merged: &FxHashSet<String>,
-    existing_tracking_refs: &FxHashSet<String>,
     current_branch: Option<&str>,
 ) -> Vec<String> {
     let mut candidates = Vec::new();
@@ -162,19 +163,14 @@ fn branches_to_prune(
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
-        let (branch, upstream) = line.split_once('\t').unwrap_or((line, ""));
-        if branch.is_empty() || upstream.is_empty() {
+        let (branch, upstream_track) = line.split_once('\t').unwrap_or((line, ""));
+        if branch.is_empty() || upstream_track != "gone" {
             continue;
         }
         if current_branch == Some(branch) {
             continue;
         }
         if !merged.contains(branch) {
-            continue;
-        }
-
-        let tracking_ref = format!("refs/remotes/{upstream}");
-        if existing_tracking_refs.contains(&tracking_ref) {
             continue;
         }
         candidates.push(branch.to_string());
@@ -1923,33 +1919,20 @@ impl GixRepo {
         let merged = parse_refname_set(&merged_output);
 
         let mut branches_cmd = self.git_workdir_cmd();
+        // `%(upstream:track)` spells "gone" in the user's Git locale.
+        branches_cmd.env("LC_ALL", "C");
         branches_cmd
             .arg("for-each-ref")
-            .arg("--format=%(refname:lstrip=2)\t%(upstream:lstrip=2)")
+            .arg("--format=%(refname:lstrip=2)\t%(upstream:track,nobracket)")
             .arg("refs/heads");
         let branches_output = run_git_capture(
             branches_cmd,
-            "git for-each-ref --format=%(refname:lstrip=2)\\t%(upstream:lstrip=2) refs/heads",
+            "git for-each-ref --format=%(refname:lstrip=2)\\t%(upstream:track,nobracket) refs/heads",
         )?;
-
-        let mut refs_cmd = self.git_workdir_cmd();
-        refs_cmd
-            .arg("for-each-ref")
-            .arg("--format=%(refname)")
-            .arg("refs/remotes");
-        let tracking_refs_output = run_git_capture(
-            refs_cmd,
-            "git for-each-ref --format=%(refname) refs/remotes",
-        )?;
-        let existing_tracking_refs = parse_refname_set(&tracking_refs_output);
 
         let current_branch = self.current_branch_name()?;
-        let prune_candidates = branches_to_prune(
-            &branches_output,
-            &merged,
-            &existing_tracking_refs,
-            current_branch.as_deref(),
-        );
+        let prune_candidates =
+            branches_to_prune(&branches_output, &merged, current_branch.as_deref());
         let mut deleted: Vec<String> = Vec::new();
         let mut deleted_outputs: Vec<CommandOutput> = Vec::new();
 
@@ -2206,25 +2189,24 @@ mod tests {
     #[test]
     fn branches_to_prune_filters_by_merge_state_tracking_and_current_branch() {
         let branches_output = "\
-feature/stale\torigin/feature/stale\n\
-feature/tracked\torigin/feature/tracked\n\
-feature/unmerged\torigin/feature/unmerged\n\
-feature/current\torigin/feature/current\n\
+feature/stale\tgone\n\
+feature/tracked\tahead 1\n\
+feature/in-sync\t\n\
+feature/unmerged\tgone\n\
+feature/current\tgone\n\
 feature/no-upstream\t\n";
-        let merged: FxHashSet<String> = ["feature/stale", "feature/tracked", "feature/current"]
-            .into_iter()
-            .map(ToOwned::to_owned)
-            .collect();
-        let tracking_refs: FxHashSet<String> = ["refs/remotes/origin/feature/tracked".to_string()]
-            .into_iter()
-            .collect();
+        let merged: FxHashSet<String> = [
+            "feature/stale",
+            "feature/tracked",
+            "feature/in-sync",
+            "feature/current",
+            "feature/no-upstream",
+        ]
+        .into_iter()
+        .map(ToOwned::to_owned)
+        .collect();
 
-        let prune = branches_to_prune(
-            branches_output,
-            &merged,
-            &tracking_refs,
-            Some("feature/current"),
-        );
+        let prune = branches_to_prune(branches_output, &merged, Some("feature/current"));
         assert_eq!(prune, vec!["feature/stale".to_string()]);
     }
 
