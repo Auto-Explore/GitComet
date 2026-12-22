@@ -847,9 +847,9 @@ impl SidebarRowContext {
     /// The decoration an extension adds to the built-in row with `key`.
     pub(in crate::view) fn patch_for(
         &self,
-        key: gitcomet_extension_api::BuiltinRowKey,
+        key: &gitcomet_extension_api::BuiltinRowKey,
     ) -> Option<&gitcomet_extension_api::SidebarRowPatch> {
-        match self.overrides.as_deref()?.rows.get(&key)? {
+        match self.overrides.as_deref()?.rows.get(key)? {
             gitcomet_extension_api::SidebarRowOverride::Decorate(patch) => Some(patch),
             _ => None,
         }

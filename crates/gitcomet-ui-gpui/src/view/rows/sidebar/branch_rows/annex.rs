@@ -165,9 +165,7 @@ impl SidebarPaneView {
         };
         let uuid_for_menu = uuid.to_string();
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Annex(uuid.to_string());
-        let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Annex(
-            uuid.to_string(),
-        ));
+        let patch = ctx.patch_for(&menu_key);
         // An extension's detail is a note after the name that gives way
         // first; its spans follow the row's own detail.
         let note = patch

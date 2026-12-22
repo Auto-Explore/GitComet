@@ -161,7 +161,7 @@ impl SidebarPaneView {
         let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Submodule(path.clone());
         let row_group: SharedString = format!("submodule_row_{}_{ix}", repo_id.0).into();
-        let patch = ctx.patch_for(menu_key.clone()).cloned();
+        let patch = ctx.patch_for(&menu_key).cloned();
         let menu = this.item_menu(ctx, ix);
         let toggle = ctx.details_toggle(slot);
 
