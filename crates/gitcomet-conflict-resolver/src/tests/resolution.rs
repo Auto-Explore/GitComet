@@ -1650,3 +1650,46 @@ fn timing_stage_safety_check_with_many_conflicts() {
         );
     }
 }
+
+#[test]
+fn content_matches_a_choice_only_as_its_sources_in_order_and_nothing_else() {
+    use gitcomet_core::conflict_output::ConflictOutputSource::{Base, Ours, Theirs};
+
+    let block = |choice, base: Option<&str>| ConflictBlock {
+        base: base.map(Into::into),
+        choice,
+        ..ConflictBlock::unresolved("ours\n", "theirs\n")
+    };
+    let both = block(ConflictChoice::Both, None);
+    assert!(content_matches_block_choice(&both, "ours\ntheirs\n"));
+    for other in [
+        "ours\n",
+        "theirs\nours\n",
+        "ours\ntheirs\nmore\n",
+        "ours\ntheir",
+        "",
+    ] {
+        assert!(!content_matches_block_choice(&both, other), "{other:?}");
+    }
+
+    let all = ConflictChoice::from_sources([Theirs, Base, Ours]);
+    assert!(content_matches_block_choice(
+        &block(all, Some("base\n")),
+        "theirs\nbase\nours\n"
+    ));
+    // A choice naming a base the block does not have matches nothing.
+    assert!(!content_matches_block_choice(
+        &block(all, None),
+        "theirs\nours\n"
+    ));
+
+    // An empty side contributes nothing; no sources at all match only "".
+    let empty_ours = ConflictBlock {
+        choice: ConflictChoice::Both,
+        ..ConflictBlock::unresolved("", "theirs\n")
+    };
+    assert!(content_matches_block_choice(&empty_ours, "theirs\n"));
+    let none = block(ConflictChoice::empty(), None);
+    assert!(content_matches_block_choice(&none, ""));
+    assert!(!content_matches_block_choice(&none, "ours\n"));
+}
