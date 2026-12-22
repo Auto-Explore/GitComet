@@ -611,12 +611,15 @@ fn file_history_from_the_external_diff_menu_opens_in_the_main_window(
     });
     let (target, filter) = cx.update(|_, app| {
         let pane = pane.read(app);
-        (
-            pane.target.clone(),
-            pane.filter_input().read(app).focus_handle(),
-        )
+        (pane.target(), pane.filter_input().read(app).focus_handle())
     });
-    assert_eq!(target, Some((RepoId(1), PathBuf::from("a.rs"))));
+    assert_eq!(
+        target,
+        Some((
+            RepoId(1),
+            gitcomet_core::domain::HistorySubject::File("a.rs".into())
+        ))
+    );
     assert_eq!(
         cx.cx.update(|app| app.active_window()),
         Some(cx.update(|window, _| window.window_handle())),

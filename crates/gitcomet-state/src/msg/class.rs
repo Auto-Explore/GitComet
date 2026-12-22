@@ -6,7 +6,7 @@ use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::indexed_history::IndexedHistoryMsg;
 use crate::model::RepoId;
 use crate::model::ViewNavDir::{self, Back, Forward};
-use ViewNavigation::{Replay, Request, Resolved, Step};
+use ViewNavigation::{Follow, Replay, Request, Resolved, Step};
 use gitcomet_core::domain::{CommitId, RepositoryRequirement};
 
 /// How the store treats a message.
@@ -134,6 +134,9 @@ pub(crate) enum ViewNavigation<'a> {
     /// A view asked for earlier arrives: its step, but the ask already
     /// counted.
     Resolved(&'a CommitId),
+    /// The file of an earlier pick arrives and moves the view for it: the
+    /// pick's step, but the ask already counted.
+    Follow,
 }
 
 impl Msg {
@@ -355,6 +358,14 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CompareWithMarked { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::ClearComparisonMark { .. } => PLAIN,
         Msg::SelectDiff { repo_id, .. } => GIT.navigates(*repo_id, Step).prepares(QUERIES),
+        Msg::FollowDiffToFirstRow {
+            repo_id,
+            target:
+                crate::model::DiffFollowTarget::InFolder {
+                    owes_step: true, ..
+                },
+            ..
+        } => GIT.navigates(*repo_id, Follow),
         Msg::FollowDiffToFirstRow { .. } => GIT,
         Msg::SetTextOverride { .. } => GIT.prepares(QUERIES),
         Msg::OpenInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),
@@ -394,6 +405,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::OpenFileAtCommitParent { .. } => GIT,
         Msg::OpenFileAtCommit { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::ShowFileChangesAtCommit { repo_id, .. } => GIT.navigates(*repo_id, Step),
+        Msg::ShowFolderChangesAtCommit { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::BrowseRepositoryAtCommit { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::RevealCommit { repo_id, .. } => GIT.navigates(*repo_id, Request),
         Msg::FinishCommitReveal { .. } => PLAIN,

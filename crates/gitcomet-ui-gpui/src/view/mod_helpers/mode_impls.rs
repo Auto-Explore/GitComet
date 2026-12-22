@@ -300,7 +300,7 @@ pub(crate) enum PopoverKind {
     FileHistoryCommitMenu {
         repo_id: RepoId,
         commit_id: CommitId,
-        path: std::path::PathBuf,
+        subject: gitcomet_core::domain::HistorySubject,
     },
     PushSetUpstreamPrompt {
         repo_id: RepoId,

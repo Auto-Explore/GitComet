@@ -85,9 +85,8 @@ impl SidebarPaneView {
         if let Some(pane) = self.visible_file_history(cx) {
             let title = pane
                 .read(cx)
-                .target
-                .as_ref()
-                .map(|(_, path)| path.display().to_string())
+                .target()
+                .map(|(_, subject)| subject.path().display().to_string())
                 .unwrap_or_default();
             tabs.push((
                 SidebarTabTarget::History,

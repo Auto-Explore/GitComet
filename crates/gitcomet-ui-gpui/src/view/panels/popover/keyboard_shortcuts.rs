@@ -189,7 +189,7 @@ fn category(heading: &str) -> String {
         "Commit message editor" => "Commit message editor",
         "History view shortcuts" => "Commit history",
         "Picker shortcuts" => "Pickers",
-        "File history tab" => "File history",
+        "History tab shortcuts" => "File history",
         "Embedded terminal shortcuts" => "Terminal",
         "Diff view shortcuts" => "Diff & conflicts",
         "Context menu shortcuts" => "Context menus",

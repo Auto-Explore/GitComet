@@ -335,9 +335,26 @@ These shortcuts apply while a picker's search input has focus.
 | Activate selected result | `Enter` | `Enter` | |
 | Close menu or picker | `Escape` | `Escape` | Closes a row's context menu first, keeping the picker open. |
 
-## File history tab
+## File and folder history
 
-"File history" opens a History tab in the left sidebar, next to Branches and Files. It opens from `Ctrl-H` in the diff, the "Working tree" revision badge in the diff, the "File history" entry in file context menus, and the command palette. The command palette entry opens a file picker: the file open in the diff is the first row, and Enter opens its history. Untracked files are not listed. The tab stays open and lists the commits of one file, following renames. The Diff / File switch in the tab header chooses between the changes of a commit and the whole file at that commit.
+Both open a History tab in the left sidebar, next to Branches and Files. The tab stays open.
+
+### File history
+
+It opens from `Ctrl-H` in the diff, the "Working tree" revision badge, file context menus and the command palette. The palette opens a file picker with the diff's file first; Enter opens its history. Untracked files are not listed.
+
+The tab lists the file's commits, following renames. The Diff / File switch shows a commit's changes or the whole file at that commit.
+
+### Folder history
+
+It opens from a folder's context menu in Files, except on the root, and in the tree view of changed files, except a linked worktree's.
+
+The tab lists the commits that changed something in the folder. Picking one selects it in History and opens the first file it changed there.
+
+- Renames of the folder are not followed: the list ends where the folder got its name.
+- At most the newest 5,000 commits are listed, and the tab says so when there are more.
+
+### History tab shortcuts
 
 These shortcuts apply while the tab's filter input has focus.
 
@@ -348,7 +365,7 @@ These shortcuts apply while the tab's filter input has focus.
 | First / last commit | `Cmd-Home`, `Cmd-End` | `Ctrl-Home`, `Ctrl-End` | Shows the commit. `Ctrl-Home` / `Ctrl-End` also work on macOS. |
 | Clear the filter | `Escape` | `Escape` | The tab stays open. |
 
-The filter matches SHA, summary, and author while preserving history order. Right-click a row to open a revision or its parent, show the file's changes, reveal the commit in history, copy its SHA, or use the standard commit actions. The × button in the tab header closes the tab.
+The filter matches SHA, summary, and author while preserving history order. Right-click a row to reveal the commit in history, copy its SHA, or use the standard commit actions. In a file's history the menu also opens that revision or its parent and shows the file's changes. The × button in the tab header closes the tab.
 
 ## Embedded terminal shortcuts
 

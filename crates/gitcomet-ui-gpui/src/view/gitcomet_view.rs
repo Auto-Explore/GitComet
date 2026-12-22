@@ -1757,7 +1757,7 @@ impl GitCometView {
     pub(in crate::view) fn defer_open_file_history(
         root: &WeakEntity<Self>,
         repo_id: RepoId,
-        path: std::path::PathBuf,
+        subject: gitcomet_core::domain::HistorySubject,
         cx: &mut App,
     ) {
         let root = root.clone();
@@ -1768,7 +1768,7 @@ impl GitCometView {
             };
             let _ = main.update(cx, |_, window, cx| {
                 let _ = root.update(cx, |root, cx| {
-                    root.open_file_history(repo_id, path, window, cx)
+                    root.open_file_history(repo_id, subject, window, cx)
                 });
                 if let Some(origin) = origin.filter(|origin| *origin != main) {
                     Self::activate_review_window(window, origin, cx);
@@ -1777,11 +1777,11 @@ impl GitCometView {
         });
     }
 
-    /// Opens the file history tab for `path`; does nothing for an inactive repository.
+    /// Opens the file history tab for `subject`; does nothing for an inactive repository.
     pub(in crate::view) fn open_file_history(
         &mut self,
         repo_id: RepoId,
-        path: std::path::PathBuf,
+        subject: gitcomet_core::domain::HistorySubject,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -1793,12 +1793,14 @@ impl GitCometView {
         // is selected, since changing the view may select a sidebar tab of
         // its own.
         self.show_history_view(window, cx);
+        let history_view = self.main_pane.read(cx).history_view.clone();
         self.sidebar_pane.update(cx, |sidebar, cx| {
             sidebar.open_file_history(
                 self.store.clone(),
                 self.ui_model.clone(),
+                &history_view,
                 repo_id,
-                path,
+                subject,
                 window,
                 cx,
             );

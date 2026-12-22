@@ -9,7 +9,7 @@ clock-calls gitcomet-ui-gpui 72 a Refresh click joins the refresh its window act
 diff-renderer-refs gitcomet-ui-gpui 1632 -
 enum-variants gitcomet-state::Effect 77 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; tab sweep: the batched read of unselected tabs
 enum-variants gitcomet-state::InternalMsg 85 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; tab sweep: the reply to a batch of tab reads
-enum-variants gitcomet-state::Msg 246 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request. Submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
+enum-variants gitcomet-state::Msg 247 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request. Submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; a folder history pick selects a commit and then its first file
 fn-lines crates/gitcomet-conflict-resolver/src/projection.rs::from_segments 662 -
 fn-lines crates/gitcomet-conflict-resolver/src/split_row_index.rs::build_page 173 -
 fn-lines crates/gitcomet-conflict-resolver/src/word_highlight.rs::compute_three_way_word_highlights 187 -
@@ -27,10 +27,10 @@ fn-lines crates/gitcomet-git-gix/src/repo/history_transaction.rs::apply_branch_u
 fn-lines crates/gitcomet-git-gix/src/repo/mergetool_builtin.rs::builtin_merge_command 266 -
 fn-lines crates/gitcomet-markdown/src/flatten.rs::apply_html 193 -
 fn-lines crates/gitcomet-perf/src/bin/perf_budget_report/report.rs::build_report_markdown 166 -
-fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 263 one row per message variant; one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
+fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 272 one row per message variant; one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; a folder history pick selects a commit and then its first file
 fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 721 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply
 fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 419 one arm per submodule sync message or effect
-fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 311 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
+fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 312 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; a folder history pick selects a commit and then its first file
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
 fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 974 one arm per submodule sync message or effect; one arm for the tab sweep read
@@ -40,7 +40,7 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 638 
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 553 one arm per submodule sync message or effect; one arm for the tab sweep read
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 387 -
-fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1493 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
+fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1501 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; a folder history pick selects a commit and then its first file
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 249 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 295 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 242 -
@@ -97,7 +97,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/annex.rs::
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/commit.rs::model_with_header 313 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/commit_file.rs::model 165 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/conflict_resolver_chunk.rs::model 200 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/file_list_folder.rs::model 165 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/status_file.rs::model 297 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/error_details.rs::detail 159 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/fingerprint.rs::hash_repo_for_popover 201 one arm per submodule sync prompt; the commit prompt reads who the commit will be from
@@ -136,7 +135,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/helpers/conflict_provenance
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/helpers/conflict_segments.rs::split_target_conflict_block_into_subchunks 175 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/hosted_binding.rs::render_projected 254 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/preview.rs::ensure_conflict_image_preview_cache 207 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/file_history.rs::render 155 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/cache_build.rs::build_history_decoration_cache 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/history_panel.rs::history_column_headers 532 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/history_panel.rs::history_view_inner 260 -

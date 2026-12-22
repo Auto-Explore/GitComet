@@ -646,6 +646,8 @@ pub enum Msg {
         repo_id: RepoId,
         commit_id: CommitId,
         diff_target_rev: u64,
+        /// What the answer is for: another follow can have started meanwhile.
+        target: crate::model::DiffFollowTarget,
         first_row: Option<crate::model::DiffFollowRow>,
     },
     /// Read the open file `path` with the user's encoding, line ending or tab
@@ -814,6 +816,13 @@ pub enum Msg {
         repo_id: RepoId,
         commit_id: CommitId,
         path: PathBuf,
+    },
+    /// Select `commit_id` and open the first file it changed inside `folder`.
+    ShowFolderChangesAtCommit {
+        request_id: Option<u64>,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        folder: PathBuf,
     },
     BrowseRepositoryAtCommit {
         repo_id: RepoId,
@@ -1753,7 +1762,7 @@ pub enum InternalMsg {
     FileHistoryLoaded {
         request: crate::model::FileHistoryRequestId,
         repo_id: RepoId,
-        path: PathBuf,
+        subject: gitcomet_core::domain::HistorySubject,
         /// The cursor the page was requested with: `None` for the first page,
         /// `Some` for a continuation to append to it.
         cursor: Option<LogCursor>,

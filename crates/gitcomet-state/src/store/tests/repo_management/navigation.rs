@@ -4,6 +4,7 @@ use crate::model::{
     NavigationTarget, NavigationVisit, NavigationVisitKind,
 };
 use crate::msg::NavigationMsg;
+use gitcomet_core::domain::HistorySubject;
 
 const A: RepoId = RepoId(1);
 const B: RepoId = RepoId(2);
@@ -645,13 +646,13 @@ fn active_open_and_reload_cancel_history_but_only_reload_preserves_the_worktree_
         let mut state = tabs();
         select(&mut state, "previous");
         let target = DiffTarget::working_tree("changed".into(), DiffArea::Unstaged);
-        let path = PathBuf::from("history.rs");
+        let subject = HistorySubject::File(PathBuf::from("history.rs"));
         let opening = CancellationToken::new();
         let repo = &mut state.repos[0];
         repo.set_diff_target(Some(target.clone()));
         let request = repo
             .history_state
-            .begin_file_history(path.clone(), opening.clone());
+            .begin_file_history(subject.clone(), opening.clone());
         let action = if reload {
             Msg::ReloadRepo { repo_id: A }
         } else {
@@ -669,7 +670,7 @@ fn active_open_and_reload_cancel_history_but_only_reload_preserves_the_worktree_
         assert_eq!(repo.diff_state.diff_target, reload.then_some(target));
         assert_eq!(repo.history_state.selected_commit, None);
         assert!(opening.is_cancelled());
-        assert_eq!(repo.history_state.file_history_path, None);
+        assert_eq!(repo.history_state.file_history_subject, None);
         assert!(matches!(
             repo.history_state.file_history,
             Loadable::NotLoaded
@@ -677,13 +678,13 @@ fn active_open_and_reload_cancel_history_but_only_reload_preserves_the_worktree_
 
         let current = CancellationToken::new();
         repo.history_state
-            .begin_file_history(path.clone(), current.clone());
+            .begin_file_history(subject.clone(), current.clone());
         dispatch(
             &mut state,
             Msg::Internal(InternalMsg::FileHistoryLoaded {
                 request,
                 repo_id: A,
-                path: path.clone(),
+                subject: subject.clone(),
                 cursor: None,
                 result: Ok(Arc::new(gitcomet_core::domain::LogPage {
                     commits: Vec::new(),
@@ -692,7 +693,7 @@ fn active_open_and_reload_cancel_history_but_only_reload_preserves_the_worktree_
             }),
         );
         let history = &state.repos[0].history_state;
-        assert!(history.matches_file_history_opening(&path, &current));
+        assert!(history.matches_file_history_opening(&subject, &current));
         assert!(matches!(history.file_history, Loadable::Loading));
     }
 }

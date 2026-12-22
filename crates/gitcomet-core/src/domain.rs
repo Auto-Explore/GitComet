@@ -3,7 +3,7 @@ use memchr::memchr;
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 use std::{
@@ -591,6 +591,28 @@ impl FileMode {
     }
 }
 
+/// Whether `path` is something in `folder`, not the folder itself.
+pub fn is_below(path: &Path, folder: &Path) -> bool {
+    path != folder && path.starts_with(folder)
+}
+
+/// What a history of one path lists the commits of.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum HistorySubject {
+    /// A file, followed through its renames.
+    File(PathBuf),
+    /// Everything below a folder.
+    Folder(PathBuf),
+}
+
+impl HistorySubject {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::File(path) | Self::Folder(path) => path,
+        }
+    }
+}
+
 /// One file a commit or comparison changes. Build it with
 /// [`CommitFileChange::new`]: it is non-exhaustive so fields can be added
 /// without breaking callers.
@@ -633,6 +655,17 @@ impl CommitFileChange {
             new_mode: None,
             large_file: None,
         }
+    }
+
+    /// Whether the change is to something in `folder`. A submodule is the
+    /// folder's own entry; a plain file of that name is what the folder replaced.
+    pub fn is_inside(&self, folder: &Path) -> bool {
+        is_below(&self.path, folder)
+            || self
+                .old_path
+                .as_deref()
+                .is_some_and(|old| is_below(old, folder))
+            || (self.is_submodule && self.path == folder)
     }
 
     pub fn with_submodule(mut self, is_submodule: bool) -> Self {

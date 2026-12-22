@@ -1,6 +1,6 @@
 use super::*;
 use gitcomet_core::domain::{CommitDetails, CommitFileChange, CommitId, FileStatusKind};
-use gitcomet_state::model::{Loadable, RepoId};
+use gitcomet_state::model::{DiffFollowTarget, Loadable, RepoId};
 
 const SHA_A: &str = "0123456789abcdef0123456789abcdef01234567";
 const SHA_B: &str = "89abcdef0123456789abcdef0123456789abcdef";
@@ -278,6 +278,14 @@ fn commit_folder_menu_applies_the_folders_shown_files(cx: &mut gpui::TestAppCont
         .find(|(label, _)| label.starts_with("Apply"))
         .expect("an apply entry");
     assert_eq!(apply.0, "Apply changes (2)");
+    let history = folder_menu_entries(cx, &view, &kind)
+        .into_iter()
+        .find(|(label, _)| label == "Folder history");
+    assert!(matches!(
+        history,
+        Some((_, ContextMenuAction::OpenFileHistory { subject, .. }))
+            if subject == gitcomet_core::domain::HistorySubject::Folder("src".into())
+    ));
     let ContextMenuAction::ApplyFileChange { target, .. } = apply.1 else {
         panic!("expected the apply action");
     };
@@ -452,6 +460,25 @@ fn first_row_follow_filtered(
     settled_first: bool,
     filter: crate::view::rows::CommitFileFilter,
 ) -> DiffTarget {
+    first_row_follow_to(
+        cx,
+        layout,
+        details_collapsed,
+        settled_first,
+        filter,
+        DiffFollowTarget::SameFile,
+    )
+}
+
+/// The same for a follow that wants `target`.
+fn first_row_follow_to(
+    cx: &mut gpui::TestAppContext,
+    layout: crate::view::FileListLayout,
+    details_collapsed: bool,
+    settled_first: bool,
+    filter: crate::view::rows::CommitFileFilter,
+    target: DiffFollowTarget,
+) -> DiffTarget {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(163);
@@ -494,6 +521,7 @@ fn first_row_follow_filtered(
                         commit_id: selected,
                         diff_target_rev: 7,
                         stage: gitcomet_state::model::DiffFollowStage::AwaitingFirstRow,
+                        target: target.clone(),
                     });
                 push_test_state(this, app_state_with_repo(repo, repo_id), cx);
             });
@@ -535,6 +563,30 @@ fn first_row_follow_filtered(
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     followed.expect("the details pane answers the follow and a diff stays open")
+}
+
+#[gpui::test]
+fn a_follow_into_a_folder_opens_its_first_drawn_file(cx: &mut gpui::TestAppContext) {
+    use crate::view::rows::CommitFileFilter;
+    // `a.rs` is drawn above it, and the second filter draws nothing in `src`.
+    for filter in [CommitFileFilter::All, CommitFileFilter::Modified] {
+        let mut cx = cx.clone();
+        let shown = first_row_follow_to(
+            &mut cx,
+            crate::view::FileListLayout::Flat,
+            false,
+            true,
+            filter,
+            DiffFollowTarget::InFolder {
+                folder: "src".into(),
+                owes_step: true,
+            },
+        );
+        assert_eq!(
+            shown,
+            DiffTarget::commit(CommitId(SHA_B.into()), "src/b.rs".into())
+        );
+    }
 }
 
 #[gpui::test]

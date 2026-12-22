@@ -325,14 +325,14 @@ impl std::fmt::Debug for InternalMsg {
             InternalMsg::FileHistoryLoaded {
                 request,
                 repo_id,
-                path,
+                subject,
                 cursor,
                 result,
             } => f
                 .debug_struct("FileHistoryLoaded")
                 .field("request", request)
                 .field("repo_id", repo_id)
-                .field("path", path)
+                .field("subject", subject)
                 .field("cursor", cursor)
                 .field("result", result)
                 .finish(),

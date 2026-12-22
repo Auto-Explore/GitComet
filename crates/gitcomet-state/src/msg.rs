@@ -23,7 +23,7 @@ mod store_event;
 #[derive(Clone, Debug)]
 pub enum FileHistoryAction {
     Open {
-        path: std::path::PathBuf,
+        subject: gitcomet_core::domain::HistorySubject,
         limit: usize,
         opening: gitcomet_core::services::CancellationToken,
     },

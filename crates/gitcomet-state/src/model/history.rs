@@ -11,6 +11,20 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FileHistoryRequestId(pub(crate) u64);
 
+/// The most commits a folder's history lists. A folder near the root can hold
+/// most of the repository's commits, and the tab builds every row in one frame:
+/// 3 to 6 microseconds each.
+pub const FOLDER_HISTORY_LIMIT: usize = 5_000;
+
+/// What a file or folder history has beyond the commits it lists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OlderFileHistory {
+    None,
+    Loading,
+    /// A folder's list ended at [`FOLDER_HISTORY_LIMIT`].
+    LeftOut,
+}
+
 impl HistoryState {
     pub fn head_first_page(&self, scope: LogScope) -> Option<&LogPage> {
         if self.history_author_filter.is_some() || !self.history_focus.head_is_first(scope) {
@@ -72,25 +86,47 @@ impl HistoryState {
     /// A ready first page with a cursor is still loading. Its cancelled
     /// continuation cannot complete after the repository load epoch changes.
     pub(crate) fn clear_incomplete_file_history(&mut self) {
-        if self.file_history.is_loading()
-            || self
-                .file_history
-                .ready()
-                .is_some_and(|page| page.next_cursor.is_some())
+        if self.file_history.is_loading() || self.older_file_history() == OlderFileHistory::Loading
         {
             self.file_history = Loadable::NotLoaded;
         }
     }
 
+    pub fn older_file_history(&self) -> OlderFileHistory {
+        match self.file_history.ready() {
+            Some(page) if page.next_cursor.is_some() => {
+                if self.file_history_room() == 0 {
+                    OlderFileHistory::LeftOut
+                } else {
+                    OlderFileHistory::Loading
+                }
+            }
+            _ => OlderFileHistory::None,
+        }
+    }
+
+    /// How many more commits the list may take.
+    pub(crate) fn file_history_room(&self) -> usize {
+        let listed = self
+            .file_history
+            .ready()
+            .map_or(0, |page| page.commits.len());
+        match self.file_history_subject {
+            Some(HistorySubject::Folder(_)) => FOLDER_HISTORY_LIMIT.saturating_sub(listed),
+            // Its follow walk has to be read whole anyway, and is searchable.
+            Some(HistorySubject::File(_)) | None => usize::MAX,
+        }
+    }
+
     pub(crate) fn clear_file_history(&mut self) {
         self.file_history_cancellation.cancel();
-        self.file_history_path = None;
+        self.file_history_subject = None;
         self.file_history = Loadable::NotLoaded;
     }
 
     pub(crate) fn begin_file_history(
         &mut self,
-        path: PathBuf,
+        subject: HistorySubject,
         opening: CancellationToken,
     ) -> FileHistoryRequestId {
         // Reactivating a parked tab starts a new read for the same opening.
@@ -100,44 +136,44 @@ impl HistoryState {
         }
         self.file_history_request =
             FileHistoryRequestId(self.file_history_request.0.wrapping_add(1));
-        self.file_history_path = Some(path);
+        self.file_history_subject = Some(subject);
         self.file_history = Loadable::Loading;
         self.file_history_request
     }
 
-    /// Two successive openings of the same path can have different pages
+    /// Two successive openings of the same subject can have different pages
     /// in flight. A subscriber must not display an older opening's snapshot.
     pub fn matches_file_history_opening(
         &self,
-        path: &std::path::Path,
+        subject: &HistorySubject,
         opening: &CancellationToken,
     ) -> bool {
         !opening.is_cancelled()
             && self.file_history_cancellation.same_request(opening)
-            && self.file_history_path.as_deref() == Some(path)
+            && self.file_history_subject.as_ref() == Some(subject)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn set_file_history_for_test(
         &mut self,
-        path: PathBuf,
+        subject: HistorySubject,
         opening: CancellationToken,
         page: LogPage,
     ) {
-        self.begin_file_history(path, opening);
+        self.begin_file_history(subject, opening);
         self.file_history = Loadable::Ready(Shared::new(page));
     }
 
     pub(crate) fn accepts_file_history(
         &self,
         request: FileHistoryRequestId,
-        path: &std::path::Path,
+        subject: &HistorySubject,
         cursor: Option<&LogCursor>,
     ) -> bool {
         !self.file_history_cancellation.is_cancelled()
             && self.file_history_request == request
-            && self.file_history_path.as_deref() == Some(path)
+            && self.file_history_subject.as_ref() == Some(subject)
             && match (cursor, &self.file_history) {
                 (None, Loadable::Loading) => true,
                 (Some(cursor), Loadable::Ready(page)) => page.next_cursor.as_ref() == Some(cursor),
@@ -151,6 +187,21 @@ pub struct PendingDiffFollow {
     pub commit_id: CommitId,
     pub diff_target_rev: u64,
     pub stage: DiffFollowStage,
+    pub target: DiffFollowTarget,
+}
+
+/// Which file of the selected commit a follow opens.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum DiffFollowTarget {
+    /// The one shown before, or else the commit's first.
+    SameFile,
+    /// The first one inside `folder`.
+    InFolder {
+        folder: PathBuf,
+        /// The pick itself left the view as it was, so opening the file is
+        /// what Back has to undo.
+        owes_step: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -188,7 +239,7 @@ pub struct HistoryState {
     /// `None` once the page is complete. Updating this does not rebuild rows.
     pub log_scan_progress: Option<u64>,
     pub log_rev: u64,
-    pub file_history_path: Option<PathBuf>,
+    pub file_history_subject: Option<HistorySubject>,
     pub file_history: Loadable<Shared<LogPage>>,
     file_history_request: FileHistoryRequestId,
     pub(crate) file_history_cancellation: CancellationToken,
@@ -367,7 +418,7 @@ impl Default for HistoryState {
             log_scan_progress: None,
             log_snapshot: None,
             log_rev: 0,
-            file_history_path: None,
+            file_history_subject: None,
             file_history: Loadable::NotLoaded,
             file_history_request: FileHistoryRequestId::default(),
             file_history_cancellation: CancellationToken::new(),

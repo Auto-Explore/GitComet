@@ -421,18 +421,6 @@ impl PopoverHost {
                 },
                 cx,
             ),
-            PopoverKind::FileHistoryCommitMenu {
-                repo_id,
-                commit_id,
-                path,
-            } => self.context_menu_view(
-                PopoverKind::FileHistoryCommitMenu {
-                    repo_id,
-                    commit_id,
-                    path,
-                },
-                cx,
-            ),
             PopoverKind::TagMenu {
                 repo_id,
                 commit_id,
@@ -551,6 +539,7 @@ impl PopoverHost {
                 self.context_menu_view(PopoverKind::FileBrowserFileMenu { repo_id, path }, cx)
             }
             kind @ PopoverKind::FileBrowserFolderMenu { .. } => self.context_menu_view(kind, cx),
+            kind @ PopoverKind::FileHistoryCommitMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::ExplorerSettingsMenu { repo_id }, cx)
             }

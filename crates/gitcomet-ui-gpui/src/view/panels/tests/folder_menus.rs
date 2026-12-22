@@ -164,6 +164,7 @@ fn status_folder_right_click_opens_a_menu_that_stages_the_folder(cx: &mut gpui::
         "Stage folder (2)",
         "Discard changes",
         "Open folder location",
+        "Folder history",
         "Copy relative path",
     ] {
         assert!(labels.contains(&expected), "{expected} in {labels:?}");

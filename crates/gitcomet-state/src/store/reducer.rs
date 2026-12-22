@@ -68,7 +68,10 @@ pub(super) mod test_support;
 mod util;
 mod worktree_removal;
 
-use crate::model::{AppState, ComparisonSource, Loadable, NavigationVisitKind, RepoId};
+use crate::model::{
+    AppState, ComparisonSource, DiffFollowStage, Loadable, NavigationVisitKind, PendingDiffFollow,
+    RepoId,
+};
 use crate::msg::{
     ConflictRegionChoice, Effect, Msg, RepoPath, ViewNavigation, WorktreeSaveBaseline,
 };
@@ -498,6 +501,11 @@ fn reduce_message(
             request_id,
             ..
         }
+        | Msg::ShowFolderChangesAtCommit {
+            repo_id,
+            request_id,
+            ..
+        }
         | Msg::ClearCommitSelection {
             repo_id,
             request_id,
@@ -661,7 +669,7 @@ fn finalize_reduced_state(state: &mut AppState) {
 impl ViewNavigation<'_> {
     fn visit(self) -> Option<NavigationVisitKind> {
         match self {
-            Self::Step => Some(NavigationVisitKind::History),
+            Self::Step | Self::Follow => Some(NavigationVisitKind::History),
             Self::Resolved(reference) => {
                 Some(NavigationVisitKind::CommitRevealed(reference.clone()))
             }
@@ -675,7 +683,7 @@ impl ViewNavigation<'_> {
         match self {
             Self::Step | Self::Request => true,
             Self::Replay(dir) => navigation.view_history.peek_step(dir).is_some(),
-            Self::Resolved(_) => false,
+            Self::Resolved(_) | Self::Follow => false,
         }
     }
 }
@@ -1147,15 +1155,17 @@ fn reduce_inner(
             repo_id,
             commit_id,
             diff_target_rev,
+            target,
             first_row,
-        } => diff_follow::follow_to_first_row(
-            inputs,
-            state,
-            repo_id,
-            commit_id,
-            diff_target_rev,
-            first_row,
-        ),
+        } => {
+            let answered = PendingDiffFollow {
+                commit_id,
+                diff_target_rev,
+                stage: DiffFollowStage::AwaitingFirstRow,
+                target,
+            };
+            diff_follow::follow_to_first_row(inputs, state, repo_id, answered, first_row)
+        }
         Msg::SetTextOverride {
             repo_id,
             path,
@@ -1287,6 +1297,12 @@ fn reduce_inner(
             path,
             content_preview: false,
         }],
+        Msg::ShowFolderChangesAtCommit {
+            repo_id,
+            commit_id,
+            folder,
+            ..
+        } => effects::show_folder_changes(inputs, state, repo_id, commit_id, folder),
         Msg::BrowseRepositoryAtCommit { repo_id, commit_id } => {
             effects::browse_repository_at_commit(state, repo_id, commit_id)
         }
