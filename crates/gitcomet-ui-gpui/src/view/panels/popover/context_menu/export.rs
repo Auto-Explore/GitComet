@@ -10,30 +10,13 @@ use std::sync::Arc;
 const SELECT_COMMITS: &str =
     "Select at least two commits in history, then right-click one of them.";
 
-struct PendingCommitCopy {
-    cancellation: CancellationToken,
-    _on_close: gpui::Subscription,
-}
-gitcomet_ui_kit::global_state!(PendingCommitCopy);
-
-impl Drop for PendingCommitCopy {
-    fn drop(&mut self) {
-        self.cancellation.cancel();
-    }
-}
-
-fn selected_commits<'a>(repo: &'a RepoState, clicked: &CommitId) -> Option<&'a [CommitId]> {
-    let selection = &repo.history_state.multi_selection;
-    (selection.is_multi() && selection.contains(clicked)).then_some(selection.commits.as_slice())
-}
-
 pub(super) fn submenu(
     repo_id: RepoId,
     repo: Option<&RepoState>,
     commit_id: &CommitId,
 ) -> ContextMenuItem {
     let can_export_series = repo
-        .and_then(|repo| selected_commits(repo, commit_id))
+        .and_then(|repo| super::commit_selection::selected_commits(repo, commit_id))
         .is_some();
     let patch = |label: &'static str, multiple: bool| ContextMenuItem::Entry {
         label: label.into(),
@@ -95,65 +78,13 @@ impl PopoverHost {
         commit_id: CommitId,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
-            self.warn_repository_gone(cx);
-            return;
-        };
-        let lifetime = repo.lifetime();
-        let request = self.store.repository_read(repo_id, lifetime);
-        let cancellation = CancellationToken::new();
-        let on_close = cx.on_release(|_, cx| {
-            gitcomet_ui_kit::globals::remove::<PendingCommitCopy>(cx);
-        });
-        gitcomet_ui_kit::globals::set(
+        self.copy_from_commits(
+            repo_id,
+            "Commit changes",
+            "Could not copy changes.",
+            move |repo, token| read_changes(repo, &commit_id, token),
             cx,
-            PendingCommitCopy {
-                cancellation: cancellation.clone(),
-                _on_close: on_close,
-            },
         );
-        let clipboard_before = crate::clipboard::snapshot(cx);
-        cx.spawn(async move |host, cx| {
-            let Some(result) = request
-                .run(cancellation.clone(), move |repo, token| {
-                    let repo = repo.ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
-                    read_changes(repo, &commit_id, token)
-                })
-                .await
-            else {
-                return;
-            };
-            let _ = host.update(cx, |host, cx| {
-                if cancellation.is_cancelled() {
-                    return;
-                }
-                gitcomet_ui_kit::globals::remove::<PendingCommitCopy>(cx);
-                if !host
-                    .state
-                    .repos
-                    .iter()
-                    .any(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
-                {
-                    return;
-                }
-                match result {
-                    Ok(text) => clipboard_before.copy_text_if_unchanged(
-                        host.window_id,
-                        text,
-                        crate::clipboard::CopySource::ContextMenu,
-                        "Commit changes",
-                        cx,
-                    ),
-                    Err(error) if clipboard_before.is_current(cx) => host.push_toast(
-                        components::ToastKind::Error,
-                        format!("Could not copy changes. {error}"),
-                        cx,
-                    ),
-                    Err(_) => {}
-                }
-            });
-        })
-        .detach();
     }
 
     pub(super) fn prompt_export_patch(
@@ -173,7 +104,7 @@ impl PopoverHost {
         let short = sha.get(..8).unwrap_or(sha);
         let commit_ids: Arc<[CommitId]>;
         let prompt = if multiple {
-            let Some(ids) = selected_commits(repo, &commit_id) else {
+            let Some(ids) = super::commit_selection::selected_commits(repo, &commit_id) else {
                 self.push_toast(
                     components::ToastKind::Warning,
                     SELECT_COMMITS.to_owned(),
