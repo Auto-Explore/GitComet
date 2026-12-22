@@ -332,12 +332,13 @@ pub(crate) fn markdown_preview_spacer_row_with_range(
 pub(crate) fn inline_markdown_diff_document(
     groups: &[MarkdownDiffRowGroup],
 ) -> (MarkdownPreviewDocument, Vec<bool>) {
-    let drawn = |rows: &[MarkdownPreviewRow]| {
+    // Borrowed for the comparison: an unchanged group, which is most of a
+    // document, never needs a copy of its old rows.
+    fn drawn(rows: &[MarkdownPreviewRow]) -> Vec<&MarkdownPreviewRow> {
         rows.iter()
             .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
+            .collect()
+    }
     let capacity = groups
         .iter()
         .map(|group| group.old.len().max(group.new.len()))
@@ -354,10 +355,10 @@ pub(crate) fn inline_markdown_diff_document(
                 .all(|(old, new)| markdown_inline_diff_rows_can_merge(old, new));
         if !unchanged {
             from_old.resize(from_old.len() + old.len(), true);
-            rows.extend(old);
+            rows.extend(old.into_iter().cloned());
         }
         from_old.resize(from_old.len() + new.len(), false);
-        rows.extend(new);
+        rows.extend(new.into_iter().cloned());
     }
     (MarkdownPreviewDocument::new(rows), from_old)
 }
