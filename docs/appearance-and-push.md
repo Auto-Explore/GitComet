@@ -427,6 +427,23 @@ or, for a clean worktree, its HEAD commit.
 The minimized sidebar's section popovers show the rows of folded sections.
 The locate buttons unfold the section that holds the item they scroll to.
 
+## Sorting worktrees
+
+Click the **Sort** icon in the **Worktrees** header to choose an order.
+The icon stays visible when the section is folded and in the minimized
+sidebar’s Worktrees popover. In a narrow sidebar, use **⋮ → Add worktree**
+to add a checkout.
+
+- **Git order** follows Git’s listing and is the default.
+- **Last activity** puts the newest or oldest worktree first. Worktrees
+  with no known activity always come last.
+- **Branch** and **Folder** sort names A–Z or Z–A, ignoring case. Branch
+  order uses the folder name for a detached worktree.
+
+The current worktree moves with the rest and keeps its stripe. GitComet
+remembers the choice across restarts and applies it to the sidebar in
+every repository and window.
+
 ## Hiding and ordering sidebar sections
 
 While the pointer is on a section's header, a **⋮** button shows at the

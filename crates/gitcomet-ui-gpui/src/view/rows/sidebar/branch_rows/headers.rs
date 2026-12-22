@@ -358,6 +358,9 @@ impl SidebarPaneView {
         } = slot;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
+        let scale = ui_scale::UiScale::current(cx);
+        let button_size = components::in_row_control_height(scale);
+        let compact = this.sidebar_width(cx) <= scale.px(components::SIDEBAR_COMPACT_WIDTH_PX);
         let show_worktrees_spinner = this.active_repo().is_some_and(|r| {
             r.worktrees_in_flight > 0
                 || matches!(r.worktrees, Loadable::Loading)
@@ -386,33 +389,37 @@ impl SidebarPaneView {
                 )
             })
             .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
-            .child(
-                components::Button::new("sidebar_add_worktree", "")
-                    .square(components::in_row_control_height(
-                        ui_scale::UiScale::current(cx),
-                    ))
-                    .borderless()
-                    .start_slot(ctx.svg_icon(
-                        "icons/plus.svg",
-                        theme.colors.sidebar.secondary,
-                        15.0,
-                    ))
-                    .on_click(
-                        theme,
-                        cx,
-                        move |this: &mut SidebarPaneView, e, window, cx| {
-                            cx.stop_propagation();
-                            this.open_popover_at(
-                                PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
-                                e.position(),
-                                window,
-                                cx,
-                            );
-                        },
-                    )
-                    .gitcomet_tooltip(theme, "Add worktree".into()),
+            .child(this.worktree_sort_button(theme, button_size, cx))
+            .when(!compact, |row| {
+                row.child(
+                    components::Button::new("sidebar_add_worktree", "")
+                        .square(button_size)
+                        .borderless()
+                        .start_slot(ctx.svg_icon(
+                            "icons/plus.svg",
+                            theme.colors.sidebar.secondary,
+                            15.0,
+                        ))
+                        .on_click(
+                            theme,
+                            cx,
+                            move |this: &mut SidebarPaneView, e, window, cx| {
+                                cx.stop_propagation();
+                                this.open_popover_at(
+                                    PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
+                                    e.position(),
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )
+                        .gitcomet_tooltip(theme, "Add worktree".into()),
+                )
+            })
+            .gitcomet_tooltip(
+                theme,
+                "Worktrees (Sort / Add / Refresh / Open / Remove)".into(),
             )
-            .gitcomet_tooltip(theme, "Worktrees (Add / Refresh / Open / Remove)".into())
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,

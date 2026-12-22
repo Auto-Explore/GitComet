@@ -1,5 +1,6 @@
 use super::SidebarPaneView;
 use crate::preference_writer::PreferenceWriter;
+use crate::view::branch_sidebar::worktree_sort::WorktreeSort;
 use crate::view::preference_change::PreferenceChange;
 use crate::view::preferences::SidebarPreferences;
 use gitcomet_state::session;
@@ -39,12 +40,11 @@ pub(in crate::view) fn publish_sidebar_preferences(preferences: SidebarPreferenc
     );
 }
 
-/// The session settings `preferences` save: both fields, whole, so a
-/// shown-again section and the default order are written too.
 fn settings_patch(preferences: &SidebarPreferences) -> session::UiSettings {
     session::UiSettings {
         sidebar_hidden_sections: Some((*preferences.hidden_sections).clone()),
         sidebar_section_order: Some(preferences.section_order.keys()),
+        sidebar_worktree_sort: Some(preferences.worktree_sort.key().to_owned()),
         ..session::UiSettings::default()
     }
 }
@@ -61,6 +61,14 @@ impl SidebarPaneView {
         current_sidebar_preferences(cx).unwrap_or_else(|| self.sidebar_preferences.clone())
     }
 
+    pub(in crate::view) fn set_worktree_sort(&self, sort: WorktreeSort, cx: &mut App) {
+        let mut preferences = self.latest_sidebar_preferences(cx);
+        if preferences.worktree_sort != sort {
+            preferences.worktree_sort = sort;
+            publish_sidebar_preferences(preferences, cx);
+        }
+    }
+
     /// Applies the global preferences to this window's list and rail.
     pub(in crate::view) fn set_sidebar_preferences(
         &mut self,
@@ -70,12 +78,15 @@ impl SidebarPaneView {
         if self.sidebar_preferences == preferences {
             return;
         }
+        let sections_changed = !self.sidebar_preferences.same_sections(&preferences);
         self.sidebar_preferences = preferences;
-        self.sidebar_presentation_cache.invalidate_tree();
         self.sticky_context = None;
         self.sidebar_scroll_animation = None;
         self.pending_sidebar_navigation = None;
-        self.dispatch_sidebar_data_request_if_needed(cx);
+        if sections_changed {
+            self.sidebar_presentation_cache.invalidate_tree();
+            self.dispatch_sidebar_data_request_if_needed(cx);
+        }
         cx.notify();
     }
 }
@@ -88,8 +99,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn the_saved_patch_holds_the_hidden_set_and_the_order() {
+    fn the_saved_patch_holds_hidden_sections_their_order_and_worktree_sort() {
         let mut preferences = SidebarPreferences::hiding(BTreeSet::from(["section:tags".into()]));
+        preferences.worktree_sort = WorktreeSort::BranchAscending;
         preferences.section_order = crate::view::panes::hidden_sections::move_section(
             &SectionOrder::default(),
             SidebarSection::Local.storage_key(),
@@ -98,6 +110,10 @@ mod tests {
             &BTreeSet::new(),
         );
         let patch = settings_patch(&preferences);
+        assert_eq!(
+            patch.sidebar_worktree_sort.as_deref(),
+            Some("branch_ascending")
+        );
         assert_eq!(
             patch.sidebar_hidden_sections,
             Some(BTreeSet::from(["section:tags".into()]))
@@ -109,8 +125,9 @@ mod tests {
     }
 
     #[test]
-    fn the_default_preferences_save_as_empty_not_unchanged() {
+    fn default_preferences_explicitly_reset_sidebar_settings() {
         let patch = settings_patch(&SidebarPreferences::default());
+        assert_eq!(patch.sidebar_worktree_sort.as_deref(), Some("git_order"));
         assert_eq!(patch.sidebar_hidden_sections, Some(BTreeSet::new()));
         assert_eq!(patch.sidebar_section_order, Some(Vec::new()));
     }

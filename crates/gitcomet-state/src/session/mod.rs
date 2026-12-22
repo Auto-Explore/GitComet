@@ -26,6 +26,7 @@ macro_rules! settings_struct {
         pub struct $name {
             $($(#[$field_meta])* pub $field: $ty,)*
             pub repo_picker_sort: Option<String>,
+            pub sidebar_worktree_sort: Option<String>,
             pub window_width: Option<u32>,
             pub window_height: Option<u32>,
             pub sidebar_width: Option<u32>,
@@ -233,6 +234,8 @@ pub(crate) struct UiSessionFile {
     sidebar_hidden_sections: Option<BTreeSet<String>>,
     #[serde(default, deserialize_with = "lenient")]
     sidebar_section_order: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "lenient")]
+    sidebar_worktree_sort: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     repo_sidebar_collapsed_items: Option<BTreeMap<String, BTreeSet<String>>>,
     #[serde(default, deserialize_with = "lenient")]
@@ -593,10 +596,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         .or(file.sidebar_collapsed);
     let layout = saved_layout.cloned().unwrap_or_default();
     let restored_frame = restored_workspace.and_then(|workspace| workspace.placement.normal_frame);
-    let repo_sidebar_collapsed_items =
-        parse_path_keyed_string_sets(file.repo_sidebar_collapsed_items.unwrap_or_default());
-    let repo_sidebar_pinned_branches =
-        parse_path_keyed_string_sets(file.repo_sidebar_pinned_branches.unwrap_or_default());
+    let sidebar_items = |sets: Option<_>| parse_path_keyed_string_sets(sets.unwrap_or_default());
     UiSession {
         workspaces,
         open_repos,
@@ -609,8 +609,9 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
         sidebar_hidden_sections: file.sidebar_hidden_sections.unwrap_or_default(),
         sidebar_section_order: file.sidebar_section_order.unwrap_or_default(),
-        repo_sidebar_collapsed_items,
-        repo_sidebar_pinned_branches,
+        sidebar_worktree_sort: file.sidebar_worktree_sort,
+        repo_sidebar_collapsed_items: sidebar_items(file.repo_sidebar_collapsed_items),
+        repo_sidebar_pinned_branches: sidebar_items(file.repo_sidebar_pinned_branches),
         window_width: restored_frame
             .map(|frame| frame.width)
             .or(file.window_width),

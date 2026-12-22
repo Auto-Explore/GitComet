@@ -1129,6 +1129,97 @@ fn a_removing_worktree_replaces_its_icon_and_hover_arrow_until_completion(
 }
 
 #[gpui::test]
+fn worktree_sort_moves_expanded_details_with_their_checkout(cx: &mut gpui::TestAppContext) {
+    let (state, _) = two_worktree_state();
+    let (_store, view, pane, cx) = open_with_state(cx, state);
+    let (current, linked) = worktree_indices(&rows(&pane, cx));
+    assert!(current < linked);
+    let main = bounds(cx, format!("worktree_row_81_{current}")).unwrap();
+    click(cx, main.center(), 1);
+    assert!(has_details(&pane, cx, current));
+
+    let sort = cx.debug_bounds("sidebar_worktree_sort").unwrap();
+    click(cx, sort.center(), 1);
+    for selector in [
+        "context_menu_git_order",
+        "context_menu_last_activity_newest_first",
+        "context_menu_last_activity_oldest_first",
+        "context_menu_branch_a_z",
+        "context_menu_branch_z_a",
+        "context_menu_folder_a_z",
+        "context_menu_folder_z_a",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    assert!(
+        cx.debug_bounds("context_menu_entry_icon_Git order")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("context_menu_entry_icon_Branch — A–Z")
+            .is_none()
+    );
+    let branch = cx.debug_bounds("context_menu_branch_a_z").unwrap();
+    click(cx, branch.center(), 1);
+    assert_eq!(
+        cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
+        None
+    );
+    let (current, linked) = worktree_indices(&rows(&pane, cx));
+    assert!(linked < current);
+    assert!(has_details(&pane, cx, current));
+    assert!(!has_details(&pane, cx, linked));
+
+    click(cx, sort.center(), 1);
+    assert!(
+        cx.debug_bounds("context_menu_entry_icon_Git order")
+            .is_none()
+    );
+    assert!(
+        cx.debug_bounds("context_menu_entry_icon_Branch — A–Z")
+            .is_some()
+    );
+    cx.simulate_keystrokes("escape");
+    test_support::redraw(cx);
+    assert_eq!(
+        cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
+        None
+    );
+    assert_eq!(worktree_indices(&rows(&pane, cx)), (current, linked));
+}
+
+#[gpui::test]
+fn worktree_sort_accepts_keyboard_selection_while_folded(cx: &mut gpui::TestAppContext) {
+    let (state, _) = two_worktree_state();
+    let (_store, view, pane, cx) = open_with_state(cx, state);
+    let header = rows(&pane, cx)
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::WorktreesHeader { .. }))
+        .unwrap();
+    let title = bounds(cx, format!("sidebar_section_title_{header}")).unwrap();
+    click(cx, title.center(), 1);
+    let sort = cx.debug_bounds("sidebar_worktree_sort").unwrap();
+    click(cx, sort.center(), 1);
+    cx.simulate_keystrokes("end enter");
+    test_support::redraw(cx);
+    cx.update(|_, app| {
+        assert_eq!(test_support::popover_kind(view.read(app), app), None);
+        assert_eq!(
+            pane.read(app).sidebar_preferences().worktree_sort,
+            branch_sidebar::worktree_sort::WorktreeSort::FolderDescending
+        );
+    });
+    assert!(matches!(
+        rows(&pane, cx).rows[header],
+        BranchSidebarRow::WorktreesHeader {
+            collapsed: true,
+            ..
+        }
+    ));
+}
+
+#[gpui::test]
 fn add_worktree_opens_the_prompt_without_folding_the_section(cx: &mut gpui::TestAppContext) {
     let (_store, view, pane, cx) = open_with_state(cx, current_worktree_state());
     let add = cx.debug_bounds("sidebar_add_worktree").unwrap();

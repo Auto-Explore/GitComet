@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
+use crate::view::branch_sidebar::worktree_sort::WorktreeSort;
 use crate::view::branch_sidebar::{self, BranchSidebarRow, EmptySection, SidebarSection};
 use crate::view::panes::{hidden_sections::move_section, section_preferences};
 use crate::view::preferences::SidebarPreferences;
@@ -637,22 +638,30 @@ fn the_all_hidden_card_opens_settings_on_the_sidebar_page(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn sidebar_changes_are_cumulative_before_the_window_broadcast(cx: &mut gpui::TestAppContext) {
+    let (other, _) = main_window(cx);
     let (main, cx) = main_window(cx);
     let stashes = branch_sidebar::stash_section_storage_key();
     let tags = branch_sidebar::tags_section_storage_key();
     cx.update(|_, app| {
         main.read(app).sidebar_pane.clone().update(app, |pane, cx| {
             pane.hide_section(stashes, cx);
+            pane.set_worktree_sort(WorktreeSort::ActivityOldest, cx);
             pane.hide_section(tags, cx);
         });
     });
     cx.run_until_parked();
     cx.update(|_, app| {
-        let hidden = main.read(app).sidebar_pane.read(app).hidden_sections();
-        assert_eq!(
-            **hidden,
-            BTreeSet::from([tags.to_owned(), stashes.to_owned()])
-        );
+        for window in [main, other] {
+            let pane = window.read(app).sidebar_pane.read(app);
+            assert_eq!(
+                pane.sidebar_preferences().worktree_sort,
+                WorktreeSort::ActivityOldest
+            );
+            assert_eq!(
+                **pane.hidden_sections(),
+                BTreeSet::from([tags.to_owned(), stashes.to_owned()])
+            );
+        }
     });
 }
 
@@ -660,13 +669,22 @@ fn sidebar_changes_are_cumulative_before_the_window_broadcast(cx: &mut gpui::Tes
 fn newly_opened_windows_use_unpersisted_sidebar_changes(cx: &mut gpui::TestAppContext) {
     let key = branch_sidebar::stash_section_storage_key();
     cx.update(|app| {
-        section_preferences::publish_sidebar_preferences(
-            SidebarPreferences::hiding(BTreeSet::from([key.to_owned()])),
-            app,
-        )
+        let mut preferences = SidebarPreferences::hiding(BTreeSet::from([key.to_owned()]));
+        preferences.worktree_sort = WorktreeSort::FolderDescending;
+        section_preferences::publish_sidebar_preferences(preferences, app)
     });
     let (main, cx) = main_window(cx);
     assert!(!sidebar_rows(cx, &main).0);
+    cx.update(|_, app| {
+        assert_eq!(
+            main.read(app)
+                .sidebar_pane
+                .read(app)
+                .sidebar_preferences()
+                .worktree_sort,
+            WorktreeSort::FolderDescending
+        );
+    });
 }
 
 #[test]

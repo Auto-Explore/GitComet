@@ -1,5 +1,7 @@
 use super::*;
 
+mod worktree_sort;
+
 fn review_cache_fixture() -> (AppState, BTreeMap<PathBuf, BTreeSet<String>>) {
     let mut repo = repo_state(RepoId(1), "/tmp/repo");
     repo.branches = Loadable::Ready(Arc::new(

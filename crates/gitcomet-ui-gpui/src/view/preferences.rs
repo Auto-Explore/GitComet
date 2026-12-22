@@ -1,5 +1,6 @@
 pub(in crate::view) mod patch;
 
+use super::branch_sidebar::worktree_sort::WorktreeSort;
 use super::*;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_state::model::GitLogTagFetchMode;
@@ -466,11 +467,30 @@ pub(super) struct SidebarPreferences {
     /// Keys of the hidden sections; every other section shows.
     pub(super) hidden_sections: Arc<std::collections::BTreeSet<String>>,
     pub(super) section_order: super::branch_sidebar::section_order::SectionOrder,
+    pub(super) worktree_sort: WorktreeSort,
 }
 
-#[cfg(test)]
 impl SidebarPreferences {
+    fn from_ui_session(session: &session::UiSession) -> Self {
+        Self {
+            hidden_sections: Arc::new(session.sidebar_hidden_sections.clone()),
+            section_order: super::branch_sidebar::section_order::SectionOrder::from_keys(
+                &session.sidebar_section_order,
+            ),
+            worktree_sort: session
+                .sidebar_worktree_sort
+                .as_deref()
+                .and_then(WorktreeSort::from_key)
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn same_sections(&self, other: &Self) -> bool {
+        self.hidden_sections == other.hidden_sections && self.section_order == other.section_order
+    }
+
     /// Preferences that hide `hidden`, with the sections in the default order.
+    #[cfg(test)]
     pub(super) fn hiding(hidden: std::collections::BTreeSet<String>) -> Self {
         Self {
             hidden_sections: Arc::new(hidden),
@@ -647,12 +667,7 @@ impl UiPreferences {
                     .follow_submodule_pointers
                     .unwrap_or(gitcomet_state::model::SubmoduleSettings::default().follow_pointers),
             },
-            sidebar: SidebarPreferences {
-                hidden_sections: Arc::new(session.sidebar_hidden_sections.clone()),
-                section_order: super::branch_sidebar::section_order::SectionOrder::from_keys(
-                    &session.sidebar_section_order,
-                ),
-            },
+            sidebar: SidebarPreferences::from_ui_session(session),
             activity: ActivityPreferences {
                 auto_open: session.git_activity_auto_open.unwrap_or_default(),
             },
@@ -678,6 +693,27 @@ impl UiPreferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktree_sort_restores_saved_choices_and_defaults_to_git_order() {
+        for (raw, expected) in [
+            (None, WorktreeSort::GitOrder),
+            (Some("future_mode"), WorktreeSort::GitOrder),
+            (Some("git_order"), WorktreeSort::GitOrder),
+            (Some("activity_newest"), WorktreeSort::ActivityNewest),
+            (Some("activity_oldest"), WorktreeSort::ActivityOldest),
+            (Some("branch_ascending"), WorktreeSort::BranchAscending),
+            (Some("branch_descending"), WorktreeSort::BranchDescending),
+            (Some("folder_ascending"), WorktreeSort::FolderAscending),
+            (Some("folder_descending"), WorktreeSort::FolderDescending),
+        ] {
+            let preferences = UiPreferences::from_session(&session::UiSession {
+                sidebar_worktree_sort: raw.map(str::to_owned),
+                ..Default::default()
+            });
+            assert_eq!(preferences.sidebar.worktree_sort, expected);
+        }
+    }
 
     #[test]
     fn history_branch_names_restores_modes_and_defaults_unknown_values() {

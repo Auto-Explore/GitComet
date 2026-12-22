@@ -356,6 +356,8 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
     });
     assert!(after_stash < px(-20_000.0));
     let worktree = cx.debug_bounds(selector(worktrees)).unwrap();
+    let sort = cx.debug_bounds("sidebar_worktree_sort").unwrap();
+    assert!(worktree.contains(&sort.center()));
     cx.simulate_click(worktree.center(), gpui::Modifiers::default());
     test_support::redraw(cx);
     assert!(

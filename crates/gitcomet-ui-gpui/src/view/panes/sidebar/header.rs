@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::branch_sidebar::worktree_sort::WorktreeSort;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SidebarTabTarget {
@@ -129,6 +130,53 @@ impl SidebarPaneView {
         self.root_view
             .read_with(cx, |root, _| root.sidebar_width)
             .unwrap_or_default()
+    }
+
+    pub(in crate::view) fn worktree_sort_button(
+        &self,
+        theme: AppTheme,
+        size: Pixels,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let invoker: SharedString = "sidebar_worktree_sort".into();
+        let open = self.active_context_menu_invoker.as_ref() == Some(&invoker);
+        let sort = self.sidebar_preferences.worktree_sort;
+        components::Button::new(invoker.clone(), "")
+            .borderless()
+            .square(size)
+            .open(open)
+            .tooltip(format!("Sort worktrees: {}", sort.label()))
+            .start_slot(crate::view::icons::svg_icon(
+                "icons/sort.svg",
+                theme.colors.sidebar.secondary,
+                ui_scale::UiScale::current(cx).px(14.0),
+            ))
+            .on_click_with_bounds(theme, cx, move |this, event, bounds, window, cx| {
+                cx.stop_propagation();
+                if !event.standard_click() {
+                    return;
+                }
+                let weak = cx.weak_entity();
+                let items = crate::view::hosted::choice_menu(
+                    "Sort worktrees",
+                    WorktreeSort::ALL.map(|option| {
+                        let weak = weak.clone();
+                        (option.label(), option == sort, move |cx: &mut App| {
+                            let _ = weak.update(cx, |pane, cx| pane.set_worktree_sort(option, cx));
+                        })
+                    }),
+                );
+                crate::view::gitcomet_view_requests::open_hosted_menu_deferred(
+                    this.root_view.clone(),
+                    items,
+                    invoker.clone(),
+                    bounds.bottom_left(),
+                    window,
+                    cx,
+                );
+            })
+            .flex_none()
+            .into_any_element()
     }
 
     fn explorer_settings_button(
