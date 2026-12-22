@@ -153,6 +153,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Pull and push marks on every repository tab, selected or not ([docs](docs/appearance-and-push.md#pull-and-push-marks-on-tabs))
   - Worktrees, branching, and full history, without agent checkpoints and other tool refs ([docs](docs/hidden-refs.md))
   - Git Flow: set up, start, finish, update and integrate branches, with Undo, on repositories git-flow AVH or git-flow-next set up ([docs](docs/git-flow.md))
+  - Clean up local branches that are merged, inactive or deleted on the remote, with their worktrees ([docs](docs/branch-cleanup.md))
   - Bare repository browsing and conversion ([docs](docs/bare-repositories.md))
   - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)
   - Inline and side-by-side diffs, line-level staging, and [Difftastic](docs/difftastic.md)

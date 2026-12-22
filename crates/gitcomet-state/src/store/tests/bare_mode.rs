@@ -234,7 +234,7 @@ fn authentication_replay_rechecks_bare_mode_and_preserves_supported_fetch() {
         RepoCommandKind::Pull {
             mode: PullMode::Default,
         },
-        RepoCommandKind::FetchAll,
+        RepoCommandKind::FetchAll { prune: false },
     ] {
         let blocked = matches!(command, RepoCommandKind::Pull { .. });
         let (mut repos, ids, mut state, repo_id) = fixture(RepositoryMode::Bare);

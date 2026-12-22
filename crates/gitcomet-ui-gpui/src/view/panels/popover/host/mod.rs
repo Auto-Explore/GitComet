@@ -282,6 +282,7 @@ impl PopoverHost {
         self.follow_ref_selection(cx);
         self.sync_tag_push_previews(cx);
         self.sync_stash_changes(cx);
+        self.sync_branch_cleanup(cx);
         if matches!(
             self.popover,
             Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
@@ -873,6 +874,7 @@ impl PopoverHost {
             stash_message_input,
             stash_prompt: None,
             abort_wait: None,
+            branch_cleanup: None,
             stash_focus,
             stash_picker_prompt_selected_index: None,
             file_history_file_picker_selected_index: None,
@@ -1398,6 +1400,7 @@ impl PopoverHost {
 
     fn close_popover_with_resolution(&mut self, resolved: bool, cx: &mut gpui::Context<Self>) {
         self.stash_prompt = None;
+        self.branch_cleanup = None;
         if !resolved {
             self.dismiss_open_state_prompt();
         }
@@ -2125,6 +2128,10 @@ impl PopoverHost {
                     self.focus_branch_name(name, window, cx);
                 }
                 PopoverKind::StashPrompt(seed) => self.open_stash_prompt(seed.clone(), window, cx),
+                PopoverKind::Repo {
+                    repo_id,
+                    kind: RepoPopoverKind::CleanUpBranches,
+                } => self.open_branch_cleanup(*repo_id, window, cx),
                 PopoverKind::CommitPrompt { repo_id } => {
                     let draft = self
                         .commit_prompt_message_drafts

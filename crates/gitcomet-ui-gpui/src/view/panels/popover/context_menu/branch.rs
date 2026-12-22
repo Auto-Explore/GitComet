@@ -429,12 +429,7 @@ fn push_remote_entries(
         None,
         ContextMenuAction::FetchAll { repo_id },
     ));
-    items.push(branch_entry(
-        "Prune merged branches",
-        "icons/broom.svg",
-        None,
-        ContextMenuAction::PruneMergedBranches { repo_id },
-    ));
+    items.push(clean_up_branches_entry(repo_id, None));
     items.push(branch_entry(
         "Prune local tags",
         "icons/tag.svg",

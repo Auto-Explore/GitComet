@@ -204,8 +204,9 @@ pub enum RepoCommandEffect {
         refspecs: Vec<String>,
         auth: Option<StagedGitAuth>,
     },
-    PruneMergedBranches {
+    CleanUpBranches {
         repo_id: RepoId,
+        choice: gitcomet_core::branch_cleanup::BranchCleanupChoice,
     },
     PruneLocalTags {
         repo_id: RepoId,
@@ -453,7 +454,7 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::ApplyPreparedDiffPatch { .. }
             | RepoCommandEffect::UnstageHunk { .. }
             | RepoCommandEffect::ApplyWorktreePatch { .. }
-            | RepoCommandEffect::PruneMergedBranches { .. }
+            | RepoCommandEffect::CleanUpBranches { .. }
             | RepoCommandEffect::PruneLocalTags { .. }
             | RepoCommandEffect::CheckRepoMaintenance { .. }
             | RepoCommandEffect::RunMaintenance { .. }
@@ -768,8 +769,8 @@ impl RepoCommandEffect {
                 auth: None,
                 result: Err(error),
             }),
-            RepoCommandEffect::FetchAll { repo_id, .. } => {
-                Some(RepoCommandKind::FetchAll.finished(repo_id, Err(error)))
+            RepoCommandEffect::FetchAll { repo_id, prune, .. } => {
+                Some(RepoCommandKind::FetchAll { prune }.finished(repo_id, Err(error)))
             }
             RepoCommandEffect::FetchRemote {
                 repo_id, remote, ..
@@ -782,8 +783,8 @@ impl RepoCommandEffect {
             } => Some(
                 RepoCommandKind::FetchRefspecs { remote, refspecs }.finished(repo_id, Err(error)),
             ),
-            RepoCommandEffect::PruneMergedBranches { repo_id } => {
-                Some(RepoCommandKind::PruneMergedBranches.finished(repo_id, Err(error)))
+            RepoCommandEffect::CleanUpBranches { repo_id, choice } => {
+                Some(RepoCommandKind::clean_up_branches(choice).finished(repo_id, Err(error)))
             }
             RepoCommandEffect::PruneLocalTags { repo_id } => {
                 Some(RepoCommandKind::PruneLocalTags.finished(repo_id, Err(error)))

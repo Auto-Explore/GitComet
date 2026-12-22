@@ -100,7 +100,7 @@ fn unavailable_git_effect_emits_synthetic_repo_command_error() {
             result,
         }) => {
             assert_eq!(repo_id, RepoId(7));
-            assert_eq!(command, RepoCommandKind::FetchAll);
+            assert_eq!(command, RepoCommandKind::FetchAll { prune: false });
             let err = result.expect_err("expected unavailable-git failure");
             assert!(
                 err.to_string()

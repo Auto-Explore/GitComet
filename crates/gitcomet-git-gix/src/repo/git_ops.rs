@@ -792,7 +792,7 @@ fn measure_unpushed_best_effort(
 /// such commit, hidden behind all remote tips once, then each tip counts what
 /// it reaches among them in memory. Past [`DIVERGENCE_COUNT_CAP`] such commits
 /// the counts would be partial, so that is an error.
-fn count_unpushed(
+pub(super) fn count_unpushed(
     repo: &gix::Repository,
     tips: &[gix::ObjectId],
     remote_tips: &[gix::ObjectId],
@@ -837,7 +837,7 @@ fn count_unpushed(
 }
 
 /// Every remote branch's commit, sorted and deduplicated.
-fn remote_branch_tips(repo: &gix::Repository) -> Result<Vec<gix::ObjectId>> {
+pub(super) fn remote_branch_tips(repo: &gix::Repository) -> Result<Vec<gix::ObjectId>> {
     let refs = crate::refs::view(repo)?;
     let iter = refs.remote_branches().map_err(|e| {
         Error::new(ErrorKind::Backend(format!("gix remote_branches: {e}"))).with_source(e)

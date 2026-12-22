@@ -60,13 +60,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
             remote: name.to_owned(),
         }),
     });
-    items.push(ContextMenuItem::Entry {
-        label: "Prune merged branches".into(),
-        icon: Some("icons/broom.svg".into()),
-        shortcut: None,
-        disabled_reason: None,
-        action: Box::new(ContextMenuAction::PruneMergedBranches { repo_id }),
-    });
+    items.push(clean_up_branches_entry(repo_id, None));
     items.push(ContextMenuItem::Entry {
         label: "Prune local tags".into(),
         icon: Some("icons/tag.svg".into()),

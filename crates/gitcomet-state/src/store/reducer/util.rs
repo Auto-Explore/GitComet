@@ -10,6 +10,7 @@ use crate::model::{
 use crate::msg::{ConflictAutosolveMode, ConflictAutosolveStats, Effect, RepoCommandKind};
 use crate::msg::{ReferenceEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
+use gitcomet_core::branch_cleanup::success_message;
 #[cfg(test)]
 use gitcomet_core::domain::Upstream;
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatus, SignatureFormats};
@@ -1114,6 +1115,9 @@ pub(super) fn push_command_log(
                 CommandLogKind::GitFlowUndoableFinish
             }
             RepoCommandKind::GitFlow(command) if command.changes_head() => CommandLogKind::GitFlow,
+            RepoCommandKind::CleanUpBranches { choice, .. } if ok && choice.loses_commits() => {
+                CommandLogKind::CommitsLost
+            }
             _ => CommandLogKind::Other,
         },
         command: command_text,
@@ -1369,10 +1373,10 @@ fn failure_label(
     use gitcomet_core::services::ConflictSide;
 
     match command {
-        RepoCommandKind::FetchAll
+        RepoCommandKind::FetchAll { .. }
         | RepoCommandKind::FetchRemote { .. }
         | RepoCommandKind::FetchRefspecs { .. } => "Fetch",
-        RepoCommandKind::PruneMergedBranches => "Prune merged branches",
+        RepoCommandKind::CleanUpBranches { .. } => "Clean up branches",
         RepoCommandKind::PruneLocalTags => "Prune local tags",
         RepoCommandKind::RunMaintenance => "Maintenance",
         RepoCommandKind::Pull { .. } => "Pull",
@@ -1496,7 +1500,7 @@ fn summarize_command(
     }
 
     let summary = match command {
-        RepoCommandKind::FetchAll
+        RepoCommandKind::FetchAll { .. }
         | RepoCommandKind::FetchRemote { .. }
         | RepoCommandKind::FetchRefspecs { .. } => {
             if output.stderr.trim().is_empty() && output.stdout.trim().is_empty() {
@@ -1505,7 +1509,7 @@ fn summarize_command(
                 "Fetch: Synchronized".to_string()
             }
         }
-        RepoCommandKind::PruneMergedBranches => "Prune merged branches: Completed".to_string(),
+        RepoCommandKind::CleanUpBranches { outcomes, .. } => success_message(outcomes),
         RepoCommandKind::PruneLocalTags => "Prune local tags: Completed".to_string(),
         RepoCommandKind::RunMaintenance => {
             // The run prints nothing over a pipe; the backend returns its

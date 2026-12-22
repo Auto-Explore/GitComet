@@ -183,13 +183,7 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
         ));
     }
     model.items.extend([
-        ContextMenuItem::Entry {
-            label: "Prune merged branches".into(),
-            icon: Some("icons/broom.svg".into()),
-            shortcut: None,
-            disabled_reason: repo_blocker.map(Into::into),
-            action: Box::new(ContextMenuAction::PruneMergedBranches { repo_id }),
-        },
+        clean_up_branches_entry(repo_id, repo_blocker),
         ContextMenuItem::Entry {
             label: "Prune local tags".into(),
             icon: Some("icons/tag.svg".into()),

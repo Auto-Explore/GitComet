@@ -228,7 +228,15 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     assert_unsupported(repo.merge_abort_with_output());
     assert_unsupported(repo.create_tag_with_output("v1.0.0", "HEAD", &super::TagKind::Lightweight));
     assert_unsupported(repo.delete_tag_with_output("v1.0.0"));
-    assert_unsupported(repo.prune_merged_branches_with_output());
+    assert_unsupported(repo.cleanup_candidates(
+        &crate::branch_cleanup::CleanupRequest {
+            kept: Vec::new(),
+            inactive_before: 0,
+        },
+        &CancellationToken::new(),
+    ));
+    assert_unsupported(repo.branch_worktree("topic"));
+    assert_unsupported(repo.delete_branch_at("topic", &CommitId("abc".into())));
     assert_unsupported(repo.maintenance_needed());
     assert_unsupported(repo.run_maintenance_with_output());
     assert_eq!(repo.common_dir(), None);

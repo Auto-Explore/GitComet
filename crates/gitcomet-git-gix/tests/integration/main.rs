@@ -16,6 +16,7 @@ mod apply_file_change;
 mod backend;
 mod background_fetch;
 mod blame;
+mod branch_cleanup;
 mod branch_ops;
 mod cherry_pick;
 mod commit_authors;
