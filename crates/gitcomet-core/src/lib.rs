@@ -27,6 +27,7 @@ pub mod git_progress;
 pub mod gitattributes;
 pub mod gitignore;
 pub mod hex;
+pub mod hidden_branches;
 pub mod history_find;
 pub mod history_index;
 pub mod large_file_tools;

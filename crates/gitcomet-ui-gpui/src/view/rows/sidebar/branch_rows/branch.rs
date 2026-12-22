@@ -2,6 +2,7 @@
 //! worktree badges.
 
 use super::*;
+use gitcomet_core::hidden_branches::HiddenBranchKind;
 
 impl SidebarRowContext {
     /// The current and the selected branch draw their icon in their lane's
@@ -27,6 +28,73 @@ impl SidebarRowContext {
             target.branch_name(),
             tip,
         ))
+    }
+}
+
+/// What a branch row's tooltip needs from its row.
+struct BranchRowTooltip {
+    name: SharedString,
+    target: BranchMenuTarget,
+    worktree: Option<std::path::PathBuf>,
+    extension: Option<SharedString>,
+    is_head: bool,
+    is_upstream: bool,
+    hidden_in_history: bool,
+}
+
+/// Built when the tooltip opens, from the state at that moment: a list of rows
+/// pays only for the one being hovered.
+fn branch_row_tooltip(
+    sidebar: WeakEntity<SidebarPaneView>,
+    theme: AppTheme,
+    row: BranchRowTooltip,
+) -> impl Fn(&mut App) -> gitcomet_ui_kit::tooltip::RichTooltip + 'static {
+    move |cx| {
+        use crate::view::branch_sidebar::{TooltipBranch, TooltipWorktree};
+        let Some(sidebar) = sidebar.upgrade() else {
+            return gitcomet_ui_kit::tooltip::RichTooltip::default();
+        };
+        let this = sidebar.read(cx);
+        let Some(repo) = this.active_repo() else {
+            return gitcomet_ui_kit::tooltip::RichTooltip::default();
+        };
+        let kind = match &row.target {
+            BranchMenuTarget::Local { .. } => TooltipBranch::Local {
+                branch: repo.local_branch(&row.name),
+                is_head: row.is_head,
+                worktree: row.worktree.as_deref().map(|path| TooltipWorktree {
+                    path,
+                    missing: this
+                        .listed_worktree(path)
+                        .is_some_and(|worktree| worktree.missing),
+                    changes: this.worktree_change_counts(path),
+                }),
+            },
+            BranchMenuTarget::Remote { remote, branch } => TooltipBranch::Remote {
+                remote: repo.remote_branch(remote, branch),
+                // Remote tips are dated from ref metadata, which the
+                // row requests when the pointer enters it.
+                committed_at: repo
+                    .ref_metadata
+                    .ready()
+                    .and_then(|metadata| metadata.get(row.name.as_ref()))
+                    .map(|metadata| metadata.committed_at),
+                is_upstream: row.is_upstream,
+            },
+        };
+        let mut tooltip = crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
+            theme,
+            row.name.as_ref(),
+            kind,
+            std::time::SystemTime::now(),
+        );
+        if row.hidden_in_history {
+            let tone = gitcomet_ui_kit::tooltip::TooltipTone::Muted;
+            let (remote, branch) = row.target.parts();
+            let note = hidden_in_history_note(repo.hidden_from_history().above(remote, branch));
+            tooltip = tooltip.line().text(note, tone);
+        }
+        with_extension_tooltip_line(tooltip, row.extension.as_ref())
     }
 }
 
@@ -111,6 +179,13 @@ impl SidebarPaneView {
         };
         let row_debug_selector = row_group.as_ref().to_owned();
         let in_history_focus = branch_in_history_focus(&ctx.history_focus, &target);
+        let (remote, branch_name) = target.parts();
+        let hidden_in_history = !is_head
+            && ctx
+                .hidden_from_history
+                .branches
+                .find(remote, branch_name, HiddenBranchKind::Branch)
+                .is_some();
         let history_focus_color = theme.colors.sidebar.accent;
         let branch_text_color = if in_history_focus {
             history_focus_color
@@ -222,6 +297,7 @@ impl SidebarPaneView {
                                 theme,
                                 is_head,
                             )
+                            .line_through(hidden_in_history)
                             .render(cx),
                         ),
                 ),
@@ -275,60 +351,24 @@ impl SidebarPaneView {
                 .child(fold.mark(div().flex_none().w(icon_width).h_full()))
                 .child(fold.fold(whole, icon));
         }
-        row = row.child(line).child(actions);
+        row = row
+            .child(line)
+            .children(hidden_in_history.then(|| ctx.hidden_in_history_eye(ix)))
+            .child(actions);
 
-        // Built when the tooltip opens, from the state at that moment: a list
-        // of rows pays only for the one being hovered.
-        let tooltip = {
-            let sidebar = cx.weak_entity();
-            let name = full_name_for_tooltip.clone();
-            let worktree = worktree_badge_path.clone();
-            let extension = patch.as_ref().and_then(|patch| patch.tooltip.clone());
-            let is_upstream = is_upstream && section == BranchSection::Remote;
-            move |cx: &mut App| {
-                use crate::view::branch_sidebar::{TooltipBranch, TooltipWorktree};
-                let Some(sidebar) = sidebar.upgrade() else {
-                    return gitcomet_ui_kit::tooltip::RichTooltip::default();
-                };
-                let this = sidebar.read(cx);
-                let Some(repo) = this.active_repo() else {
-                    return gitcomet_ui_kit::tooltip::RichTooltip::default();
-                };
-                let kind = match &target {
-                    BranchMenuTarget::Local { .. } => TooltipBranch::Local {
-                        branch: repo.local_branch(&name),
-                        is_head,
-                        worktree: worktree.as_deref().map(|path| TooltipWorktree {
-                            path,
-                            missing: this
-                                .listed_worktree(path)
-                                .is_some_and(|worktree| worktree.missing),
-                            changes: this.worktree_change_counts(path),
-                        }),
-                    },
-                    BranchMenuTarget::Remote { remote, branch } => TooltipBranch::Remote {
-                        remote: repo.remote_branch(remote, branch),
-                        // Remote tips are dated from ref metadata, which the
-                        // row requests when the pointer enters it.
-                        committed_at: repo
-                            .ref_metadata
-                            .ready()
-                            .and_then(|metadata| metadata.get(name.as_ref()))
-                            .map(|metadata| metadata.committed_at),
-                        is_upstream,
-                    },
-                };
-                with_extension_tooltip_line(
-                    crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
-                        theme,
-                        name.as_ref(),
-                        kind,
-                        std::time::SystemTime::now(),
-                    ),
-                    extension.as_ref(),
-                )
-            }
-        };
+        let tooltip = branch_row_tooltip(
+            cx.weak_entity(),
+            theme,
+            BranchRowTooltip {
+                name: full_name_for_tooltip.clone(),
+                target,
+                worktree: worktree_badge_path.clone(),
+                extension: patch.as_ref().and_then(|patch| patch.tooltip.clone()),
+                is_head,
+                is_upstream: is_upstream && section == BranchSection::Remote,
+                hidden_in_history,
+            },
+        );
 
         if section == BranchSection::Remote {
             // A remote tip's date is in ref metadata, loaded on demand; the

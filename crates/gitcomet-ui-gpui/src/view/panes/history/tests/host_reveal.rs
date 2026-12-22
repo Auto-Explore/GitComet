@@ -121,7 +121,7 @@ fn an_extension_reveals_a_commit_selected_and_in_view(cx: &mut gpui::TestAppCont
 }
 
 /// The store's answer to a reveal: `reference` names the commit `id`.
-fn resolve(store: &AppStore, reference: &str, id: &CommitId) {
+pub(super) fn resolve(store: &AppStore, reference: &str, id: &CommitId) {
     store.dispatch(Msg::Internal(
         gitcomet_state::msg::InternalMsg::CommitRevealResolved {
             repo_id: RepoId(1),

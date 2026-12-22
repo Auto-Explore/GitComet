@@ -546,8 +546,9 @@ fn shared_snapshots_update_sidebar_menus_and_every_file_list(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn hiding_a_remote_from_history_marks_its_sidebar_header(cx: &mut gpui::TestAppContext) {
-    use gitcomet_state::model::RepositoryPreferenceUpdate;
+fn what_is_hidden_from_history_is_marked_in_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::hidden_branches::HiddenBranch;
+    use gitcomet_state::model::{HiddenFromHistory, RepositoryPreferenceUpdate};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let state = long_list_tests::branch_fixture(1);
@@ -555,7 +556,8 @@ fn hiding_a_remote_from_history_marks_its_sidebar_header(cx: &mut gpui::TestAppC
     store.replace_snapshot_for_test(state);
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
-    let marker = |cx: &mut gpui::VisualTestContext| {
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    let marked = |cx: &mut gpui::VisualTestContext| {
         test_support::redraw_from_store(&view, cx);
         let rows = cx.update(|_, app| {
             view.read(app)
@@ -565,33 +567,113 @@ fn hiding_a_remote_from_history_marks_its_sidebar_header(cx: &mut gpui::TestAppC
                 .expect("sidebar rows")
                 .rows
         });
-        let origin = rows
-            .iter()
-            .position(|row| {
-                matches!(row, BranchSidebarRow::RemoteHeader { name, .. } if name.as_ref() == "origin")
-            })
-            .expect("origin's header");
-        cx.debug_bounds(format!("sidebar_remote_hidden_in_history_{origin}").leak())
+        let mut marked = Vec::new();
+        for (ix, row) in rows.iter().enumerate() {
+            let Some(mark) = cx.debug_bounds(format!("sidebar_hidden_in_history_{ix}").leak())
+            else {
+                continue;
+            };
+            let name = match row {
+                BranchSidebarRow::RemoteHeader { name, .. }
+                | BranchSidebarRow::Branch { name, .. } => name.to_string(),
+                BranchSidebarRow::GroupHeader { path, remote, .. } => remote
+                    .iter()
+                    .map(|remote| format!("{remote}/"))
+                    .chain([format!("{path}/")])
+                    .collect(),
+                row => panic!("no other row can be hidden: {row:?}"),
+            };
+            marked.push((name, mark.center()));
+        }
+        marked
     };
-    assert!(marker(cx).is_none(), "a shown remote has no marker");
+    assert!(marked(cx).is_empty());
 
-    store.dispatch(Msg::UpdateRepositoryPreference {
-        repo_id,
-        update: RepositoryPreferenceUpdate::RemoteHistoryVisibility {
-            remote: "origin".into(),
-            hidden: true,
-        },
-    });
-    wait_for_preferences(&store, |prefs| {
-        prefs.history_hidden_remotes.contains("origin")
-    });
-    let marker = marker(cx).expect("the hidden remote's header shows it");
-    cx.simulate_mouse_move(marker.center(), None, gpui::Modifiers::default());
+    let topic = "shared/topic-000000";
+    let remote = HiddenFromHistory {
+        remotes: ["origin".to_string()].into(),
+        ..Default::default()
+    };
+    for (entries, name) in [
+        (remote, "origin".to_string()),
+        (
+            HiddenBranch::folder(None, "shared").into(),
+            "shared/".into(),
+        ),
+        (
+            HiddenBranch::folder(Some("origin"), "shared").into(),
+            "origin/shared/".into(),
+        ),
+        (HiddenBranch::branch(None, topic).into(), topic.into()),
+        (
+            HiddenBranch::branch(Some("origin"), topic).into(),
+            format!("origin/{topic}"),
+        ),
+    ] {
+        let set = |hidden| {
+            store.dispatch(Msg::UpdateRepositoryPreference {
+                repo_id,
+                update: RepositoryPreferenceUpdate::HistoryVisibility {
+                    entries: entries.clone(),
+                    hidden,
+                },
+            });
+            wait_for_preferences(&store, |prefs| {
+                prefs.hidden_from_history.is_empty() != hidden
+            });
+        };
+        set(true);
+        let rows = marked(cx);
+        assert_eq!(rows.len(), 1, "only the hidden row is marked: {rows:?}");
+        assert_eq!(rows[0].0, name);
+        cx.simulate_mouse_move(rows[0].1, None, gpui::Modifiers::default());
+        test_support::wait_for_native_tooltip(cx);
+        let tooltip = test_support::tooltip_text(cx, &view).expect("a tooltip");
+        assert!(
+            tooltip.contains("Hidden from the history graph (right-click to show it again)"),
+            "{name}: {tooltip}"
+        );
+        cx.simulate_mouse_move(
+            gpui::point(px(900.0), px(500.0)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        set(false);
+        assert!(marked(cx).is_empty());
+    }
+
+    // Inside a hidden folder its own menu cannot show it again.
+    let set = |entry: HiddenBranch, hidden: bool, count: usize| {
+        store.dispatch(Msg::UpdateRepositoryPreference {
+            repo_id,
+            update: RepositoryPreferenceUpdate::HistoryVisibility {
+                entries: entry.into(),
+                hidden,
+            },
+        });
+        wait_for_preferences(&store, |prefs| prefs.hidden_from_history.len() == count);
+    };
+    set(HiddenBranch::branch(None, topic), true, 1);
+    set(HiddenBranch::folder(None, "shared"), true, 2);
+    let rows = marked(cx);
+    let row = rows.iter().find(|(name, _)| name == topic).expect("a mark");
+    cx.simulate_mouse_move(row.1, None, gpui::Modifiers::default());
     test_support::wait_for_native_tooltip(cx);
-    assert_eq!(
-        test_support::tooltip_text(cx, &view).as_deref(),
-        Some("Hidden from the history graph (right-click to show it again)")
+    let tooltip = test_support::tooltip_text(cx, &view).expect("a tooltip");
+    assert!(
+        tooltip.contains("shared/ is hidden from the history graph."),
+        "{tooltip}"
     );
+    set(HiddenBranch::folder(None, "shared"), false, 1);
+    for (checked_out, marks) in [(topic, 0), ("main", 1)] {
+        let mut state = (*store.snapshot()).clone();
+        state.repos[0].head_branch = Loadable::Ready(checked_out.into());
+        state.repos[0].head_branch_rev += 1;
+        state.repos[0].branch_sidebar_rev += 1;
+        store.replace_snapshot_for_test(Arc::new(state));
+        let rows = marked(cx);
+        assert_eq!(rows.len(), marks, "{checked_out} is checked out");
+    }
 }
 
 #[gpui::test]

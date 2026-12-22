@@ -1,7 +1,9 @@
-//! A product's history ref filter, and the remotes a request hides, reach
-//! every all-branches reader: pages, authors, the index, and snapshots.
+//! A product's history ref filter, and the remotes and branches a request
+//! hides, reach every all-branches reader: pages, authors, the index, and snapshots.
 
 use super::*;
+use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
+use gitcomet_core::hidden_branches::HiddenBranch;
 use gitcomet_core::history_index::HistoryIndexHandle;
 use gitcomet_core::services::{
     CancellationToken, ConfiguredBackend, GitRepository, HistoryReadRequest, HistoryReadResult,
@@ -32,11 +34,16 @@ fn messages(repo: &dyn GitRepository) -> Vec<String> {
 }
 
 fn hiding(repo: &dyn GitRepository, remotes: &[&str]) -> Vec<String> {
+    let walk = HistoryWalk::new(HistoryMode::AllBranches, remotes.iter().copied());
+    walked(repo, &walk, &Default::default())
+}
+
+fn walked(repo: &dyn GitRepository, walk: &HistoryWalk, focus: &HistoryFocusSet) -> Vec<String> {
     let result = repo
         .read_history(
-            &HistoryWalk::new(HistoryMode::AllBranches, remotes.iter().copied()),
+            walk,
             None,
-            &Default::default(),
+            focus,
             &HistoryReadRequest::Page {
                 limit: 100,
                 cursor: None,
@@ -331,8 +338,6 @@ fn hidden_remotes_follow_their_fetch_refspecs() {
 /// the user asked for exactly that ref.
 #[test]
 fn a_focused_ref_is_walked_even_when_its_remote_is_hidden() {
-    use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
-
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     run_git(repo, &["init", "-q", "-b", "main"]);
@@ -346,31 +351,8 @@ fn a_focused_ref_is_walked_even_when_its_remote_is_hidden() {
     remote_only_commit(repo, "refs/remotes/upstream/feature", "upstream.txt");
 
     let opened = GixBackend.open(repo).unwrap();
-    let read = |focus: &HistoryFocusSet| {
-        let result = opened
-            .read_history(
-                &HistoryWalk::new(HistoryMode::AllBranches, ["upstream"]),
-                None,
-                focus,
-                &HistoryReadRequest::Page {
-                    limit: 100,
-                    cursor: None,
-                    snapshot: None,
-                },
-                &CancellationToken::new(),
-                &mut |_| {},
-            )
-            .unwrap();
-        let HistoryReadResult::Page { page, .. } = result else {
-            panic!("a first read is a page");
-        };
-        sorted(
-            page.commits
-                .iter()
-                .map(|commit| commit.summary.to_string())
-                .collect(),
-        )
-    };
+    let walk = HistoryWalk::new(HistoryMode::AllBranches, ["upstream"]);
+    let read = |focus: &HistoryFocusSet| sorted(walked(opened.as_ref(), &walk, focus));
 
     assert_eq!(read(&HistoryFocusSet::default()), vec!["base.txt"]);
     assert_eq!(
@@ -379,6 +361,149 @@ fn a_focused_ref_is_walked_even_when_its_remote_is_hidden() {
         )])),
         vec!["base.txt", "upstream.txt"]
     );
+}
+
+fn all_branches_without(entries: &[HiddenBranch]) -> HistoryWalk {
+    let hidden = entries.iter().cloned().collect();
+    HistoryWalk::from(HistoryMode::AllBranches).with_hidden_branches(hidden)
+}
+
+#[test]
+fn hidden_branches_and_folders_leave_every_all_branches_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init", "-q", "-b", "main"]);
+    run_git(repo, &["config", "user.name", "Committer"]);
+    run_git(repo, &["config", "user.email", "committer@example.com"]);
+    let base = commit_as(repo, "base", "base.txt");
+    remote_only_commit(repo, "refs/heads/wip", "wip.txt");
+    remote_only_commit(repo, "refs/heads/bots/a", "bot-a.txt");
+    remote_only_commit(repo, "refs/heads/bots/deep/b", "bot-b.txt");
+    let shared = commit_as(repo, "shared", "shared.txt");
+    run_git(repo, &["update-ref", "refs/heads/shared", &shared]);
+    commit_as(repo, "tip", "tip.txt");
+    run_git(repo, &["update-ref", "refs/heads/old", &base]);
+    let opened = GixBackend.open(repo).unwrap();
+    let read = |entries: &[HiddenBranch]| {
+        let walk = all_branches_without(entries);
+        // Commits of the same second have no fixed order.
+        let paged = sorted(walked(opened.as_ref(), &walk, &Default::default()));
+        let index = index_for(opened.as_ref(), &walk);
+        let cancel = CancellationToken::new();
+        let range = opened
+            .read_history_range(&index, 0..index.len(), &cancel)
+            .unwrap();
+        let indexed: Vec<_> = range
+            .commits
+            .iter()
+            .map(|c| c.summary.to_string())
+            .collect();
+        assert_eq!(sorted(indexed), paged);
+        let authors = opened
+            .history_authors(&walk, &Default::default(), &cancel)
+            .unwrap();
+        assert_eq!(authors.len(), paged.len(), "one author per commit");
+        paged
+    };
+
+    let all = read(&[]);
+    assert_eq!(all.len(), 6);
+    let without = |gone: &[&str]| {
+        let kept = all
+            .iter()
+            .filter(|message| !gone.contains(&message.as_str()));
+        kept.cloned().collect::<Vec<_>>()
+    };
+    let wip = HiddenBranch::branch(None, "wip");
+    let bots = HiddenBranch::folder(None, "bots");
+    assert_eq!(read(std::slice::from_ref(&wip)), without(&["wip.txt"]));
+    assert_eq!(
+        read(&[wip.clone(), bots]),
+        without(&["wip.txt", "bot-a.txt", "bot-b.txt"])
+    );
+    assert_eq!(
+        read(&["main", "shared", "old"].map(|name| HiddenBranch::branch(None, name))),
+        all,
+        "HEAD is walked, and it reaches the others"
+    );
+
+    let focus = HistoryFocusSet::from_iter([HistoryFocus::local_branch("wip")]);
+    let focused = walked(opened.as_ref(), &all_branches_without(&[wip]), &focus);
+    assert_eq!(focused, ["wip.txt", "base.txt"]);
+
+    // `git symbolic-ref` makes a branch of its own that nobody hid.
+    run_git(
+        repo,
+        &["symbolic-ref", "refs/heads/alias", "refs/heads/wip"],
+    );
+    assert_eq!(read(&[HiddenBranch::branch(None, "wip")]), all);
+}
+
+#[test]
+fn hidden_remote_branches_follow_their_fetch_refspecs() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init", "-q", "-b", "main"]);
+    run_git(repo, &["config", "user.name", "Committer"]);
+    run_git(repo, &["config", "user.email", "committer@example.com"]);
+    run_git(
+        repo,
+        &["remote", "add", "team", "https://example.com/r.git"],
+    );
+    for (key, value) in [
+        ("remote.team/x.url", "https://example.com/r.git"),
+        ("remote.team/x.fetch", "+refs/heads/*:refs/remotes/team/x/*"),
+        ("remote.foo.url", "https://example.com/r.git"),
+        ("remote.foo.fetch", "+refs/heads/*:refs/remotes/bar/*"),
+    ] {
+        run_git(repo, &["config", key, value]);
+    }
+    commit_as(repo, "base", "base.txt");
+    remote_only_commit(repo, "refs/remotes/team/main", "team-main.txt");
+    remote_only_commit(repo, "refs/remotes/team/bots/a", "team-bot.txt");
+    remote_only_commit(repo, "refs/remotes/team/x/a", "team-x.txt");
+    remote_only_commit(repo, "refs/remotes/bar/a", "foo.txt");
+    run_git(
+        repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/team/HEAD",
+            "refs/remotes/team/main",
+        ],
+    );
+    let opened = GixBackend.open(repo).unwrap();
+    let gone = |entry: HiddenBranch| {
+        let shown = walked(
+            opened.as_ref(),
+            &all_branches_without(&[entry]),
+            &Default::default(),
+        );
+        let all = hiding(opened.as_ref(), &[]);
+        assert_eq!(all.len(), 5);
+        let gone = all.into_iter().filter(|message| !shown.contains(message));
+        gone.collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        gone(HiddenBranch::branch(Some("team"), "main")),
+        ["team-main.txt"],
+        "the remote's HEAD names it and goes too"
+    );
+    assert_eq!(
+        gone(HiddenBranch::folder(Some("team"), "bots")),
+        ["team-bot.txt"]
+    );
+    assert!(
+        gone(HiddenBranch::folder(Some("team"), "x")).is_empty(),
+        "the shown remote `team/x` writes it too"
+    );
+    assert_eq!(
+        gone(HiddenBranch::branch(Some("foo"), "a")),
+        ["foo.txt"],
+        "`foo`'s refspec writes refs/remotes/bar"
+    );
+    assert!(gone(HiddenBranch::branch(Some("bar"), "a")).is_empty());
+    assert!(gone(HiddenBranch::branch(None, "bots/a")).is_empty());
 }
 
 fn index_for(repo: &dyn GitRepository, walk: &HistoryWalk) -> HistoryIndexHandle {

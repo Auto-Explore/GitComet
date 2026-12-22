@@ -544,8 +544,8 @@ struct SidebarNotifyFingerprint {
     /// every branch and tag row an eye toggle and puts a banner above the branch list,
     /// and none of that is part of the cached row data — it is all computed at
     /// render time — so the pane has to be told to repaint when the set
-    /// changes. Hashed because this fingerprint is `Copy`.
-    history_focus_hash: u64,
+    /// changes. What is hidden from the history is drawn the same way.
+    history_marks_hash: u64,
     status_revs: (u64, u64),
     selected_commit: Option<CommitId>,
     /// A selected worktree changes row selects that worktree's rows.
@@ -582,10 +582,11 @@ impl SidebarNotifyFingerprint {
         let status_revs = repo
             .map(|r| (r.worktree_status_cache_rev(), r.staged_status_cache_rev()))
             .unwrap_or_default();
-        let history_focus_hash = repo
+        let history_marks_hash = repo
             .map(|r| {
                 let mut hasher = FxHasher::default();
                 r.history_state.history_focus.hash(&mut hasher);
+                r.hidden_from_history().hash(&mut hasher);
                 hasher.finish()
             })
             .unwrap_or(0);
@@ -600,7 +601,7 @@ impl SidebarNotifyFingerprint {
             active_worktree_badges_hash,
             file_browser_rev,
             diff_target_rev,
-            history_focus_hash,
+            history_marks_hash,
             status_revs,
             selected_commit: repo.and_then(|repo| repo.history_state.selected_commit.clone()),
             worktree_selection_rev: repo

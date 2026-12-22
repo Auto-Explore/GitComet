@@ -838,10 +838,12 @@ pub enum Msg {
         reference: CommitId,
         request: u64,
     },
-    /// History has no row for the commit the pending reveal resolved to.
+    /// History has no row for the commit the pending reveal resolved to, and
+    /// has `explained` why itself when the user hid the commit's branch.
     CommitOutsideLog {
         repo_id: RepoId,
         commit_id: CommitId,
+        explained: bool,
     },
     /// The history view has finished (or given up on) the pending reveal.
     FinishCommitReveal {

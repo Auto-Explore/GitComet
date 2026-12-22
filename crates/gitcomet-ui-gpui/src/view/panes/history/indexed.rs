@@ -1042,7 +1042,7 @@ impl HistoryView {
                         .map(|(ix, commit)| {
                             if let Some(old) = &old_window
                                 && old.cache.base.request.repo_id == shown.key.repo_id
-                                && old.cache.base.request.branches_rev == shown.key.branches_rev
+                                && old.cache.base.request.branches == shown.key.branches
                                 && old.cache.base.request.stashes_rev == shown.key.stashes_rev
                                 && old.cache.base.request.head_branch_rev
                                     == shown.key.head_branch_rev
@@ -1693,10 +1693,10 @@ mod cache_regressions {
             head_branch_rev: 1,
             detached_head_commit: None,
             head_branch_target: Some(head.clone()),
-            branches_rev: 1,
-            remote_branches: HistoryRemoteBranchesKey {
-                rev: 1,
-                hidden: Default::default(),
+            branches: HistoryBranchesKey {
+                local_rev: 1,
+                remote_rev: 1,
+                ..Default::default()
             },
             stashes_rev: 1,
             graph_style: Default::default(),

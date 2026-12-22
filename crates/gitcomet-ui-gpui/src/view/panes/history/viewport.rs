@@ -176,6 +176,7 @@ impl HistoryView {
                 repo_id: repo.id,
                 commit_id,
                 fallback_scope: Some(LogScope::FullReachable),
+                hidden_by: None,
                 target: HistoryRevealTarget::OpeningTip,
                 store_request: None,
             });

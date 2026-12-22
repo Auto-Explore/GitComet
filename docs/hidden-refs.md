@@ -30,14 +30,31 @@ as `refs/review` and press Enter or **Add**. Typing alone changes nothing. A
 namespace must start with `refs/`. Wildcards are not supported; a namespace
 covers everything under it at a `/` boundary, so `refs/t3` hides
 `refs/t3/checkpoints/…` but not `refs/t3code`. Branches, remote-tracking branches
-and tags have their own controls and cannot be added. To hide a remote, choose
-**Hide from history graph** in its sidebar context menu.
+and tags have their own controls and cannot be added here.
 
 The setting applies to every open workspace window. Each repository showing
 **All branches** reloads its history once when the setting changes.
 
+## Remotes, branches and folders
+
+To hide a remote, a branch or a folder of branches such as `dependabot/`, choose
+**Hide from history graph** in its sidebar context menu. The sidebar strikes its
+name through, and **Show in history graph** in the same menu brings it back.
+
+- Its badges leave the graph in every history mode.
+- A hidden folder also covers branches that appear in it later. While the
+  sidebar is filtered, the entry still hides the whole folder.
+- The checked-out branch is always shown, and so is a branch you focus on.
+- Clicking a hidden branch opens its commit. If the graph cannot show that
+  commit, a message says what is hidden.
+- A deleted branch is forgotten, so a new one with its name starts shown. A
+  folder stays hidden while it is empty.
+
+The history mode menu says how many are hidden and has **Show all**. The choice
+is kept for each repository and shared by its worktrees and windows.
+
 ## What hiding does
 
 A hidden ref does not start the walk. HEAD is always walked, and a commit that a
-shown branch reaches stays visible. Other history modes walk only HEAD, so the
-setting does not affect them.
+shown branch reaches stays visible. Other history modes walk only HEAD, so they
+keep the same commits.

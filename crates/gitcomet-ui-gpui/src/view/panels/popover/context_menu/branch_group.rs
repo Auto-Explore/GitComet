@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::branch_sidebar;
+use gitcomet_core::hidden_branches::HiddenBranch;
 use gitcomet_state::history_filter::HistoryFilterMsg;
 
 /// Context menu for a `/`-prefix group row in the branch tree (`feat/`).
@@ -92,6 +93,12 @@ pub(super) fn model(
     // Focus sits with the other view-shaping entries, above the actions that
     // change the repository.
     items.extend(focus_entries(this, repo_id, section, remote, path));
+    items.push(super::history_visibility::branch_entry(
+        repo_id,
+        this.state.repos.iter().find(|repo| repo.id == repo_id),
+        HiddenBranch::folder(remote, path),
+        filtered,
+    ));
 
     // A remote group holds remote-tracking refs, which cannot be created
     // locally — so this is a local-only offer.
