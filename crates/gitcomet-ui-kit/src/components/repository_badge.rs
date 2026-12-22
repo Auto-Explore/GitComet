@@ -3,13 +3,15 @@ use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, Pixels, SharedString, TextRun, Window, div, point, px};
 use palette::IntoColor;
+use smallvec::SmallVec;
 
 pub const REPOSITORY_BADGE_SIZE_PX: f32 = 18.0;
 const REPOSITORY_BADGE_FONT_SIZE_PX: f32 = 8.5;
 const REPOSITORY_BADGE_RADIUS_PX: f32 = 4.0;
 const SUBMODULE_FILL_DIAMETER_PX: f32 = 14.0;
 const SUBMODULE_TEXT_SIZE_PX: f32 = 11.0;
-const REPOSITORY_BEHIND_PADDING_X_PX: f32 = 3.0;
+const REPOSITORY_TRACKING_PADDING_X_PX: f32 = 3.0;
+const REPOSITORY_TRACKING_MAX_SHOWN: usize = 99;
 
 /// Prefer word/camel-case boundaries (`GitComet`, `git-comet` -> `GC`), then
 /// fill from the remaining letters so a single-word name still gets two
@@ -155,8 +157,7 @@ impl RepositoryBadge {
             Self::Submodule(initials) => submodule_hexagon(scale, initials, colors),
             Self::Repository(initials) => repository_mark_box(
                 scale,
-                initials,
-                colors.initials,
+                MarkText::plain(initials, colors.initials),
                 colors.fill,
                 scale.px(REPOSITORY_BADGE_SIZE_PX),
             ),
@@ -200,51 +201,113 @@ fn submodule_hexagon(scale: UiScale, initials: SharedString, colors: BadgeColors
         )
 }
 
-/// Width of [`repository_behind_box`] for `text`: the mark's square, widened
-/// only when the count needs more room.
-pub fn repository_behind_box_width(
-    text: &SharedString,
+/// What a repository's branch owes its upstream, drawn in the mark's place.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum RepositoryTracking {
+    Behind(usize),
+    Ahead(usize),
+    /// Commits wait on both sides; the arrows alone keep the mark compact.
+    Diverged,
+}
+
+impl RepositoryTracking {
+    pub fn of(ahead: usize, behind: usize) -> Option<Self> {
+        match (ahead, behind) {
+            (0, 0) => None,
+            (0, behind) => Some(Self::Behind(behind)),
+            (ahead, 0) => Some(Self::Ahead(ahead)),
+            _ => Some(Self::Diverged),
+        }
+    }
+
+    pub fn label(self) -> SharedString {
+        let (arrow, count) = match self {
+            Self::Behind(count) => ('↓', count),
+            Self::Ahead(count) => ('↑', count),
+            Self::Diverged => return "↓↑".into(),
+        };
+        if count > REPOSITORY_TRACKING_MAX_SHOWN {
+            format!("{arrow}{REPOSITORY_TRACKING_MAX_SHOWN}+").into()
+        } else {
+            format!("{arrow}{count}").into()
+        }
+    }
+
+    /// Pull is amber and push green, as on the action bar. Stale counts fall
+    /// back to the neutral mark palette so only current counts draw the eye.
+    fn colors(self, theme: AppTheme, stale: bool) -> (MarkText, gpui::Rgba) {
+        let label = self.label();
+        if stale {
+            let ink = theme.colors.foreground.primary;
+            return (
+                MarkText::plain(
+                    label,
+                    with_alpha(ink, if theme.is_dark { 0.72 } else { 0.62 }),
+                ),
+                with_alpha(ink, if theme.is_dark { 0.16 } else { 0.11 }),
+            );
+        }
+        let pull = theme.colors.status.warning.foreground;
+        let push = theme.colors.status.success.foreground;
+        let fill = |color| with_alpha(color, if theme.is_dark { 0.18 } else { 0.12 });
+        match self {
+            Self::Behind(_) => (MarkText::plain(label, pull), fill(pull)),
+            Self::Ahead(_) => (MarkText::plain(label, push), fill(push)),
+            Self::Diverged => (
+                MarkText {
+                    text: label,
+                    runs: [('↓'.len_utf8(), pull), ('↑'.len_utf8(), push)]
+                        .into_iter()
+                        .collect(),
+                },
+                fill(pull),
+            ),
+        }
+    }
+}
+
+/// Width of [`repository_tracking_box`]: the mark's square, widened only
+/// when the count needs more room.
+pub fn repository_tracking_box_width(
+    tracking: RepositoryTracking,
     scale: impl Into<UiScale>,
     window: &mut Window,
 ) -> Pixels {
     let scale = scale.into();
+    let text = tracking.label();
     let run = mark_text_run(window, text.len(), gpui::Hsla::default());
     let text_width = window
         .text_system()
-        .shape_line(
-            text.clone(),
-            scale.px(REPOSITORY_BADGE_FONT_SIZE_PX),
-            &[run],
-        )
+        .shape_line(text, scale.px(REPOSITORY_BADGE_FONT_SIZE_PX), &[run])
         .width
         .ceil();
-    (text_width + scale.px(REPOSITORY_BEHIND_PADDING_X_PX) * 2.0)
+    (text_width + scale.px(REPOSITORY_TRACKING_PADDING_X_PX) * 2.0)
         .max(scale.px(REPOSITORY_BADGE_SIZE_PX))
 }
 
-/// Incoming-commit count drawn in the repository mark's place. Stale counts
-/// fall back to the neutral mark palette so only current counts warn.
-pub fn repository_behind_box(
+/// Incoming and unpushed commits drawn in the repository mark's place.
+pub fn repository_tracking_box(
     theme: AppTheme,
     scale: impl Into<UiScale>,
-    text: SharedString,
+    tracking: RepositoryTracking,
     width: Pixels,
     stale: bool,
 ) -> Div {
-    let (foreground, background) = if stale {
-        let ink = theme.colors.foreground.primary;
-        (
-            with_alpha(ink, if theme.is_dark { 0.72 } else { 0.62 }),
-            with_alpha(ink, if theme.is_dark { 0.16 } else { 0.11 }),
-        )
-    } else {
-        let warning = theme.colors.status.warning.foreground;
-        (
-            warning,
-            with_alpha(warning, if theme.is_dark { 0.18 } else { 0.12 }),
-        )
-    };
-    repository_mark_box(scale.into(), text, foreground, background, width)
+    let (text, background) = tracking.colors(theme, stale);
+    repository_mark_box(scale.into(), text, background, width)
+}
+
+/// A mark's text with the colour of each run of it, by byte length.
+struct MarkText {
+    text: SharedString,
+    runs: SmallVec<[(usize, gpui::Rgba); 2]>,
+}
+
+impl MarkText {
+    fn plain(text: SharedString, color: gpui::Rgba) -> Self {
+        let runs = std::iter::once((text.len(), color)).collect();
+        Self { text, runs }
+    }
 }
 
 fn mark_text_run(window: &Window, len: usize, color: gpui::Hsla) -> TextRun {
@@ -263,8 +326,7 @@ fn mark_text_run(window: &Window, len: usize, color: gpui::Hsla) -> TextRun {
 
 fn repository_mark_box(
     scale: UiScale,
-    text: SharedString,
-    foreground: gpui::Rgba,
+    MarkText { text, runs }: MarkText,
     background: gpui::Rgba,
     width: Pixels,
 ) -> Div {
@@ -280,10 +342,13 @@ fn repository_mark_box(
             gpui::canvas(
                 |_bounds, _window, _cx| {},
                 move |bounds, (), window, cx| {
-                    let run = mark_text_run(window, text.len(), foreground.into_color());
+                    let runs: SmallVec<[TextRun; 2]> = runs
+                        .iter()
+                        .map(|&(len, color)| mark_text_run(window, len, color.into_color()))
+                        .collect();
                     let shaped = window
                         .text_system()
-                        .shape_line(text.clone(), font_size, &[run]);
+                        .shape_line(text.clone(), font_size, &runs);
                     let cap_height = shaped
                         .paint_fragments
                         .first()

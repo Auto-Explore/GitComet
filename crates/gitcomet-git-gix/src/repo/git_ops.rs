@@ -3,9 +3,8 @@ use super::remotes::{
     tracking_refs_for_remote_branch,
 };
 use super::{
-    BranchTrackingConfigCacheEntry, DIVERGENCE_CACHE_LIMIT, DivergenceCache, GixRepo,
-    ShallowSnapshot, TipTimeCache, UnpushedCache, object_id_from_commit_id, repo_file_stamp,
-    with_object_cache,
+    BranchTrackingConfigCacheEntry, DivergenceCache, GixRepo, ShallowSnapshot, TipTimeCache,
+    UnpushedCache, object_id_from_commit_id, repo_file_stamp, with_object_cache,
 };
 use crate::refs::files::{cached_commit_id, try_collect_loose_local_branches_fast};
 use crate::util::GitOutput;
@@ -648,12 +647,8 @@ fn divergence_between(
         return Ok(UpstreamDivergence::default());
     }
     let key = (local_tip, upstream_tip, super::log::shallow_snapshot(repo)?);
-    if let Some(hit) = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&key)
-    {
-        return Ok(*hit);
+    if let Some(hit) = cache.get(&key) {
+        return Ok(hit);
     }
 
     // Both walks visit the commits between the tips, so the second one reads
@@ -663,12 +658,6 @@ fn divergence_between(
     let behind = count_unique_commits(&repo, upstream_tip, local_tip, cancellation)?;
     let divergence = UpstreamDivergence { ahead, behind };
 
-    let mut cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if cache.len() >= DIVERGENCE_CACHE_LIMIT {
-        cache.clear();
-    }
     cache.insert(key, divergence);
     Ok(divergence)
 }

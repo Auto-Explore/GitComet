@@ -59,6 +59,28 @@ pub(super) fn interactive_queue() -> std::sync::LazyLock<TaskExecutor> {
     })
 }
 
+/// One worker each for scans of other worktrees and for reads of unselected
+/// tabs, started on first use: neither may wait behind the other or occupy a
+/// foreground load worker.
+pub(super) fn background_queues() -> (
+    std::sync::LazyLock<TaskExecutor>,
+    std::sync::LazyLock<TaskExecutor>,
+) {
+    // Executor trace labels need a static name, derived from the product identity.
+    static NAMES: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
+        ["worktree-scan", "tab-read"].map(|queue| {
+            format!(
+                "{}-{queue}",
+                gitcomet_core::identity::current().executable_name()
+            )
+        })
+    });
+    (
+        std::sync::LazyLock::new(|| TaskExecutor::named(&NAMES[0], 1)),
+        std::sync::LazyLock::new(|| TaskExecutor::named(&NAMES[1], 1)),
+    )
+}
+
 pub(super) fn metadata_worker_threads() -> usize {
     2
 }

@@ -105,6 +105,7 @@ fn messages_without_selected_diff_work_skip_the_selection_index() {
             repo_load_executor: &executor,
             interactive_executor: &crate::store::executor::interactive_queue(),
             worktree_scan_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),
+            tab_read_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),
             metadata_executor: &executor,
             signature_executor: &executor,
             history_find_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),

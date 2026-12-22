@@ -154,6 +154,23 @@ impl GitBackend for GixBackend {
         Ok((location, branch))
     }
 
+    fn repository_tab_tracking(
+        &self,
+        workdir: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::domain::HeadTracking> {
+        cancellation.check_cancelled()?;
+        // A missing folder must stay an I/O error: gix reports it as "not a
+        // repository", the same as a folder that is there without one.
+        let workdir = strip_windows_verbatim_prefix(workdir.canonicalize().map_err(|error| {
+            Error::from(error).with_context("canonicalize repository", Some(workdir))
+        })?);
+        let repo = crate::open::open_worktree_repo(&workdir).map_err(|error| {
+            crate::open::map_open_error(error, "repository tab tracking", &workdir)
+        })?;
+        crate::repo::tab_tracking(&repo, cancellation)
+    }
+
     fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
         let workdir = strip_windows_verbatim_prefix(workdir.canonicalize()?);
         let repo = crate::open::open_worktree_repo(&workdir)

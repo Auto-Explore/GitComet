@@ -119,6 +119,7 @@ pub struct RepoState {
     /// A read the last automatic-fetch refresh started failed.
     pub(crate) refresh_read_failed: bool,
     pub incoming: super::RepoIncomingState,
+    pub(crate) tab_read: super::TabRead,
 
     pub open: Loadable<()>,
     /// The tab remains open, but its reloadable data and worker-owned backend
@@ -444,6 +445,7 @@ impl RepoState {
             auto_fetch_revision: 0,
             refresh_read_failed: false,
             incoming: super::RepoIncomingState::default(),
+            tab_read: super::TabRead::default(),
             open: Loadable::Loading,
             backend_parked: false,
             descriptor_retry_epoch: None,
@@ -1489,9 +1491,22 @@ impl RepoState {
     pub(crate) fn needs_auto_fetch_refresh(&self) -> bool {
         self.refresh_read_failed
             || (!matches!(self.incoming, super::RepoIncomingState::Current(_))
+                && self.tab_read == super::TabRead::Idle
                 && !self
                     .loads_in_flight
                     .is_in_flight(super::LoadKind::UpstreamDivergence))
+    }
+
+    /// The folder is gone, or back. A tab whose open failed on the missing
+    /// folder is unopened again once it returns, so selecting it retries.
+    pub(crate) fn set_missing_on_disk(&mut self, missing: bool) {
+        if self.feedback.missing_on_disk == missing {
+            return;
+        }
+        self.feedback_mut().missing_on_disk = missing;
+        if !missing && matches!(self.open, Loadable::Error(_)) {
+            self.set_open(Loadable::NotLoaded);
+        }
     }
 
     pub(crate) fn set_open(&mut self, v: Loadable<()>) {

@@ -2255,10 +2255,10 @@ impl GitCometView {
             .update(cx, |host, cx| host.push_success_toast(summary, actions, cx));
     }
 
-    /// Refreshes the active repository unless this window refreshed it within
-    /// `throttle`.
+    /// Refreshes the active repository and rechecks the other tabs, unless
+    /// this window did so within `throttle`.
     pub(super) fn refresh_active_repo(&mut self, now: Instant, throttle: Duration) {
-        if let Some(msg) = repo_activation_msg(
+        for msg in activation_refresh_msgs(
             &self.state,
             &mut self.last_repo_activation_dispatch_at,
             now,

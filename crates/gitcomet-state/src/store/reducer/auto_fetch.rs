@@ -91,6 +91,7 @@ pub(super) fn refresh(
     repo_id: RepoId,
     lifetime: RepoLifetime,
 ) -> Vec<Effect> {
+    let selected = state.active_repo == Some(repo_id);
     let Some(repo) = state
         .repos
         .iter_mut()
@@ -101,7 +102,9 @@ pub(super) fn refresh(
     let mut effects = Vec::new();
     repo.refresh_read_failed = false;
     repo.incoming.mark_stale();
-    if repo
+    if !selected {
+        repo.tab_read = crate::model::TabRead::Queued;
+    } else if repo
         .loads_in_flight
         .request_background(LoadKind::UpstreamDivergence)
     {
@@ -109,6 +112,15 @@ pub(super) fn refresh(
             ReferenceEffect::LoadUpstreamDivergence { repo_id },
         ));
     }
+    effects.extend(reference_refreshes(repo));
+    effects.extend(super::repo_tabs::start_sweep(state));
+    effects
+}
+
+/// The lists a fetch can move, for a tab that has them loaded.
+fn reference_refreshes(repo: &mut crate::model::RepoState) -> Vec<Effect> {
+    let repo_id = repo.id;
+    let mut effects = Vec::new();
     if repo.backend_parked || !matches!(repo.open, Loadable::Ready(())) {
         return effects;
     }

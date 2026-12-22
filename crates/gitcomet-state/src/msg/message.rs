@@ -1534,6 +1534,8 @@ pub enum InternalMsg {
         repo_id: RepoId,
         lifetime: crate::model::RepoLifetime,
     },
+    /// One batch of the tab sweep's reads; the reducer hands out the next.
+    RepoTabsTracked(Vec<super::RepoTabTracking>),
     QuiesceRepository {
         common_dir: PathBuf,
         cancellation: gitcomet_core::services::CancellationToken,

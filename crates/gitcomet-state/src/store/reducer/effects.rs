@@ -2779,30 +2779,37 @@ pub(super) fn head_tracking_loaded(
         return vec![effect];
     }
     match result {
-        Ok(tracking) => {
-            let divergence = tracking.divergence();
-            let snapshot = crate::model::RepoIncomingSnapshot {
-                tracking,
-                checked_at: inputs.now(),
-            };
-            repo.incoming = if matches!(
-                repo.auto_fetch.status,
-                crate::model::AutoFetchStatus::Running
-                    | crate::model::AutoFetchStatus::Failed { .. }
-            ) || super::auto_fetch::skipped_upstream(repo, &snapshot.tracking)
-            {
-                crate::model::RepoIncomingState::Stale(snapshot)
-            } else {
-                crate::model::RepoIncomingState::Current(snapshot)
-            };
-            repo.set_upstream_divergence(Loadable::Ready(divergence));
-        }
+        Ok(tracking) => set_head_tracking(repo, tracking, inputs.now()),
         Err(error) => {
             repo.incoming.mark_stale();
             apply_upstream_divergence_result(inputs, repo, background, Err(error));
         }
     }
     Vec::new()
+}
+
+/// A read counts as last-known while the fetch that would confirm it runs,
+/// failed, or left out the remote it follows.
+pub(super) fn set_head_tracking(
+    repo: &mut crate::model::RepoState,
+    tracking: gitcomet_core::domain::HeadTracking,
+    checked_at: std::time::SystemTime,
+) {
+    let divergence = tracking.divergence();
+    let snapshot = crate::model::RepoIncomingSnapshot {
+        tracking,
+        checked_at,
+    };
+    repo.incoming = if matches!(
+        repo.auto_fetch.status,
+        crate::model::AutoFetchStatus::Running | crate::model::AutoFetchStatus::Failed { .. }
+    ) || super::auto_fetch::skipped_upstream(repo, &snapshot.tracking)
+    {
+        crate::model::RepoIncomingState::Stale(snapshot)
+    } else {
+        crate::model::RepoIncomingState::Current(snapshot)
+    };
+    repo.set_upstream_divergence(Loadable::Ready(divergence));
 }
 
 pub(super) fn upstream_divergence_loaded(

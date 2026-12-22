@@ -358,7 +358,17 @@ fn inactive_open_result_does_not_schedule_refresh_or_tags() {
         }),
     );
 
-    assert!(effects.is_empty());
+    // Nothing else reads the unselected tab's mark.
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::ReadRepoTabs(tabs)] if matches!(
+                tabs.as_slice(),
+                [read] if read.workdir == Path::new("/tmp/repo1")
+            )
+        ),
+        "{effects:?}"
+    );
     assert!(repos.has_repository(&inactive_repo));
     let repo_state = state
         .repos

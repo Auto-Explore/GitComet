@@ -132,8 +132,6 @@ const REPO_TAB_CONTENT_HEIGHT_PX: f32 = 18.0;
 const REPO_TAB_STATUS_SIZE_PX: f32 = components::REPOSITORY_BADGE_SIZE_PX;
 const REPO_TAB_LABEL_GAP_PX: f32 = 6.0;
 const REPO_TAB_CLOSE_FADE_WIDTH_PX: f32 = 16.0;
-/// Counts above this show as `↓99+`; the tooltip keeps the exact number.
-const REPO_TAB_INCOMING_MAX_SHOWN: usize = 99;
 pub(in crate::view) const REPO_TAB_SIDE_PADDING_PX: f32 = 14.0;
 const WORKTREE_TAB_SIDE_PADDING_PX: f32 = 8.0;
 const JOINED_TAB_SIDE_PADDING_PX: f32 = 6.0;
@@ -480,7 +478,7 @@ struct RepoTabLabel {
     name: SharedString,
     initials_color: Option<gpui::Rgba>,
     checkout: Option<SharedString>,
-    incoming: Option<SharedString>,
+    tracking: Option<components::RepositoryTracking>,
     status_width: Pixels,
     padding: Pixels,
     natural_width: Pixels,
@@ -497,16 +495,14 @@ impl RepoTabsBarView {
     ) -> RepoTabLabel {
         let slot = self.slots[ix];
         let in_shared_tab = slot.last > ix || slot.attachment().is_some();
-        let incoming = Self::repo_tab_incoming_text(repo);
-        let status_width = incoming
-            .as_ref()
-            .map_or(px(REPO_TAB_STATUS_SIZE_PX), |label| {
-                components::repository_behind_box_width(
-                    label,
-                    crate::view::chrome::chrome_scale(),
-                    window,
-                )
-            });
+        let tracking = Self::repo_tab_tracking_mark(repo);
+        let status_width = tracking.map_or(px(REPO_TAB_STATUS_SIZE_PX), |tracking| {
+            components::repository_tracking_box_width(
+                tracking,
+                crate::view::chrome::chrome_scale(),
+                window,
+            )
+        });
         let mut width = status_width
             + px(REPO_TAB_LABEL_GAP_PX)
             + repo_tab_text_width(name.clone(), in_shared_tab, window);
@@ -539,7 +535,7 @@ impl RepoTabsBarView {
             name,
             initials_color,
             checkout,
-            incoming,
+            tracking,
             status_width,
             padding,
             natural_width,
@@ -688,16 +684,9 @@ impl RepoTabsBarView {
         }
     }
 
-    fn repo_tab_incoming_text(repo: &RepoState) -> Option<SharedString> {
+    fn repo_tab_tracking_mark(repo: &RepoState) -> Option<components::RepositoryTracking> {
         let divergence = Self::repo_tab_tracking(repo)?.divergence()?;
-        if divergence.behind == 0 {
-            return None;
-        }
-        Some(if divergence.behind > REPO_TAB_INCOMING_MAX_SHOWN {
-            format!("↓{REPO_TAB_INCOMING_MAX_SHOWN}+").into()
-        } else {
-            format!("↓{}", divergence.behind).into()
-        })
+        components::RepositoryTracking::of(divergence.ahead, divergence.behind)
     }
 
     fn repo_tab_tooltip(repo: &RepoState) -> SharedString {
@@ -714,15 +703,15 @@ impl RepoTabsBarView {
                 use crate::view::worktree_checkouts::WorktreeHead;
                 let branch = repo.restored_tab_branch.as_deref().map(SharedString::new);
                 match WorktreeHead::of(branch.as_ref(), false, Some(repo)) {
-                    WorktreeHead::Branch(branch) => format!("{branch}\nIncoming commits unknown."),
+                    WorktreeHead::Branch(branch) => {
+                        format!("{branch}\nPull and push counts unknown.")
+                    }
                     WorktreeHead::Detached => "Detached HEAD".to_owned(),
-                    WorktreeHead::Unknown => "Incoming commits unknown.".to_owned(),
+                    WorktreeHead::Unknown => "Pull and push counts unknown.".to_owned(),
                 }
             }
-            None => "Incoming commits unknown.".to_string(),
-            Some(HeadTracking::Detached) => {
-                "Detached HEAD; incoming commits unavailable.".to_string()
-            }
+            None => "Pull and push counts unknown.".to_string(),
+            Some(HeadTracking::Detached) => "Detached HEAD; no branch to pull or push.".to_string(),
             Some(HeadTracking::Untracked { branch }) => {
                 format!("{branch} has no remote upstream.")
             }
@@ -730,39 +719,30 @@ impl RepoTabsBarView {
                 branch,
                 upstream,
                 divergence,
-            }) => match divergence {
-                None => format!(
-                    "{branch} tracks {}/{}; incoming commit counts are unavailable.",
-                    upstream.remote, upstream.branch
-                ),
-                Some(divergence) => {
-                    let mut detail = if divergence.behind == 0 {
-                        format!(
-                            "{branch} has no incoming commits from {}/{}.",
-                            upstream.remote, upstream.branch
-                        )
-                    } else {
-                        let noun = if divergence.behind == 1 {
-                            "commit"
-                        } else {
-                            "commits"
-                        };
-                        format!(
-                            "{branch} is {} {noun} behind {}/{}.",
-                            divergence.behind, upstream.remote, upstream.branch
-                        )
-                    };
-                    if divergence.ahead > 0 {
-                        let noun = if divergence.ahead == 1 {
-                            "commit"
-                        } else {
-                            "commits"
-                        };
-                        detail.push_str(&format!(" {} local {noun} ahead.", divergence.ahead));
+            }) => {
+                let upstream = format!("{}/{}", upstream.remote, upstream.branch);
+                let commits = |count: usize| match count {
+                    1 => "1 commit".to_owned(),
+                    count => format!("{count} commits"),
+                };
+                match divergence.map(|divergence| (divergence.ahead, divergence.behind)) {
+                    None => {
+                        format!("{branch} tracks {upstream}; pull and push counts are unavailable.")
                     }
-                    detail
+                    Some((0, 0)) => format!("{branch} is up to date with {upstream}."),
+                    Some((0, behind)) => {
+                        format!("{branch} is {} behind {upstream}.", commits(behind))
+                    }
+                    Some((ahead, 0)) => {
+                        format!("{branch} is {} ahead of {upstream}.", commits(ahead))
+                    }
+                    Some((ahead, behind)) => format!(
+                        "{branch} is {} behind and {} ahead of {upstream}.",
+                        commits(behind),
+                        commits(ahead)
+                    ),
                 }
-            },
+            }
         };
         let freshness = if Self::repo_tab_tracking(repo).is_some() && repo.incoming_is_stale() {
             "\nLast known tracking information; it may be out of date."
@@ -1239,10 +1219,11 @@ impl RepoTabsBarView {
         let is_active = self.active_repo_id() == Some(repo_id);
         let show_spinner = self.shows_spinner(repo);
         let status_width = measured.status_width;
-        let incoming_label = measured.incoming.clone();
         let show_missing_warning = Self::repo_tab_shows_missing_warning(repo, show_spinner);
-        let incoming_label = incoming_label.filter(|_| !show_spinner && !show_missing_warning);
-        let show_initials = !show_spinner && !show_missing_warning && incoming_label.is_none();
+        let tracking = measured
+            .tracking
+            .filter(|_| !show_spinner && !show_missing_warning);
+        let show_initials = !show_spinner && !show_missing_warning && tracking.is_none();
         let status_color = with_alpha(
             theme.colors.foreground.primary,
             if theme.is_dark { 0.72 } else { 0.62 },
@@ -1277,16 +1258,16 @@ impl RepoTabsBarView {
                     px(12.0),
                 ))
             })
-            .when_some(incoming_label, |d, incoming| {
+            .when_some(tracking, |d, tracking| {
                 d.child(
-                    components::repository_behind_box(
+                    components::repository_tracking_box(
                         theme,
                         crate::view::chrome::chrome_scale(),
-                        incoming,
+                        tracking,
                         status_width,
                         repo.incoming_is_stale(),
                     )
-                    .debug_selector(move || format!("repo_tab_incoming_{}", repo_id.0)),
+                    .debug_selector(move || format!("repo_tab_tracking_{}", repo_id.0)),
                 )
             })
             .when(show_initials, |d| {
@@ -2061,6 +2042,7 @@ mod tests {
         RepoTabsBarView, repo_tab_close_button_fill, repo_tab_drag_direction,
         repo_tab_insert_before_for_drag_cursor, repo_tab_insert_before_for_drop,
     };
+    use crate::view::components::RepositoryTracking;
     use crate::view::repository_names;
     use gitcomet_core::domain::{HeadTracking, RepoSpec, Upstream, UpstreamDivergence};
     use gitcomet_state::model::{
@@ -2182,7 +2164,7 @@ mod tests {
         repo.superprojects = [PathBuf::from("/tmp/project")].into();
         for (head, detail) in [
             ("HEAD", "Detached HEAD"),
-            ("fix", "fix\nIncoming commits unknown."),
+            ("fix", "fix\nPull and push counts unknown."),
         ] {
             repo.head_branch = Loadable::Ready(head.into());
             assert_eq!(
@@ -2197,7 +2179,7 @@ mod tests {
         let repo = repo_state("/tmp/repo");
         assert_eq!(
             RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
-            "/tmp/repo\nIncoming commits unknown."
+            "/tmp/repo\nPull and push counts unknown."
         );
     }
 
@@ -2218,7 +2200,7 @@ mod tests {
         for (tracking, explanation) in [
             (
                 HeadTracking::Detached,
-                "Detached HEAD; incoming commits unavailable.",
+                "Detached HEAD; no branch to pull or push.",
             ),
             (
                 HeadTracking::Untracked {
@@ -2235,15 +2217,15 @@ mod tests {
                     },
                     divergence: None,
                 },
-                "main tracks origin/main; incoming commit counts are unavailable.",
+                "main tracks origin/main; pull and push counts are unavailable.",
             ),
-            (tracked(0), "main has no incoming commits from origin/main."),
+            (tracked(0), "main is up to date with origin/main."),
         ] {
             repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
                 tracking,
                 checked_at: UNIX_EPOCH,
             });
-            assert_eq!(RepoTabsBarView::repo_tab_incoming_text(&repo), None);
+            assert_eq!(RepoTabsBarView::repo_tab_tracking_mark(&repo), None);
             assert_eq!(
                 RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
                 format!("/tmp/repo\n{explanation}")
@@ -2254,8 +2236,8 @@ mod tests {
             checked_at: UNIX_EPOCH,
         });
         assert_eq!(
-            RepoTabsBarView::repo_tab_incoming_text(&repo).as_deref(),
-            Some("↓3")
+            RepoTabsBarView::repo_tab_tracking_mark(&repo),
+            Some(RepositoryTracking::Behind(3))
         );
         assert_eq!(
             RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
@@ -2268,8 +2250,8 @@ mod tests {
         // Staleness is the badge colour and the tooltip; the text keeps the
         // badge width stable.
         assert_eq!(
-            RepoTabsBarView::repo_tab_incoming_text(&repo).as_deref(),
-            Some("↓3")
+            RepoTabsBarView::repo_tab_tracking_mark(&repo),
+            Some(RepositoryTracking::Behind(3))
         );
         assert_eq!(
             RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
@@ -2278,22 +2260,53 @@ mod tests {
     }
 
     #[test]
-    fn repo_tab_incoming_caps_large_counts_to_fit_the_status_slot() {
+    fn repo_tab_marks_unpushed_commits_and_drops_the_counts_when_both_sides_wait() {
         let mut repo = repo_state("/tmp/repo");
-        for (behind, text) in [(99, "↓99"), (100, "↓99+"), (12345, "↓99+")] {
+        for (ahead, behind, mark, detail) in [
+            (
+                2,
+                0,
+                RepositoryTracking::Ahead(2),
+                "main is 2 commits ahead of origin/main.",
+            ),
+            (
+                2,
+                3,
+                RepositoryTracking::Diverged,
+                "main is 3 commits behind and 2 commits ahead of origin/main.",
+            ),
+        ] {
             repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
-                tracking: tracked(behind),
+                tracking: HeadTracking::Tracking {
+                    branch: "main".into(),
+                    upstream: Upstream {
+                        remote: "origin".into(),
+                        branch: "main".into(),
+                    },
+                    divergence: Some(UpstreamDivergence { ahead, behind }),
+                },
                 checked_at: UNIX_EPOCH,
             });
+            assert_eq!(RepoTabsBarView::repo_tab_tracking_mark(&repo), Some(mark));
             assert_eq!(
-                RepoTabsBarView::repo_tab_incoming_text(&repo).as_deref(),
-                Some(text)
+                RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
+                format!("/tmp/repo\n{detail}")
             );
         }
-        assert!(
-            RepoTabsBarView::repo_tab_tooltip(&repo).contains("12345 commits behind"),
-            "the tooltip keeps the exact count"
+    }
+
+    #[test]
+    fn repo_tab_tooltip_keeps_the_exact_count_of_a_capped_mark() {
+        let mut repo = repo_state("/tmp/repo");
+        repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+            tracking: tracked(12345),
+            checked_at: UNIX_EPOCH,
+        });
+        assert_eq!(
+            RepoTabsBarView::repo_tab_tracking_mark(&repo).map(RepositoryTracking::label),
+            Some("↓99+".into())
         );
+        assert!(RepoTabsBarView::repo_tab_tooltip(&repo).contains("12345 commits behind"));
     }
 
     #[test]
@@ -2400,8 +2413,8 @@ mod tests {
         let failed = RepoTabsBarView::notify_fingerprint(&state);
         assert_ne!(changed_count, failed);
         assert_eq!(
-            RepoTabsBarView::repo_tab_incoming_text(&state.repos[0]).as_deref(),
-            Some("↓12")
+            RepoTabsBarView::repo_tab_tracking_mark(&state.repos[0]),
+            Some(RepositoryTracking::Behind(12))
         );
         if let RepoIncomingState::Current(snapshot) = &mut state.repos[0].incoming {
             snapshot.tracking = HeadTracking::Tracking {

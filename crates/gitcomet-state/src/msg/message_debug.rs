@@ -21,6 +21,9 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("lifetime", lifetime)
                 .finish(),
+            InternalMsg::RepoTabsTracked(batch) => {
+                f.debug_tuple("RepoTabsTracked").field(batch).finish()
+            }
             InternalMsg::QuiesceRepository { common_dir, .. } => f
                 .debug_struct("QuiesceRepository")
                 .field("common_dir", common_dir)

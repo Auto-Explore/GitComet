@@ -17,6 +17,13 @@ fn incoming_count(state: &crate::model::AppState, workdir: &Path) -> Option<usiz
     snapshot.tracking.divergence().map(|value| value.behind)
 }
 
+fn shut_down(store: &AppStore) {
+    store
+        .shutdown_for_test()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap();
+}
+
 fn restore(store: &AppStore, active: &Path, inactive: &Path) {
     store.disable_repo_monitors_for_test();
     store.dispatch(Msg::SetGitLogSettings {
@@ -130,10 +137,7 @@ fn incoming_tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkou
     assert!(matches!(other_repo.status, Loadable::NotLoaded));
     drop(other_state);
     for store in [&store, &other] {
-        store
-            .shutdown_for_test()
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap();
+        shut_down(store);
     }
 }
 
@@ -324,10 +328,7 @@ fn incoming_tracking_manual_fetch_failure_stays_stale_after_cached_reference_rea
         });
     }
     for store in [&store, &other] {
-        store
-            .shutdown_for_test()
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap();
+        shut_down(store);
     }
 }
 
@@ -439,10 +440,7 @@ fn incoming_tracking_rewording_a_published_tip_updates_other_windows() {
         incoming_count(state, &clone) == Some(1)
     });
     for store in [&store, &other] {
-        store
-            .shutdown_for_test()
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap();
+        shut_down(store);
     }
 }
 
@@ -484,6 +482,15 @@ impl GitBackend for FlakyOpens {
     ) -> Result<Arc<dyn GitRepository>> {
         self.check(path)?;
         gitcomet_git_gix::GixBackend.open_cancellable(path, cancellation)
+    }
+
+    fn repository_tab_tracking(
+        &self,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<HeadTracking> {
+        self.check(path)?;
+        gitcomet_git_gix::GixBackend.repository_tab_tracking(path, cancellation)
     }
 }
 
@@ -533,14 +540,13 @@ fn incoming_tracking_read_that_fails_is_retried_by_the_next_unchanged_fetch() {
             );
         }
     };
+    // Restoring the tab read what the clone knew before any fetch.
+    wait_for_store(&store, &events, |state| divergence(state, &clone).is_some());
     let settled = |state: &crate::model::AppState| {
-        state.repos.iter().any(|repo| {
-            repo.spec.workdir == clone
-                && matches!(repo.auto_fetch.status, AutoFetchStatus::Failed { .. })
-                && !repo
-                    .loads_in_flight
-                    .is_in_flight(crate::model::LoadKind::UpstreamDivergence)
-        })
+        state
+            .repos
+            .iter()
+            .any(|repo| repo.spec.workdir == clone && repo.refresh_read_failed)
     };
     let started = SystemTime::now();
     run_due(started, true);
@@ -550,7 +556,20 @@ fn incoming_tracking_read_that_fails_is_retried_by_the_next_unchanged_fetch() {
         0,
         "the read failed"
     );
-    assert_eq!(incoming_count(&store.snapshot(), &clone), None);
+    let state = store.snapshot();
+    let repo = state
+        .repos
+        .iter()
+        .find(|repo| repo.spec.workdir == clone)
+        .unwrap();
+    assert!(repo.incoming_is_stale());
+    assert!(
+        matches!(repo.auto_fetch.status, AutoFetchStatus::Succeeded { .. }),
+        "a failed read of the tab is not a failed fetch: {:?}",
+        repo.auto_fetch.status
+    );
+    assert_eq!(incoming_count(&state, &clone), Some(0));
+    drop(state);
     run_due(started + AutoFetchInterval::default().duration(), false);
     wait_for_store(&store, &events, |state| {
         incoming_count(state, &clone) == Some(1)
@@ -560,8 +579,190 @@ fn incoming_tracking_read_that_fails_is_retried_by_the_next_unchanged_fetch() {
                 .any(|repo| repo.spec.workdir == clone && !repo.incoming_is_stale())
     });
     coordinator.set_sign_in_open(HOLD, false);
-    store
-        .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(10))
+    shut_down(&store);
+}
+
+fn divergence(
+    state: &crate::model::AppState,
+    workdir: &Path,
+) -> Option<gitcomet_core::domain::UpstreamDivergence> {
+    let repo = state
+        .repos
+        .iter()
+        .find(|repo| repo.spec.workdir == workdir)?;
+    match &repo.incoming {
+        RepoIncomingState::Current(snapshot) => snapshot.tracking.divergence(),
+        RepoIncomingState::Stale(_) | RepoIncomingState::Unknown => None,
+    }
+}
+
+fn commit_in(workdir: &Path, contents: &str) {
+    std::fs::write(workdir.join("local"), contents).unwrap();
+    git(workdir, &["add", "local"]);
+    git(
+        workdir,
+        &[
+            "-c",
+            "user.name=Fetch Test",
+            "-c",
+            "user.email=fetch@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            contents,
+        ],
+    );
+}
+
+fn restore_without_automatic_fetch(store: &AppStore, tabs: &[&Path]) {
+    store.disable_repo_monitors_for_test();
+    store.dispatch(Msg::SetGitLogSettings {
+        show_history_tags: false,
+        tag_fetch_mode: GitLogTagFetchMode::Disabled,
+        verify_commit_signatures: false,
+    });
+    store.dispatch(Msg::RestoreSession {
+        open_repos: tabs.iter().map(|path| path.to_path_buf()).collect(),
+        active_repo: Some(tabs[0].to_path_buf()),
+    });
+}
+
+#[test]
+fn restored_tabs_show_their_counts_and_follow_outside_commits_while_automatic_fetch_is_off() {
+    use gitcomet_core::domain::UpstreamDivergence;
+
+    let (temp, source, clone, _) = remote_fixture();
+    git(&clone, &["fetch", "-q", "origin"]);
+    commit_in(&clone, "unpushed");
+    let _session = crate::session::push_test_session_file_path_override(Some(
+        temp.path().join("session.json"),
+    ));
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let (store, events) = AppStore::new_test(backend);
+    restore_without_automatic_fetch(&store, &[&source, &clone]);
+    wait_for_store(&store, &events, |state| {
+        divergence(state, &clone)
+            == Some(UpstreamDivergence {
+                ahead: 1,
+                behind: 1,
+            })
+    });
+    let state = store.snapshot();
+    let repo = state
+        .repos
+        .iter()
+        .find(|repo| repo.spec.workdir == clone)
         .unwrap();
+    assert!(matches!(repo.open, Loadable::NotLoaded));
+    assert!(matches!(repo.status, Loadable::NotLoaded));
+    assert!(!repo.feedback.missing_on_disk);
+    drop(state);
+
+    commit_in(&clone, "second unpushed");
+    store.dispatch(Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck));
+    wait_for_store(&store, &events, |state| {
+        divergence(state, &clone)
+            == Some(UpstreamDivergence {
+                ahead: 2,
+                behind: 1,
+            })
+    });
+    assert!(matches!(
+        store
+            .snapshot()
+            .repos
+            .iter()
+            .find(|repo| repo.spec.workdir == clone)
+            .unwrap()
+            .open,
+        Loadable::NotLoaded
+    ));
+    shut_down(&store);
+}
+
+#[test]
+fn a_restored_tab_whose_folder_is_gone_warns_until_the_folder_returns() {
+    let (temp, source, clone, _) = remote_fixture();
+    let away = clone.with_file_name("away");
+    std::fs::rename(&clone, &away).unwrap();
+    let _session = crate::session::push_test_session_file_path_override(Some(
+        temp.path().join("session.json"),
+    ));
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let (store, events) = AppStore::new_test(backend);
+    restore_without_automatic_fetch(&store, &[&source, &clone]);
+    let missing = |state: &crate::model::AppState| {
+        state
+            .repos
+            .iter()
+            .find(|repo| repo.spec.workdir == clone)
+            .is_some_and(|repo| repo.feedback.missing_on_disk)
+    };
+    wait_for_store(&store, &events, missing);
+    let state = store.snapshot();
+    let repo = state
+        .repos
+        .iter()
+        .find(|repo| repo.spec.workdir == clone)
+        .unwrap();
+    assert_ne!(state.active_repo, Some(repo.id));
+    assert!(matches!(repo.open, Loadable::NotLoaded));
+    assert!(
+        matches!(repo.auto_fetch.status, AutoFetchStatus::Idle),
+        "a missing folder is not reported as a failed fetch: {:?}",
+        repo.auto_fetch.status
+    );
+    assert!(repo.feedback.diagnostics.is_empty());
+    drop(state);
+
+    std::fs::rename(&away, &clone).unwrap();
+    store.dispatch(Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck));
+    wait_for_store(&store, &events, |state| !missing(state));
+    assert_eq!(incoming_count(&store.snapshot(), &clone), Some(0));
+    shut_down(&store);
+}
+
+#[test]
+fn a_tab_selected_while_its_folder_was_gone_opens_once_the_folder_is_back() {
+    let (temp, source, clone, _) = remote_fixture();
+    let away = clone.with_file_name("away");
+    std::fs::rename(&clone, &away).unwrap();
+    let _session = crate::session::push_test_session_file_path_override(Some(
+        temp.path().join("session.json"),
+    ));
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let (store, events) = AppStore::new_test(backend);
+    restore_without_automatic_fetch(&store, &[&source, &clone]);
+    let tab = |state: &crate::model::AppState| {
+        state
+            .repos
+            .iter()
+            .find(|repo| repo.spec.workdir == clone)
+            .unwrap()
+            .clone()
+    };
+    wait_for_store(&store, &events, |state| state.repos.len() == 2);
+    let (source_id, clone_id) = {
+        let state = store.snapshot();
+        (state.active_repo.unwrap(), tab(&state).id)
+    };
+
+    store.dispatch(Msg::SetActiveRepo { repo_id: clone_id });
+    wait_for_store(&store, &events, |state| {
+        matches!(tab(state).open, Loadable::Error(_))
+    });
+    assert!(tab(&store.snapshot()).feedback.missing_on_disk);
+    store.dispatch(Msg::SetActiveRepo { repo_id: source_id });
+
+    std::fs::rename(&away, &clone).unwrap();
+    store.dispatch(Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck));
+    wait_for_store(&store, &events, |state| {
+        !tab(state).feedback.missing_on_disk
+    });
+    store.dispatch(Msg::SetActiveRepo { repo_id: clone_id });
+    wait_for_store(&store, &events, |state| {
+        matches!(tab(state).open, Loadable::Ready(()))
+    });
+    shut_down(&store);
 }

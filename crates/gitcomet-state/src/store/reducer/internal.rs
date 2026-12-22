@@ -41,6 +41,7 @@ pub(super) fn reduce(
         InternalMsg::AutoFetchRefresh { repo_id, lifetime } => {
             auto_fetch::refresh(state, repo_id, lifetime)
         }
+        InternalMsg::RepoTabsTracked(batch) => repo_tabs::tracked(inputs, state, batch),
         InternalMsg::AuthPromptValidated {
             generation,
             result,

@@ -56,6 +56,7 @@ fn visible_history_and_diff_content_finish_while_repository_loads_are_blocked() 
         repo_load_executor: &occupied,
         interactive_executor: &interactive,
         worktree_scan_executor: &unused,
+        tab_read_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),
         session_persist_executor: &occupied,
         metadata_executor: &occupied,
         signature_executor: &occupied,

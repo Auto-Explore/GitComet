@@ -254,6 +254,20 @@ fn repo_activation_msg(
     Some(Msg::RepoActivated { repo_id })
 }
 
+/// What a window coming back into use dispatches: the selected repository's
+/// refresh and, since nothing watches the other tabs, a recheck of them.
+fn activation_refresh_msgs(
+    state: &AppState,
+    last_activation_dispatch: &mut FxHashMap<RepoId, Instant>,
+    now: Instant,
+    throttle: Duration,
+) -> impl Iterator<Item = Msg> {
+    let refresh = repo_activation_msg(state, last_activation_dispatch, now, throttle);
+    let recheck = (refresh.is_some() && state.repos.len() > 1)
+        .then_some(Msg::RepoTabs(gitcomet_state::msg::RepoTabsMsg::Recheck));
+    refresh.into_iter().chain(recheck)
+}
+
 /// Opening a repository already schedules a full refresh. Count that load
 /// toward the focus throttle too: the compositor's initial activation can
 /// arrive after RepoOpened and otherwise queues the same work a second time.

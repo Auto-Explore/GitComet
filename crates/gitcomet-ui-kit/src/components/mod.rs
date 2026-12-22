@@ -95,8 +95,9 @@ pub use quick_search_bar::{
 };
 pub use remove_row_button::{OnRemoveFn, remove_row_button};
 pub use repository_badge::{
-    REPOSITORY_BADGE_SIZE_PX, RepositoryBadge, repository_behind_box, repository_behind_box_width,
-    repository_initials, repository_initials_box, repository_initials_box_with_color,
+    REPOSITORY_BADGE_SIZE_PX, RepositoryBadge, RepositoryTracking, repository_initials,
+    repository_initials_box, repository_initials_box_with_color, repository_tracking_box,
+    repository_tracking_box_width,
 };
 pub use resize_grip::{ResizeGripAxis, resize_grip, resize_grip_hover_tint};
 pub use segmented_control::{Segment, SegmentedControl};

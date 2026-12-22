@@ -138,3 +138,58 @@ fn head_tracking_reads_each_linked_worktrees_own_head() {
         );
     }
 }
+
+#[test]
+fn tab_tracking_reads_a_folder_by_path_and_counts_an_unchanged_pair_of_tips_once() {
+    use gitcomet_core::services::GitBackend;
+
+    let (root, remote, local) = tracking_fixture();
+    commit_file(&remote, "file", "second", "second");
+    git_success(&local, &["fetch", "origin"]);
+    git_success(&local, &["config", "user.name", "Tab Test"]);
+    git_success(&local, &["config", "user.email", "tab@example.com"]);
+    commit_file(&local, "local", "unpushed", "unpushed");
+    let backend = crate::backend::GixBackend;
+    let token = CancellationToken::new();
+    let diverged = HeadTracking::Tracking {
+        branch: "main".into(),
+        upstream: Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        divergence: Some(UpstreamDivergence {
+            ahead: 1,
+            behind: 1,
+        }),
+    };
+
+    let counted_before = crate::repo::TAB_DIVERGENCE_CACHE.len();
+    assert_eq!(
+        backend.repository_tab_tracking(&local, &token).unwrap(),
+        diverged
+    );
+    let counted = crate::repo::TAB_DIVERGENCE_CACHE.len();
+    assert_eq!(counted, counted_before + 1);
+    assert_eq!(
+        backend.repository_tab_tracking(&local, &token).unwrap(),
+        diverged
+    );
+    assert_eq!(crate::repo::TAB_DIVERGENCE_CACHE.len(), counted);
+
+    let gone = backend
+        .repository_tab_tracking(&root.path().join("gone"), &token)
+        .unwrap_err();
+    assert!(
+        matches!(gone.kind(), ErrorKind::Io(std::io::ErrorKind::NotFound)),
+        "{gone:?}"
+    );
+    let not_a_repository = root.path().join("plain");
+    fs::create_dir(&not_a_repository).unwrap();
+    let plain = backend
+        .repository_tab_tracking(&not_a_repository, &token)
+        .unwrap_err();
+    assert!(
+        matches!(plain.kind(), ErrorKind::NotARepository),
+        "{plain:?}"
+    );
+}

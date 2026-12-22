@@ -225,12 +225,71 @@ pub(super) fn with_object_cache(repo: &gix::Repository) -> gix::Repository {
     cached
 }
 
+type DivergenceKey = (gix::ObjectId, gix::ObjectId, ShallowSnapshot);
+
 /// Ahead/behind counts memoized by tips and shallow boundary. Deepening can
 /// change reachability without moving either tip. Cleared wholesale past the limit.
-type DivergenceCache = std::sync::Mutex<
-    rustc_hash::FxHashMap<(gix::ObjectId, gix::ObjectId, ShallowSnapshot), UpstreamDivergence>,
->;
+struct DivergenceCache {
+    counts: std::sync::Mutex<rustc_hash::FxHashMap<DivergenceKey, UpstreamDivergence>>,
+    limit: usize,
+}
+
 const DIVERGENCE_CACHE_LIMIT: usize = 512;
+/// One entry per unselected tab, for several windows of about a thousand tabs.
+const TAB_DIVERGENCE_CACHE_LIMIT: usize = 8192;
+
+impl Default for DivergenceCache {
+    fn default() -> Self {
+        Self::with_limit(DIVERGENCE_CACHE_LIMIT)
+    }
+}
+
+impl DivergenceCache {
+    fn with_limit(limit: usize) -> Self {
+        Self {
+            counts: Default::default(),
+            limit,
+        }
+    }
+
+    fn counts(
+        &self,
+    ) -> std::sync::MutexGuard<'_, rustc_hash::FxHashMap<DivergenceKey, UpstreamDivergence>> {
+        self.counts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn get(&self, key: &DivergenceKey) -> Option<UpstreamDivergence> {
+        self.counts().get(key).copied()
+    }
+
+    fn insert(&self, key: DivergenceKey, divergence: UpstreamDivergence) {
+        let mut counts = self.counts();
+        if counts.len() >= self.limit {
+            counts.clear();
+        }
+        counts.insert(key, divergence);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.counts().len()
+    }
+}
+
+/// A tab read without a handle opens its repository afresh each time, so its
+/// counts are kept here: an unchanged tab must not walk its history again.
+static TAB_DIVERGENCE_CACHE: std::sync::LazyLock<DivergenceCache> =
+    std::sync::LazyLock::new(|| DivergenceCache::with_limit(TAB_DIVERGENCE_CACHE_LIMIT));
+
+/// The current branch's tracking for a tab that has no handle.
+pub(crate) fn tab_tracking(
+    repo: &gix::Repository,
+    cancellation: &CancellationToken,
+) -> Result<gitcomet_core::domain::HeadTracking> {
+    git_ops::head_tracking(repo, &TAB_DIVERGENCE_CACHE, cancellation)
+}
 
 /// Commits on no remote branch for the tips the last branch listing asked
 /// about, valid for the remote tips and shallow boundary they were counted

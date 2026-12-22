@@ -81,7 +81,7 @@ fn repo_switch_can_use_primary_refresh(
             .is_some_and(|elapsed| elapsed <= HOT_REPO_SWITCH_SECONDARY_REFRESH_WINDOW)
 }
 
-fn is_missing_repo_error(error: &Error) -> bool {
+pub(super) fn is_missing_repo_error(error: &Error) -> bool {
     matches!(
         error.kind(),
         gitcomet_core::error::ErrorKind::Io(std::io::ErrorKind::NotFound)
@@ -830,6 +830,9 @@ pub(super) fn restore_session(
             repo_state
         };
         repo_state.set_open(Loadable::NotLoaded);
+        // The tab stays unopened: the sweep tells whether its folder is
+        // still there and how far its branch is from its upstream.
+        repo_state.tab_read = crate::model::TabRead::Queued;
         state.repos.push(repo_state);
         state.bump_repo_tabs_rev();
         if saved_history_mode.is_none() {
@@ -849,6 +852,7 @@ pub(super) fn restore_session(
         repo_state.last_active_at = Some(now);
         append_open_repo_effect_if_not_loaded(repo_state, &mut effects);
     }
+    effects.extend(super::repo_tabs::start_sweep(state));
 
     if !history_mode_persist_updates.is_empty() {
         effects.push(Effect::Persistence(
@@ -1711,10 +1715,7 @@ pub(super) fn repo_opened_ok(
     }
 
     if !should_refresh_worktrees {
-        if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
-            super::diff_session::resume_queued_loads(repo, &mut effects);
-        }
-        return effects;
+        return opened_unselected(state, repo_id, effects);
     }
     let sidebar_mode = state.sidebar_mode;
     let follow_selection = state.file_browser_settings.follow_selected_commit;
@@ -1758,6 +1759,21 @@ pub(super) fn repo_opened_ok(
         return effects;
     }
 
+    effects
+}
+
+/// The open of a tab nobody selected loads nothing but what waited on it;
+/// the tab sweep reads its mark.
+fn opened_unselected(
+    state: &mut AppState,
+    repo_id: RepoId,
+    mut effects: Vec<Effect>,
+) -> Vec<Effect> {
+    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+        super::diff_session::resume_queued_loads(repo, &mut effects);
+        repo.tab_read = crate::model::TabRead::Queued;
+    }
+    effects.extend(super::repo_tabs::start_sweep(state));
     effects
 }
 

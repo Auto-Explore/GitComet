@@ -1475,13 +1475,13 @@ fn upstream_divergence_is_memoized_by_tip_pair_and_recomputed_when_tips_move() {
             behind: 0
         })
     );
-    assert_eq!(repo.divergence_cache.lock().expect("cache").len(), 1);
+    assert_eq!(repo.divergence_cache.len(), 1);
 
     let again = repo
         .upstream_divergence_cancellable_impl(&gitcomet_core::services::CancellationToken::new())
         .expect("divergence again");
     assert_eq!(again, first);
-    assert_eq!(repo.divergence_cache.lock().expect("cache").len(), 1);
+    assert_eq!(repo.divergence_cache.len(), 1);
 
     commit_file(tmp.path(), "a.txt", "3\n", "c3");
     let moved = repo
@@ -1494,7 +1494,7 @@ fn upstream_divergence_is_memoized_by_tip_pair_and_recomputed_when_tips_move() {
             behind: 0
         })
     );
-    assert_eq!(repo.divergence_cache.lock().expect("cache").len(), 2);
+    assert_eq!(repo.divergence_cache.len(), 2);
 
     // Upstream catching up produces the equal-tip fast path (no walk, no entry).
     git_success(tmp.path(), &["fetch", "-q", "origin"]);
@@ -1502,7 +1502,7 @@ fn upstream_divergence_is_memoized_by_tip_pair_and_recomputed_when_tips_move() {
         .upstream_divergence_cancellable_impl(&gitcomet_core::services::CancellationToken::new())
         .expect("divergence caught up");
     assert_eq!(caught_up, Some(UpstreamDivergence::default()));
-    assert_eq!(repo.divergence_cache.lock().expect("cache").len(), 2);
+    assert_eq!(repo.divergence_cache.len(), 2);
 }
 
 #[test]
@@ -1522,7 +1522,7 @@ fn upstream_divergence_honours_cancellation_inside_the_walk() {
         .expect_err("cancelled before walking");
     assert!(matches!(err.kind(), ErrorKind::Cancelled));
     assert!(
-        repo.divergence_cache.lock().expect("cache").is_empty(),
+        repo.divergence_cache.len() == 0,
         "a cancelled walk must not be memoized"
     );
 }

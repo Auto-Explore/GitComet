@@ -3023,6 +3023,17 @@ pub trait GitBackend: Send + Sync {
         Ok((self.repository_location(workdir)?, None))
     }
 
+    /// The current branch's tracking for a tab that is not open. A missing
+    /// folder is `ErrorKind::Io(NotFound)`.
+    fn repository_tab_tracking(
+        &self,
+        workdir: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<HeadTracking> {
+        self.open_cancellable(workdir, cancellation)?
+            .head_tracking(cancellation)
+    }
+
     fn repository_superprojects(&self, _workdir: &Path) -> Result<Vec<PathBuf>> {
         Ok(Vec::new())
     }
@@ -3115,6 +3126,14 @@ impl GitBackend for ConfiguredBackend {
         workdir: &Path,
     ) -> Result<(RepositoryLocation, Option<String>)> {
         self.inner.repository_tab_location(workdir)
+    }
+
+    fn repository_tab_tracking(
+        &self,
+        workdir: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<HeadTracking> {
+        self.inner.repository_tab_tracking(workdir, cancellation)
     }
 
     fn repository_superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {

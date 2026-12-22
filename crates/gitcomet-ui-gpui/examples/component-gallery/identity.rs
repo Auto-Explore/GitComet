@@ -70,10 +70,16 @@ impl Identity {
                 true,
                 Some(theme.syntax.keyword),
             ));
-        for (text, stale) in [("3", false), ("127", true)] {
-            let text = text.into();
-            let width = repository_behind_box_width(&text, scale, window);
-            badges = badges.child(repository_behind_box(theme, scale, text, width, stale));
+        for (tracking, stale) in [
+            (RepositoryTracking::Behind(3), false),
+            (RepositoryTracking::Ahead(12), false),
+            (RepositoryTracking::Diverged, false),
+            (RepositoryTracking::Behind(127), true),
+        ] {
+            let width = repository_tracking_box_width(tracking, scale, window);
+            badges = badges.child(repository_tracking_box(
+                theme, scale, tracking, width, stale,
+            ));
         }
         badges
     }

@@ -6,6 +6,10 @@ use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
 fn incoming_state(behind: usize) -> RepoIncomingState {
+    tracking_state(0, behind)
+}
+
+fn tracking_state(ahead: usize, behind: usize) -> RepoIncomingState {
     RepoIncomingState::Current(RepoIncomingSnapshot {
         tracking: HeadTracking::Tracking {
             branch: "main".into(),
@@ -13,7 +17,7 @@ fn incoming_state(behind: usize) -> RepoIncomingState {
                 remote: "origin".into(),
                 branch: "main".into(),
             },
-            divergence: Some(UpstreamDivergence { ahead: 0, behind }),
+            divergence: Some(UpstreamDivergence { ahead, behind }),
         },
         checked_at: UNIX_EPOCH,
     })
@@ -59,7 +63,7 @@ fn repo_tab_incoming_updates_inactive_tabs_and_survives_selection_until_caught_u
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = tab_state();
     publish(&view, state.clone(), cx);
-    assert!(cx.debug_bounds("repo_tab_incoming_2").is_none());
+    assert!(cx.debug_bounds("repo_tab_tracking_2").is_none());
     let notifications = Rc::new(Cell::new(0));
     let _subscription = cx.update(|_window, app| {
         let bar = view.read(app).repo_tabs_bar.clone();
@@ -73,7 +77,7 @@ fn repo_tab_incoming_updates_inactive_tabs_and_survives_selection_until_caught_u
         notifications.get() > 0,
         "inactive incoming data must notify the tab strip"
     );
-    assert!(cx.debug_bounds("repo_tab_incoming_2").is_some());
+    assert!(cx.debug_bounds("repo_tab_tracking_2").is_some());
     assert_eq!(known.active_repo, Some(RepoId(1)));
     assert!(matches!(known.repos[1].open, Loadable::NotLoaded));
 
@@ -86,18 +90,18 @@ fn repo_tab_incoming_updates_inactive_tabs_and_survives_selection_until_caught_u
     publish(&view, loading, cx);
     assert!(
         cx.debug_bounds("repo_tab_busy_spinner_2").is_some()
-            && cx.debug_bounds("repo_tab_incoming_2").is_none(),
+            && cx.debug_bounds("repo_tab_tracking_2").is_none(),
         "the loading spinner outranks the count in the status slot"
     );
     known.repos[1].open = Loadable::Ready(());
     publish(&view, known.clone(), cx);
     assert!(
-        cx.debug_bounds("repo_tab_incoming_2").is_some(),
+        cx.debug_bounds("repo_tab_tracking_2").is_some(),
         "selecting the repository retains its last-known count once loaded"
     );
     known.repos[1].incoming = incoming_state(0);
     publish(&view, known, cx);
-    assert!(cx.debug_bounds("repo_tab_incoming_2").is_none());
+    assert!(cx.debug_bounds("repo_tab_tracking_2").is_none());
 }
 
 #[gpui::test]
@@ -124,7 +128,7 @@ fn repo_tab_incoming_takes_the_status_slot_without_narrowing_the_name(
     cx.simulate_resize(gpui::size(px(620.0), px(460.0)));
     test_support::redraw(cx);
     let tab_before = cx.debug_bounds("repo_tab_2").unwrap();
-    let badge_before = cx.debug_bounds("repo_tab_incoming_2").unwrap();
+    let badge_before = cx.debug_bounds("repo_tab_tracking_2").unwrap();
     let label_before = cx.debug_bounds("repo_tab_label_2").unwrap();
     let twin_tab = cx.debug_bounds("repo_tab_3").unwrap();
     let twin_mark = cx.debug_bounds("repo_tab_initials_3").unwrap();
@@ -149,7 +153,7 @@ fn repo_tab_incoming_takes_the_status_slot_without_narrowing_the_name(
     );
     cx.simulate_mouse_move(tab_before.center(), None, gpui::Modifiers::default());
     test_support::redraw(cx);
-    let badge = cx.debug_bounds("repo_tab_incoming_2").unwrap();
+    let badge = cx.debug_bounds("repo_tab_tracking_2").unwrap();
     let close = cx.debug_bounds("repo_tab_close_2").unwrap();
     let fade = cx.debug_bounds("repo_tab_close_fade_2").unwrap();
     assert_eq!(badge, badge_before, "hover must not move the count");
@@ -189,9 +193,40 @@ fn repo_tab_missing_warning_outranks_the_incoming_count(cx: &mut gpui::TestAppCo
     let mut state = tab_state();
     state.repos[1].incoming = incoming_state(3);
     publish(&view, state.clone(), cx);
-    assert!(cx.debug_bounds("repo_tab_incoming_2").is_some());
+    assert!(cx.debug_bounds("repo_tab_tracking_2").is_some());
     state.repos[1].feedback_mut().missing_on_disk = true;
     publish(&view, state, cx);
-    assert!(cx.debug_bounds("repo_tab_incoming_2").is_none());
+    assert!(cx.debug_bounds("repo_tab_tracking_2").is_none());
     assert!(cx.debug_bounds("repo_tab_initials_2").is_none());
+}
+
+#[gpui::test]
+fn repo_tab_marks_unpushed_commits_and_keeps_the_square_when_both_sides_wait(
+    cx: &mut gpui::TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let mut state = tab_state();
+    publish(&view, state.clone(), cx);
+    let initials = cx.debug_bounds("repo_tab_initials_2").unwrap();
+    assert!(cx.debug_bounds("repo_tab_tracking_2").is_none());
+
+    state.repos[1].incoming = tracking_state(12345, 0);
+    publish(&view, state.clone(), cx);
+    let ahead = cx.debug_bounds("repo_tab_tracking_2").unwrap();
+    assert!(cx.debug_bounds("repo_tab_initials_2").is_none());
+    assert_eq!(ahead.left(), initials.left());
+    assert!(
+        ahead.size.width > initials.size.width,
+        "a long count widens the mark"
+    );
+
+    state.repos[1].incoming = tracking_state(12345, 678);
+    publish(&view, state, cx);
+    assert_eq!(
+        cx.debug_bounds("repo_tab_tracking_2").unwrap(),
+        initials,
+        "the two arrows fit the repository mark's square"
+    );
 }

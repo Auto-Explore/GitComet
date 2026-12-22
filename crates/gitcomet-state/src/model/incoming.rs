@@ -15,6 +15,26 @@ pub enum RepoIncomingState {
     Stale(RepoIncomingSnapshot),
 }
 
+/// Where a tab stands in its window's sweep of unselected tabs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum TabRead {
+    #[default]
+    Idle,
+    Queued,
+    Reading,
+}
+
+/// A window's sweep of its unselected tabs. One batch is out at a time, and
+/// a pass ends before the next begins, so no tab waits behind repeats.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TabSweep {
+    #[default]
+    Idle,
+    Running,
+    /// Asked for every tab again while this pass was reading.
+    RunningThenAgain,
+}
+
 impl RepoIncomingState {
     pub(crate) fn mark_stale(&mut self) {
         if let Self::Current(snapshot) = self {

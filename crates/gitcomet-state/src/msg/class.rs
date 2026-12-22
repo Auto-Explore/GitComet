@@ -539,6 +539,7 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
     match message {
         InternalMsg::AutoFetchUpdated { .. } => COMPLETION,
         InternalMsg::AutoFetchRefresh { .. } => COMPLETION,
+        InternalMsg::RepoTabsTracked(_) => COMPLETION,
         InternalMsg::QuiesceRepository { .. } => COMPLETION,
         InternalMsg::RepositoryModeLoaded { .. } => COMPLETION,
         InternalMsg::BareConversionPreviewLoaded { .. } => COMPLETION,
