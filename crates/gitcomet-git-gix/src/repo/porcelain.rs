@@ -433,17 +433,6 @@ impl StashUntrackedRestoreConflicts {
     }
 }
 
-/// Whether restoring any of `restored` would touch a path in `dirty`: the same
-/// path, or one inside the other. Each path's ancestors are looked up in the
-/// other set, so the cost follows the number of paths, not their product.
-fn restore_overlaps_worktree_changes(
-    restored: &FxHashSet<PathBuf>,
-    dirty: &FxHashSet<PathBuf>,
-) -> bool {
-    let restored: FxHashSet<&Path> = restored.iter().map(PathBuf::as_path).collect();
-    super::status::overlapping_index_path(&restored, dirty).is_some()
-}
-
 fn tree_entry_fingerprints(
     repo: &gix::Repository,
     tree: &gix::Tree<'_>,
@@ -1186,8 +1175,11 @@ impl GixRepo {
         let stash_commit = resolve_stash_commit(&repo, stash)?;
         let tracked_change_paths = stash_tracked_change_paths(&repo, &stash_commit)?;
 
-        let would_overwrite_worktree_changes =
-            restore_overlaps_worktree_changes(&tracked_change_paths, &worktree_overwrite_blockers);
+        let would_overwrite_worktree_changes = super::status::overlapping_index_path(
+            &tracked_change_paths,
+            &worktree_overwrite_blockers,
+        )
+        .is_some();
 
         Ok(StashApplyPreflight {
             would_overwrite_worktree_changes,
@@ -1519,7 +1511,7 @@ fn build_untracked_conflict_markers(current: &str, stashed: &str) -> String {
 mod tests {
     use super::{
         GixRepo, StashUntrackedRestoreConflicts, build_untracked_conflict_markers,
-        path_blocks_untracked_restore, restore_overlaps_worktree_changes, stash_apply_failure_id,
+        path_blocks_untracked_restore, stash_apply_failure_id,
         untracked_restore_conflict_paths_from_output,
     };
     use gitcomet_core::error::GitFailureId;
@@ -1655,7 +1647,7 @@ mod tests {
             paths.iter().map(PathBuf::from).collect()
         };
         let overlaps = |restored: &[&str], dirty: &[&str]| {
-            restore_overlaps_worktree_changes(&set(restored), &set(dirty))
+            super::super::status::overlapping_index_path(&set(restored), &set(dirty)).is_some()
         };
         assert!(overlaps(&["a.txt"], &["a.txt"]));
         assert!(overlaps(&["docs/a.txt"], &["docs"]));

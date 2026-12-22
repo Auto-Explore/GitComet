@@ -30,13 +30,21 @@ mod refresh_tests;
 
 use cancellation::StatusCancellation;
 
-pub(super) fn overlapping_index_path<'a>(
-    requested: &FxHashSet<&Path>,
+/// Find a kept path that is equal to, inside or above a requested path.
+/// Stash preflight owns both sets, while unstage borrows the requested paths.
+pub(super) fn overlapping_index_path<'a, P>(
+    requested: &FxHashSet<P>,
     kept: &'a FxHashSet<PathBuf>,
-) -> Option<&'a Path> {
+) -> Option<&'a Path>
+where
+    P: std::borrow::Borrow<Path> + Eq + std::hash::Hash,
+{
+    if requested.is_empty() || kept.is_empty() {
+        return None;
+    }
     requested
         .iter()
-        .find_map(|path| path.ancestors().find_map(|part| kept.get(part)))
+        .find_map(|path| path.borrow().ancestors().find_map(|part| kept.get(part)))
         .map(PathBuf::as_path)
         .or_else(|| {
             kept.iter()
