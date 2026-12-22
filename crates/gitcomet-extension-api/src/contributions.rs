@@ -648,8 +648,10 @@ pub const ABORT_HOOK_WAIT: Duration = Duration::from_secs(5);
 /// repository stops it and returns a task that ends once it has stopped; the
 /// host keeps its confirmation open and waits for every returned task, at
 /// most [`ABORT_HOOK_WAIT`], then aborts. The abort does not follow when the
-/// user dismisses the confirmation while the host waits. Hooks run in
-/// registration order.
+/// confirmation closes first: the user dismisses it, another prompt replaces
+/// it, or the repository closes. A returned task runs to its end either way,
+/// also after the host has stopped waiting for it. Hooks run in registration
+/// order.
 pub type AbortHook = Rc<dyn Fn(&AbortRequest, &mut App) -> Option<Task<()>>>;
 
 /// A full-window gate. Bump `signal` and notify `Slot::Gate` when its condition changes.

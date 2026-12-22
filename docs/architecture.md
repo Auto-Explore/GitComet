@@ -106,7 +106,7 @@ An extension that installs a new build calls `WindowHost::request_restart(execut
 
 An extension with work running on a repository registers `Registrar::abort_hook(local, hook)`. The host calls each hook once the user confirms Abort for a paused merge, rebase, patch apply, cherry-pick or revert. Git Flow's Abort calls them only while its command holds Git's own paused operation. A hook stops its work and returns a task that ends once the work has stopped.
 
-The confirmation stays open with its button busy while the host waits for those tasks, at most `ABORT_HOOK_WAIT`, and the abort runs when it closes itself. Closing or replacing the confirmation first cancels the abort; the host says so in a toast when one of its own prompts displaced it. [Abort confirmation](../crates/gitcomet-ui-gpui/src/view/panels/popover/abort_wait.rs)
+The confirmation stays open with its button busy while the host waits for those tasks, at most `ABORT_HOOK_WAIT`, and the abort runs when it closes itself. Closing or replacing the confirmation first cancels the abort; the host says so in a toast when one of its own prompts displaced it. A hook's task runs to its end either way, also after the host has stopped waiting for it. [Abort confirmation](../crates/gitcomet-ui-gpui/src/view/panels/popover/abort_wait.rs)
 
 ### Testing with FakeWindowHost
 

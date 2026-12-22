@@ -8,6 +8,7 @@ use crate::theme::AppTheme;
 use crate::view::GitCometView;
 use crate::view::components;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use futures::channel::oneshot;
 use gitcomet_extension_api::{ABORT_HOOK_WAIT, AbortRequest};
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::{GitFlowMsg, Msg};
@@ -67,10 +68,18 @@ impl PopoverHost {
                 .update(|_, cx| run_abort_hooks(&root_view, repo_id, cx))
                 .unwrap_or_default();
             if !stopping.is_empty() {
-                let stopped = async {
+                // Detached, so giving up or cancelling the wait leaves the
+                // hooks' tasks running: dropping one would cut its stop short.
+                let (stopped, stops) = oneshot::channel::<()>();
+                cx.spawn(async move |_| {
                     for task in stopping {
                         task.await;
                     }
+                    let _ = stopped.send(());
+                })
+                .detach();
+                let stopped = async {
+                    let _ = stops.await;
                 };
                 let gave_up = cx.background_executor().timer(ABORT_HOOK_WAIT);
                 smol::future::or(stopped, gave_up).await;

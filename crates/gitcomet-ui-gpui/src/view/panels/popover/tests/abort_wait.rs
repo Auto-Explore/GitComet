@@ -21,10 +21,13 @@ thread_local! {
     static CALLS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     /// Ends the task the last hook call returned.
     static STOPPED: RefCell<Option<oneshot::Sender<()>>> = const { RefCell::new(None) };
+    /// How many returned tasks ran to their end.
+    static FINISHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// An extension with work running on every repository: its abort hook
-/// returns a task that ends when the test says the work has stopped.
+/// returns a task that ends, and counts itself finished, when the test says
+/// the work has stopped.
 struct RunsWork;
 
 impl Extension for RunsWork {
@@ -41,6 +44,7 @@ impl Extension for RunsWork {
                 STOPPED.set(Some(stopped));
                 Some(cx.spawn(async move |_| {
                     let _ = stops.await;
+                    FINISHED.set(FINISHED.get() + 1);
                 }))
             }),
         );
@@ -79,6 +83,7 @@ fn window(
 ) -> (Fixture, &mut gpui::VisualTestContext) {
     CALLS.take();
     STOPPED.take();
+    FINISHED.take();
     if hooked {
         cx.update(|app| {
             crate::view::extension_host::install(
@@ -191,7 +196,7 @@ fn the_confirmation_waits_for_the_hooks_task_then_aborts_and_closes(cx: &mut gpu
     click(cx, "merge_abort_go");
     crate::view::test_support::redraw(cx);
 
-    assert_eq!(hook_calls(), [fixture.workdir.clone()]);
+    assert_eq!(hook_calls(), std::slice::from_ref(&fixture.workdir));
     assert!(is_open(&fixture.view, cx), "open while the work stops");
     assert_eq!(
         hovered_reason(&fixture, "merge_abort_go", cx).as_deref(),
@@ -224,6 +229,33 @@ fn the_abort_runs_once_the_wait_bound_passes_though_the_work_has_not_stopped(
     cx.run_until_parked();
     assert!(!is_open(&fixture.view, cx));
     assert_eq!(ran(&fixture, cx), ["merge-abort"]);
+}
+
+#[gpui::test]
+fn a_hooks_task_runs_to_its_end_after_the_wait_bound_gave_up_on_it(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = window(cx, true, merging);
+    open_abort_confirmation(&fixture, cx);
+    click(cx, "merge_abort_go");
+    cx.executor().advance_clock(ABORT_HOOK_WAIT);
+    cx.run_until_parked();
+    assert_eq!(ran(&fixture, cx), ["merge-abort"]);
+    assert_eq!(FINISHED.get(), 0);
+
+    work_stops(cx);
+    assert_eq!(FINISHED.get(), 1, "the stop is not cut off halfway");
+}
+
+#[gpui::test]
+fn a_hooks_task_runs_to_its_end_after_the_confirmation_is_cancelled(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = window(cx, true, merging);
+    open_abort_confirmation(&fixture, cx);
+    click(cx, "merge_abort_go");
+    click(cx, "merge_abort_cancel");
+    assert_eq!(FINISHED.get(), 0);
+
+    work_stops(cx);
+    assert_eq!(FINISHED.get(), 1, "the stop is not cut off halfway");
+    assert!(ran(&fixture, cx).is_empty());
 }
 
 #[gpui::test]
@@ -362,7 +394,7 @@ fn a_git_flow_abort_waits_for_the_hooks_while_git_flow_holds_the_merge(
     cx: &mut gpui::TestAppContext,
 ) {
     let (fixture, cx) = git_flow_abort_confirmed(cx, FlowPause::Merge);
-    assert_eq!(hook_calls(), [fixture.workdir.clone()]);
+    assert_eq!(hook_calls(), std::slice::from_ref(&fixture.workdir));
     assert!(is_open(&fixture.view, cx));
 
     work_stops(cx);
