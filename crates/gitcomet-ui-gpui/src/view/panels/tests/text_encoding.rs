@@ -305,6 +305,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
     use crate::test_support::git;
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
     use gitcomet_core::domain::{DiffArea, FileConflictKind, FileStatusKind};
+    use gitcomet_core::services::GitBackend as _;
     use gitcomet_core::text_format::SideKind;
     let (view, cx) = open_window(cx);
     let repo_id = gitcomet_state::model::RepoId(9520);
@@ -380,6 +381,11 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             })
         });
         cx.run_until_parked();
+        cx.update(|_, app| {
+            let store = &view.read(app).store;
+            store.insert_repo_for_test(repo_id, gitcomet_git_gix::GixBackend.open(root).unwrap());
+            store.barrier_for_test().recv().unwrap();
+        });
         cx.update(|_, app| {
             view.read(app)
                 .diff_renderer
