@@ -1063,6 +1063,54 @@ fn branch_and_tag_pushes_stop_when_the_destination_becomes_the_default() {
 }
 
 #[test]
+fn a_same_name_force_push_refuses_a_changed_upstream() {
+    let fx = fixture();
+    let old = tip(&fx.remote, "main");
+    let lease = gitcomet_core::services::ForcePushLease {
+        check_default_branch: false,
+        expected_destinations: None,
+        remote: "origin".into(),
+        branch: "main".into(),
+        expected: old.clone(),
+        local_branch: "main".into(),
+        local_head: commit(&fx.work, "a.txt", "two"),
+    };
+    git(&fx.work, &["branch", "-u", "origin/topic"]);
+
+    let error = error_text(open(&fx.work).push_force_with_lease_with_output(&lease));
+
+    assert!(error.contains("upstream changed"), "{error}");
+    assert_eq!(tip(&fx.remote, "main"), old);
+}
+
+#[test]
+fn an_untracked_amend_can_still_use_the_offered_lease() {
+    let fx = fixture();
+    let old = tip(&fx.remote, "main");
+    git(&fx.work, &["branch", "--unset-upstream"]);
+    git(&fx.work, &["commit", "--amend", "-qm", "amended"]);
+    let amended = tip(&fx.work, "HEAD");
+    let context = SafePushAfterCommitContext {
+        guard: CommitPushGuard::CheckDefault,
+        local_branch: Some("main".into()),
+        pre_head: Some(old),
+        post_head: Some(amended.clone()),
+        amend: true,
+        hooks: GitHooks::Run,
+    };
+    let repo = open(&fx.work);
+    let SafePushAfterCommitDecision::Blocked {
+        lease: Some(lease), ..
+    } = repo.safe_push_after_commit(&context).unwrap()
+    else {
+        panic!("a published amend needs a lease");
+    };
+
+    repo.push_force_with_lease_with_output(&lease).unwrap();
+    assert_eq!(tip(&fx.remote, "main"), amended);
+}
+
+#[test]
 fn a_force_push_to_a_differently_named_upstream_refuses_a_changed_tracking_branch() {
     let fx = fixture();
     git(&fx.work, &["remote", "set-head", "origin", "topic"]);
@@ -1181,6 +1229,51 @@ fn a_first_head_push_cannot_set_an_upstream_when_only_submodules_are_pushed() {
         !git_output(&fx.work, &["config", "branch.feat/first.remote"])
             .status
             .success()
+    );
+}
+
+#[test]
+fn a_first_push_after_commit_rechecks_the_upstream_and_submodule_mode() {
+    let fx = fixture();
+    let request = first_head_push(&fx);
+    let repo = open(&fx.work);
+    let context = SafePushAfterCommitContext {
+        guard: CommitPushGuard::CheckDefault,
+        local_branch: Some(request.local_branch),
+        pre_head: None,
+        post_head: request.local_head,
+        amend: false,
+        hooks: GitHooks::Run,
+    };
+    let SafePushAfterCommitDecision::PushSetUpstream { target } =
+        repo.safe_push_after_commit(&context).unwrap()
+    else {
+        panic!("a new branch needs an upstream");
+    };
+    git(&fx.work, &["config", "push.recurseSubmodules", "only"]);
+    let error = error_text(repo.push_after_commit_set_upstream_with_output(&target));
+    assert!(error.contains("push.recurseSubmodules"), "{error}");
+    assert!(
+        !git_output(&fx.work, &["config", "branch.feat/first.remote"])
+            .status
+            .success()
+    );
+
+    git(&fx.work, &["config", "--unset", "push.recurseSubmodules"]);
+    git(&fx.work, &["branch", "-u", "origin/topic"]);
+    let error = error_text(repo.push_after_commit_set_upstream_with_output(&target));
+    assert!(error.contains("upstream changed"), "{error}");
+    assert!(
+        !git_output(
+            &fx.remote,
+            &["rev-parse", "--verify", "refs/heads/feat/first"]
+        )
+        .status
+        .success()
+    );
+    assert_eq!(
+        git(&fx.work, &["config", "branch.feat/first.merge"]),
+        "refs/heads/topic"
     );
 }
 
