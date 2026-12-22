@@ -14,7 +14,7 @@ fn fixture(count: usize) -> tempfile::TempDir {
 fn read(
     repo: &dyn GitRepository,
     mode: HistoryMode,
-    author: Option<&str>,
+    author: Option<&HistoryAuthorFilter>,
     request: HistoryReadRequest,
 ) -> HistoryReadResult {
     read_focused(repo, mode, author, &Default::default(), request)
@@ -23,7 +23,7 @@ fn read(
 fn read_focused(
     repo: &dyn GitRepository,
     mode: HistoryMode,
-    author: Option<&str>,
+    author: Option<&HistoryAuthorFilter>,
     focus: &HistoryFocusSet,
     request: HistoryReadRequest,
 ) -> HistoryReadResult {
@@ -48,7 +48,7 @@ fn page(result: HistoryReadResult) -> (Arc<LogPage>, Option<HistorySnapshot>) {
 fn first(
     repo: &dyn GitRepository,
     mode: HistoryMode,
-    author: Option<&str>,
+    author: Option<&HistoryAuthorFilter>,
     limit: usize,
 ) -> (Arc<LogPage>, Option<HistorySnapshot>) {
     page(read(
@@ -229,12 +229,17 @@ fn snapshot_refresh_rebuilds_for_deleted_commits_and_shallow_boundaries() {
 fn snapshot_refresh_identity_includes_mode_author_and_non_head_refs() {
     let dir = fixture(80);
     let repo = GixBackend.open(dir.path()).unwrap();
-    let (previous, snapshot) = first(repo.as_ref(), HistoryMode::AllBranches, Some("YOU"), 200);
+    let (previous, snapshot) = first(
+        repo.as_ref(),
+        HistoryMode::AllBranches,
+        Some(&super::by_name("YOU")),
+        200,
+    );
     assert_eq!(
         read(
             repo.as_ref(),
             HistoryMode::AllBranches,
-            Some("you"),
+            Some(&super::by_name("you")),
             HistoryReadRequest::Refresh {
                 previous: Arc::clone(&previous),
                 snapshot: snapshot.clone(),
@@ -245,7 +250,7 @@ fn snapshot_refresh_identity_includes_mode_author_and_non_head_refs() {
     let (filtered, _) = page(read(
         repo.as_ref(),
         HistoryMode::AllBranches,
-        Some("absent author"),
+        Some(&super::by_name("absent author")),
         HistoryReadRequest::Refresh {
             previous: Arc::clone(&previous),
             snapshot: snapshot.clone(),
@@ -256,7 +261,7 @@ fn snapshot_refresh_identity_includes_mode_author_and_non_head_refs() {
         read(
             repo.as_ref(),
             HistoryMode::MergesOnly,
-            Some("you"),
+            Some(&super::by_name("you")),
             HistoryReadRequest::Refresh {
                 previous: Arc::clone(&previous),
                 snapshot: snapshot.clone(),
@@ -270,7 +275,7 @@ fn snapshot_refresh_identity_includes_mode_author_and_non_head_refs() {
         read(
             repo.as_ref(),
             HistoryMode::AllBranches,
-            Some("you"),
+            Some(&super::by_name("you")),
             HistoryReadRequest::Refresh { previous, snapshot }
         ),
         HistoryReadResult::Page { .. }
@@ -307,7 +312,11 @@ fn snapshot_refresh_real_repository() {
     assert_unchanged(repo.as_ref(), mode, loaded, snapshot);
 }
 
-fn assert_index_matches(repo: &dyn GitRepository, mode: HistoryMode, author: Option<&str>) {
+pub(super) fn assert_index_matches(
+    repo: &dyn GitRepository,
+    mode: HistoryMode,
+    author: Option<&HistoryAuthorFilter>,
+) {
     let cancellation = CancellationToken::new();
     let index = repo
         .build_history_index(
@@ -405,7 +414,8 @@ fn indexed_history_matches_queries_and_retains_immutable_ranges() {
         HistoryMode::AllBranches,
     ] {
         for author in [None, Some("aLiCe"), Some("no such author")] {
-            assert_index_matches(repo.as_ref(), mode, author);
+            let author = author.map(super::by_name);
+            assert_index_matches(repo.as_ref(), mode, author.as_ref());
         }
     }
     let cancellation = CancellationToken::new();
@@ -611,7 +621,7 @@ fn indexed_history_reads_headers_only_when_needed_and_decodes_ranges_once() {
                 let index = repo
                     .build_history_index(
                         &mode.into(),
-                        author,
+                        author.map(super::by_name).as_ref(),
                         &Default::default(),
                         &cancel,
                         &mut |_| {},
@@ -628,7 +638,12 @@ fn indexed_history_reads_headers_only_when_needed_and_decodes_ranges_once() {
                 let end = index.len().min(256);
                 let range = repo.read_history_range(&index, 0..end, &cancel).unwrap();
                 assert_eq!(count(Work::RangeObjectRead), range.commits.len() as u64);
-                let (page, _) = first(repo.as_ref(), mode, author, end.max(1));
+                let (page, _) = first(
+                    repo.as_ref(),
+                    mode,
+                    author.map(super::by_name).as_ref(),
+                    end.max(1),
+                );
                 assert_eq!(range.commits, page.commits[..end]);
             }
         }
@@ -730,7 +745,7 @@ fn indexed_history_stash_topology_rejects_misleading_merge_messages() {
             let index = repo
                 .build_history_index(
                     &HistoryMode::AllBranches.into(),
-                    author,
+                    author.map(super::by_name).as_ref(),
                     &Default::default(),
                     &CancellationToken::new(),
                     &mut |_| {},

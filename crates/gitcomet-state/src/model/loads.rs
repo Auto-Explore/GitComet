@@ -1,6 +1,6 @@
 //! Per-repository load coalescing and log-walk sequencing.
 
-use gitcomet_core::domain::LogCursor;
+use gitcomet_core::domain::{HistoryAuthorFilter, LogCursor};
 use std::path::{Path, PathBuf};
 
 /// Loads that coalesce repeated requests into one pending refresh.
@@ -157,7 +157,7 @@ struct LineStatsLoads {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingLogLoad {
     pub walk: gitcomet_core::services::HistoryWalk,
-    pub author: Option<String>,
+    pub author: Option<HistoryAuthorFilter>,
     /// The refs the walk is focused on, empty for the normal seed.
     pub focus: gitcomet_core::domain::HistoryFocusSet,
     pub limit: usize,

@@ -4,7 +4,8 @@ use super::branch_sidebar::{
 };
 use super::*;
 use gitcomet_core::domain::{
-    Branch, BranchPublication, LogPage, LogScope, RemoteBranch, StashEntry, Tag,
+    Branch, BranchPublication, HistoryAuthorFilter, LogPage, LogScope, RemoteBranch, StashEntry,
+    Tag,
 };
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
@@ -119,7 +120,7 @@ pub(super) struct HistoryBaseCacheRequest {
     pub(super) repo_id: RepoId,
     pub(super) history_scope: LogScope,
     pub(super) log_source: usize,
-    pub(super) history_author_filter: Option<String>,
+    pub(super) history_author_filter: Option<HistoryAuthorFilter>,
     pub(super) history_focus: gitcomet_core::domain::HistoryFocusSet,
     pub(super) head_branch_rev: u64,
     pub(super) detached_head_commit: Option<CommitId>,

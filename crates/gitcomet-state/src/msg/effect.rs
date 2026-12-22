@@ -73,8 +73,8 @@ pub enum Effect {
         /// walk a newer request superseded. See [`crate::model::LogLoadSeq`].
         seq: crate::model::LogLoadSeq,
         walk: gitcomet_core::services::HistoryWalk,
-        /// Case-insensitive author filter, or `None` for all authors.
-        author: Option<String>,
+        /// `None` for all authors.
+        author: Option<HistoryAuthorFilter>,
         /// The refs the walk is focused on, empty for the normal seed.
         focus: HistoryFocusSet,
         limit: usize,

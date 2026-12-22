@@ -2,8 +2,8 @@ use crate::model::{AppState, RepoLifetime, WorktreeDirtyScope};
 use crate::msg::{Msg, WorktreeListRead};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{
-    DiffPreviewTextSide, DiffTarget, LogCursor, RepoStatus, Worktree, WorktreeDirtySummary,
-    count_file_statuses,
+    DiffPreviewTextSide, DiffTarget, HistoryAuthorFilter, LogCursor, RepoStatus, Worktree,
+    WorktreeDirtySummary, count_file_statuses,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::canonicalize_or_original;
@@ -119,7 +119,7 @@ pub(super) fn schedule_load_log(
     repo_id: RepoId,
     seq: crate::model::LogLoadSeq,
     walk: gitcomet_core::services::HistoryWalk,
-    author: Option<String>,
+    author: Option<HistoryAuthorFilter>,
     focus: gitcomet_core::domain::HistoryFocusSet,
     cursor: Option<LogCursor>,
     request: gitcomet_core::services::HistoryReadRequest,
@@ -147,7 +147,7 @@ pub(super) fn schedule_load_log(
             };
             let result = repo.read_history(
                 &walk,
-                author.as_deref(),
+                author.as_ref(),
                 &focus,
                 &request,
                 &cancellation,

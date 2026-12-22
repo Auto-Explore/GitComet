@@ -1,5 +1,7 @@
 use crate::git_cli::{git_cmd, git_stdout, run_git, run_git_with_env};
-use gitcomet_core::domain::{CommitId, FileStatusKind, HistoryMode, LineStats, LogCursor};
+use gitcomet_core::domain::{
+    CommitId, FileStatusKind, HistoryAuthorFilter, HistoryMode, LineStats, LogCursor,
+};
 use gitcomet_core::error::{ErrorKind, GitFailureId};
 use gitcomet_core::services::GitBackend;
 use gitcomet_core::test_support::git_fixture::{
@@ -15,6 +17,10 @@ mod ref_filter;
 mod sharing;
 mod snapshot_refresh;
 mod topology;
+
+fn by_name(name: &str) -> HistoryAuthorFilter {
+    HistoryAuthorFilter::Name(name.to_owned())
+}
 
 fn git_remote_url(path: &Path) -> String {
     if cfg!(windows) {
@@ -547,7 +553,7 @@ fn all_branches_author_filter_resumes_instead_of_re_walking() {
     let all = opened
         .log_history_mode_page_filtered(
             HistoryMode::AllBranches,
-            Some("You"),
+            Some(&by_name("You")),
             20,
             None,
             &gitcomet_core::services::CancellationToken::new(),
@@ -561,7 +567,7 @@ fn all_branches_author_filter_resumes_instead_of_re_walking() {
     let first = opened
         .log_history_mode_page_filtered(
             HistoryMode::AllBranches,
-            Some("You"),
+            Some(&by_name("You")),
             1,
             None,
             &gitcomet_core::services::CancellationToken::new(),
@@ -576,7 +582,7 @@ fn all_branches_author_filter_resumes_instead_of_re_walking() {
     let second = opened
         .log_history_mode_page_filtered(
             HistoryMode::AllBranches,
-            Some("You"),
+            Some(&by_name("You")),
             1,
             Some(&cursor),
             &gitcomet_core::services::CancellationToken::new(),
@@ -2519,7 +2525,7 @@ fn author_filter_keeps_only_matching_commits() {
     let page = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("rare"),
+            Some(&by_name("rare")),
             10,
             None,
             &gitcomet_core::services::CancellationToken::new(),
@@ -2555,7 +2561,7 @@ fn author_filter_matches_case_insensitively_on_a_substring() {
         let page = opened
             .log_history_mode_page_filtered(
                 HistoryMode::FullReachable,
-                Some(query),
+                Some(&by_name(query)),
                 10,
                 None,
                 &gitcomet_core::services::CancellationToken::new(),
@@ -2604,7 +2610,7 @@ fn author_filter_matches_a_name_with_non_ascii_uppercase() {
         let page = opened
             .log_history_mode_page_filtered(
                 HistoryMode::FullReachable,
-                Some(query),
+                Some(&by_name(query)),
                 10,
                 None,
                 &gitcomet_core::services::CancellationToken::new(),
@@ -2629,7 +2635,7 @@ fn author_filter_pages_without_repeating_or_skipping() {
     let first = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("common"),
+            Some(&by_name("common")),
             3,
             None,
             &gitcomet_core::services::CancellationToken::new(),
@@ -2648,7 +2654,7 @@ fn author_filter_pages_without_repeating_or_skipping() {
     let second = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("common"),
+            Some(&by_name("common")),
             3,
             Some(cursor),
             &gitcomet_core::services::CancellationToken::new(),
@@ -2695,7 +2701,7 @@ fn author_filter_page_filled_at_a_decode_boundary_still_has_a_successor() {
     let first = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("Match"),
+            Some(&by_name("Match")),
             200,
             None,
             &gitcomet_core::services::CancellationToken::new(),
@@ -2710,7 +2716,7 @@ fn author_filter_page_filled_at_a_decode_boundary_still_has_a_successor() {
     let second = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("Match"),
+            Some(&by_name("Match")),
             200,
             Some(cursor),
             &gitcomet_core::services::CancellationToken::new(),
@@ -2730,7 +2736,7 @@ fn author_filter_resume_token_is_not_reused_across_filters() {
     let filtered = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("common"),
+            Some(&by_name("common")),
             3,
             None,
             &gitcomet_core::services::CancellationToken::new(),
@@ -2743,7 +2749,7 @@ fn author_filter_resume_token_is_not_reused_across_filters() {
     let other = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("rare"),
+            Some(&by_name("rare")),
             3,
             Some(cursor),
             &gitcomet_core::services::CancellationToken::new(),
@@ -2773,7 +2779,7 @@ fn streamed_chunks_are_prefixes_of_the_finished_page() {
     let page = opened
         .log_history_mode_page_streaming(
             HistoryMode::FullReachable,
-            Some("common"),
+            Some(&by_name("common")),
             10,
             None,
             &cancellation,
@@ -2800,7 +2806,7 @@ fn cancelled_author_filter_walk_reports_cancellation() {
     let error = opened
         .log_history_mode_page_streaming(
             HistoryMode::FullReachable,
-            Some("common"),
+            Some(&by_name("common")),
             10,
             None,
             &cancellation,
@@ -2823,7 +2829,7 @@ fn author_filter_full_page_does_not_advertise_more_without_another_match() {
     let page = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("rare"),
+            Some(&by_name("rare")),
             1,
             None,
             &gitcomet_core::services::CancellationToken::new(),
@@ -2840,7 +2846,7 @@ fn author_filter_full_page_does_not_advertise_more_without_another_match() {
     let more = opened
         .log_history_mode_page_filtered(
             HistoryMode::FullReachable,
-            Some("common"),
+            Some(&by_name("common")),
             1,
             None,
             &gitcomet_core::services::CancellationToken::new(),

@@ -9,7 +9,7 @@ use gitcomet_core::services::{
 fn index(repo: &dyn GitRepository, mode: HistoryMode, author: Option<&str>) -> HistoryIndexHandle {
     repo.build_history_index(
         &mode.into(),
-        author,
+        author.map(super::by_name).as_ref(),
         &Default::default(),
         &CancellationToken::new(),
         &mut |_| {},

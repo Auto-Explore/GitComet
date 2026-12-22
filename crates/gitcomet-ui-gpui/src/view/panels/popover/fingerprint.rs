@@ -424,7 +424,7 @@ fn hash_repo_for_popover<H: Hasher>(
         PopoverKind::DiscardChangesConfirm { .. } => hash_discard_changes(repo, diff, hasher),
 
         PopoverKind::HistoryAuthorFilter { .. } => {
-            repo.history_state.history_author_filter.hash(hasher);
+            (repo.commit_authors_rev, &repo.history_state.history_author_filter).hash(hasher);
             repo.history_state.history_scope.hash(hasher);
             repo.history_state.authors.rev.hash(hasher);
             repo.load_epoch.hash(hasher);
@@ -786,6 +786,20 @@ mod tests {
         assert_ne!(empty, answered);
         state.commit_identity_resolver_installed = true;
         assert_ne!(answered, notify_fingerprint(&state, &prompt, None));
+    }
+
+    /// Its **Only my commits** row needs the user's email.
+    #[test]
+    fn the_author_menu_repaints_when_the_user_changes() {
+        use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
+
+        let repo_id = RepoId(9);
+        let repo = opening_repo_state(repo_id, std::path::Path::new("/tmp/main"));
+        let mut state = (*app_state_with_repo(repo, repo_id)).clone();
+        let menu = PopoverKind::HistoryAuthorFilter { repo_id };
+        let before = notify_fingerprint(&state, &menu, None);
+        state.repos[0].commit_authors_rev += 1;
+        assert_ne!(before, notify_fingerprint(&state, &menu, None));
     }
 
     #[test]

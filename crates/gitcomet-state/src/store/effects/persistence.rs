@@ -146,7 +146,7 @@ pub(super) fn schedule(
             session_persist_executor.spawn(move || {
                 if let Err(error) = session::persist_repo_history_author_filter_to_path(
                     &workdir,
-                    author.as_deref(),
+                    author.as_ref(),
                     &session_file_path,
                 ) {
                     util::send_or_log(&msg_tx, failure.message(error));

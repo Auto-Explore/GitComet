@@ -2,7 +2,9 @@ use crate::model::{
     AppState, AutoFetchInterval, DefaultTagType, GitActivityAutoOpen, GitLogTagFetchMode,
     HiddenRefPrefix, HiddenRefSettings, RepoId,
 };
-use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet, HistoryMode, LogScope};
+use gitcomet_core::domain::{
+    HistoryAuthorFilter, HistoryFocus, HistoryFocusSet, HistoryMode, LogScope,
+};
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -446,6 +448,10 @@ pub(crate) struct UiSessionFile {
     repo_history_scopes: Option<BTreeMap<String, HistoryScopeSetting>>,
     #[serde(default, deserialize_with = "lenient")]
     repo_history_author_filters: Option<BTreeMap<String, Option<String>>>,
+    /// Filters by email. Apart from the names above, whose map older builds
+    /// drop whole when a value is not a string.
+    #[serde(default, deserialize_with = "lenient")]
+    repo_history_author_emails: Option<BTreeMap<String, String>>,
     // Focus was called "solo" while it was in development; the alias keeps
     // sessions written by those builds readable.
     #[serde(
@@ -742,7 +748,7 @@ pub(crate) struct RepoSessionPreferences {
     pub(crate) default_history_mode: Option<HistoryMode>,
     pub(crate) repo_history_modes: BTreeMap<String, HistoryMode>,
     pub(crate) repo_history_scopes: BTreeMap<String, LogScope>,
-    pub(crate) repo_history_author_filters: BTreeMap<String, Option<String>>,
+    pub(crate) repo_history_author_filters: BTreeMap<String, HistoryAuthorFilter>,
     pub(crate) repo_history_focus: BTreeMap<String, HistoryFocusSet>,
 }
 

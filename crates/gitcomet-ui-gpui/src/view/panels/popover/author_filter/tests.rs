@@ -25,11 +25,20 @@ fn rendered_labels(rows: &AuthorRows, query: &str) -> Vec<String> {
         .collect()
 }
 
-fn target_label(target: &AuthorTarget) -> String {
+fn target_label(target: &Option<HistoryAuthorFilter>) -> String {
     match target {
-        AuthorTarget::All => ALL_AUTHORS_LABEL.to_owned(),
-        AuthorTarget::Author(name) => name.to_string(),
+        None => ALL_AUTHORS_LABEL.to_owned(),
+        Some(HistoryAuthorFilter::Name(name)) => name.clone(),
+        Some(HistoryAuthorFilter::Email(email)) => format!("{ONLY_MINE_LABEL} {email}"),
     }
+}
+
+fn by_name(name: &str) -> HistoryAuthorFilter {
+    HistoryAuthorFilter::Name(name.to_owned())
+}
+
+fn by_email(email: &str) -> HistoryAuthorFilter {
+    HistoryAuthorFilter::Email(email.to_owned())
 }
 
 #[test]
@@ -49,12 +58,12 @@ fn author_suggestions_are_deduplicated_case_insensitively_and_sorted() {
 #[test]
 fn all_authors_is_first_and_marked_when_no_filter_is_active() {
     let authors: Vec<SharedString> = vec!["Alice".into(), "Bob".into()];
-    let rows = rows(&authors, None);
+    let rows = rows(&authors, None, None);
 
     assert_eq!(labels(&rows), vec!["All authors", "Alice", "Bob"]);
     assert_eq!(rows.marked_index, Some(0));
-    assert_eq!(rows.targets[0], AuthorTarget::All);
-    assert_eq!(rows.targets[1], AuthorTarget::Author("Alice".into()));
+    assert_eq!(rows.targets[0], None);
+    assert_eq!(rows.targets[1], Some(by_name("Alice")));
 }
 
 /// Dedup, ordering and the active-filter mark all fold ASCII only — the rule
@@ -76,7 +85,7 @@ fn non_ascii_names_are_folded_the_same_way_at_every_step() {
     // matcher least of all — would treat them as the same person.
     assert_eq!(authors, vec!["Zoe", "Éric", "éric"]);
 
-    let rows = rows(&authors, Some("éric"));
+    let rows = rows(&authors, None, Some(&by_name("éric")));
     assert_eq!(
         rows.marked_index,
         Some(3),
@@ -87,7 +96,7 @@ fn non_ascii_names_are_folded_the_same_way_at_every_step() {
 #[test]
 fn active_filter_is_marked_case_insensitively() {
     let authors: Vec<SharedString> = vec!["Alice".into(), "Bob".into()];
-    let rows = rows(&authors, Some("alice"));
+    let rows = rows(&authors, None, Some(&by_name("alice")));
 
     assert_eq!(rows.marked_index, Some(1));
 }
@@ -95,7 +104,7 @@ fn active_filter_is_marked_case_insensitively() {
 #[test]
 fn query_narrows_rendered_rows_case_insensitively() {
     let authors: Vec<SharedString> = vec!["Alice".into(), "Bob".into(), "boberta".into()];
-    let rows = rows(&authors, None);
+    let rows = rows(&authors, None, None);
 
     assert_eq!(rendered_labels(&rows, "BO"), vec!["Bob", "boberta"]);
 }
@@ -107,15 +116,12 @@ fn every_matching_author_gets_a_row() {
     let authors: Vec<SharedString> = (0..5_000)
         .map(|ix| SharedString::from(format!("author {ix:04}")))
         .collect();
-    let rows = rows(&authors, None);
+    let rows = rows(&authors, None, None);
 
     // "All authors" rides along on top of the full list.
     assert_eq!(rows.items.len(), 5_001);
     assert_eq!(rows.targets.len(), 5_001);
-    assert_eq!(
-        rows.targets.last(),
-        Some(&AuthorTarget::Author("author 4999".into()))
-    );
+    assert_eq!(rows.targets.last(), Some(&Some(by_name("author 4999"))));
 }
 
 /// Navigation walks the rendered order, which `PickerPrompt` re-sorts by
@@ -123,9 +129,41 @@ fn every_matching_author_gets_a_row() {
 #[test]
 fn nav_order_follows_the_rendered_order() {
     let authors: Vec<SharedString> = vec!["Zoe Bar".into(), "Bar Zoe".into()];
-    let rows = rows(&authors, None);
+    let rows = rows(&authors, None, None);
 
     // "Bar Zoe" matches at offset 0, so it renders above "Zoe Bar";
     // "All authors" does not match and drops out entirely.
     assert_eq!(rendered_labels(&rows, "bar"), vec!["Bar Zoe", "Zoe Bar"]);
+}
+
+/// The row sets the address, and typing a name does not find it.
+#[test]
+fn only_my_commits_follows_all_authors_when_the_email_is_known() {
+    let authors: Vec<SharedString> = vec!["Alice".into()];
+    let rows = rows(&authors, Some("alice@example.com"), None);
+
+    assert_eq!(
+        labels(&rows),
+        ["All authors", "Only my commits alice@example.com", "Alice"]
+    );
+    assert_eq!(rows.marked_index, Some(0));
+    assert_eq!(rendered_labels(&rows, "alice"), ["Alice"]);
+    assert_eq!(
+        rendered_labels(&rows, "my com"),
+        ["Only my commits alice@example.com"]
+    );
+}
+
+#[test]
+fn only_the_users_own_address_marks_only_my_commits() {
+    let authors: Vec<SharedString> = vec!["dev@example.com".into()];
+    for (current, marked) in [
+        (by_email("DEV@example.com"), Some(1)),
+        (by_email("old@example.com"), None),
+        // Someone's name can look like an address.
+        (by_name("dev@example.com"), Some(2)),
+    ] {
+        let rows = rows(&authors, Some("dev@example.com"), Some(&current));
+        assert_eq!(rows.marked_index, marked, "{current:?}");
+    }
 }

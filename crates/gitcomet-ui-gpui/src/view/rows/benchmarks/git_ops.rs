@@ -18,7 +18,7 @@ enum GitOpsScenario {
     LogWalkAuthorFilter {
         total_commits: usize,
         requested_commits: usize,
-        author: String,
+        author: gitcomet_core::domain::HistoryAuthorFilter,
     },
     DiffRange {
         target: DiffTarget,
@@ -188,7 +188,9 @@ impl GitOpsFixture {
             scenario: GitOpsScenario::LogWalkAuthorFilter {
                 total_commits,
                 requested_commits: requested_commits.max(1),
-                author: RARE_BENCH_AUTHOR.to_string(),
+                author: gitcomet_core::domain::HistoryAuthorFilter::Name(
+                    RARE_BENCH_AUTHOR.to_string(),
+                ),
             },
         }
     }
@@ -487,7 +489,7 @@ impl GitOpsFixture {
                 let page = repo
                     .log_history_mode_page_filtered(
                         gitcomet_core::domain::HistoryMode::FullReachable,
-                        Some(author.as_str()),
+                        Some(author),
                         *requested_commits,
                         None,
                         &gitcomet_core::services::CancellationToken::new(),
