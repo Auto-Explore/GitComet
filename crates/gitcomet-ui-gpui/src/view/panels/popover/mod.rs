@@ -814,13 +814,10 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::StageConflictMarkersConfirm { .. }
             | PopoverKind::ResetPrompt { .. }
             | PopoverKind::PullReconcilePrompt { .. }
-            | PopoverKind::TerminalShutdownConfirm(_)
-            | PopoverKind::UnsavedFileEditsConfirm(_)
             | PopoverKind::FilesystemConflict(_)
             | PopoverKind::TrashFilesConfirm { .. }
             | PopoverKind::DeletePermanentlyConfirm(_)
             | PopoverKind::FilesystemUnsavedEditsConfirm(_)
-            | PopoverKind::CloseGuardConfirm(_)
             | PopoverKind::CloseRepoGroupConfirm(_)
             | PopoverKind::Repo {
                 kind: RepoPopoverKind::GitFlow(
@@ -849,6 +846,18 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
                 kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::RemoveConfirm { .. }),
                 ..
             }
+    ) || popover_is_close_confirmation(kind)
+}
+
+/// The dialogs the close paths raise (window, workspace, app, repository tab,
+/// terminal). They are modal: dimmed scrim, above the toasts, and only
+/// another one replaces one (`PopoverHost::refuses_popover`).
+pub(in crate::view) fn popover_is_close_confirmation(kind: &PopoverKind) -> bool {
+    matches!(
+        kind,
+        PopoverKind::UnsavedFileEditsConfirm(_)
+            | PopoverKind::TerminalShutdownConfirm(_)
+            | PopoverKind::CloseGuardConfirm(_)
     )
 }
 

@@ -18,7 +18,7 @@ impl GitCometView {
                 |layer| layer.bottom(ui_scale::scaler(self.ui_scale_percent)(80.0)),
             )
             .into_any_element();
-        if self.popover_host.read(cx).has_anchored_overlay() {
+        if self.popover_host.read(cx).paints_above_toasts() {
             [toasts, popover]
         } else {
             [popover, toasts]
@@ -71,113 +71,7 @@ impl Render for GitCometView {
             self.action_bar.update(cx, |_bar, cx| cx.notify());
         }
         self.clamp_pane_widths_to_window();
-        if self
-            .pending_branch_exists_prompt
-            .as_ref()
-            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.repo_id))
-        {
-            let prompt = self
-                .pending_branch_exists_prompt
-                .take()
-                .expect("branch-exists prompt checked above");
-            self.open_popover_centered(
-                PopoverKind::BranchExistsPrompt {
-                    repo_id: prompt.repo_id,
-                    name: prompt.name,
-                    target: prompt.target,
-                    operation: prompt.operation,
-                },
-                window,
-                cx,
-            );
-        }
-
-        if let Some(repo_id) = self.pending_pull_reconcile_prompt.take()
-            && self.active_repo_id() == Some(repo_id)
-        {
-            self.open_popover_at(
-                PopoverKind::PullReconcilePrompt { repo_id },
-                self.last_mouse_pos,
-                window,
-                cx,
-            );
-        }
-
-        if let Some(prompt) = self.pending_unsaved_file_edits_prompt.take() {
-            let anchor = point(
-                self.last_window_size.width / 2.0,
-                self.last_window_size.height / 2.0,
-            );
-            self.open_popover_at(
-                PopoverKind::UnsavedFileEditsConfirm(prompt),
-                anchor,
-                window,
-                cx,
-            );
-        }
-
-        if let Some(prompt) = self.pending_close_guard_prompt.take() {
-            let anchor = point(
-                self.last_window_size.width / 2.0,
-                self.last_window_size.height / 2.0,
-            );
-            self.open_popover_at(PopoverKind::CloseGuardConfirm(prompt), anchor, window, cx);
-        }
-
-        if let Some(prompt) = self.pending_terminal_shutdown_prompt.take() {
-            let anchor = point(
-                self.last_window_size.width / 2.0,
-                self.last_window_size.height / 2.0,
-            );
-            self.open_popover_at(
-                PopoverKind::TerminalShutdownConfirm(prompt),
-                anchor,
-                window,
-                cx,
-            );
-        }
-
-        self.open_pending_submodule_prompts(window, cx);
-
-        if let Some((repo_id, operation_id)) = self.pending_hook_activity_open.take() {
-            let operation = self
-                .state
-                .repos
-                .iter()
-                .find(|repo| repo.id == repo_id)
-                .and_then(|repo| {
-                    repo.feedback
-                        .hook_activity
-                        .iter()
-                        .find(|operation| operation.id == operation_id)
-                })
-                .filter(|operation| operation.is_reportable())
-                .cloned();
-
-            if operation.is_none() {
-                self.set_hook_activity_dialog_repo(None, cx);
-            } else if self.hook_activity_workflow_is_open(cx) {
-                // A manual open won the race with the queued automatic open.
-            } else if self.hook_activity_auto_open_blocked(cx) {
-                self.minimize_hook_activity_chains([(repo_id, operation_id)], cx);
-                if let Some(finished) = operation.filter(|operation| !operation.status.is_active())
-                {
-                    let (kind, message) = super::state_apply::hook_completion_notice(&finished);
-                    self.toast_host.update(cx, |host, cx| {
-                        host.push_hook_activity_toast(kind, message, repo_id, operation_id, cx);
-                    });
-                }
-            } else {
-                self.open_popover_centered(
-                    PopoverKind::HookActivity {
-                        repo_id,
-                        operation_id: Some(operation_id),
-                    },
-                    window,
-                    cx,
-                );
-            }
-        }
+        self.open_pending_prompts(window, cx);
 
         // A child can open a dialog directly through the popover host. Retract
         // background cards here too, including any timer armed before it opened.
@@ -844,6 +738,122 @@ pub(super) fn with_diff_actions<E: gpui::InteractiveElement>(
 }
 
 impl GitCometView {
+    /// Opens the prompts queued for this render. A close confirmation is
+    /// modal: while one is open or queued, every other prompt stays queued and
+    /// opens on the render after it closes.
+    fn open_pending_prompts(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.open_pending_close_confirmations(window, cx);
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
+        if self
+            .pending_branch_exists_prompt
+            .as_ref()
+            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.repo_id))
+        {
+            let prompt = self
+                .pending_branch_exists_prompt
+                .take()
+                .expect("branch-exists prompt checked above");
+            self.open_popover_centered(
+                PopoverKind::BranchExistsPrompt {
+                    repo_id: prompt.repo_id,
+                    name: prompt.name,
+                    target: prompt.target,
+                    operation: prompt.operation,
+                },
+                window,
+                cx,
+            );
+        }
+
+        if let Some(repo_id) = self.pending_pull_reconcile_prompt.take()
+            && self.active_repo_id() == Some(repo_id)
+        {
+            self.open_popover_at(
+                PopoverKind::PullReconcilePrompt { repo_id },
+                self.last_mouse_pos,
+                window,
+                cx,
+            );
+        }
+
+        self.open_pending_submodule_prompts(window, cx);
+        self.open_pending_hook_activity(window, cx);
+    }
+
+    fn open_pending_close_confirmations(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let anchor = point(
+            self.last_window_size.width / 2.0,
+            self.last_window_size.height / 2.0,
+        );
+        if let Some(prompt) = self.pending_unsaved_file_edits_prompt.take() {
+            self.open_popover_at(
+                PopoverKind::UnsavedFileEditsConfirm(prompt),
+                anchor,
+                window,
+                cx,
+            );
+        }
+        if let Some(prompt) = self.pending_close_guard_prompt.take() {
+            self.open_popover_at(PopoverKind::CloseGuardConfirm(prompt), anchor, window, cx);
+        }
+        if let Some(prompt) = self.pending_terminal_shutdown_prompt.take() {
+            self.open_popover_at(
+                PopoverKind::TerminalShutdownConfirm(prompt),
+                anchor,
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn open_pending_hook_activity(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let Some((repo_id, operation_id)) = self.pending_hook_activity_open.take() else {
+            return;
+        };
+        let operation = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .and_then(|repo| {
+                repo.feedback
+                    .hook_activity
+                    .iter()
+                    .find(|operation| operation.id == operation_id)
+            })
+            .filter(|operation| operation.is_reportable())
+            .cloned();
+
+        if operation.is_none() {
+            self.set_hook_activity_dialog_repo(None, cx);
+        } else if self.hook_activity_workflow_is_open(cx) {
+            // A manual open won the race with the queued automatic open.
+        } else if self.hook_activity_auto_open_blocked(cx) {
+            self.minimize_hook_activity_chains([(repo_id, operation_id)], cx);
+            if let Some(finished) = operation.filter(|operation| !operation.status.is_active()) {
+                let (kind, message) = super::state_apply::hook_completion_notice(&finished);
+                self.toast_host.update(cx, |host, cx| {
+                    host.push_hook_activity_toast(kind, message, repo_id, operation_id, cx);
+                });
+            }
+        } else {
+            self.open_popover_centered(
+                PopoverKind::HookActivity {
+                    repo_id,
+                    operation_id: Some(operation_id),
+                },
+                window,
+                cx,
+            );
+        }
+    }
+
     /// Opens the submodule prompts the state queued for this render.
     fn open_pending_submodule_prompts(
         &mut self,

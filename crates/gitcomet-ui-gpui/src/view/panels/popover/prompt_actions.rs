@@ -33,6 +33,20 @@ impl PopoverHost {
         }
     }
 
+    /// The scrim behind a centered dialog; a click on it dismisses the dialog.
+    /// A close confirmation has its own, which does not (`PopoverHost::render`).
+    fn prompt_scrim(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        (!self.showing_close_confirmation()).then(|| {
+            components::modal_scrim(theme)
+                .id("prompt_scrim")
+                .on_pointer_click(MouseButton::Left, cx.listener(Self::on_prompt_scrim_click))
+        })
+    }
+
     fn worktree_panel(
         &mut self,
         repo_id: RepoId,
@@ -831,7 +845,6 @@ impl PopoverHost {
         }
 
         if is_centered {
-            let scrim_close = cx.listener(Self::on_prompt_scrim_click);
             let placement = div()
                 .absolute()
                 .left_0()
@@ -848,11 +861,7 @@ impl PopoverHost {
                 .top_0()
                 .left_0()
                 .size_full()
-                .child(
-                    components::modal_scrim(theme)
-                        .id("prompt_scrim")
-                        .on_pointer_click(MouseButton::Left, scrim_close),
-                )
+                .children(self.prompt_scrim(theme, cx))
                 .child(placement)
                 .into_any_element()
         } else if let Some(layout) = menu_layout {

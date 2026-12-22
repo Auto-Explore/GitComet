@@ -188,6 +188,15 @@ impl GitCometView {
             .showing_unsaved_file_edits_prompt()
     }
 
+    /// Whether a close confirmation is on screen or waits for the next render.
+    /// Other prompts stay queued meanwhile, so none replaces it.
+    pub(in crate::view) fn close_confirmation_open_or_queued(&self, cx: &gpui::App) -> bool {
+        self.pending_unsaved_file_edits_prompt.is_some()
+            || self.pending_close_guard_prompt.is_some()
+            || self.pending_terminal_shutdown_prompt.is_some()
+            || self.popover_host.read(cx).showing_close_confirmation()
+    }
+
     pub(in crate::view) fn clear_pending_unsaved_file_edits_prompt(
         &mut self,
         cx: &mut gpui::Context<Self>,

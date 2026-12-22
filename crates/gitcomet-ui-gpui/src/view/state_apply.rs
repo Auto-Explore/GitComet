@@ -902,7 +902,7 @@ impl GitCometView {
         self.sync_pending_prompts(&previous, cx);
         if prev_had_repos && self.state.repos.is_empty() {
             self.popover_host
-                .update(cx, |host, cx| host.close_popover(cx));
+                .update(cx, |host, cx| host.close_popover_without_repositories(cx));
             self.open_repo_panel = false;
         }
         // The rail's git-annex icon comes and goes with the active repository.

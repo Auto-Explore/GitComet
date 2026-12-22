@@ -98,14 +98,6 @@ impl FileOperationsUi {
             || !self.pending_unsaved.is_empty()
     }
 
-    /// A dialog is waiting for the screen to be free.
-    fn has_queued_dialog(&self) -> bool {
-        self.open_dialog.is_none()
-            && (!self.pending_delete.is_empty()
-                || !self.pending_unsaved.is_empty()
-                || !self.conflicts.is_empty())
-    }
-
     fn allocate_prompt_id(&mut self) -> u64 {
         self.next_prompt_id = self.next_prompt_id.wrapping_add(1);
         self.next_prompt_id
@@ -537,6 +529,7 @@ impl GitCometView {
     ) {
         if self.file_operations.open_dialog.is_some()
             || self.popover_host.read(cx).has_open_popover()
+            || self.close_confirmation_open_or_queued(cx)
         {
             return;
         }
@@ -848,14 +841,5 @@ impl GitCometView {
                 .push_front((request, removals, ownership)),
         }
         cx.notify();
-    }
-
-    pub(in crate::view) fn notify_if_filesystem_dialog_queued(
-        &mut self,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.file_operations.has_queued_dialog() {
-            cx.notify();
-        }
     }
 }

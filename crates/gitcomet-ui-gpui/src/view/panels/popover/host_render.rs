@@ -18,6 +18,7 @@ impl Render for PopoverHost {
             this.close_popover_and_restore_focus(window, cx);
         });
 
+        let close_confirmation = popover_is_close_confirmation(&kind);
         let popover = tooltip::overlay(self.popover_view(kind, window, cx).into_any_element());
         let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
         let mut layer = div()
@@ -26,7 +27,15 @@ impl Render for PopoverHost {
             .top_0()
             .left_0()
             .size_full();
-        if !history_refs_menu_active && !is_centered {
+        if close_confirmation {
+            // Modal: dims the window and takes every pointer event behind the
+            // dialog. Only the dialog's buttons and Escape answer it.
+            let theme = AppTheme::current(cx);
+            let scrim = components::modal_scrim(theme)
+                .id("close_confirmation_scrim")
+                .debug_selector(|| "close_confirmation_scrim".to_string());
+            layer = layer.child(scrim);
+        } else if !history_refs_menu_active && !is_centered {
             let scrim = div()
                 .id("popover_scrim")
                 .debug_selector(|| "repo_popover_close".to_string())

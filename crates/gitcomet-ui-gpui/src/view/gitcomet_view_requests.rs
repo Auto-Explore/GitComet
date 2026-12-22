@@ -330,8 +330,9 @@ impl GitCometView {
                     self.filesystem_dialog_dismissed(prompt_id, cx);
                 }
                 self.set_history_refs_hover_item_menu_open(false, cx);
-                // A file-operation dialog may be waiting for this one to close.
-                self.notify_if_filesystem_dialog_queued(cx);
+                // A prompt or file-operation dialog held back while this one
+                // was up opens on the next render.
+                cx.notify();
             }
             RootRequest::FilesystemDialogDisplaced(prompt_id) => {
                 self.filesystem_dialog_displaced(prompt_id, cx)

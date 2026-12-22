@@ -175,6 +175,11 @@ impl PopoverHost {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::view) fn holds_extension_dialog_for_tests(&self) -> bool {
+        self.extension_dialog.is_some()
+    }
+
     /// Closes dialog `dialog_id` if it is still the one showing.
     pub(in crate::view) fn close_extension_dialog(
         &mut self,

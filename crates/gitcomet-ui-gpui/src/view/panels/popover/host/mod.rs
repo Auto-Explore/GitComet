@@ -1218,6 +1218,40 @@ impl PopoverHost {
         self.popover.is_some()
     }
 
+    /// Whether `kind` may not open now. This is the one place that decides
+    /// what replaces a close confirmation: only another one does.
+    fn refuses_popover(&mut self, kind: &PopoverKind, cx: &mut gpui::Context<Self>) -> bool {
+        if self.showing_close_confirmation() && !popover_is_close_confirmation(kind) {
+            // An extension dialog or menu registered for this open is never
+            // shown: dropping it tells its extension, as when one is displaced.
+            self.extension_dialog = None;
+            return true;
+        }
+        let Some(reason) = self.popover_unavailable_reason(kind) else {
+            return false;
+        };
+        self.explain_unavailable(reason, cx);
+        true
+    }
+
+    /// Whether a close confirmation is the popover on screen.
+    pub(in crate::view) fn showing_close_confirmation(&self) -> bool {
+        self.popover
+            .as_ref()
+            .is_some_and(popover_is_close_confirmation)
+    }
+
+    /// The last repository tab closed: nothing a popover acts on is left,
+    /// except for a close confirmation, whose question still stands.
+    pub(in crate::view) fn close_popover_without_repositories(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.showing_close_confirmation() {
+            self.close_popover(cx);
+        }
+    }
+
     /// The file-operation dialog on screen, if any.
     pub(in crate::view) fn open_filesystem_prompt_id(&self) -> Option<u64> {
         self.popover.as_ref().and_then(filesystem_prompt_id)
@@ -1513,10 +1547,16 @@ impl PopoverHost {
         self.popover.is_some()
     }
 
-    pub(in crate::view) fn has_anchored_overlay(&self) -> bool {
+    fn has_anchored_overlay(&self) -> bool {
         self.is_open()
             && (self.picker_row_menu.is_some()
                 || !matches!(self.popover_anchor, Some(PopoverAnchor::Centered)))
+    }
+
+    /// Anchored popovers cover the toasts; so does a close confirmation,
+    /// wherever it sits, so its scrim dims them and takes their clicks.
+    pub(in crate::view) fn paints_above_toasts(&self) -> bool {
+        self.has_anchored_overlay() || self.showing_close_confirmation()
     }
 
     /// A form the user fills in. Escape dismisses it through
@@ -1834,8 +1874,7 @@ impl PopoverHost {
             markdown_image_approval,
             mut menu,
         } = kind.into();
-        if let Some(reason) = self.popover_unavailable_reason(&kind) {
-            self.explain_unavailable(reason, cx);
+        if self.refuses_popover(&kind, cx) {
             return;
         }
         self.focus_return = focus_return;

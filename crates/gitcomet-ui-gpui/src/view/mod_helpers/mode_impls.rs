@@ -1771,12 +1771,7 @@ impl PopoverKind {
     pub(in crate::view) fn survives_gate(&self) -> bool {
         matches!(
             self,
-            Self::Hosted { .. }
-                | Self::AppMenu
-                | Self::CloseGuardConfirm(_)
-                | Self::UnsavedFileEditsConfirm(_)
-                | Self::TerminalShutdownConfirm(_)
-                | Self::ErrorDetails { .. }
-        )
+            Self::Hosted { .. } | Self::AppMenu | Self::ErrorDetails { .. }
+        ) || crate::view::panels::popover::popover_is_close_confirmation(self)
     }
 }
