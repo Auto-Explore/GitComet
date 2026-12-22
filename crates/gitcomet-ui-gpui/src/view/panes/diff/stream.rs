@@ -1775,22 +1775,15 @@ impl DiffStreamView {
         let scale = ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
         let section = &self.sections[ix];
         let entry = &section.entry;
-        let action = self.source.header_button(&entry.target, cx).map(|button| {
-            self.heading_icon(format!("{id}_action_{ix}"), button.icon, scale)
-                .gitcomet_tooltip(theme, button.action.label().clone())
-                .on_activate(false, ControlActivation::Nested, move |_, _, cx| {
-                    button.action.invoke(cx)
-                })
-        });
+        let button = self.source.header_button(&entry.target, cx);
         let layout = controls::HeadingLayout {
             scale,
-            width: self.scroll.handle().bounds().size.width
-                - if action.is_some() {
-                    components::in_row_control_height(scale) + components::icon_pad_x(scale) * 2.
-                } else {
-                    px(0.)
-                },
+            width: self.scroll.handle().bounds().size.width,
+            action_room: button.as_ref().map_or(px(0.), |button| {
+                controls::heading_action_room(button, scale, window, cx)
+            }),
         };
+        let action = button.map(|button| self.section_action(button, id, ix, layout));
         let text: SharedString = entry.key.display().to_string().into();
         let file = (self.source.key(), &entry.key);
         let selection_id = canvas_target("diff_stream_selection", file);

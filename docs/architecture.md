@@ -502,6 +502,8 @@ A hosted stream offers file actions through its path menus. Its panes keep their
 
 A hosted stream can show one action per file through `DiffPaneOptions::stream_header_button`. It queries the owner as it draws each regular or pinned heading, including headings that are still loading. The action runs after the click and targets the file in that heading without moving the viewport.
 
+The button is an icon, with the action's label as its tooltip. An owner can add a visible label with `DiffHeaderButton::with_label`, and the icon and label are then one click target. The heading counts the label's width against its room, so its view controls move into the View menu sooner. A heading too narrow for its labels shows the icon alone.
+
 Each stacked file is decorated as a file of its own. When a section loads, the stream asks the pane owner's `file_decor` for its file in a deferred callback, and gives the answer to the section's renderer if the section still shows that file. A section that unloads, is retargeted or leaves the list lets go of its decoration with `FileReleased`, and so does every section when the stream closes. `refresh_file` asks again for a loaded section. While the stream stands in for the pane's body, the pane's own file holds no decoration.
 
 A section measures its hosted views and places its inset and view rows at the stream's row pitch before its rows are counted. It sends its own `ChangeStops` once drawn. Over views are not drawn in a section, and its annotations get no scrollbar markers.

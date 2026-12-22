@@ -579,10 +579,29 @@ pub type DiffFileDecorProvider = Rc<dyn Fn(&DiffFile, &mut App) -> DiffFileDecor
 
 /// An action on the file named in a stream heading. The action's label
 /// provides its tooltip and invoking it leaves the viewed file in place.
+/// A `label` shows beside the icon, as one click target, while the heading
+/// has room for its labels; a narrow heading shows the icon alone.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct DiffHeaderButton {
     pub icon: &'static str,
     pub action: crate::HostedAction,
+    pub label: Option<SharedString>,
+}
+
+impl DiffHeaderButton {
+    pub fn new(icon: &'static str, action: crate::HostedAction) -> Self {
+        Self {
+            icon,
+            action,
+            label: None,
+        }
+    }
+
+    pub fn with_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
 }
 
 /// Called during drawing for regular and pinned headings, possibly more

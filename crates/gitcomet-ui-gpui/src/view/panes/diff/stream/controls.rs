@@ -2,13 +2,14 @@ use super::{DiffStreamView, StreamSection};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::ui_scale::UiScale;
 use crate::view::panes::diff::services::DiffCommand;
+use crate::view::text_width::single_line_text_width;
 use crate::view::{
     DiffContentMode, DiffViewMode, GitCometTooltipExt, RenderedPreviewKind, RenderedPreviewMode,
     RenderedPreviewModes, components, preview_path_rendered_kind,
     should_bypass_text_file_preview_for_path, svg_icon, with_alpha,
 };
 use gitcomet_core::domain::FileStatusKind;
-use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+use gitcomet_extension_api::{DiffHeaderButton, HostedAction, HostedMenuItem};
 use gitcomet_state::diff_session::DiffViewId;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Div, Pixels, Point, SharedString, Stateful, Window, div, px};
@@ -18,12 +19,15 @@ const HEADING_TEXT_PX: f32 = 13.0;
 #[derive(Clone, Copy)]
 pub(super) struct HeadingLayout {
     pub(super) scale: UiScale,
+    /// The stream's width, zero until it is measured.
     pub(super) width: Pixels,
+    pub(super) action_room: Pixels,
 }
 
 impl HeadingLayout {
     fn fits(self, controls: f32, labels: f32) -> bool {
-        self.width <= px(0.0) || self.width >= self.scale.px(controls) + self.scale.ui_text(labels)
+        self.width <= px(0.0)
+            || self.width >= self.action_room + self.scale.px(controls) + self.scale.ui_text(labels)
     }
 
     pub(super) fn compact(self) -> bool {
@@ -38,6 +42,24 @@ pub(super) fn heading_button(button: Stateful<Div>, scale: UiScale) -> Stateful<
         .px_2()
         .py_0()
         .text_size(scale.ui_text(HEADING_TEXT_PX))
+}
+
+pub(super) fn heading_action_room(
+    button: &DiffHeaderButton,
+    scale: UiScale,
+    window: &Window,
+    cx: &mut App,
+) -> Pixels {
+    let icon = components::in_row_control_height(scale) + components::icon_pad_x(scale) * 2.0;
+    let Some(label) = &button.label else {
+        return icon;
+    };
+    icon + single_line_text_width(
+        label.clone(),
+        crate::font_preferences::current_ui_font(cx),
+        scale.ui_text(HEADING_TEXT_PX),
+        window,
+    )
 }
 
 #[derive(Clone, Copy, Default)]
@@ -360,6 +382,38 @@ impl DiffStreamView {
         .debug_selector(move || id.to_string())
     }
 
+    pub(super) fn section_action(
+        &self,
+        button: DiffHeaderButton,
+        id: &'static str,
+        ix: usize,
+        layout: HeadingLayout,
+    ) -> Stateful<Div> {
+        let theme = self.theme;
+        let scale = layout.scale;
+        let name = format!("{id}_action_{ix}");
+        let control = match button.label.filter(|_| !layout.compact()) {
+            Some(label) => {
+                let icon = svg_icon(
+                    button.icon,
+                    theme.colors.foreground.secondary,
+                    scale.px(HEADING_TEXT_PX),
+                );
+                let labelled = components::Button::new(name.clone(), label)
+                    .start_slot(icon)
+                    .borderless()
+                    .render(theme, scale);
+                heading_button(labelled, scale).debug_selector(move || name)
+            }
+            None => self.heading_icon(name, button.icon, scale),
+        };
+        control
+            .gitcomet_tooltip(theme, button.action.label().clone())
+            .on_activate(false, ControlActivation::Nested, move |_, _, cx| {
+                button.action.invoke(cx)
+            })
+    }
+
     pub(super) fn section_path(
         &self,
         text: SharedString,
@@ -573,5 +627,34 @@ impl DiffStreamView {
             },
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ICON_ROOM: f32 = 30.0;
+    const LABELLED_ROOM: f32 = 130.0;
+
+    fn heading(width: f32, action_room: f32) -> HeadingLayout {
+        HeadingLayout {
+            scale: UiScale::from_percent(100),
+            width: px(width),
+            action_room: px(action_room),
+        }
+    }
+
+    #[test]
+    fn a_labelled_action_makes_its_heading_compact_at_a_width_an_icon_still_fits() {
+        assert!(!heading(400.0, ICON_ROOM).compact());
+        assert!(heading(400.0, LABELLED_ROOM).compact());
+        assert!(!heading(500.0, LABELLED_ROOM).compact());
+    }
+
+    #[test]
+    fn a_stream_narrower_than_its_action_is_compact_and_an_unmeasured_one_is_not() {
+        assert!(heading(100.0, LABELLED_ROOM).compact());
+        assert!(!heading(0.0, LABELLED_ROOM).compact());
     }
 }
