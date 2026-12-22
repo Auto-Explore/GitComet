@@ -2530,6 +2530,8 @@ fn loaded_handler_error_paths_record_diagnostics() {
         )
         .is_empty()
     );
+    // As the panel's request leaves it; a refresh's failure is not reported.
+    repo_mut(&mut state, repo_id).set_reflog(Loadable::Loading);
     assert!(
         reflog_loaded(
             &crate::store::reducer::test_inputs::clock(),

@@ -2979,9 +2979,14 @@ pub(super) fn reflog_loaded(
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        // The panel's own request left the reflog `Loading`. A refresh keeps
+        // what was there, and its failure stays in the panel: a repository
+        // with no commits would otherwise report one on every refresh.
+        let asked_for = repo_state.reflog.is_loading();
         let next = match result {
             Ok(v) => Loadable::Ready(v),
-            Err(e) => error_loadable(inputs, repo_state, &e),
+            Err(e) if asked_for => error_loadable(inputs, repo_state, &e),
+            Err(e) => Loadable::Error(e.to_string()),
         };
         repo_state.set_reflog(next);
         if repo_state.loads_in_flight.finish(LoadKind::Reflog) {

@@ -122,6 +122,78 @@ fn a_loaded_reflog_is_read_again_when_head_may_have_moved() {
     }
 }
 
+/// A repository with no commits has no reflog to read. Reading it again on
+/// each refresh reported the failure each time, as an error toast that came
+/// back after every dismissal.
+#[test]
+fn a_failed_reflog_re_read_is_reported_only_when_the_panel_asked_for_it() {
+    let repo_id = RepoId(1);
+    let failed_read = || {
+        Msg::Internal(crate::msg::InternalMsg::ReflogLoaded {
+            repo_id,
+            result: Err(Error::new(ErrorKind::Backend("no commits yet".into()))),
+        })
+    };
+    let entry = gitcomet_core::domain::ReflogEntry {
+        index: 0,
+        new_id: CommitId("1111111111111111111111111111111111111111".into()),
+        message: "commit: first".into(),
+        time: None,
+        selector: "HEAD@{0}".into(),
+        author: "".into(),
+    };
+    let open_repo = |reflog: Loadable<Vec<gitcomet_core::domain::ReflogEntry>>| {
+        let mut repo = RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: "/repo".into(),
+            },
+        );
+        repo.set_open(Loadable::Ready(()));
+        repo.set_reflog(reflog);
+        AppState {
+            repos: vec![repo],
+            active_repo: Some(repo_id),
+            ..AppState::test_default()
+        }
+    };
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+
+    for reflog in [
+        Loadable::Error("no commits yet".to_string()),
+        Loadable::Ready(vec![entry]),
+    ] {
+        let mut state = open_repo(reflog);
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::RepoExternallyChanged {
+                repo_id,
+                change: crate::msg::RepoExternalChange::GitState,
+            },
+        );
+        let reported = state.repos[0].feedback.diagnostics_seq;
+        reduce(&mut repos, &ids, &mut state, failed_read());
+        assert_eq!(
+            state.repos[0].feedback.diagnostics_seq, reported,
+            "a refresh that fails stays in the panel"
+        );
+        assert!(matches!(state.repos[0].reflog, Loadable::Error(_)));
+    }
+
+    let mut state = open_repo(Loadable::NotLoaded);
+    reduce(&mut repos, &ids, &mut state, Msg::LoadReflog { repo_id });
+    let reported = state.repos[0].feedback.diagnostics_seq;
+    reduce(&mut repos, &ids, &mut state, failed_read());
+    assert_eq!(
+        state.repos[0].feedback.diagnostics_seq,
+        reported + 1,
+        "a load the panel asked for reports its failure"
+    );
+}
+
 #[test]
 fn checkout_and_rename_start_one_worktree_scan_after_cancelling_old_loads() {
     for action in [
