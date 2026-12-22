@@ -1058,7 +1058,7 @@ impl<'a> Flattener<'a> {
                     self.apply_html(summary, "", block.source_range(whole), false)?;
                 }
                 HtmlPiece::Pre(range) => {
-                    self.read_html_pre(&block.slice(range))?;
+                    self.read_html_pre(block.slice(range))?;
                 }
                 HtmlPiece::Text(range) => {
                     let text = &block.text[range.clone()];
