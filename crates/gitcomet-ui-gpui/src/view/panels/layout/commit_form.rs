@@ -200,7 +200,7 @@ impl DetailsPaneView {
         .then(|| self.parent_message.input.read(cx).text().trim().to_string())
     }
 
-    fn commit_form_disabled_reason(&self, message: &str) -> Option<&'static str> {
+    fn commit_form_disabled_reason(&self, cx: &App) -> Option<&'static str> {
         let Some(repo) = self.active_repo() else {
             return Some(OPEN_REPO_REASON);
         };
@@ -211,12 +211,12 @@ impl DetailsPaneView {
             repo,
             self.pending_commits.contains_key(&repo.id),
             self.commit_amend_enabled,
-            message,
+            self.message_in_box(cx),
         )
     }
 
-    pub(super) fn can_submit_commit(&self, message: &str) -> bool {
-        self.commit_form_disabled_reason(message).is_none()
+    pub(super) fn can_submit_commit(&self, cx: &App) -> bool {
+        self.commit_form_disabled_reason(cx).is_none()
     }
 
     /// Commits, or first asks about the submodule changes the commit would
@@ -231,10 +231,10 @@ impl DetailsPaneView {
         let Some(repo) = self.active_repo() else {
             return false;
         };
-        let message = self.commit_message_editor.read(cx).text(cx);
-        if !self.can_submit_commit(&message) {
+        if !self.can_submit_commit(cx) {
             return false;
         }
+        let message = self.commit_message_editor.read(cx).text(cx);
         let submodules = submodules_left_behind(repo);
         if self.commit_amend_enabled || submodules.is_empty() {
             return self.dispatch_commit(push_after_commit, None, cx);
@@ -270,7 +270,7 @@ impl DetailsPaneView {
         };
         let message = self.commit_message_editor.read(cx).text(cx);
         let options = self.commit_options(push_after_commit);
-        if !self.can_submit_commit(&message) {
+        if !self.can_submit_commit(cx) {
             return false;
         }
 
@@ -377,8 +377,7 @@ impl DetailsPaneView {
         let commit_in_flight = self
             .active_repo()
             .is_some_and(|repo| repo.commit_in_flight > 0);
-        let disabled_reason =
-            self.commit_form_disabled_reason(&self.commit_message_editor.read(cx).text(cx));
+        let disabled_reason = self.commit_form_disabled_reason(cx);
         let repo_key = self.active_repo_id().map(|id| id.0).unwrap_or(0);
         let icon_color = theme.colors.accent.foreground;
         let icon = |path: &'static str| svg_icon(path, icon_color, scaled_px(14.0));
@@ -642,7 +641,7 @@ impl DetailsPaneView {
                 record.waiting_note(&running),
             ))),
             (true, None) => {
-                let commit_message = self.commit_message_editor.read(cx).text(cx);
+                let commit_message = self.written_message(cx);
                 let placeholder = gitcomet_state::model::default_parent_message(
                     &record.tab.path,
                     &commit_message,

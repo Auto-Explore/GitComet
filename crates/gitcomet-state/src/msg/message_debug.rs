@@ -304,6 +304,11 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("message_len", &message.len())
                 .finish(),
+            InternalMsg::CommitTemplateLoaded { repo_id, template } => f
+                .debug_struct("CommitTemplateLoaded")
+                .field("repo_id", repo_id)
+                .field("template_len", &template.as_ref().map(|text| text.len()))
+                .finish(),
             InternalMsg::MergeCommitMessageLoaded { repo_id, result } => f
                 .debug_struct("MergeCommitMessageLoaded")
                 .field("repo_id", repo_id)

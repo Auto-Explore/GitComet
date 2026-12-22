@@ -149,6 +149,19 @@ impl ConfigRepo {
     }
 }
 
+/// The comment prefixes git's message cleanup would strip lines by.
+pub(super) fn configured_comment_prefixes(repo: &gix::Repository) -> Vec<Vec<u8>> {
+    let config = repo.config_snapshot();
+    let mut configured: Vec<Vec<u8>> = ["core.commentChar", "core.commentString"]
+        .into_iter()
+        .filter_map(|key| config.string(key).map(|value| value.to_vec()))
+        .collect();
+    if configured.is_empty() {
+        configured.push(b"#".to_vec());
+    }
+    configured
+}
+
 impl GixRepo {
     pub(super) fn repo_with_current_config(&self) -> Result<gix::Repository> {
         let mut cached = self

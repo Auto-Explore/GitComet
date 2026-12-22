@@ -300,7 +300,8 @@ impl PopoverHost {
         {
             self.hook_activity_hooks_scroll.scroll_to_bottom();
         }
-        self.commit_prompt_message_drafts
+        self.commit_prompt_message
+            .drafts
             .retain(|repo_id, _| self.state.repos.iter().any(|repo| repo.id == *repo_id));
         self.advance_pending_commit_prompts(cx);
 
@@ -892,7 +893,7 @@ impl PopoverHost {
             file_browser_loads_for_tests: 0,
             file_history_file_picker_search_input: None,
             stash_picker_search_input: None,
-            commit_prompt_message_drafts: FxHashMap::default(),
+            commit_prompt_message: Default::default(),
             pending_commit_prompts: FxHashMap::default(),
             commit_prompt_message_input,
             commit_prompt_message_scroll,
@@ -2089,18 +2090,7 @@ impl PopoverHost {
                 }
                 PopoverKind::StashPrompt(seed) => self.open_stash_prompt(seed.clone(), window, cx),
                 PopoverKind::CommitPrompt { repo_id } => {
-                    let draft = self
-                        .commit_prompt_message_drafts
-                        .get(repo_id)
-                        .cloned()
-                        .unwrap_or_default();
-                    self.commit_prompt_message_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(draft.to_string(), cx);
-                        cx.notify();
-                    });
-                    self.commit_prompt_message_scroll
-                        .set_offset(point(px(0.0), px(0.0)));
+                    self.restore_commit_prompt_message(*repo_id, cx);
                     let focus = self
                         .commit_prompt_message_input
                         .read_with(cx, |i, _| i.focus_handle());

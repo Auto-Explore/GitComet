@@ -294,6 +294,7 @@ mod commit_message_editor;
 mod commit_message_hover;
 mod commit_message_text;
 mod commit_signature;
+mod commit_template;
 pub(crate) mod components;
 mod conflict_markers;
 mod review_navigation;

@@ -1548,12 +1548,12 @@ impl GixRepo {
         if crate::refs::operation_state(&self.repo())? != Some(gix::state::InProgress::Merge) {
             return Ok(None);
         }
-        self.commit_message_template_impl()
+        self.prepared_commit_message_impl()
     }
 
     /// MERGE_MSG without its comment lines: the message git prepared for the
     /// next commit (a merge, or a `revert --no-commit`).
-    pub(super) fn commit_message_template_impl(&self) -> Result<Option<String>> {
+    pub(super) fn prepared_commit_message_impl(&self) -> Result<Option<String>> {
         let repo = self.repo();
         let merge_msg_path = repo.path().join("MERGE_MSG");
         let contents = match std::fs::read_to_string(&merge_msg_path) {

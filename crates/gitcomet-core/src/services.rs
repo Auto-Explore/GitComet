@@ -1646,8 +1646,13 @@ pub trait GitRepository: Send + Sync {
     }
     /// The message git left for the next commit (MERGE_MSG), if any. Unlike
     /// [`Self::merge_commit_message`] this does not require a merge.
-    fn commit_message_template(&self) -> Result<Option<String>> {
+    fn prepared_commit_message(&self) -> Result<Option<String>> {
         Ok(None)
+    }
+    /// The text of `commit.template`, without its comment lines. `None` when
+    /// none is configured, and also when it cannot be read.
+    fn commit_template(&self) -> Option<String> {
+        None
     }
     /// Reverts a single commit. `commit: false` only stages the inverse;
     /// `mainline` follows [`Self::cherry_pick_with_output`].

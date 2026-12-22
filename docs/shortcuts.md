@@ -173,6 +173,8 @@ Compatibility note:
 
 `Tab` enters the commit box in the Summary. `Shift-Tab` enters it in the Description.
 
+The box starts with the project's [commit template](commit-templates.md) when Git's `commit.template` is set.
+
 Pasting several lines into the Summary inserts the first line at the caret or replaces the selection. The remaining lines go at the top of the Description.
 
 ### Commit message editor

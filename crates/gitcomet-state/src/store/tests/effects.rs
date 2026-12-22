@@ -161,6 +161,9 @@ impl GitRepository for UnsupportedRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
+    fn commit_template(&self) -> Option<String> {
+        Some("Why:".into())
+    }
     fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
         unsupported_repo_result()
     }

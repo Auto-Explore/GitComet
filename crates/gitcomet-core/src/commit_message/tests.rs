@@ -59,3 +59,54 @@ fn split_then_join_round_trips_a_conventional_message() {
     let message = "Fix parser\n\nHandle CRLF endings\n\nSigned-off-by: A <a@example.com>";
     assert_eq!(join(&split(message)), message);
 }
+
+#[test]
+fn template_placeholders_follow_the_branch() {
+    for (template, branch, expected) in [
+        ("{ticket}: ", Some("feat/ABC-123-thing"), "ABC-123: "),
+        ("{ticket}: ", Some("fix/4711"), "4711: "),
+        ("{ticket}: ", Some("4711-ABC-12-and-XY-3"), "ABC-12: "),
+        // One digit is a version, not a ticket.
+        ("{ticket}: fix", Some("v2"), "fix"),
+        ("[{ticket}] fix", Some("main"), "[] fix"),
+        ("{ticket} fix", Some("main"), "fix"),
+        ("{ticket}:fix", Some("main"), ":fix"),
+        ("{branch}: {ticket}", Some("a/B-1"), "a/B-1: B-1"),
+        ("{branch}: {ticket}: fix", None, "fix"),
+        // Values are not expanded again.
+        ("{branch}", Some("{ticket}-B-1"), "{ticket}-B-1"),
+        ("{other} {", Some("main"), "{other} {"),
+        ("ä{ticket}ö", Some("B-1"), "äB-1ö"),
+    ] {
+        assert_eq!(
+            expand_template(template, branch),
+            expected,
+            "{template:?} on {branch:?}"
+        );
+    }
+}
+
+#[test]
+fn template_reads_as_the_editor_shows_it() {
+    assert_eq!(
+        expand_template("Subject\r\nWhy:\r\n\r\nHow:\r\n", Some("main")),
+        "Subject\n\nWhy:\n\nHow:\n"
+    );
+}
+
+#[test]
+fn an_untouched_template_is_nothing_written() {
+    use MessageInBox::*;
+    let template = Some("ABC-1: \n\nWhy:\n");
+    for (message, template, expected) in [
+        ("", template, Blank),
+        (" \n", template, Blank),
+        ("ABC-1: \n\nWhy:\n", template, UntouchedTemplate),
+        ("ABC-1: \n\nWhy:", template, UntouchedTemplate),
+        ("ABC-1: fix\n\nWhy:\n", template, Written),
+        ("ABC-1: \n\nWhy:\n", None, Written),
+        ("", Some(" "), Blank),
+    ] {
+        assert_eq!(MessageInBox::of(message, template), expected, "{message:?}");
+    }
+}

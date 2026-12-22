@@ -395,19 +395,21 @@ fn branch(name: &str, target: &str) -> Branch {
 fn with_commit_pane(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
-    check: impl FnOnce(&mut DetailsPaneView),
+    check: impl FnOnce(&mut DetailsPaneView, &App),
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
-        pane.update(app, |pane, _cx| {
+        pane.update(app, |pane, cx| {
             pane.state = Arc::new(AppState {
                 active_repo: Some(repo.id),
                 repos: vec![repo],
                 ..AppState::test_default()
             });
-            check(pane);
+            pane.commit_message_editor
+                .update(cx, |editor, cx| editor.set_text("message", cx));
+            check(pane, cx);
         });
     });
 }
@@ -524,9 +526,9 @@ fn amend_allowed_when_filtered_log_is_empty_but_head_branch_exists(cx: &mut gpui
         next_cursor: None,
     }));
 
-    with_commit_pane(cx, repo, |pane| {
+    with_commit_pane(cx, repo, |pane, cx| {
         pane.commit_amend_enabled = true;
-        assert!(pane.can_submit_commit("message"));
+        assert!(pane.can_submit_commit(cx));
     });
 }
 
@@ -540,9 +542,9 @@ fn amend_not_allowed_on_unborn_head_branch(cx: &mut gpui::TestAppContext) {
         next_cursor: None,
     }));
 
-    with_commit_pane(cx, repo, |pane| {
+    with_commit_pane(cx, repo, |pane, cx| {
         pane.commit_amend_enabled = true;
-        assert!(!pane.can_submit_commit("message"));
+        assert!(!pane.can_submit_commit(cx));
     });
 }
 
@@ -555,28 +557,28 @@ fn amend_allowed_on_detached_head_without_visible_log_entry(cx: &mut gpui::TestA
         next_cursor: None,
     }));
 
-    with_commit_pane(cx, repo, |pane| {
+    with_commit_pane(cx, repo, |pane, cx| {
         pane.commit_amend_enabled = true;
-        assert!(pane.can_submit_commit("message"));
+        assert!(pane.can_submit_commit(cx));
     });
 }
 
 #[gpui::test]
 fn can_submit_commit_checks_pending_state_for_active_repository(cx: &mut gpui::TestAppContext) {
-    with_commit_pane(cx, staged_commit_repo(), |pane| {
-        assert!(pane.can_submit_commit("message"));
+    with_commit_pane(cx, staged_commit_repo(), |pane, cx| {
+        assert!(pane.can_submit_commit(cx));
 
         let repo_id = pane.state.repos[0].id;
         let pending = PendingCommit::new(&pane.state, repo_id, false, "message".into());
         pane.pending_commits.insert(repo_id, pending);
-        assert!(!pane.can_submit_commit("message"));
+        assert!(!pane.can_submit_commit(cx));
 
         let mut other_repo = pane.state.repos[0].clone();
         other_repo.id = RepoId(2);
         let state = Arc::make_mut(&mut pane.state);
         state.active_repo = Some(other_repo.id);
         state.repos.push(other_repo);
-        assert!(pane.can_submit_commit("message"));
+        assert!(pane.can_submit_commit(cx));
     });
 }
 
@@ -584,21 +586,21 @@ fn can_submit_commit_checks_pending_state_for_active_repository(cx: &mut gpui::T
 fn can_submit_commit_refuses_commit_in_flight_without_pending_tracker(
     cx: &mut gpui::TestAppContext,
 ) {
-    with_commit_pane(cx, staged_commit_repo(), |pane| {
-        assert!(pane.can_submit_commit("message"));
+    with_commit_pane(cx, staged_commit_repo(), |pane, cx| {
+        assert!(pane.can_submit_commit(cx));
 
         Arc::make_mut(&mut pane.state).repos[0].commit_in_flight = 1;
-        assert!(!pane.can_submit_commit("message"));
+        assert!(!pane.can_submit_commit(cx));
     });
 }
 
 #[gpui::test]
 fn can_submit_commit_requires_active_repository(cx: &mut gpui::TestAppContext) {
-    with_commit_pane(cx, staged_commit_repo(), |pane| {
-        assert!(pane.can_submit_commit("message"));
+    with_commit_pane(cx, staged_commit_repo(), |pane, cx| {
+        assert!(pane.can_submit_commit(cx));
 
         Arc::make_mut(&mut pane.state).active_repo = None;
-        assert!(!pane.can_submit_commit("message"));
+        assert!(!pane.can_submit_commit(cx));
     });
 }
 

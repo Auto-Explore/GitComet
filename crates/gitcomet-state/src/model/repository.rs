@@ -195,6 +195,9 @@ pub struct RepoState {
     pub interactive_rebase_setup: Option<InteractiveRebaseSetup>,
     pub interactive_cherry_pick_setup: Option<InteractiveCherryPickSetup>,
     pub merge_message_rev: u64,
+    /// The project's `commit.template`, `None` without one and until it is read.
+    pub commit_template: Option<Arc<str>>,
+    pub commit_template_rev: u64,
     /// Commit message git prepared for the next commit (a staged revert), and
     /// a rev so the commit box can apply it exactly once.
     pub suggested_commit_message: Option<String>,
@@ -497,6 +500,8 @@ impl RepoState {
             interactive_rebase_setup: None,
             interactive_cherry_pick_setup: None,
             merge_message_rev: 0,
+            commit_template: None,
+            commit_template_rev: 0,
             suggested_commit_message: None,
             suggested_commit_message_rev: 0,
             worktrees: Loadable::NotLoaded,
@@ -1446,6 +1451,13 @@ impl RepoState {
         message: Loadable<Arc<str>>,
     ) {
         self.hover_commit_message = Some((commit_id, message));
+    }
+
+    pub(crate) fn set_commit_template(&mut self, template: Option<Arc<str>>) {
+        if self.commit_template != template {
+            self.commit_template = template;
+            self.commit_template_rev = self.commit_template_rev.wrapping_add(1);
+        }
     }
 
     pub(crate) fn set_suggested_commit_message(&mut self, message: Option<String>) {

@@ -2,7 +2,9 @@
 //! and submodules.
 
 use super::*;
+use crate::view::commit_template::CommitTemplate;
 use crate::view::pending_commit::PendingCommit;
+use gitcomet_core::commit_message::MessageInBox;
 
 impl PopoverHost {
     /// Validates the repo's current multi-selection against its loaded log and
@@ -364,20 +366,20 @@ impl PopoverHost {
                     });
                 }
                 if self
-                    .commit_prompt_message_drafts
+                    .commit_prompt_message
+                    .drafts
                     .get(repo_id)
                     .is_some_and(|draft| draft.trim() == pending.message.as_ref())
                 {
-                    self.commit_prompt_message_drafts.remove(repo_id);
+                    self.commit_prompt_message.drafts.remove(repo_id);
                 }
                 if self.popover == Some(PopoverKind::CommitPrompt { repo_id: *repo_id })
                     && self.commit_prompt_message_input.read(cx).text().trim()
                         == pending.message.as_ref()
                 {
-                    self.commit_prompt_message_input
-                        .update(cx, |input, cx| input.set_text(String::new(), cx));
-                    self.commit_prompt_message_scroll
-                        .set_offset(point(px(0.0), px(0.0)));
+                    // What the dialog showed was committed, so an older draft goes too.
+                    self.commit_prompt_message.drafts.remove(repo_id);
+                    self.restore_commit_prompt_message(*repo_id, cx);
                 }
             }
             !(result.is_some() && pending.settled())
@@ -397,17 +399,51 @@ impl PopoverHost {
         let Some(PopoverKind::CommitPrompt { repo_id }) = self.popover else {
             return;
         };
-        let draft: SharedString = self
-            .commit_prompt_message_input
-            .read(cx)
-            .text()
-            .to_string()
-            .into();
-        if draft.is_empty() {
-            self.commit_prompt_message_drafts.remove(&repo_id);
+        if self.message_in_commit_prompt(cx) == MessageInBox::Written {
+            let draft = self.commit_prompt_message_input.read(cx).text().to_string();
+            self.commit_prompt_message
+                .drafts
+                .insert(repo_id, draft.into());
         } else {
-            self.commit_prompt_message_drafts.insert(repo_id, draft);
+            self.commit_prompt_message.drafts.remove(&repo_id);
         }
+    }
+
+    fn message_in_commit_prompt(&self, cx: &gpui::App) -> MessageInBox {
+        MessageInBox::of(
+            self.commit_prompt_message_input.read(cx).text(),
+            self.commit_prompt_message.filled_with.as_deref(),
+        )
+    }
+
+    /// The message the dialog kept for `repo_id`, or else the project's template.
+    pub(in crate::view::panels::popover) fn restore_commit_prompt_message(
+        &mut self,
+        repo_id: RepoId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let draft = self.commit_prompt_message.drafts.get(&repo_id).cloned();
+        self.commit_prompt_message.filled_with = if draft.is_some() {
+            None
+        } else {
+            let repo = self.state.repos.iter().find(|repo| repo.id == repo_id);
+            repo.and_then(|repo| CommitTemplate::of(repo).text())
+        };
+        let template = self.commit_prompt_message.filled_with.clone();
+        self.commit_prompt_message_input.update(cx, |input, cx| {
+            input.clear_transient_key_presses();
+            match template {
+                Some(template) => {
+                    input.set_text(template.to_string(), cx);
+                    let summary_end = template.find('\n').unwrap_or(template.len());
+                    input.set_caret(summary_end, cx);
+                }
+                None => input.set_text(draft.unwrap_or_default().to_string(), cx),
+            }
+            cx.notify();
+        });
+        self.commit_prompt_message_scroll
+            .set_offset(point(px(0.0), px(0.0)));
     }
 
     pub(in crate::view::panels::popover) fn commit_prompt_disabled_reason(
@@ -421,7 +457,7 @@ impl PopoverHost {
             repo,
             self.pending_commit_prompts.contains_key(&repo.id),
             false,
-            self.commit_prompt_message_input.read(cx).text(),
+            self.message_in_commit_prompt(cx),
         )
     }
 

@@ -3519,3 +3519,37 @@ fn refresh_history(state: &mut AppState) -> Vec<Effect> {
         },
     )
 }
+
+#[test]
+fn a_commit_template_moves_its_revision_only_when_it_changes() {
+    let mut repos = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = RepoId(1);
+    state.repos.push(RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo"),
+        },
+    ));
+    for (template, revision) in [
+        (None, 0),
+        (Some("Why:"), 1),
+        (Some("Why:"), 1),
+        (Some("How:"), 2),
+        (None, 3),
+    ] {
+        let effects = reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::Internal(crate::msg::InternalMsg::CommitTemplateLoaded {
+                repo_id,
+                template: template.map(Into::into),
+            }),
+        );
+        assert!(effects.is_empty());
+        assert_eq!(state.repos[0].commit_template.as_deref(), template);
+        assert_eq!(state.repos[0].commit_template_rev, revision);
+    }
+}
