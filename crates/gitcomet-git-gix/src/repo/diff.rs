@@ -756,10 +756,7 @@ impl GixRepo {
             }
             gix::filter::plumbing::pipeline::convert::ToGitOutcome::Buffer(bytes) => {
                 bytes.hash(&mut content_hasher);
-                for chunk in bytes.chunks(64 * 1024) {
-                    cancellation.check_cancelled()?;
-                    tmp_file.write_all(chunk).map_err(Error::from)?;
-                }
+                write_buffer_cancellable(&mut tmp_file, bytes, cancellation)?;
             }
         }
         cancellation.check_cancelled()?;
@@ -1109,7 +1106,7 @@ impl GixRepo {
                 Ok(Some(bytes)) => {
                     cancellation.check_cancelled()?;
                     let mut file = tempfile::NamedTempFile::new_in(std::env::temp_dir())?;
-                    file.write_all(&bytes)?;
+                    write_buffer_cancellable(&mut file, &bytes, cancellation)?;
                     file.flush()?;
                     return Ok(Some(file));
                 }
@@ -2079,6 +2076,18 @@ fn read_chunk_cancellable(
             result => return result.map_err(Error::from),
         }
     }
+}
+
+fn write_buffer_cancellable(
+    writer: &mut impl Write,
+    bytes: &[u8],
+    cancellation: &CancellationToken,
+) -> Result<()> {
+    for chunk in bytes.chunks(64 * 1024) {
+        cancellation.check_cancelled()?;
+        writer.write_all(chunk)?;
+    }
+    cancellation.check_cancelled()
 }
 
 fn copy_and_hash(

@@ -355,6 +355,30 @@ fn cancelled_copy_stops_between_chunks_without_publishing_partial_content() {
     assert_eq!(reader.1, 1);
     assert!(output.is_empty());
 }
+
+#[test]
+fn cancelled_preview_blob_write_stops_between_chunks() {
+    struct CancelWriter(CancellationToken, usize);
+    impl Write for CancelWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.1 += bytes.len();
+            self.0.cancel();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let token = CancellationToken::new();
+    let mut writer = CancelWriter(token.clone(), 0);
+    let bytes = vec![b'x'; 128 * 1024];
+    let error = write_buffer_cancellable(&mut writer, &bytes, &token).unwrap_err();
+    assert!(matches!(error.kind(), ErrorKind::Cancelled));
+    assert!(writer.1 > 0 && writer.1 < bytes.len());
+}
+
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget};
 use gitcomet_core::error::ErrorKind;
 
