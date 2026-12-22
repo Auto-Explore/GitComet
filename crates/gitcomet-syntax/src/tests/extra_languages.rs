@@ -262,6 +262,68 @@ fn grammar_and_highlight_spec_agree_on_supported_languages() {
     }
 }
 
+/// These had a bundled grammar and still rendered as plain text: their
+/// extension names no language, and their file name was not listed.
+#[test]
+fn common_file_names_resolve_to_their_bundled_grammar() {
+    use DiffSyntaxLanguage::{Dockerfile, Dotenv, Json, Ruby, Toml, Xml, Yaml};
+    for (path, language) in [
+        ("Cargo.lock", Toml),
+        ("poetry.lock", Toml),
+        ("uv.lock", Toml),
+        ("Pipfile", Toml),
+        ("composer.lock", Json),
+        ("Pipfile.lock", Json),
+        ("deno.lock", Json),
+        ("Dockerfile.dev", Dockerfile),
+        ("docker/Dockerfile.prod", Dockerfile),
+        ("Containerfile.ci", Dockerfile),
+        (".env.local", Dotenv),
+        (".env.example", Dotenv),
+        ("config/.env.production", Dotenv),
+        ("Gemfile", Ruby),
+        ("Rakefile", Ruby),
+        ("Podfile", Ruby),
+        ("Vagrantfile", Ruby),
+        ("Brewfile", Ruby),
+        ("app.gemspec", Ruby),
+        ("App.podspec", Ruby),
+        ("lib/tasks/db.rake", Ruby),
+        (".clang-tidy", Yaml),
+        ("App.slnx", Xml),
+    ] {
+        assert_eq!(
+            diff_syntax_language_for_path(path),
+            Some(language),
+            "{path}"
+        );
+    }
+    // An extension that names a language still decides.
+    assert_eq!(
+        diff_syntax_language_for_path("Dockerfile.md"),
+        Some(DiffSyntaxLanguage::Markdown)
+    );
+}
+
+/// Names people write after a code fence for a grammar listed under another.
+#[test]
+fn common_code_fence_names_resolve_to_their_bundled_grammar() {
+    use DiffSyntaxLanguage::{Dockerfile, Hcl, Python, Sql};
+    for (info, language) in [
+        ("terraform", Hcl),
+        ("docker", Dockerfile),
+        ("postgresql", Sql),
+        ("mysql", Sql),
+        ("python3", Python),
+    ] {
+        assert_eq!(
+            diff_syntax_language_for_code_fence_info(info),
+            Some(language),
+            "{info}"
+        );
+    }
+}
+
 /// Every path the config and assembly batch claims, and the collisions it
 /// had to avoid.
 ///

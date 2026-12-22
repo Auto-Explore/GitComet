@@ -28,17 +28,17 @@ language_registry! {
     DiffSyntaxLanguage::Jinja => ["njk", "nunjucks", "j2", "jinja", "jinja2", "twig", "dj"],
     DiffSyntaxLanguage::Xml => [
         "xml", "svg", "xsl", "xslt", "xsd", "xhtml", "plist", "csproj", "fsproj", "vbproj",
-        "sln", "props", "targets", "resx", "xaml", "wsdl", "rss", "atom", "opml", "glade",
-        "ui", "iml",
+        "sln", "slnx", "props", "targets", "resx", "xaml", "wsdl", "rss", "atom", "opml",
+        "glade", "ui", "iml",
     ],
     DiffSyntaxLanguage::Css => ["css", "less", "sass", "scss", "postcss", "pcss"],
-    DiffSyntaxLanguage::Hcl => ["hcl", "tf", "tfvars"],
+    DiffSyntaxLanguage::Hcl => ["hcl", "tf", "tfvars", "terraform"],
     DiffSyntaxLanguage::Bicep => ["bicep"],
     DiffSyntaxLanguage::Lua => ["lua"],
     DiffSyntaxLanguage::Nix => ["nix"],
     DiffSyntaxLanguage::Makefile => ["mk", "make", "makefile", "gnumakefile"],
     DiffSyntaxLanguage::Cmake => ["cmake", "cmakelists.txt"],
-    DiffSyntaxLanguage::Dockerfile => ["dockerfile", "containerfile"],
+    DiffSyntaxLanguage::Dockerfile => ["dockerfile", "containerfile", "docker"],
     // systemd unit types, `.desktop` entries, and the dotted and undotted
     // spellings of git's own config -- all INI, none of them named `.ini`.
     DiffSyntaxLanguage::Ini => [
@@ -117,7 +117,7 @@ language_registry! {
     // is what we want -- both are assembly. `.asm` covers the MASM/NASM side.
     DiffSyntaxLanguage::Assembly => ["asm", "s", "nasm", "assembly"],
     DiffSyntaxLanguage::Rust => ["rs", "rust"],
-    DiffSyntaxLanguage::Python => ["py", "python", "pyi", "mpy"],
+    DiffSyntaxLanguage::Python => ["py", "python", "python3", "pyi", "mpy"],
     // `.json5` is JavaScript, not JSON. Its additions over JSON -- comments,
     // unquoted keys, single quotes, trailing commas -- are all ordinary
     // ECMAScript object-literal syntax, so tree-sitter-javascript parses the
@@ -143,7 +143,10 @@ language_registry! {
     DiffSyntaxLanguage::VisualBasic => ["vb", "vbs", "vbnet", "visualbasic"],
     DiffSyntaxLanguage::Java => ["java"],
     DiffSyntaxLanguage::Php => ["php", "phtml"],
-    DiffSyntaxLanguage::Ruby => ["rb", "ruby"],
+    DiffSyntaxLanguage::Ruby => [
+        "rb", "ruby", "gemspec", "podspec", "rake", "gemfile", "rakefile", "podfile",
+        "vagrantfile", "brewfile",
+    ],
     DiffSyntaxLanguage::PowerShell => ["ps1", "psm1", "psd1", "powershell", "pwsh"],
     DiffSyntaxLanguage::Swift => ["swift"],
     DiffSyntaxLanguage::R => ["r"],
@@ -151,15 +154,17 @@ language_registry! {
     DiffSyntaxLanguage::Scala => ["scala", "sc", "sbt"],
     DiffSyntaxLanguage::Perl => ["pl", "pm", "perl"],
     DiffSyntaxLanguage::Json => [
-        "json", "jsonc", "geojson", "topojson", "flake.lock", "bun.lock", ".prettierrc",
+        "json", "jsonc", "geojson", "topojson", "flake.lock", "bun.lock", "composer.lock",
+        "pipfile.lock", "deno.lock", ".prettierrc",
         "prettierrc", ".babelrc", "babelrc", ".eslintrc", "eslintrc", ".stylelintrc",
         "stylelintrc", ".jshintrc", "jshintrc", ".swcrc", "swcrc", ".luaurc", "luaurc",
     ],
-    DiffSyntaxLanguage::Toml => ["toml"],
+    DiffSyntaxLanguage::Toml => ["toml", "cargo.lock", "poetry.lock", "uv.lock", "pipfile"],
     DiffSyntaxLanguage::Yaml => [
-        "yaml", "yml", "pixi.lock", ".clang-format", "clang-format", ".clangd", "clangd", "bst",
+        "yaml", "yml", "pixi.lock", ".clang-format", "clang-format", ".clang-tidy",
+        "clang-tidy", ".clangd", "clangd", "bst",
     ],
-    DiffSyntaxLanguage::Sql => ["sql"],
+    DiffSyntaxLanguage::Sql => ["sql", "postgresql", "mysql"],
     DiffSyntaxLanguage::Diff => ["diff", "patch"],
     DiffSyntaxLanguage::GitCommit => [
         "commit_editmsg", "merge_msg", "tag_editmsg", "notes_editmsg", "edit_description",
@@ -202,6 +207,18 @@ fn jinja_language_for_path(p: &std::path::Path) -> DiffSyntaxLanguage {
     }
 }
 
+/// `Dockerfile.dev` and `.env.local` name their kind before the first dot of
+/// a suffix that names nothing.
+fn language_for_file_name_variant(file_name: &str) -> Option<DiffSyntaxLanguage> {
+    if file_name.starts_with("dockerfile.") || file_name.starts_with("containerfile.") {
+        Some(DiffSyntaxLanguage::Dockerfile)
+    } else if file_name.starts_with(".env.") {
+        Some(DiffSyntaxLanguage::Dotenv)
+    } else {
+        None
+    }
+}
+
 pub fn diff_syntax_language_for_path(
     path: impl AsRef<std::path::Path>,
 ) -> Option<DiffSyntaxLanguage> {
@@ -215,6 +232,7 @@ pub fn diff_syntax_language_for_path(
         let file_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
         let file_name = ascii_lowercase_for_match(file_name);
         diff_syntax_language_for_identifier(file_name.as_ref())
+            .or_else(|| language_for_file_name_variant(file_name.as_ref()))
     })?;
     Some(match resolved {
         DiffSyntaxLanguage::Jinja => jinja_language_for_path(p),
