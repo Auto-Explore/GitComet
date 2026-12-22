@@ -126,6 +126,30 @@ fn coalesced_snapshots_preserve_history_and_tab_visits_on_both_sides_of_an_ack()
     );
 }
 
+/// Back/forward entries are shared between snapshots until a navigation writes
+/// them, so a dispatch that stays on its view does not copy every tab's history.
+#[test]
+fn dispatches_that_stay_on_a_view_keep_the_history_shared() {
+    let mut state = tabs();
+    select(&mut state, "aaaa");
+    select(&mut state, "bbbb");
+    let snapshot = state.clone();
+
+    dispatch(
+        &mut state,
+        Msg::SetFileBrowserSearch {
+            repo_id: A,
+            query: "lib".into(),
+        },
+    );
+
+    for (before, after) in snapshot.repos.iter().zip(&state.repos) {
+        let (before, after) = (&before.navigation, &after.navigation);
+        assert!(after.main_history.shares_entries_with(&before.main_history));
+        assert!(after.view_history.shares_entries_with(&before.view_history));
+    }
+}
+
 #[test]
 fn evicted_seek_declines_and_explicit_root_preserves_every_remaining_entry() {
     let mut state = tabs();

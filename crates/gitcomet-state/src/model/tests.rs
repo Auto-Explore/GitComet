@@ -1925,6 +1925,20 @@ fn nav_stack_fate_follows_a_step_through_rewrites_in_place_and_a_fold() {
 }
 
 #[test]
+fn nav_stack_clone_shares_its_entries_until_one_side_records() {
+    let mut stack = NavStack::<u32>::default();
+    stack.record(1);
+    stack.record(2);
+    let snapshot = stack.clone();
+    assert!(stack.shares_entries_with(&snapshot));
+
+    stack.record(3);
+
+    assert_eq!(snapshot.entries().copied().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(stack.entries().copied().collect::<Vec<_>>(), [1, 2, 3]);
+}
+
+#[test]
 fn nav_stack_fate_holds_a_retired_entry() {
     let mut stack = NavStack::<u32>::default();
     stack.record(1);

@@ -80,3 +80,53 @@ fn timing_state_clone_with_full_repository_logs() {
         eprintln!("{repos} repositories with full logs: {per_clone:?} per dispatch clone");
     }
 }
+
+/// The same clone once every tab's back/forward history is full, as it is in
+/// any tab the user has clicked around in. Run with `-- --ignored --nocapture`.
+#[test]
+#[ignore = "timing probe"]
+fn timing_state_clone_with_full_navigation_history() {
+    use crate::model::{MainViewSnapshot, NAV_HISTORY_CAP, ViewHistoryEntry};
+    use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource};
+
+    fn visited_repo(id: u64) -> RepoState {
+        let mut repo = RepoState::new_opening(
+            RepoId(id),
+            gitcomet_core::domain::RepoSpec {
+                workdir: std::path::PathBuf::from(format!("/work/repo-{id}")),
+            },
+        );
+        for ix in 0..NAV_HISTORY_CAP {
+            let path = std::path::PathBuf::from(format!("crates/app/src/view/panes/file_{ix}.rs"));
+            repo.navigation.main_history.record(MainViewSnapshot {
+                diff_target: Some(DiffTarget::working_tree(path.clone(), DiffArea::Unstaged)),
+                ..Default::default()
+            });
+            repo.navigation.view_history.record(ViewHistoryEntry {
+                source: FileSource::WorkingDirectory,
+                path,
+                old_path: None,
+            });
+        }
+        repo
+    }
+    for repos in [1usize, 8, 32] {
+        let state = Arc::new(AppState {
+            repos: (1..=repos as u64).map(visited_repo).collect(),
+            ..AppState::default()
+        });
+        let rounds = 200;
+        let per_clone = (0..5)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                for _ in 0..rounds {
+                    let mut shared = Arc::clone(&state);
+                    std::hint::black_box(Arc::make_mut(&mut shared));
+                }
+                start.elapsed() / rounds
+            })
+            .min()
+            .unwrap_or_default();
+        eprintln!("{repos} repositories with full history: {per_clone:?} per dispatch clone");
+    }
+}
