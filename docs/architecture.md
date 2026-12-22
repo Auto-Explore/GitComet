@@ -178,11 +178,13 @@ GitComet shares one index snapshot when collecting staged, unstaged, conflicted 
 
 The reference scheduler reads a current-branch tracking snapshot for the selected tab's action bar and tab mark. Repository state retains previously known tracking data as stale when revalidation fails or is cancelled. Pending replacement reads and repository load epochs prevent older completions from replacing a newer snapshot.
 
-Every other tab gets its tracking from the window's tab sweep in [`repo_tabs`](../crates/gitcomet-state/src/store/reducer/repo_tabs.rs). That covers unselected tabs and a selected tab whose open failed. Tabs are queued when a session is restored, the window becomes active, automatic fetch refreshes a tab, or a tab opens in the background. Leaving a tab before its own tracking read finished queues it too. The sweep hands one batch at a time to its own one-thread executor, and a pass ends before another starts.
+Every other tab gets its tracking from the window's tab sweep in [`repo_tabs`](../crates/gitcomet-state/src/store/reducer/repo_tabs.rs). That covers unselected tabs and a selected tab whose open failed. Tabs are queued when a session is restored, the window becomes active, automatic fetch refreshes a tab, or a tab opens in the background. Leaving a tab before its own tracking read finished queues it too.
 
-Each read goes by path through `GitBackend::repository_tab_tracking`. It opens no repository handle and keeps ahead and behind counts across reads. History, status and worktree data stay unloaded.
+The sweep sends up to 16 tabs at a time to a dedicated worker. A recheck during a pass leaves queued tabs in place. Tabs already dispatched get one more read after the queued tabs finish. Closing the window cancels the current walk and skips the rest of the batch.
 
-One reply answers a batch. A result is dropped when its tab was closed or loaded its own tracking meanwhile. A read that finds no folder sets the tab's missing-folder warning, and one that fails otherwise marks the tracking stale. When a selected tab's folder is found again, the tab opens.
+Each read goes by path through `GitBackend::repository_tab_tracking` and holds the repository's discovery lock during tracking. It opens no repository handle. Counts are reused while both tips, the shallow boundary and the effective Git replacement refs match. Deepening a clone or replacing a commit can change which commits are reachable without moving either tip.
+
+One reply answers a batch. The store discards results for tabs that closed, loaded their own tracking or queued a replacement after a fetch. A missing folder sets the tab's warning. Other read failures mark the tracking stale. A successful read through either the sweep or an open handle clears the warning. If the selected tab failed to open because its folder was missing, the store retries the open.
 
 Linked-worktree scans report dirty rows and paths whose status is unknown. A failed open or status read keeps the last known row, selected files and diff visible. The reducer retries a newly unavailable selection once and guards removal while that row is stale. Cancellation keeps the previous observation. A successful scan can dismiss a selection only when it covers that checkout and confirms a clean status or removal from Git's worktree list.
 

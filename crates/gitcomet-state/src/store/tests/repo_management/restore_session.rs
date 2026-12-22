@@ -246,7 +246,7 @@ fn the_sweep_reads_one_batch_at_a_time_and_finishes_a_pass_before_repeating_it()
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
-    let (_dir, paths, effects) = restore_tabs(&mut repos, &id_alloc, &mut state, 20);
+    let (_dir, paths, effects) = restore_tabs(&mut repos, &id_alloc, &mut state, 41);
     let recheck = || Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck);
     let detached = |_: &Path| Ok(gitcomet_core::domain::HeadTracking::Detached);
 
@@ -258,18 +258,21 @@ fn the_sweep_reads_one_batch_at_a_time_and_finishes_a_pass_before_repeating_it()
     }
 
     let effects = reduce(&mut repos, &id_alloc, &mut state, tracked(first, detached));
-    let rest = tab_reads(&effects).expect("the tabs the first batch left");
-    assert_eq!(workdirs(&rest), paths[17..]);
+    let second = tab_reads(&effects).expect("second batch");
+    assert_eq!(workdirs(&second), paths[17..33]);
+    let effects = reduce(&mut repos, &id_alloc, &mut state, tracked(second, detached));
+    let rest = tab_reads(&effects).expect("the rest of the first pass");
+    assert_eq!(workdirs(&rest), paths[33..]);
 
     let effects = reduce(&mut repos, &id_alloc, &mut state, tracked(rest, detached));
     let again = tab_reads(&effects).expect("the rechecks asked for one more pass");
     assert_eq!(workdirs(&again), paths[1..17]);
     let effects = reduce(&mut repos, &id_alloc, &mut state, tracked(again, detached));
-    let rest = tab_reads(&effects).expect("the rest of the second pass");
-    assert_eq!(workdirs(&rest), paths[17..]);
-
-    let effects = reduce(&mut repos, &id_alloc, &mut state, tracked(rest, detached));
-    assert_eq!(tab_reads(&effects), None, "two rechecks are one more pass");
+    assert_eq!(
+        tab_reads(&effects),
+        None,
+        "only the first batch predates the rechecks"
+    );
     let effects = reduce(&mut repos, &id_alloc, &mut state, recheck());
     assert_eq!(
         tab_reads(&effects).map(|batch| workdirs(&batch)),
@@ -383,6 +386,65 @@ fn a_read_that_fails_greys_the_mark_without_reporting_a_failed_fetch() {
         !state.repos[1].needs_auto_fetch_refresh(),
         "the read that succeeded leaves nothing for the next fetch to retry"
     );
+}
+
+#[test]
+fn a_tab_read_started_before_a_fetch_cannot_replace_the_stale_snapshot() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let (_dir, _paths, effects) = restore_tabs(&mut repos, &id_alloc, &mut state, 3);
+    let initial = tab_reads(&effects).unwrap();
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(initial, |_| Ok(behind(2))),
+    );
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck),
+    );
+    let before_fetch = tab_reads(&effects).unwrap();
+    let repo_id = state.repos[1].id;
+    let lifetime = state.repos[1].lifetime_id();
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::AutoFetchRefresh { repo_id, lifetime }),
+    );
+    assert!(tab_reads(&effects).is_none());
+    assert!(state.repos[1].tracking_is_stale());
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(before_fetch, |_| Ok(behind(0))),
+    );
+    let replacement = tab_reads(&effects).unwrap();
+    assert_eq!(replacement.len(), 1);
+    assert_eq!(replacement[0].lifetime, lifetime);
+    assert!(matches!(
+        &state.repos[1].tracking,
+        crate::model::RepoTrackingState::Stale(snapshot) if snapshot.tracking == behind(2)
+    ));
+    assert!(matches!(
+        &state.repos[2].tracking,
+        crate::model::RepoTrackingState::Current(snapshot) if snapshot.tracking == behind(0)
+    ));
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(replacement, |_| Ok(behind(4))),
+    );
+    assert!(matches!(
+        &state.repos[1].tracking,
+        crate::model::RepoTrackingState::Current(snapshot) if snapshot.tracking == behind(4)
+    ));
 }
 
 #[test]
@@ -596,12 +658,6 @@ fn a_tab_left_with_current_tracking_is_not_read_again() {
     let mut state = AppState::test_default();
     let (_dir, _paths, effects) = restore_tabs(&mut repos, &id_alloc, &mut state, 2);
     let batch = tab_reads(&effects).expect("batch");
-    reduce(
-        &mut repos,
-        &id_alloc,
-        &mut state,
-        tracked(batch, |_| Ok(behind(0))),
-    );
     let first = &mut state.repos[0];
     first.set_open(Loadable::Ready(()));
     first.tracking = crate::model::RepoTrackingState::Current(crate::model::RepoTrackingSnapshot {
@@ -609,12 +665,25 @@ fn a_tab_left_with_current_tracking_is_not_read_again() {
         checked_at: SystemTime::UNIX_EPOCH,
     });
 
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck),
+    );
     let second = state.repos[1].id;
     let effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
         Msg::SetActiveRepo { repo_id: second },
+    );
+    assert_eq!(tab_reads(&effects), None);
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(batch, |_| Ok(behind(0))),
     );
     assert_eq!(tab_reads(&effects), None);
 }

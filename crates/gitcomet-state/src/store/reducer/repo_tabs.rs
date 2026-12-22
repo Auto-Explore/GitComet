@@ -52,9 +52,17 @@ pub(super) fn start_sweep(state: &mut AppState) -> Option<Effect> {
     next_batch(state)
 }
 
-fn queue_every_tab(state: &mut AppState) {
+fn queue_recheck(state: &mut AppState) {
+    let request = if state.tab_sweep == TabSweep::Idle {
+        TabRead::Queued
+    } else {
+        state.tab_sweep = TabSweep::RunningThenAgain;
+        TabRead::NextPass
+    };
     for repo in &mut state.repos {
-        repo.tab_read = TabRead::Queued;
+        if repo.tab_read != TabRead::Queued && !reads_own_tracking(repo, state.active_repo) {
+            repo.tab_read = request;
+        }
     }
 }
 
@@ -62,7 +70,11 @@ fn next_batch(state: &mut AppState) -> Option<Effect> {
     let mut batch = take_batch(state);
     if batch.is_empty() && state.tab_sweep == TabSweep::RunningThenAgain {
         state.tab_sweep = TabSweep::Running;
-        queue_every_tab(state);
+        for repo in &mut state.repos {
+            if repo.tab_read == TabRead::NextPass {
+                repo.tab_read = TabRead::Queued;
+            }
+        }
         batch = take_batch(state);
     }
     if batch.is_empty() {
@@ -122,8 +134,10 @@ pub(super) fn tracked(
     for repo in &mut state.repos {
         // Only this batch was out, so a tab still marked is one whose read
         // was lost; a later request reads it again.
-        if repo.tab_read == TabRead::Reading {
-            repo.tab_read = TabRead::Idle;
+        match repo.tab_read {
+            TabRead::Reading => repo.tab_read = TabRead::Idle,
+            TabRead::NextPass => {}
+            TabRead::Idle | TabRead::Queued => continue,
         }
         let Some(tracked) = batch.remove(&repo.lifetime_id()) else {
             continue;
@@ -188,12 +202,8 @@ pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> Re
             }
         }
         RepoTabsMsg::Recheck => {
-            if state.tab_sweep == TabSweep::Idle {
-                queue_every_tab(state);
-                effects.extend(next_batch(state));
-            } else {
-                state.tab_sweep = TabSweep::RunningThenAgain;
-            }
+            queue_recheck(state);
+            effects.extend(start_sweep(state));
         }
         RepoTabsMsg::Reorder {
             source,

@@ -22,6 +22,7 @@ pub(crate) enum TabRead {
     Idle,
     Queued,
     Reading,
+    NextPass,
 }
 
 /// A window's sweep of the tabs that do not read their own tracking (see
