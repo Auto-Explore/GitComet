@@ -689,7 +689,7 @@ impl PopoverHost {
         let commit_prompt_focus = DialogFocus::new(cx);
         let clone_repo_browse_focus_handle = focus_order::field(cx);
         let squash_submit_focus_handle = focus_order::field(cx);
-        let rebase_onto_submit_focus_handle = focus_order::field(cx);
+        let history_rewrite_submit_focus_handle = focus_order::field(cx);
         let clone_repo_focus = DialogFocus::new(cx);
         let create_tag_focus = DialogFocus::new(cx);
         let create_tag_annotated_focus_handle = focus_order::field(cx);
@@ -890,7 +890,7 @@ impl PopoverHost {
             clone_repo_browse_focus_handle,
             squash_cancel_focus_handle: focus_order::field(cx),
             squash_submit_focus_handle,
-            rebase_onto_submit_focus_handle,
+            history_rewrite_submit_focus_handle,
             clone_repo_focus,
             create_tag_focus,
             remote_add_focus,
@@ -2443,10 +2443,14 @@ impl PopoverHost {
                         .read_with(cx, |i, _| i.focus_handle());
                     window.focus(&focus, cx);
                 }
-                PopoverKind::RebaseOntoConfirm { .. } => {
-                    // Focus the primary (Rebase) button so Enter confirms and
+                PopoverKind::RebaseOntoConfirm { .. }
+                | PopoverKind::CommitRewriteConfirm {
+                    rewrite: gitcomet_core::services::CommitRewrite::Fold,
+                    ..
+                } => {
+                    // Focus the primary button so Enter confirms and
                     // Tab/Esc still reach Cancel.
-                    window.focus(&self.rebase_onto_submit_focus_handle, cx);
+                    window.focus(&self.history_rewrite_submit_focus_handle, cx);
                 }
                 PopoverKind::FilesystemConflict(_) => {
                     self.filesystem_conflict_apply_to_all = false;

@@ -23,6 +23,7 @@ mod close_guard_confirm;
 mod close_repo_group;
 mod commit_mainline;
 mod commit_prompt;
+mod commit_rewrite_confirm;
 pub(in super::super) mod context_menu;
 pub(in crate::view) use context_menu::compare_with_mark_label;
 mod create_branch_from_ref_prompt;
@@ -449,7 +450,7 @@ pub(in super::super) struct PopoverHost {
     clone_repo_browse_focus_handle: FocusHandle,
     squash_cancel_focus_handle: FocusHandle,
     squash_submit_focus_handle: FocusHandle,
-    rebase_onto_submit_focus_handle: FocusHandle,
+    history_rewrite_submit_focus_handle: FocusHandle,
     clone_repo_focus: DialogFocus,
     create_tag_focus: DialogFocus,
     remote_add_focus: DialogFocus,
@@ -801,6 +802,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::ApplyFileChangeConfirm { .. }
             | PopoverKind::MergeCommitConfirm { .. }
             | PopoverKind::MergeAbortConfirm { .. }
+            | PopoverKind::CommitRewriteConfirm { .. }
             | PopoverKind::RebaseOntoConfirm { .. }
             | PopoverKind::RebaseReword { .. }
             | PopoverKind::BranchExistsPrompt { .. }
@@ -1234,6 +1236,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::SubmoduleCheckoutConfirm(_)
         | PopoverKind::SubmoduleLeaveBehindConfirm(_)
         | PopoverKind::PullReconcilePrompt { .. }
+        | PopoverKind::CommitRewriteConfirm { .. }
         | PopoverKind::RebaseOntoConfirm { .. }
         | PopoverKind::RebaseReword { .. }
         | PopoverKind::PreviousCommitMessagesMenu { .. }
@@ -1339,6 +1342,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::StashDropConfirm { .. }
         | PopoverKind::ForcePushConfirm { .. }
         | PopoverKind::DeleteBranchesConfirm { .. }
+        | PopoverKind::CommitRewriteConfirm { .. }
         | PopoverKind::DiscardChangesConfirm { .. }
         | PopoverKind::DiscardFolderChangesConfirm { .. }
         | PopoverKind::StageConflictMarkersConfirm { .. } => Some(DIALOG_420_WIDTH),

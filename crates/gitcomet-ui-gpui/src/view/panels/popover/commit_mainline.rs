@@ -30,27 +30,12 @@ pub(super) fn disabled_reason(
             .then_some("Choose a mainline parent for this merge."))
 }
 
-/// Looks in the loaded history page, then in file history: both dialogs can be
-/// opened from a file-history row whose commit is not on the history page.
-fn find_commit<'a>(
-    repo: &'a RepoState,
-    commit_id: &CommitId,
-) -> Option<&'a gitcomet_core::domain::Commit> {
-    [
-        repo.history_state.log.ready(),
-        repo.history_state.file_history.ready(),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|page| page.commits.iter().find(|commit| commit.id == *commit_id))
-}
-
 pub(super) fn commit_summary(this: &PopoverHost, repo_id: RepoId, commit_id: &CommitId) -> String {
     this.state
         .repos
         .iter()
         .find(|repo| repo.id == repo_id)
-        .and_then(|repo| find_commit(repo, commit_id))
+        .and_then(|repo| repo.loaded_commit(commit_id))
         .map(|commit| commit.summary.to_string())
         .unwrap_or_default()
 }
@@ -71,7 +56,7 @@ fn parent_ids(repo: &RepoState, commit_id: &CommitId) -> (Vec<CommitId>, bool) {
         return (details.parent_ids.clone(), false);
     }
     let rows = || {
-        find_commit(repo, commit_id)
+        repo.loaded_commit(commit_id)
             .map(|commit| commit.parent_ids.iter().cloned().collect())
             .unwrap_or_default()
     };
@@ -98,7 +83,8 @@ pub(super) fn mainline(this: &PopoverHost, repo_id: RepoId, commit_id: &CommitId
         .iter()
         .enumerate()
         .map(|(ix, parent_id)| {
-            let summary = find_commit(repo, parent_id)
+            let summary = repo
+                .loaded_commit(parent_id)
                 .map(|candidate| candidate.summary.lines().next().unwrap_or("").trim())
                 .filter(|summary| !summary.is_empty());
             let mut refs = Vec::new();

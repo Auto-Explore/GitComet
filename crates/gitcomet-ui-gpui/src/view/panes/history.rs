@@ -707,6 +707,14 @@ enum RowScroll {
     Center,
 }
 
+/// What the pane draws, as hashes. A new selection repaints the rows but
+/// leaves every row and ref as it was, so open menus stay.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct HistoryFingerprint {
+    contents: u64,
+    selection: u64,
+}
+
 pub(in super::super) struct HistoryView {
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) render_count: usize,
@@ -733,7 +741,7 @@ pub(in super::super) struct HistoryView {
     /// Exactly what we last handed the shared host, so we only ever retract
     /// our own tooltip and never one another surface has since set.
     row_hover_tooltip: Option<SharedString>,
-    notify_fingerprint: u64,
+    notify_fingerprint: HistoryFingerprint,
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     pub(in super::super) last_window_size: Size<Pixels>,
     pub(in super::super) history_content_width: Pixels,
@@ -951,7 +959,7 @@ impl HistoryView {
     }
 
     #[cfg(test)]
-    fn notify_fingerprint_for(state: &AppState, show_history_tags: bool) -> u64 {
+    fn notify_fingerprint_for(state: &AppState, show_history_tags: bool) -> HistoryFingerprint {
         Self::fingerprint_with_repo(
             state,
             ActiveRepoIndex::default().get(state),
@@ -963,8 +971,9 @@ impl HistoryView {
         state: &AppState,
         repo: Option<&RepoState>,
         show_history_tags: bool,
-    ) -> u64 {
+    ) -> HistoryFingerprint {
         let mut hasher = FxHasher::default();
+        let mut selection = FxHasher::default();
         state.active_repo.hash(&mut hasher);
         state
             .git_log_settings
@@ -984,24 +993,29 @@ impl HistoryView {
                 repo.tags_rev.hash(&mut hasher);
             }
             repo.stashes_rev.hash(&mut hasher);
-            repo.history_state.selected_commit_rev.hash(&mut hasher);
+            repo.history_state.selected_commit_rev.hash(&mut selection);
             repo.history_state.indexed.rev.hash(&mut hasher);
             repo.navigation.comparison_mark.hash(&mut hasher);
             // The browsed commit's mark. Not `file_browser_rev`: that moves on
             // every sidebar search keystroke.
-            repo.file_browser.source.hash(&mut hasher);
+            repo.file_browser.source.hash(&mut selection);
             // The linked-worktree rows live in this table: their badge counts come
             // from the dirty scan and the selected row from the worktree selection,
             // so both revs have to move the fingerprint or the rows never repaint.
             // Clean worktrees' chips come from the worktree list.
             repo.worktrees_rev.hash(&mut hasher);
             repo.worktree_dirty_rev.hash(&mut hasher);
-            repo.history_state.worktree_selection_rev.hash(&mut hasher);
+            repo.history_state
+                .worktree_selection_rev
+                .hash(&mut selection);
             repo.worktree_status_cache_rev().hash(&mut hasher);
             repo.staged_status_cache_rev().hash(&mut hasher);
         }
 
-        hasher.finish()
+        HistoryFingerprint {
+            contents: hasher.finish(),
+            selection: selection.finish(),
+        }
     }
 
     fn observe_model(&mut self, model: Entity<AppUiModel>, cx: &mut gpui::Context<Self>) {
@@ -1118,8 +1132,11 @@ impl HistoryView {
             self.update_history_row_hover(None, None, cx);
         }
         if changed {
+            // A menu from the list of refs selects the commit it opens on.
+            if next_fingerprint.contents != self.notify_fingerprint.contents {
+                self.dismiss_history_refs_hover(cx);
+            }
             self.notify_fingerprint = next_fingerprint;
-            self.dismiss_history_refs_hover(cx);
             cx.notify();
         } else if signatures_changed
             || find_changed

@@ -391,11 +391,10 @@ Choose **Compare** on a commit, branch or tag to mark it or compare it
 with the working tree. Once you have a mark you can clear it here, compare
 another revision with it or compare from the merge base.
 
-On a commit, **Rebase** offers regular and interactive rebase when the
-commit is not HEAD. **Merge** offers the default and no-fast-forward
-modes. On another branch, **Merge** also includes **Squash into current**.
-The history action **Squash N commits** stays on the main menu because it
-rewrites the selected commits.
+**Merge** offers the default and no-fast-forward modes. On another branch,
+**Merge** also includes **Squash into current**. The history action
+**Squash N commits** stays on the main menu because it rewrites the selected
+commits.
 
 In history or file history, open **Export** to save changes as a patch.
 **Patch** asks for a folder and writes the clicked commit to
@@ -425,6 +424,27 @@ and mode before confirming.
 Use Up and Down to navigate, Right to open and Left to go back. Enter or
 Space activates the selected row. Escape closes one submenu at a time,
 then closes the main menu and returns focus.
+
+### Rebase, fold and drop
+
+On a commit that is not HEAD, **Rebase** offers regular and interactive
+rebase. It can also change one commit of the current branch, HEAD included:
+
+- **Fold into previous commit** moves its changes into the commit before it,
+  which keeps its message, author and author date.
+- **Drop commit** removes it and its changes. A later commit left with no
+  changes is removed too.
+
+Both rewrite the later commits, and the dialog warns you when a replaced commit
+is already on the upstream. Commit or stash changes to tracked files first.
+Only folding HEAD works with them.
+
+If a drop conflicts, the rebase pauses so you can resolve it and continue, or
+abort. On any other failure, such as a failing hook, GitComet restores the
+branch and shows Git's error.
+
+You cannot fold or drop a merge, the first commit or a commit below a merge, or
+fold into the first commit or a merge.
 
 ## Folding sidebar sections
 

@@ -441,6 +441,11 @@ impl CommitMultiSelection {
         self.commits.len() > 1
     }
 
+    /// The commit is one of several selected, so its menu acts on them all.
+    pub fn is_multi_with(&self, commit_id: &CommitId) -> bool {
+        self.is_multi() && self.contains(commit_id)
+    }
+
     pub fn row_count(&self) -> usize {
         self.commits.len() + usize::from(self.working_tree.is_some())
     }
@@ -1044,11 +1049,7 @@ impl RepoState {
             self.head_branch_rev,
             self.branches_rev,
             self.detached_head_commit.clone(),
-            self.history_state
-                .indexed
-                .index
-                .as_ref()
-                .filter(|index| Some(&index.snapshot) == self.history_state.log_snapshot.as_ref())
+            self.current_history_index()
                 .map_or(0, |index| Arc::as_ptr(index) as usize),
         )
     }
@@ -1088,13 +1089,7 @@ impl RepoState {
 
     fn compute_history_squash_plan(&self) -> Option<gitcomet_core::squash::SquashPlan> {
         let head = self.head_commit_id()?;
-        if let Some(index) = self
-            .history_state
-            .indexed
-            .index
-            .as_ref()
-            .filter(|index| Some(&index.snapshot) == self.history_state.log_snapshot.as_ref())
-        {
+        if let Some(index) = self.current_history_index() {
             return gitcomet_core::squash::squash_eligibility_indexed(
                 index,
                 &self.history_state.multi_selection.commits,
@@ -1122,11 +1117,7 @@ impl RepoState {
                 _ => 0,
             },
             index: self
-                .history_state
-                .indexed
-                .index
-                .as_ref()
-                .filter(|index| Some(&index.snapshot) == self.history_state.log_snapshot.as_ref())
+                .current_history_index()
                 .map_or(0, |index| Arc::as_ptr(index) as usize),
         })
     }
@@ -1146,7 +1137,7 @@ impl RepoState {
         {
             return;
         }
-        let position = self.compute_commit_reword_position(&key.target, key.head.as_ref());
+        let position = self.find_first_parent_position(&key.target, key.head.as_ref());
         self.history_state.reword_position_cache = Some(Arc::new(CommitRewordPositionCache {
             key,
             _page: match &self.history_state.log {
@@ -1184,7 +1175,47 @@ impl RepoState {
         FirstParentPosition::NotFound
     }
 
-    fn compute_commit_reword_position(
+    /// A commit whose row is loaded: in the indexed history, on the history
+    /// page, or on the file history page.
+    pub fn loaded_commit(&self, commit_id: &CommitId) -> Option<&Commit> {
+        let history = &self.history_state;
+        let indexed = history.indexed.range_index.as_ref().and_then(|index| {
+            let row = index.position(commit_id.as_ref())?;
+            history.indexed.commit(&index.snapshot, row)
+        });
+        indexed.or_else(|| {
+            [history.log.ready(), history.file_history.ready()]
+                .into_iter()
+                .flatten()
+                .find_map(|page| page.commits.iter().find(|commit| commit.id == *commit_id))
+        })
+    }
+
+    /// The parents of a commit in the loaded history; `None` when it is not
+    /// loaded.
+    pub(super) fn loaded_parents(&self, commit_id: &CommitId) -> Option<Vec<CommitId>> {
+        if let Some(index) = self.current_history_index() {
+            let row = index.position(commit_id.as_ref())?;
+            return (0..index.parents(row).len())
+                .map(|parent| index.parent_commit_id(row, parent))
+                .collect();
+        }
+        let page = self.history_state.log.ready()?;
+        let commit = page.commits.iter().find(|commit| commit.id == *commit_id)?;
+        Some(commit.parent_ids.to_vec())
+    }
+
+    /// The full index, once it describes the history on screen.
+    fn current_history_index(&self) -> Option<&gitcomet_core::history_index::HistoryIndexHandle> {
+        self.history_state
+            .indexed
+            .index
+            .as_ref()
+            .filter(|index| Some(&index.snapshot) == self.history_state.log_snapshot.as_ref())
+    }
+
+    /// Walks from `head`, so only the store may call it, not rendering.
+    pub(crate) fn find_first_parent_position(
         &self,
         commit_id: &CommitId,
         head: Option<&CommitId>,
@@ -1196,13 +1227,7 @@ impl RepoState {
         if head == commit_id {
             return FirstParentPosition::Linear { distance: 0 };
         }
-        if let Some(index) = self
-            .history_state
-            .indexed
-            .index
-            .as_ref()
-            .filter(|index| Some(&index.snapshot) == self.history_state.log_snapshot.as_ref())
-        {
+        if let Some(index) = self.current_history_index() {
             return gitcomet_core::squash::first_parent_position_indexed(index, head, commit_id);
         }
         let Loadable::Ready(page) = &self.history_state.log else {
@@ -1275,4 +1300,4 @@ impl RepoState {
 }
 
 #[cfg(test)]
-mod reword_tests;
+pub(super) mod reword_tests;

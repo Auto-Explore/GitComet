@@ -418,6 +418,17 @@ pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKi
             message,
             count,
         },
+        // A signing failure rolls the rewrite back, so it runs again whole.
+        RepoCommandKind::RewriteCommit {
+            commit_id,
+            expected_head,
+            rewrite,
+        } => Msg::RewriteCommit {
+            repo_id,
+            commit_id,
+            expected_head,
+            rewrite,
+        },
         // An older commit is reworded by a rebase, which a signing failure
         // leaves paused with the new message persisted: continue it like the
         // interactive rebase below. A failure that left nothing behind (an

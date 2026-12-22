@@ -489,6 +489,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::Reset { .. } => GIT,
         Msg::PrepareSquash { .. } => GIT,
         Msg::SquashCommits { .. } => GIT,
+        Msg::RewriteCommit { .. } => GIT,
         Msg::RewordCommit { .. } => GIT,
         Msg::ContinueRewordCommit { .. } => GIT,
         Msg::DismissRewordCommit { .. } => PLAIN,
