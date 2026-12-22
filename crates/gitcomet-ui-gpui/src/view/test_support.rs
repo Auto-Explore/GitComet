@@ -513,6 +513,19 @@ pub(crate) fn inspect_render<R>(
     result.expect("render inspection should run while drawing the test frame")
 }
 
+/// Publishes `state` to the window as the store would, and draws it.
+pub(crate) fn publish_state(
+    view: &gpui::Entity<GitCometView>,
+    state: AppState,
+    cx: &mut gpui::VisualTestContext,
+) {
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| push_test_state(view, Arc::new(state), cx));
+    });
+    cx.run_until_parked();
+    redraw(cx);
+}
+
 pub(crate) fn wait_for_native_tooltip(cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
     cx.executor().advance_clock(Duration::from_millis(500));

@@ -377,6 +377,7 @@ mod notifications;
 mod panel_headers;
 mod previews;
 mod repo_tab_incoming;
+mod repo_tab_status;
 mod routing_palette;
 mod selection;
 mod sidebar_file_history_tab;

@@ -3,7 +3,8 @@
 //! It registers most kinds of contribution, through the public API only:
 //! repository views (one of them hosting diff panes and a file list, see
 //! [`crate::changes`]), a bottom panel, a canvas overlay, a details tab, a
-//! sidebar section and sidebar rows, a history annotator, a status item, the
+//! sidebar section and sidebar rows, a repository tab status, a history
+//! annotator, a status item, the
 //! edition strip and title-bar brand, a settings page, commands with a key
 //! binding and menu entries, a branch and commit menu entry, an asset, a window gate, a repository-entry
 //! gate, a close guard, and a hosted dialog. Review counts are per window and saved in that
@@ -19,10 +20,11 @@ use gitcomet_extension_api::{
     DetailsTabDescriptor, DialogHandle, EntryOrigin, Extension, ExtensionId, GateDecision,
     HistoryAnnotator, HistoryRowAnnotation, HostedAction, HostedMenuItem, MenuLocation,
     NotificationKind, RefMenuContext, RefMenuItemDescriptor, RefMenuTarget, Registrar,
-    RepositoryEntryRequest, RepositoryHandle, RepositoryViewContext, RepositoryViewDescriptor,
-    RowGlyph, RowMark, SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarDecorator,
-    SidebarGroup, SidebarLine, SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow,
-    SidebarRowOverride, SidebarRowPatch, SidebarSectionRows, SidebarSpan, SidebarTone, SlotSignal,
+    RepositoryEntryRequest, RepositoryHandle, RepositoryTabDecorator, RepositoryTabStatus,
+    RepositoryViewContext, RepositoryViewDescriptor, RowGlyph, RowMark, SettingsPageContext,
+    SettingsPageDescriptor, ShellEvent, SidebarDecorator, SidebarGroup, SidebarLine,
+    SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow, SidebarRowOverride,
+    SidebarRowPatch, SidebarSectionRows, SidebarSpan, SidebarTone, Slot, SlotSignal,
     StatusItemDescriptor, WindowExtension, WindowGateDescriptor, WindowHost,
 };
 use gitcomet_ui_kit::components::{Button, ButtonStyle};
@@ -66,7 +68,8 @@ pub const GATE_ENV: &str = "COMET_EXAMPLE_GATE";
 
 /// The gate's revision. One per process is enough: the flag itself is per App.
 static GATE_SIGNAL: LazyLock<SlotSignal> = LazyLock::new(SlotSignal::default);
-/// Bumped by every review, so the sidebar's rows and marks follow it.
+/// Bumped whenever the reviews change, so the sidebar's rows and marks and
+/// the tabs' statuses follow them.
 static REVIEW_SIGNAL: LazyLock<SlotSignal> = LazyLock::new(SlotSignal::default);
 
 struct Gate(bool);
@@ -181,7 +184,6 @@ pub fn mark_reviewed(window: &WindowHost, workdir: &Path, cx: &mut App) {
         cx.notify();
         counts.clone()
     });
-    REVIEW_SIGNAL.bump();
     let value = serde_json::json!({ "reviews": counts });
     let _ = window.set_workspace_state(&extension_id(), value, cx);
     let name = workdir
@@ -205,7 +207,6 @@ fn mark_ref_reviewed(context: RefMenuContext, _window: &mut Window, cx: &mut App
             .latest = Some(context.target.clone());
         cx.notify();
     });
-    REVIEW_SIGNAL.bump();
     let _ = context
         .window
         .places_changed(&context.repository, &places::view_id(), cx);
@@ -869,6 +870,14 @@ fn worktree_menu(
     ]
 }
 
+/// A repository marked reviewed in this window flies the flag on its tab.
+fn tab_status(context: &RepositoryViewContext, cx: &App) -> Option<RepositoryTabStatus> {
+    (review_count(context, cx) > 0).then(|| {
+        RepositoryTabStatus::new(FLAG_ICON_PATH, SidebarTone::Success)
+            .with_tooltip("Marked reviewed in this window")
+    })
+}
+
 /// Marks what has been reviewed on the built-in rows: the repository's own
 /// worktree, and each branch reviewed from its menu.
 fn sidebar_marks(context: &RepositoryViewContext, cx: &App) -> SidebarOverrides {
@@ -929,6 +938,7 @@ fn show_summary(context: CommandContext, _window: &mut Window, cx: &mut App) {
 /// One main window's share of the model: its counts leave with the window.
 struct ReviewWindow {
     reviews: Entity<Reviews>,
+    _follow: gitcomet_ui_kit::gpui::Subscription,
 }
 
 impl WindowExtension for ReviewWindow {
@@ -1083,6 +1093,10 @@ impl Extension for ReviewExtension {
                 "review-marks",
                 SidebarDecorator::new(REVIEW_SIGNAL.clone(), sidebar_marks)
                     .with_row_menu(worktree_menu),
+            )
+            .repository_tab_decorator(
+                "reviewed",
+                RepositoryTabDecorator::new(REVIEW_SIGNAL.clone(), tab_status),
             );
     }
 
@@ -1099,6 +1113,14 @@ impl Extension for ReviewExtension {
         let counts = saved_counts(&host, cx);
         let window_id = host.id();
         let model = reviews(cx);
+        // The sidebar and the tabs follow the reviews themselves, whoever
+        // changes them: a mark in this window, or a reset from any. Following
+        // starts before the saved counts come back, so those are followed too.
+        let follow = cx.observe(&model, move |_, cx| {
+            REVIEW_SIGNAL.bump();
+            host.invalidate(Slot::Sidebar, cx);
+            host.invalidate(Slot::RepositoryTabs, cx);
+        });
         model.update(cx, |reviews, cx| {
             reviews.counts.insert(window_id, counts);
             cx.notify();
@@ -1110,7 +1132,10 @@ impl Extension for ReviewExtension {
         {
             model.update(cx, |reviews, _| reviews.confirm_close_unreviewed = enabled);
         }
-        Some(Box::new(ReviewWindow { reviews: model }))
+        Some(Box::new(ReviewWindow {
+            reviews: model,
+            _follow: follow,
+        }))
     }
 }
 
@@ -1144,6 +1169,7 @@ mod tests {
         assert_eq!(registry.history_annotators().len(), 1);
         assert_eq!(registry.sidebar_providers().len(), 1);
         assert_eq!(registry.sidebar_decorators().len(), 1);
+        assert_eq!(registry.repository_tab_decorators().len(), 1);
     }
 
     #[test]

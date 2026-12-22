@@ -80,6 +80,7 @@ pub struct Registrar {
     history_visit_handlers: Vec<(ContributionId, HistoryVisitHandler)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
     sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
+    repository_tab_decorators: Vec<(ContributionId, crate::RepositoryTabDecorator)>,
     edition_strip: Vec<(ContributionId, ChromeDescriptor)>,
     title_bar_brand: Vec<(ContributionId, ChromeDescriptor)>,
     status_items: Vec<(ContributionId, StatusItemDescriptor)>,
@@ -114,6 +115,7 @@ impl Registrar {
             history_visit_handlers: Vec::new(),
             sidebar_providers: Vec::new(),
             sidebar_decorators: Vec::new(),
+            repository_tab_decorators: Vec::new(),
             edition_strip: Vec::new(),
             title_bar_brand: Vec::new(),
             status_items: Vec::new(),
@@ -270,6 +272,17 @@ impl Registrar {
     ) -> &mut Self {
         if let Some(id) = self.id(local) {
             self.sidebar_decorators.push((id, decorator));
+        }
+        self
+    }
+
+    pub fn repository_tab_decorator(
+        &mut self,
+        local: impl Into<Cow<'static, str>>,
+        decorator: crate::RepositoryTabDecorator,
+    ) -> &mut Self {
+        if let Some(id) = self.id(local) {
+            self.repository_tab_decorators.push((id, decorator));
         }
         self
     }
@@ -536,6 +549,7 @@ pub struct Registry {
     history_visit_handlers: Vec<(ContributionId, HistoryVisitHandler)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
     sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
+    repository_tab_decorators: Vec<(ContributionId, crate::RepositoryTabDecorator)>,
     edition_strip: Vec<(ContributionId, ChromeDescriptor)>,
     title_bar_brand: Vec<(ContributionId, ChromeDescriptor)>,
     status_items: Vec<(ContributionId, StatusItemDescriptor)>,
@@ -640,6 +654,10 @@ impl Registry {
             (
                 "sidebar decorator",
                 duplicates(registry.sidebar_decorators.iter().map(|(id, _)| id)),
+            ),
+            (
+                "repository tab decorator",
+                duplicates(registry.repository_tab_decorators.iter().map(|(id, _)| id)),
             ),
             (
                 "status item",
@@ -758,6 +776,8 @@ impl Registry {
             .extend(registrar.history_visit_handlers);
         self.sidebar_providers.extend(registrar.sidebar_providers);
         self.sidebar_decorators.extend(registrar.sidebar_decorators);
+        self.repository_tab_decorators
+            .extend(registrar.repository_tab_decorators);
         self.edition_strip.extend(registrar.edition_strip);
         self.crash_report_actions
             .extend(registrar.crash_report_actions);
@@ -840,6 +860,11 @@ impl Registry {
 
     pub fn sidebar_decorators(&self) -> &[(ContributionId, crate::SidebarDecorator)] {
         &self.sidebar_decorators
+    }
+
+    /// In registration order; the last that answers for a repository wins.
+    pub fn repository_tab_decorators(&self) -> &[(ContributionId, crate::RepositoryTabDecorator)] {
+        &self.repository_tab_decorators
     }
 
     pub fn history_annotators(&self) -> &[(ContributionId, HistoryAnnotator)] {

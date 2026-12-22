@@ -49,27 +49,65 @@ pub fn svg_spinner(id: impl Into<ElementId>, color: gpui::Rgba, size: Pixels) ->
         .into_any_element()
 }
 
+/// One fade of a pulsing icon, out and back in.
+const PULSE: std::time::Duration = std::time::Duration::from_millis(1600);
+/// How faint a pulsing icon gets, as a share of its colour's own alpha.
+const PULSE_FAINTEST: f32 = 0.35;
+
+/// An icon fading in and out, for work that goes on with no measure of how
+/// far it is. Still where the runtime animates no spinner.
+pub fn svg_pulse(
+    id: impl Into<ElementId>,
+    path: impl Into<gpui::SharedString>,
+    color: gpui::Rgba,
+    size: Pixels,
+) -> impl IntoElement {
+    let icon = svg_icon(path, color, size);
+    if !crate::ui_runtime::current().uses_spinner_animation() {
+        return icon.into_any_element();
+    }
+    icon.with_animation(
+        id,
+        Animation::new(PULSE)
+            .repeat()
+            .with_easing(gpui::pulsating_between(PULSE_FAINTEST, 1.0))
+            .with_max_fps(SPINNER_MAX_FPS),
+        move |icon, shown| icon.text_color(crate::theme::with_alpha(color, color.alpha * shown)),
+    )
+    .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::svg_spinner;
+    use super::{svg_pulse, svg_spinner};
     use crate::test_support::source_guards::{icon_size_args, unscaled_icon_sizes};
     use crate::ui_runtime::{UiRuntime, with_override};
-    use gpui::{Context, IntoElement, Render, Window, px, rgba};
+    use gpui::{AnyElement, Context, IntoElement, Render, Window, px, rgba};
     use std::time::Duration;
 
-    struct SpinnerView {
+    /// One animated icon, and how often it was drawn.
+    struct AnimatedIcon {
+        icon: fn() -> AnyElement,
         renders: usize,
     }
 
-    impl Render for SpinnerView {
+    impl Render for AnimatedIcon {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             self.renders += 1;
-            svg_spinner("spinner", rgba(0xffffffff), px(16.0))
+            (self.icon)()
         }
     }
 
-    fn spinner_renders_during_one_second(cx: &mut gpui::TestAppContext) -> usize {
-        let (view, cx) = cx.add_window_view(|_window, _cx| SpinnerView { renders: 0 });
+    fn spinner() -> AnyElement {
+        svg_spinner("spinner", rgba(0xffffffff), px(16.0)).into_any_element()
+    }
+
+    fn pulse() -> AnyElement {
+        svg_pulse("pulse", "icons/refresh.svg", rgba(0xffffffff), px(16.0)).into_any_element()
+    }
+
+    fn renders_during_one_second(icon: fn() -> AnyElement, cx: &mut gpui::TestAppContext) -> usize {
+        let (view, cx) = cx.add_window_view(|_window, _cx| AnimatedIcon { icon, renders: 0 });
         crate::test_support::redraw(cx);
         let before = cx.update(|_window, app| view.read(app).renders);
         cx.executor().advance_clock(Duration::from_secs(1));
@@ -79,15 +117,29 @@ mod tests {
 
     #[gpui::test]
     fn deterministic_spinner_does_not_redraw_as_the_clock_advances(cx: &mut gpui::TestAppContext) {
-        assert_eq!(spinner_renders_during_one_second(cx), 0);
+        assert_eq!(renders_during_one_second(spinner, cx), 0);
     }
 
     #[gpui::test]
     fn live_spinner_redraws_as_the_clock_advances(cx: &mut gpui::TestAppContext) {
-        let renders = with_override(UiRuntime::live(), || spinner_renders_during_one_second(cx));
+        let renders = with_override(UiRuntime::live(), || renders_during_one_second(spinner, cx));
         assert!(
             renders >= 10,
             "a live spinner animates; got {renders} renders"
+        );
+    }
+
+    #[gpui::test]
+    fn deterministic_pulse_does_not_redraw_as_the_clock_advances(cx: &mut gpui::TestAppContext) {
+        assert_eq!(renders_during_one_second(pulse, cx), 0);
+    }
+
+    #[gpui::test]
+    fn live_pulse_redraws_as_the_clock_advances(cx: &mut gpui::TestAppContext) {
+        let renders = with_override(UiRuntime::live(), || renders_during_one_second(pulse, cx));
+        assert!(
+            renders >= 10,
+            "a live pulse animates; got {renders} renders"
         );
     }
 

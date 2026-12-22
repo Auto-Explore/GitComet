@@ -2108,6 +2108,7 @@ impl GitCometView {
             }
             Slot::ActionBar | Slot::Navigation => self.action_bar.update(cx, |_, cx| cx.notify()),
             Slot::TitleBar => self.title_bar.update(cx, |_, cx| cx.notify()),
+            Slot::RepositoryTabs => self.repo_tabs_bar.update(cx, |_, cx| cx.notify()),
             Slot::Status => {
                 self.bottom_status_bar.update(cx, |_, cx| cx.notify());
                 if registry(cx).is_some_and(|registry| {
