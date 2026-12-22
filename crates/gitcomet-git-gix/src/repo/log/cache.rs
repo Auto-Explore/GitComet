@@ -144,8 +144,8 @@ pub(super) struct LogPageCacheEntry {
     pub(super) page: Arc<LogPage>,
 }
 
-/// What a `git log --follow` from `HEAD` walks: the shallow boundary moves
-/// with a fetch that leaves `HEAD` alone.
+/// What the `git log` of a file or folder walks from `HEAD`: the shallow
+/// boundary moves with a fetch that leaves `HEAD` alone.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct LogFileFollowCacheKey {
     pub(super) head_oid: Option<gix::ObjectId>,

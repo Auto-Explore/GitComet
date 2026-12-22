@@ -11,11 +11,6 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FileHistoryRequestId(pub(crate) u64);
 
-/// The most commits a folder's history lists. A folder near the root can hold
-/// most of the repository's commits, and the tab builds every row in one frame:
-/// 3 to 6 microseconds each.
-pub const FOLDER_HISTORY_LIMIT: usize = 5_000;
-
 /// What a file or folder history has beyond the commits it lists.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OlderFileHistory {
@@ -111,11 +106,10 @@ impl HistoryState {
             .file_history
             .ready()
             .map_or(0, |page| page.commits.len());
-        match self.file_history_subject {
-            Some(HistorySubject::Folder(_)) => FOLDER_HISTORY_LIMIT.saturating_sub(listed),
-            // Its follow walk has to be read whole anyway, and is searchable.
-            Some(HistorySubject::File(_)) | None => usize::MAX,
-        }
+        self.file_history_subject
+            .as_ref()
+            .and_then(HistorySubject::commit_limit)
+            .map_or(usize::MAX, |limit| limit.saturating_sub(listed))
     }
 
     pub(crate) fn clear_file_history(&mut self) {

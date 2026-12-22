@@ -6,9 +6,9 @@ use crate::view::panels::popover::picker_nav::{
     PickerNavKeys, PickerNavOutcome, handle_picker_nav,
 };
 use crate::view::panels::popover::rows_cache::{self, CachedRows, RowsCache};
-use gitcomet_core::domain::HistorySubject;
+use gitcomet_core::domain::{FOLDER_HISTORY_LIMIT, HistorySubject};
 use gitcomet_core::services::CancellationToken;
-use gitcomet_state::model::{FOLDER_HISTORY_LIMIT, OlderFileHistory};
+use gitcomet_state::model::OlderFileHistory;
 use gitcomet_state::msg::FileHistoryAction;
 use std::rc::Rc;
 

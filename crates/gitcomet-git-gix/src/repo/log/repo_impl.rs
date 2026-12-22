@@ -93,8 +93,8 @@ impl GixRepo {
         });
     }
 
-    /// The key of `path`'s follow walk now, from a handle that sees packed
-    /// refs rewritten without a newer mtime.
+    /// The key of `subject`'s walk now, from a handle that sees packed refs
+    /// rewritten without a newer mtime.
     pub(super) fn log_file_follow_cache_key(
         &self,
         subject: HistorySubject,
@@ -1168,8 +1168,8 @@ impl GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Arc<LogPage>> {
         cancellation.check_cancelled()?;
-        // Only the first page is bounded. `git log --follow` does not combine
-        // reliably with `--skip` across renames. A cursor needs a complete walk.
+        // `git log --follow` does not combine reliably with `--skip` across
+        // renames, so what follows a cursor is read by one walk from the start.
         let check = |commit| {
             cancellation.check_cancelled()?;
             Ok(commit)
@@ -1185,10 +1185,11 @@ impl GixRepo {
         let commits = if let Some(commits) = self.cached_log_file_follow_commits(&key) {
             commits
         } else {
+            let max_count = key.subject.commit_limit().map(|limit| limit + 1);
             let commits = Arc::new(self.log_subject_commits(
                 &key.subject,
                 key.head_oid,
-                None,
+                max_count,
                 cancellation,
             )?);
             self.store_log_file_follow_commits(key, Arc::clone(&commits), cancellation)?;

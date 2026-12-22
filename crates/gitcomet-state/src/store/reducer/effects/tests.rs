@@ -800,7 +800,8 @@ fn file_history_remainder_extends_the_page_that_requested_it() {
 /// for no more, says so, and is not taken for one still loading.
 #[test]
 fn a_folder_history_ends_at_its_limit() {
-    use crate::model::{FOLDER_HISTORY_LIMIT, OlderFileHistory};
+    use crate::model::OlderFileHistory;
+    use gitcomet_core::domain::FOLDER_HISTORY_LIMIT;
 
     let repo_id = RepoId(1);
     let folder = HistorySubject::Folder(PathBuf::from("src"));

@@ -596,6 +596,11 @@ pub fn is_below(path: &Path, folder: &Path) -> bool {
     path != folder && path.starts_with(folder)
 }
 
+/// The most commits a folder's history lists. A folder near the root can hold
+/// most of the repository's commits, and the tab builds every row in one frame:
+/// 3 to 6 microseconds each.
+pub const FOLDER_HISTORY_LIMIT: usize = 5_000;
+
 /// What a history of one path lists the commits of.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum HistorySubject {
@@ -609,6 +614,15 @@ impl HistorySubject {
     pub fn path(&self) -> &Path {
         match self {
             Self::File(path) | Self::Folder(path) => path,
+        }
+    }
+
+    /// The most commits its history lists, if there is a limit.
+    pub fn commit_limit(&self) -> Option<usize> {
+        match self {
+            // Following a file reads its whole history anyway.
+            Self::File(_) => None,
+            Self::Folder(_) => Some(FOLDER_HISTORY_LIMIT),
         }
     }
 }
