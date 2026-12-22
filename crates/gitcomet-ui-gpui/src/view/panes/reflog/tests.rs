@@ -98,3 +98,38 @@ fn a_query_change_changes_the_row_cache_key() {
     assert_ne!(hash_query(""), hash_query("checkout"));
     assert_eq!(hash_query("checkout"), hash_query("checkout"));
 }
+
+/// The filter compares with a lowercased copy of each field, which ASCII text
+/// no longer gets: these are the answers that copy gave.
+#[test]
+fn the_filter_matches_like_a_lowercased_copy_of_the_text() {
+    let texts = [
+        "",
+        "HEAD@{12}",
+        "Checkout: Moving From Main To Feature/X",
+        "ÄITI päivitti",
+        "KELVIN \u{212A}",
+        "İstanbul",
+    ];
+    let queries = [
+        "",
+        "head",
+        "@{1",
+        "feature/x",
+        "ä",
+        "äiti",
+        "k",
+        "i\u{307}s",
+        "zz",
+        "päivitti!",
+    ];
+    for text in texts {
+        for query in queries {
+            assert_eq!(
+                lowercased_contains(text, query),
+                text.to_lowercase().contains(query),
+                "{text:?} {query:?}"
+            );
+        }
+    }
+}
