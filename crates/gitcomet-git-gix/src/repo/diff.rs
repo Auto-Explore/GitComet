@@ -35,6 +35,10 @@ const MAX_IMAGE_DIFF_SIDE_BYTES: u64 = 64 * 1024 * 1024;
 #[cfg(test)]
 const MAX_IMAGE_DIFF_SIDE_BYTES: u64 = 1024;
 
+/// A blob up to this size is copied out of the open object store. A larger one
+/// streams from `git cat-file`, so it is never held whole in this process.
+const IN_PROCESS_BLOB_READ_MAX_BYTES: u64 = super::large_files::LARGE_FILE_TEXT_DIFF_MAX_BYTES;
+
 impl GixRepo {
     #[cfg(test)]
     pub(super) fn diff_file_text_impl(&self, target: &DiffTarget) -> Result<Option<FileDiffText>> {
@@ -508,7 +512,7 @@ impl GixRepo {
         cancellation.check_cancelled()?;
         let lease = match conversion {
             Some(conversion) => {
-                if !gix_object_id_is_blob(&self.large_file_read_repo(), blob_id)? {
+                if gix_blob_size_optional(&self.large_file_read_repo(), blob_id)?.is_none() {
                     return Ok(None);
                 }
                 let path = to_repo_path(logical_path, &self.spec.workdir)?;
@@ -1059,18 +1063,30 @@ impl GixRepo {
     ) -> Result<Option<std::path::PathBuf>> {
         cancellation.check_cancelled()?;
         let repo = self.large_file_read_repo();
-        if !gix_object_id_is_blob(&repo, blob_id)? {
+        let Some(blob_size) = gix_blob_size_optional(&repo, blob_id)? else {
             return Ok(None);
-        }
+        };
 
         let cache_path = preview_blob_cache_path(&self.spec.workdir, logical_path, &blob_id);
         if self.cached_preview_blob_matches(&repo, &cache_path, blob_id, cancellation) {
             return Ok(Some(cache_path));
         }
 
-        let mut command = self.git_workdir_cmd();
-        command.arg("cat-file").arg("blob").arg(blob_id.to_string());
-        let tmp_file = copy_git_stdout_to_temp_file(command, "git cat-file", cancellation)?;
+        let tmp_file = if blob_size <= IN_PROCESS_BLOB_READ_MAX_BYTES {
+            let Some(bytes) = gix_blob_bytes_from_object_id_optional(&repo, blob_id)? else {
+                return Ok(None);
+            };
+            cancellation.check_cancelled()?;
+            let mut tmp_file =
+                tempfile::NamedTempFile::new_in(std::env::temp_dir()).map_err(Error::from)?;
+            tmp_file.write_all(&bytes).map_err(Error::from)?;
+            tmp_file.flush().map_err(Error::from)?;
+            tmp_file
+        } else {
+            let mut command = self.git_workdir_cmd();
+            command.arg("cat-file").arg("blob").arg(blob_id.to_string());
+            copy_git_stdout_to_temp_file(command, "git cat-file", cancellation)?
+        };
 
         let _ = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
         // Do not memoize newly materialized files. They must be hashed again
@@ -1809,14 +1825,14 @@ fn gix_blob_bytes_from_object_id_optional(
     })
 }
 
-fn gix_object_id_is_blob(repo: &gix::Repository, object_id: gix::ObjectId) -> Result<bool> {
-    let Some(header) = repo
+/// The size of the blob `object_id` names, or `None` when it names no blob.
+fn gix_blob_size_optional(repo: &gix::Repository, object_id: gix::ObjectId) -> Result<Option<u64>> {
+    let header = repo
         .try_find_header(object_id)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_header: {e}"))))?
-    else {
-        return Ok(false);
-    };
-    Ok(header.kind() == gix::objs::Kind::Blob)
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_header: {e}"))))?;
+    Ok(header
+        .filter(|header| header.kind() == gix::objs::Kind::Blob)
+        .map(|header| header.size()))
 }
 
 fn gix_image_blob_bytes_from_object_id_optional(
@@ -1824,16 +1840,10 @@ fn gix_image_blob_bytes_from_object_id_optional(
     object_id: gix::ObjectId,
     path: &Path,
 ) -> Result<Option<Vec<u8>>> {
-    let Some(header) = repo
-        .try_find_header(object_id)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_header: {e}"))))?
-    else {
+    let Some(size) = gix_blob_size_optional(repo, object_id)? else {
         return Ok(None);
     };
-    if header.kind() != gix::objs::Kind::Blob {
-        return Ok(None);
-    }
-    ensure_image_diff_side_size(path, header.size())?;
+    ensure_image_diff_side_size(path, size)?;
     gix_blob_bytes_from_object_id_optional(repo, object_id)
 }
 
@@ -1900,20 +1910,14 @@ fn gix_revision_path_blob_entry_optional(
         return Ok(None);
     };
     let object_id = entry.object_id();
-    let Some(header) = repo
-        .try_find_header(object_id)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_header: {e}"))))?
-    else {
+    let Some(size) = gix_blob_size_optional(repo, object_id)? else {
         return Ok(None);
     };
-    if header.kind() != gix::objs::Kind::Blob {
-        return Ok(None);
-    }
 
     Ok(Some(RevisionPathBlobEntry {
         tree_id,
         object_id,
-        size: header.size(),
+        size,
         mode: entry.mode(),
         short_id: entry.id().shorten_or_id().to_string(),
     }))

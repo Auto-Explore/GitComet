@@ -731,6 +731,96 @@ fn preview_blob_cache_ignores_pre_planted_file_with_other_content() {
     );
 }
 
+#[test]
+fn preview_blob_is_materialized_without_a_git_process() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    let logical_path = Path::new("notes.txt");
+    let blob_id = stage_blob(tmp.path(), "notes.txt", b"blob bytes\n");
+    let repo = open_repo(tmp.path());
+
+    let (served, commands) = crate::command_trace::capture(|| {
+        repo.cached_preview_blob_file_path(blob_id, logical_path)
+            .expect("materialize blob")
+            .expect("blob exists")
+    });
+
+    let served_bytes = std::fs::read(&served).expect("read served file");
+    std::fs::remove_file(&served).expect("remove test cache file");
+    assert_eq!(served_bytes, b"blob bytes\n");
+    let labels: Vec<_> = commands.iter().map(|command| &command.label).collect();
+    assert!(labels.is_empty(), "ran {labels:?}");
+}
+
+#[test]
+fn preview_blob_over_the_in_process_limit_streams_from_git() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    let logical_path = Path::new("big.txt");
+    let content = vec![b'x'; IN_PROCESS_BLOB_READ_MAX_BYTES as usize + 1];
+    let blob_id = stage_blob(tmp.path(), "big.txt", &content);
+    let repo = open_repo(tmp.path());
+
+    let (served, commands) = crate::command_trace::capture(|| {
+        repo.cached_preview_blob_file_path(blob_id, logical_path)
+            .expect("materialize blob")
+            .expect("blob exists")
+    });
+
+    let served_bytes = std::fs::read(&served).expect("read served file");
+    std::fs::remove_file(&served).expect("remove test cache file");
+    assert!(served_bytes == content);
+    let labels: Vec<_> = commands
+        .iter()
+        .map(|command| command.label.as_str())
+        .collect();
+    assert_eq!(labels, ["git cat-file"]);
+}
+
+/// `cargo test -p gitcomet-git-gix --lib timing_preview_blob -- --ignored
+/// --nocapture`: first materialization of the blobs a commit's file diffs read.
+#[test]
+#[ignore = "timing probe"]
+fn timing_preview_blob_materialization() {
+    for (label, bytes_per_blob) in [("4KiB", 4usize << 10), ("256KiB", 256 << 10)] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        init_test_repo(tmp.path());
+        let blobs: Vec<_> = (0..100)
+            .map(|ix| {
+                let name = format!("{label}-{ix}.txt");
+                let mut content = format!("blob {ix}\n").into_bytes();
+                while content.len() < bytes_per_blob {
+                    let line = format!("line at {} of blob {ix}\n", content.len());
+                    content.extend_from_slice(line.as_bytes());
+                }
+                let id = stage_blob(tmp.path(), &name, &content);
+                (name, id)
+            })
+            .collect();
+        let repo = open_repo(tmp.path());
+        let start = std::time::Instant::now();
+        let (served, commands) = crate::command_trace::capture(|| {
+            blobs
+                .iter()
+                .map(|(name, id)| {
+                    repo.cached_preview_blob_file_path(*id, Path::new(name))
+                        .expect("materialize blob")
+                        .expect("blob exists")
+                })
+                .collect::<Vec<_>>()
+        });
+        let elapsed = start.elapsed();
+        for path in served {
+            std::fs::remove_file(path).expect("remove test cache file");
+        }
+        println!(
+            "timing preview_blob {label} per_blob {:?} git_processes {}",
+            elapsed / blobs.len() as u32,
+            commands.len()
+        );
+    }
+}
+
 // Injecting a real memo stamp requires Unix; Windows always rehashes.
 #[cfg(unix)]
 #[test]
