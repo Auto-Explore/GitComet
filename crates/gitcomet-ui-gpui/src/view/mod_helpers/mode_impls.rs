@@ -330,6 +330,11 @@ pub(crate) enum PopoverKind {
         repo_id: RepoId,
         target: gitcomet_core::domain::ApplyChangeTarget,
     },
+    /// "Restore to this commit": `target` names what it writes and takes away.
+    RestorePathsConfirm {
+        repo_id: RepoId,
+        target: gitcomet_core::domain::RestorePathsTarget,
+    },
     MergeCommitConfirm {
         repo_id: RepoId,
         commit_id: CommitId,

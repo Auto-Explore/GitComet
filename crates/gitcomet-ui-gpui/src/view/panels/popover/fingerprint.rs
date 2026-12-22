@@ -232,6 +232,7 @@ fn repo_for_popover<'a>(
             | PopoverKind::CherryPickCommitConfirm { repo_id, .. }
             | PopoverKind::InteractiveCherryPickConfirm { repo_id, .. }
             | PopoverKind::ApplyFileChangeConfirm { repo_id, .. }
+            | PopoverKind::RestorePathsConfirm { repo_id, .. }
             | PopoverKind::RevertCommitConfirm { repo_id, .. }
             | PopoverKind::MergeCommitConfirm { repo_id, .. }
             | PopoverKind::MergeAbortConfirm { repo_id }
@@ -470,6 +471,7 @@ fn hash_repo_for_popover<H: Hasher>(
 
         // The buttons follow the repo's busy state.
         PopoverKind::ApplyFileChangeConfirm { .. }
+        | PopoverKind::RestorePathsConfirm { .. }
         | PopoverKind::InteractiveCherryPickConfirm { .. } => {
             history_rewrite_disabled_reason(repo).hash(hasher);
         }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::view::rows::FileListId;
-use gitcomet_core::domain::{ApplyChangeTarget, FileStatusKind};
+use gitcomet_core::domain::{ApplyChangeSource, ApplyChangeTarget, FileStatusKind};
 use gitcomet_core::permalink;
 
 use crate::kit::components::secondary_shortcut;
@@ -25,6 +25,52 @@ pub(super) fn apply_change_entry(
             .map(Into::into),
         action: Box::new(ContextMenuAction::ApplyFileChange { repo_id, target }),
     }
+}
+
+/// "Restore to this commit" for files and folders. Shares undo's icon: it takes
+/// them back to an earlier state.
+pub(super) fn restore_paths_entry(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    commit_id: &CommitId,
+    paths: Vec<std::path::PathBuf>,
+) -> ContextMenuItem {
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let label = match paths.len() {
+        1 => "Restore to this commit".into(),
+        count => format!("Restore to this commit ({count})").into(),
+    };
+    ContextMenuItem::Entry {
+        label,
+        icon: Some("icons/undo.svg".into()),
+        shortcut: None,
+        disabled_reason: super::super::restore_paths_confirm::disabled_reason(repo, &paths)
+            .map(Into::into),
+        action: Box::new(ContextMenuAction::RestorePaths {
+            repo_id,
+            commit_id: commit_id.clone(),
+            paths,
+        }),
+    }
+}
+
+/// What a commit's files offer: its change, and its version of them. A
+/// comparison has no single version to restore.
+pub(super) fn push_commit_change_entries(
+    items: &mut Vec<ContextMenuItem>,
+    this: &PopoverHost,
+    repo_id: RepoId,
+    target: ApplyChangeTarget,
+) {
+    let restore = match &target.source {
+        ApplyChangeSource::Commit(commit_id) => {
+            let paths = target.paths.clone();
+            Some(restore_paths_entry(this, repo_id, commit_id, paths))
+        }
+        ApplyChangeSource::Range { .. } => None,
+    };
+    items.push(apply_change_entry(this, repo_id, target));
+    items.extend(restore);
 }
 
 pub(super) fn model(
@@ -165,7 +211,7 @@ pub(super) fn model(
                 .commit_list_paths_for_action(repo_id, list, path);
         }
         items.push(ContextMenuItem::Separator);
-        items.push(apply_change_entry(this, repo_id, apply));
+        push_commit_change_entries(&mut items, this, repo_id, apply);
         items.push(ContextMenuItem::Separator);
     }
     if let Some(permalink) = tip.and_then(|tip| {

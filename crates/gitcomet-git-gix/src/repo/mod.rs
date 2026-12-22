@@ -90,6 +90,7 @@ mod porcelain;
 mod pull;
 mod remotes;
 mod remotes_push;
+mod restore_paths;
 mod shared;
 mod shared_ranges;
 mod signatures;
@@ -1706,6 +1707,26 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.apply_file_change_with_output_impl(&retry.target, true, Some(retry))
+    }
+
+    fn preview_restore_paths(
+        &self,
+        commit_id: &CommitId,
+        paths: &[std::path::PathBuf],
+        cancellation: &CancellationToken,
+    ) -> Result<Option<gitcomet_core::domain::RestorePathsTarget>> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.preview_restore_paths_impl(commit_id, paths, cancellation)
+    }
+
+    fn restore_paths_from_commit_with_output(
+        &self,
+        target: &gitcomet_core::domain::RestorePathsTarget,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.restore_paths_from_commit_with_output_impl(target)
     }
 
     fn stash_create(&self, message: &str, include_untracked: bool) -> Result<()> {

@@ -121,6 +121,14 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
     reject!(repo.revert_with_output(&head, true, None));
     reject!(repo.apply_file_change_with_output(&apply, true));
     reject!(repo.commit_applied_file_change_with_output(&retry));
+    reject!(repo.preview_restore_paths(&head, &["config".into()], &cancel));
+    reject!(repo.restore_paths_from_commit_with_output(
+        &gitcomet_core::domain::RestorePathsTarget {
+            commit_id: head.clone(),
+            paths: vec!["config".into()],
+            agreed: Default::default(),
+        }
+    ));
     reject!(repo.reset_with_output("HEAD", ResetMode::Mixed));
     reject!(repo.reset_with_output("HEAD", ResetMode::Hard));
     reject!(repo.stash_create("blocked", true));

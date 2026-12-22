@@ -687,7 +687,7 @@ impl PopoverHost {
     ///
     /// Every context-menu action that opens a dialog needs this, and the six
     /// copies it replaced all carried the same duplicated fallback constant.
-    fn popover_anchor_point(&self) -> gpui::Point<Pixels> {
+    pub(super) fn popover_anchor_point(&self) -> gpui::Point<Pixels> {
         self.popover_anchor
             .as_ref()
             .map(|anchor| match anchor {
@@ -748,7 +748,7 @@ impl PopoverHost {
     /// A toast rather than an error banner: nothing failed, the row just went
     /// stale, and the banner belongs to whichever repository is active now — not
     /// to the one that left.
-    fn warn_repository_gone(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn warn_repository_gone(&mut self, cx: &mut gpui::Context<Self>) {
         self.push_toast(
             components::ToastKind::Warning,
             "That repository is no longer open.".to_owned(),

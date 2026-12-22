@@ -502,6 +502,7 @@ pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKi
             commit,
             commit_retry,
         },
+        RepoCommandKind::RestorePaths { target } => Msg::RestorePaths { repo_id, target },
         RepoCommandKind::MergeAbort => Msg::MergeAbort { repo_id },
         RepoCommandKind::CreateTag {
             name,

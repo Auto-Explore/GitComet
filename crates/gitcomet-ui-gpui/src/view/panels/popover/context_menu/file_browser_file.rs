@@ -112,6 +112,16 @@ pub(super) fn model(
         push_group(&mut items, |items| ops.push_clipboard(items));
         push_group(&mut items, |items| ops.push_rename_ignore(items));
     }
+    if let FileSource::Commit(commit_id) = &source {
+        push_group(&mut items, |items| {
+            items.push(super::commit_file::restore_paths_entry(
+                this,
+                repo_id,
+                commit_id,
+                vec![path.to_path_buf()],
+            ));
+        });
+    }
     // The file elsewhere: on disk, in history, or as text to paste.
     push_group(&mut items, |items| {
         // The working-tree file is on disk, so these OS actions only apply there.

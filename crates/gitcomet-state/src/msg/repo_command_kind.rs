@@ -215,6 +215,9 @@ pub enum RepoCommandKind {
         commit: bool,
         commit_retry: Option<gitcomet_core::domain::ApplyFileChangeRetry>,
     },
+    RestorePaths {
+        target: gitcomet_core::domain::RestorePathsTarget,
+    },
     MergeAbort,
     CreateTag {
         name: String,
@@ -380,6 +383,7 @@ impl RepoCommandKind {
             | Self::CherryPick { .. }
             | Self::Revert { .. }
             | Self::ApplyFileChange { .. }
+            | Self::RestorePaths { .. }
             | Self::MergeAbort
             | Self::CreateTag { .. }
             | Self::DeleteTag { .. }
@@ -512,6 +516,7 @@ impl RepoCommandKind {
             | Self::CherryPick { .. }
             | Self::Revert { .. }
             | Self::ApplyFileChange { .. }
+            | Self::RestorePaths { .. }
             | Self::MergeAbort
             | Self::CheckoutConflict { .. }
             | Self::AcceptConflictDeletion { .. }
@@ -566,6 +571,7 @@ impl RepoCommandKind {
             | Self::CherryPick { .. }
             | Self::Revert { .. }
             | Self::ApplyFileChange { .. }
+            | Self::RestorePaths { .. }
             | Self::MergeAbort
             | Self::CheckoutConflict { .. }
             | Self::AcceptConflictDeletion { .. }
@@ -714,6 +720,7 @@ impl RepoCommandKind {
             | Self::CherryPick { .. }
             | Self::Revert { .. }
             | Self::ApplyFileChange { .. }
+            | Self::RestorePaths { .. }
             | Self::MergeAbort
             | Self::CheckoutConflict { .. }
             | Self::AcceptConflictDeletion { .. }
@@ -790,6 +797,7 @@ impl RepoCommandKind {
             Self::InteractiveCherryPick { .. } | Self::CherryPick { .. } => "Cherry-pick",
             Self::Revert { .. } => "Revert",
             Self::ApplyFileChange { .. } => "Apply change",
+            Self::RestorePaths { .. } => "Restore files",
             Self::MergeAbort => "Abort merge",
             Self::CreateTag { .. } => "Create tag",
             Self::DeleteTag { .. } => "Delete tag",

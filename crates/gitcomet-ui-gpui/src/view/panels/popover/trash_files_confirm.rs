@@ -35,7 +35,7 @@ pub(super) fn disabled_reason(
         || repo.git_operation_in_flight()
         || repo.local_actions_in_flight > 0
     {
-        return Some("Wait for the current Git operation to finish.");
+        return Some(crate::view::OPERATION_RUNNING_REASON);
     }
     let Some(entries) = repo.status_entries_for_area(area) else {
         return Some("Wait for the file list to load.");

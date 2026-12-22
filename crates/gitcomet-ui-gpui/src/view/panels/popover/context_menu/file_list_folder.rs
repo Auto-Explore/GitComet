@@ -146,14 +146,12 @@ pub(super) fn model(
                 && !files.is_empty()
             {
                 items.push(ContextMenuItem::Separator);
-                items.push(super::commit_file::apply_change_entry(
-                    this,
-                    repo_id,
-                    ApplyChangeTarget {
-                        source: source.clone(),
-                        paths: files,
-                    },
-                ));
+                let source = source.clone();
+                let target = ApplyChangeTarget {
+                    source,
+                    paths: files,
+                };
+                super::commit_file::push_commit_change_entries(&mut items, this, repo_id, target);
             }
         }
         FileListId::WorktreeFiles => {}

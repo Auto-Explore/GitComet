@@ -41,6 +41,7 @@ impl PopoverKind {
             | Self::InteractiveCherryPickConfirm { repo_id, .. }
             | Self::RevertCommitConfirm { repo_id, .. }
             | Self::ApplyFileChangeConfirm { repo_id, .. }
+            | Self::RestorePathsConfirm { repo_id, .. }
             | Self::MergeCommitConfirm { repo_id, .. }
             | Self::MergeAbortConfirm { repo_id }
             | Self::TrashFilesConfirm { repo_id, .. }
@@ -243,6 +244,7 @@ impl PopoverHost {
             | ContextMenuAction::EditCommitMessage { repo_id, .. }
             | ContextMenuAction::StageStatusFolder { repo_id, .. }
             | ContextMenuAction::ApplyFileChange { repo_id, .. }
+            | ContextMenuAction::RestorePaths { repo_id, .. }
             | ContextMenuAction::CheckoutBranch { repo_id, .. }
             | ContextMenuAction::StageSelectionOrPath { repo_id, .. }
             | ContextMenuAction::UnstageSelectionOrPath { repo_id, .. }

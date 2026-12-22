@@ -113,7 +113,8 @@ pub(super) fn command_may_require_auth(cmd: &Command) -> bool {
     // Network commands need credentials. The remaining commands can create
     // signatures and, with `gpg.format = ssh`, invoke `ssh-keygen -Y sign`,
     // which also obtains its passphrase through askpass. Git LFS and git-annex
-    // reach their servers through Git's credentials.
+    // reach their servers through Git's credentials, also from the smudge
+    // filter a restore runs.
     git_subcommand(cmd, false).is_some_and(|(subcommand, _)| {
         matches!(
             subcommand,
@@ -131,6 +132,7 @@ pub(super) fn command_may_require_auth(cmd: &Command) -> bool {
                 | "cherry-pick"
                 | "revert"
                 | "am"
+                | "restore"
                 | "lfs"
                 | "annex"
         )

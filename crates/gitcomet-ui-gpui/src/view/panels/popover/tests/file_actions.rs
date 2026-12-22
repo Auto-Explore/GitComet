@@ -1769,6 +1769,8 @@ fn file_browser_file_menu_for_a_commit_source_has_no_explorer_groups(
             "Open",
             "Edit file",
             "—",
+            "Restore to this commit",
+            "—",
             "File history",
             "Copy absolute path",
             "Copy relative path",

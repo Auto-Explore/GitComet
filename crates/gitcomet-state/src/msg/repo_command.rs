@@ -89,6 +89,12 @@ pub enum RepoCommandEffect {
         /// Signing auth staged when a failed commit step is replayed.
         auth: Option<StagedGitAuth>,
     },
+    RestorePaths {
+        repo_id: RepoId,
+        target: gitcomet_core::domain::RestorePathsTarget,
+        /// Fetch auth for filtered files whose content is still remote.
+        auth: Option<StagedGitAuth>,
+    },
     ExportPatch {
         repo_id: RepoId,
         commit_ids: std::sync::Arc<[CommitId]>,
@@ -409,6 +415,7 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::CherryPickCommit { auth: $auth, .. }
             | RepoCommandEffect::RevertCommit { auth: $auth, .. }
             | RepoCommandEffect::ApplyFileChange { auth: $auth, .. }
+            | RepoCommandEffect::RestorePaths { auth: $auth, .. }
             | RepoCommandEffect::AddSubmodule { auth: $auth, .. }
             | RepoCommandEffect::UpdateSubmodules { auth: $auth, .. }
             | RepoCommandEffect::LoadSubmodule { auth: $auth, .. }
@@ -647,6 +654,9 @@ impl RepoCommandEffect {
                 }
                 .finished(repo_id, Err(error)),
             ),
+            RepoCommandEffect::RestorePaths {
+                repo_id, target, ..
+            } => Some(RepoCommandKind::RestorePaths { target }.finished(repo_id, Err(error))),
             RepoCommandEffect::ExportPatch {
                 repo_id,
                 commit_ids,

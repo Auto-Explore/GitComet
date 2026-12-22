@@ -25,7 +25,7 @@ type FileVersion = Option<(gix::object::tree::EntryKind, gix::ObjectId)>;
 
 /// Paths per git invocation, so a large selection stays under Windows'
 /// command-line limit.
-const PATHS_PER_COMMAND: usize = 200;
+pub(super) const PATHS_PER_COMMAND: usize = 200;
 
 enum CommitMessage<'a> {
     /// Message and authorship of the source commit, as cherry-pick keeps them.
@@ -123,7 +123,7 @@ fn backend_error(message: String) -> Error {
     Error::new(ErrorKind::Backend(format!("apply change: {message}")))
 }
 
-fn repo_path_bytes(path: &Path) -> Result<Vec<u8>> {
+pub(super) fn repo_path_bytes(path: &Path) -> Result<Vec<u8>> {
     let bytes = gix::path::into_bstr(path)
         .map_err(|e| backend_error(format!("encoding path {}: {e}", path.display())))?;
     Ok(gix::path::to_unix_separators_on_windows(bytes).to_vec())
