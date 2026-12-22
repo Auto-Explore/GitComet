@@ -2052,6 +2052,30 @@ fn preview_blob_verification_memo_rechecks_a_rewritten_cache_file() {
     );
 }
 
+#[test]
+fn commit_details_name_each_side_of_a_file_by_its_blob_id() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    commit_file(tmp.path(), "a.txt", "one\n", "add");
+    commit_file(tmp.path(), "a.txt", "two\n", "edit");
+
+    let details = open_repo(tmp.path())
+        .commit_details_impl(&head_commit_id(tmp.path()))
+        .expect("details");
+    let [file] = details.files.as_slice() else {
+        panic!("one changed file, got {}", details.files.len());
+    };
+    let blob = |rev: &str| git_stdout(tmp.path(), &["rev-parse", rev]);
+    assert_eq!(
+        file.old_id.as_ref().map(|id| id.0.as_ref()),
+        Some(blob("HEAD~1:a.txt").as_str())
+    );
+    assert_eq!(
+        file.new_id.as_ref().map(|id| id.0.as_ref()),
+        Some(blob("HEAD:a.txt").as_str())
+    );
+}
+
 // Timing probes: `cargo test -p gitcomet-git-gix -- --ignored --nocapture timing_`
 // They print durations rather than asserting them, for before/after comparison.
 
