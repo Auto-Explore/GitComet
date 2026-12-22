@@ -833,6 +833,79 @@ fn merge_background_rects_empty_input() {
     assert!(merged.is_empty());
 }
 
+#[test]
+fn merge_background_rects_joins_runs_that_start_on_different_rows() {
+    let red = gpui::rgb(0xff0000);
+    let rects = vec![
+        make_bg_rect(0, 0, 5, red),
+        make_bg_rect(1, 0, 5, red),
+        make_bg_rect(1, 10, 5, red),
+        make_bg_rect(2, 10, 5, red),
+    ];
+    let merged = merge_background_rects(&rects);
+    let runs: Vec<_> = merged
+        .iter()
+        .map(|rect| (rect.row, rect.col, rect.num_rows))
+        .collect();
+    assert_eq!(runs, [(0, 0, 2), (1, 10, 2)]);
+}
+
+#[test]
+fn merge_background_rects_ends_a_run_at_a_gap_or_another_colour() {
+    let red = gpui::rgb(0xff0000);
+    let blue = gpui::rgb(0x0000ff);
+    let rects = vec![
+        make_bg_rect(0, 0, 5, red),
+        make_bg_rect(1, 0, 5, blue),
+        make_bg_rect(2, 0, 5, red),
+        make_bg_rect(4, 0, 5, red),
+    ];
+    let merged = merge_background_rects(&rects);
+    let runs: Vec<_> = merged
+        .iter()
+        .map(|rect| (rect.row, rect.num_rows))
+        .collect();
+    assert_eq!(runs, [(0, 1), (1, 1), (2, 1), (4, 1)]);
+}
+
+/// Cost of merging one frame's background rects: a prompt with a few coloured
+/// spans, panels that run down the screen, and output with a colour per cell.
+#[test]
+#[ignore = "timing probe"]
+fn timing_merge_background_rects() {
+    for (label, rects_per_row, runs_down_the_screen) in [
+        ("prompt", 3usize, false),
+        ("panels", 20, true),
+        ("wide_panels", 60, true),
+        ("colour_per_cell", 200, false),
+    ] {
+        let rows = 60usize;
+        let mut rects = Vec::new();
+        for row in 0..rows {
+            for ix in 0..rects_per_row {
+                let color = if runs_down_the_screen {
+                    gpui::rgb(0x100000 + ix as u32)
+                } else {
+                    gpui::rgb(((row * 977 + ix * 31) % 0xffffff) as u32)
+                };
+                rects.push(make_bg_rect(row as i32, (ix * 3) as i32, 2, color));
+            }
+        }
+        let mut best = std::time::Duration::MAX;
+        let mut merged_len = 0;
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            let merged = std::hint::black_box(merge_background_rects(&rects));
+            best = best.min(start.elapsed());
+            merged_len = merged.len();
+        }
+        println!(
+            "timing merge_background_rects {label} rects {} merged {merged_len} best {best:?}",
+            rects.len()
+        );
+    }
+}
+
 // -----------------------------------------------------------------------
 // Alt / Meta key encoding tests
 // -----------------------------------------------------------------------

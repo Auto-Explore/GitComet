@@ -16,6 +16,7 @@ use alacritty_terminal::tty;
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::{Bounds, Pixels, SharedString, TextRun, px};
 use palette::IntoColor;
+use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -1111,34 +1112,26 @@ pub(super) fn terminal_selection_visible_rows(
 // Background rect merging across rows
 // ---------------------------------------------------------------------------
 
+/// Joins each rect to the one directly above it with the same columns and
+/// colour. Rects arrive top to bottom, so the newest rect of a column span is
+/// the only one the next row can continue.
 pub(super) fn merge_background_rects(
     rects: &[TerminalBackgroundRect],
 ) -> Vec<TerminalBackgroundRect> {
-    if rects.is_empty() {
-        return Vec::new();
-    }
-    let mut merged: Vec<TerminalBackgroundRect> = rects.to_vec();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let mut i = 0;
-        while i < merged.len() {
-            let mut j = i + 1;
-            while j < merged.len() {
-                let can_merge = merged[i].color == merged[j].color
-                    && merged[i].col == merged[j].col
-                    && merged[i].num_cells == merged[j].num_cells
-                    && merged[i].row + merged[i].num_rows as i32 == merged[j].row;
-                if can_merge {
-                    merged[i].num_rows += merged[j].num_rows;
-                    merged.swap_remove(j);
-                    changed = true;
-                } else {
-                    j += 1;
-                }
+    debug_assert!(rects.is_sorted_by_key(|rect| rect.row));
+    let mut merged: Vec<TerminalBackgroundRect> = Vec::with_capacity(rects.len());
+    let mut newest_of_span: FxHashMap<(i32, usize), usize> = FxHashMap::default();
+    for rect in rects {
+        let span = (rect.col, rect.num_cells);
+        if let Some(&above_ix) = newest_of_span.get(&span) {
+            let above = &mut merged[above_ix];
+            if above.color == rect.color && above.row + above.num_rows as i32 == rect.row {
+                above.num_rows += rect.num_rows;
+                continue;
             }
-            i += 1;
         }
+        newest_of_span.insert(span, merged.len());
+        merged.push(rect.clone());
     }
     merged
 }
