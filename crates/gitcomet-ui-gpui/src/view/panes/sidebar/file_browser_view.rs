@@ -14,7 +14,6 @@ use crate::kit::components::ControlInteractionExt;
 use crate::kit::components::InteractiveRowExt;
 use gpui::prelude::*;
 use palette::IntoColor;
-use std::path::Path;
 
 fn file_browser_icon(
     entry: &FileEntry,
@@ -124,38 +123,21 @@ fn tree_row(entry_index: usize, entry: &FileEntry, is_expanded: bool) -> FileBro
     }
 }
 
-/// Rows of a filtered tree: each entry the search matches, under the
-/// directories that lead to it.
 fn search_tree_rows(
     entries: &[FileEntry],
     matchers: &[TextSearchMatcher],
 ) -> Vec<FileBrowserVisibleRow> {
-    let mut matched = vec![false; entries.len()];
-    let mut ancestors: FxHashSet<&Path> = FxHashSet::default();
-    for (ix, entry) in entries.iter().enumerate() {
-        if !file_search_matches(matchers, &entry.path.to_string_lossy()) {
-            continue;
-        }
-        matched[ix] = true;
-        // A directory already in the set brought its own ancestors with it.
-        let mut parent = entry.path.parent();
-        while let Some(directory) = parent
-            && !directory.as_os_str().is_empty()
-            && ancestors.insert(directory)
-        {
-            parent = directory.parent();
+    let mut rows = Vec::new();
+    let mut next_visible_depth = 0;
+    for (ix, entry) in entries.iter().enumerate().rev() {
+        let has_visible_child = entry.depth < next_visible_depth;
+        if has_visible_child || file_search_matches(matchers, &entry.path.to_string_lossy()) {
+            rows.push(tree_row(ix, entry, entry.kind == FileEntryKind::Directory));
+            next_visible_depth = entry.depth;
         }
     }
-    entries
-        .iter()
-        .enumerate()
-        .filter(|(ix, entry)| {
-            matched[*ix]
-                || (entry.kind == FileEntryKind::Directory
-                    && ancestors.contains(entry.path.as_path()))
-        })
-        .map(|(ix, entry)| tree_row(ix, entry, entry.kind == FileEntryKind::Directory))
-        .collect()
+    rows.reverse();
+    rows
 }
 
 /// Rows of an unfiltered tree: each entry outside a collapsed directory.

@@ -80,6 +80,28 @@ fn search_rows_keep_each_match_under_the_directories_that_lead_to_it() {
 }
 
 #[test]
+fn search_keeps_a_parent_replaced_by_a_file_during_the_listing() {
+    use FileEntryKind::{Directory, File};
+    let entries = tree_entries(&[
+        ("src", Directory),
+        ("src/other", Directory),
+        ("src/other/lib.rs", File),
+        ("src/app", File),
+        ("src/app/main.rs", File),
+        ("src/util.rs", File),
+    ]);
+    let matchers = super::super::file_search_matchers("main", TextSearchOptions::default());
+    assert_eq!(
+        shown(&search_tree_rows(&entries, &matchers), &entries),
+        [
+            ("src".to_owned(), true),
+            ("src/app".to_owned(), false),
+            ("src/app/main.rs".to_owned(), false),
+        ]
+    );
+}
+
+#[test]
 fn unfiltered_rows_skip_what_a_collapsed_directory_holds() {
     let entries = sample_tree();
     let rows = |expanded: &[&str]| {
