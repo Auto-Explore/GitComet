@@ -114,6 +114,13 @@ pub enum QuickSearchStatus {
         files: usize,
         complete: bool,
     },
+    /// A search that takes long enough to say how far it is. `percent` of the
+    /// content was searched.
+    Scanning {
+        current: Option<usize>,
+        total: usize,
+        percent: u8,
+    },
     /// The search could not run.
     Failed,
 }
@@ -131,7 +138,8 @@ impl QuickSearchStatus {
             }
             | Self::Stream {
                 complete: false, ..
-            } => "Wait for search results.",
+            }
+            | Self::Scanning { .. } => "Wait for search results.",
             Self::Position { .. } | Self::Stream { .. } => "There are no matches to navigate to.",
         }
     }
@@ -170,6 +178,15 @@ impl QuickSearchStatus {
                     None => format!("{total}{more} in {files}").into(),
                 }
             }
+            Self::Scanning {
+                current,
+                total,
+                percent,
+            } => match (current, total) {
+                (Some(ix), _) => format!("{}/{total}+, {percent}% searched", ix + 1).into(),
+                (None, 0) => format!("{percent}% searched").into(),
+                (None, _) => format!("{total}+ matches, {percent}% searched").into(),
+            },
         }
     }
 
@@ -180,6 +197,12 @@ impl QuickSearchStatus {
                 total,
                 complete,
             } => format!("{total}{}", if complete { "" } else { "+" }).into(),
+            Self::Scanning {
+                current: None,
+                total,
+                percent,
+            } if total > 0 => format!("{total}+, {percent}%").into(),
+            Self::Scanning { percent, .. } => format!("{percent}%").into(),
             Self::InvalidRegex => "Invalid".into(),
             Self::Searching => "…".into(),
             Self::NoMatches => "None".into(),
@@ -224,9 +247,11 @@ impl QuickSearchTier {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct QuickSearchFeatures {
     pub toggles: bool,
+    /// One more toggle of the host's own, after the shared three.
+    pub host_toggle: bool,
     pub newline: bool,
     pub navigation: bool,
-    /// The match label names files too ("7 of 23 in 4 files").
+    /// The match label says more than a count: "7 of 23 in 4 files".
     pub wide_label: bool,
 }
 
@@ -235,7 +260,8 @@ const PAD_X_PX: f32 = 4.0;
 const GAP_PX: f32 = 2.0;
 const ICON_SLOT_PX: f32 = 22.0;
 const LABEL_PX: f32 = 72.0;
-/// The label slot for [`QuickSearchStatus::Stream`]: "999 of 9999+ in 99 files".
+/// The label slot for [`QuickSearchStatus::Stream`], "999 of 9999+ in 99
+/// files", and [`QuickSearchStatus::Scanning`].
 const WIDE_LABEL_PX: f32 = 168.0;
 
 fn label_px(wide: bool) -> f32 {
@@ -314,13 +340,16 @@ fn tier_width(
             if features.toggles {
                 controls.extend([w.option_button; 3]);
             }
+            if features.host_toggle {
+                controls.push(w.option_button);
+            }
             if tier == QuickSearchTier::Full {
                 controls.push(ui_scale.px(label_px(features.wide_label)));
                 controls.extend([w.icon_button; 2]);
             }
         }
         QuickSearchTier::Overflow | QuickSearchTier::Minimal => {
-            if features.toggles || features.newline || features.navigation {
+            if features.toggles || features.host_toggle || features.newline || features.navigation {
                 controls.push(w.icon_button);
             }
         }
@@ -370,7 +399,8 @@ pub fn quick_search_tier_for_width(
 #[derive(Debug, Default)]
 pub struct QuickSearchState {
     tier: Cell<QuickSearchTier>,
-    width: Cell<Option<Pixels>>,
+    /// The width the tier was chosen for, and the controls it had to fit.
+    measured: Cell<Option<(Pixels, QuickSearchFeatures)>>,
     menu: Cell<Option<Bounds<Pixels>>>,
 }
 
@@ -429,10 +459,21 @@ const MATCH_STEPS: [MatchStep; 2] = [
     },
 ];
 
+/// One of the bar's toggles, drawn in the bar or in its "⋮" menu.
+#[derive(Clone, Copy)]
+pub struct QuickSearchToggle {
+    /// Names the element, as the shared toggles' suffixes do.
+    pub suffix: &'static str,
+    /// The button's text, as short as "Aa".
+    pub label: &'static str,
+    pub menu_label: &'static str,
+    pub tooltip: &'static str,
+}
+
 /// Builder for the quick search bar. Element ids and debug selectors are
 /// derived from `id_prefix`: `{prefix}_input_slot`, `{prefix}_icon`,
 /// `{prefix}_newline`, `{prefix}_match_case`, `{prefix}_whole_word`,
-/// `{prefix}_regex`, `{prefix}_match_label`, `{prefix}_prev`,
+/// `{prefix}_regex`, `{prefix}_{host toggle}`, `{prefix}_match_label`, `{prefix}_prev`,
 /// `{prefix}_next`, `{prefix}_more`, `{prefix}_menu` and `{prefix}_close`.
 pub struct QuickSearchBar<V: 'static> {
     id_prefix: SharedString,
@@ -440,11 +481,13 @@ pub struct QuickSearchBar<V: 'static> {
     input: Vec<AnyElement>,
     status: QuickSearchStatus,
     options: Option<(SearchToggles, OptionsCallback<V>)>,
+    host_toggle: Option<ToggleItem<V>>,
     on_newline: Option<BarCallback<V>>,
     navigation: Option<Navigation<V>>,
     on_close: Option<BarCallback<V>>,
     placement: Placement,
     wide_label: bool,
+    status_tooltip: Option<SharedString>,
 }
 
 impl<V: 'static> QuickSearchBar<V> {
@@ -459,11 +502,13 @@ impl<V: 'static> QuickSearchBar<V> {
             input: Vec::new(),
             status,
             options: None,
+            host_toggle: None,
             on_newline: None,
             navigation: None,
             on_close: None,
             placement: Placement::Docked,
             wide_label: false,
+            status_tooltip: None,
         }
     }
 
@@ -499,6 +544,22 @@ impl<V: 'static> QuickSearchBar<V> {
         self
     }
 
+    /// Shows the host's own toggle after the shared ones. A click hands the
+    /// flipped state to `on_toggle`.
+    pub fn host_toggle(
+        mut self,
+        toggle: QuickSearchToggle,
+        on: bool,
+        on_toggle: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        self.host_toggle = Some(ToggleItem {
+            toggle,
+            on,
+            flip: Rc::new(move |this, window, cx| on_toggle(this, !on, window, cx)),
+        });
+        self
+    }
+
     /// Shows the "Insert newline" button.
     pub fn newline(
         mut self,
@@ -521,11 +582,19 @@ impl<V: 'static> QuickSearchBar<V> {
         self
     }
 
-    /// Reserves the wide match label slot for a host whose status can name
-    /// files ([`QuickSearchStatus::Stream`]). The host sets it for every
+    /// Reserves the wide match label slot for a host whose status can say more
+    /// than a count ([`QuickSearchStatus::Stream`],
+    /// [`QuickSearchStatus::Scanning`]). The host sets it for every
     /// status, so the bar keeps one width while results arrive.
     pub fn wide_label(mut self, wide: bool) -> Self {
         self.wide_label = wide;
+        self
+    }
+
+    /// Explains the match label, for a status whose reason the label is too
+    /// short for.
+    pub fn status_tooltip(mut self, tooltip: Option<SharedString>) -> Self {
+        self.status_tooltip = tooltip;
         self
     }
 
@@ -541,6 +610,7 @@ impl<V: 'static> QuickSearchBar<V> {
     fn features(&self) -> QuickSearchFeatures {
         QuickSearchFeatures {
             toggles: self.options.is_some(),
+            host_toggle: self.host_toggle.is_some(),
             newline: self.on_newline.is_some(),
             navigation: self.navigation.is_some(),
             wide_label: self.wide_label,
@@ -561,9 +631,12 @@ impl<V: 'static> QuickSearchBar<V> {
         };
         let sidebar = sidebar_focus.is_some();
         let tier = if sidebar {
-            state.width.get().map_or(QuickSearchTier::Minimal, |width| {
-                sidebar_tier(width, ui_scale)
-            })
+            state
+                .measured
+                .get()
+                .map_or(QuickSearchTier::Minimal, |(width, _)| {
+                    sidebar_tier(width, ui_scale)
+                })
         } else {
             state.tier()
         };
@@ -576,6 +649,7 @@ impl<V: 'static> QuickSearchBar<V> {
             .flatten();
         let prefix = self.id_prefix.clone();
         let status = self.status;
+        let status_tooltip = self.status_tooltip.clone();
         let bar = self.render_bar(tier, theme, ui_scale, cx).w_full();
         // A tier without the in-row label shows the status under the bar;
         // not for an empty query, which would only add a line.
@@ -584,6 +658,7 @@ impl<V: 'static> QuickSearchBar<V> {
             && status != QuickSearchStatus::Empty)
             .then(|| {
                 div()
+                    .id(SharedString::from(format!("{prefix}_match_label")))
                     .px(ui_scale.px(PAD_X_PX))
                     .pt(ui_scale.px(2.0))
                     .overflow_hidden()
@@ -596,6 +671,21 @@ impl<V: 'static> QuickSearchBar<V> {
                         move || format!("{prefix}_match_label")
                     })
                     .child(status.label())
+                    // What a floating bar lies over would show through.
+                    .when(floating, |line| {
+                        line.occlude()
+                            .self_start()
+                            .max_w_full()
+                            .mt(ui_scale.px(2.0))
+                            .pb(ui_scale.px(2.0))
+                            .rounded(px(theme.radii.control))
+                            .border_1()
+                            .border_color(theme.colors.stroke.default)
+                            .bg(theme.colors.surface.raised)
+                    })
+                    .when_some(status_tooltip, |label, tooltip| {
+                        label.gitcomet_tooltip(theme, tooltip)
+                    })
             });
         let column = div()
             .flex()
@@ -621,7 +711,8 @@ impl<V: 'static> QuickSearchBar<V> {
                 canvas(
                     move |bounds, _window, cx| {
                         let width = bounds.size.width;
-                        if state.width.replace(Some(width)) == Some(width) {
+                        let measured = Some((width, features));
+                        if state.measured.replace(measured) == measured {
                             return;
                         }
                         let next = if sidebar {
@@ -735,29 +826,30 @@ impl<V: 'static> QuickSearchBar<V> {
             input,
             status,
             options,
+            host_toggle,
             on_newline,
             navigation,
             on_close,
             wide_label,
+            status_tooltip,
             ..
         } = self;
-        let has_options = options
-            .as_ref()
-            .is_some_and(|(toggles, _)| *toggles != SearchToggles::default());
+        let toggles = toggle_items(options, host_toggle);
+        let has_options = toggles.iter().any(|item| item.on);
         let layout = BarLayout::new(prefix, theme, ui_scale, sidebar);
         let w = &layout.widths;
         let mut bar = layout.input_row(tier, input, status).children(match_label);
         if tier.shows_toggles() {
-            bar = layout.append_options(bar, on_newline.clone(), options.clone(), cx);
+            bar = layout.append_options(bar, on_newline.clone(), &toggles, cx);
         }
         if tier.shows_navigation()
             && let Some(nav) = navigation.as_ref()
         {
-            bar = layout.append_navigation(bar, nav, status, wide_label, cx);
+            bar = layout.append_navigation(bar, nav, status, wide_label, status_tooltip, cx);
         }
 
         let has_menu = !tier.shows_toggles()
-            && (options.is_some() || on_newline.is_some() || navigation.is_some());
+            && (!toggles.is_empty() || on_newline.is_some() || navigation.is_some());
         // A narrow sidebar bar keeps its close in the "⋮" menu too.
         let close_in_menu = sidebar && has_menu;
         let mut menu = None;
@@ -810,7 +902,7 @@ impl<V: 'static> QuickSearchBar<V> {
                     MenuParts {
                         prefix: layout.prefix.clone(),
                         state: Rc::clone(&state),
-                        options,
+                        toggles,
                         on_newline,
                         navigation,
                         on_close: on_close.clone().filter(|_| close_in_menu),
@@ -1013,7 +1105,7 @@ impl BarLayout {
         &self,
         mut bar: Div,
         on_newline: Option<BarCallback<V>>,
-        options: Option<(SearchToggles, OptionsCallback<V>)>,
+        toggles: &[ToggleItem<V>],
         cx: &mut Context<V>,
     ) -> Div {
         let theme = self.theme;
@@ -1039,40 +1131,38 @@ impl BarLayout {
                 ),
             );
         }
-        if let Some((options, on_toggle)) = options {
-            for toggle in TOGGLES {
-                let on_toggle = on_toggle.clone();
-                bar = bar.child(
-                    Button::new(self.id(toggle.suffix), toggle.label)
-                        .borderless()
-                        .selected((toggle.get)(options))
-                        .selected_bg(self.option_selected_bg())
-                        .selection_outline(!sidebar)
-                        .on_click(theme, cx, move |this, _e, window, cx| {
-                            let mut next = options;
-                            (toggle.flip)(&mut next);
-                            on_toggle(this, next, window, cx);
-                        })
-                        .flex_none()
-                        .w(w.option_button)
-                        .h(w.row)
-                        .when(sidebar, |button| {
-                            button
-                                .min_w(px(0.0))
-                                .p_0()
-                                .h(w.option_button)
-                                .mt(((w.row - w.option_button) / 2.0).max(px(0.0)))
-                                .text_size(theme.ui_text(11.5))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(if (toggle.get)(options) {
-                                    theme.colors.sidebar.option_foreground
-                                } else {
-                                    theme.colors.sidebar.secondary
-                                })
-                        })
-                        .gitcomet_tooltip(theme, toggle.tooltip.into()),
-                );
-            }
+        for item in toggles {
+            let flip = Rc::clone(&item.flip);
+            bar = bar.child(
+                Button::new(self.id(item.toggle.suffix), item.toggle.label)
+                    .borderless()
+                    .selected(item.on)
+                    .selected_bg(self.option_selected_bg())
+                    .selection_outline(!sidebar)
+                    .on_click(theme, cx, move |this, _e, window, cx| {
+                        flip(this, window, cx);
+                    })
+                    .flex_none()
+                    .w(w.option_button)
+                    .h(w.row)
+                    .when(sidebar, |button| {
+                        button
+                            .min_w(px(0.0))
+                            .p_0()
+                            .h(w.option_button)
+                            .mt(((w.row - w.option_button) / 2.0).max(px(0.0)))
+                            .text_size(theme.ui_text(11.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if item.on {
+                                theme.colors.sidebar.option_foreground
+                            } else {
+                                theme.colors.sidebar.secondary
+                            })
+                    })
+                    .role(gpui::Role::Button)
+                    .aria_label(item.toggle.menu_label)
+                    .gitcomet_tooltip(theme, item.toggle.tooltip.into()),
+            );
         }
         bar
     }
@@ -1083,6 +1173,7 @@ impl BarLayout {
         nav: &Navigation<V>,
         status: QuickSearchStatus,
         wide_label: bool,
+        status_tooltip: Option<SharedString>,
         cx: &mut Context<V>,
     ) -> Div {
         let theme = self.theme;
@@ -1090,6 +1181,7 @@ impl BarLayout {
         let w = &self.widths;
         bar = bar.child(
             div()
+                .id(self.id("match_label"))
                 .flex_none()
                 .w(ui_scale.px(label_px(wide_label)))
                 .h(w.row)
@@ -1101,7 +1193,10 @@ impl BarLayout {
                 .text_size(theme.ui_text(12.0))
                 .text_color(status_color(status, theme))
                 .debug_selector(self.selector("match_label"))
-                .child(status.label()),
+                .child(status.label())
+                .when_some(status_tooltip, |label, tooltip| {
+                    label.gitcomet_tooltip(theme, tooltip)
+                }),
         );
         for step in MATCH_STEPS {
             let on_step = Rc::clone(&nav.on_step);
@@ -1129,48 +1224,76 @@ fn status_color(status: QuickSearchStatus, theme: AppTheme) -> gpui::Rgba {
     }
 }
 
-/// One of the three option toggles, shared by the bar and its menu.
-#[derive(Clone, Copy)]
-struct Toggle {
-    suffix: &'static str,
-    label: &'static str,
-    menu_label: &'static str,
-    tooltip: &'static str,
-    get: fn(SearchToggles) -> bool,
-    flip: fn(&mut SearchToggles),
+/// A toggle as it is drawn, in the bar and in its menu.
+struct ToggleItem<V> {
+    toggle: QuickSearchToggle,
+    on: bool,
+    flip: BarCallback<V>,
 }
 
-const TOGGLES: [Toggle; 3] = [
-    Toggle {
-        suffix: "match_case",
-        label: "Aa",
-        menu_label: "Match case",
-        tooltip: "Match case: only find text with the same upper and lower case",
-        get: |o| o.match_case,
-        flip: |o| o.match_case = !o.match_case,
-    },
-    Toggle {
-        suffix: "whole_word",
-        label: "W",
-        menu_label: "Whole word",
-        tooltip: "Whole word: only find complete words, not parts of words",
-        get: |o| o.whole_word,
-        flip: |o| o.whole_word = !o.whole_word,
-    },
-    Toggle {
-        suffix: "regex",
-        label: ".*",
-        menu_label: "Regular expression",
-        tooltip: "Regular expression: read the query as a regex pattern",
-        get: |o| o.regex,
-        flip: |o| o.regex = !o.regex,
-    },
+/// The shared option toggles: how each looks, reads and flips.
+type OptionToggle = (
+    QuickSearchToggle,
+    fn(SearchToggles) -> bool,
+    fn(&mut SearchToggles),
+);
+
+const OPTION_TOGGLES: [OptionToggle; 3] = [
+    (
+        QuickSearchToggle {
+            suffix: "match_case",
+            label: "Aa",
+            menu_label: "Match case",
+            tooltip: "Match case: only find text with the same upper and lower case",
+        },
+        |o| o.match_case,
+        |o| o.match_case = !o.match_case,
+    ),
+    (
+        QuickSearchToggle {
+            suffix: "whole_word",
+            label: "W",
+            menu_label: "Whole word",
+            tooltip: "Whole word: only find complete words, not parts of words",
+        },
+        |o| o.whole_word,
+        |o| o.whole_word = !o.whole_word,
+    ),
+    (
+        QuickSearchToggle {
+            suffix: "regex",
+            label: ".*",
+            menu_label: "Regular expression",
+            tooltip: "Regular expression: read the query as a regex pattern",
+        },
+        |o| o.regex,
+        |o| o.regex = !o.regex,
+    ),
 ];
+
+fn toggle_items<V: 'static>(
+    options: Option<(SearchToggles, OptionsCallback<V>)>,
+    host_toggle: Option<ToggleItem<V>>,
+) -> Vec<ToggleItem<V>> {
+    let shared = options.into_iter().flat_map(|(options, on_toggle)| {
+        OPTION_TOGGLES.map(|(toggle, get, flip)| {
+            let mut next = options;
+            flip(&mut next);
+            let on_toggle = Rc::clone(&on_toggle);
+            ToggleItem {
+                toggle,
+                on: get(options),
+                flip: Rc::new(move |this, window, cx| on_toggle(this, next, window, cx)),
+            }
+        })
+    });
+    shared.chain(host_toggle).collect()
+}
 
 struct MenuParts<V: 'static> {
     prefix: SharedString,
     state: Rc<QuickSearchState>,
-    options: Option<(SearchToggles, OptionsCallback<V>)>,
+    toggles: Vec<ToggleItem<V>>,
     on_newline: Option<BarCallback<V>>,
     navigation: Option<Navigation<V>>,
     on_close: Option<BarCallback<V>>,
@@ -1187,7 +1310,7 @@ fn render_menu<V: 'static>(
     let MenuParts {
         prefix,
         state,
-        options,
+        toggles,
         on_newline,
         navigation,
         on_close,
@@ -1195,27 +1318,21 @@ fn render_menu<V: 'static>(
     let id = |suffix: &str| -> SharedString { format!("{prefix}_menu_{suffix}").into() };
     let mut items: Vec<AnyElement> = Vec::new();
 
-    if let Some((options, on_toggle)) = options {
-        for toggle in TOGGLES {
-            let on_toggle = on_toggle.clone();
-            let checked = (toggle.get)(options);
-            items.push(
-                ContextMenuEntry::new(id(toggle.suffix), toggle.menu_label)
-                    .icon(if checked {
-                        ContextMenuIconSlot::Icon("icons/check.svg".into())
-                    } else {
-                        ContextMenuIconSlot::Reserved
-                    })
-                    .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
-                        let mut next = options;
-                        (toggle.flip)(&mut next);
-                        on_toggle(this, next, window, cx);
-                    })
-                    .role(gpui::Role::MenuItem)
-                    .gitcomet_tooltip(theme, toggle.tooltip.into())
-                    .into_any_element(),
-            );
-        }
+    for ToggleItem { toggle, on, flip } in toggles {
+        items.push(
+            ContextMenuEntry::new(id(toggle.suffix), toggle.menu_label)
+                .icon(if on {
+                    ContextMenuIconSlot::Icon("icons/check.svg".into())
+                } else {
+                    ContextMenuIconSlot::Reserved
+                })
+                .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
+                    flip(this, window, cx);
+                })
+                .role(gpui::Role::MenuItem)
+                .gitcomet_tooltip(theme, toggle.tooltip.into())
+                .into_any_element(),
+        );
     }
     if let Some(on_newline) = on_newline {
         let close = Rc::clone(&state);
@@ -1306,7 +1423,10 @@ mod tests {
                 MenuParts {
                     prefix: "search".into(),
                     state: QuickSearchState::new(),
-                    options: Some((SearchToggles::default(), Rc::new(|_, _, _, _| {}))),
+                    toggles: toggle_items(
+                        Some((SearchToggles::default(), Rc::new(|_, _, _, _| {}))),
+                        None,
+                    ),
                     on_newline: None,
                     navigation: None,
                     on_close: None,
@@ -1417,6 +1537,98 @@ mod tests {
         );
     }
 
+    struct Toggled {
+        bar: Rc<QuickSearchState>,
+        on: bool,
+    }
+
+    impl Render for Toggled {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let toggle = QuickSearchToggle {
+                suffix: "extra",
+                label: "+",
+                menu_label: "Extra",
+                tooltip: "Extra",
+            };
+            QuickSearchBar::<Self>::new("bar", &self.bar, QuickSearchStatus::Empty)
+                .host_toggle(toggle, self.on, |this, on, _, cx| {
+                    this.on = on;
+                    cx.notify();
+                })
+                .navigation(true, |_, _, _, _| {})
+                .wide_label(self.on)
+                .render(AppTheme::gitcomet_dark(), UiScale::from_percent(100), cx)
+        }
+    }
+
+    #[gpui::test]
+    fn a_host_toggle_flips_and_the_bar_refits_at_the_same_width(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Toggled {
+            bar: QuickSearchState::new(),
+            on: false,
+        });
+        let features = |wide_label| QuickSearchFeatures {
+            host_toggle: true,
+            navigation: true,
+            wide_label,
+            ..QuickSearchFeatures::default()
+        };
+        let scale = UiScale::from_percent(100);
+        let width = needed(QuickSearchTier::Full, features(false), scale) + px(20.0);
+        assert!(width < needed(QuickSearchTier::Full, features(true), scale));
+        let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+            let target = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(target.center(), gpui::Modifiers::default());
+            crate::test_support::refresh_and_draw(cx);
+            crate::test_support::refresh_and_draw(cx);
+        };
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |view, _| (view.on, view.bar.tier()))
+        };
+        cx.simulate_resize(gpui::size(width, px(480.0)));
+        crate::test_support::refresh_and_draw(cx);
+        crate::test_support::refresh_and_draw(cx);
+        assert_eq!(shown(cx), (false, QuickSearchTier::Full));
+        click(cx, "bar_extra");
+        assert_eq!(shown(cx), (true, QuickSearchTier::NoNavigation));
+
+        cx.simulate_resize(gpui::size(px(150.0), px(480.0)));
+        crate::test_support::refresh_and_draw(cx);
+        crate::test_support::refresh_and_draw(cx);
+        click(cx, "bar_more");
+        click(cx, "context_menu_entry_icon_Extra");
+        assert!(!shown(cx).0, "the menu has the toggle too");
+    }
+
+    struct Floating(Rc<QuickSearchState>);
+
+    impl Render for Floating {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            QuickSearchBar::<Self>::new("over", &self.0, QuickSearchStatus::NoMatches)
+                .navigation(true, |_, _, _, _| {})
+                .wide_label(true)
+                .floating()
+                .render(AppTheme::gitcomet_dark(), UiScale::from_percent(100), cx)
+        }
+    }
+
+    #[gpui::test]
+    fn the_status_under_a_floating_bar_has_a_surface(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Floating(QuickSearchState::new()));
+        cx.simulate_resize(gpui::size(px(180.0), px(480.0)));
+        crate::test_support::refresh_and_draw(cx);
+        crate::test_support::refresh_and_draw(cx);
+        assert!(cx.debug_bounds("over_next").is_none(), "the bar is narrow");
+        let raised = AppTheme::gitcomet_dark().colors.surface.raised;
+        let quads = crate::test_support::painted_control_quads(cx, "over_match_label");
+        assert!(
+            quads.iter().any(|(fill, _)| *fill == raised.into()),
+            "{quads:?}"
+        );
+    }
+
     #[test]
     fn quick_search_status_labels() {
         let label = |status: QuickSearchStatus| status.label().to_string();
@@ -1449,6 +1661,16 @@ mod tests {
         assert_eq!(stream(Some(6), 23, 4, true), "7 of 23 in 4 files");
         assert_eq!(stream(Some(6), 23, 4, false), "7 of 23+ in 4 files");
         assert_eq!(stream(None, 3, 1, true), "3 in 1 file");
+
+        let scanning = |current, total| QuickSearchStatus::Scanning {
+            current,
+            total,
+            percent: 40,
+        };
+        assert_eq!(label(scanning(None, 12)), "12+ matches, 40% searched");
+        assert_eq!(label(scanning(Some(2), 12)), "3/12+, 40% searched");
+        assert_eq!(label(scanning(None, 0)), "40% searched");
+        assert_eq!(scanning(None, 12).brief_label(), "12+, 40%");
     }
 
     #[test]
@@ -1474,6 +1696,7 @@ mod tests {
 
     const ALL: QuickSearchFeatures = QuickSearchFeatures {
         toggles: true,
+        host_toggle: false,
         newline: false,
         navigation: true,
         wide_label: false,
@@ -1525,6 +1748,21 @@ mod tests {
             quick_search_tier_for_width(full, ALL, QuickSearchTier::NoNavigation, scale),
             QuickSearchTier::NoNavigation
         );
+    }
+
+    #[test]
+    fn a_host_toggle_takes_the_room_of_one_more() {
+        let scale = UiScale::from_percent(100);
+        let more = QuickSearchFeatures {
+            host_toggle: true,
+            ..ALL
+        };
+        let one = widths(scale).option_button + scale.px(GAP_PX);
+        for tier in [QuickSearchTier::Full, QuickSearchTier::NoNavigation] {
+            assert_eq!(needed(tier, more, scale), needed(tier, ALL, scale) + one);
+        }
+        let overflow = QuickSearchTier::Overflow;
+        assert_eq!(needed(overflow, more, scale), needed(overflow, ALL, scale));
     }
 
     #[test]

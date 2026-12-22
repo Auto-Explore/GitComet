@@ -57,6 +57,7 @@ impl HistoryView {
         let worktree_cache = this.ensure_history_worktree_chips_cache();
         let selected_lane = this.history_lane_highlight().lane();
         let find_query = this.history_find_query().cloned();
+        let find_dims_other_rows = this.history_find_dims_other_rows();
 
         let Some(repo) = this.active_repo() else {
             return Vec::new();
@@ -161,7 +162,7 @@ impl HistoryView {
                             repo,
                             list_ix,
                             selected,
-                            find_query.is_some() && !selected,
+                            find_dims_other_rows && !selected,
                             summary,
                             &colors,
                             this.active_context_menu_invoker.as_ref(),
@@ -184,7 +185,7 @@ impl HistoryView {
                             graph_fade_opacity,
                             repo.id,
                             selected,
-                            find_query.is_some() && !selected,
+                            find_dims_other_rows && !selected,
                             worktree_counts,
                             cx,
                         );
@@ -253,15 +254,14 @@ impl HistoryView {
                         .and_then(|worktrees| worktrees.nodes.get(&commit.id))
                         .cloned()
                         .unwrap_or_default();
-                    let (find_dimmed, find_highlights) =
-                        crate::view::panes::history::find::history_find_row_marks(
-                            find_query.as_ref(),
-                            commit,
-                            selected,
-                            base_row_vm.summary.as_ref(),
-                            base_row_vm.author.as_ref(),
-                            short_sha.as_ref(),
-                        );
+                    let (find_dimmed, find_highlights) = this.history_find_marks(
+                        find_query.as_ref(),
+                        commit,
+                        selected,
+                        base_row_vm.summary.as_ref(),
+                        base_row_vm.author.as_ref(),
+                        short_sha.as_ref(),
+                    );
                     let row = history_table_row(
                         theme,
                         ui_scale,

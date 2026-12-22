@@ -4,7 +4,7 @@
 # admit new code: split the function, name the import, or use the typed path.
 clock-calls gitcomet-core 10 -
 clock-calls gitcomet-git-gix 57 -
-clock-calls gitcomet-state 56 -
+clock-calls gitcomet-state 55 -
 clock-calls gitcomet-ui-gpui 72 a Refresh click joins the refresh its window activation started
 diff-renderer-refs gitcomet-ui-gpui 1632 -
 enum-variants gitcomet-state::Effect 77 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; tab sweep: the batched read of unselected tabs
@@ -223,4 +223,4 @@ struct-fields gitcomet-ui-gpui::DiffRenderer 335 The renderer tracks its panel p
 struct-fields gitcomet-ui-gpui::GitCometView 166 -
 upward-refs gitcomet-ui-gpui::panes->panels 3 -
 upward-refs gitcomet-ui-gpui::rows->panels 1 -
-upward-refs gitcomet-ui-gpui::rows->panes 27 -
+upward-refs gitcomet-ui-gpui::rows->panes 26 -

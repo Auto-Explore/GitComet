@@ -5,8 +5,9 @@
 use super::indexed_graph::IndexedGraph;
 use super::*;
 use components::QuickSearchStatus;
-use gitcomet_core::history_find::HistoryFindQuery;
-use gitcomet_core::history_index::HistoryIndex;
+use gitcomet_core::error::ErrorKind;
+use gitcomet_core::history_find::{HistoryFindQuery, HistoryFindTarget};
+use gitcomet_core::history_index::{HistoryIndex, HistoryProjection};
 use gitcomet_core::text_search::TextSearchOptions;
 use gitcomet_state::history_find::{HistoryFindMsg, HistoryMatchRows};
 use std::collections::VecDeque;
@@ -29,6 +30,9 @@ pub(in crate::view) struct HistoryFind {
     pub(in crate::view) open: bool,
     /// Match case, whole word and regex, for this session.
     options: TextSearchOptions,
+    /// Whether the text is searched in the commits or in what they changed,
+    /// for this session.
+    target: HistoryFindTarget,
     /// The query as typed, `None` when blank. It may be an invalid regex,
     /// which is shown as such but never searched for.
     query: Option<HistoryFindQuery>,
@@ -44,6 +48,8 @@ pub(in crate::view) struct HistoryFind {
     /// The answer from the list this one replaced (a fetch, a commit), moved
     /// onto its rows and shown until the same query is answered over it.
     carried: Option<CarriedMatches>,
+    /// What rows are dimmed by while changed lines are searched.
+    lines: ChangedLineAnswers,
     /// Running while the user is still typing; see [`HISTORY_FIND_SETTLE_MS`].
     settling: Option<gpui::Task<()>>,
     #[cfg(test)]
@@ -97,6 +103,54 @@ struct CarriedMatches {
     stashes_rev: u64,
     graph: FindIdentity<IndexedGraph>,
     matches: Rc<FindMatches>,
+}
+
+/// Rows show nothing of a changed line, so only a search's answer says which
+/// ones to dim. It is looked up by commit id in the list it was made on.
+#[derive(Default)]
+struct ChangedLineAnswers {
+    current: Option<ChangedLineAnswer>,
+    /// A scan that starts over (a new index, an interruption, a changed stash
+    /// list) keeps the answer before it for the rows it has not reached.
+    before: Option<ChangedLineAnswer>,
+}
+
+struct ChangedLineAnswer {
+    /// Identifies the scan (see `HistoryFindState::generation`).
+    generation: u64,
+    projection: HistoryProjection,
+    matches: Rc<FindMatches>,
+}
+
+impl ChangedLineAnswer {
+    /// Whether `id` matched, `None` when this scan had not reached it.
+    fn matched(&self, id: &str) -> Option<bool> {
+        let row = self.projection.position(id)?;
+        (row < self.matches.searched_to).then(|| self.matches.visible.rank(row).is_some())
+    }
+}
+
+impl ChangedLineAnswers {
+    fn update(&mut self, next: ChangedLineAnswer) {
+        let done = next.matches.complete && next.matches.failed.is_none();
+        if let Some(old) = self.current.replace(next)
+            && self.current.as_ref().unwrap().generation != old.generation
+            && self
+                .before
+                .as_ref()
+                .is_none_or(|before| before.matches.searched_to <= old.matches.searched_to)
+        {
+            self.before = Some(old);
+        }
+        if done {
+            self.before = None;
+        }
+    }
+
+    fn is_known_miss(&self, id: &str) -> bool {
+        let answers = self.current.iter().chain(&self.before);
+        answers.filter_map(|answer| answer.matched(id)).next() == Some(false)
+    }
 }
 
 /// Most matches moved onto a replacement list, one lookup each on the UI
@@ -176,8 +230,17 @@ pub(in crate::view) struct FindMatches {
     pub(in crate::view) complete: bool,
     /// The store has not answered this query yet.
     pub(in crate::view) pending: bool,
-    /// The scan stopped on an error; `visible` holds what it found first.
-    pub(in crate::view) failed: bool,
+    /// Why the scan stopped; `visible` holds what it found first.
+    pub(super) failed: Option<FindFailure>,
+    /// Every visible row before this one was searched.
+    pub(super) searched_to: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum FindFailure {
+    /// A partial clone lacks contents the search has to read.
+    MissingContents,
+    Other,
 }
 
 /// Most highlighted matches per cell, as in the sidebar searches.
@@ -299,6 +362,20 @@ pub(in crate::view) fn history_find_detail_highlights(
         .then_some(highlights)
 }
 
+fn find_placeholder(target: HistoryFindTarget) -> &'static str {
+    match target {
+        HistoryFindTarget::Commits => "Find commits",
+        HistoryFindTarget::ChangedLines => "Find changed lines",
+    }
+}
+
+const CHANGED_LINES_TOGGLE: components::QuickSearchToggle = components::QuickSearchToggle {
+    suffix: "changed_lines",
+    label: "±",
+    menu_label: "Search changed lines",
+    tooltip: "Search changed lines: find commits by the lines they added or removed",
+};
+
 impl HistoryView {
     pub(in crate::view) fn history_find_is_open(&self) -> bool {
         self.find.as_ref().is_some_and(|find| find.open)
@@ -339,7 +416,7 @@ impl HistoryView {
             let input = cx.new(|cx| {
                 components::TextInput::new(
                     components::TextInputOptions {
-                        placeholder: "Find commits".into(),
+                        placeholder: find_placeholder(HistoryFindTarget::default()).into(),
                         chrome: components::TextInputChrome::None,
                         ..Default::default()
                     },
@@ -354,11 +431,13 @@ impl HistoryView {
                 bar: components::QuickSearchState::new(),
                 open: false,
                 options: TextSearchOptions::default(),
+                target: HistoryFindTarget::default(),
                 query: None,
                 jump_to_first: false,
                 requested: None,
                 matches: None,
                 carried: None,
+                lines: ChangedLineAnswers::default(),
                 steps: VecDeque::new(),
                 settling: None,
                 #[cfg(test)]
@@ -396,6 +475,7 @@ impl HistoryView {
         find.jump_to_first = false;
         find.matches = None;
         find.carried = None;
+        find.lines = ChangedLineAnswers::default();
         find.settling = None;
         find.steps.clear();
         // Unlike pausing the search, closing frees every repo's commit text.
@@ -462,7 +542,8 @@ impl HistoryView {
         let Some(find) = self.find.as_mut() else {
             return;
         };
-        find.query = HistoryFindQuery::new(text, find.options);
+        find.query =
+            HistoryFindQuery::new(text, find.options).map(|query| query.with_target(find.target));
         find.jump_to_first = jump_to_first
             && find
                 .query
@@ -470,23 +551,29 @@ impl HistoryView {
                 .is_some_and(|query| query.regex_error().is_none());
         find.matches = None;
         find.carried = None;
+        find.lines = ChangedLineAnswers::default();
         find.steps.clear();
     }
 
-    /// A toggle was clicked: search again with `options` at once, selecting
-    /// the first match as a query edit would, and keep typing in the input.
-    fn set_history_find_options(
+    /// A toggle was clicked: search again at once, selecting the first match
+    /// as a query edit would, and keep typing in the input.
+    fn set_history_find_toggles(
         &mut self,
         options: TextSearchOptions,
+        target: HistoryFindTarget,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(find) = self.find.as_mut().filter(|find| find.open) else {
             return;
         };
-        if find.options != options {
+        if (find.options, find.target) != (options, target) {
             find.options = options;
+            find.target = target;
             find.settling = None;
+            find.input.update(cx, |input, cx| {
+                input.set_placeholder(find_placeholder(target), cx);
+            });
             let text = find.input.read(cx).text().to_owned();
             self.set_history_find_query(&text, true);
         }
@@ -575,7 +662,7 @@ impl HistoryView {
         let mut moved = false;
         if self.find.as_ref().is_some_and(|find| find.jump_to_first)
             && let Some(matches) = self.history_find_matches()
-            && (!matches.visible.is_empty() || (matches.complete && !matches.failed))
+            && (!matches.visible.is_empty() || (matches.complete && matches.failed.is_none()))
         {
             if let Some(first) = matches.visible.first() {
                 moved = self.select_history_find_match(first, cx);
@@ -611,6 +698,7 @@ impl HistoryView {
         if let Some(find) = self.find.as_mut() {
             find.matches = None;
             find.carried = None;
+            find.lines = ChangedLineAnswers::default();
             find.settling = None;
         }
     }
@@ -633,8 +721,15 @@ impl HistoryView {
             let projection = &shown.graph.projection;
             let results = &repo.history_state.find;
             let find = self.find.as_mut()?;
+            // Searching changed lines takes long: what it finds past the
+            // carried answer is shown before it is done.
+            let caught_up = find.target == HistoryFindTarget::ChangedLines
+                && find
+                    .carried
+                    .as_ref()
+                    .is_some_and(|carried| results.searched_to >= carried.matches.searched_to);
             let answered = results.is_for(&query, &projection.index, shown.key.stashes_rev)
-                && (results.done || results.error.is_some());
+                && (results.done || results.error.is_some() || caught_up);
             if answered {
                 find.carried = None;
             } else if let Some(carried) = find.carried.as_ref().filter(|carried| {
@@ -663,9 +758,20 @@ impl HistoryView {
             let matches = Rc::new(FindMatches {
                 visible: VisibleRows::Indexed(results.visible.clone()),
                 complete: results.done || results.error.is_some(),
-                failed: results.error.is_some(),
+                failed: results.error.as_ref().map(|error| match error.kind() {
+                    ErrorKind::MissingObject => FindFailure::MissingContents,
+                    _ => FindFailure::Other,
+                }),
                 pending: false,
+                searched_to: results.searched_to,
             });
+            if find.target == HistoryFindTarget::ChangedLines {
+                find.lines.update(ChangedLineAnswer {
+                    generation: results.generation(),
+                    projection: projection.clone(),
+                    matches: matches.clone(),
+                });
+            }
             find.matches = Some((key, matches.clone()));
             return Some(matches);
         }
@@ -680,11 +786,20 @@ impl HistoryView {
             .history_cache
             .as_ref()
             .filter(|cache| cache.base.request.repo_id == repo_id)?;
+        let index_is_coming =
+            repo.history_state.log_snapshot.is_some() && repo.history_state.indexed.error.is_none();
+        if query.target() == HistoryFindTarget::ChangedLines {
+            // The loaded page alone would answer for too few commits.
+            return Some(Rc::new(FindMatches {
+                pending: index_is_coming,
+                complete: !index_is_coming,
+                failed: (!index_is_coming).then_some(FindFailure::Other),
+                ..FindMatches::default()
+            }));
+        }
         // The page answers for the whole history only when nothing is behind
         // it, or when no index is coming to search the rest.
-        let complete = cache.page.next_cursor.is_none()
-            || repo.history_state.log_snapshot.is_none()
-            || repo.history_state.indexed.error.is_some();
+        let complete = cache.page.next_cursor.is_none() || !index_is_coming;
         let key = FindMatchesKey::Paged {
             repo_id,
             query: query.clone(),
@@ -765,7 +880,7 @@ impl HistoryView {
             })
             .filter(|matches| {
                 !matches.pending
-                    && !matches.failed
+                    && matches.failed.is_none()
                     && (matches.complete || !matches.visible.is_empty())
                     && matches.visible.len() <= HISTORY_FIND_CARRY_LIMIT
             });
@@ -787,6 +902,7 @@ impl HistoryView {
                 // New commits have not been searched yet.
                 matches: Rc::new(FindMatches {
                     visible: VisibleRows::Local(visible),
+                    searched_to: answer.searched_to,
                     ..FindMatches::default()
                 }),
             }
@@ -832,7 +948,7 @@ impl HistoryView {
         }
         if self
             .history_find_matches()
-            .is_some_and(|matches| matches.failed && matches.visible.is_empty())
+            .is_some_and(|matches| matches.failed.is_some() && matches.visible.is_empty())
         {
             // Enter explicitly retries a failed read; renders never retry it
             // on their own. Partial results remain navigable after a failure.
@@ -935,28 +1051,90 @@ impl HistoryView {
         if query.regex_error().is_some() {
             return QuickSearchStatus::InvalidRegex;
         }
-        // No matches without a loaded list or an answer from the store. The
-        // scan reports only once it has matches or is done, so an empty,
-        // unfinished result has not answered yet either.
+        let lines = query.target() == HistoryFindTarget::ChangedLines;
+        // No matches without a loaded list or an answer from the store. An
+        // empty, unfinished result has not answered yet either, unless it says
+        // how far it is.
         let answered = self.history_find_matches().filter(|matches| {
-            !matches.pending && (!matches.visible.is_empty() || matches.complete)
+            !matches.pending
+                && (!matches.visible.is_empty()
+                    || matches.complete
+                    || lines && matches.searched_to > 0)
         });
         let Some(matches) = answered else {
             return QuickSearchStatus::Searching;
         };
-        if matches.failed {
+        let current = self
+            .history_find_selected_visible_ix()
+            .and_then(|selected| matches.visible.rank(selected));
+        let total = matches.visible.len();
+        if matches.failed.is_some() {
             QuickSearchStatus::Failed
-        } else if matches.visible.is_empty() {
+        } else if lines && !matches.complete {
+            QuickSearchStatus::Scanning {
+                current,
+                total,
+                percent: self.history_find_percent(matches.searched_to),
+            }
+        } else if total == 0 {
             QuickSearchStatus::NoMatches
         } else {
             QuickSearchStatus::Position {
-                current: self
-                    .history_find_selected_visible_ix()
-                    .and_then(|selected| matches.visible.rank(selected)),
-                total: matches.visible.len(),
+                current,
+                total,
                 complete: matches.complete,
             }
         }
+    }
+
+    /// Never 100 for a search that still runs.
+    fn history_find_percent(&self, searched_to: usize) -> u8 {
+        let rows = self
+            .indexed
+            .presentation
+            .as_ref()
+            .map_or(0, |shown| shown.graph.projection.len());
+        (searched_to * 100 / rows.max(1)).min(99) as u8
+    }
+
+    /// What the label has no room for. A search that could not read every
+    /// commit must not look like one that found all there is.
+    pub(in crate::view) fn history_find_status_tooltip(&mut self) -> Option<SharedString> {
+        let failed = self.history_find_matches()?.failed;
+        (failed == Some(FindFailure::MissingContents)).then(|| {
+            "Some file contents are not in this partial clone, \
+             so not every commit could be searched."
+                .into()
+        })
+    }
+
+    /// Whether the uncommitted and worktree rows fade. They show no text a
+    /// commit search could match, while changed lines were never looked for
+    /// in them.
+    pub(in crate::view) fn history_find_dims_other_rows(&self) -> bool {
+        self.history_find_query()
+            .is_some_and(|query| query.target() == HistoryFindTarget::Commits)
+    }
+
+    /// How a commit row is marked: as [`history_find_row_marks`] says, but for
+    /// changed lines it fades once it was searched and changed no matching line.
+    pub(in crate::view) fn history_find_marks(
+        &self,
+        query: Option<&HistoryFindQuery>,
+        commit: &Commit,
+        selected: bool,
+        summary: &str,
+        author: &str,
+        short_sha: &str,
+    ) -> (bool, Option<HistoryFindHighlights>) {
+        if query.is_none_or(|query| query.target() == HistoryFindTarget::Commits) {
+            return history_find_row_marks(query, commit, selected, summary, author, short_sha);
+        }
+        let known_miss = self
+            .find
+            .as_ref()
+            .is_some_and(|find| find.lines.is_known_miss(commit.id.as_ref()));
+        (known_miss && !selected, None)
     }
 
     pub(super) fn render_history_find(
@@ -966,7 +1144,9 @@ impl HistoryView {
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let find = self.find.as_ref().filter(|find| find.open)?;
-        let (input, options, bar) = (find.input.clone(), find.options, find.bar.clone());
+        let (input, bar) = (find.input.clone(), find.bar.clone());
+        let (options, target) = (find.options, find.target);
+        let lines = target == HistoryFindTarget::ChangedLines;
         let theme = AppTheme::current(cx);
         let ui_scale =
             ui_scale::UiScale::from_percent(self.ui_scale_percent).with_appearance(theme.metrics);
@@ -978,7 +1158,20 @@ impl HistoryView {
         let panel = components::QuickSearchBar::<Self>::new("history_find", &bar, status)
             .floating()
             .input(input)
-            .options(options, Self::set_history_find_options)
+            .options(options, move |this, options, window, cx| {
+                this.set_history_find_toggles(options, target, window, cx);
+            })
+            .host_toggle(CHANGED_LINES_TOGGLE, lines, move |this, on, window, cx| {
+                let target = if on {
+                    HistoryFindTarget::ChangedLines
+                } else {
+                    HistoryFindTarget::Commits
+                };
+                this.set_history_find_toggles(options, target, window, cx);
+            })
+            // For either search, so the toggle stays under the pointer.
+            .wide_label(true)
+            .status_tooltip(self.history_find_status_tooltip())
             .navigation(can_step, |this, forward, window, cx| {
                 this.history_find_step(forward, cx);
                 this.focus_history_find_input(window, cx);

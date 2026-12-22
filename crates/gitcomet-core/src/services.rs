@@ -700,6 +700,30 @@ pub enum SafePushAfterCommitDecision {
     },
 }
 
+/// The parents a commit's lines are compared with.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParentComparison {
+    /// A merge matches only by lines no parent accounts for.
+    EveryParent,
+    /// A stash, whose other parents hold its index and its untracked files.
+    FirstParent,
+}
+
+/// Whether a commit added or removed a line the query matches.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChangedLineMatch {
+    Match,
+    NoMatch,
+    /// Its parent is beyond a shallow clone's boundary, until that moves.
+    NothingToCompare,
+}
+
+/// One running search of [`GitRepository::changed_line_search`].
+pub trait ChangedLineSearch {
+    fn matches(&mut self, commit: &CommitId, compare: ParentComparison)
+    -> Result<ChangedLineMatch>;
+}
+
 /// Backend operations, including optional capabilities with conservative defaults.
 ///
 /// Cancellable methods take the caller's token explicitly. Implementations that
@@ -1303,6 +1327,19 @@ pub trait GitRepository: Send + Sync {
     fn topologically_order_commits(&self, _ids: &[CommitId]) -> Result<Vec<CommitId>> {
         Err(Error::new(ErrorKind::Unsupported(
             "topological commit ordering is not implemented for this backend",
+        )))
+    }
+    /// Reads what commits changed, for a [`HistoryFindTarget::ChangedLines`]
+    /// query. The search keeps what it read for that one query.
+    ///
+    /// [`HistoryFindTarget::ChangedLines`]: crate::history_find::HistoryFindTarget::ChangedLines
+    fn changed_line_search<'repo>(
+        &'repo self,
+        _query: &crate::history_find::HistoryFindQuery,
+        _cancellation: &CancellationToken,
+    ) -> Result<Box<dyn ChangedLineSearch + 'repo>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "searching changed lines is not implemented for this backend",
         )))
     }
     fn recent_commit_messages(&self, _limit: usize) -> Result<Vec<RecentCommitMessage>> {

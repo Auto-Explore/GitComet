@@ -20,6 +20,38 @@ pub(crate) struct CommitStatsScratch {
     new: Vec<u8>,
 }
 
+pub(crate) enum StatsBlob {
+    Loaded,
+    /// Not a blob, or over the size cap.
+    LeftOut,
+    /// Not in this repository, as in a partial clone.
+    Missing,
+}
+
+/// Loads a blob into `buf`, unless it is too large to compare line by line.
+pub(crate) fn read_stats_blob(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+    buf: &mut Vec<u8>,
+) -> Result<StatsBlob> {
+    let failed = |error: &dyn std::fmt::Display| {
+        Error::new(ErrorKind::Backend(format!("read file version: {error}")))
+    };
+    buf.clear();
+    // The header is cheap; inflating a multi-megabyte blob only to discard it
+    // against the size cap was the dominant cost for large files.
+    let Some(header) = repo.try_find_header(id).map_err(|e| failed(&e))? else {
+        return Ok(StatsBlob::Missing);
+    };
+    if header.kind() != gix::object::Kind::Blob
+        || header.size() > COMMIT_STATS_MAX_BLOB_BYTES as u64
+    {
+        return Ok(StatsBlob::LeftOut);
+    }
+    repo.objects.find_blob(&id, buf).map_err(|e| failed(&e))?;
+    Ok(StatsBlob::Loaded)
+}
+
 /// Loads one side's blob into `buf`. `false` means the side cannot be diffed
 /// (not a blob, over the size cap, or unreadable). An absent side leaves `buf`
 /// empty, which diffs as empty content.
@@ -33,17 +65,7 @@ pub(crate) fn read_commit_stats_blob(
         // No blob on this side (pure addition/deletion) diffs as empty content.
         return true;
     };
-    // The header is cheap; inflating a multi-megabyte blob only to discard it
-    // against the size cap was the dominant cost for large files.
-    let Ok(header) = repo.find_header(id) else {
-        return false;
-    };
-    if header.kind() != gix::object::Kind::Blob
-        || header.size() > COMMIT_STATS_MAX_BLOB_BYTES as u64
-    {
-        return false;
-    }
-    repo.objects.find_blob(&id, buf).is_ok()
+    matches!(read_stats_blob(repo, id, buf), Ok(StatsBlob::Loaded))
 }
 
 pub(crate) fn commit_stats_looks_binary(bytes: &[u8]) -> bool {

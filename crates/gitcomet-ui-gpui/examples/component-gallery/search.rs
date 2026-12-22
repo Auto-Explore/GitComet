@@ -22,8 +22,9 @@ enum Placement {
 pub struct Search {
     query: Entity<TextInput>,
     bar: Rc<QuickSearchState>,
-    examples: [Rc<QuickSearchState>; 3],
+    examples: [Rc<QuickSearchState>; 4],
     options: SearchToggles,
+    changed_lines: bool,
     placement: Placement,
     open: bool,
     matches: Vec<Range<usize>>,
@@ -62,6 +63,7 @@ impl Search {
             bar: QuickSearchState::new(),
             examples: Default::default(),
             options: SearchToggles::default(),
+            changed_lines: false,
             placement: Placement::Docked,
             open: true,
             matches: Vec::new(),
@@ -159,6 +161,19 @@ impl Search {
                 this.search(cx);
                 window.focus(&this.query.read(cx).focus_handle(), cx);
             })
+            .host_toggle(
+                QuickSearchToggle {
+                    suffix: "changed_lines",
+                    label: "±",
+                    menu_label: "Search changed lines",
+                    tooltip: "A toggle of the host's own, after the shared ones",
+                },
+                self.changed_lines,
+                |this, on, _, cx| {
+                    this.changed_lines = on;
+                    cx.notify();
+                },
+            )
             .navigation(!self.matches.is_empty(), Self::step)
             .on_close(Self::close);
         let bar = match self.placement {
@@ -223,6 +238,14 @@ impl Render for Search {
                     complete: false,
                 },
             ),
+            (
+                "scanning",
+                QuickSearchStatus::Scanning {
+                    current: Some(2),
+                    total: 12,
+                    percent: 40,
+                },
+            ),
             ("failed", QuickSearchStatus::Failed),
         ];
         let examples =
@@ -242,6 +265,6 @@ impl Render for Search {
                 );
         column()
             .child(section(theme, "QuickSearchBar", "Search the excerpt, try whole words or an invalid regex, then change placement to inspect overflow controls.", demo))
-            .child(section(theme, "Search status", "Static examples show a pending search, partial results across files and a failed search.", examples))
+            .child(section(theme, "Search status", "Static examples show a pending search, partial results across files, a search that says how far it is and a failed search.", examples))
     }
 }

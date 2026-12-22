@@ -1367,6 +1367,14 @@ impl GitRepository for GixRepo {
         self.topologically_order_commits_impl(ids)
     }
 
+    fn changed_line_search<'repo>(
+        &'repo self,
+        query: &gitcomet_core::history_find::HistoryFindQuery,
+        cancellation: &CancellationToken,
+    ) -> Result<Box<dyn gitcomet_core::services::ChangedLineSearch + 'repo>> {
+        Ok(self.changed_line_search_impl(query, cancellation))
+    }
+
     fn recent_commit_messages(&self, limit: usize) -> Result<Vec<RecentCommitMessage>> {
         let _operation = self.operation_lease()?;
         self.recent_commit_messages_impl(limit)
