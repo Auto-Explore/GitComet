@@ -705,9 +705,15 @@ impl ConversionLease {
     }
 }
 
+// Both leases are also dropped while their holder unwinds, where a second
+// panic would abort the process.
 impl Drop for OperationLease {
     fn drop(&mut self) {
-        let mut state = self.lifecycle.state.lock().expect("repository lifecycle");
+        let mut state = self
+            .lifecycle
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         state.active -= 1;
         self.lifecycle.idle.notify_all();
     }
@@ -718,7 +724,7 @@ impl Drop for ConversionLease {
         self.0
             .state
             .lock()
-            .expect("repository lifecycle")
+            .unwrap_or_else(|error| error.into_inner())
             .converting = false;
         self.0.idle.notify_all();
     }
@@ -727,6 +733,38 @@ impl Drop for ConversionLease {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leases_release_a_lifecycle_whose_lock_is_poisoned() {
+        let directory = tempfile::tempdir().unwrap();
+        let lifecycle = Arc::new(RepositoryLifecycle::default());
+        let operation = lifecycle
+            .begin(0, OperationLock::acquire(directory.path()).unwrap())
+            .unwrap();
+        let poisoner = lifecycle.clone();
+        std::thread::spawn(move || {
+            let _state = poisoner.state.lock().unwrap();
+            panic!("poison the lifecycle's lock");
+        })
+        .join()
+        .unwrap_err();
+        assert!(lifecycle.state.is_poisoned());
+
+        drop(operation);
+        let read = |lifecycle: &RepositoryLifecycle| {
+            let state = lifecycle.state.lock().unwrap_or_else(|e| e.into_inner());
+            (state.active, state.converting)
+        };
+        assert_eq!(read(&lifecycle), (0, false));
+
+        lifecycle
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .converting = true;
+        drop(ConversionLease(lifecycle.clone()));
+        assert_eq!(read(&lifecycle), (0, false));
+    }
 
     #[test]
     fn released_lease_unlocks_even_while_a_duplicated_file_description_remains() {
