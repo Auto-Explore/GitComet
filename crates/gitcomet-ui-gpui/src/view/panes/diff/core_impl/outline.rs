@@ -283,21 +283,29 @@ pub(super) fn compute_resolved_outline_computation_from_projection(
         }
     }
 
-    let mut meta = Vec::with_capacity(output_line_count);
-    for line_ix in 0..output_line_count {
-        let line = projection
-            .line_text(marker_segments, line_ix)
-            .unwrap_or(std::borrow::Cow::Borrowed(""));
-        let (source, input_line) = source_lookup
-            .get(line.as_ref())
+    let source_of = |line: &str| {
+        source_lookup
+            .get(line)
             .copied()
-            .unwrap_or((conflict_resolver::ResolvedLineSource::Manual, None));
-        meta.push(conflict_resolver::ResolvedLineMeta {
+            .unwrap_or((conflict_resolver::ResolvedLineSource::Manual, None))
+    };
+    let (unread_source, unread_input_line) = source_of("");
+    let mut meta: Vec<_> = (0..output_line_count)
+        .map(|line_ix| conflict_resolver::ResolvedLineMeta {
             output_line: u32::try_from(line_ix).unwrap_or(u32::MAX),
-            source,
-            input_line,
-        });
-    }
+            source: unread_source,
+            input_line: unread_input_line,
+        })
+        .collect();
+    // The output is read in one walk: a lookup per line rescans a large
+    // fragment from its nearest checkpoint each time.
+    projection.for_each_line_text_in_range(
+        marker_segments,
+        0..output_line_count,
+        |line_ix, line| {
+            (meta[line_ix].source, meta[line_ix].input_line) = source_of(line);
+        },
+    );
     apply_conflict_choice_provenance_hints_for_ranges(
         &mut meta,
         marker_segments,
@@ -307,23 +315,25 @@ pub(super) fn compute_resolved_outline_computation_from_projection(
 
     let mut sources_index = FxHashSet::default();
     sources_index.reserve(meta.len());
-    for (line_ix, line_meta) in meta.iter().enumerate() {
-        if line_meta.source == conflict_resolver::ResolvedLineSource::Manual {
-            continue;
-        }
-        let Some(line_no) = line_meta.input_line else {
-            continue;
-        };
-        let Some(line) = projection.line_text(marker_segments, line_ix) else {
-            continue;
-        };
-        sources_index.insert(conflict_resolver::SourceLineKey::new(
-            view_mode,
-            line_meta.source,
-            line_no,
-            line.as_ref(),
-        ));
-    }
+    projection.for_each_line_text_in_range(
+        marker_segments,
+        0..output_line_count,
+        |line_ix, line| {
+            let line_meta = &meta[line_ix];
+            if line_meta.source == conflict_resolver::ResolvedLineSource::Manual {
+                return;
+            }
+            let Some(line_no) = line_meta.input_line else {
+                return;
+            };
+            sources_index.insert(conflict_resolver::SourceLineKey::new(
+                view_mode,
+                line_meta.source,
+                line_no,
+                line,
+            ));
+        },
+    );
 
     ResolvedOutlineComputation {
         output_line_count,
