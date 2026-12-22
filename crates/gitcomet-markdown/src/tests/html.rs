@@ -1159,3 +1159,35 @@ fn rows_split_by_html_leave_no_edge_spaces() {
     let doc = parse("Some text <p>x</p> more\n");
     assert_eq!(row_texts(&doc), vec!["Some text", "x", "more"]);
 }
+
+fn code_lines(source: &str) -> Vec<String> {
+    parse(source)
+        .rows
+        .iter()
+        .filter(|row| matches!(row.kind, MarkdownPreviewRowKind::CodeLine { .. }))
+        .map(|row| row.text.to_string())
+        .collect()
+}
+
+#[test]
+fn html_preformatted_block_ends_at_its_closing_tag_in_any_case() {
+    // Upper case, and whitespace before the `>`.
+    assert_eq!(code_lines("<PRE>one\ntwo</PRE>\n"), ["one", "two"]);
+    assert_eq!(code_lines("<pre>one</pre >\n"), ["one"]);
+    // A longer tag name that starts the same way does not end the block.
+    assert_eq!(code_lines("<pre>a </prefix> b</pre>\n"), ["a </prefix> b"]);
+    // The code wrapper's closing tag is dropped in any case, and only there.
+    assert_eq!(
+        code_lines("<pre><code>x</CODE></pre>\n<pre><code>y</code>  \n</pre>\n"),
+        ["x", "y"]
+    );
+    assert_eq!(code_lines("<pre><code>a</code>b</pre>\n"), ["a</code>b"]);
+}
+
+#[test]
+fn a_tab_in_a_table_cell_becomes_a_space() {
+    let doc = parse("| a | b |\n| - | - |\n| one\ttwo\tthree | `x\ty` |\n");
+    let body = doc.rows.last().expect("a body row");
+    assert!(body.text.contains("one two three"), "{:?}", body.text);
+    assert!(body.text.contains("x y"), "{:?}", body.text);
+}
