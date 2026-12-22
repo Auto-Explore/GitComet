@@ -590,17 +590,16 @@ fn bytes_to_text_preserving_utf8_escapes_truncated_multibyte_tail() {
 
 #[test]
 fn owned_bytes_become_the_same_text_as_borrowed_ones() {
-    for input in [
-        &b""[..],
-        "cafe 日本語\n".as_bytes(),
-        b"ok \xff\xfe tail",
-        b"snowman \xe2\x98",
-        b"\x80 leading",
+    for (input, expected) in [
+        (&b""[..], ""),
+        ("cafe 日本語\n".as_bytes(), "cafe 日本語\n"),
+        (b"ok \xff\xfe tail", r"ok \xff\xfe tail"),
+        (b"snowman \xe2\x98", r"snowman \xe2\x98"),
+        (b"\x80 leading", r"\x80 leading"),
+        (b"\xe2\x82middle\xf0\x9f\x92", r"\xe2\x82middle\xf0\x9f\x92"),
     ] {
-        assert_eq!(
-            text_from_bytes_preserving_utf8(input.to_vec()),
-            bytes_to_text_preserving_utf8(input)
-        );
+        assert_eq!(text_from_bytes_preserving_utf8(input.to_vec()), expected);
+        assert_eq!(bytes_to_text_preserving_utf8(input), expected);
     }
 }
 
