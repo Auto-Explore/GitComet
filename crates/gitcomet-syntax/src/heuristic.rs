@@ -1252,7 +1252,13 @@ fn yaml_heuristic_key_end(bytes: &[u8], start: usize) -> Option<usize> {
     {
         end += 1;
     }
-    (end > start && bytes.get(end) == Some(&b':')).then_some(end)
+    // A colon ends a key only before a space or the end of the line;
+    // `https://host` and `8080:80` are one scalar.
+    let ends_a_key = bytes.get(end) == Some(&b':')
+        && bytes
+            .get(end + 1)
+            .is_none_or(|next| next.is_ascii_whitespace());
+    (end > start && ends_a_key).then_some(end)
 }
 
 fn yaml_heuristic_key_context(bytes: &[u8], key_start: usize) -> bool {
@@ -1350,21 +1356,59 @@ fn yaml_heuristic_is_plain_number(bytes: &[u8]) -> bool {
     saw_digit
 }
 
-fn yaml_heuristic_emit_mapping_value_tokens(
+/// Whether a list item is one scalar. A mapping entry, a nested item, a flow
+/// collection and an anchored or tagged node have structure of their own.
+fn yaml_heuristic_item_is_scalar(item: &[u8]) -> bool {
+    let nested = item.first() == Some(&b'-') && item.get(1).is_none_or(u8::is_ascii_whitespace);
+    !nested
+        && !matches!(
+            item.first(),
+            Some(b'[' | b'{' | b'&' | b'*' | b'!' | b'?') | None
+        )
+        && !item.ends_with(b":")
+        && !item
+            .windows(2)
+            .any(|pair| pair[0] == b':' && pair[1].is_ascii_whitespace())
+}
+
+/// Emits a list item's dash, and its value when the item is one scalar.
+/// Returns where the line goes on.
+fn yaml_heuristic_emit_list_item_tokens(
     text: &str,
     bytes: &[u8],
-    colon_ix: usize,
+    dash_ix: usize,
     allow_backtick_strings: bool,
     tokens: &mut Vec<SyntaxToken>,
 ) -> usize {
-    let value_start = yaml_heuristic_value_start(bytes, colon_ix);
+    tokens.push(SyntaxToken {
+        range: dash_ix..dash_ix.saturating_add(1),
+        kind: SyntaxTokenKind::Punctuation,
+    });
+    let item_start = yaml_heuristic_value_start(bytes, dash_ix);
+    let item_end = yaml_heuristic_value_end(bytes, item_start);
+    if item_start < item_end && yaml_heuristic_item_is_scalar(&bytes[item_start..item_end]) {
+        yaml_heuristic_emit_value_tokens(text, bytes, dash_ix, allow_backtick_strings, tokens)
+    } else {
+        dash_ix.saturating_add(1)
+    }
+}
+
+/// Emits the value after a mapping colon or a list dash at `indicator_ix`.
+fn yaml_heuristic_emit_value_tokens(
+    text: &str,
+    bytes: &[u8],
+    indicator_ix: usize,
+    allow_backtick_strings: bool,
+    tokens: &mut Vec<SyntaxToken>,
+) -> usize {
+    let value_start = yaml_heuristic_value_start(bytes, indicator_ix);
     if value_start >= bytes.len() {
-        return colon_ix.saturating_add(1);
+        return indicator_ix.saturating_add(1);
     }
 
     let value_end = yaml_heuristic_value_end(bytes, value_start);
     if value_start >= value_end {
-        return value_end.max(colon_ix.saturating_add(1));
+        return value_end.max(indicator_ix.saturating_add(1));
     }
 
     let value_bytes = &bytes[value_start..value_end];
@@ -1490,11 +1534,13 @@ pub fn syntax_tokens_for_line_heuristic_into(
                     .get(i.saturating_add(1))
                     .is_some_and(|next| next.is_ascii_whitespace())
             {
-                tokens.push(SyntaxToken {
-                    range: i..i.saturating_add(1),
-                    kind: SyntaxTokenKind::Punctuation,
-                });
-                i = i.saturating_add(1);
+                i = yaml_heuristic_emit_list_item_tokens(
+                    text,
+                    bytes,
+                    i,
+                    allow_backtick_strings,
+                    tokens,
+                );
                 continue;
             }
 
@@ -1509,7 +1555,7 @@ pub fn syntax_tokens_for_line_heuristic_into(
                     range: key_end..key_end.saturating_add(1),
                     kind: SyntaxTokenKind::Punctuation,
                 });
-                i = yaml_heuristic_emit_mapping_value_tokens(
+                i = yaml_heuristic_emit_value_tokens(
                     text,
                     bytes,
                     key_end,
