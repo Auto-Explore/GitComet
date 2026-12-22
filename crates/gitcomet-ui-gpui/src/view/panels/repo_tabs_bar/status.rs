@@ -1,21 +1,22 @@
-//! What extensions say goes on in each open repository, for the status slot
+//! What extensions say goes on in each open repository, for the two edges
 //! of its tab.
 
 use crate::view::extension_host;
 use gitcomet_extension_api::{
-    ContributionId, RepositoryTabDecorator, RepositoryTabStatus, RepositoryViewContext,
-    SidebarTone, WindowHost,
+    ContributionId, RepositoryTabDecorator, RepositoryTabEdge, RepositoryTabStatus,
+    RepositoryViewContext, SidebarTone, WindowHost,
 };
 use gitcomet_state::model::{AppState, RepoId, RepoState};
+use gitcomet_ui_kit::icons::{svg_icon, svg_pulse};
 use gitcomet_ui_kit::theme::AppTheme;
-use gpui::App;
+use gpui::{App, InteractiveElement, IntoElement, ParentElement, px};
 use rustc_hash::FxHashMap;
 
 pub(super) struct TabStatuses {
     decorators: Vec<(ContributionId, RepositoryTabDecorator)>,
     revisions: Vec<u64>,
     repositories: Vec<(RepoId, u64)>,
-    statuses: FxHashMap<RepoId, RepositoryTabStatus>,
+    statuses: FxHashMap<(RepoId, RepositoryTabEdge), RepositoryTabStatus>,
 }
 
 impl TabStatuses {
@@ -35,8 +36,8 @@ impl TabStatuses {
     }
 
     /// Asks the decorators again when a signal's revision or the open
-    /// repositories moved. Of several that answer for a repository, the one
-    /// registered last wins.
+    /// repositories moved. Of several of one edge that answer for a
+    /// repository, the one registered last wins.
     pub(super) fn sync(&mut self, state: &AppState, host: &WindowHost, cx: &App) {
         let revisions: Vec<u64> = self
             .decorators
@@ -59,24 +60,61 @@ impl TabStatuses {
                 window: host.clone(),
                 repository: extension_host::repository_handle(host.id(), repo),
             };
-            let status = self.decorators.iter().rev().find_map(|(_, decorator)| {
-                crate::view::perf::extension_dispatch();
-                (decorator.status)(&context, cx)
-            });
-            if let Some(status) = status {
-                self.statuses.insert(repo.id, status);
+            for edge in [RepositoryTabEdge::Leading, RepositoryTabEdge::Trailing] {
+                let status = self
+                    .decorators
+                    .iter()
+                    .rev()
+                    .filter(|(_, decorator)| decorator.edge == edge)
+                    .find_map(|(_, decorator)| {
+                        crate::view::perf::extension_dispatch();
+                        (decorator.status)(&context, cx)
+                    });
+                if let Some(status) = status {
+                    self.statuses.insert((repo.id, edge), status);
+                }
             }
         }
     }
 
-    /// What `repo`'s tab draws in place of its own status. A repository
+    /// What `repo`'s tab draws at `edge` for its extensions. A repository
     /// that is missing on disk has none: its warning stays.
-    pub(super) fn of(&self, repo: &RepoState) -> Option<&RepositoryTabStatus> {
+    pub(super) fn of(
+        &self,
+        repo: &RepoState,
+        edge: RepositoryTabEdge,
+    ) -> Option<&RepositoryTabStatus> {
         if repo.feedback.missing_on_disk {
             return None;
         }
-        self.statuses.get(&repo.id)
+        self.statuses.get(&(repo.id, edge))
     }
+}
+
+/// `status`'s icon inside `slot`, the box `repo`'s tab keeps for it at
+/// `edge`: in its tone's colour, fading in and out when it pulses.
+pub(super) fn drawn_in(
+    slot: gpui::Div,
+    status: &RepositoryTabStatus,
+    repo: RepoId,
+    edge: RepositoryTabEdge,
+    theme: AppTheme,
+) -> gpui::Div {
+    let (selector, pulse) = match edge {
+        RepositoryTabEdge::Leading => ("repo_tab_status", "repo_tab_status_pulse"),
+        RepositoryTabEdge::Trailing => {
+            ("repo_tab_trailing_status", "repo_tab_trailing_status_pulse")
+        }
+    };
+    let color = tone_color(theme, status.tone);
+    let size = px(super::REPO_TAB_STATUS_ICON_SIZE_PX);
+    let icon = if status.pulses {
+        svg_pulse((pulse, repo.0), status.icon.clone(), color, size).into_any_element()
+    } else {
+        svg_icon(status.icon.clone(), color, size).into_any_element()
+    };
+    slot.debug_selector(move || format!("{selector}_{}", repo.0))
+        .child(icon)
 }
 
 /// A status's colour on the tab strip, from the window's theme.

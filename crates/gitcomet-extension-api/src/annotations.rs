@@ -213,10 +213,10 @@ impl HistoryAnnotator {
     }
 }
 
-/// What an extension has going on in a repository, drawn in the status slot
-/// of the repository's tab in place of its incoming count and badge,
-/// whichever tab is active. A tab keeps its busy spinner while that shows,
-/// and a repository that is missing on disk keeps its warning.
+/// What an extension has going on in a repository: an icon and its words,
+/// drawn on the repository's tab whichever tab is active, at the
+/// [`RepositoryTabEdge`] its decorator names. A repository that is missing
+/// on disk shows none and keeps its warning.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RepositoryTabStatus {
@@ -226,7 +226,7 @@ pub struct RepositoryTabStatus {
     pub tone: SidebarTone,
     /// Fades in and out, for work that is going on.
     pub pulses: bool,
-    /// Leads the tab's tooltip.
+    /// A line ahead of the tab's own tooltip, the leading edge's first.
     pub tooltip: Option<SharedString>,
 }
 
@@ -254,16 +254,30 @@ impl RepositoryTabStatus {
 pub type RepositoryTabStatusProvider =
     Rc<dyn Fn(&RepositoryViewContext, &App) -> Option<RepositoryTabStatus>>;
 
-/// Gives repository tabs a status. Asked for every open repository when
-/// `signal`'s revision or the open repositories change; bump it and
-/// invalidate [`crate::Slot::RepositoryTabs`] after the answer moves. Where
-/// several decorators answer for one repository, the one registered last
-/// wins.
+/// Which end of a repository's tab a status is drawn at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RepositoryTabEdge {
+    /// The status slot ahead of the name, in place of the incoming count
+    /// and the badge. A tab keeps its busy spinner there while that shows.
+    #[default]
+    Leading,
+    /// After the name and whatever the tab draws behind it. The tab's
+    /// content grows by the icon, so the name shortens where the strip is
+    /// full; a hovered tab's close button covers it.
+    Trailing,
+}
+
+/// Gives repository tabs a status at one edge. Asked for every open
+/// repository when `signal`'s revision or the open repositories change;
+/// bump it and invalidate [`crate::Slot::RepositoryTabs`] after the answer
+/// moves. Where several decorators of one edge answer for a repository,
+/// the one registered last wins; the edges do not compete.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RepositoryTabDecorator {
     pub signal: SlotSignal,
     pub status: RepositoryTabStatusProvider,
+    pub edge: RepositoryTabEdge,
 }
 
 impl RepositoryTabDecorator {
@@ -274,6 +288,12 @@ impl RepositoryTabDecorator {
         Self {
             signal,
             status: Rc::new(status),
+            edge: RepositoryTabEdge::Leading,
         }
+    }
+
+    pub fn trailing(mut self) -> Self {
+        self.edge = RepositoryTabEdge::Trailing;
+        self
     }
 }

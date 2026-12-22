@@ -361,7 +361,7 @@ fn repository_tab_decorators_keep_order_and_reject_duplicates() {
             id: "com.example.a",
             register: |r| {
                 r.repository_tab_decorator("first", tab_decorator())
-                    .repository_tab_decorator("second", tab_decorator());
+                    .repository_tab_decorator("second", tab_decorator().trailing());
             },
         },
         Fixture {
@@ -372,18 +372,28 @@ fn repository_tab_decorators_keep_order_and_reject_duplicates() {
         },
     ])
     .expect("valid registrations");
-    let ids: Vec<String> = registry
+    let registered: Vec<(String, crate::RepositoryTabEdge)> = registry
         .repository_tab_decorators()
         .iter()
-        .map(|(id, _)| id.to_string())
+        .map(|(id, decorator)| (id.to_string(), decorator.edge))
         .collect();
     assert_eq!(
-        ids,
+        registered,
         [
-            "com.example.a/first",
-            "com.example.a/second",
-            "com.example.b/first"
-        ]
+            (
+                "com.example.a/first".to_owned(),
+                crate::RepositoryTabEdge::Leading
+            ),
+            (
+                "com.example.a/second".to_owned(),
+                crate::RepositoryTabEdge::Trailing
+            ),
+            (
+                "com.example.b/first".to_owned(),
+                crate::RepositoryTabEdge::Leading
+            )
+        ],
+        "a decorator marks the leading edge unless it says trailing"
     );
 
     let errors = build(vec![Fixture {
