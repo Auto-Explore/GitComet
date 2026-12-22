@@ -650,7 +650,7 @@ fn background_capture(
     if !output.status.success() {
         return Err(git_command_failed_error(label, output));
     }
-    Ok(bytes_to_text_preserving_utf8(&output.stdout))
+    Ok(text_from_bytes_preserving_utf8(output.stdout))
 }
 
 /// Like the background capture, but lets callers interpret expected nonzero
@@ -1245,7 +1245,9 @@ pub(crate) fn run_git_simple_with_paths(
     Ok(())
 }
 
-pub(crate) use gitcomet_core::process::bytes_to_text_preserving_utf8;
+pub(crate) use gitcomet_core::process::{
+    bytes_to_text_preserving_utf8, text_from_bytes_preserving_utf8,
+};
 
 pub(crate) fn run_git_with_output(cmd: Command, label: &str) -> Result<CommandOutput> {
     let output = run_git_checked_output(cmd, label)?;
@@ -1283,7 +1285,7 @@ pub(crate) fn command_output(label: &str, output: &GitOutput) -> CommandOutput {
 
 pub(crate) fn run_git_capture(cmd: Command, label: &str) -> Result<String> {
     let bytes = run_git_capture_bytes(cmd, label)?;
-    Ok(bytes_to_text_preserving_utf8(&bytes))
+    Ok(text_from_bytes_preserving_utf8(bytes))
 }
 
 pub(crate) fn run_git_capture_cancellable(
@@ -1292,7 +1294,7 @@ pub(crate) fn run_git_capture_cancellable(
     cancellation: &CancellationToken,
 ) -> Result<String> {
     let bytes = run_git_capture_bytes_cancellable(cmd, label, cancellation)?;
-    Ok(bytes_to_text_preserving_utf8(&bytes))
+    Ok(text_from_bytes_preserving_utf8(bytes))
 }
 
 pub(crate) fn run_git_capture_bytes_cancellable(
