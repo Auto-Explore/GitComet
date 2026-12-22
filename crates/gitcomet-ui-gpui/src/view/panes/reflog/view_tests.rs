@@ -214,6 +214,59 @@ fn selecting_a_reflog_entry_highlights_only_its_selector(cx: &mut gpui::TestAppC
     }
 }
 
+/// The store reads the reflog again when HEAD moves, which puts a new entry
+/// on top and renumbers the rest. The highlight was keyed on `HEAD@{n}`, so
+/// it moved to whichever entry took the number.
+#[gpui::test]
+fn the_selection_stays_on_its_entry_when_a_newer_one_arrives(cx: &mut gpui::TestAppContext) {
+    let (pane, _repo_id, cx) = open_pane(cx, reflog_entries(3));
+    crate::test_support::refresh_and_draw(cx);
+    let resting = painted_control_quads(cx, "reflog_row-0");
+    let bounds = cx
+        .debug_bounds("reflog_row-1")
+        .expect("row should be visible");
+    cx.simulate_click(
+        point(bounds.left() + px(35.0), bounds.center().y),
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_move(point(px(1.0), px(1.0)), None, gpui::Modifiers::default());
+    crate::test_support::refresh_and_draw(cx);
+    assert_ne!(painted_control_quads(cx, "reflog_row-1"), resting);
+
+    pane.update(cx, |pane, cx| {
+        let mut entries = vec![ReflogEntry {
+            index: 0,
+            new_id: CommitId(Arc::from("f".repeat(40).as_str())),
+            message: Arc::from("commit: newest"),
+            time: None,
+            selector: Arc::from("HEAD@{0}"),
+            author: Arc::from("Jane Doe"),
+        }];
+        entries.extend(reflog_entries(3).into_iter().map(|mut entry| {
+            entry.index += 1;
+            entry.selector = Arc::from(format!("HEAD@{{{}}}", entry.index).as_str());
+            entry
+        }));
+        let mut state = (*pane.state).clone();
+        state.repos[0].reflog = Loadable::Ready(Arc::new(entries));
+        state.repos[0].reflog_rev = 2;
+        pane.apply_state_snapshot(Arc::new(state), cx);
+        cx.notify();
+    });
+    crate::test_support::refresh_and_draw(cx);
+
+    assert_eq!(
+        painted_control_quads(cx, "reflog_row-1"),
+        resting,
+        "the entry that took the number is not the one selected"
+    );
+    assert_ne!(
+        painted_control_quads(cx, "reflog_row-2"),
+        resting,
+        "the selected entry keeps its highlight under its new number"
+    );
+}
+
 #[gpui::test]
 fn right_clicking_a_reflog_entry_highlights_only_its_selector(cx: &mut gpui::TestAppContext) {
     let mut entries = reflog_entries(3);
