@@ -14,7 +14,7 @@ pub struct RepoTabLocation {
     pub branch: Option<Arc<str>>,
 }
 
-/// An unselected tab for the sweep to read, with what identifies its answer.
+/// A tab for the sweep to read, with what identifies its answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepoTabRead {
     pub lifetime: RepoLifetime,
@@ -58,8 +58,8 @@ impl RepoTabSource {
 pub enum RepoTabsMsg {
     SetMode(RepoTabMode),
     Locations(Vec<RepoTabLocation>),
-    /// The window is in use again: nothing watches the unselected tabs, so
-    /// read each one's folder and branch tracking again.
+    /// The window is in use again: nothing watches the tabs that do not
+    /// read their own tracking, so read each one's folder and branch again.
     Recheck,
     Reorder {
         source: RepoTabSource,

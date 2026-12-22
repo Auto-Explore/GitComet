@@ -62,7 +62,7 @@ pub(super) struct EffectExecutors<'a> {
     pub(super) interactive_executor: &'a std::sync::LazyLock<TaskExecutor>,
     /// Status scans of other checkouts must not occupy foreground load workers.
     pub(super) worktree_scan_executor: &'a std::sync::LazyLock<TaskExecutor>,
-    /// Reads of unselected tabs: a window restoring hundreds of them, or one
+    /// The tab sweep's reads: a window restoring hundreds of tabs, or one
     /// on a hung mount, must not hold up loads or worktree scans.
     pub(super) tab_read_executor: &'a std::sync::LazyLock<TaskExecutor>,
     pub(super) session_persist_executor: &'a TaskExecutor,
@@ -238,7 +238,6 @@ pub(super) fn schedule_effect(
             repo_load_executor,
             metadata_executor,
             thread_state,
-            backend,
             repos,
             msg_tx,
             work,

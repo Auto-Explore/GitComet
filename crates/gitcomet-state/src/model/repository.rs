@@ -116,9 +116,9 @@ pub struct RepoState {
     pub maintenance: RepoMaintenanceState,
     pub auto_fetch: super::RepoAutoFetchState,
     pub(crate) auto_fetch_revision: u64,
-    /// A read the last automatic-fetch refresh started failed.
+    /// A read that the last automatic-fetch refresh or tab sweep started failed.
     pub(crate) refresh_read_failed: bool,
-    pub incoming: super::RepoIncomingState,
+    pub tracking: super::RepoTrackingState,
     pub(crate) tab_read: super::TabRead,
 
     pub open: Loadable<()>,
@@ -444,7 +444,7 @@ impl RepoState {
             auto_fetch: super::RepoAutoFetchState::default(),
             auto_fetch_revision: 0,
             refresh_read_failed: false,
-            incoming: super::RepoIncomingState::default(),
+            tracking: super::RepoTrackingState::default(),
             tab_read: super::TabRead::default(),
             open: Loadable::Loading,
             backend_parked: false,
@@ -1477,20 +1477,20 @@ impl RepoState {
 
     /// Last-known counts stay current while a fetch or reload is merely
     /// running, so routine background checks don't repaint every tab.
-    pub fn incoming_is_stale(&self) -> bool {
-        matches!(self.incoming, super::RepoIncomingState::Stale(_))
+    pub fn tracking_is_stale(&self) -> bool {
+        matches!(self.tracking, super::RepoTrackingState::Stale(_))
             || matches!(
                 self.auto_fetch.status,
                 super::AutoFetchStatus::Failed { .. }
             )
     }
 
-    /// The tab shows no current incoming count and loads none, or a refresh
+    /// The tab shows no current tracking and loads none, or a refresh
     /// read failed, so automatic fetch refreshes it after its next fetch even
     /// when that moves nothing.
     pub(crate) fn needs_auto_fetch_refresh(&self) -> bool {
         self.refresh_read_failed
-            || (!matches!(self.incoming, super::RepoIncomingState::Current(_))
+            || (!matches!(self.tracking, super::RepoTrackingState::Current(_))
                 && self.tab_read == super::TabRead::Idle
                 && !self
                     .loads_in_flight

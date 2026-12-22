@@ -113,7 +113,7 @@ fn settled_wsl_share_checkout<'a>(
         snapshot.repos[0].worktree_change_rev > 0
             && !snapshot.repos[0].loads_in_flight.any_in_flight()
     });
-    cx.update(|_, app| view.update(app, |this, _| this.last_repo_activation_dispatch_at.clear()));
+    cx.update(|_, app| view.update(app, |this, _| this.activation_refreshes.repos.clear()));
     (store, view, cx)
 }
 

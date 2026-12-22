@@ -302,8 +302,8 @@ fn a_read_marks_the_tab_and_a_missing_folder_warns_until_a_read_finds_it_again()
     );
     assert_eq!(tab_reads(&effects), None);
     assert!(matches!(
-        &state.repos[1].incoming,
-        crate::model::RepoIncomingState::Current(snapshot) if snapshot.tracking == behind(3)
+        &state.repos[1].tracking,
+        crate::model::RepoTrackingState::Current(snapshot) if snapshot.tracking == behind(3)
     ));
     assert!(!state.repos[1].feedback.missing_on_disk);
     assert!(state.repos[2].feedback.missing_on_disk);
@@ -364,7 +364,7 @@ fn a_read_that_fails_greys_the_mark_without_reporting_a_failed_fetch() {
         }),
     );
     let repo = &state.repos[1];
-    assert!(repo.incoming_is_stale());
+    assert!(repo.tracking_is_stale());
     assert!(!repo.feedback.missing_on_disk);
     assert!(matches!(
         repo.auto_fetch.status,
@@ -378,7 +378,7 @@ fn a_read_that_fails_greys_the_mark_without_reporting_a_failed_fetch() {
         &mut state,
         tracked(batch, |_| Ok(behind(3))),
     );
-    assert!(!state.repos[1].incoming_is_stale());
+    assert!(!state.repos[1].tracking_is_stale());
 }
 
 #[test]
@@ -405,10 +405,115 @@ fn a_read_answered_after_its_tab_was_selected_or_reloaded_is_dropped() {
     );
     for repo in &state.repos[1..] {
         assert!(matches!(
-            repo.incoming,
-            crate::model::RepoIncomingState::Unknown
+            repo.tracking,
+            crate::model::RepoTrackingState::Unknown
         ));
     }
+}
+
+#[test]
+fn a_selected_tab_whose_open_failed_is_read_by_the_sweep_and_opens_once_its_folder_is_back() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let (_dir, paths, effects) = restore_tabs(&mut repos, &id_alloc, &mut state, 2);
+    let batch = tab_reads(&effects).expect("batch");
+    assert_eq!(workdirs(&batch), paths[1..], "an opening tab reads its own");
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(batch, |_| Ok(behind(0))),
+    );
+    let selected = state.active_repo.expect("selected tab");
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoOpenedErr {
+            repo_id: selected,
+            spec: RepoSpec {
+                workdir: paths[0].clone(),
+            },
+            error: Error::from(std::io::Error::from(std::io::ErrorKind::NotFound)),
+        }),
+    );
+    assert!(state.repos[0].feedback.missing_on_disk);
+    assert!(matches!(state.repos[0].open, Loadable::Error(_)));
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck),
+    );
+    let batch = tab_reads(&effects).expect("recheck");
+    assert_eq!(workdirs(&batch), paths);
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(batch, |_| Ok(behind(0))),
+    );
+    assert!(!state.repos[0].feedback.missing_on_disk);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::OpenRepo { repo_id, .. } if *repo_id == selected
+        )),
+        "{effects:?}"
+    );
+    assert!(matches!(state.repos[0].open, Loadable::Loading));
+}
+
+#[test]
+fn a_selected_tab_whose_open_failed_with_its_folder_in_place_is_not_reopened_by_a_read() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let (_dir, paths, effects) = restore_tabs(&mut repos, &id_alloc, &mut state, 2);
+    let batch = tab_reads(&effects).expect("batch");
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(batch, |_| Ok(behind(0))),
+    );
+    let selected = state.active_repo.expect("selected tab");
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoOpenedErr {
+            repo_id: selected,
+            spec: RepoSpec {
+                workdir: paths[0].clone(),
+            },
+            error: Error::new(ErrorKind::Backend("unreadable configuration".into())),
+        }),
+    );
+    assert!(!state.repos[0].feedback.missing_on_disk);
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck),
+    );
+    let batch = tab_reads(&effects).expect("recheck");
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(batch, |_| Ok(behind(0))),
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::OpenRepo { .. })),
+        "{effects:?}"
+    );
+    assert!(matches!(state.repos[0].open, Loadable::Error(_)));
 }
 
 #[test]

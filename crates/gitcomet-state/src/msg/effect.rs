@@ -55,7 +55,7 @@ pub enum Effect {
         cancellation: gitcomet_core::services::CancellationToken,
     },
     Filesystem(gitcomet_core::filesystem::Request),
-    /// Reads one batch of unselected tabs by path, without a handle.
+    /// Reads one batch of the tab sweep by path, without a handle.
     ReadRepoTabs(Vec<super::RepoTabRead>),
     IndexedHistory(crate::indexed_history::IndexedHistoryEffect),
     DiffSession(crate::diff_session::DiffSessionEffect),

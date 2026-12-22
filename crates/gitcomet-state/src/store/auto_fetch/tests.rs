@@ -4,7 +4,7 @@ use gitcomet_core::test_support::UnconfiguredRepository;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-mod incoming;
+mod tracking;
 
 #[test]
 fn opening_fetches_immediately_and_completion_sets_the_next_interval() {

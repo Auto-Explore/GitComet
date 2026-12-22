@@ -59,9 +59,9 @@ pub(super) fn interactive_queue() -> std::sync::LazyLock<TaskExecutor> {
     })
 }
 
-/// One worker each for scans of other worktrees and for reads of unselected
-/// tabs, started on first use: neither may wait behind the other or occupy a
-/// foreground load worker.
+/// One worker each for scans of other worktrees and for the tab sweep's
+/// reads, started on first use: neither may wait behind the other or occupy
+/// a foreground load worker.
 pub(super) fn background_queues() -> (
     std::sync::LazyLock<TaskExecutor>,
     std::sync::LazyLock<TaskExecutor>,

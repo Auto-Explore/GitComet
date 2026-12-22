@@ -2781,7 +2781,7 @@ pub(super) fn head_tracking_loaded(
     match result {
         Ok(tracking) => set_head_tracking(repo, tracking, inputs.now()),
         Err(error) => {
-            repo.incoming.mark_stale();
+            repo.tracking.mark_stale();
             apply_upstream_divergence_result(inputs, repo, background, Err(error));
         }
     }
@@ -2796,18 +2796,18 @@ pub(super) fn set_head_tracking(
     checked_at: std::time::SystemTime,
 ) {
     let divergence = tracking.divergence();
-    let snapshot = crate::model::RepoIncomingSnapshot {
+    let snapshot = crate::model::RepoTrackingSnapshot {
         tracking,
         checked_at,
     };
-    repo.incoming = if matches!(
+    repo.tracking = if matches!(
         repo.auto_fetch.status,
         crate::model::AutoFetchStatus::Running | crate::model::AutoFetchStatus::Failed { .. }
     ) || super::auto_fetch::skipped_upstream(repo, &snapshot.tracking)
     {
-        crate::model::RepoIncomingState::Stale(snapshot)
+        crate::model::RepoTrackingState::Stale(snapshot)
     } else {
-        crate::model::RepoIncomingState::Current(snapshot)
+        crate::model::RepoTrackingState::Current(snapshot)
     };
     repo.set_upstream_divergence(Loadable::Ready(divergence));
 }
@@ -2827,7 +2827,7 @@ pub(super) fn upstream_divergence_loaded(
     if let Some(effect) = finish_upstream_refresh(repo, repo_id) {
         return vec![effect];
     }
-    repo.incoming = crate::model::RepoIncomingState::Unknown;
+    repo.tracking = crate::model::RepoTrackingState::Unknown;
     apply_upstream_divergence_result(inputs, repo, background, result);
     Vec::new()
 }
@@ -2836,7 +2836,7 @@ fn finish_upstream_refresh(repo: &mut crate::model::RepoState, repo_id: RepoId) 
     repo.loads_in_flight
         .finish(LoadKind::UpstreamDivergence)
         .then(|| {
-            repo.incoming.mark_stale();
+            repo.tracking.mark_stale();
             Effect::References(ReferenceEffect::LoadUpstreamDivergence { repo_id })
         })
 }

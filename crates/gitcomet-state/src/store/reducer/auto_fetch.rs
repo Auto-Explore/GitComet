@@ -28,8 +28,8 @@ pub(super) fn updated(
     }
     repo.auto_fetch_revision = revision;
     repo.auto_fetch = snapshot;
-    let unchecked = match &repo.incoming {
-        crate::model::RepoIncomingState::Current(incoming) => {
+    let unchecked = match &repo.tracking {
+        crate::model::RepoTrackingState::Current(incoming) => {
             skipped_upstream(repo, &incoming.tracking)
         }
         _ => false,
@@ -40,7 +40,7 @@ pub(super) fn updated(
             crate::model::AutoFetchStatus::Failed { .. }
         )
     {
-        repo.incoming.mark_stale();
+        repo.tracking.mark_stale();
     }
     if let Some(result) = result {
         match result.as_ref() {
@@ -91,7 +91,7 @@ pub(super) fn refresh(
     repo_id: RepoId,
     lifetime: RepoLifetime,
 ) -> Vec<Effect> {
-    let selected = state.active_repo == Some(repo_id);
+    let active = state.active_repo;
     let Some(repo) = state
         .repos
         .iter_mut()
@@ -101,12 +101,13 @@ pub(super) fn refresh(
     };
     let mut effects = Vec::new();
     repo.refresh_read_failed = false;
-    repo.incoming.mark_stale();
-    if !selected {
+    repo.tracking.mark_stale();
+    if !super::repo_tabs::reads_own_tracking(repo, active) {
         repo.tab_read = crate::model::TabRead::Queued;
-    } else if repo
-        .loads_in_flight
-        .request_background(LoadKind::UpstreamDivergence)
+    } else if matches!(repo.open, Loadable::Ready(()))
+        && repo
+            .loads_in_flight
+            .request_background(LoadKind::UpstreamDivergence)
     {
         effects.push(Effect::References(
             ReferenceEffect::LoadUpstreamDivergence { repo_id },

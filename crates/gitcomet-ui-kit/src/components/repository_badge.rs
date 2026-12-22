@@ -274,6 +274,10 @@ pub fn repository_tracking_box_width(
     window: &mut Window,
 ) -> Pixels {
     let scale = scale.into();
+    // The two arrows fit the square as a pair of initials does.
+    if tracking == RepositoryTracking::Diverged {
+        return scale.px(REPOSITORY_BADGE_SIZE_PX);
+    }
     let text = tracking.label();
     let run = mark_text_run(window, text.len(), gpui::Hsla::default());
     let text_width = window

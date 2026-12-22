@@ -675,7 +675,7 @@ impl GitCometView {
             previous,
             next,
             &ids,
-            &mut self.last_repo_activation_dispatch_at,
+            &mut self.activation_refreshes.repos,
             Instant::now(),
         );
         ids

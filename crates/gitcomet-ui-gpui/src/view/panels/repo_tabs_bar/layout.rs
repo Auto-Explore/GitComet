@@ -5,7 +5,7 @@ use crate::view::worktree_checkouts::WorktreeHead;
 use crate::view::{RepoGroupClose, RepoGroupCloseTab, path_display};
 use gitcomet_core::domain::{HeadTracking, Worktree};
 use gitcomet_state::model::{
-    AppState, RepoId, RepoIncomingState, RepoState, RepoTabGroup, RepoTabNode,
+    AppState, RepoId, RepoState, RepoTabGroup, RepoTabNode, RepoTrackingState,
 };
 use gitcomet_state::msg::RepoTabSource;
 use gitcomet_state::session::Workspace;
@@ -104,8 +104,8 @@ fn checkout_branch(repo: &RepoState, listed: Option<&Worktree>) -> Option<Shared
         WorktreeHead::Unknown if repo.is_backend_parked() => return None,
         WorktreeHead::Unknown => {}
     }
-    if !repo.incoming_is_stale()
-        && let RepoIncomingState::Current(snapshot) = &repo.incoming
+    if !repo.tracking_is_stale()
+        && let RepoTrackingState::Current(snapshot) = &repo.tracking
     {
         return match &snapshot.tracking {
             HeadTracking::Tracking { branch, .. } | HeadTracking::Untracked { branch } => {
@@ -427,8 +427,8 @@ mod tests {
         assert_eq!(titles(&state)[4], "listed");
         state.repos[4].restored_tab_branch = Some("newly-restored".into());
         assert_eq!(titles(&state)[5], "newly-restored");
-        state.repos[4].incoming =
-            RepoIncomingState::Current(gitcomet_state::model::RepoIncomingSnapshot {
+        state.repos[4].tracking =
+            RepoTrackingState::Current(gitcomet_state::model::RepoTrackingSnapshot {
                 tracking: HeadTracking::Untracked {
                     branch: "retained".into(),
                 },

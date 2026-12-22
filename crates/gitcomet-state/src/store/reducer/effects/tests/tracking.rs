@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{RepoIncomingSnapshot, RepoIncomingState};
+use crate::model::{RepoTrackingSnapshot, RepoTrackingState};
 use gitcomet_core::domain::{HeadTracking, Upstream, UpstreamDivergence};
 use std::time::UNIX_EPOCH;
 
@@ -24,7 +24,7 @@ fn state() -> AppState {
     );
     repo.set_open(Loadable::Ready(()));
     repo.set_head_branch(Loadable::Ready("main".into()));
-    repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+    repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
         tracking: tracking("main", 3),
         checked_at: UNIX_EPOCH,
     });
@@ -34,14 +34,14 @@ fn state() -> AppState {
 }
 
 #[test]
-fn incoming_tracking_publishes_one_branch_identity_and_count_snapshot() {
+fn tracking_publishes_one_branch_identity_and_count_snapshot() {
     let mut state = state();
     let inputs = crate::store::reducer::test_inputs::clock();
     state.repos[0]
         .loads_in_flight
         .request(LoadKind::UpstreamDivergence);
     super::super::head_tracking_loaded(&inputs, &mut state, RepoId(1), Ok(tracking("other", 0)));
-    let RepoIncomingState::Current(snapshot) = &state.repos[0].incoming else {
+    let RepoTrackingState::Current(snapshot) = &state.repos[0].tracking else {
         panic!("successful tracking read must publish a current snapshot");
     };
     assert_eq!(snapshot.tracking, tracking("other", 0));
@@ -53,14 +53,14 @@ fn incoming_tracking_publishes_one_branch_identity_and_count_snapshot() {
         }))
     );
     super::super::head_branch_loaded(&inputs, &mut state, RepoId(1), Ok("main".into()));
-    let RepoIncomingState::Current(snapshot) = &state.repos[0].incoming else {
+    let RepoTrackingState::Current(snapshot) = &state.repos[0].tracking else {
         panic!("older head replies cannot invalidate authoritative tracking");
     };
     assert_eq!(snapshot.tracking, tracking("other", 0));
 }
 
 #[test]
-fn incoming_tracking_discards_a_completed_read_when_replacement_is_pending() {
+fn tracking_discards_a_completed_read_when_replacement_is_pending() {
     let mut state = state();
     let inputs = crate::store::reducer::test_inputs::clock();
     let repo = &mut state.repos[0];
@@ -69,8 +69,8 @@ fn incoming_tracking_discards_a_completed_read_when_replacement_is_pending() {
     let effects =
         super::super::head_tracking_loaded(&inputs, &mut state, RepoId(1), Ok(tracking("main", 2)));
     assert!(matches!(
-        &state.repos[0].incoming,
-        RepoIncomingState::Stale(snapshot) if snapshot.tracking == tracking("main", 3)
+        &state.repos[0].tracking,
+        RepoTrackingState::Stale(snapshot) if snapshot.tracking == tracking("main", 3)
     ));
     assert!(effects.iter().any(|effect| matches!(
         effect,
@@ -78,13 +78,13 @@ fn incoming_tracking_discards_a_completed_read_when_replacement_is_pending() {
     )));
     super::super::head_tracking_loaded(&inputs, &mut state, RepoId(1), Ok(tracking("other", 0)));
     assert!(matches!(
-        &state.repos[0].incoming,
-        RepoIncomingState::Current(snapshot) if snapshot.tracking == tracking("other", 0)
+        &state.repos[0].tracking,
+        RepoTrackingState::Current(snapshot) if snapshot.tracking == tracking("other", 0)
     ));
 }
 
 #[test]
-fn incoming_tracking_read_failure_keeps_known_count_stale_and_quiet() {
+fn tracking_read_failure_keeps_known_count_stale_and_quiet() {
     let mut state = state();
     let inputs = crate::store::reducer::test_inputs::clock();
     state.repos[0]
@@ -99,16 +99,16 @@ fn incoming_tracking_read_failure_keeps_known_count_stale_and_quiet() {
         ))),
     );
     assert!(matches!(
-        &state.repos[0].incoming,
-        RepoIncomingState::Stale(snapshot) if snapshot.tracking == tracking("main", 3)
+        &state.repos[0].tracking,
+        RepoTrackingState::Stale(snapshot) if snapshot.tracking == tracking("main", 3)
     ));
-    assert!(state.repos[0].incoming_is_stale());
+    assert!(state.repos[0].tracking_is_stale());
     assert!(state.repos[0].feedback.diagnostics.is_empty());
     assert!(state.notifications.is_empty());
 }
 
 #[test]
-fn incoming_tracking_cached_reference_success_does_not_hide_fetch_failure() {
+fn tracking_cached_reference_success_does_not_hide_fetch_failure() {
     let mut state = state();
     let inputs = crate::store::reducer::test_inputs::clock();
     state.repos[0].auto_fetch.status = crate::model::AutoFetchStatus::Failed {
@@ -119,16 +119,16 @@ fn incoming_tracking_cached_reference_success_does_not_hide_fetch_failure() {
         .loads_in_flight
         .request_background(LoadKind::UpstreamDivergence);
     super::super::head_tracking_loaded(&inputs, &mut state, RepoId(1), Ok(tracking("main", 4)));
-    assert!(state.repos[0].incoming_is_stale());
-    let snapshot = match &state.repos[0].incoming {
-        RepoIncomingState::Current(snapshot) | RepoIncomingState::Stale(snapshot) => snapshot,
-        RepoIncomingState::Unknown => panic!("partial fetch must retain useful current refs"),
+    assert!(state.repos[0].tracking_is_stale());
+    let snapshot = match &state.repos[0].tracking {
+        RepoTrackingState::Current(snapshot) | RepoTrackingState::Stale(snapshot) => snapshot,
+        RepoTrackingState::Unknown => panic!("partial fetch must retain useful current refs"),
     };
     assert_eq!(snapshot.tracking, tracking("main", 4));
 }
 
 #[test]
-fn incoming_tracking_cancelled_refresh_remains_stale_after_tab_deactivation() {
+fn tracking_cancelled_refresh_remains_stale_after_tab_deactivation() {
     let mut state = state();
     state.repos[0]
         .loads_in_flight
@@ -141,14 +141,14 @@ fn incoming_tracking_cancelled_refresh_remains_stale_after_tab_deactivation() {
     );
     assert!(!state.repos[0].loads_in_flight.any_in_flight());
     assert!(matches!(
-        state.repos[0].incoming,
-        RepoIncomingState::Stale(_)
+        state.repos[0].tracking,
+        RepoTrackingState::Stale(_)
     ));
-    assert!(state.repos[0].incoming_is_stale());
+    assert!(state.repos[0].tracking_is_stale());
 }
 
 #[test]
-fn incoming_tracking_scalar_fallback_preserves_counts_without_inventing_identity() {
+fn tracking_scalar_fallback_preserves_counts_without_inventing_identity() {
     let mut state = state();
     let inputs = crate::store::reducer::test_inputs::clock();
     state.repos[0]
@@ -163,7 +163,7 @@ fn incoming_tracking_scalar_fallback_preserves_counts_without_inventing_identity
             behind: 4,
         })),
     );
-    assert_eq!(state.repos[0].incoming, RepoIncomingState::Unknown);
+    assert_eq!(state.repos[0].tracking, RepoTrackingState::Unknown);
     assert_eq!(
         state.repos[0].upstream_divergence,
         Loadable::Ready(Some(UpstreamDivergence {

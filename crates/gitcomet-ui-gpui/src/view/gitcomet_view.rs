@@ -1317,12 +1317,7 @@ impl GitCometView {
             workspace_persist_seq: 0,
             #[cfg(test)]
             ui_settings_persist_requests_for_test: 0,
-            last_repo_activation_dispatch_at: initial_state
-                .repos
-                .iter()
-                .filter(|repo| matches!(repo.open, Loadable::Ready(_)))
-                .map(|repo| (repo.id, Instant::now()))
-                .collect(),
+            activation_refreshes: ActivationRefreshes::opened(&initial_state, Instant::now()),
             window_grab_activation_suppressed_at: None,
             signing_tools_probe_seq: 0,
             signing_tools_probe_in_flight: false,
@@ -2258,12 +2253,9 @@ impl GitCometView {
     /// Refreshes the active repository and rechecks the other tabs, unless
     /// this window did so within `throttle`.
     pub(super) fn refresh_active_repo(&mut self, now: Instant, throttle: Duration) {
-        for msg in activation_refresh_msgs(
-            &self.state,
-            &mut self.last_repo_activation_dispatch_at,
-            now,
-            throttle,
-        ) {
+        for msg in
+            activation_refresh_msgs(&self.state, &mut self.activation_refreshes, now, throttle)
+        {
             self.store.dispatch(msg);
         }
     }

@@ -1,18 +1,18 @@
 use super::*;
-use crate::model::{GitLogTagFetchMode, Loadable, RepoIncomingState};
+use crate::model::{GitLogTagFetchMode, Loadable, RepoTrackingState};
 use crate::msg::{FetchMsg, Msg};
 use crate::store::AppStore;
 use gitcomet_core::domain::HeadTracking;
 use gitcomet_core::services::PullMode;
 
-fn incoming_count(state: &crate::model::AppState, workdir: &Path) -> Option<usize> {
+fn behind_count(state: &crate::model::AppState, workdir: &Path) -> Option<usize> {
     let repo = state
         .repos
         .iter()
         .find(|repo| repo.spec.workdir == workdir)?;
-    let snapshot = match &repo.incoming {
-        RepoIncomingState::Current(snapshot) | RepoIncomingState::Stale(snapshot) => snapshot,
-        RepoIncomingState::Unknown => return None,
+    let snapshot = match &repo.tracking {
+        RepoTrackingState::Current(snapshot) | RepoTrackingState::Stale(snapshot) => snapshot,
+        RepoTrackingState::Unknown => return None,
     };
     snapshot.tracking.divergence().map(|value| value.behind)
 }
@@ -41,7 +41,7 @@ fn restore(store: &AppStore, active: &Path, inactive: &Path) {
 }
 
 #[test]
-fn incoming_tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkout() {
+fn tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkout() {
     let (temp, source, clone, _) = remote_fixture();
     for contents in ["third", "fourth"] {
         std::fs::write(source.join("file"), contents).unwrap();
@@ -59,7 +59,7 @@ fn incoming_tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkou
     restore(&other, &source, &clone);
     for (store, events) in [(&store, &events), (&other, &other_events)] {
         wait_for_store(store, events, |state| {
-            incoming_count(state, &clone) == Some(3)
+            behind_count(state, &clone) == Some(3)
         });
         let state = store.snapshot();
         let repo = state
@@ -73,7 +73,7 @@ fn incoming_tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkou
         assert!(matches!(repo.history_state.log, Loadable::NotLoaded));
         assert!(matches!(repo.status, Loadable::NotLoaded));
         assert!(repo.feedback.diagnostics.is_empty());
-        assert!(!repo.incoming_is_stale());
+        assert!(!repo.tracking_is_stale());
     }
     assert_eq!(git(&clone, &["rev-parse", "HEAD"]), first);
     let repo_id = store
@@ -88,23 +88,23 @@ fn incoming_tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkou
         .barrier_for_test()
         .recv_timeout(Duration::from_secs(10))
         .unwrap();
-    assert_eq!(incoming_count(&store.snapshot(), &clone), Some(3));
+    assert_eq!(behind_count(&store.snapshot(), &clone), Some(3));
     wait_for_store(&store, &events, |state| {
         state
             .repos
             .iter()
             .any(|repo| repo.id == repo_id && matches!(repo.open, Loadable::Ready(())))
-            && incoming_count(state, &clone) == Some(3)
+            && behind_count(state, &clone) == Some(3)
     });
     store.dispatch(Msg::Pull {
         repo_id,
         mode: PullMode::FastForwardOnly,
     });
     wait_for_store(&store, &events, |state| {
-        incoming_count(state, &clone) == Some(0)
+        behind_count(state, &clone) == Some(0)
     });
     wait_for_store(&other, &other_events, |state| {
-        incoming_count(state, &clone) == Some(0)
+        behind_count(state, &clone) == Some(0)
     });
     assert_eq!(
         git(&clone, &["rev-parse", "HEAD"]),
@@ -121,7 +121,7 @@ fn incoming_tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkou
                 .iter()
                 .find(|repo| repo.spec.workdir == clone)
                 .is_some_and(|repo| {
-                    matches!(&repo.incoming, RepoIncomingState::Current(snapshot)
+                    matches!(&repo.tracking, RepoTrackingState::Current(snapshot)
                     if snapshot.tracking == HeadTracking::Untracked { branch: "other".into() })
                 })
         });
@@ -142,7 +142,7 @@ fn incoming_tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkou
 }
 
 #[test]
-fn incoming_tracking_broadcast_includes_linked_tabs_in_the_initiating_store() {
+fn tracking_broadcast_includes_linked_tabs_in_the_initiating_store() {
     use std::sync::Mutex;
 
     let coordinator = AutoFetchCoordinator::new();
@@ -192,7 +192,7 @@ fn incoming_tracking_broadcast_includes_linked_tabs_in_the_initiating_store() {
 }
 
 #[test]
-fn incoming_tracking_manual_fetch_failure_stays_stale_after_cached_reference_reads() {
+fn tracking_manual_fetch_failure_stays_stale_after_cached_reference_reads() {
     let (temp, source, clone, _) = remote_fixture();
     let _session = crate::session::push_test_session_file_path_override(Some(
         temp.path().join("session.json"),
@@ -204,18 +204,18 @@ fn incoming_tracking_manual_fetch_failure_stays_stale_after_cached_reference_rea
     restore(&other, &source, &clone);
     for (store, events) in [(&store, &events), (&other, &other_events)] {
         wait_for_store(store, events, |state| {
-            incoming_count(state, &clone) == Some(1)
+            behind_count(state, &clone) == Some(1)
                 && state
                     .repos
                     .iter()
                     .find(|repo| repo.spec.workdir == clone)
                     .is_some_and(|repo| {
-                        !repo.incoming_is_stale()
+                        !repo.tracking_is_stale()
                             && matches!(repo.auto_fetch.status, AutoFetchStatus::Succeeded { .. })
                     })
         });
     }
-    // Auto-fetch opens its own handle, so incoming can be current before the
+    // Auto-fetch opens its own handle, so tracking can be current before the
     // tab opens (a slow session write delays it); a manual fetch sent then
     // fails without running git.
     wait_for_store(&store, &events, |state| {
@@ -290,9 +290,9 @@ fn incoming_tracking_manual_fetch_failure_stays_stale_after_cached_reference_rea
             .iter()
             .find(|repo| repo.spec.workdir == clone)
             .unwrap();
-        assert_eq!(incoming_count(&state, &clone), Some(1));
+        assert_eq!(behind_count(&state, &clone), Some(1));
         assert!(
-            repo.incoming_is_stale(),
+            repo.tracking_is_stale(),
             "failed remote check must outlive a successful cached read"
         );
         assert_eq!(repo.auto_fetch.last_success_at, originals[index].2);
@@ -315,13 +315,13 @@ fn incoming_tracking_manual_fetch_failure_stays_stale_after_cached_reference_rea
         .enumerate()
     {
         wait_for_store(store, events, |state| {
-            incoming_count(state, &clone) == Some(1)
+            behind_count(state, &clone) == Some(1)
                 && state
                     .repos
                     .iter()
                     .find(|repo| repo.spec.workdir == clone)
                     .is_some_and(|repo| {
-                        !repo.incoming_is_stale()
+                        !repo.tracking_is_stale()
                             && repo.auto_fetch.last_success_at != originals[index].2
                             && matches!(repo.auto_fetch.status, AutoFetchStatus::Succeeded { .. })
                     })
@@ -333,7 +333,7 @@ fn incoming_tracking_manual_fetch_failure_stays_stale_after_cached_reference_rea
 }
 
 #[test]
-fn incoming_tracking_manual_failure_preserves_deadline_and_rejects_older_auto_result() {
+fn tracking_manual_failure_preserves_deadline_and_rejects_older_auto_result() {
     let coordinator = AutoFetchCoordinator::new();
     register(&coordinator, 1, "/repo", "/repo/.git");
     enable(&coordinator);
@@ -390,7 +390,7 @@ fn incoming_tracking_manual_failure_preserves_deadline_and_rejects_older_auto_re
 }
 
 #[test]
-fn incoming_tracking_rewording_a_published_tip_updates_other_windows() {
+fn tracking_rewording_a_published_tip_updates_other_windows() {
     let (temp, _source, clone, _) = remote_fixture();
     git(&clone, &["pull", "-q", "--ff-only"]);
     // Rewording commits; CI runners have no global identity.
@@ -409,7 +409,7 @@ fn incoming_tracking_rewording_a_published_tip_updates_other_windows() {
     restore(&other, &source, &clone);
     for (store, events) in [(&store, &events), (&other, &other_events)] {
         wait_for_store(store, events, |state| {
-            incoming_count(state, &clone) == Some(0)
+            behind_count(state, &clone) == Some(0)
         });
     }
     wait_for_store(&store, &events, |state| {
@@ -432,12 +432,12 @@ fn incoming_tracking_rewording_a_published_tip_updates_other_windows() {
         message: "reworded".into(),
     });
     wait_for_store(&store, &events, |state| {
-        incoming_count(state, &clone) == Some(1)
+        behind_count(state, &clone) == Some(1)
     });
     assert_ne!(git(&clone, &["rev-parse", "HEAD"]), head);
     // The other window's tab is not selected: only a broadcast reloads it.
     wait_for_store(&other, &other_events, |state| {
-        incoming_count(state, &clone) == Some(1)
+        behind_count(state, &clone) == Some(1)
     });
     for store in [&store, &other] {
         shut_down(store);
@@ -495,7 +495,7 @@ impl GitBackend for FlakyOpens {
 }
 
 #[test]
-fn incoming_tracking_read_that_fails_is_retried_by_the_next_unchanged_fetch() {
+fn tracking_read_that_fails_is_retried_by_the_next_unchanged_fetch() {
     use std::sync::atomic::Ordering;
 
     let (temp, source, clone, _) = remote_fixture();
@@ -562,21 +562,21 @@ fn incoming_tracking_read_that_fails_is_retried_by_the_next_unchanged_fetch() {
         .iter()
         .find(|repo| repo.spec.workdir == clone)
         .unwrap();
-    assert!(repo.incoming_is_stale());
+    assert!(repo.tracking_is_stale());
     assert!(
         matches!(repo.auto_fetch.status, AutoFetchStatus::Succeeded { .. }),
         "a failed read of the tab is not a failed fetch: {:?}",
         repo.auto_fetch.status
     );
-    assert_eq!(incoming_count(&state, &clone), Some(0));
+    assert_eq!(behind_count(&state, &clone), Some(0));
     drop(state);
     run_due(started + AutoFetchInterval::default().duration(), false);
     wait_for_store(&store, &events, |state| {
-        incoming_count(state, &clone) == Some(1)
+        behind_count(state, &clone) == Some(1)
             && state
                 .repos
                 .iter()
-                .any(|repo| repo.spec.workdir == clone && !repo.incoming_is_stale())
+                .any(|repo| repo.spec.workdir == clone && !repo.tracking_is_stale())
     });
     coordinator.set_sign_in_open(HOLD, false);
     shut_down(&store);
@@ -590,9 +590,9 @@ fn divergence(
         .repos
         .iter()
         .find(|repo| repo.spec.workdir == workdir)?;
-    match &repo.incoming {
-        RepoIncomingState::Current(snapshot) => snapshot.tracking.divergence(),
-        RepoIncomingState::Stale(_) | RepoIncomingState::Unknown => None,
+    match &repo.tracking {
+        RepoTrackingState::Current(snapshot) => snapshot.tracking.divergence(),
+        RepoTrackingState::Stale(_) | RepoTrackingState::Unknown => None,
     }
 }
 
@@ -719,7 +719,7 @@ fn a_restored_tab_whose_folder_is_gone_warns_until_the_folder_returns() {
     std::fs::rename(&away, &clone).unwrap();
     store.dispatch(Msg::RepoTabs(crate::msg::RepoTabsMsg::Recheck));
     wait_for_store(&store, &events, |state| !missing(state));
-    assert_eq!(incoming_count(&store.snapshot(), &clone), Some(0));
+    assert_eq!(behind_count(&store.snapshot(), &clone), Some(0));
     shut_down(&store);
 }
 

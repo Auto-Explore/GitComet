@@ -1,6 +1,6 @@
 use super::prepared::ReducerInputs;
 use super::repo_management::persist_session_effect;
-use crate::model::{AppState, RepoId, RepoState, RepoTabMode, TabRead, TabSweep};
+use crate::model::{AppState, Loadable, RepoId, RepoState, RepoTabMode, TabRead, TabSweep};
 use crate::msg::{Effect, RepoTabRead, RepoTabSource, RepoTabTracking, RepoTabsMsg};
 use gitcomet_core::error::ErrorKind;
 use rustc_hash::FxHashMap;
@@ -75,6 +75,14 @@ fn next_batch(state: &mut AppState) -> Option<Effect> {
     Some(Effect::ReadRepoTabs(batch))
 }
 
+/// The selected tab reads its tracking through its handle once it is open,
+/// and its open reads it too. One whose open failed has only the sweep.
+pub(super) fn reads_own_tracking(repo: &RepoState, active: Option<RepoId>) -> bool {
+    Some(repo.id) == active
+        && !repo.backend_parked
+        && matches!(repo.open, Loadable::Ready(()) | Loadable::Loading)
+}
+
 fn take_batch(state: &mut AppState) -> Vec<RepoTabRead> {
     let active = state.active_repo;
     let mut batch = Vec::new();
@@ -82,8 +90,7 @@ fn take_batch(state: &mut AppState) -> Vec<RepoTabRead> {
         if repo.tab_read != TabRead::Queued {
             continue;
         }
-        // The selected tab loads its own tracking through its handle.
-        if Some(repo.id) == active || repo.is_provisional_external_drop_open() {
+        if reads_own_tracking(repo, active) || repo.is_provisional_external_drop_open() {
             repo.tab_read = TabRead::Idle;
             continue;
         }
@@ -107,6 +114,7 @@ pub(super) fn tracked(
     batch: Vec<RepoTabTracking>,
 ) -> Vec<Effect> {
     let active = state.active_repo;
+    let mut effects = Vec::new();
     let mut batch: FxHashMap<_, _> = batch
         .into_iter()
         .map(|tracked| (tracked.read.lifetime, tracked))
@@ -120,7 +128,7 @@ pub(super) fn tracked(
         let Some(tracked) = batch.remove(&repo.lifetime_id()) else {
             continue;
         };
-        if Some(repo.id) == active
+        if reads_own_tracking(repo, active)
             || tracked.read.workdir != repo.spec.workdir
             || tracked.read.tracking_rev != repo.upstream_divergence_rev
         {
@@ -128,12 +136,20 @@ pub(super) fn tracked(
         }
         match tracked.tracking {
             Ok(tracking) => {
+                let returned = repo.feedback.missing_on_disk;
                 repo.set_missing_on_disk(false);
                 super::effects::set_head_tracking(repo, tracking, inputs.now());
+                // The selected tab's folder is back: open it as selecting it would.
+                if returned && Some(repo.id) == active {
+                    super::repo_management::append_open_repo_effect_if_not_loaded(
+                        repo,
+                        &mut effects,
+                    );
+                }
             }
             Err(error) if matches!(error.kind(), ErrorKind::Unsupported(_)) => {}
             Err(error) => {
-                repo.incoming.mark_stale();
+                repo.tracking.mark_stale();
                 if super::repo_management::is_missing_repo_error(&error) {
                     repo.set_missing_on_disk(true);
                 } else {
@@ -142,7 +158,8 @@ pub(super) fn tracked(
             }
         }
     }
-    next_batch(state).into_iter().collect()
+    effects.extend(next_batch(state));
+    effects
 }
 
 pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> RepoTabEffects {

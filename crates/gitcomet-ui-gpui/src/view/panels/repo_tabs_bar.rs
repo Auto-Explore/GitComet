@@ -8,7 +8,7 @@ use crate::view::lane_colors::{
 };
 use crate::view::repository_names;
 use gitcomet_core::domain::HeadTracking;
-use gitcomet_state::model::RepoIncomingState;
+use gitcomet_state::model::RepoTrackingState;
 use gitcomet_state::msg::RepoTabSource;
 use layout::{Content, GroupSpan, Header, Slot};
 use rustc_hash::FxHasher;
@@ -586,7 +586,7 @@ impl RepoTabsBarView {
             detached_head(repo).hash(&mut hasher);
             repo.feedback.missing_on_disk.hash(&mut hasher);
             Self::repo_tab_tracking(repo)
-                .map(|tracking| (tracking, repo.incoming_is_stale()))
+                .map(|tracking| (tracking, repo.tracking_is_stale()))
                 .hash(&mut hasher);
         }
         if let Some(repo_id) = state.active_repo
@@ -676,9 +676,9 @@ impl RepoTabsBarView {
     }
 
     fn repo_tab_tracking(repo: &RepoState) -> Option<&HeadTracking> {
-        match &repo.incoming {
-            RepoIncomingState::Unknown => None,
-            RepoIncomingState::Current(snapshot) | RepoIncomingState::Stale(snapshot) => {
+        match &repo.tracking {
+            RepoTrackingState::Unknown => None,
+            RepoTrackingState::Current(snapshot) | RepoTrackingState::Stale(snapshot) => {
                 Some(&snapshot.tracking)
             }
         }
@@ -744,7 +744,7 @@ impl RepoTabsBarView {
                 }
             }
         };
-        let freshness = if Self::repo_tab_tracking(repo).is_some() && repo.incoming_is_stale() {
+        let freshness = if Self::repo_tab_tracking(repo).is_some() && repo.tracking_is_stale() {
             "\nLast known tracking information; it may be out of date."
         } else {
             ""
@@ -1265,7 +1265,7 @@ impl RepoTabsBarView {
                         crate::view::chrome::chrome_scale(),
                         tracking,
                         status_width,
-                        repo.incoming_is_stale(),
+                        repo.tracking_is_stale(),
                     )
                     .debug_selector(move || format!("repo_tab_tracking_{}", repo_id.0)),
                 )
@@ -2046,7 +2046,7 @@ mod tests {
     use crate::view::repository_names;
     use gitcomet_core::domain::{HeadTracking, RepoSpec, Upstream, UpstreamDivergence};
     use gitcomet_state::model::{
-        AppState, RepoId, RepoIncomingSnapshot, RepoIncomingState, RepoState,
+        AppState, RepoId, RepoState, RepoTrackingSnapshot, RepoTrackingState,
     };
     use gitcomet_state::msg::Msg;
     use gpui::{Bounds, point, px, size};
@@ -2175,7 +2175,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_tab_tooltip_reports_unknown_incoming_commits() {
+    fn repo_tab_tooltip_reports_unknown_tracking() {
         let repo = repo_state("/tmp/repo");
         assert_eq!(
             RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
@@ -2195,7 +2195,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_tab_incoming_distinguishes_known_counts_and_unavailable_tracking() {
+    fn repo_tab_tracking_distinguishes_known_counts_and_unavailable_tracking() {
         let mut repo = repo_state("/tmp/repo");
         for (tracking, explanation) in [
             (
@@ -2221,7 +2221,7 @@ mod tests {
             ),
             (tracked(0), "main is up to date with origin/main."),
         ] {
-            repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+            repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
                 tracking,
                 checked_at: UNIX_EPOCH,
             });
@@ -2231,7 +2231,7 @@ mod tests {
                 format!("/tmp/repo\n{explanation}")
             );
         }
-        repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+        repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
             tracking: tracked(3),
             checked_at: UNIX_EPOCH,
         });
@@ -2243,7 +2243,7 @@ mod tests {
             RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
             "/tmp/repo\nmain is 3 commits behind origin/main."
         );
-        repo.incoming = RepoIncomingState::Stale(RepoIncomingSnapshot {
+        repo.tracking = RepoTrackingState::Stale(RepoTrackingSnapshot {
             tracking: tracked(3),
             checked_at: UNIX_EPOCH,
         });
@@ -2276,7 +2276,7 @@ mod tests {
                 "main is 3 commits behind and 2 commits ahead of origin/main.",
             ),
         ] {
-            repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+            repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
                 tracking: HeadTracking::Tracking {
                     branch: "main".into(),
                     upstream: Upstream {
@@ -2298,7 +2298,7 @@ mod tests {
     #[test]
     fn repo_tab_tooltip_keeps_the_exact_count_of_a_capped_mark() {
         let mut repo = repo_state("/tmp/repo");
-        repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+        repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
             tracking: tracked(12345),
             checked_at: UNIX_EPOCH,
         });
@@ -2381,9 +2381,9 @@ mod tests {
     }
 
     #[test]
-    fn repo_tab_incoming_fingerprint_tracks_inactive_counts_identity_and_effective_freshness() {
+    fn repo_tab_tracking_fingerprint_tracks_inactive_counts_identity_and_effective_freshness() {
         let mut repo = repo_state("/tmp/repo");
-        repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+        repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
             tracking: tracked(3),
             checked_at: UNIX_EPOCH,
         });
@@ -2392,7 +2392,7 @@ mod tests {
             ..AppState::test_default()
         };
         let first = RepoTabsBarView::notify_fingerprint(&state);
-        state.repos[0].incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+        state.repos[0].tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
             tracking: tracked(12),
             checked_at: UNIX_EPOCH,
         });
@@ -2416,7 +2416,7 @@ mod tests {
             RepoTabsBarView::repo_tab_tracking_mark(&state.repos[0]),
             Some(RepositoryTracking::Behind(12))
         );
-        if let RepoIncomingState::Current(snapshot) = &mut state.repos[0].incoming {
+        if let RepoTrackingState::Current(snapshot) = &mut state.repos[0].tracking {
             snapshot.tracking = HeadTracking::Tracking {
                 branch: "release".into(),
                 upstream: Upstream {

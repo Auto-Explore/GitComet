@@ -144,10 +144,11 @@ upstream and the exact counts. A branch that is up to date, a detached HEAD
 and a branch without an upstream keep the initials. While a tab shows its
 loading spinner or its missing-folder warning, that takes the mark's place.
 
-Every tab is marked, selected or not. GitComet reads each restored tab once
-when the window opens, without opening the repository. It reads the
-unselected tabs again when the window becomes active, at most every five
-seconds, so a commit made in a terminal or by another tool shows up.
+Every tab is marked, selected or not. The selected tab is open and keeps
+its own mark current. GitComet reads each other restored tab once when the
+window opens, without opening its repository. It reads them again when the
+window becomes active, at most every five seconds, and when you click
+**Refresh**. A commit made in a terminal or by another tool then shows up.
 
 These reads use the branches already on disk and never contact a remote.
 New commits on the remote appear after a fetch, or on their own with
@@ -155,8 +156,8 @@ New commits on the remote appear after a fetch, or on their own with
 information that [may be out of date](automatic-fetch.md#status-and-authentication).
 
 A tab whose folder is no longer on disk shows a warning triangle, also
-before you select it. Hover the tab to see the path. The warning clears
-when the folder is back.
+before you select it. Hover the tab to see the path. The same rereads clear
+the warning once the folder is back, and a selected tab then opens.
 
 ## Font fallbacks
 

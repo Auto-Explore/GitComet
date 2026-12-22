@@ -254,17 +254,44 @@ fn repo_activation_msg(
     Some(Msg::RepoActivated { repo_id })
 }
 
+/// When this window last refreshed on coming back into use.
+pub(super) struct ActivationRefreshes {
+    /// The selected repository's refresh, per repository.
+    pub(super) repos: FxHashMap<RepoId, Instant>,
+    /// The recheck of the tabs nothing watches. Opening the window reads them.
+    tabs: Instant,
+}
+
+impl ActivationRefreshes {
+    pub(super) fn opened(state: &AppState, now: Instant) -> Self {
+        Self {
+            repos: state
+                .repos
+                .iter()
+                .filter(|repo| matches!(repo.open, Loadable::Ready(_)))
+                .map(|repo| (repo.id, now))
+                .collect(),
+            tabs: now,
+        }
+    }
+}
+
 /// What a window coming back into use dispatches: the selected repository's
-/// refresh and, since nothing watches the other tabs, a recheck of them.
+/// refresh and a recheck of the tabs that load nothing themselves. The
+/// recheck has its own throttle, so it runs while the selected tab is not open.
 fn activation_refresh_msgs(
     state: &AppState,
-    last_activation_dispatch: &mut FxHashMap<RepoId, Instant>,
+    refreshed: &mut ActivationRefreshes,
     now: Instant,
     throttle: Duration,
 ) -> impl Iterator<Item = Msg> {
-    let refresh = repo_activation_msg(state, last_activation_dispatch, now, throttle);
-    let recheck = (refresh.is_some() && state.repos.len() > 1)
-        .then_some(Msg::RepoTabs(gitcomet_state::msg::RepoTabsMsg::Recheck));
+    let refresh = repo_activation_msg(state, &mut refreshed.repos, now, throttle);
+    let recheck = (!state.repos.is_empty()
+        && now.saturating_duration_since(refreshed.tabs) >= throttle)
+        .then(|| {
+            refreshed.tabs = now;
+            Msg::RepoTabs(gitcomet_state::msg::RepoTabsMsg::Recheck)
+        });
     refresh.into_iter().chain(recheck)
 }
 

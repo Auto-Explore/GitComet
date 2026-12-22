@@ -7,8 +7,8 @@ clock-calls gitcomet-git-gix 57 -
 clock-calls gitcomet-state 56 -
 clock-calls gitcomet-ui-gpui 89 a Refresh click joins the refresh its window activation started
 diff-renderer-refs gitcomet-ui-gpui 1632 -
-enum-variants gitcomet-state::Effect 76 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages
-enum-variants gitcomet-state::InternalMsg 84 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence
+enum-variants gitcomet-state::Effect 77 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; tab sweep: the batched read of unselected tabs
+enum-variants gitcomet-state::InternalMsg 85 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; tab sweep: the reply to a batch of tab reads
 enum-variants gitcomet-state::Msg 245 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request. Submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence
 fn-lines crates/gitcomet-conflict-resolver/src/projection.rs::from_segments 662 -
 fn-lines crates/gitcomet-conflict-resolver/src/split_row_index.rs::build_page 173 -
@@ -29,17 +29,17 @@ fn-lines crates/gitcomet-git-gix/src/repo/mergetool_builtin.rs::builtin_merge_co
 fn-lines crates/gitcomet-markdown/src/flatten.rs::apply_html 193 -
 fn-lines crates/gitcomet-perf/src/bin/perf_budget_report/report.rs::build_report_markdown 166 -
 fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 262 one row per message variant; one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence
-fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 718 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence
+fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 721 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply
 fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 419 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 310 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
-fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 972 one arm per submodule sync message or effect
+fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 975 one arm per submodule sync message or effect; one arm for the tab sweep read
 fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 243 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 175 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 638 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
-fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 552 one arm per submodule sync message or effect
+fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 553 one arm per submodule sync message or effect; one arm for the tab sweep read
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 387 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1501 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 255 one arm per submodule sync message or effect
@@ -47,7 +47,7 @@ fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_com
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 329 -
 fn-lines crates/gitcomet-state/src/store/reducer/external_and_history.rs::repo_externally_changed 167 -
 fn-lines crates/gitcomet-state/src/store/reducer/indexed_history.rs::reduce 240 -
-fn-lines crates/gitcomet-state/src/store/reducer/internal.rs::reduce 564 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence
+fn-lines crates/gitcomet-state/src/store/reducer/internal.rs::reduce 565 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply
 fn-lines crates/gitcomet-state/src/store/reducer/prepared.rs::capture_internal 245 -
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::fill_set_active_repo_inline_impl 207 -
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 154 -
@@ -217,7 +217,7 @@ glob-super gitcomet-ui-kit 16 -
 glob-super gitcomet-ui-media 7 -
 glob-super gitcomet-ui-terminal 3 -
 notify-fingerprint-fns gitcomet-ui-gpui 8 -
-real-time-waits gitcomet-state 220 -
+real-time-waits gitcomet-state 217 -
 root-view-updates gitcomet-ui-gpui 23 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 141 -

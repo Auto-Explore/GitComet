@@ -1153,31 +1153,27 @@ fn window_activation_dispatch_is_throttled_per_repo() {
 }
 
 #[test]
-fn window_activation_rechecks_the_other_tabs_with_the_selected_repositorys_refresh() {
+fn window_activation_rechecks_the_tabs_on_its_own_throttle() {
     use gitcomet_state::msg::RepoTabsMsg;
 
-    let repo_id = RepoId(1);
-    let mut state = view_state_with_active_ready_repo(repo_id);
-    let now = Instant::now();
-    let dispatched = |state: &AppState, last: &mut FxHashMap<_, _>, after: Duration| {
-        activation_refresh_msgs(state, last, now + after, REPO_ACTIVATION_THROTTLE)
-            .collect::<Vec<_>>()
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    let opened = Instant::now();
+    let mut refreshed = ActivationRefreshes::opened(&state, opened);
+    let mut dispatched = |state: &AppState, after: Duration| {
+        activation_refresh_msgs(
+            state,
+            &mut refreshed,
+            opened + after,
+            REPO_ACTIVATION_THROTTLE,
+        )
+        .collect::<Vec<_>>()
     };
 
-    let alone = dispatched(&state, &mut FxHashMap::default(), Duration::ZERO);
     assert!(
-        matches!(alone.as_slice(), [Msg::RepoActivated { .. }]),
-        "a window with one tab has no other tab to read: {alone:?}"
+        dispatched(&state, Duration::from_secs(1)).is_empty(),
+        "opening the window just read every tab"
     );
-
-    state.repos.push(RepoState::new_opening(
-        RepoId(2),
-        RepoSpec {
-            workdir: "/tmp/other".into(),
-        },
-    ));
-    let mut last = FxHashMap::default();
-    let both = dispatched(&state, &mut last, Duration::ZERO);
+    let both = dispatched(&state, REPO_ACTIVATION_THROTTLE);
     assert!(
         matches!(
             both.as_slice(),
@@ -1188,11 +1184,20 @@ fn window_activation_rechecks_the_other_tabs_with_the_selected_repositorys_refre
         ),
         "{both:?}"
     );
-    assert!(dispatched(&state, &mut last, Duration::from_secs(1)).is_empty());
-    assert_eq!(
-        dispatched(&state, &mut last, REPO_ACTIVATION_THROTTLE).len(),
-        2
+    assert!(dispatched(&state, REPO_ACTIVATION_THROTTLE + Duration::from_secs(1)).is_empty());
+
+    // The selected tab failed to open: it has no refresh of its own, and
+    // the recheck is all that can find its folder again.
+    state.repos[0].open = Loadable::Error("gone".into());
+    let failed = dispatched(&state, REPO_ACTIVATION_THROTTLE * 2);
+    assert!(
+        matches!(failed.as_slice(), [Msg::RepoTabs(RepoTabsMsg::Recheck)]),
+        "{failed:?}"
     );
+
+    state.repos.clear();
+    state.active_repo = None;
+    assert!(dispatched(&state, REPO_ACTIVATION_THROTTLE * 3).is_empty());
 }
 
 #[test]
