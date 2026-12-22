@@ -185,7 +185,7 @@ impl GixRepo {
         Ok(())
     }
 
-    fn check_head_destination(&self, request: &PushHead) -> Result<()> {
+    fn check_head_destination(&self, request: &PushHead) -> Result<Option<Upstream>> {
         let expected = if request.set_upstream {
             request.previous_upstream.as_ref()
         } else {
@@ -205,7 +205,35 @@ impl GixRepo {
             &repo,
             &request.destination.remote,
             request.expected_destinations,
-        )
+        )?;
+        Ok(expected.cloned())
+    }
+
+    /// Commit & Push and its lease offer use the configured upstream, or
+    /// the same branch on the preferred remote for an untracked branch.
+    /// Keep the checked value for the config write after publication.
+    fn check_inferred_destination(
+        &self,
+        local: &str,
+        remote: &str,
+        branch: &str,
+        check_default: bool,
+        destinations: Option<gitcomet_core::tag_push::PushDestinations>,
+    ) -> Result<Option<Upstream>> {
+        let repo = self.reopen_repo()?;
+        let untracked = local == branch
+            && super::pull::upstream_matches(repo.config_snapshot().plumbing(), local, None)?
+            && self.preferred_remote_name()?.as_deref() == Some(remote);
+        let upstream = (!untracked).then(|| Upstream {
+            remote: remote.to_owned(),
+            branch: branch.to_owned(),
+        });
+        Self::check_push_upstream(&repo, local, upstream.as_ref())?;
+        if check_default {
+            Self::check_unconfirmed_destination(&repo, local, remote, branch)?;
+        }
+        Self::check_push_config(&repo, remote, destinations)?;
+        Ok(upstream)
     }
 
     pub(super) fn check_commit_push_impl(&self, guard: &CommitPushGuard) -> Result<()> {
@@ -231,20 +259,24 @@ impl GixRepo {
                     }
                     None => self.check_current_branch(&push.local_branch, "Commit & Push")?,
                 }
-                self.check_head_destination(push)
+                self.check_head_destination(push).map(|_| ())
             }
         }
     }
 
-    fn check_after_commit_destination(&self, target: &SafePushAfterCommitTarget) -> Result<()> {
+    fn check_after_commit_destination(
+        &self,
+        target: &SafePushAfterCommitTarget,
+    ) -> Result<Option<Upstream>> {
         match &target.guard {
-            CommitPushGuard::Disabled => Ok(()),
-            CommitPushGuard::CheckDefault => Self::check_unconfirmed_destination(
-                &self.reopen_repo()?,
-                &target.local_branch,
-                &target.remote,
-                &target.branch,
-            ),
+            CommitPushGuard::Disabled | CommitPushGuard::CheckDefault => self
+                .check_inferred_destination(
+                    &target.local_branch,
+                    &target.remote,
+                    &target.branch,
+                    target.guard == CommitPushGuard::CheckDefault,
+                    None,
+                ),
             CommitPushGuard::Expected(expected) => {
                 if expected.local_branch != target.local_branch
                     || expected.destination.remote != target.remote
@@ -260,7 +292,7 @@ impl GixRepo {
     }
 
     pub(super) fn push_head_impl(&self, request: &PushHead) -> Result<CommandOutput> {
-        self.check_head_destination(request)?;
+        let previous = self.check_head_destination(request)?;
         let destination = &request.destination;
         let local_head = match &request.local_head {
             Some(head) => head.clone(),
@@ -285,7 +317,7 @@ impl GixRepo {
             &request.local_branch,
             destination,
             request.set_upstream,
-            request.previous_upstream.as_ref(),
+            previous.as_ref(),
         ))
     }
 
@@ -351,26 +383,13 @@ impl GixRepo {
         validate_ref_like_arg(&lease.branch, "branch name")?;
         validate_hex_commit_id(&lease.expected)?;
         self.validate_push_source(&lease.local_branch, &lease.local_head, "force-push lease")?;
-        let repo = self.reopen_repo()?;
-        if lease.local_branch != lease.branch {
-            Self::check_push_upstream(
-                &repo,
-                &lease.local_branch,
-                Some(&Upstream {
-                    remote: lease.remote.clone(),
-                    branch: lease.branch.clone(),
-                }),
-            )?;
-            if lease.check_default_branch {
-                Self::check_unconfirmed_destination(
-                    &repo,
-                    &lease.local_branch,
-                    &lease.remote,
-                    &lease.branch,
-                )?;
-            }
-        }
-        Self::check_push_config(&repo, &lease.remote, lease.expected_destinations)?;
+        self.check_inferred_destination(
+            &lease.local_branch,
+            &lease.remote,
+            &lease.branch,
+            lease.check_default_branch,
+            lease.expected_destinations,
+        )?;
 
         // Built-in force push and multi-ref publication use the same exact
         // lease validation and command builder. The source is the captured
@@ -443,15 +462,10 @@ impl GixRepo {
         hooks: GitHooks,
     ) -> Result<CommandOutput> {
         self.validate_push_target(target, "push-after-commit target")?;
-        self.check_after_commit_destination(target)?;
+        let previous = self.check_after_commit_destination(target)?;
         let upstream = Upstream {
             remote: target.remote.clone(),
             branch: target.branch.clone(),
-        };
-        let previous = if set_upstream {
-            self.configured_branch_upstream(&target.local_branch)?
-        } else {
-            None
         };
         let output = self.push_commit_with_hooks(target, hooks)?;
         Ok(self.finish_branch_push(
