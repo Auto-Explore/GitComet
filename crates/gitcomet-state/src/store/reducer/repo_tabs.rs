@@ -155,13 +155,21 @@ pub(super) fn tracked(
         {
             continue;
         }
-        match tracked.tracking {
-            Ok(tracking) => {
+        match tracked.snapshot {
+            Ok(snapshot) => {
                 let returned = repo.feedback.missing_on_disk;
                 repo.refresh_read_failed = false;
+                if repo.accepts_restored_tab_location() {
+                    if repo.restored_tab_common_dir.as_deref()
+                        != snapshot.location.common_dir.as_deref()
+                    {
+                        repo.restored_tab_common_dir = snapshot.location.common_dir.map(Into::into);
+                    }
+                    repo.is_linked_worktree = snapshot.location.linked;
+                }
                 super::effects::set_head_tracking(
                     repo,
-                    tracking,
+                    snapshot.tracking,
                     inputs.now(),
                     super::effects::TrackingSource::Sweep,
                 );
@@ -206,7 +214,7 @@ pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> Re
                     {
                         repo.superprojects = parents;
                     }
-                    if repo.accepts_restored_tab_location() {
+                    if repo.accepts_restored_tab_location() && !repo.has_tracked_tab_location() {
                         repo.restored_tab_common_dir = location.common_dir;
                         repo.restored_tab_branch = location.branch;
                     }

@@ -174,11 +174,18 @@ fn tracked(
     batch: Vec<crate::msg::RepoTabRead>,
     tracking: impl Fn(&Path) -> Result<gitcomet_core::domain::HeadTracking>,
 ) -> Msg {
+    use gitcomet_core::services::{RepositoryLocation, RepositoryTabSnapshot};
     Msg::Internal(crate::msg::InternalMsg::RepoTabsTracked(
         batch
             .into_iter()
             .map(|read| crate::msg::RepoTabTracking {
-                tracking: tracking(&read.workdir),
+                snapshot: tracking(&read.workdir).map(|tracking| RepositoryTabSnapshot {
+                    location: RepositoryLocation {
+                        common_dir: Some(read.workdir.join(".git")),
+                        linked: false,
+                    },
+                    tracking,
+                }),
                 read,
             })
             .collect(),
@@ -239,6 +246,26 @@ fn restore_session_reads_every_unselected_tab_without_opening_it() {
         effect,
         Effect::References(crate::msg::ReferenceEffect::LoadUpstreamDivergence { .. })
     )));
+    assert!(
+        state.repos[1..]
+            .iter()
+            .all(RepoState::awaiting_tab_location)
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        tracked(batch, |path| {
+            if path == paths[1] {
+                Ok(behind(1))
+            } else {
+                Err(Error::new(ErrorKind::Unsupported("tracking")))
+            }
+        }),
+    );
+    assert!(state.repos[1].has_tracked_tab_location());
+    assert!(!state.repos[2].awaiting_tab_location());
+    assert!(!state.repos[2].has_tracked_tab_location());
 }
 
 #[test]

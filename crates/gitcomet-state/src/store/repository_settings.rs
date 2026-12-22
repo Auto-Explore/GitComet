@@ -140,7 +140,7 @@ impl RepositoryLookup {
         Ok((self.target(workdir, location), branch))
     }
 
-    fn target(&self, workdir: &Path, location: RepositoryLocation) -> RepositorySettingsTarget {
+    pub fn target(&self, workdir: &Path, location: RepositoryLocation) -> RepositorySettingsTarget {
         let linked = location.linked;
         let key = location_key(workdir, location);
         let custom_name = match self.settings.hub.latest(&key) {

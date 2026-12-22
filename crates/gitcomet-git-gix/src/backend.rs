@@ -2,7 +2,8 @@ use crate::repo::GixRepo;
 use gitcomet_core::error::Error;
 use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::services::{
-    CancellationToken, GitBackend, GitRepository, RepositoryLocation, Result, WorktreeIgnoreMatcher,
+    CancellationToken, GitBackend, GitRepository, RepositoryLocation, RepositoryTabSnapshot,
+    Result, WorktreeIgnoreMatcher,
 };
 use gix::bstr::ByteSlice as _;
 use std::path::{Path, PathBuf};
@@ -117,15 +118,20 @@ impl GixBackend {
     }
 }
 
+fn location_for(repo: &gix::Repository, common_dir: PathBuf) -> RepositoryLocation {
+    RepositoryLocation {
+        common_dir: Some(common_dir),
+        linked: repo.git_dir() != repo.common_dir(),
+    }
+}
+
 fn locate_repository(workdir: &Path) -> Result<(gix::Repository, RepositoryLocation)> {
     let repo = crate::open::open_worktree_repo(workdir)
         .map_err(|error| crate::open::map_open_error(error, "repository settings", workdir))?;
-    let location = RepositoryLocation {
-        common_dir: Some(strip_windows_verbatim_prefix(
-            repo.common_dir().canonicalize()?,
-        )),
-        linked: repo.git_dir() != repo.common_dir(),
-    };
+    let location = location_for(
+        &repo,
+        strip_windows_verbatim_prefix(repo.common_dir().canonicalize()?),
+    );
     Ok((repo, location))
 }
 
@@ -158,7 +164,7 @@ impl GitBackend for GixBackend {
         &self,
         workdir: &Path,
         cancellation: &CancellationToken,
-    ) -> Result<gitcomet_core::domain::HeadTracking> {
+    ) -> Result<RepositoryTabSnapshot> {
         cancellation.check_cancelled()?;
         // A missing folder must stay an I/O error: gix reports it as "not a
         // repository", the same as a folder that is there without one.
@@ -168,8 +174,11 @@ impl GitBackend for GixBackend {
         let repo = crate::open::open_worktree_repo(&workdir).map_err(|error| {
             crate::open::map_open_error(error, "repository tab tracking", &workdir)
         })?;
-        let _discovery = crate::repo::bare::discovery_lock(repo.common_dir())?;
-        crate::repo::tab_tracking(&repo, cancellation)
+        let (_discovery, common_dir) = crate::repo::bare::discovery_lock(repo.common_dir())?;
+        Ok(RepositoryTabSnapshot {
+            location: location_for(&repo, common_dir),
+            tracking: crate::repo::tab_tracking(&repo, cancellation)?,
+        })
     }
 
     fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {

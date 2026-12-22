@@ -182,7 +182,9 @@ Every other tab gets its tracking from the window's tab sweep in [`repo_tabs`](.
 
 The sweep sends one batch at a time to a dedicated worker. Batches normally contain 16 tabs. Larger windows increase the batch size to keep a full pass within 16 replies, since each reply can copy the window's state. An unchanged current result updates the check time without advancing the divergence revision. A recheck during a pass leaves queued tabs in place. Tabs already dispatched get one more read after the queued tabs finish. Closing the window cancels the current walk and skips the rest of the batch.
 
-Each read goes by path through `GitBackend::repository_tab_tracking` and holds the repository's discovery lock during tracking. It opens no repository handle. Counts are reused while both tips, the shallow boundary and the effective Git replacement refs match. Deepening a clone or replacing a commit can change which commits are reachable without moving either tip.
+Each read goes by path through `GitBackend::repository_tab_tracking` and holds the repository's discovery lock during tracking. It opens no repository handle. Grouped tabs reuse the location and branch from the initial sweep to resolve names and group linked worktrees. If the read fails or the backend lacks tracking support, the name lookup discovers the location independently.
+
+Counts are reused while both tips, the shallow boundary and the effective Git replacement refs match. Deepening a clone or replacing a commit can change which commits are reachable without moving either tip.
 
 One reply answers a batch. The store discards results for tabs that closed, loaded their own tracking or queued a replacement after a fetch. A missing folder sets the tab's warning. Other read failures mark the tracking stale. A successful read through either the sweep or an open handle clears the warning. If the selected tab failed to open because its folder was missing, the store retries the open.
 

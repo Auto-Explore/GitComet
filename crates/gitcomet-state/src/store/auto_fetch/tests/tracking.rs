@@ -488,7 +488,7 @@ impl GitBackend for FlakyOpens {
         &self,
         path: &Path,
         cancellation: &CancellationToken,
-    ) -> Result<HeadTracking> {
+    ) -> Result<gitcomet_core::services::RepositoryTabSnapshot> {
         self.check(path)?;
         gitcomet_git_gix::GixBackend.repository_tab_tracking(path, cancellation)
     }
@@ -656,6 +656,14 @@ fn restored_tabs_show_their_counts_and_follow_outside_commits_while_automatic_fe
         .unwrap();
     assert!(matches!(repo.open, Loadable::NotLoaded));
     assert!(matches!(repo.status, Loadable::NotLoaded));
+    let common = gitcomet_core::path_utils::strip_windows_verbatim_prefix(
+        clone.join(".git").canonicalize().unwrap(),
+    );
+    assert_eq!(repo.tab_common_dir(), Some(common.as_path()));
+    assert!(
+        repo.common_dir.is_none(),
+        "the sweep must not install a handle"
+    );
     assert!(!repo.feedback.missing_on_disk);
     drop(state);
 

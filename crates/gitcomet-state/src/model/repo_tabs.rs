@@ -93,6 +93,20 @@ impl RepoState {
             && !self.is_provisional_external_drop_open()
     }
 
+    /// The first tracking read can supply the grouping key. On failure the
+    /// name lookup falls back to discovering it independently.
+    pub fn awaiting_tab_location(&self) -> bool {
+        self.accepts_restored_tab_location()
+            && self.restored_tab_common_dir.is_none()
+            && self.tab_read != super::TabRead::Idle
+    }
+
+    pub fn has_tracked_tab_location(&self) -> bool {
+        self.accepts_restored_tab_location()
+            && self.restored_tab_common_dir.is_some()
+            && !matches!(self.tracking, super::RepoTrackingState::Unknown)
+    }
+
     pub fn tab_common_dir(&self) -> Option<&Path> {
         if self.is_provisional_external_drop_open() || matches!(self.open, Loadable::Error(_)) {
             return None;

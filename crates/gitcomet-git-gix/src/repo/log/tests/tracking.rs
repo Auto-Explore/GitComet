@@ -123,20 +123,24 @@ fn head_tracking_reads_each_linked_worktrees_own_head() {
         &local,
         &["worktree", "add", linked.to_str().unwrap(), "linked"],
     );
+    let token = CancellationToken::new();
+    let common = gitcomet_core::path_utils::canonicalize_or_original(local.join(".git"));
     for (path, branch, behind) in [(&local, "main", 1), (&linked, "linked", 0)] {
-        assert_eq!(
-            open_repo(path)
-                .head_tracking(&CancellationToken::new())
-                .unwrap(),
-            HeadTracking::Tracking {
-                branch: branch.into(),
-                upstream: Upstream {
-                    remote: "origin".into(),
-                    branch: "main".into()
-                },
-                divergence: Some(UpstreamDivergence { ahead: 0, behind }),
-            }
-        );
+        let expected = HeadTracking::Tracking {
+            branch: branch.into(),
+            upstream: Upstream {
+                remote: "origin".into(),
+                branch: "main".into(),
+            },
+            divergence: Some(UpstreamDivergence { ahead: 0, behind }),
+        };
+        assert_eq!(open_repo(path).head_tracking(&token).unwrap(), expected);
+        let snapshot = crate::backend::GixBackend
+            .repository_tab_tracking(path, &token)
+            .unwrap();
+        assert_eq!(snapshot.tracking, expected);
+        assert_eq!(snapshot.location.common_dir.as_ref(), Some(&common));
+        assert_eq!(snapshot.location.linked, path == &linked);
     }
 }
 
@@ -163,16 +167,11 @@ fn tab_tracking_reads_a_folder_by_path_and_counts_an_unchanged_pair_of_tips_once
     };
 
     let _capture = capture();
-    assert_eq!(
-        backend.repository_tab_tracking(&local, &token).unwrap(),
-        diverged
-    );
-    assert_eq!(count(Work::DivergenceWalk), 2);
-    assert_eq!(
-        backend.repository_tab_tracking(&local, &token).unwrap(),
-        diverged
-    );
-    assert_eq!(count(Work::DivergenceWalk), 2);
+    for _ in 0..2 {
+        let snapshot = backend.repository_tab_tracking(&local, &token).unwrap();
+        assert_eq!(snapshot.tracking, diverged);
+        assert_eq!(count(Work::DivergenceWalk), 2);
+    }
 
     let gone = backend
         .repository_tab_tracking(&root.path().join("gone"), &token)
@@ -204,25 +203,22 @@ fn tab_tracking_keeps_clones_with_different_replacements_separate() {
     git_success(&other, &["replace", "--graft", "origin/main~1"]);
     let backend = crate::backend::GixBackend;
     let token = CancellationToken::new();
-    let normal = backend.repository_tab_tracking(&local, &token).unwrap();
+    let read = |dir: &std::path::Path| {
+        backend
+            .repository_tab_tracking(dir, &token)
+            .unwrap()
+            .tracking
+    };
+    let normal = read(&local);
     let uncached = open_repo(&other).head_tracking(&token).unwrap();
     assert_ne!(
         normal, uncached,
         "a local replacement changes the reachable commits"
     );
-    assert_eq!(
-        backend.repository_tab_tracking(&other, &token).unwrap(),
-        uncached
-    );
+    assert_eq!(read(&other), uncached);
     let _capture = capture();
-    assert_eq!(
-        backend.repository_tab_tracking(&other, &token).unwrap(),
-        uncached
-    );
+    assert_eq!(read(&other), uncached);
     git_success(&other, &["replace", "-d", "origin/main~1"]);
-    assert_eq!(
-        backend.repository_tab_tracking(&other, &token).unwrap(),
-        normal
-    );
+    assert_eq!(read(&other), normal);
     assert_eq!(count(Work::DivergenceWalk), 0);
 }

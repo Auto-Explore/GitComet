@@ -1,7 +1,7 @@
 use super::Msg;
 use crate::model::{RepoId, RepoLifetime, RepoTabMode};
-use gitcomet_core::domain::HeadTracking;
 use gitcomet_core::error::Error;
+use gitcomet_core::services::RepositoryTabSnapshot;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ pub struct RepoTabRead {
 #[derive(Debug)]
 pub struct RepoTabTracking {
     pub read: RepoTabRead,
-    pub tracking: Result<HeadTracking, Error>,
+    pub snapshot: Result<RepositoryTabSnapshot, Error>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

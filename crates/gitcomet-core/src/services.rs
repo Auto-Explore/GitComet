@@ -3000,9 +3000,16 @@ fn unsupported_repository_options() -> Error {
     ))
 }
 
+#[derive(Debug)]
 pub struct RepositoryLocation {
     pub common_dir: Option<PathBuf>,
     pub linked: bool,
+}
+
+#[derive(Debug)]
+pub struct RepositoryTabSnapshot {
+    pub location: RepositoryLocation,
+    pub tracking: HeadTracking,
 }
 
 pub trait GitBackend: Send + Sync {
@@ -3023,14 +3030,14 @@ pub trait GitBackend: Send + Sync {
         Ok((self.repository_location(workdir)?, None))
     }
 
-    /// The current branch's tracking for a tab that is not open, read
-    /// without opening a repository handle. A missing folder is
+    /// Read tracking and the location used to group restored tabs in one
+    /// discovery, without opening a repository handle. A missing folder is
     /// `ErrorKind::Io(NotFound)`.
     fn repository_tab_tracking(
         &self,
         _workdir: &Path,
         cancellation: &CancellationToken,
-    ) -> Result<HeadTracking> {
+    ) -> Result<RepositoryTabSnapshot> {
         cancellation.check_cancelled()?;
         Err(Error::new(ErrorKind::Unsupported(
             "tab tracking is not implemented for this backend",
@@ -3135,7 +3142,7 @@ impl GitBackend for ConfiguredBackend {
         &self,
         workdir: &Path,
         cancellation: &CancellationToken,
-    ) -> Result<HeadTracking> {
+    ) -> Result<RepositoryTabSnapshot> {
         self.inner.repository_tab_tracking(workdir, cancellation)
     }
 

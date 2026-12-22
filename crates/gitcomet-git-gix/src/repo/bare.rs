@@ -63,8 +63,9 @@ pub(super) fn canonical_path(path: &Path) -> Result<PathBuf> {
         .map_err(Error::from)
 }
 
-pub(crate) fn discovery_lock(common_dir: &Path) -> Result<OperationLock> {
-    OperationLock::acquire(&canonical_path(common_dir)?)
+pub(crate) fn discovery_lock(common_dir: &Path) -> Result<(OperationLock, PathBuf)> {
+    let common = canonical_path(common_dir)?;
+    Ok((OperationLock::acquire(&common)?, common))
 }
 
 impl GixRepo {

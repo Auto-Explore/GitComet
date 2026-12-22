@@ -24,8 +24,8 @@ pub(super) fn schedule_read(
             if cancellation.is_cancelled() {
                 break;
             }
-            let tracking = backend.repository_tab_tracking(&read.workdir, cancellation);
-            reply.tracked.push(RepoTabTracking { read, tracking });
+            let snapshot = backend.repository_tab_tracking(&read.workdir, cancellation);
+            reply.tracked.push(RepoTabTracking { read, snapshot });
         }
     });
 }

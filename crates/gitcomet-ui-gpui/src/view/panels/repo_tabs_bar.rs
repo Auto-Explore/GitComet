@@ -587,6 +587,7 @@ impl RepoTabsBarView {
             repo.open_rev.hash(&mut hasher);
             repo.can_identify_checkout().hash(&mut hasher);
             repo.accepts_restored_tab_location().hash(&mut hasher);
+            repo.awaiting_tab_location().hash(&mut hasher);
             repo.is_backend_parked().hash(&mut hasher);
             repository_names::custom_name(repo).hash(&mut hasher);
             repo.is_linked_worktree.hash(&mut hasher);

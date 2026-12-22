@@ -7,8 +7,7 @@ use gitcomet_core::services::GitRepository;
 fn shutdown_cancels_the_current_tab_read_and_skips_the_rest_of_the_batch() {
     use crate::model::RepoLifetime;
     use crate::msg::RepoTabRead;
-    use gitcomet_core::domain::HeadTracking;
-    use gitcomet_core::services::Result;
+    use gitcomet_core::services::{RepositoryTabSnapshot, Result};
     use std::path::Path;
     use std::sync::mpsc;
 
@@ -26,10 +25,12 @@ fn shutdown_cancels_the_current_tab_read_and_skips_the_rest_of_the_batch() {
             &self,
             _: &Path,
             cancellation: &CancellationToken,
-        ) -> Result<HeadTracking> {
+        ) -> Result<RepositoryTabSnapshot> {
             self.reads.send(cancellation.clone()).unwrap();
             self.store.shutdown();
-            Ok(HeadTracking::Detached)
+            Err(gitcomet_core::error::Error::new(
+                gitcomet_core::error::ErrorKind::Cancelled,
+            ))
         }
     }
 
