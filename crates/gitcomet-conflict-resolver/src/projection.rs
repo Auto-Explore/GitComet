@@ -43,13 +43,7 @@ impl ResolvedOutputFragmentLineIndex {
                     visit(line_ix, line_text_from_starts(text, line_starts, line_ix));
                 }
             }
-            Self::Sparse(line_index) => {
-                for line_ix in range {
-                    if let Some(line) = line_index.line_text(text, line_ix) {
-                        visit(line_ix, line);
-                    }
-                }
-            }
+            Self::Sparse(line_index) => line_index.for_each_line_text(text, range, visit),
         }
     }
 
