@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{HeadTracking, Upstream};
-use gitcomet_core::services::GitRepository;
+use gitcomet_core::history_perf::{Work, capture, count};
+use gitcomet_core::services::{GitBackend, GitRepository};
 
 fn tracking_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().unwrap();
@@ -141,8 +142,6 @@ fn head_tracking_reads_each_linked_worktrees_own_head() {
 
 #[test]
 fn tab_tracking_reads_a_folder_by_path_and_counts_an_unchanged_pair_of_tips_once() {
-    use gitcomet_core::services::GitBackend;
-
     let (root, remote, local) = tracking_fixture();
     commit_file(&remote, "file", "second", "second");
     git_success(&local, &["fetch", "origin"]);
@@ -163,18 +162,17 @@ fn tab_tracking_reads_a_folder_by_path_and_counts_an_unchanged_pair_of_tips_once
         }),
     };
 
-    let counted_before = crate::repo::TAB_DIVERGENCE_CACHE.len();
+    let _capture = capture();
     assert_eq!(
         backend.repository_tab_tracking(&local, &token).unwrap(),
         diverged
     );
-    let counted = crate::repo::TAB_DIVERGENCE_CACHE.len();
-    assert_eq!(counted, counted_before + 1);
+    assert_eq!(count(Work::DivergenceWalk), 2);
     assert_eq!(
         backend.repository_tab_tracking(&local, &token).unwrap(),
         diverged
     );
-    assert_eq!(crate::repo::TAB_DIVERGENCE_CACHE.len(), counted);
+    assert_eq!(count(Work::DivergenceWalk), 2);
 
     let gone = backend
         .repository_tab_tracking(&root.path().join("gone"), &token)
@@ -192,4 +190,39 @@ fn tab_tracking_reads_a_folder_by_path_and_counts_an_unchanged_pair_of_tips_once
         matches!(plain.kind(), ErrorKind::NotARepository),
         "{plain:?}"
     );
+}
+
+#[test]
+fn tab_tracking_keeps_clones_with_different_replacements_separate() {
+    let (root, remote, local) = tracking_fixture();
+    commit_file(&remote, "file", "second", "second");
+    commit_file(&remote, "file", "third", "third");
+    git_success(&local, &["fetch", "origin"]);
+    let other = root.path().join("other");
+    git_success(root.path(), &["clone", "-q", "remote", "other"]);
+    git_success(&other, &["reset", "--hard", "HEAD~2"]);
+    git_success(&other, &["replace", "--graft", "origin/main~1"]);
+    let backend = crate::backend::GixBackend;
+    let token = CancellationToken::new();
+    let normal = backend.repository_tab_tracking(&local, &token).unwrap();
+    let uncached = open_repo(&other).head_tracking(&token).unwrap();
+    assert_ne!(
+        normal, uncached,
+        "a local replacement changes the reachable commits"
+    );
+    assert_eq!(
+        backend.repository_tab_tracking(&other, &token).unwrap(),
+        uncached
+    );
+    let _capture = capture();
+    assert_eq!(
+        backend.repository_tab_tracking(&other, &token).unwrap(),
+        uncached
+    );
+    git_success(&other, &["replace", "-d", "origin/main~1"]);
+    assert_eq!(
+        backend.repository_tab_tracking(&other, &token).unwrap(),
+        normal
+    );
+    assert_eq!(count(Work::DivergenceWalk), 0);
 }

@@ -225,10 +225,16 @@ pub(super) fn with_object_cache(repo: &gix::Repository) -> gix::Repository {
     cached
 }
 
-type DivergenceKey = (gix::ObjectId, gix::ObjectId, ShallowSnapshot);
+#[derive(Eq, Hash, PartialEq)]
+struct DivergenceKey {
+    local_tip: gix::ObjectId,
+    upstream_tip: gix::ObjectId,
+    shallow: ShallowSnapshot,
+    replacements: Box<[(gix::ObjectId, gix::ObjectId)]>,
+}
 
-/// Ahead/behind counts memoized by tips and shallow boundary. Deepening can
-/// change reachability without moving either tip. Cleared wholesale past the limit.
+/// Ahead/behind counts memoized by tips, shallow boundary and replacement refs.
+/// Cleared wholesale past the limit.
 struct DivergenceCache {
     counts: std::sync::Mutex<rustc_hash::FxHashMap<DivergenceKey, UpstreamDivergence>>,
     limit: usize,

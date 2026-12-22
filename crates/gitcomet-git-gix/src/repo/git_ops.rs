@@ -3,8 +3,8 @@ use super::remotes::{
     tracking_refs_for_remote_branch,
 };
 use super::{
-    BranchTrackingConfigCacheEntry, DivergenceCache, GixRepo, ShallowSnapshot, TipTimeCache,
-    UnpushedCache, object_id_from_commit_id, repo_file_stamp, with_object_cache,
+    BranchTrackingConfigCacheEntry, DivergenceCache, DivergenceKey, GixRepo, ShallowSnapshot,
+    TipTimeCache, UnpushedCache, object_id_from_commit_id, repo_file_stamp, with_object_cache,
 };
 use crate::refs::files::{cached_commit_id, try_collect_loose_local_branches_fast};
 use crate::util::GitOutput;
@@ -589,6 +589,7 @@ fn count_unique_commits(
     hidden_tip: gix::ObjectId,
     cancellation: Option<&CancellationToken>,
 ) -> Result<usize> {
+    gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::DivergenceWalk);
     let walk = repo
         .rev_walk([tip])
         .with_hidden([hidden_tip])
@@ -646,7 +647,16 @@ fn divergence_between(
     if local_tip == upstream_tip {
         return Ok(UpstreamDivergence::default());
     }
-    let key = (local_tip, upstream_tip, super::log::shallow_snapshot(repo)?);
+    let key = DivergenceKey {
+        local_tip,
+        upstream_tip,
+        shallow: super::log::shallow_snapshot(repo)?,
+        replacements: if repo.objects.ignore_replacements {
+            Box::default()
+        } else {
+            repo.objects.store_ref().replacements().collect()
+        },
+    };
     if let Some(hit) = cache.get(&key) {
         return Ok(hit);
     }
