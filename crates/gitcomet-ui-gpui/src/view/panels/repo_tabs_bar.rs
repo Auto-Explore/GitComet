@@ -2404,6 +2404,13 @@ mod tests {
             Some("↓99+".into())
         );
         assert!(RepoTabsBarView::repo_tab_tooltip(&repo).contains("12345 commits behind"));
+        repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
+            tracking: tracked(100_000),
+            checked_at: UNIX_EPOCH,
+        });
+        assert!(
+            RepoTabsBarView::repo_tab_tooltip(&repo).contains("at least 100000 commits behind")
+        );
     }
 
     #[test]
