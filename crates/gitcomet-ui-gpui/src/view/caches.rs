@@ -372,6 +372,12 @@ impl HistoryListPlan {
         usize::from(self.show_working_tree_summary_row)
     }
 
+    /// The row a key enters the list at when the selection has no row: the
+    /// first one below "Uncommitted changes".
+    pub(in crate::view) fn entry_row(&self) -> usize {
+        self.base_offset()
+    }
+
     /// Total rows for `visible_len` commits.
     pub(in crate::view) fn list_len(&self, visible_len: usize) -> usize {
         self.base_offset() + visible_len + self.anchors.len()

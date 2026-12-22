@@ -108,7 +108,6 @@ impl IndexedPosition {
         plan: &HistoryListPlan,
         direction: i8,
         rows: usize,
-        paging: bool,
         step: super::HistoryStep,
     ) -> Option<usize> {
         // A commit with no row has no neighbour. The arms below would read
@@ -126,10 +125,8 @@ impl IndexedPosition {
                     last
                 }
             }
-            // A page key enters the list at its first row.
-            None if paging => 0,
-            current => {
-                let current = current.unwrap_or(0);
+            None => plan.entry_row(),
+            Some(current) => {
                 if direction.is_negative() {
                     current.saturating_sub(rows)
                 } else {
@@ -1455,8 +1452,7 @@ impl HistoryView {
         let Some(position) = self.indexed_position() else {
             return false;
         };
-        let Some(row) = position.destination(&self.indexed.plan, direction, rows, paging, step)
-        else {
+        let Some(row) = position.destination(&self.indexed.plan, direction, rows, step) else {
             return false;
         };
         // Holding a key at either end must not re-select the same row.
