@@ -346,3 +346,42 @@ fn checkout_conflict_base_errors_when_base_stage_is_missing() {
         "expected conflict to remain unresolved when base stage is missing"
     );
 }
+
+/// The index holds a side as Git stores it. Taking it whole writes what a
+/// checkout would, with the path's line endings and encoding.
+#[test]
+fn a_whole_side_is_converted_as_a_checkout_converts_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init", "-q"]);
+    fs::write(
+        repo.join(".gitattributes"),
+        "crlf.txt text eol=crlf\nnested/wide.txt text working-tree-encoding=UTF-16LE-BOM\n",
+    )
+    .unwrap();
+    let ours = b"ours\nside\n";
+    let blob = hash_blob(repo, ours);
+    let mut wide = vec![0xff, 0xfe];
+    wide.extend("ours\nside\n".encode_utf16().flat_map(u16::to_le_bytes));
+
+    let opened = GixBackend.open(repo).unwrap();
+    for (path, expected) in [
+        ("crlf.txt", b"ours\r\nside\r\n".to_vec()),
+        ("nested/wide.txt", wide),
+        ("plain.txt", ours.to_vec()),
+    ] {
+        set_unmerged_stages(repo, path, None, Some(&blob), Some(&blob));
+        assert_eq!(
+            opened
+                .checked_out_conflict_side(Path::new(path), ours)
+                .unwrap(),
+            expected,
+            "{path}"
+        );
+    }
+    assert!(
+        opened
+            .checked_out_conflict_side(Path::new("../outside"), ours)
+            .is_err()
+    );
+}

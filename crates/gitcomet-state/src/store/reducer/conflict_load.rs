@@ -18,12 +18,15 @@ pub(super) fn conflict_file_loaded(
     repo_id: RepoId,
     request: crate::model::ConflictLoadRequestId,
     path: PathBuf,
+    mode: ConflictFileLoadMode,
     result: std::result::Result<Option<crate::model::ConflictFile>, Error>,
     conflict_session: Option<ConflictSession>,
 ) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
         && repo_state.conflict_state.accepts_load(request, &path)
     {
+        // A reload repeats this mode, so it must not lose what was read now.
+        repo_state.set_conflict_file_load_mode(mode);
         let reload = &repo_state.conflict_state.resolution_reload;
         let discarding = matches!(reload, Some(ResolutionReload::Pending(_)));
         let require_readable = discarding || matches!(reload, Some(ResolutionReload::Failed(_)));

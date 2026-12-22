@@ -14,6 +14,7 @@ mod util;
 
 pub use backend::GixBackend;
 pub use repo::large_files::repository_uses_lfs;
+pub use repo::{LooseMergeBackend, LooseMergeFiles};
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
