@@ -804,7 +804,9 @@ pub(crate) fn open_settings_window(cx: &mut App) {
 
     let ui_session = crate::session_writes::load_for_window(cx);
     let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
-    cx.open_window(
+    // The platform can refuse a window, and the windows already open hold the
+    // user's work: report it and leave them running.
+    if let Err(err) = cx.open_window(
         settings_window_options(settings_window_title(), ui_scale_percent, cx),
         move |window, cx| {
             ui_scale::apply_to_window(window, ui_scale_percent);
@@ -814,8 +816,10 @@ pub(crate) fn open_settings_window(cx: &mut App) {
             });
             cx.new(|cx| SettingsWindowView::new(window, cx))
         },
-    )
-    .expect("failed to open settings window");
+    ) {
+        eprintln!("Failed to open the settings window: {err:#}");
+        return;
+    }
 
     cx.activate(true);
 }
