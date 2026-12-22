@@ -226,8 +226,15 @@ impl FollowedNames {
     }
 
     pub(super) fn status_line(&self, commit: &str) -> Option<&str> {
-        let id = gix::ObjectId::from_hex(commit.as_bytes()).ok()?;
-        Some(&self.lines[*self.by_commit.get(&id)? as usize])
+        self.status_line_of(&gix::ObjectId::from_hex(commit.as_bytes()).ok()?)
+    }
+
+    pub(super) fn status_line_of(&self, commit: &gix::oid) -> Option<&str> {
+        Some(&self.lines[*self.by_commit.get(commit)? as usize])
+    }
+
+    pub(super) fn status_lines(&self) -> impl Iterator<Item = &str> {
+        self.lines.iter().map(|line| &**line)
     }
 
     pub(super) fn commits(&self) -> usize {
