@@ -147,6 +147,33 @@ Small comparisons remain ready in their first frame. Refreshes compute nearest
 survivors only after the current anchor disappears, keep the old view interactive,
 and recheck the current anchor before publication.
 
+## Searching changed lines
+
+Searching changed lines has to read the files each commit changed, so its
+answers are kept apart, in a [cache of its own](../crates/gitcomet-state/src/history_find/changed_lines.rs).
+It holds the last finished answer and the last interrupted one, moves both
+onto a new index by commit id and then checks only the commits without an
+answer. A longer query checks only the matches of the shorter one. The
+answers survive a search in another repository and are freed when the bar
+closes.
+
+The [backend](../crates/gitcomet-git-gix/src/repo/log/changed_lines.rs)
+compares the hashes of the matching lines in both versions of a file instead
+of running a line diff; a merge compares which lines each parent has. Each
+version is the new side of one commit and the old side of the next, so it
+keeps up to 32 MiB of these hashes by blob id to avoid reading a blob twice.
+It reads through a store of its own and reopens it as the data read adds up,
+so packs do not stay mapped while a long search passes over them.
+
+The first search in a new process, with the unoptimized test build on a busy
+Linux machine (2026-12-22). A release build should be faster:
+
+| Repository | Commits searched | Time | Peak resident memory |
+| --- | ---: | ---: | ---: |
+| GitComet | 908 | 24.7 s | 206 MiB |
+| react | 6,000 | 27.8 s | 153 MiB |
+| zed | 6,000 | 54.1 s | 235 MiB |
+
 ## Measurements
 
 The recorded paired backend results

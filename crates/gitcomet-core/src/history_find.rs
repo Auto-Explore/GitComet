@@ -11,18 +11,29 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
-/// A compiled find-bar query. The text matches the summary or the author, each
-/// on its own; a plain-text query that could be an abbreviated SHA also
-/// matches the start of the commit id.
+/// What a find-bar query is matched against.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum HistoryFindTarget {
+    /// What the rows show: the summary, the author and the SHA.
+    #[default]
+    Commits,
+    /// The lines each commit added or removed, which only a backend can read.
+    ChangedLines,
+}
+
+/// A compiled find-bar query. For [`HistoryFindTarget::Commits`] the text
+/// matches the summary or the author, each on its own; a plain-text query that
+/// could be an abbreviated SHA also matches the start of the commit id.
 ///
-/// Two queries are equal when their text and options are, which is what
-/// identifies a search: changing either starts a new one. Cloning shares the
+/// Two queries are equal when their text, options and target are, which is
+/// what identifies a search: changing any starts a new one. Cloning shares the
 /// compiled matcher, so a regex compiles once per query.
 #[derive(Clone)]
 pub struct HistoryFindQuery {
     /// As typed: the matcher sees surrounding spaces too.
     text: String,
     options: TextSearchOptions,
+    target: HistoryFindTarget,
     matcher: Arc<TextSearchMatcher>,
     /// The lowercased, trimmed text when it can be a SHA prefix.
     sha_prefix: Option<String>,
@@ -72,9 +83,27 @@ impl HistoryFindQuery {
         Some(Self {
             text: text.to_owned(),
             options,
+            target: HistoryFindTarget::Commits,
             matcher: Arc::new(TextSearchMatcher::new(text, options)),
             sha_prefix,
         })
+    }
+
+    pub fn with_target(mut self, target: HistoryFindTarget) -> Self {
+        self.target = target;
+        if target != HistoryFindTarget::Commits {
+            self.sha_prefix = None;
+        }
+        self
+    }
+
+    pub fn target(&self) -> HistoryFindTarget {
+        self.target
+    }
+
+    /// For matching text a row does not show.
+    pub fn matcher(&self) -> &TextSearchMatcher {
+        &self.matcher
     }
 
     pub fn text(&self) -> &str {
@@ -96,15 +125,21 @@ impl HistoryFindQuery {
     }
 
     /// Match cached search text without constructing a full commit object.
+    /// Never for [`HistoryFindTarget::ChangedLines`], which no field answers.
     pub fn matches_fields(&self, id: &str, summary: &str, author: &str) -> bool {
-        self.sha_prefix_len(id).is_some()
-            || self.matcher.is_match(summary)
-            || self.matcher.is_match(author)
+        self.target == HistoryFindTarget::Commits
+            && (self.sha_prefix_len(id).is_some()
+                || self.matcher.is_match(summary)
+                || self.matcher.is_match(author))
     }
 
     /// Replaces `out` with up to `max_matches` ranges of `text` (a summary or
     /// an author) the query matches, for highlighting.
     pub fn text_ranges_into(&self, text: &str, out: &mut Vec<Range<usize>>, max_matches: usize) {
+        if self.target != HistoryFindTarget::Commits {
+            out.clear();
+            return;
+        }
         self.matcher.find_ranges_into(text, out, max_matches);
     }
 
@@ -119,8 +154,10 @@ impl HistoryFindQuery {
     /// Whether this query can only remove matches from a previous query.
     /// Word boundaries, regex alternatives and newly enabled SHA matching
     /// can all add matches when text is appended, so they cannot narrow.
+    /// Changed lines narrow too: a changed line with "abc" is one with "ab".
     pub fn is_refinement_of(&self, previous: &Self) -> bool {
-        self.options == previous.options
+        self.target == previous.target
+            && self.options == previous.options
             && !self.options.regex
             && !self.options.whole_word
             && self.matcher.query().starts_with(previous.matcher.query())
@@ -135,7 +172,7 @@ impl HistoryFindQuery {
 
 impl PartialEq for HistoryFindQuery {
     fn eq(&self, other: &Self) -> bool {
-        self.text == other.text && self.options == other.options
+        self.text == other.text && self.options == other.options && self.target == other.target
     }
 }
 
@@ -145,6 +182,7 @@ impl Hash for HistoryFindQuery {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.text.hash(state);
         self.options.hash(state);
+        self.target.hash(state);
     }
 }
 
@@ -153,6 +191,7 @@ impl fmt::Debug for HistoryFindQuery {
         f.debug_struct("HistoryFindQuery")
             .field("text", &self.text)
             .field("options", &self.options)
+            .field("target", &self.target)
             .field("sha_prefix", &self.sha_prefix)
             .field("regex_error", &self.regex_error())
             .finish()
@@ -368,6 +407,27 @@ mod tests {
         assert!(query("jö", PLAIN).matches(&uber));
         assert!(query("ÜBER", REGEX).matches(&uber));
         assert!(query("JÖRG", REGEX).matches(&uber));
+    }
+
+    /// Rows show nothing of a changed line, so they neither match nor get a
+    /// highlight, and hex text is no commit id.
+    #[test]
+    fn changed_lines_are_not_answered_by_a_row() {
+        let lines = |text| query(text, PLAIN).with_target(HistoryFindTarget::ChangedLines);
+        let fix = commit("abcd1234", "fix abcd", "abcd");
+        assert!(query("abcd", PLAIN).matches(&fix));
+        assert!(!lines("abcd").matches(&fix));
+        assert_eq!(lines("abcd").sha_prefix_len("abcd1234"), None);
+        let mut ranges = vec![0..1; 1];
+        lines("abcd").text_ranges_into("fix abcd", &mut ranges, 16);
+        assert!(ranges.is_empty(), "{ranges:?}");
+        assert!(lines("abcd").matcher().is_match("let abcd = 1;"));
+
+        assert!(lines("abcd").is_refinement_of(&lines("abc")));
+        assert!(!lines("abcd").is_refinement_of(&query("abc", PLAIN)));
+        assert!(!query("abcx", PLAIN).is_refinement_of(&lines("abc")));
+        assert_ne!(lines("abc"), query("abc", PLAIN));
+        assert_ne!(hash(&lines("abc")), hash(&query("abc", PLAIN)));
     }
 
     #[test]

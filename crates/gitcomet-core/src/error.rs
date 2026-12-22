@@ -328,6 +328,10 @@ pub enum ErrorKind {
     Cancelled,
     #[error("Unsupported: {0}")]
     Unsupported(&'static str),
+    /// A commit's files are listed, but their contents were left out of a
+    /// partial clone.
+    #[error("Some file contents are not in this partial clone.")]
+    MissingObject,
     #[error("Requires a working tree; this repository is bare.")]
     BareUnsupported,
     #[error("The repository changed. Reopen it before continuing.")]

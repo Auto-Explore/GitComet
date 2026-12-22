@@ -642,6 +642,7 @@ fn nested_failure_prunes_subtree(kind: &ErrorKind) -> bool {
         | ErrorKind::NotARepository
         | ErrorKind::BareUnsupported
         | ErrorKind::BareConversionRefused(_)
+        | ErrorKind::MissingObject
         | ErrorKind::Io(_)
         | ErrorKind::Git(_)
         | ErrorKind::GitFlow(_)
