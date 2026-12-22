@@ -54,12 +54,7 @@ impl Fixture {
         (Self { dir, view, ids }, cx)
     }
 
-    pub(super) fn menu(
-        &self,
-        cx: &mut gpui::VisualTestContext,
-        index: usize,
-        file: bool,
-    ) -> ContextMenuModel {
+    fn menu(&self, cx: &mut gpui::VisualTestContext, index: usize, file: bool) -> ContextMenuModel {
         let commit_id = self.ids[index].clone();
         let kind = if file {
             PopoverKind::FileHistoryCommitMenu {
