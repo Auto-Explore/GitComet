@@ -308,9 +308,9 @@ impl DetailsPaneView {
         {
             return true;
         }
-        // Ctrl/Cmd+U unstages in the staged list and discards (after the
-        // confirmation) in the unstaged ones, as their menus show.
-        if keystroke.key == "u" && area == DiffArea::Unstaged {
+        // Ctrl/Cmd+U and Delete unstage in the staged list and discard (after
+        // the confirmation) in the unstaged ones.
+        if (keystroke.key == "u" || is_remove_key(&keystroke.key)) && area == DiffArea::Unstaged {
             let selection = self.status_section_action_selection(repo_id, section);
             if !selection.paths.is_empty() {
                 self.open_popover_at(

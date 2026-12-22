@@ -940,6 +940,7 @@ fn ctrl_u_in_an_unstaged_diff_opens_discard_confirm_popover(cx: &mut gpui::TestA
 
     apply_state(cx, &view, app_state_with_active_repo(repo));
     bind_app_keys_and_global_diff_fallback_for_test(cx);
+    cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     focus_diff_panel(cx, &view);
 
     let is_discard_confirm = |cx: &mut gpui::VisualTestContext| {
@@ -961,6 +962,14 @@ fn ctrl_u_in_an_unstaged_diff_opens_discard_confirm_popover(cx: &mut gpui::TestA
     assert!(
         is_discard_confirm(cx),
         "expected Ctrl+U to open the DiscardChangesConfirm popover"
+    );
+
+    cx.simulate_keystrokes("escape");
+    draw_and_drain_test_window(cx);
+    assert!(!is_discard_confirm(cx));
+    assert!(
+        diff_panel_is_focused(cx, &view),
+        "cancelling returns the keyboard to the diff"
     );
 }
 

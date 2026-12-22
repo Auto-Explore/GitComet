@@ -178,8 +178,17 @@ pub(crate) fn is_status_section_shortcut(keystroke: &gpui::Keystroke) -> bool {
     if mods.control || mods.platform {
         matches!(keystroke.key.as_str(), "a" | "s" | "u")
     } else {
-        keystroke.key == "space"
+        keystroke.key == "space" || is_remove_key(&keystroke.key)
     }
+}
+
+/// Mac laptops have no forward Delete, so Backspace stands in for it there.
+pub(crate) fn is_remove_key(key: &str) -> bool {
+    is_remove_key_for(key, cfg!(target_os = "macos"))
+}
+
+fn is_remove_key_for(key: &str, is_macos: bool) -> bool {
+    key == "delete" || (is_macos && key == "backspace")
 }
 
 /// Bare S or U: stage diff lines, or unstage / discard them.
