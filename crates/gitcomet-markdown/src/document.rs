@@ -131,6 +131,11 @@ pub(crate) struct MarkdownDiffRowGroup {
     new: Vec<MarkdownPreviewRow>,
 }
 
+fn drawn_rows(rows: &[MarkdownPreviewRow]) -> impl Iterator<Item = &MarkdownPreviewRow> + Clone {
+    rows.iter()
+        .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer))
+}
+
 /// The diff rows `row`'s source lines fall on, first and last.
 fn markdown_row_diff_span(
     row: &MarkdownPreviewRow,
@@ -233,18 +238,14 @@ pub(crate) fn markdown_diff_row_groups(
     }
 
     for group in &mut groups {
-        let old_rows = group
-            .old
-            .iter()
-            .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer));
-        let new_rows = group
-            .new
-            .iter()
-            .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer));
-        let realigned = old_rows.clone().count() == new_rows.clone().count()
-            && old_rows
-                .zip(new_rows)
-                .any(|(old, new)| !same_container_presentation(old, new));
+        let realigned = {
+            let old_rows = drawn_rows(&group.old);
+            let new_rows = drawn_rows(&group.new);
+            old_rows.clone().count() == new_rows.clone().count()
+                && old_rows
+                    .zip(new_rows)
+                    .any(|(old, new)| !same_container_presentation(old, new))
+        };
         let changed = realigned
             || group
                 .old
@@ -332,13 +333,6 @@ pub(crate) fn markdown_preview_spacer_row_with_range(
 pub(crate) fn inline_markdown_diff_document(
     groups: &[MarkdownDiffRowGroup],
 ) -> (MarkdownPreviewDocument, Vec<bool>) {
-    // Borrowed for the comparison: an unchanged group, which is most of a
-    // document, never needs a copy of its old rows.
-    fn drawn(rows: &[MarkdownPreviewRow]) -> Vec<&MarkdownPreviewRow> {
-        rows.iter()
-            .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer))
-            .collect()
-    }
     let capacity = groups
         .iter()
         .map(|group| group.old.len().max(group.new.len()))
@@ -346,19 +340,21 @@ pub(crate) fn inline_markdown_diff_document(
     let mut rows = Vec::with_capacity(capacity);
     let mut from_old = Vec::with_capacity(capacity);
     for group in groups {
-        let old = drawn(&group.old);
-        let new = drawn(&group.new);
-        let unchanged = old.len() == new.len()
-            && old
-                .iter()
-                .zip(&new)
-                .all(|(old, new)| markdown_inline_diff_rows_can_merge(old, new));
+        let old = drawn_rows(&group.old);
+        let new = drawn_rows(&group.new);
+        // A matching prefix is only unchanged if both sides end together.
+        let mut current = new.clone();
+        let unchanged = old.clone().all(|old| {
+            current
+                .next()
+                .is_some_and(|new| markdown_inline_diff_rows_can_merge(old, new))
+        }) && current.next().is_none();
         if !unchanged {
-            from_old.resize(from_old.len() + old.len(), true);
-            rows.extend(old.into_iter().cloned());
+            rows.extend(old.cloned());
+            from_old.resize(rows.len(), true);
         }
-        from_old.resize(from_old.len() + new.len(), false);
-        rows.extend(new.into_iter().cloned());
+        rows.extend(new.cloned());
+        from_old.resize(rows.len(), false);
     }
     (MarkdownPreviewDocument::new(rows), from_old)
 }
