@@ -120,7 +120,7 @@ fn show_section(
 
     let percent = ui_scale::default_percent(cx);
     let options = settings_window_options(title.clone(), percent, cx);
-    cx.open_window(options, move |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         ui_scale::apply_to_window(window, percent);
         window.set_window_title(&title);
         window.on_window_should_close(cx, |window, cx| {
@@ -134,8 +134,12 @@ fn show_section(
             view.select_section(section, window, cx);
             view
         })
-    })
-    .expect("failed to open Repository Settings");
+    });
+    // As for the settings window: a refused window must not end the app.
+    if let Err(err) = opened {
+        eprintln!("Failed to open Repository Settings: {err:#}");
+        return;
+    }
     cx.activate(true);
 }
 
