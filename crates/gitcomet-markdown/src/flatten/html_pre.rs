@@ -99,7 +99,7 @@ impl Flattener<'_> {
         let mut raw = &block.text[body.clone()];
         let after_whitespace = raw.trim_ascii_start();
         if let Some(HtmlToken::Tag(code)) = html_tokens(after_whitespace).next()
-            && is_html_open_tag(&after_whitespace[code.clone()].to_ascii_lowercase(), "code")
+            && is_html_open_tag(&after_whitespace[code.clone()], "code")
         {
             language = extract_html_attribute(&after_whitespace[code.clone()], "class").and_then(
                 |class| {

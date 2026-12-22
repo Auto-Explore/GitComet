@@ -117,24 +117,14 @@ pub(crate) fn classify_supported_html(html: &str) -> HtmlHandling {
     if lower.starts_with("<!--") {
         return HtmlHandling::Ignore;
     }
-    // Each of these helpers lowercases the fragment again to find its tag, so
-    // ask the copy already made whether the tag is there at all.
-    if lower.contains("<summary")
-        && let Some(summary_source) = extract_html_summary_content(trimmed)
-    {
+    if let Some(summary_source) = extract_html_summary_content(trimmed, &lower) {
         return HtmlHandling::DetailsSummary(summary_source);
     }
-    if lower.contains("<img") {
-        let images = extract_html_images(trimmed);
-        if !images.is_empty() {
-            return HtmlHandling::Images(images);
-        }
-        if let Some(alt_text) = extract_html_image_alt(trimmed) {
-            return HtmlHandling::AppendText(alt_text);
-        }
+    if let Some(images) = classify_html_images(trimmed, &lower) {
+        return images;
     }
     if is_single_html_tag(trimmed) {
-        return classify_html_tag(trimmed);
+        return classify_html_tag(trimmed, &lower);
     }
     if is_html_open_tag(lower.as_str(), "a") {
         return match extract_html_attribute(trimmed, "href") {
@@ -157,13 +147,12 @@ pub(crate) fn classify_supported_html(html: &str) -> HtmlHandling {
 
 /// What one tag means to the preview; `AppendLiteral` for a tag it does not
 /// know.
-pub(crate) fn classify_html_tag(tag: &str) -> HtmlHandling {
-    let lower = tag.to_ascii_lowercase();
+pub(crate) fn classify_html_tag(tag: &str, lower: &str) -> HtmlHandling {
     // Comments, `<!DOCTYPE>`, processing instructions.
     if lower.starts_with("<!") || lower.starts_with("<?") {
         return HtmlHandling::Ignore;
     }
-    let Some((name, closing)) = html_tag_name(&lower) else {
+    let Some((name, closing)) = html_tag_name(lower) else {
         return HtmlHandling::AppendLiteral;
     };
     if let Some(kind) = HtmlContainerKind::from_tag_name(name) {
@@ -202,16 +191,7 @@ pub(crate) fn classify_html_tag(tag: &str) -> HtmlHandling {
         ("br", _) => HtmlHandling::HardBreak,
         ("hr", false) => HtmlHandling::Rule,
         ("hr", true) => HtmlHandling::Ignore,
-        ("img", false) => {
-            let images = extract_html_images(tag);
-            if !images.is_empty() {
-                HtmlHandling::Images(images)
-            } else if let Some(alt) = extract_html_image_alt(tag) {
-                HtmlHandling::AppendText(alt)
-            } else {
-                HtmlHandling::Ignore
-            }
-        }
+        ("img", false) => classify_html_images(tag, lower).unwrap_or(HtmlHandling::Ignore),
         // A named anchor (`<a name>`/`<a id>`) is a jump target with nothing
         // to show; one with an `href` is a link like any other.
         ("a", false) => match extract_html_attribute(tag, "href") {
@@ -245,7 +225,7 @@ pub(crate) fn html_container_tags(
             if !is_html_container_tag(tag) {
                 return None;
             }
-            match classify_html_tag(tag) {
+            match classify_html_tag(tag, &tag.to_ascii_lowercase()) {
                 HtmlHandling::OpenContainer(kind, align) => Some((range, kind, align, false)),
                 HtmlHandling::CloseContainer(kind) => {
                     Some((range, kind, MarkdownTextAlign::None, true))
@@ -487,18 +467,19 @@ fn html_entity(name: &str) -> Option<char> {
     })
 }
 
-pub(crate) fn is_html_open_tag(lower_html: &str, tag_name: &str) -> bool {
-    let Some(rest) = lower_html.strip_prefix('<') else {
+pub(crate) fn is_html_open_tag(html: &str, tag_name: &str) -> bool {
+    let Some(rest) = html.strip_prefix('<') else {
         return false;
     };
-    let Some(rest) = rest.strip_prefix(tag_name) else {
+    let Some((name, rest)) = rest.split_at_checked(tag_name.len()) else {
         return false;
     };
 
-    rest.is_empty()
-        || rest.starts_with('>')
-        || rest.starts_with('/')
-        || rest.starts_with(char::is_whitespace)
+    name.eq_ignore_ascii_case(tag_name)
+        && (rest.is_empty()
+            || rest.starts_with('>')
+            || rest.starts_with('/')
+            || rest.starts_with(char::is_whitespace))
 }
 
 pub(crate) fn is_html_close_tag(lower_html: &str, tag_name: &str) -> bool {
@@ -512,8 +493,7 @@ pub(crate) fn is_html_close_tag(lower_html: &str, tag_name: &str) -> bool {
     rest.is_empty() || rest.starts_with('>') || rest.starts_with(char::is_whitespace)
 }
 
-pub(crate) fn extract_html_summary_content(html: &str) -> Option<String> {
-    let lower = html.to_ascii_lowercase();
+fn extract_html_summary_content(html: &str, lower: &str) -> Option<String> {
     let open_ix = lower.find("<summary")?;
     let start_tag_end_rel = html[open_ix..].find('>')?;
     let content_start = open_ix + start_tag_end_rel + 1;
@@ -521,24 +501,19 @@ pub(crate) fn extract_html_summary_content(html: &str) -> Option<String> {
     Some(html[content_start..content_start + close_rel].to_owned())
 }
 
-pub(crate) fn extract_html_image_alt(html: &str) -> Option<String> {
-    let lower = html.to_ascii_lowercase();
-    let img_ix = lower.find("<img")?;
-    extract_html_attribute(&html[img_ix..], "alt")
-}
-
 /// The image an `<img>` tag describes, for the tags markdown documents use in
 /// place of `![alt](src)` — typically a logo sized with `width`.
 /// One fragment often holds several — a row of badges is written as a single
 /// block of HTML — so every tag is collected, and each is bounded to its own
 /// `>` before its attributes are read so it cannot borrow the next tag's.
-pub(crate) fn extract_html_images(html: &str) -> Vec<HtmlImage> {
-    let lower = html.to_ascii_lowercase();
+fn classify_html_images(html: &str, lower: &str) -> Option<HtmlHandling> {
     let mut images = Vec::new();
+    let mut first_image = None;
     let mut search_start = 0usize;
 
     while let Some(offset) = lower[search_start..].find("<img") {
         let tag_start = search_start + offset;
+        first_image.get_or_insert(&html[tag_start..]);
         let tag_end = lower[tag_start..]
             .find('>')
             .map_or(html.len(), |end| tag_start + end + 1);
@@ -559,11 +534,14 @@ pub(crate) fn extract_html_images(html: &str) -> Vec<HtmlImage> {
                 height_px: extract_html_pixel_attribute(tag, "height"),
             },
             alt: extract_html_attribute(tag, "alt").unwrap_or_default(),
-            link_url: enclosing_html_link(html, &lower, tag_start),
+            link_url: enclosing_html_link(html, lower, tag_start),
         });
     }
 
-    images
+    if images.is_empty() {
+        return extract_html_attribute(first_image?, "alt").map(HtmlHandling::AppendText);
+    }
+    Some(HtmlHandling::Images(images))
 }
 
 /// The destination of the `<a href>` still open at `at` within `html`, as
