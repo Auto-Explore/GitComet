@@ -602,6 +602,76 @@ fn confirmed_commit_context() -> gitcomet_core::services::SafePushAfterCommitCon
 }
 
 #[test]
+fn a_push_retry_cannot_switch_to_a_different_git_annex_branch() {
+    let _lock = super::staged_auth_test_lock();
+    let repo_id = RepoId(1);
+    let context = confirmed_commit_context();
+    let gitcomet_core::services::CommitPushGuard::Expected(push) = &context.guard else {
+        unreachable!()
+    };
+    let target = gitcomet_core::services::SafePushAfterCommitTarget {
+        guard: context.guard.clone(),
+        remote: push.destination.remote.clone(),
+        branch: push.destination.branch.clone(),
+        local_branch: push.local_branch.clone(),
+        local_head: context.post_head.clone().unwrap(),
+    };
+    for operation in [
+        AuthRetryOperation::RepoCommand {
+            repo_id,
+            command: RepoCommandKind::BranchOp(BranchOp::PushHead(push.as_ref().clone())),
+        },
+        AuthRetryOperation::RepoCommand {
+            repo_id,
+            command: RepoCommandKind::PushAfterCommit {
+                target,
+                set_upstream: false,
+                hooks: context.hooks,
+            },
+        },
+        AuthRetryOperation::SafePushAfterCommit { repo_id, context },
+    ] {
+        let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
+        state.repos[0].head_branch = Loadable::Ready("adjusted/main(unlocked)".into());
+        if let AuthRetryOperation::RepoCommand { command, .. } = &operation {
+            state.submodule_push_override = Some(crate::model::SubmodulePushOverride {
+                repo_id,
+                push: command.clone(),
+            });
+        }
+        state.auth_prompt = Some(AuthPromptState {
+            generation: 1,
+            challenge: None,
+            status: crate::model::AuthPromptStatus::AwaitingInput,
+            kind: AuthPromptKind::UsernamePassword,
+            output: None,
+            operation,
+        });
+        let effects = reduce(
+            &mut repos,
+            &AtomicU64::new(1),
+            &mut state,
+            Msg::SubmitAuthPrompt {
+                generation: 1,
+                username: Some("alice".into()),
+                secret: "test-token".into(),
+            },
+        );
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(state.submodule_push_override.is_none());
+        let repo = &state.repos[0];
+        assert!(repo.pending.large_file_commands.is_empty());
+        assert_eq!(repo.push_in_flight, 0);
+        assert!(
+            repo.feedback
+                .last_error
+                .as_deref()
+                .is_some_and(|error| error.contains("branch changed"))
+        );
+    }
+}
+
+#[test]
 fn safe_push_after_commit_auth_error_uses_safe_push_retry() {
     let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);

@@ -72,7 +72,7 @@ use crate::model::{AppState, ComparisonSource, Loadable, NavigationVisitKind, Re
 use crate::msg::{
     ConflictRegionChoice, Effect, Msg, RepoPath, ViewNavigation, WorktreeSaveBaseline,
 };
-use auth::{annex_adjusted_refusal, annex_takeover};
+use auth::{AnnexAction, annex_adjusted_refusal, annex_takeover};
 use diff_selection::remember_file_content;
 use gitcomet_core::domain::FileSource;
 use rustc_hash::FxHashMap;
@@ -1807,10 +1807,9 @@ fn reduce_inner(
         }
         Msg::StartRepoMaintenance { repo_id } => maintenance::start(state, repo_id),
         Msg::SnoozeRepoMaintenance { repo_id } => maintenance::snooze(state, repo_id),
-        Msg::Pull { repo_id, mode } => match annex_takeover(inputs, repos, state, repo_id, true) {
-            Some(effects) => effects,
-            None => actions_emit_effects::pull(repos, state, repo_id, mode),
-        },
+        Msg::Pull { repo_id, mode } => {
+            actions_emit_effects::pull(inputs, repos, state, repo_id, mode)
+        }
         Msg::PullBranch {
             repo_id,
             remote,
@@ -1853,26 +1852,26 @@ fn reduce_inner(
             request,
             cancellation,
         } => loads::preview_tag_push(state, repo_id, opening, request, cancellation),
-        Msg::Push { repo_id } => match annex_takeover(inputs, repos, state, repo_id, false) {
-            Some(effects) => effects,
-            None => actions_emit_effects::push(repos, state, repo_id),
-        },
+        Msg::Push { repo_id } => {
+            match annex_takeover(inputs, repos, state, repo_id, AnnexAction::Push(None)) {
+                Some(effects) => effects,
+                None => actions_emit_effects::push(repos, state, repo_id),
+            }
+        }
         Msg::PushAfterCommit {
             repo_id,
             target,
             set_upstream,
             hooks,
-        } => match annex_takeover(inputs, repos, state, repo_id, false) {
-            Some(effects) => effects,
-            None => actions_emit_effects::push_after_commit(
-                repos,
-                state,
-                repo_id,
-                target,
-                set_upstream,
-                hooks,
-            ),
-        },
+        } => actions_emit_effects::push_after_commit(
+            inputs,
+            repos,
+            state,
+            repo_id,
+            target,
+            set_upstream,
+            hooks,
+        ),
         Msg::ForcePush { repo_id } => {
             match annex_adjusted_refusal(inputs, state, repo_id, "Force push") {
                 Some(effects) => effects,
@@ -1890,7 +1889,7 @@ fn reduce_inner(
             repo_id,
             remote,
             branch,
-        } => match annex_takeover(inputs, repos, state, repo_id, false) {
+        } => match annex_takeover(inputs, repos, state, repo_id, AnnexAction::Push(None)) {
             Some(effects) => effects,
             None => actions_emit_effects::push_set_upstream(repos, state, repo_id, remote, branch),
         },

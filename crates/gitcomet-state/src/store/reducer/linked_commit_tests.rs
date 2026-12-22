@@ -392,6 +392,40 @@ fn a_blocked_preflight_stops_the_submodule_push_too() {
 }
 
 #[test]
+fn switching_to_an_adjusted_branch_stops_a_linked_pull_before_pushing() {
+    let mut state = state();
+    let repos = pushing_child(&mut state);
+    command_finished(
+        &clock(),
+        &repos,
+        &mut state,
+        CHILD,
+        &RepoCommandKind::Push,
+        &Err(failure("rejected")),
+    );
+    let prompt = state.linked_push_prompt.clone().unwrap();
+    state.repos[1].head_branch = crate::model::Loadable::Ready("adjusted/main(unlocked)".into());
+
+    let effects = answer_push_prompt(
+        &clock(),
+        &repos,
+        &mut state,
+        prompt,
+        LinkedPushChoice::Rebase,
+    );
+
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(state.linked_commit.is_none());
+    assert!(
+        state.repos[1]
+            .feedback
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("git-annex"))
+    );
+}
+
+#[test]
 fn a_rebased_submodule_is_recorded_again_before_pushing() {
     let mut state = state();
     let repos = pushing_child(&mut state);

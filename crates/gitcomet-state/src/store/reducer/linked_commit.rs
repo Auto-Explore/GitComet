@@ -285,10 +285,7 @@ fn waits_for(plan: &LinkedCommit, operation: &AuthRetryOperation) -> bool {
         }
         AuthRetryOperation::SafePushAfterCommit { repo_id, .. } => pushing == Some(*repo_id),
         AuthRetryOperation::RepoCommand { repo_id, command } => match command {
-            RepoCommandKind::Pull { .. } => {
-                matches!(plan.stage, LinkedCommitStage::ReconcileChild { .. })
-                    && *repo_id == plan.child
-            }
+            RepoCommandKind::Pull { .. } => plan.reconciling(*repo_id),
             command => pushes(command) && pushing == Some(*repo_id),
         },
         _ => false,
@@ -502,7 +499,7 @@ pub(super) fn answer_push_prompt(
     } else {
         PullMode::Merge
     };
-    actions_emit_effects::pull(repos, state, plan.child, mode)
+    actions_emit_effects::pull(inputs, repos, state, plan.child, mode)
 }
 
 /// A cancelled sign-in ends the step that asked for it, and with it the

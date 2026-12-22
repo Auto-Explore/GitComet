@@ -51,6 +51,10 @@ pub struct LinkedCommit {
 }
 
 impl LinkedCommit {
+    pub(crate) fn reconciling(&self, repo_id: RepoId) -> bool {
+        self.child == repo_id && matches!(self.stage, LinkedCommitStage::ReconcileChild { .. })
+    }
+
     pub(crate) fn push_guard(&self, repo_id: RepoId, head: Option<&CommitId>) -> CommitPushGuard {
         let Some(plan) = &self.push_plan else {
             return CommitPushGuard::Disabled;
