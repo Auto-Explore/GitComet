@@ -917,9 +917,9 @@ impl SidebarPaneView {
                             )
                         });
 
+                    let path = Arc::clone(&entry.path);
+                    let menu_path = Arc::clone(&entry.path);
                     if is_directory {
-                        let path = Arc::clone(&entry.path);
-                        let menu_path = Arc::clone(&entry.path);
                         row_div = row_div
                             .on_activate(
                                 false,
@@ -958,8 +958,6 @@ impl SidebarPaneView {
                                 }),
                             );
                     } else {
-                        let path = Arc::clone(&entry.path);
-                        let menu_path = Arc::clone(&entry.path);
                         let source = repo
                             .map(|r| r.file_browser.source.clone())
                             .unwrap_or(gitcomet_core::domain::FileSource::WorkingDirectory);
@@ -1025,11 +1023,11 @@ impl SidebarPaneView {
 
                     row_div
                         .child({
-                            let path = Arc::clone(&entry.path);
                             chevron_slot(is_directory, is_expanded)
                                 .id(("explorer_chevron", ix))
                                 .debug_selector(move || format!("explorer_chevron_{ix}"))
                                 .when(is_directory, |d| {
+                                    let path = Arc::clone(&entry.path);
                                     // The innermost click target owns the click,
                                     // so the row's own activation does not also run.
                                     d.on_activate(
