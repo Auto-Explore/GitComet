@@ -1405,6 +1405,30 @@ fn repo_tab_settings_round_trip_and_survive_other_writers() {
 }
 
 #[test]
+fn sidebar_worktree_sort_survives_other_settings_and_can_return_to_git_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let save = |settings| persist_ui_settings_to_path(settings, &path).unwrap();
+    assert_eq!(load_from_path(&path).sidebar_worktree_sort, None);
+    for key in ["activity_newest", "git_order"] {
+        save(UiSettings {
+            sidebar_worktree_sort: Some(key.to_owned()),
+            ..Default::default()
+        });
+        save(UiSettings {
+            sidebar_section_order: Some(vec!["section:tags".to_owned()]),
+            ..Default::default()
+        });
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["sidebar_worktree_sort"], key);
+        assert_eq!(
+            load_from_path(&path).sidebar_worktree_sort.as_deref(),
+            Some(key)
+        );
+    }
+}
+
+#[test]
 fn sidebar_section_order_round_trips_and_defaults_to_none_saved() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");

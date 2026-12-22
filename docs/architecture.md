@@ -464,7 +464,9 @@ Edit selects the file and opens the editor. The stream closes its live diff sess
 
 The branch sidebar uses one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs). Only open item details and empty-section cards can exceed one line. The list knows every height before layout and renders only the rows in view.
 
-Opening details reuses the filtered rows and their keys. The renderer reads the latest worktree counts and activity time when it draws them. Refreshing those values changes the layout only when a line appears or disappears in an open worktree.
+The [worktree sort](../crates/gitcomet-ui-gpui/src/view/branch_sidebar/worktree_sort.rs) applies to filtered sidebar rows before the list assigns row keys and inserts open details. The repository keeps Git’s original order. Branch sorting uses the live checkout in each open tab. Activity sorting invalidates the cached ordering when the worktree revision changes. Equal sort keys use the full path in ascending order.
+
+Opening details reuses the filtered rows and their keys. The renderer reads the latest worktree counts and activity time when it draws them. A refresh can change the order under activity sorting or change the height of an open worktree when a detail line appears or disappears.
 
 Extension rows also stay on one line.
 
@@ -483,7 +485,7 @@ Extensions add to it from data, never views:
 - A section with an empty caption keeps only its header, with a zero count.
 - [The presentation](../crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs) splices them in before search, so contributed and hidden rows behave like built-in ones in search, match counts, the collapsed rail, saved collapse state and sticky headers, and a folder left empty goes too.
 - The collapsed rail lists the same sections in the same order: a contributed section has its icon there and opens in the rail's popover, a section an extension hides has none, and a replaced one shows its replacement's. While the sidebar is collapsed the rail asks the providers itself, on the same signals.
-- Users hide and order built-in and contributed sections by their header keys. The [sidebar preferences](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/section_preferences.rs) keep the hidden set and the [section order](../crates/gitcomet-ui-gpui/src/view/branch_sidebar/section_order.rs) in the session file, and each change goes to every main window and the settings window as one `PreferenceChange`.
+- Users hide and order built-in and contributed sections by their header keys. The [sidebar preferences](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/section_preferences.rs) keep the hidden set, [section order](../crates/gitcomet-ui-gpui/src/view/branch_sidebar/section_order.rs) and worktree sort in the session file. Each change goes to every main window and the settings window as one `PreferenceChange`.
 - The row builder leaves hidden sections out before search, so they have no rows, rail icon or data request. The worktree list still loads for branch badges.
 - Settings, the list and the rail share one section order.
 - A contributed section follows its declared placement until the user first reorders the sidebar, which saves the place of every placed section loaded then. One placed next to a built-in section that is hidden or missing goes to the end. A section whose extension is not loaded keeps its saved place when others move. A replacement takes the place of the built-in section it replaces.

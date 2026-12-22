@@ -1903,6 +1903,16 @@ impl SidebarPaneView {
                 cx,
             ))
             .child(self.render_section_locator(section.clone(), cx))
+            .when(
+                section == CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+                |header| {
+                    header.child(self.worktree_sort_button(
+                        theme,
+                        components::control_height(ui_scale),
+                        cx,
+                    ))
+                },
+            )
             .when_some(section_menu.clone(), |header, (invoker, kind)| {
                 header.child(
                     crate::view::rows::sidebar::branch_rows::more_actions_button(

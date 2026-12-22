@@ -368,7 +368,7 @@ impl FileListView {
             move |list, cx| list.set_layout(layout.next(), cx),
             move |list, position, _, cx| {
                 let weak = cx.weak_entity();
-                let items = menu(
+                let items = super::choice_menu(
                     "Layout",
                     crate::view::FileListLayout::ALL.map(|option| {
                         let weak = weak.clone();
@@ -393,7 +393,7 @@ impl FileListView {
                     return;
                 }
                 let weak = cx.weak_entity();
-                let items = menu(
+                let items = super::choice_menu(
                     "Sort files",
                     CommitFileSort::ALL.map(|option| {
                         let weak = weak.clone();
@@ -749,27 +749,6 @@ fn chip_active(
         Chip::Visible { visible, .. } => controller.shows_only(visible),
         _ => false,
     }
-}
-
-/// A choice menu: a header, then one entry per option, the current checked.
-fn menu<const N: usize>(
-    header: &'static str,
-    options: [(&'static str, bool, impl Fn(&mut App) + 'static); N],
-) -> Vec<gitcomet_extension_api::HostedMenuItem> {
-    use gitcomet_extension_api::{HostedAction, HostedMenuItem};
-    let mut items = vec![
-        HostedMenuItem::Header(header.into()),
-        HostedMenuItem::Separator,
-    ];
-    for (label, current, run) in options {
-        let item = HostedMenuItem::action(HostedAction::new(label, run));
-        items.push(if current {
-            item.with_icon("icons/check.svg")
-        } else {
-            item
-        });
-    }
-    items
 }
 
 /// A worktree source's counts and edits, which its change list does not

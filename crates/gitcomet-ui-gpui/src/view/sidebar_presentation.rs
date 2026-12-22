@@ -1,4 +1,5 @@
 use super::branch_sidebar::section_order::SectionOrder;
+use super::branch_sidebar::worktree_sort::WorktreeSortSource;
 use super::branch_sidebar::{self, BranchSidebarRow};
 use super::caches::{
     BranchSidebarCache, BranchSidebarFingerprint, branch_sidebar_cache_lookup,
@@ -111,7 +112,6 @@ pub(in crate::view) struct SidebarPresentationCache {
     /// Whether `branch_rows` was built for the rail's flyout, which ignores
     /// section folds.
     flyout_tree: bool,
-    /// The hidden sections and section order `branch_rows` was built with.
     sidebar: SidebarPreferences,
     /// `projection`'s rows with the open details put in.
     detailed: Option<DetailedRows>,
@@ -244,7 +244,24 @@ struct SidebarProjection {
     tree: Rc<[BranchSidebarRow]>,
     pins: Rc<[BranchSidebarRow]>,
     scope: Option<String>,
+    worktree_sort_source: WorktreeSortSource,
     presentation: SidebarPresentation,
+}
+
+impl SidebarProjection {
+    fn worktrees_match(&self, repo: &RepoState, checkouts: &WorktreeCheckouts) -> bool {
+        let previous = self.presentation.worktree_badges.checkouts.as_ref();
+        match self.worktree_sort_source {
+            WorktreeSortSource::LiveBranches => {
+                std::ptr::eq(previous, checkouts) || previous.heads == checkouts.heads
+            }
+            WorktreeSortSource::Activity(rev) if rev != repo.worktrees_rev => false,
+            _ => self
+                .presentation
+                .search
+                .same_worktree_matches(previous, checkouts),
+        }
+    }
 }
 
 impl SidebarPresentationCache {
@@ -468,13 +485,13 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
     contributed: Option<ContributedSections<'_>>,
     details: Option<DetailsInput<'_>>,
 ) -> Option<SidebarPresentation> {
-    // Every cached list below was built with the hidden sections and the
-    // section order of then.
     if cache.sidebar != *sidebar {
-        cache.branch_rows = None;
+        if !cache.sidebar.same_sections(sidebar) {
+            cache.branch_rows = None;
+        }
+        cache.projection = None;
         cache.sidebar = sidebar.clone();
     }
-    let hidden_sections = &sidebar.hidden_sections;
     if !cache.search.as_ref().is_some_and(|search| {
         search.query == branch_filter.trim() && search.matcher.options() == options
     }) {
@@ -554,10 +571,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
                 && Rc::ptr_eq(&raw_pins, &cached.pins)
                 && Rc::ptr_eq(&search, &cached.presentation.search)
                 && cached.scope.as_deref() == scope
-                && search.same_worktree_matches(
-                    &cached.presentation.worktree_badges.checkouts,
-                    &badges.checkouts,
-                ) =>
+                && cached.worktrees_match(repo, &badges.checkouts) =>
         {
             if !Arc::ptr_eq(
                 &cached.presentation.worktree_badges.checkouts,
@@ -568,21 +582,18 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
             cached.presentation.clone()
         }
         _ => {
-            let presentation = project_rows(
-                &tree,
-                &raw_pins,
+            let projection = project_rows(
+                tree,
+                raw_pins,
                 search,
                 &cache.search_folds,
                 scope,
-                hidden_sections,
+                sidebar,
+                repo,
                 badges,
             );
-            cache.projection = Some(SidebarProjection {
-                tree,
-                pins: raw_pins,
-                scope: scope.map(str::to_owned),
-                presentation: presentation.clone(),
-            });
+            let presentation = projection.presentation.clone();
+            cache.projection = Some(projection);
             presentation
         }
     };
@@ -725,16 +736,17 @@ impl SyncColumn {
 /// The searched tree and pins as the list's rows: pins first, a gap before
 /// each section, a key and a height for every row.
 fn project_rows(
-    tree: &Rc<[BranchSidebarRow]>,
-    raw_pins: &Rc<[BranchSidebarRow]>,
+    tree: Rc<[BranchSidebarRow]>,
+    raw_pins: Rc<[BranchSidebarRow]>,
     search: Rc<SidebarSearch>,
     search_folds: &BTreeSet<String>,
     scope: Option<&str>,
-    hidden_sections: &BTreeSet<String>,
+    sidebar: &SidebarPreferences,
+    repo: &RepoState,
     badges: WorktreeBadgeIndex,
-) -> SidebarPresentation {
-    let mut pins = search.project(raw_pins);
-    let mut rows = search.project_tree(tree, &badges.checkouts);
+) -> SidebarProjection {
+    let mut pins = search.project(&raw_pins);
+    let mut rows = search.project_tree(&tree, &badges.checkouts);
     if let Some(scope) = scope {
         pins.retain(|row| match row {
             BranchSidebarRow::Branch { section, .. }
@@ -772,6 +784,9 @@ fn project_rows(
         SidebarSearch::fold_results(&mut pins, search_folds);
         SidebarSearch::fold_results(&mut rows, search_folds);
     }
+    let worktree_sort_source = sidebar
+        .worktree_sort
+        .sort_rows(&mut rows, repo, &badges.checkouts);
     let pins: Rc<[BranchSidebarRow]> = pins.into();
     let is_section = |row: &BranchSidebarRow| {
         super::sidebar_sticky::header_key(row)
@@ -790,7 +805,7 @@ fn project_rows(
         combined.push(row);
     }
     // With every section hidden the list says so and offers the way back.
-    if scope.is_none() && !hidden_sections.is_empty() && !tree.iter().any(is_section) {
+    if scope.is_none() && !sidebar.hidden_sections.is_empty() && !tree.iter().any(is_section) {
         combined.push(BranchSidebarRow::EmptyCard {
             section: branch_sidebar::EmptySection::AllHidden,
         });
@@ -851,16 +866,22 @@ fn project_rows(
     // Extensions' rows and decorations stay one line, so no override
     // changes a height.
     let heights = rows.iter().map(BranchSidebarRow::height).collect();
-    SidebarPresentation {
-        rows,
-        pins,
-        structure,
-        row_keys,
-        search,
-        match_count,
-        worktree_badges: badges,
-        sync_column,
-        heights,
+    SidebarProjection {
+        tree,
+        pins: raw_pins,
+        scope: scope.map(str::to_owned),
+        worktree_sort_source,
+        presentation: SidebarPresentation {
+            rows,
+            pins,
+            structure,
+            row_keys,
+            search,
+            match_count,
+            worktree_badges: badges,
+            sync_column,
+            heights,
+        },
     }
 }
 

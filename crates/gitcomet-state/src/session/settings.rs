@@ -139,6 +139,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(repo_picker_collapsed_sections);
     apply_setting!(sidebar_hidden_sections);
     apply_setting!(sidebar_section_order);
+    apply_setting!(sidebar_worktree_sort);
     apply_setting!(diff_scroll_sync);
     apply_setting!(diff_content_mode);
     apply_setting!(diff_stream);

@@ -12,6 +12,7 @@ use std::{
 
 mod group_members;
 pub(in crate::view) mod section_order;
+pub(in crate::view) mod worktree_sort;
 use super::preferences::SidebarPreferences;
 pub(in crate::view) use group_members::{
     for_each_group_member, group_focus_state, group_focus_targets,
@@ -1529,16 +1530,18 @@ fn cmp_ascii_case_insensitive(left: &[u8], right: &[u8]) -> Ordering {
     left.len().cmp(&right.len())
 }
 
-fn cmp_case_insensitive_then_case_sensitive(left: &str, right: &str) -> Ordering {
-    let ordering = if left.is_ascii() && right.is_ascii() {
+fn cmp_case_insensitive(left: &str, right: &str) -> Ordering {
+    if left.is_ascii() && right.is_ascii() {
         cmp_ascii_case_insensitive(left.as_bytes(), right.as_bytes())
     } else {
         left.chars()
             .flat_map(char::to_lowercase)
             .cmp(right.chars().flat_map(char::to_lowercase))
-    };
+    }
+}
 
-    ordering.then_with(|| left.cmp(right))
+fn cmp_case_insensitive_then_case_sensitive(left: &str, right: &str) -> Ordering {
+    cmp_case_insensitive(left, right).then_with(|| left.cmp(right))
 }
 
 fn branch_sidebar_depth(depth: usize) -> BranchSidebarDepth {
