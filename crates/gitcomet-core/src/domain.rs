@@ -1533,6 +1533,36 @@ impl ApplyChangeTarget {
     }
 }
 
+/// Files and folders whose content at `commit_id` "Restore to this commit"
+/// writes to the worktree.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct RestorePathsTarget {
+    pub commit_id: CommitId,
+    pub paths: Vec<PathBuf>,
+    /// What the confirmation showed. Anything more stops the restore.
+    pub agreed: RestorePathsLosses,
+}
+
+impl RestorePathsTarget {
+    /// What to say when the files already are as the commit has them.
+    pub fn unchanged_notice(&self) -> String {
+        let revision = self.commit_id.short();
+        match self.paths.as_slice() {
+            [path] => format!("{} already matches {revision}.", path.display()),
+            paths => format!("These {} items already match {revision}.", paths.len()),
+        }
+    }
+}
+
+/// The files a restore takes something away from.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub struct RestorePathsLosses {
+    /// Tracked files the commit does not have, removed from the worktree.
+    pub removed: Vec<PathBuf>,
+    /// Files whose content is only in the worktree, or may be.
+    pub overwritten: Vec<PathBuf>,
+}
+
 /// The exact result of an apply whose commit step failed. Carried by the
 /// retried command so reopening a repository neither loses it nor leaves
 /// hidden state that can make a later, independent apply commit staged work.

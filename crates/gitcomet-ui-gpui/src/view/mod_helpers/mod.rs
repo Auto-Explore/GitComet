@@ -18,6 +18,8 @@ pub(in crate::view) struct SelectedBranch {
     pub(in crate::view) target: BranchMenuTarget,
 }
 
+pub(in crate::view) const OPERATION_RUNNING_REASON: &str =
+    "Wait for the current Git operation to finish.";
 pub(in crate::view) const OPEN_REPO_REASON: &str = "Open a repository first.";
 pub(in crate::view) const ENCODING_READ_ONLY: &str =
     "This file is read-only because the editor cannot write its encoding.";
@@ -26,7 +28,7 @@ pub(in crate::view) fn history_rewrite_disabled_reason(repo: &RepoState) -> Opti
     if !repo.history_rewrite_busy() {
         None
     } else if repo.local_actions_in_flight > 0 {
-        Some("Wait for the current Git operation to finish.")
+        Some(OPERATION_RUNNING_REASON)
     } else {
         Some("Finish or abort the current Git operation first.")
     }

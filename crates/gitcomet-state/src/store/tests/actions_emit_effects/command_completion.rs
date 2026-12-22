@@ -1983,3 +1983,56 @@ fn stash_actions_reject_an_identical_reflog_in_a_replaced_or_inactive_repository
     state.active_repo = None;
     check(&mut state);
 }
+
+#[test]
+fn restoring_files_counts_as_a_local_action_until_it_finishes() {
+    let repo_id = RepoId(1);
+    let mut repos: RepositoryRuntimes = Default::default();
+    let mut state = AppState::test_default();
+    state.repos.push(RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo"),
+        },
+    ));
+    let id_alloc = AtomicU64::new(1);
+    let target = gitcomet_core::domain::RestorePathsTarget {
+        commit_id: CommitId("deadbeef".into()),
+        paths: vec!["a.txt".into()],
+        agreed: Default::default(),
+    };
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RestorePaths {
+            repo_id,
+            target: target.clone(),
+        },
+    );
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(RepoCommandEffect::RestorePaths {
+                repo_id: RepoId(1),
+                target: effect_target,
+                auth: None,
+            })] if effect_target == &target
+        ),
+        "{effects:?}"
+    );
+    assert_eq!(state.repos[0].local_actions_in_flight, 1);
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id,
+            command: RepoCommandKind::RestorePaths { target },
+            result: Ok(CommandOutput::default()),
+        }),
+    );
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+}

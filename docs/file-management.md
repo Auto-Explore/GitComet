@@ -1,7 +1,8 @@
 # File management and Documents
 
-The Files sidebar operates on the working tree. Historical views remain revision
-previews. File operations do not stage changes.
+The Files sidebar operates on the working tree. Historical views are revision
+previews; the only change they make is **Restore to this commit**. File operations
+do not stage changes.
 
 ## Deleting files from the changes list
 
@@ -18,6 +19,23 @@ deleted through this action.
 **Discard changes** has a red icon because it can permanently remove local
 edits. The same color marks discard actions for selections, folders, unsaved
 edits, lines, and hunks.
+
+## Restoring files to a commit
+
+Right-click a file or folder at a commit and choose **Restore to this commit**.
+The entry is in the commit's file list, in Files while it shows a commit, and in
+File history. In the commit's file list it covers the selected files, or the
+folder's listed files. In Files, a folder covers everything the commit has in it.
+
+The files get the content they have in that commit. Tracked files the commit does
+not have are removed, and untracked files in a folder are kept. Nothing is staged
+or committed, so you can review the result, stage part of it or discard it.
+
+The confirmation lists the files that would be deleted and the files whose
+unstaged changes would be lost. If that list has grown by the time you confirm,
+nothing is restored. Files marked `assume-unchanged` or `skip-worktree` are
+always listed, because Git does not report edits in them. Conflicted files and
+submodules cannot be restored this way.
 
 ## Explorer
 

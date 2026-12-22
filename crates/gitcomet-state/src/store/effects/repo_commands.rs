@@ -117,6 +117,14 @@ fn conflict_side_name(side: ConflictSide) -> &'static str {
     }
 }
 
+fn restore_paths_context(target: &gitcomet_core::domain::RestorePathsTarget) -> String {
+    let revision = target.commit_id.short();
+    match target.paths.as_slice() {
+        [path] => format!("{} · {revision}", path.display()),
+        paths => format!("{} items · {revision}", paths.len()),
+    }
+}
+
 fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
     let context = match command {
         RepoCommandKind::FetchAll => "All remotes".to_string(),
@@ -225,6 +233,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
                 paths => format!("{} files · {revision}", paths.len()),
             }
         }
+        RepoCommandKind::RestorePaths { target } => restore_paths_context(target),
         RepoCommandKind::MergeAbort => "Current merge".to_string(),
         RepoCommandKind::CreateTag { name, target, .. } => format!("{name} at {target}"),
         RepoCommandKind::DeleteTag { name } => name.clone(),
@@ -2179,6 +2188,22 @@ fn schedule_revert_commit(
     );
 }
 
+fn schedule_restore_paths(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    target: gitcomet_core::domain::RestorePathsTarget,
+    auth: Option<StagedGitAuth>,
+) {
+    let command = RepoCommandKind::RestorePaths {
+        target: target.clone(),
+    };
+    schedule_repo_command(executor, repos, msg_tx, repo_id, command, move |repo| {
+        run_with_git_auth(auth, || repo.restore_paths_from_commit_with_output(&target))
+    });
+}
+
 fn schedule_apply_file_change(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -2796,6 +2821,11 @@ pub(super) fn schedule(
                 auth,
             );
         }
+        RepoCommandEffect::RestorePaths {
+            repo_id,
+            target,
+            auth,
+        } => schedule_restore_paths(executor, repos, msg_tx, repo_id, target, auth),
         RepoCommandEffect::ExportPatch {
             repo_id,
             commit_ids,

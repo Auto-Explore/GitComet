@@ -1207,6 +1207,11 @@ fn command_may_require_auth_detects_auth_related_git_commands() {
     commit.args(["commit", "-m", "msg"]);
     assert!(command_may_require_auth(&commit));
 
+    // The LFS smudge filter downloads missing content.
+    let mut restore = gitcomet_core::test_support::git_fixture::git_command();
+    restore.args(["-C", "/tmp/repo", "restore", "--source=abc123", "a.bin"]);
+    assert!(command_may_require_auth(&restore));
+
     let mut status = gitcomet_core::test_support::git_fixture::git_command();
     status.args(["-C", "/tmp/repo", "status", "--short"]);
     assert!(!command_may_require_auth(&status));

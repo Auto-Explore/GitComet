@@ -168,7 +168,7 @@ impl PopoverHost {
             return Some("Reopen the stash dialog in the original repository.");
         }
         if repo.local_actions_in_flight != 0 || repo.git_operation_in_flight() {
-            return Some("Wait for the current Git operation to finish.");
+            return Some(crate::view::OPERATION_RUNNING_REASON);
         }
         let draft = match &state.draft {
             Loadable::Loading | Loadable::NotLoaded => return Some("Wait for changes to load."),
