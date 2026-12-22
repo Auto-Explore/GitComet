@@ -64,6 +64,7 @@ fn conflict_load_effects_preserve_request_identity_with_available_or_unavailable
                 request: completed,
                 repo_id: completed_repo,
                 path: completed_path,
+                mode: _,
                 result,
                 conflict_session,
             }) = rx.try_recv().expect("conflict completion")
@@ -509,6 +510,7 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
                 request: _,
                 repo_id: rid,
                 path,
+                mode: _,
                 result,
                 conflict_session,
             }) = msg
@@ -657,6 +659,7 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
                 request: _,
                 repo_id: rid,
                 path,
+                mode: _,
                 result,
                 conflict_session,
             }) = msg
@@ -822,6 +825,7 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
                 request: _,
                 repo_id: rid,
                 path,
+                mode: _,
                 result,
                 conflict_session,
             }) = msg
@@ -995,6 +999,7 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
                 request: _,
                 repo_id: rid,
                 path,
+                mode: _,
                 result,
                 conflict_session,
             }) = msg
@@ -1199,6 +1204,7 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
                     request: _,
                     repo_id: rid,
                     path,
+                    mode: _,
                     result,
                     conflict_session,
                 })) if rid == repo_id && path == rel => {

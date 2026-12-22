@@ -183,8 +183,8 @@ impl DiffRenderer {
         }
     }
 
-    /// The resolved output, with CRLF where Git checked the conflicted file
-    /// at `path` out with CRLF.
+    /// The resolved output, with CRLF where the conflicted file at `path` has
+    /// CRLF, or the local side when there is no such file yet.
     pub(in crate::view) fn conflict_output_text_for_save(
         &self,
         repo_id: RepoId,
@@ -194,7 +194,7 @@ impl DiffRenderer {
         match self
             .conflict_resolver
             .cached_loaded_file_for_target(repo_id, path)
-            .and_then(|file| file.current.as_deref())
+            .and_then(|file| file.current.as_deref().or(file.ours.as_deref()))
         {
             Some(current) => gitcomet_core::text_format::with_crlf_of(text, current),
             None => text,

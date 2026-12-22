@@ -134,11 +134,12 @@ pub(super) fn send_unavailable_git_effect_result(
             request,
             repo_id,
             path,
-            ..
+            mode,
         } => send(Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
             request,
             repo_id,
             path,
+            mode,
             result: Box::new(Err(git_unavailable_error(runtime))),
             conflict_session: None,
         })),
@@ -483,7 +484,9 @@ pub(super) fn send_unavailable_git_effect_result(
             }
         }
         Effect::LoadSelectedConflictFile {
-            request, repo_id, ..
+            request,
+            repo_id,
+            mode,
         } => {
             let Some(path) = selected_conflict_file_path(thread_state, repo_id, request) else {
                 return;
@@ -492,6 +495,7 @@ pub(super) fn send_unavailable_git_effect_result(
                 request,
                 repo_id,
                 path,
+                mode,
                 result: Box::new(Err(git_unavailable_error(runtime))),
                 conflict_session: None,
             }));

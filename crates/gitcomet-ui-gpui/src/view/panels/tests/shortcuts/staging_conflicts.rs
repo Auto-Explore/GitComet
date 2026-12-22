@@ -1194,6 +1194,7 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
 #[gpui::test]
 fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContext) {
     use crate::test_support::git;
+    use gitcomet_core::services::GitBackend as _;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = crate::test_support::canonical_tempdir();
@@ -1260,6 +1261,11 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
         file.current_bytes = Some(original.clone().into());
         file.capture_disk_version(root);
         apply_state(cx, &view, app_state_with_active_repo(repo));
+        cx.update(|_, app| {
+            let store = &view.read(app).store;
+            store.insert_repo_for_test(repo_id, gitcomet_git_gix::GixBackend.open(root).unwrap());
+            store.barrier_for_test().recv().unwrap();
+        });
         let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(-1));
         cx.update(|_window, app| {
             diff_renderer.update(app, |pane, cx| {

@@ -352,6 +352,7 @@ impl std::fmt::Debug for InternalMsg {
                 request,
                 repo_id,
                 path,
+                mode,
                 result,
                 conflict_session,
             } => f
@@ -359,6 +360,7 @@ impl std::fmt::Debug for InternalMsg {
                 .field("request", request)
                 .field("repo_id", repo_id)
                 .field("path", path)
+                .field("mode", mode)
                 .field("result", result)
                 .field("conflict_session", conflict_session)
                 .finish(),

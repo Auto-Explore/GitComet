@@ -918,10 +918,14 @@ impl AppStore {
     }
 
     pub fn new(backend: Arc<dyn GitBackend>) -> (Self, smol::channel::Receiver<StoreEvent>) {
+        let preferences = repository_preferences::PreferenceHub::for_backend(
+            &*backend,
+            repository_preferences::PreferenceHub::shared,
+        );
         Self::with_initial_state(
             backend,
             AppState::default(),
-            repository_preferences::PreferenceHub::shared(),
+            preferences,
             auto_fetch::AutoFetchCoordinator::shared(),
             FilesystemScope::Process,
         )

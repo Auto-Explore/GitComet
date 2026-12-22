@@ -30,6 +30,7 @@ fn complete_load(
             request,
             repo_id,
             path: PathBuf::from("file.txt"),
+            mode: ConflictFileLoadMode::Full,
             result: Box::new(Ok(Some(file))),
             conflict_session: None,
         }),

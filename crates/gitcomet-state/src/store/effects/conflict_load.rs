@@ -84,6 +84,15 @@ pub(super) fn schedule_load_conflict_file(
         encoding,
     } = load;
     spawn_with_repo(executor, repos, repo_id, msg_tx, move |repo, msg_tx| {
+        // The view shows the file's own text first and asks for the sides after
+        // it. A file with no text yet gets its sides now, or the view would
+        // open it as a merge with nothing left to resolve.
+        let unwritten = repo.conflict_output_is_unwritten(&path);
+        let mode = if unwritten {
+            ConflictFileLoadMode::Full
+        } else {
+            mode
+        };
         let load_full = matches!(mode, ConflictFileLoadMode::Full);
 
         let conflict_session_started = Instant::now();
@@ -171,7 +180,12 @@ pub(super) fn schedule_load_conflict_file(
             ))
         });
 
-        let result = finish_conflict_read(&repo.spec().workdir, &path, session_ref, stages);
+        let mut result = finish_conflict_read(&repo.spec().workdir, &path, session_ref, stages);
+        if unwritten && let Ok(Some(file)) = &mut result {
+            // Kept by its disk version alone, which the save compares.
+            file.current = None;
+            file.current_bytes = None;
+        }
 
         send_or_log(
             &msg_tx,
@@ -179,6 +193,7 @@ pub(super) fn schedule_load_conflict_file(
                 request,
                 repo_id,
                 path,
+                mode,
                 result: Box::new(result),
                 conflict_session: conflict_session.map(Box::new),
             }),

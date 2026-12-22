@@ -12,12 +12,12 @@ use gitcomet_core::conflict_session::{
 };
 use gitcomet_core::domain::{
     Diff, DiffArea, DiffPreviewTextFile, DiffPreviewTextSide, DiffSectionFormats, DiffTarget,
-    FileDiffImage, FileDiffText, FileDiffTextSource,
+    FileConflictKind, FileDiffImage, FileDiffText, FileDiffTextSource,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::services::{CancellationToken, ConflictFileStages, Result};
-use gitcomet_core::text_format::{TextConversion, TextEncoding};
+use gitcomet_core::text_format::{SideTextFormat, TextAttributes, TextConversion, TextEncoding};
 use rustc_hash::FxHasher;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
@@ -1309,8 +1309,6 @@ impl GixRepo {
         path: &Path,
         encoding: Option<TextEncoding>,
     ) -> Result<Option<ConflictSession>> {
-        use gitcomet_core::text_format::SideKind;
-
         let repo_path = to_repo_path(path, &self.spec.workdir)?;
         let repo = self.repo_with_current_config()?;
         let stage_data = gix_index_conflict_stage_data(&repo, &repo_path)?;
@@ -1318,163 +1316,22 @@ impl GixRepo {
             return Ok(None);
         };
         let attributes = self.resolve_text_attributes(&repo, &repo_path);
-        let [
-            (base, base_format),
-            (ours, ours_format),
-            (theirs, theirs_format),
-        ] = super::text_decode::decode_conflict_stages(
-            [
+        let current = gitcomet_core::filesystem::read_worktree_file_if_present(
+            &self.spec.workdir,
+            &repo_path,
+        )
+        .ok();
+        let (session, _) = ConflictSides {
+            path: repo_path,
+            conflict_kind,
+            stages: [
                 stage_data.base_bytes,
                 stage_data.ours_bytes,
                 stage_data.theirs_bytes,
             ],
-            &attributes,
-            encoding,
-        );
-        let (mut current, current_format) =
-            match gitcomet_core::filesystem::read_worktree_file_if_present(
-                &self.spec.workdir,
-                &repo_path,
-            ) {
-                Ok(bytes) => {
-                    let (payload, format) = ConflictPayload::decode(
-                        bytes.map(Arc::from),
-                        None,
-                        SideKind::Worktree,
-                        &attributes,
-                        encoding,
-                    );
-                    (Some(payload), format)
-                }
-                Err(_) => (None, None),
-            };
-
-        let is_binary = base.is_binary() || ours.is_binary() || theirs.is_binary();
-        let strategy = ConflictResolverStrategy::for_conflict(conflict_kind, is_binary);
-        let stage_formats = [base_format, ours_format, theirs_format];
-        let automatic_text = strategy == ConflictResolverStrategy::FullTextResolver
-            && encoding.is_none()
-            && attributes.working_tree_encoding().is_none()
-            && stage_formats
-                .into_iter()
-                .flatten()
-                .all(|format| format.is_writable());
-        let stages = [
-            (&base, base_format),
-            (&ours, ours_format),
-            (&theirs, theirs_format),
-        ];
-        // ASCII is shared by these encodings; detecting an ASCII base as UTF-8
-        // does not itself imply a conversion between the branches.
-        let non_ascii_encodings = || {
-            stages.into_iter().filter_map(|(payload, format)| {
-                payload.as_bytes().filter(|bytes| !bytes.is_ascii())?;
-                format.map(|format| format.format.encoding)
-            })
-        };
-        let mixed_encodings = non_ascii_encodings()
-            .any(|encoding| non_ascii_encodings().any(|other| encoding != other));
-        let decode_mixed = automatic_text
-            && mixed_encodings
-            && stage_formats
-                .into_iter()
-                .flatten()
-                .all(|format| format.format.encoding.is_ascii_compatible());
-        let mixed_current = if decode_mixed {
-            current.as_ref().and_then(|payload| {
-                super::text_decode::decode_mixed_conflict(
-                    payload,
-                    stage_formats,
-                    stages.map(|(payload, _)| payload),
-                    &attributes,
-                )
-            })
-        } else {
-            None
-        };
-        // A mixed marker document has no single source encoding. Its decoded
-        // output uses UTF-8; original bytes remain available in `current`.
-        let needs_utf8 = mixed_current.is_some()
-            || automatic_text
-                && current_format.is_some_and(|format| {
-                    format.is_writable()
-                        && stages.into_iter().any(|(payload, stage_format)| {
-                            stage_format.is_some_and(|stage| {
-                                stage.format.encoding != format.format.encoding
-                            }) && payload.as_text().is_some_and(|text| {
-                                !text.is_ascii()
-                                    && gitcomet_core::text_format::encode(text, format.format)
-                                        .is_err()
-                            })
-                        })
-                });
-        let ambiguous_mixed = decode_mixed && mixed_current.is_none()
-            && current.as_ref().and_then(ConflictPayload::as_bytes).is_some_and(|bytes| {
-                gitcomet_core::conflict_session::parse_conflict_marker_ranges_bytes(bytes).iter().any(|segment| {
-                    matches!(segment, gitcomet_core::conflict_session::ParsedConflictSegmentRanges::Conflict(_))
-                })
-            });
-        if let Some(decoded) = mixed_current {
-            current = Some(decoded);
+            current,
         }
-        let output_format = (needs_utf8 || ambiguous_mixed).then(|| {
-            let mut format = gitcomet_core::text_format::SideTextFormat::utf8(
-                gitcomet_core::text_format::LineEndingStats::from_bytes(
-                    current
-                        .as_ref()
-                        .and_then(ConflictPayload::as_text)
-                        .unwrap_or_default()
-                        .as_bytes(),
-                ),
-            );
-            // Unknown context cannot be safely saved as guessed text.
-            format.malformed = ambiguous_mixed;
-            format
-        });
-        let current_payload = current.clone();
-        let session = if strategy == ConflictResolverStrategy::FullTextResolver {
-            // Full-text sessions use one stage-derived merge plan for aligned
-            // rows, conflict regions, and the marker projection while retaining
-            // the independently loaded worktree payload as the output seed.
-            ConflictSession::from_stage_inputs_with_current(
-                repo_path,
-                conflict_kind,
-                base,
-                ours,
-                theirs,
-                current,
-            )
-        } else {
-            // Binary and file-decision resolvers still need the current
-            // worktree payload (including an absent payload) for their
-            // specialized completion behavior.
-            match current {
-                Some(
-                    ConflictPayload::Text(current)
-                    | ConflictPayload::EncodedText { text: current, .. },
-                ) => ConflictSession::from_merged_shared_text(
-                    repo_path,
-                    conflict_kind,
-                    base,
-                    ours,
-                    theirs,
-                    current,
-                ),
-                Some(current) => ConflictSession::new_with_current(
-                    repo_path,
-                    conflict_kind,
-                    base,
-                    ours,
-                    theirs,
-                    current,
-                ),
-                None => ConflictSession::new(repo_path, conflict_kind, base, ours, theirs),
-            }
-        };
-        let mut session = session;
-        session.current = current_payload;
-        session.current_format = current_format;
-        session.output_format = output_format;
+        .into_session(&attributes, encoding);
         Ok(Some(session))
     }
 
@@ -1659,6 +1516,185 @@ pub(super) fn worktree_encoding_to_git(
         }
     }
     Ok(if changed { out } else { text.to_vec() })
+}
+
+/// The sides of one conflict, wherever they were read from.
+pub(super) struct ConflictSides {
+    pub(super) path: PathBuf,
+    pub(super) conflict_kind: FileConflictKind,
+    /// Base, ours and theirs.
+    pub(super) stages: [Option<Vec<u8>>; 3],
+    /// The conflicted file: `None` when it holds nothing of the merge yet or
+    /// could not be read, `Some(None)` when it is missing.
+    pub(super) current: Option<Option<Vec<u8>>>,
+}
+
+impl ConflictSides {
+    /// Decodes the sides and plans their merge. Also returns the format of
+    /// each stage.
+    pub(super) fn into_session(
+        self,
+        attributes: &TextAttributes,
+        encoding: Option<TextEncoding>,
+    ) -> (ConflictSession, [Option<SideTextFormat>; 3]) {
+        use gitcomet_core::text_format::SideKind;
+
+        let Self {
+            path,
+            conflict_kind,
+            stages,
+            current,
+        } = self;
+        let [
+            (base, base_format),
+            (ours, ours_format),
+            (theirs, theirs_format),
+        ] = super::text_decode::decode_conflict_stages(stages, attributes, encoding);
+        let (mut current, current_format) = match current {
+            Some(bytes) => {
+                let (payload, format) = ConflictPayload::decode(
+                    bytes.map(Arc::from),
+                    None,
+                    SideKind::Worktree,
+                    attributes,
+                    encoding,
+                );
+                (Some(payload), format)
+            }
+            None => (None, None),
+        };
+
+        let is_binary = base.is_binary() || ours.is_binary() || theirs.is_binary();
+        let strategy = ConflictResolverStrategy::for_conflict(conflict_kind, is_binary);
+        let stage_formats = [base_format, ours_format, theirs_format];
+        let automatic_text = strategy == ConflictResolverStrategy::FullTextResolver
+            && encoding.is_none()
+            && attributes.working_tree_encoding().is_none()
+            && stage_formats
+                .into_iter()
+                .flatten()
+                .all(|format| format.is_writable());
+        let stages = [
+            (&base, base_format),
+            (&ours, ours_format),
+            (&theirs, theirs_format),
+        ];
+        // ASCII is shared by these encodings; detecting an ASCII base as UTF-8
+        // does not itself imply a conversion between the branches.
+        let non_ascii_encodings = || {
+            stages.into_iter().filter_map(|(payload, format)| {
+                payload.as_bytes().filter(|bytes| !bytes.is_ascii())?;
+                format.map(|format| format.format.encoding)
+            })
+        };
+        let mixed_encodings = non_ascii_encodings()
+            .any(|encoding| non_ascii_encodings().any(|other| encoding != other));
+        let decode_mixed = automatic_text
+            && mixed_encodings
+            && stage_formats
+                .into_iter()
+                .flatten()
+                .all(|format| format.format.encoding.is_ascii_compatible());
+        let mixed_current = if decode_mixed {
+            current.as_ref().and_then(|payload| {
+                super::text_decode::decode_mixed_conflict(
+                    payload,
+                    stage_formats,
+                    stages.map(|(payload, _)| payload),
+                    attributes,
+                )
+            })
+        } else {
+            None
+        };
+        // A mixed marker document has no single source encoding. Its decoded
+        // output uses UTF-8; original bytes remain available in `current`.
+        let needs_utf8 = mixed_current.is_some()
+            || automatic_text
+                && current_format.is_some_and(|format| {
+                    format.is_writable()
+                        && stages.into_iter().any(|(payload, stage_format)| {
+                            stage_format.is_some_and(|stage| {
+                                stage.format.encoding != format.format.encoding
+                            }) && payload.as_text().is_some_and(|text| {
+                                !text.is_ascii()
+                                    && gitcomet_core::text_format::encode(text, format.format)
+                                        .is_err()
+                            })
+                        })
+                });
+        let ambiguous_mixed = decode_mixed && mixed_current.is_none()
+            && current.as_ref().and_then(ConflictPayload::as_bytes).is_some_and(|bytes| {
+                gitcomet_core::conflict_session::parse_conflict_marker_ranges_bytes(bytes).iter().any(|segment| {
+                    matches!(segment, gitcomet_core::conflict_session::ParsedConflictSegmentRanges::Conflict(_))
+                })
+            });
+        if let Some(decoded) = mixed_current {
+            current = Some(decoded);
+        }
+        let output_format = (needs_utf8 || ambiguous_mixed).then(|| {
+            let mut format = gitcomet_core::text_format::SideTextFormat::utf8(
+                gitcomet_core::text_format::LineEndingStats::from_bytes(
+                    current
+                        .as_ref()
+                        .and_then(ConflictPayload::as_text)
+                        .unwrap_or_default()
+                        .as_bytes(),
+                ),
+            );
+            // Unknown context cannot be safely saved as guessed text.
+            format.malformed = ambiguous_mixed;
+            format
+        });
+        let current_payload = current.clone();
+        let mut session =
+            new_conflict_session(strategy, path, conflict_kind, [base, ours, theirs], current);
+        session.current = current_payload;
+        session.current_format = current_format;
+        session.output_format = output_format;
+        (session, stage_formats)
+    }
+}
+
+fn new_conflict_session(
+    strategy: ConflictResolverStrategy,
+    path: PathBuf,
+    conflict_kind: FileConflictKind,
+    [base, ours, theirs]: [ConflictPayload; 3],
+    current: Option<ConflictPayload>,
+) -> ConflictSession {
+    if strategy == ConflictResolverStrategy::FullTextResolver {
+        // Full-text sessions use one stage-derived merge plan for aligned
+        // rows, conflict regions, and the marker projection while retaining
+        // the independently loaded worktree payload as the output seed.
+        return ConflictSession::from_stage_inputs_with_current(
+            path,
+            conflict_kind,
+            base,
+            ours,
+            theirs,
+            current,
+        );
+    }
+    // Binary and file-decision resolvers still need the current worktree
+    // payload (including an absent payload) for their specialized completion
+    // behavior.
+    match current {
+        Some(
+            ConflictPayload::Text(current) | ConflictPayload::EncodedText { text: current, .. },
+        ) => ConflictSession::from_merged_shared_text(
+            path,
+            conflict_kind,
+            base,
+            ours,
+            theirs,
+            current,
+        ),
+        Some(current) => {
+            ConflictSession::new_with_current(path, conflict_kind, base, ours, theirs, current)
+        }
+        None => ConflictSession::new(path, conflict_kind, base, ours, theirs),
+    }
 }
 
 pub(super) fn to_repo_path(path: &Path, workdir: &Path) -> Result<PathBuf> {

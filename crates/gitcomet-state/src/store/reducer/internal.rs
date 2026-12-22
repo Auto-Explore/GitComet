@@ -294,6 +294,7 @@ pub(super) fn reduce(
             request,
             repo_id,
             path,
+            mode,
             result,
             conflict_session,
         } => conflict_load::conflict_file_loaded(
@@ -302,6 +303,7 @@ pub(super) fn reduce(
             repo_id,
             request,
             path,
+            mode,
             *result,
             conflict_session.map(|session| *session),
         ),

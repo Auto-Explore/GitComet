@@ -48,28 +48,28 @@ impl SourceHeader {
         handle: impl Fn(&'static str, ConflictHSplitResizeHandle) -> E,
     ) -> Div {
         self.row()
-            .child(self.cell("conflict_header_base", "Base (A, index :1)", base))
+            .child(self.cell("conflict_header_base", "Base (A)", base))
             .child(handle(
                 "conflict_hsplit_handle_first",
                 ConflictHSplitResizeHandle::First,
             ))
-            .child(self.cell("conflict_header_ours", "Local (B, index :2)", ours))
+            .child(self.cell("conflict_header_ours", "Local (B)", ours))
             .child(handle(
                 "conflict_hsplit_handle_second",
                 ConflictHSplitResizeHandle::Second,
             ))
             .child(
-                self.cell("conflict_header_theirs", "Remote (C, index :3)", theirs)
+                self.cell("conflict_header_theirs", "Remote (C)", theirs)
                     .flex_grow(1.),
             )
     }
 
     pub(super) fn two_way(self, [ours, theirs]: [Pixels; 2], handle: impl IntoElement) -> Div {
         self.row()
-            .child(self.cell("conflict_header_ours", "Local (index :2)", ours))
+            .child(self.cell("conflict_header_ours", "Local", ours))
             .child(handle)
             .child(
-                self.cell("conflict_header_theirs", "Remote (index :3)", theirs)
+                self.cell("conflict_header_theirs", "Remote", theirs)
                     .flex_grow(1.),
             )
     }
