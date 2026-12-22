@@ -1,6 +1,6 @@
 use crate::msg::{InternalMsg, Msg, RepoTabRead, RepoTabTracking};
 use crate::store::{executor::TaskExecutor, worker_channel::StoreWorkerSender};
-use gitcomet_core::services::{CancellationToken, GitBackend};
+use gitcomet_core::services::GitBackend;
 use std::sync::Arc;
 
 use super::util::send_or_log;
@@ -19,9 +19,12 @@ pub(super) fn schedule_read(
             msg_tx,
             tracked: Vec::with_capacity(tabs.len()),
         };
-        let cancellation = CancellationToken::new();
+        let cancellation = &reply.msg_tx.tab_read_cancellation;
         for read in tabs {
-            let tracking = backend.repository_tab_tracking(&read.workdir, &cancellation);
+            if cancellation.is_cancelled() {
+                break;
+            }
+            let tracking = backend.repository_tab_tracking(&read.workdir, cancellation);
             reply.tracked.push(RepoTabTracking { read, tracking });
         }
     });

@@ -4,6 +4,56 @@ use crate::store::repository_runtime::RepoTaskScope;
 use gitcomet_core::services::GitRepository;
 
 #[test]
+fn shutdown_cancels_the_current_tab_read_and_skips_the_rest_of_the_batch() {
+    use crate::model::RepoLifetime;
+    use crate::msg::RepoTabRead;
+    use gitcomet_core::domain::HeadTracking;
+    use gitcomet_core::services::Result;
+    use std::path::Path;
+    use std::sync::mpsc;
+
+    struct ClosingBackend {
+        store: StoreWorkerSender,
+        reads: mpsc::Sender<CancellationToken>,
+    }
+
+    impl GitBackend for ClosingBackend {
+        fn open(&self, _: &Path) -> Result<Arc<dyn GitRepository>> {
+            unreachable!()
+        }
+
+        fn repository_tab_tracking(
+            &self,
+            _: &Path,
+            cancellation: &CancellationToken,
+        ) -> Result<HeadTracking> {
+            self.reads.send(cancellation.clone()).unwrap();
+            self.store.shutdown();
+            Ok(HeadTracking::Detached)
+        }
+    }
+
+    let executor = TaskExecutor::new(1);
+    let store = StoreWorkerSender::for_test_msg_sender(mpsc::channel().0);
+    let (reads, started) = mpsc::channel();
+    let backend: Arc<dyn GitBackend> = Arc::new(ClosingBackend {
+        store: store.clone(),
+        reads,
+    });
+    let tabs = ["first", "second"]
+        .map(|path| RepoTabRead {
+            lifetime: RepoLifetime::allocate(),
+            workdir: path.into(),
+            tracking_rev: 0,
+        })
+        .into();
+    repo_tabs::schedule_read(&executor, &backend, store, tabs);
+    executor.join();
+    assert!(started.try_recv().unwrap().is_cancelled());
+    assert!(started.try_recv().is_err());
+}
+
+#[test]
 fn selecting_a_new_diff_cancels_only_the_previous_diff() {
     let mut token = RepoTaskScope::new(crate::model::RepoLoadEpoch(1));
     let a = DiffTarget::working_tree("a".into(), gitcomet_core::domain::DiffArea::Unstaged);
