@@ -49,6 +49,17 @@ impl<K: std::hash::Hash + Eq, V, S: std::hash::BuildHasher> InstrumentedLruCache
         value
     }
 
+    /// `get`, for a value that is updated where it is kept.
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        let value = self.cache.get_mut(key);
+        if value.is_some() {
+            self.metrics.hits = self.metrics.hits.saturating_add(1);
+        } else {
+            self.metrics.misses = self.metrics.misses.saturating_add(1);
+        }
+        value
+    }
+
     pub fn peek(&self, key: &K) -> Option<&V> {
         self.cache.peek(key)
     }
@@ -178,5 +189,20 @@ mod tests {
         assert!(cache.is_empty());
         assert_eq!(cache.metrics().hits, 1);
         assert_eq!(cache.metrics().evictions, 3);
+    }
+
+    #[test]
+    fn a_value_updated_in_place_is_kept_counted_and_made_most_recent() {
+        let mut cache = new_fx_lru_cache(2);
+        cache.put(1, vec![1]);
+        cache.put(2, vec![2]);
+        cache.get_mut(&1).expect("present").push(10);
+        assert_eq!(cache.get_mut(&3), None);
+        assert_eq!(cache.peek(&1), Some(&vec![1, 10]));
+        assert_eq!((cache.metrics().hits, cache.metrics().misses), (1, 1));
+        // Key 1 was touched last, so key 2 is the one a third entry evicts.
+        cache.put(3, vec![3]);
+        assert_eq!(cache.peek(&2), None);
+        assert_eq!(cache.peek(&1), Some(&vec![1, 10]));
     }
 }

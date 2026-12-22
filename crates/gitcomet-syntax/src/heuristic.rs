@@ -949,21 +949,19 @@ pub(super) fn syntax_tokens_for_streamed_line_slice_heuristic(
     let cache_key = streamed_heuristic_line_cache_key(raw_text, language);
     let checkpoint = STREAMED_HEURISTIC_LINE_CACHE.with(|cache| {
         let mut cache_ref = cache.borrow_mut();
-        let mut entry = cache_ref
-            .get(&cache_key)
-            .cloned()
-            .unwrap_or_else(StreamedHeuristicLineStateCache::default);
-        let ready = ensure_streamed_heuristic_line_checkpoints(
-            &mut entry,
+        // Updated where it is kept: the entry holds a checkpoint per 32 KiB
+        // scanned, and a copy of them all was made for every slice painted.
+        if cache_ref.peek(&cache_key).is_none() {
+            cache_ref.put(cache_key, StreamedHeuristicLineStateCache::default());
+        }
+        let entry = cache_ref.get_mut(&cache_key)?;
+        ensure_streamed_heuristic_line_checkpoints(
+            entry,
             raw_text,
             language,
             requested_visible_range.start,
-        );
-        let checkpoint = ready.then(|| {
-            streamed_heuristic_checkpoint_for_offset(&entry.checkpoints, visible_range.start)
-        });
-        cache_ref.put(cache_key, entry);
-        checkpoint
+        )
+        .then(|| streamed_heuristic_checkpoint_for_offset(&entry.checkpoints, visible_range.start))
     })?;
 
     // Past the slice, so a quote at its end can see how its literal closes.
