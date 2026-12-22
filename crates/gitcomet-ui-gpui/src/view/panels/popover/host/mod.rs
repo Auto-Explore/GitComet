@@ -1804,6 +1804,7 @@ impl PopoverHost {
             || matches!(
                 kind,
                 PopoverKind::StageConflictMarkersConfirm { .. }
+                    | PopoverKind::DiscardChangesConfirm { .. }
                     | PopoverKind::CherryPickCommitConfirm { .. }
                     | PopoverKind::InteractiveCherryPickConfirm { .. }
                     | PopoverKind::RevertCommitConfirm { .. }

@@ -701,12 +701,24 @@ fn status_section_keys_step_through_files(cx: &mut gpui::TestAppContext) {
     assert!(selected(cx, &view, DiffArea::Unstaged).len() <= 1);
 }
 
-/// Ctrl+U in an unstaged list asks to discard the selection; Ctrl+D, beside
-/// Ctrl+S, does nothing there.
+fn discard_prompt(
+    cx: &mut gpui::VisualTestContext,
+    view: &View,
+) -> Option<(DiffArea, Option<std::path::PathBuf>)> {
+    cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        match host.popover_kind_for_tests() {
+            Some(PopoverKind::DiscardChangesConfirm { area, path, .. }) => Some((area, path)),
+            _ => None,
+        }
+    })
+}
+
+/// Ctrl+U and Delete in an unstaged list ask to discard the selection; Ctrl+D,
+/// beside Ctrl+S, does nothing there.
 #[gpui::test]
-fn ctrl_u_in_the_unstaged_list_asks_to_discard(cx: &mut gpui::TestAppContext) {
+fn unstaged_list_keys_ask_to_discard(cx: &mut gpui::TestAppContext) {
     let (view, cx) = fixture(cx);
-    apply_state(cx, &view, app_state_with_active_repo(status_repo()));
     click_row(
         cx,
         StatusSection::CombinedUnstaged,
@@ -714,25 +726,82 @@ fn ctrl_u_in_the_unstaged_list_asks_to_discard(cx: &mut gpui::TestAppContext) {
         gpui::Modifiers::default(),
     );
     wait_until_store_diff_target_path(cx, &view, Path::new("a.rs"));
-    let discard_prompt = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| {
-            match view
-                .read(app)
-                .popover_host
-                .read(app)
-                .popover_kind_for_tests()
-            {
-                Some(PopoverKind::DiscardChangesConfirm { area, path, .. }) => Some((area, path)),
-                _ => None,
-            }
-        })
-    };
+    let ops_rev = crate::view::test_support::repo_ops_rev(&view, cx, REPO);
     cx.simulate_keystrokes("ctrl-d");
     draw_and_drain_test_window(cx);
-    assert_eq!(discard_prompt(cx), None, "Ctrl+D must not discard");
-    cx.simulate_keystrokes("ctrl-u");
+    assert_eq!(discard_prompt(cx, &view), None, "Ctrl+D must not discard");
+    // Escape returns focus to the list, so the second key needs no click.
+    for key in ["ctrl-u", "delete"] {
+        cx.simulate_keystrokes(key);
+        draw_and_drain_test_window(cx);
+        // No path: the clicked row is an explicit selection, which the dialog
+        // discards, as the list's Discard button does.
+        assert_eq!(
+            discard_prompt(cx, &view),
+            Some((DiffArea::Unstaged, None)),
+            "{key}"
+        );
+        cx.simulate_keystrokes("escape");
+        draw_and_drain_test_window(cx);
+        assert_eq!(discard_prompt(cx, &view), None, "{key}");
+    }
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_eq!(
+        crate::view::test_support::repo_ops_rev(&view, cx, REPO),
+        ops_rev,
+        "nothing is discarded without the confirmation"
+    );
+
+    cx.simulate_keystrokes("delete");
     draw_and_drain_test_window(cx);
-    // No path: the clicked row is an explicit selection, which the dialog
-    // discards, as the list's Discard button does.
-    assert_eq!(discard_prompt(cx), Some((DiffArea::Unstaged, None)));
+    let discard = cx.debug_bounds("discard_changes_go").unwrap();
+    cx.simulate_click(discard.center(), gpui::Modifiers::default());
+    draw_and_drain_test_window(cx);
+    wait_until(cx, "the discard to complete", |cx| {
+        crate::view::test_support::repo_ops_rev(&view, cx, REPO) > ops_rev
+    });
+    cx.update(|window, app| {
+        let pane = view.read(app).details_pane.read(app);
+        assert!(
+            pane.status_section_focus_handle(StatusSection::CombinedUnstaged)
+                .is_focused(window),
+            "the list keeps the keyboard for the next file"
+        );
+    });
+}
+
+#[gpui::test]
+fn delete_in_the_staged_list_unstages_only_a_selection(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = fixture(cx);
+    let section = StatusSection::Staged;
+    click_row(cx, section, 0, gpui::Modifiers::default());
+    wait_until_store_diff_target_path(cx, &view, Path::new("staged/a.rs"));
+    let ops_rev = crate::view::test_support::repo_ops_rev(&view, cx, REPO);
+
+    // Ctrl-click deselects the only row and leaves nothing to act on.
+    let toggle = gpui::Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    click_row(cx, section, 0, toggle);
+    cx.simulate_keystrokes("delete");
+    draw_and_drain_test_window(cx);
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_eq!(
+        crate::view::test_support::repo_ops_rev(&view, cx, REPO),
+        ops_rev
+    );
+
+    click_row(cx, section, 0, toggle);
+    assert_eq!(
+        selected(cx, &view, DiffArea::Staged),
+        [Path::new("staged/a.rs")]
+    );
+    cx.simulate_keystrokes("delete");
+    draw_and_drain_test_window(cx);
+    assert_eq!(discard_prompt(cx, &view), None);
+    assert!(selected(cx, &view, DiffArea::Staged).is_empty());
+    wait_until(cx, "the unstage action to complete", |cx| {
+        crate::view::test_support::repo_ops_rev(&view, cx, REPO) > ops_rev
+    });
 }

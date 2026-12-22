@@ -4,7 +4,14 @@ use super::*;
 
 #[test]
 fn status_section_shortcuts_leave_modified_app_and_text_chords_alone() {
-    for chord in ["ctrl-a", "secondary-a", "ctrl-s", "secondary-u", "space"] {
+    for chord in [
+        "ctrl-a",
+        "secondary-a",
+        "ctrl-s",
+        "secondary-u",
+        "space",
+        "delete",
+    ] {
         assert!(
             is_status_section_shortcut(&gpui::Keystroke::parse(chord).unwrap()),
             "{chord}"
@@ -17,12 +24,30 @@ fn status_section_shortcuts_leave_modified_app_and_text_chords_alone() {
         "secondary-shift-a",
         "alt-a",
         "alt-space",
+        "secondary-delete",
+        "shift-delete",
         "f4",
         "secondary-f",
     ] {
         assert!(
             !is_status_section_shortcut(&gpui::Keystroke::parse(chord).unwrap()),
             "{chord}"
+        );
+    }
+}
+
+#[test]
+fn backspace_removes_only_on_macos() {
+    for (key, is_macos, removes) in [
+        ("delete", true, true),
+        ("delete", false, true),
+        ("backspace", true, true),
+        ("backspace", false, false),
+    ] {
+        assert_eq!(
+            is_remove_key_for(key, is_macos),
+            removes,
+            "{key} {is_macos}"
         );
     }
 }
