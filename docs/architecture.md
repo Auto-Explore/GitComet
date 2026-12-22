@@ -166,7 +166,7 @@ GitComet shares one index snapshot when collecting staged, unstaged, conflicted 
 
 The reference scheduler reads a current-branch tracking snapshot for the selected tab's action bar and tab mark. Repository state retains previously known tracking data as stale when revalidation fails or is cancelled. Pending replacement reads and repository load epochs prevent older completions from replacing a newer snapshot.
 
-Every other tab gets its tracking from the window's tab sweep in [`repo_tabs`](../crates/gitcomet-state/src/store/reducer/repo_tabs.rs). That covers unselected tabs and a selected tab whose open failed. Restoring a session, the window becoming active, an automatic-fetch refresh and a tab opened in the background queue tabs for it. The sweep hands one batch at a time to its own one-thread executor, and a pass ends before another starts.
+Every other tab gets its tracking from the window's tab sweep in [`repo_tabs`](../crates/gitcomet-state/src/store/reducer/repo_tabs.rs). That covers unselected tabs and a selected tab whose open failed. Tabs are queued when a session is restored, the window becomes active, automatic fetch refreshes a tab, or a tab opens in the background. Leaving a tab before its own tracking read finished queues it too. The sweep hands one batch at a time to its own one-thread executor, and a pass ends before another starts.
 
 Each read goes by path through `GitBackend::repository_tab_tracking`. It opens no repository handle and keeps ahead and behind counts across reads. History, status and worktree data stay unloaded.
 
