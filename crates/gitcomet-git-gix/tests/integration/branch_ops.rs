@@ -1095,22 +1095,19 @@ fn a_force_push_to_a_differently_named_upstream_refuses_a_changed_tracking_branc
     assert_eq!(tip(&fx.remote, "topic"), old);
 }
 
+fn first_head_push(fx: &Fixture) -> gitcomet_core::branch_ops::PushHead {
+    git(&fx.work, &["checkout", "-qb", "feat/first"]);
+    gitcomet_core::branch_ops::PushHead {
+        local_branch: "feat/first".into(),
+        set_upstream: true,
+        ..head_push(Some(commit(&fx.work, "a.txt", "two")))
+    }
+}
+
 #[test]
 fn confirmed_first_push_sets_only_the_selected_upstream() {
     let fx = fixture();
-    git(&fx.work, &["checkout", "-qb", "feat/first"]);
-    let request = gitcomet_core::branch_ops::PushHead {
-        previous_upstream: None,
-        check_default_branch: false,
-        local_branch: "feat/first".into(),
-        local_head: Some(commit(&fx.work, "a.txt", "two")),
-        destination: Upstream {
-            remote: "origin".into(),
-            branch: "main".into(),
-        },
-        expected_destinations: None,
-        set_upstream: true,
-    };
+    let request = first_head_push(&fx);
     let repo = open(&fx.work);
     let old = tip(&fx.remote, "main");
     git(&fx.work, &["branch", "-u", "origin/topic"]);
@@ -1127,6 +1124,83 @@ fn confirmed_first_push_sets_only_the_selected_upstream() {
     assert_eq!(
         git(&fx.work, &["rev-parse", "--abbrev-ref", "@{u}"]),
         "origin/main"
+    );
+}
+
+#[test]
+fn a_first_head_push_preserves_an_upstream_chosen_by_a_hook() {
+    let fx = fixture();
+    let request = first_head_push(&fx);
+    fs::create_dir_all(fx.work.join(".git/hooks")).unwrap();
+    install_hook(
+        &fx.work,
+        "pre-push",
+        "#!/bin/sh\ngit branch -u origin/topic\n",
+    );
+
+    let output = open(&fx.work).push_head_with_output(&request).unwrap();
+
+    assert_eq!(Some(tip(&fx.remote, "main")), request.local_head);
+    assert_eq!(
+        git(&fx.work, &["config", "branch.feat/first.merge"]),
+        "refs/heads/topic"
+    );
+    assert!(
+        output.stderr.contains("upstream changed"),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn a_first_head_push_refuses_a_local_upstream_added_after_confirmation() {
+    let fx = fixture();
+    let request = first_head_push(&fx);
+    let old = tip(&fx.remote, "main");
+    git(&fx.work, &["branch", "-u", "topic"]);
+
+    let error = error_text(open(&fx.work).push_head_with_output(&request));
+
+    assert!(error.contains("upstream"), "{error}");
+    assert_eq!(tip(&fx.remote, "main"), old);
+    assert_eq!(git(&fx.work, &["config", "branch.feat/first.remote"]), ".");
+}
+
+#[test]
+fn a_first_head_push_cannot_set_an_upstream_when_only_submodules_are_pushed() {
+    let fx = fixture();
+    let request = first_head_push(&fx);
+    let old = tip(&fx.remote, "main");
+    git(&fx.work, &["config", "push.recurseSubmodules", "only"]);
+
+    let error = error_text(open(&fx.work).push_head_with_output(&request));
+
+    assert!(error.contains("push.recurseSubmodules"), "{error}");
+    assert_eq!(tip(&fx.remote, "main"), old);
+    assert!(
+        !git_output(&fx.work, &["config", "branch.feat/first.remote"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn a_first_head_push_can_replace_the_missing_upstream_shown_at_confirmation() {
+    let fx = fixture();
+    let mut request = first_head_push(&fx);
+    git(&fx.work, &["branch", "-u", "origin/topic"]);
+    git(&fx.work, &["update-ref", "-d", "refs/remotes/origin/topic"]);
+    request.previous_upstream = Some(Upstream {
+        remote: "origin".into(),
+        branch: "topic".into(),
+    });
+
+    open(&fx.work).push_head_with_output(&request).unwrap();
+
+    assert_eq!(Some(tip(&fx.remote, "main")), request.local_head);
+    assert_eq!(
+        git(&fx.work, &["config", "branch.feat/first.merge"]),
+        "refs/heads/main"
     );
 }
 

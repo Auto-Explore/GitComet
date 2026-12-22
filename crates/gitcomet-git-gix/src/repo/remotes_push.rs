@@ -1,8 +1,5 @@
 use super::GixRepo;
-use super::remotes::{
-    UpstreamBranch, tracking_refs_for_remote_branch, tracking_refs_of_remote,
-    write_branch_upstream_config,
-};
+use super::remotes::{tracking_refs_for_remote_branch, tracking_refs_of_remote};
 use crate::util::{
     bytes_to_text_preserving_utf8, command_output, git_command_failed_error, run_git_raw_output,
     run_git_with_output, validate_hex_commit_id, validate_ref_like_arg,
@@ -106,6 +103,10 @@ fn safe_push_ref_display(remote: &str, branch: &str) -> String {
     format!("{remote}/{branch}")
 }
 
+pub(super) fn commit_push_refspec(head: &CommitId, branch: &str) -> String {
+    format!("{head}^{{commit}}:refs/heads/{branch}")
+}
+
 pub(super) fn report_unsaved_upstream(
     output: &mut CommandOutput,
     branch: &str,
@@ -123,13 +124,21 @@ pub(super) fn report_unsaved_upstream(
 }
 
 impl GixRepo {
-    pub(super) fn check_push_destinations(
-        &self,
+    pub(super) fn check_push_config(
+        repo: &gix::Repository,
         remote: &str,
         expected: Option<gitcomet_core::tag_push::PushDestinations>,
     ) -> Result<()> {
+        if repo
+            .config_snapshot()
+            .string("push.recurseSubmodules")
+            .is_some_and(|mode| mode.eq_ignore_ascii_case(b"only"))
+        {
+            return Err(Error::new(ErrorKind::Backend(
+                "Git is set to push submodules only. Change push.recurseSubmodules to push this branch.".into(),
+            )));
+        }
         if let Some(expected) = expected {
-            let repo = self.reopen_repo()?;
             let current = repo.find_remote(remote).ok();
             if current.as_ref().map(super::remotes::push_destinations) != Some(expected) {
                 return Err(Error::new(ErrorKind::Backend(
@@ -141,11 +150,17 @@ impl GixRepo {
     }
 
     pub(super) fn check_push_upstream(
-        &self,
+        repo: &gix::Repository,
         local_branch: &str,
         expected: Option<&Upstream>,
     ) -> Result<()> {
-        if self.configured_branch_upstream(local_branch)?.as_ref() != expected {
+        if !super::pull::upstream_matches(
+            repo.config_snapshot().plumbing(),
+            local_branch,
+            expected,
+        )? || expected
+            .is_some_and(|upstream| repo.find_remote(upstream.remote.as_str()).is_err())
+        {
             return Err(Error::new(ErrorKind::Backend(
                 "The upstream changed. Open Push again to confirm the destination.".into(),
             )));
@@ -154,14 +169,13 @@ impl GixRepo {
     }
 
     pub(super) fn check_unconfirmed_destination(
-        &self,
+        repo: &gix::Repository,
         local_branch: &str,
         remote: &str,
         branch: &str,
     ) -> Result<()> {
         if local_branch != branch {
-            let repo = self.reopen_repo()?;
-            let default = super::remotes::remote_default_branch(&crate::refs::view(&repo)?, remote);
+            let default = super::remotes::remote_default_branch(&crate::refs::view(repo)?, remote);
             if default.as_deref() == Some(branch) {
                 return Err(Error::new(ErrorKind::Backend(format!(
                     "{remote}/{branch} is now the default branch. Refresh the repository and try again to confirm."
@@ -177,15 +191,21 @@ impl GixRepo {
         } else {
             Some(&request.destination)
         };
-        self.check_push_upstream(&request.local_branch, expected)?;
+        let repo = self.reopen_repo()?;
+        Self::check_push_upstream(&repo, &request.local_branch, expected)?;
         if request.check_default_branch {
-            self.check_unconfirmed_destination(
+            Self::check_unconfirmed_destination(
+                &repo,
                 &request.local_branch,
                 &request.destination.remote,
                 &request.destination.branch,
             )?;
         }
-        self.check_push_destinations(&request.destination.remote, request.expected_destinations)
+        Self::check_push_config(
+            &repo,
+            &request.destination.remote,
+            request.expected_destinations,
+        )
     }
 
     pub(super) fn check_commit_push_impl(&self, guard: &CommitPushGuard) -> Result<()> {
@@ -195,7 +215,8 @@ impl GixRepo {
                 if let Some(local) = self.current_branch_name()?
                     && let Some(destination) = self.configured_branch_upstream(&local)?
                 {
-                    self.check_unconfirmed_destination(
+                    Self::check_unconfirmed_destination(
+                        &self.reopen_repo()?,
                         &local,
                         &destination.remote,
                         &destination.branch,
@@ -218,7 +239,8 @@ impl GixRepo {
     fn check_after_commit_destination(&self, target: &SafePushAfterCommitTarget) -> Result<()> {
         match &target.guard {
             CommitPushGuard::Disabled => Ok(()),
-            CommitPushGuard::CheckDefault => self.check_unconfirmed_destination(
+            CommitPushGuard::CheckDefault => Self::check_unconfirmed_destination(
+                &self.reopen_repo()?,
                 &target.local_branch,
                 &target.remote,
                 &target.branch,
@@ -257,7 +279,14 @@ impl GixRepo {
             local_head,
         };
         self.validate_push_target(&target, "push")?;
-        self.push_target_once(&target, request.set_upstream, GitHooks::Run)
+        let output = self.push_target_once(&target, GitHooks::Run)?;
+        Ok(self.finish_branch_push(
+            output,
+            &request.local_branch,
+            destination,
+            request.set_upstream,
+            request.previous_upstream.as_ref(),
+        ))
     }
 
     pub(super) fn push_set_upstream_with_output_impl(
@@ -322,8 +351,10 @@ impl GixRepo {
         validate_ref_like_arg(&lease.branch, "branch name")?;
         validate_hex_commit_id(&lease.expected)?;
         self.validate_push_source(&lease.local_branch, &lease.local_head, "force-push lease")?;
+        let repo = self.reopen_repo()?;
         if lease.local_branch != lease.branch {
-            self.check_push_upstream(
+            Self::check_push_upstream(
+                &repo,
                 &lease.local_branch,
                 Some(&Upstream {
                     remote: lease.remote.clone(),
@@ -331,14 +362,15 @@ impl GixRepo {
                 }),
             )?;
             if lease.check_default_branch {
-                self.check_unconfirmed_destination(
+                Self::check_unconfirmed_destination(
+                    &repo,
                     &lease.local_branch,
                     &lease.remote,
                     &lease.branch,
                 )?;
             }
         }
-        self.check_push_destinations(&lease.remote, lease.expected_destinations)?;
+        Self::check_push_config(&repo, &lease.remote, lease.expected_destinations)?;
 
         // Built-in force push and multi-ref publication use the same exact
         // lease validation and command builder. The source is the captured
@@ -412,11 +444,35 @@ impl GixRepo {
     ) -> Result<CommandOutput> {
         self.validate_push_target(target, "push-after-commit target")?;
         self.check_after_commit_destination(target)?;
+        let upstream = Upstream {
+            remote: target.remote.clone(),
+            branch: target.branch.clone(),
+        };
+        let previous = if set_upstream {
+            self.configured_branch_upstream(&target.local_branch)?
+        } else {
+            None
+        };
+        let output = self.push_commit_with_hooks(target, hooks)?;
+        Ok(self.finish_branch_push(
+            output,
+            &target.local_branch,
+            &upstream,
+            set_upstream,
+            previous.as_ref(),
+        ))
+    }
+
+    fn push_commit_with_hooks(
+        &self,
+        target: &SafePushAfterCommitTarget,
+        hooks: GitHooks,
+    ) -> Result<CommandOutput> {
         // Git LFS uploads objects from its `pre-push` hook, and `--no-verify`
         // skips that hook too. Upload them first, as the hook would have, so
         // the pushed commits never point at objects the server lacks.
         if !hooks.skipped() || !skips_lfs_upload(&self.reopen_repo()?, target)? {
-            return self.push_target_once(target, set_upstream, hooks);
+            return self.push_target_once(target, hooks);
         }
         // Both commands answer the same credentials prompt.
         crate::util::with_shared_git_auth(|| {
@@ -428,7 +484,7 @@ impl GixRepo {
             let label = format!("git lfs push {} {local_head}", target.remote);
             let uploaded = run_git_with_output(cmd, &label)?;
             self.check_after_commit_destination(target)?;
-            let pushed = self.push_target_once(target, set_upstream, hooks)?;
+            let pushed = self.push_target_once(target, hooks)?;
             let label = format!("{label} && {}", pushed.command);
             Ok(super::lfs::combine(&label, vec![uploaded, pushed]))
         })
@@ -437,13 +493,9 @@ impl GixRepo {
     fn push_target_once(
         &self,
         target: &SafePushAfterCommitTarget,
-        set_upstream: bool,
         hooks: GitHooks,
     ) -> Result<CommandOutput> {
-        let refspec = format!(
-            "{}^{{commit}}:refs/heads/{}",
-            target.local_head, target.branch
-        );
+        let refspec = commit_push_refspec(&target.local_head, &target.branch);
         let flags = if hooks.skipped() { " --no-verify" } else { "" };
         let command_label = format!("git push{flags} {} {refspec}", target.remote);
 
@@ -453,25 +505,7 @@ impl GixRepo {
             cmd.arg("--no-verify");
         }
         cmd.arg("--").arg(&target.remote).arg(refspec);
-        let mut output = run_git_with_output(cmd, &command_label)?;
-        let upstream = Upstream {
-            remote: target.remote.clone(),
-            branch: target.branch.clone(),
-        };
-        if !set_upstream {
-            self.clear_pending_upstream_if_matches(&target.local_branch, &upstream);
-        } else if let Err(error) = self.reopen_repo().and_then(|repo| {
-            // What `--set-upstream` would write, which a commit source skips.
-            write_branch_upstream_config(
-                &repo,
-                &target.local_branch,
-                &upstream,
-                UpstreamBranch::Published,
-            )
-        }) {
-            report_unsaved_upstream(&mut output, &target.local_branch, &upstream, error);
-        }
-        Ok(output)
+        run_git_with_output(cmd, &command_label)
     }
 
     pub(super) fn push_after_commit_with_output_impl(

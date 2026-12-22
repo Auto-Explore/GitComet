@@ -367,6 +367,47 @@ fn preview_does_not_consume_credentials_staged_for_a_push() {
     assert_eq!(pending.secret, "test-token");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_tag_push_publishes_the_approved_commit_when_head_moves_at_launch() {
+    gitcomet_core::test_support::localized_git::run(
+        module_path!(),
+        "a_tag_push_publishes_the_approved_commit_when_head_moves_at_launch",
+        r#"#!/bin/sh
+previous=
+for arg in "$@"; do
+    if [ "$previous" = -C ]; then
+        workdir=$arg
+    fi
+    if [ "$arg" = push ]; then
+        git -C "${workdir:?}" -c commit.gpgsign=false commit --allow-empty -qm concurrent || exit $?
+        break
+    fi
+    previous=$arg
+done
+exec git "$@"
+"#,
+        || {
+            let fixture = Fixture::new();
+            let request = fixture.request(TagPushMode::All);
+            let repo = GixBackend.open(&fixture.local).unwrap();
+            repo.push_with_tags(&request).unwrap();
+            assert_ne!(
+                git(&fixture.local, &["rev-parse", "HEAD"]),
+                request.head.as_ref()
+            );
+            assert_eq!(
+                git_bare(&fixture.remote, &["rev-parse", "refs/heads/release"]),
+                request.head.as_ref()
+            );
+            assert_eq!(
+                git(&fixture.local, &["config", "branch.main.merge"]),
+                "refs/heads/release"
+            );
+        },
+    );
+}
+
 #[test]
 fn first_push_with_tags_preserves_an_upstream_added_while_waiting() {
     let fixture = Fixture::new();
