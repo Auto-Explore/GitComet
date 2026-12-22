@@ -206,15 +206,17 @@ fn several_commits_are_cherry_picked_only_when_history_lists_them_all(
     cx: &mut gpui::TestAppContext,
 ) {
     let (fixture, cx) = Fixture::new(cx);
-    let [oldest, middle, _] = fixture.ids.clone();
-    let offered = |cx: &mut gpui::VisualTestContext| {
+    let [oldest, middle, newest] = fixture.ids.clone();
+    let offered = |cx: &mut gpui::VisualTestContext| -> Vec<String> {
         menu(&fixture, cx, &middle)
             .entry_labels()
             .into_iter()
-            .any(|label| label == "Cherry-pick 2 commits")
+            .filter(|label| label.starts_with("Cherry-pick") && label.ends_with("commits"))
+            .map(|label| label.to_string())
+            .collect()
     };
-    select(&fixture, cx, 3, &[&middle, &oldest]);
-    assert!(offered(cx));
-    select(&fixture, cx, 2, &[&middle, &oldest]);
-    assert!(!offered(cx));
+    select(&fixture, cx, 3, &[&middle, &oldest, &newest]);
+    assert_eq!(offered(cx), ["Cherry-pick 3 commits"]);
+    select(&fixture, cx, 2, &[&middle, &oldest, &newest]);
+    assert!(offered(cx).is_empty());
 }
