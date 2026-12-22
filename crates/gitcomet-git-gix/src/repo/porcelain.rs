@@ -433,8 +433,15 @@ impl StashUntrackedRestoreConflicts {
     }
 }
 
-fn paths_may_conflict_on_restore(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
+/// Whether restoring any of `restored` would touch a path in `dirty`: the same
+/// path, or one inside the other. Each path's ancestors are looked up in the
+/// other set, so the cost follows the number of paths, not their product.
+fn restore_overlaps_worktree_changes(
+    restored: &FxHashSet<PathBuf>,
+    dirty: &FxHashSet<PathBuf>,
+) -> bool {
+    let restored: FxHashSet<&Path> = restored.iter().map(PathBuf::as_path).collect();
+    super::status::overlapping_index_path(&restored, dirty).is_some()
 }
 
 fn tree_entry_fingerprints(
@@ -1179,11 +1186,8 @@ impl GixRepo {
         let stash_commit = resolve_stash_commit(&repo, stash)?;
         let tracked_change_paths = stash_tracked_change_paths(&repo, &stash_commit)?;
 
-        let would_overwrite_worktree_changes = tracked_change_paths.iter().any(|restore_path| {
-            worktree_overwrite_blockers
-                .iter()
-                .any(|dirty_path| paths_may_conflict_on_restore(dirty_path, restore_path))
-        });
+        let would_overwrite_worktree_changes =
+            restore_overlaps_worktree_changes(&tracked_change_paths, &worktree_overwrite_blockers);
 
         Ok(StashApplyPreflight {
             would_overwrite_worktree_changes,
@@ -1515,7 +1519,7 @@ fn build_untracked_conflict_markers(current: &str, stashed: &str) -> String {
 mod tests {
     use super::{
         GixRepo, StashUntrackedRestoreConflicts, build_untracked_conflict_markers,
-        path_blocks_untracked_restore, paths_may_conflict_on_restore, stash_apply_failure_id,
+        path_blocks_untracked_restore, restore_overlaps_worktree_changes, stash_apply_failure_id,
         untracked_restore_conflict_paths_from_output,
     };
     use gitcomet_core::error::GitFailureId;
@@ -1646,23 +1650,23 @@ mod tests {
     }
 
     #[test]
-    fn paths_may_conflict_on_restore_matches_equal_or_prefix_related_paths() {
-        assert!(paths_may_conflict_on_restore(
-            Path::new("a.txt"),
-            Path::new("a.txt"),
-        ));
-        assert!(paths_may_conflict_on_restore(
-            Path::new("docs"),
-            Path::new("docs/a.txt"),
-        ));
-        assert!(paths_may_conflict_on_restore(
-            Path::new("docs/a.txt"),
-            Path::new("docs"),
-        ));
-        assert!(!paths_may_conflict_on_restore(
-            Path::new("docs/a.txt"),
-            Path::new("docs/b.txt"),
-        ));
+    fn a_restore_overlaps_an_equal_path_or_one_inside_the_other() {
+        let set = |paths: &[&str]| -> rustc_hash::FxHashSet<PathBuf> {
+            paths.iter().map(PathBuf::from).collect()
+        };
+        let overlaps = |restored: &[&str], dirty: &[&str]| {
+            restore_overlaps_worktree_changes(&set(restored), &set(dirty))
+        };
+        assert!(overlaps(&["a.txt"], &["a.txt"]));
+        assert!(overlaps(&["docs/a.txt"], &["docs"]));
+        assert!(overlaps(&["docs"], &["docs/a.txt"]));
+        assert!(overlaps(&["x", "deep/er/file.txt"], &["y", "deep"]));
+        assert!(!overlaps(&["docs/a.txt"], &["docs/b.txt"]));
+        // A shared name prefix is not a shared directory.
+        assert!(!overlaps(&["docs2/a.txt"], &["docs"]));
+        assert!(!overlaps(&["docs"], &["docs2/a.txt"]));
+        assert!(!overlaps(&[], &["a.txt"]));
+        assert!(!overlaps(&["a.txt"], &[]));
     }
 
     #[test]
