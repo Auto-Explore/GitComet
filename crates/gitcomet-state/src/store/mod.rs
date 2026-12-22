@@ -1326,10 +1326,12 @@ impl AppStore {
         &self,
         resolver: Option<gitcomet_core::commit_identity::CommitIdentityResolver>,
     ) {
+        let installed = resolver.is_some();
         *self
             .commit_identity
             .write()
             .unwrap_or_else(|e| e.into_inner()) = resolver;
+        self.dispatch(Msg::CommitIdentityResolverChanged { installed });
     }
 
     pub fn dispatch(&self, msg: impl Into<Msg>) {

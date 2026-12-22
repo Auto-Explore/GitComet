@@ -254,6 +254,11 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::CommitAuthorsLoaded { repo_id, result } => f
+                .debug_struct("CommitAuthorsLoaded")
+                .field("repo_id", repo_id)
+                .field("result", result)
+                .finish(),
             InternalMsg::RecentCommitMessagesLoaded {
                 repo_id,
                 request_rev,

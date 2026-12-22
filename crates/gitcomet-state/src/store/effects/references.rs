@@ -47,6 +47,7 @@ pub(super) fn schedule(
             "load-remote-tags",
         ),
         ReferenceEffect::LoadRefMetadata { .. } => (metadata_executor, "load-ref-metadata"),
+        ReferenceEffect::LoadCommitAuthors { .. } => (metadata_executor, "load-commit-authors"),
     };
     if matches!(work, ReferenceEffect::LoadUpstreamDivergence { .. })
         && repos.repository(&repo_id).is_none()
@@ -154,6 +155,10 @@ fn run(
         ReferenceEffect::LoadRefMetadata { repo_id } => InternalMsg::RefMetadataLoaded {
             repo_id,
             result: repo.list_ref_metadata(cancellation),
+        },
+        ReferenceEffect::LoadCommitAuthors { repo_id } => InternalMsg::CommitAuthorsLoaded {
+            repo_id,
+            result: repo.commit_authors(cancellation),
         },
     }
 }

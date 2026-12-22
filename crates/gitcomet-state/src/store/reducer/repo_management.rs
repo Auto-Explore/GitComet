@@ -1137,6 +1137,21 @@ pub(super) fn restore_navigation(
     effects.into_vec()
 }
 
+/// What a switch asks for even when it reuses the retained state: linked
+/// worktrees and the user's Git configuration, which names the author, live
+/// outside this repository's monitor.
+fn append_unmonitored_effects(
+    repo_state: &mut RepoState,
+    commit_identity_resolver_installed: bool,
+    effects: &mut SetActiveRepoEffects,
+) {
+    effects.extend(super::effects::request_worktree_dirty_effect(repo_state));
+    effects.extend(super::commit_authors::request(
+        repo_state,
+        commit_identity_resolver_installed,
+    ));
+}
+
 /// Everything a switch would reload is loaded, nothing for the repository is
 /// in flight and nothing was cancelled when it was left, so its retained state
 /// can be shown as is.
@@ -1306,6 +1321,7 @@ fn fill_set_active_repo_inline_impl(
     let persist_effect = (changed && persist_on_change)
         .then(|| persist_session_effect(Vec::new(), Some(repo_id), "switching active repository"));
     let git_log_settings = state.git_log_settings;
+    let commit_identity_resolver_installed = state.commit_identity_resolver_installed;
     let maintenance_settings = state.maintenance_settings;
     let sidebar_mode = state.sidebar_mode;
     let follow_selection = state.file_browser_settings.follow_selected_commit;
@@ -1406,10 +1422,7 @@ fn fill_set_active_repo_inline_impl(
         base_effect_capacity + extra_effect_capacity <= SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY
     );
     if reuse_retained {
-        // Linked worktrees live outside this repository's monitor.
-        if let Some(effect) = super::effects::request_worktree_dirty_effect(repo_state) {
-            effects.push(effect);
-        }
+        append_unmonitored_effects(repo_state, commit_identity_resolver_installed, effects);
     } else {
         if use_full_refresh {
             append_refresh_full_effects(repo_state, git_log_settings, effects);

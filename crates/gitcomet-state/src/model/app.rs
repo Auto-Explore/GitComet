@@ -245,6 +245,9 @@ pub struct AppState {
     pub large_file_settings: LargeFileSettings,
     pub remote_url_policy: RemoteUrlPolicy,
     pub git_log_settings: GitLogSettings,
+    /// A product chooses the commit identity when a commit is scheduled, so
+    /// what Git itself would record is neither loaded nor shown.
+    pub commit_identity_resolver_installed: bool,
     /// Ref namespaces every all-branches walk leaves out, resolved from
     /// [`HiddenRefSettings`] against the product's presets.
     pub history_hidden_refs: HistoryRefFilter,

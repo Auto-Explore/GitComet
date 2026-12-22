@@ -329,6 +329,47 @@ impl DetailsPaneView {
         true
     }
 
+    /// Opens the menu of earlier commit messages.
+    fn previous_messages_button(
+        &self,
+        theme: AppTheme,
+        scaled_px: impl Fn(f32) -> Pixels,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let invoker: SharedString = "previous_commit_messages".into();
+        let open = self
+            .active_context_menu_invoker
+            .as_ref()
+            .is_some_and(|id| id.as_ref() == invoker.as_ref());
+        let icon_color = if open {
+            theme.colors.accent.foreground
+        } else {
+            theme.colors.foreground.secondary
+        };
+        components::Button::new("previous_commit_messages", "")
+            .start_slot(
+                svg_icon("icons/history.svg", icon_color, scaled_px(14.0))
+                    .debug_selector(|| "previous_commit_messages_icon".to_string()),
+            )
+            .open(open)
+            .disabled_when(self.active_repo_id().is_none(), OPEN_REPO_REASON)
+            .tooltip("Previous commit messages")
+            .on_click(theme, cx, move |this, e, window, cx| {
+                let Some(repo_id) = this.active_repo_id() else {
+                    return;
+                };
+
+                this.open_popover_at(
+                    (PopoverKind::PreviousCommitMessagesMenu { repo_id })
+                        .invoked_by(invoker.clone()),
+                    e.position(),
+                    window,
+                    cx,
+                );
+            })
+            .debug_selector(|| "previous_commit_messages_button".to_string())
+    }
+
     pub(in crate::view) fn commit_box(&mut self, cx: &mut gpui::Context<Self>) -> gpui::Div {
         let theme = AppTheme::current(cx);
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
@@ -361,16 +402,6 @@ impl DetailsPaneView {
                 record.push_tooltip(push_tooltip).into(),
             ),
             None => (commit_tooltip.into(), push_tooltip.into()),
-        };
-        let previous_messages_invoker: SharedString = "previous_commit_messages".into();
-        let previous_messages_active = self
-            .active_context_menu_invoker
-            .as_ref()
-            .is_some_and(|id| id.as_ref() == previous_messages_invoker.as_ref());
-        let previous_messages_icon_color = if previous_messages_active {
-            theme.colors.accent.foreground
-        } else {
-            theme.colors.foreground.secondary
         };
         let commit_message = div()
             .id(("commit_message_container", repo_key))
@@ -479,32 +510,6 @@ impl DetailsPaneView {
         let parent_card = parent_record
             .zip(child)
             .map(|(record, child)| self.parent_message_card(record, child, record_on, cx));
-        let previous_messages_menu = components::Button::new("previous_commit_messages", "")
-            .start_slot(
-                svg_icon(
-                    "icons/history.svg",
-                    previous_messages_icon_color,
-                    scaled_px(14.0),
-                )
-                .debug_selector(|| "previous_commit_messages_icon".to_string()),
-            )
-            .open(previous_messages_active)
-            .disabled_when(self.active_repo_id().is_none(), OPEN_REPO_REASON)
-            .tooltip("Previous commit messages")
-            .on_click(theme, cx, move |this, e, window, cx| {
-                let Some(repo_id) = this.active_repo_id() else {
-                    return;
-                };
-
-                this.open_popover_at(
-                    (PopoverKind::PreviousCommitMessagesMenu { repo_id })
-                        .invoked_by(previous_messages_invoker.clone()),
-                    e.position(),
-                    window,
-                    cx,
-                );
-            })
-            .debug_selector(|| "previous_commit_messages_button".to_string());
         let message_card = div()
             .flex()
             .flex_col()
@@ -540,6 +545,7 @@ impl DetailsPaneView {
             .flex_col()
             .gap_2()
             .child(message_card)
+            .children(self.commit_author_line(amend, theme, cx))
             .when_some(parent_card, |form, card| form.child(card))
             .child(
                 div()
@@ -563,7 +569,7 @@ impl DetailsPaneView {
                             .items_center()
                             .gap_2()
                             .children(self.extension_commit_items.iter().cloned())
-                            .child(previous_messages_menu),
+                            .child(self.previous_messages_button(theme, scaled_px, cx)),
                     ),
             )
             .child(

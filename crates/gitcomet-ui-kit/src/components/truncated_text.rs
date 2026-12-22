@@ -64,6 +64,7 @@ pub struct TruncatedText {
     font_weight: Option<FontWeight>,
     font_family: Option<SharedString>,
     flex: TruncatedTextFlex,
+    truncated: Rc<Cell<bool>>,
 }
 
 impl TruncatedText {
@@ -84,6 +85,7 @@ impl TruncatedText {
             font_weight: None,
             font_family: None,
             flex: TruncatedTextFlex::default(),
+            truncated: Rc::default(),
         }
     }
 
@@ -116,6 +118,13 @@ impl TruncatedText {
 
     pub fn full_text_tooltip(mut self, tooltip_host: WeakEntity<TooltipHost>) -> Self {
         self.tooltip_host = Some(tooltip_host);
+        self
+    }
+
+    /// Keeps `truncated` up to date with whether the text is cut, for a
+    /// tooltip of the caller's own.
+    pub fn report_truncation(mut self, truncated: Rc<Cell<bool>>) -> Self {
+        self.truncated = truncated;
         self
     }
 
@@ -190,7 +199,7 @@ impl TruncatedText {
         let highlights = self.display_highlights();
         let tooltip = self
             .tooltip_host
-            .map(|host| (host, self.text.clone(), Rc::new(Cell::new(false))));
+            .map(|host| (host, self.text.clone(), Rc::clone(&self.truncated)));
         let root_id = self.id.or_else(|| {
             tooltip
                 .is_some()
@@ -202,9 +211,7 @@ impl TruncatedText {
             highlights,
             focus_range: self.focus_range,
             layout: TruncatedTextLayoutState::default(),
-            truncated: tooltip
-                .as_ref()
-                .map(|(_, _, truncated)| Rc::clone(truncated)),
+            truncated: self.truncated,
             path_alignment_group: self.path_alignment_group,
             text_color: self.text_color,
             text_size: self.text_size,
@@ -279,7 +286,7 @@ struct TruncatedTextElement {
     highlights: Arc<[(Range<usize>, HighlightStyle)]>,
     focus_range: Option<Range<usize>>,
     layout: TruncatedTextLayoutState,
-    truncated: Option<Rc<Cell<bool>>>,
+    truncated: Rc<Cell<bool>>,
     path_alignment_group: Option<PathTruncationAlignmentGroup>,
     text_color: Option<Rgba>,
     text_size: AbsoluteLength,
@@ -404,9 +411,7 @@ impl Element for TruncatedTextElement {
                     }
                     _ => None,
                 };
-                if let Some(truncated) = truncated.as_ref() {
-                    truncated.set(line.truncated);
-                }
+                truncated.set(line.truncated);
                 let width = max_width
                     .map(|width| width.max(px(0.0)))
                     .unwrap_or(line.shaped_line.width);

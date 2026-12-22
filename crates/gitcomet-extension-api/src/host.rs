@@ -946,6 +946,8 @@ impl WindowHost {
         self.0.reveal_commit(repository, commit, cx)
     }
 
+    /// While a resolver is installed, the commit form does not show who Git
+    /// would record, since the resolver decides that when a commit starts.
     pub fn set_commit_identity_resolver(
         &self,
         resolver: Option<crate::CommitIdentityResolver>,

@@ -482,6 +482,10 @@ pub enum Msg {
         commit_ids: Arc<[CommitId]>,
     },
     SetRemoteUrlPolicy(RemoteUrlPolicy),
+    /// A product that chooses the commit identity itself came or went.
+    CommitIdentityResolverChanged {
+        installed: bool,
+    },
     SetGitLogSettings {
         show_history_tags: bool,
         tag_fetch_mode: GitLogTagFetchMode,
@@ -1692,6 +1696,10 @@ pub enum InternalMsg {
     ReflogLoaded {
         repo_id: RepoId,
         result: Result<Vec<ReflogEntry>, Error>,
+    },
+    CommitAuthorsLoaded {
+        repo_id: RepoId,
+        result: Result<gitcomet_core::commit_identity::CommitAuthors, Error>,
     },
     RecentCommitMessagesLoaded {
         repo_id: RepoId,

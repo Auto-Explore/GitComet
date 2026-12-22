@@ -309,6 +309,7 @@ impl Msg {
             | Self::SetSigningToolsState(..)
             | Self::SetLargeFileToolsState(..)
             | Self::SetRemoteUrlPolicy(..)
+            | Self::CommitIdentityResolverChanged { .. }
             | Self::SetGitLogSettings { .. }
             | Self::SetRemoteSettings(..)
             | Self::SetMaintenanceSettings(..)

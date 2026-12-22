@@ -347,6 +347,7 @@ impl DetailsPaneView {
     fn fingerprint_with_repo(state: &AppState, repo: Option<&RepoState>) -> u64 {
         let mut hasher = FxHasher::default();
         state.active_repo.hash(&mut hasher);
+        state.commit_identity_resolver_installed.hash(&mut hasher);
         if let Some(repo) = repo {
             repo.worktree_status_cache_rev().hash(&mut hasher);
             repo.disabled_worktree_watch_reason().hash(&mut hasher);
@@ -408,6 +409,7 @@ impl DetailsPaneView {
             repo.merge_message_rev.hash(&mut hasher);
             repo.suggested_commit_message_rev.hash(&mut hasher);
             repo.recent_commit_messages_rev.hash(&mut hasher);
+            repo.commit_authors_rev.hash(&mut hasher);
             repo.head_branch_rev.hash(&mut hasher);
             repo.branches_rev.hash(&mut hasher);
             repo.diff_state.diff_target_rev.hash(&mut hasher);

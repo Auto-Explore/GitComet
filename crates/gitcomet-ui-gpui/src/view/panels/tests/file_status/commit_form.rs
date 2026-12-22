@@ -2135,3 +2135,101 @@ fn closing_the_push_stopped_prompt_keeps_both_commits_local(cx: &mut gpui::TestA
     );
     assert!(cx.update(|_window, app| view.read(app).store.snapshot().linked_commit.is_none()));
 }
+
+/// [`amendable_repo`] once Git has said who a commit would be from.
+fn repo_with_authors(
+    id: u64,
+    you: gitcomet_core::commit_identity::CommitIdentityState,
+) -> gitcomet_state::model::RepoState {
+    let mut repo = amendable_repo(id);
+    repo.commit_authors = Some(Arc::new(gitcomet_core::commit_identity::CommitAuthors {
+        author: you.clone(),
+        committer: you,
+        picked: None,
+        amended: Some(commit_identity("other")),
+    }));
+    repo.commit_authors_rev = 1;
+    repo
+}
+
+fn commit_identity(name: &str) -> gitcomet_core::commit_identity::CommitIdentity {
+    gitcomet_core::commit_identity::CommitIdentity {
+        name: name.into(),
+        email: format!("{name}@example.invalid"),
+    }
+}
+
+#[gpui::test]
+fn the_author_line_explains_what_it_leaves_out(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{hover_tooltip, redraw};
+    use gitcomet_core::commit_identity::CommitIdentityState;
+
+    let (view, cx) = new_commit_view(cx);
+    let hover = |cx: &mut gpui::VisualTestContext| hover_tooltip(cx, "commit_author_line");
+    // What the tooltip says now, without moving the pointer.
+    let resting = |cx: &mut gpui::VisualTestContext| {
+        crate::kit::tooltip::clear_visible_tooltip_text_for_test();
+        redraw(cx);
+        crate::kit::tooltip::tooltip_text_for_test()
+    };
+    let repo = repo_with_authors(73, CommitIdentityState::Known(commit_identity("me")));
+    let repo_id = repo.id;
+    commit_box_window(cx, &view, app_state_with_repo(repo, repo_id));
+    assert_eq!(hover(cx), None, "the line says it all");
+
+    toggle_amend(cx, &view);
+    cx.run_until_parked();
+    let amending = resting(cx).expect("why another author is kept");
+    assert!(
+        amending.starts_with("Amending keeps the previous commit's author.\nAuthor: other "),
+        "{amending}"
+    );
+    toggle_amend(cx, &view);
+    cx.run_until_parked();
+    assert_eq!(resting(cx), None, "the pointer still rests on the line");
+
+    let nobody = CommitIdentityState::Missing {
+        reason: "no email was given".into(),
+    };
+    let repo = repo_with_authors(74, nobody);
+    let repo_id = repo.id;
+    commit_box_window(cx, &view, app_state_with_repo(repo, repo_id));
+    let missing = hover(cx).expect("how to set an identity");
+    assert!(
+        missing.ends_with("\nGit says: no email was given"),
+        "{missing}"
+    );
+}
+
+#[gpui::test]
+fn the_author_line_holds_its_place_until_git_answers(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::commit_identity::CommitIdentityState;
+
+    let _cache_guard = crate::view::enable_stable_cached_views_for_test();
+    let (view, cx) = new_commit_view(cx);
+    let you = CommitIdentityState::Known(commit_identity("me"));
+    let (before, after) = (amendable_repo(76), repo_with_authors(76, you));
+    let repo_id = before.id;
+    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+        cx.update(|_window, app| view.update(app, |this, cx| push_test_state(this, state, cx)));
+        cx.run_until_parked();
+    };
+    commit_box_window(cx, &view, app_state_with_repo(before.clone(), repo_id));
+    let empty = cx
+        .debug_bounds("commit_author_line_empty")
+        .expect("space for the answer");
+    assert!(empty.size.height > px(0.0));
+
+    push(cx, app_state_with_repo(after, repo_id));
+    assert_eq!(cx.debug_bounds("commit_author_line"), Some(empty));
+
+    // A product's resolver takes over before an answer: the space goes too.
+    push(cx, app_state_with_repo(before.clone(), repo_id));
+    let mut state = (*app_state_with_repo(before, repo_id)).clone();
+    state.commit_identity_resolver_installed = true;
+    push(cx, Arc::new(state));
+    assert!(cx.debug_bounds("commit_button").is_some());
+    for selector in ["commit_author_line", "commit_author_line_empty"] {
+        assert!(cx.debug_bounds(selector).is_none(), "{selector}");
+    }
+}

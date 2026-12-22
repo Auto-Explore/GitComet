@@ -18,6 +18,7 @@ mod background_fetch;
 mod blame;
 mod branch_ops;
 mod cherry_pick;
+mod commit_authors;
 #[cfg(unix)]
 mod commit_diff_header;
 mod commit_signature;

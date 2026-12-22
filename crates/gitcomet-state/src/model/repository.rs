@@ -181,6 +181,9 @@ pub struct RepoState {
     pub reflog_rev: u64,
     pub recent_commit_messages: Loadable<Arc<Vec<RecentCommitMessage>>>,
     pub recent_commit_messages_rev: u64,
+    /// Whom Git would record for a commit made now, once that is known.
+    pub commit_authors: Option<Arc<gitcomet_core::commit_identity::CommitAuthors>>,
+    pub commit_authors_rev: u64,
     pub rebase_in_progress: Loadable<bool>,
     pub sequencer_state: Loadable<SequencerState>,
     pub merge_commit_message: Loadable<Option<String>>,
@@ -484,6 +487,8 @@ impl RepoState {
             reflog_rev: 0,
             recent_commit_messages: Loadable::NotLoaded,
             recent_commit_messages_rev: 0,
+            commit_authors: None,
+            commit_authors_rev: 0,
             rebase_in_progress: Loadable::NotLoaded,
             sequencer_state: Loadable::NotLoaded,
             merge_commit_message: Loadable::NotLoaded,
@@ -794,6 +799,17 @@ impl RepoState {
         }
         self.recent_commit_messages = messages;
         self.recent_commit_messages_rev = self.recent_commit_messages_rev.wrapping_add(1);
+    }
+
+    pub(crate) fn set_commit_authors(
+        &mut self,
+        authors: Option<gitcomet_core::commit_identity::CommitAuthors>,
+    ) {
+        if self.commit_authors.as_deref() == authors.as_ref() {
+            return;
+        }
+        self.commit_authors = authors.map(Arc::new);
+        self.commit_authors_rev = self.commit_authors_rev.wrapping_add(1);
     }
 
     pub(crate) fn clear_head_dependent_cached_state(&mut self) {

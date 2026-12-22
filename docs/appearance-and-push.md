@@ -775,6 +775,23 @@ uncommitted changes stays where it is, and a notice says so. To turn this off, c
 under **Global Settings → Change tracking**. GitComet skips it when Git's
 `submodule.recurse` is set, since Git then moves submodules itself.
 
+## Who a commit is from
+
+Under the commit message, the commit form and the **Commit Changes** dialog show
+the author Git will record. A long name or email is cut in the middle, so the
+domain stays readable; the tooltip then has all of it. The tooltip also names
+the committer when that is someone else.
+
+- With **Amend previous commit** on, and while a cherry-pick is stopped, it
+  shows the author Git keeps from that commit.
+- **Set user.name and user.email to commit** means Git would refuse to commit.
+  The tooltip has Git's reason.
+- It follows commits, checkouts and configuration changes. Edits to
+  `~/.gitconfig` and included files show when you return to the window or switch
+  to the tab.
+- An extension that chooses the commit identity itself, through
+  `set_commit_identity_resolver`, replaces Git's answer, so there is no line.
+
 ## Committing past submodule changes
 
 A commit does not record uncommitted changes inside a submodule. When a

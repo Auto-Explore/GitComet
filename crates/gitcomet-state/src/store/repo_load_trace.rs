@@ -159,6 +159,7 @@ pub(super) fn effect_repo_id(effect: &Effect) -> Option<RepoId> {
         | Effect::LoadWorktrees { repo_id }
         | Effect::LoadWorktreeDirty { repo_id, .. }
         | Effect::References(ReferenceEffect::LoadRefMetadata { repo_id })
+        | Effect::References(ReferenceEffect::LoadCommitAuthors { repo_id })
         | Effect::LoadSubmodules { repo_id }
         | Effect::LoadLargeFileSupport { repo_id }
         | Effect::GitFlow(GitFlowEffect::Load { repo_id })
