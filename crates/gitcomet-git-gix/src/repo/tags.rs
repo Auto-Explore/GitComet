@@ -73,7 +73,7 @@ fn tag_created(
     };
     u64::try_from(seconds)
         .ok()
-        .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
+        .and_then(|secs| UNIX_EPOCH.checked_add(Duration::from_secs(secs)))
 }
 
 fn delete_local_tag(repo: &gix::Repository, name: &str) -> Result<()> {

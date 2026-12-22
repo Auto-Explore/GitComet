@@ -509,7 +509,7 @@ fn last_activity(
         .ok()
         .and_then(|lines| lines.into_iter().next())
         .and_then(|line| u64::try_from(line.signature.time.seconds).ok())
-        .map(|secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        .and_then(|secs| SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(secs)));
     index_written.max(head_moved)
 }
 

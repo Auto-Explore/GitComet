@@ -115,11 +115,9 @@ pub(crate) fn parse_git_log_pretty_records_from_reader(reader: impl io::Read) ->
 }
 
 pub(crate) fn unix_seconds_to_system_time(seconds: i64) -> Option<SystemTime> {
-    if seconds >= 0 {
-        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds as u64))
-    } else {
-        None
-    }
+    // Git stores any number as a date, and the platform's clock may not reach it.
+    let seconds = u64::try_from(seconds).ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
 }
 
 pub(crate) fn unix_seconds_to_system_time_or_epoch(seconds: i64) -> SystemTime {
