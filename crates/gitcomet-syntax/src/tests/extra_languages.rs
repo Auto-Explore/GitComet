@@ -212,6 +212,24 @@ fn yaml_heuristic_reads_a_colon_inside_a_scalar_as_part_of_it() {
                 (String, "build"),
             ],
         ),
+        // A key may hold a colon; the one before whitespace or the line end ends it.
+        (
+            "build:linux:",
+            vec![(Property, "build:linux"), (Punctuation, ":")],
+        ),
+        (
+            "build:linux: x",
+            vec![(Property, "build:linux"), (Punctuation, ":"), (String, "x")],
+        ),
+        (
+            "  - docs:serve: x",
+            vec![
+                (Punctuation, "-"),
+                (Property, "docs:serve"),
+                (Punctuation, ":"),
+                (String, "x"),
+            ],
+        ),
         // An item that is a mapping entry keeps its key.
         (
             "  - name: build",
@@ -225,6 +243,16 @@ fn yaml_heuristic_reads_a_colon_inside_a_scalar_as_part_of_it() {
     ] {
         assert_eq!(tokens(line), expected, "{line:?}");
     }
+    // A `#` inside a scalar is part of it; a comment needs whitespace before it.
+    assert_eq!(tokens("  https://example.com/docs#install"), []);
+    assert!(
+        tokens("ready # note").contains(&(SyntaxTokenKind::Comment, "# note")),
+        "a `#` after a space still opens a comment"
+    );
+    assert!(
+        tokens("# note").contains(&(SyntaxTokenKind::Comment, "# note")),
+        "a `#` that starts the line still opens a comment"
+    );
     assert!(
         tokens("image: nginx:1.27").contains(&(SyntaxTokenKind::Property, "image")),
         "a key before `: ` is still a key"

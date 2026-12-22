@@ -111,6 +111,9 @@ pub(super) struct HeuristicBlockCommentSpec {
 pub(super) struct HeuristicCommentConfig {
     pub(super) line_comment: Option<&'static str>,
     pub(super) hash_comment: bool,
+    /// YAML opens a `#` comment only at the start of a line or after
+    /// whitespace: `docs#install` is one scalar.
+    pub(super) hash_comment_after_whitespace: bool,
     pub(super) block_comment: Option<HeuristicBlockCommentSpec>,
     pub(super) visual_basic_line_comment: bool,
     /// Haskell spells a comment `--`, but a run of dashes followed by a symbol
@@ -125,6 +128,7 @@ impl HeuristicCommentConfig {
         Self {
             line_comment: None,
             hash_comment: false,
+            hash_comment_after_whitespace: false,
             block_comment: None,
             visual_basic_line_comment: false,
             haskell_dashes_line_comment: false,
@@ -141,6 +145,14 @@ impl HeuristicCommentConfig {
         Self {
             hash_comment: true,
             ..Self::base()
+        }
+    }
+
+    /// `#` line comments that need whitespace or the line start before them.
+    const fn hash_after_whitespace() -> Self {
+        Self {
+            hash_comment_after_whitespace: true,
+            ..Self::hash()
         }
     }
 
@@ -368,7 +380,6 @@ pub(super) fn heuristic_comment_config(language: DiffSyntaxLanguage) -> Heuristi
         | DiffSyntaxLanguage::CoffeeScript
         | DiffSyntaxLanguage::Python
         | DiffSyntaxLanguage::Toml
-        | DiffSyntaxLanguage::Yaml
         | DiffSyntaxLanguage::Bash
         | DiffSyntaxLanguage::Fish
         | DiffSyntaxLanguage::Smali
@@ -382,6 +393,7 @@ pub(super) fn heuristic_comment_config(language: DiffSyntaxLanguage) -> Heuristi
         // block plain. The tree-sitter path has the real rule.
         | DiffSyntaxLanguage::Julia
         | DiffSyntaxLanguage::Perl => HeuristicCommentConfig::hash(),
+        DiffSyntaxLanguage::Yaml => HeuristicCommentConfig::hash_after_whitespace(),
         DiffSyntaxLanguage::PowerShell => {
             HeuristicCommentConfig::hash_block(HEURISTIC_POWERSHELL_BLOCK_COMMENT)
         }
@@ -515,7 +527,12 @@ fn line_comment_start_len(
         return Some(prefix.len());
     }
     if config.hash_comment && bytes.get(start) == Some(&b'#') {
-        return Some(1);
+        let opens = !config.hash_comment_after_whitespace
+            || start
+                .checked_sub(1)
+                .and_then(|before| bytes.get(before))
+                .is_none_or(|before| before.is_ascii_whitespace());
+        return opens.then_some(1);
     }
     None
 }
@@ -1245,20 +1262,26 @@ fn heuristic_allows_backtick_strings(language: DiffSyntaxLanguage) -> bool {
     )
 }
 
+/// The end of the mapping key that starts at `start`. A colon ends a key only
+/// before whitespace or the end of the line: `build:linux:` is one key, and
+/// `https://host` and `8080:80` are scalars with no key.
 fn yaml_heuristic_key_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let ends_a_key = |colon: usize| {
+        bytes
+            .get(colon + 1)
+            .is_none_or(|next| next.is_ascii_whitespace())
+    };
     let mut end = start;
-    while end < bytes.len()
-        && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-'))
-    {
+    while let Some(&byte) = bytes.get(end) {
+        let inside_the_key = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'_' | b'-')
+            || (byte == b':' && end > start && !ends_a_key(end));
+        if !inside_the_key {
+            break;
+        }
         end += 1;
     }
-    // A colon ends a key only before a space or the end of the line;
-    // `https://host` and `8080:80` are one scalar.
-    let ends_a_key = bytes.get(end) == Some(&b':')
-        && bytes
-            .get(end + 1)
-            .is_none_or(|next| next.is_ascii_whitespace());
-    (end > start && ends_a_key).then_some(end)
+    (end > start && bytes.get(end) == Some(&b':')).then_some(end)
 }
 
 fn yaml_heuristic_key_context(bytes: &[u8], key_start: usize) -> bool {
