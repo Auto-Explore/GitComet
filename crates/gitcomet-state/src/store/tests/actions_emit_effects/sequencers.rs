@@ -453,6 +453,79 @@ fn sequencer_commands_release_their_in_flight_count() {
     }
 }
 
+/// The store wraps the squash's commit listing in `RepoLoadFinished`. The
+/// wrapper and its listing each counted the rebase the listing starts, so the
+/// count never returned to zero and Continue and Abort stayed disabled.
+#[test]
+fn a_squash_below_head_counts_its_rebase_once() {
+    const BASE: &str = "0000000000000000000000000000000000000000";
+    const OLDEST: &str = "1111111111111111111111111111111111111111";
+    const NEWER: &str = "2222222222222222222222222222222222222222";
+    const HEAD: &str = "3333333333333333333333333333333333333333";
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = RepoId(1);
+    state.repos.push(RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo"),
+        },
+    ));
+    let entry = |commit_id: &str| gitcomet_core::services::InteractiveRebaseEntry {
+        action: gitcomet_core::services::InteractiveRebaseAction::Pick,
+        commit_id: commit_id.to_string(),
+        summary: commit_id.to_string(),
+        message: commit_id.to_string(),
+        new_message: None,
+    };
+    let load_epoch = state.repos[0].load_epoch;
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoLoadFinished {
+            repo_id,
+            load_epoch,
+            message: Box::new(crate::msg::InternalMsg::SquashRebaseSetupLoaded {
+                repo_id,
+                base: BASE.into(),
+                actual_head: CommitId(HEAD.into()),
+                selected_ids: vec![CommitId(OLDEST.into()), CommitId(NEWER.into())],
+                reword_id: CommitId(OLDEST.into()),
+                message: "squashed".into(),
+                count: 2,
+                result: Ok(vec![entry(OLDEST), entry(NEWER), entry(HEAD)]),
+            }),
+        }),
+    );
+
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::RepoCommand(RepoCommandEffect::InteractiveRebase {
+            interactive: false,
+            ..
+        })]
+    ));
+    assert_eq!(state.repos[0].sequencer_actions_in_flight, 1);
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(
+            RepoCommandKind::InteractiveRebase {
+                base: BASE.into(),
+                interactive: false,
+            }
+            .finished(repo_id, Ok(CommandOutput::empty_success("git rebase"))),
+        ),
+    );
+    assert_eq!(state.repos[0].sequencer_actions_in_flight, 0);
+    assert!(!state.repos[0].git_operation_in_flight());
+}
+
 #[test]
 fn interactive_cherry_pick_carries_the_commit_choice_to_its_effect() {
     let mut repos: RepositoryRuntimes = Default::default();

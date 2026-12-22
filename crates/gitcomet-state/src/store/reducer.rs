@@ -413,7 +413,23 @@ pub(super) fn reduce(
     reduce_prepared(&inputs, repos, id_alloc, state, message)
 }
 
+/// Reduces one message from the store's queue, and counts the sequencer
+/// commands its effects start.
 pub(super) fn reduce_prepared(
+    inputs: &ReducerInputs,
+    repos: &mut RepositoryRuntimes,
+    id_alloc: &AtomicU64,
+    state: &mut AppState,
+    msg: Msg,
+) -> Vec<Effect> {
+    let effects = reduce_message(inputs, repos, id_alloc, state, msg);
+    track_sequencer_effects(state, &effects);
+    effects
+}
+
+/// Reduces a message, or the completion a wrapper message carries. Its
+/// effects are counted once, by `reduce_prepared`, as they leave the reducer.
+fn reduce_message(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
     id_alloc: &AtomicU64,
@@ -505,7 +521,6 @@ pub(super) fn reduce_prepared(
     {
         repo.navigation.canvas_requests = repo.navigation.canvas_requests.wrapping_add(1);
     }
-    track_sequencer_effects(state, &effects);
     effects::follow_head_in_working_tree_selections(state, working_tree_inputs, &mut effects);
     effects::follow_history_selection(state, &mut effects);
     withhold_stream_owned_loads(state, &mut effects);
@@ -542,7 +557,7 @@ pub(super) fn reduce_prepared(
 /// Whether `msg` must be dropped because its repository cannot serve it: Git
 /// waits out a bare-mode conversion, and a bare repository has no working
 /// tree. Authentication replay checks this too, since it skips
-/// `reduce_prepared`.
+/// `reduce_message`.
 fn refuse_for_repository_requirement(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -679,7 +694,7 @@ fn selected_diff_content_repo(effect: &Effect) -> Option<RepoId> {
 /// While a stream owns a repository's selection, the stream loads the content
 /// and the selection holds none. Every reducer path plans its loads as usual;
 /// this drops them and resets what they marked loading. Both ways into the
-/// reducer run it: `reduce_prepared` and the store's inline tab switch.
+/// reducer run it: `reduce_message` and the store's inline tab switch.
 fn withhold_stream_owned_loads(state: &mut AppState, effects: &mut Vec<Effect>) {
     let mut withheld = WithheldLoads::new();
     effects.retain(|effect| !stream_owns_load(state, effect, &mut withheld));
