@@ -171,9 +171,8 @@ pub struct HistoryState {
     pub authors: crate::history_authors::HistoryAuthorsState,
     pub find: crate::history_find::HistoryFindState,
     pub history_scope: LogScope,
-    /// Case-insensitive author filter for the history, or `None` for all
-    /// authors. Matches the author name shown in the UI.
-    pub history_author_filter: Option<String>,
+    /// Whose commits the history shows, or `None` for all authors.
+    pub history_author_filter: Option<HistoryAuthorFilter>,
     /// The refs the history walk starts from, empty for the normal walk.
     pub history_focus: HistoryFocusSet,
     /// Ref namespaces the all-branches walk leaves out: the app-wide setting,
@@ -827,7 +826,7 @@ impl RepoState {
         self.bump_log_rev();
     }
 
-    pub(crate) fn set_history_author_filter(&mut self, author: Option<String>) {
+    pub(crate) fn set_history_author_filter(&mut self, author: Option<HistoryAuthorFilter>) {
         if self.history_state.history_author_filter == author {
             return;
         }

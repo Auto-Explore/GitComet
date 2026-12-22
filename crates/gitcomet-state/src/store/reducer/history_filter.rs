@@ -1,7 +1,7 @@
 use crate::history_filter::HistoryFilterMsg;
 use crate::model::{AppState, Loadable};
 use crate::msg::{Effect, PersistenceEffect};
-use gitcomet_core::domain::LogScope;
+use gitcomet_core::domain::{HistoryAuthorFilter, LogScope};
 
 pub(super) fn reduce(state: &mut AppState, message: HistoryFilterMsg) -> Vec<Effect> {
     match message {
@@ -90,7 +90,7 @@ pub(super) fn set_history_scope(
 pub(super) fn set_history_author_filter(
     state: &mut AppState,
     repo_id: crate::model::RepoId,
-    author: Option<String>,
+    author: Option<HistoryAuthorFilter>,
 ) -> Vec<Effect> {
     let Some(repo_ix) = state.repos.iter().position(|r| r.id == repo_id) else {
         return Vec::new();

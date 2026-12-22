@@ -794,7 +794,7 @@ impl GitRepository for RecordingLogRepo {
     fn log_history_mode_page_streaming(
         &self,
         mode: LogScope,
-        author: Option<&str>,
+        author: Option<&gitcomet_core::domain::HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &gitcomet_core::services::CancellationToken,
@@ -814,7 +814,7 @@ impl GitRepository for RecordingLogRepo {
     fn log_history_mode_page_filtered(
         &self,
         mode: LogScope,
-        author: Option<&str>,
+        author: Option<&gitcomet_core::domain::HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &gitcomet_core::services::CancellationToken,

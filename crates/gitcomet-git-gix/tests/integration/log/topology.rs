@@ -48,7 +48,7 @@ fn indexed_history_scans_headers_once_and_reuses_bootstrap_topology() {
     let filtered = repo
         .build_history_index(
             &HistoryMode::NoMerges.into(),
-            Some("You"),
+            Some(&super::by_name("You")),
             &Default::default(),
             &cancel,
             &mut |_| {},

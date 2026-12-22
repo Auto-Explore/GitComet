@@ -4,9 +4,10 @@ use gitcomet_core::conflict_session::ConflictSession;
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, CommitSignature, Diff, DiffArea, DiffPreviewTextFile,
     DiffPreviewTextSide, DiffTarget, ExternalDiffFiles, FileDiffImage, FileDiffText, FileEntry,
-    FileStatusKind, HistoryFocusSet, HistoryMode, LogCursor, LogPage, RecentCommitMessage,
-    RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag, RepoSpec, RepoStatus, StashEntry,
-    Submodule, SubmoduleDiffSummary, Tag, Upstream, UpstreamDivergence, Worktree,
+    FileStatusKind, HistoryAuthorFilter, HistoryFocusSet, HistoryMode, LogCursor, LogPage,
+    RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag, RepoSpec,
+    RepoStatus, StashEntry, Submodule, SubmoduleDiffSummary, Tag, Upstream, UpstreamDivergence,
+    Worktree,
 };
 use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
@@ -968,7 +969,7 @@ impl GitRepository for GixRepo {
     fn build_history_index(
         &self,
         walk: &gitcomet_core::services::HistoryWalk,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         focus: &HistoryFocusSet,
         cancellation: &CancellationToken,
         on_progress: &mut dyn FnMut(gitcomet_core::history_index::HistoryIndexProgress),
@@ -1002,7 +1003,7 @@ impl GitRepository for GixRepo {
     fn read_history(
         &self,
         walk: &gitcomet_core::services::HistoryWalk,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         focus: &HistoryFocusSet,
         request: &gitcomet_core::services::HistoryReadRequest,
         cancellation: &CancellationToken,
@@ -1029,7 +1030,7 @@ impl GitRepository for GixRepo {
     fn log_history_mode_page_streaming(
         &self,
         mode: HistoryMode,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
@@ -1050,7 +1051,7 @@ impl GitRepository for GixRepo {
     fn log_history_mode_page_filtered(
         &self,
         mode: HistoryMode,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,

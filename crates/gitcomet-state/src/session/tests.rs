@@ -4720,6 +4720,51 @@ fn repo_maintenance_entries_are_pruned_oldest_first() {
 }
 
 #[test]
+fn a_repository_remembers_one_author_filter() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let session_file = dir.path().join("session.json");
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(&repo).expect("create repository folder");
+    let key = path_storage_key(&repo);
+    // As an older app wrote it, plus a second repository's choice.
+    fs::write(
+        &session_file,
+        serde_json::json!({
+            "version": 3,
+            "open_repos": [],
+            "repo_history_author_filters": {&key: "Alice", "/tmp/other": "Bob"},
+        })
+        .to_string(),
+    )
+    .expect("write session file");
+    let load =
+        || load_repo_session_preferences_from_path(&session_file).repo_history_author_filters;
+    let name = |name: &str| HistoryAuthorFilter::Name(name.into());
+    let email = HistoryAuthorFilter::Email("alice@example.com".into());
+    assert_eq!(load().get(&key), Some(&name("Alice")));
+
+    // Read back from the file by an app that knows only names.
+    let names = || {
+        let file: serde_json::Value =
+            serde_json::from_slice(&fs::read(&session_file).unwrap()).unwrap();
+        file["repo_history_author_filters"].clone()
+    };
+    for (choice, old_app_sees) in [
+        (Some(&email), None),
+        (Some(&name("Carol")), Some("Carol")),
+        (Some(&email), None),
+        (None, None),
+    ] {
+        persist_repo_history_author_filter_to_path(&repo, choice, &session_file)
+            .expect("persist author filter");
+        assert_eq!(load().get(&key), choice);
+        assert_eq!(load().get("/tmp/other"), Some(&name("Bob")));
+        assert_eq!(names()[&key].as_str(), old_app_sees);
+        assert_eq!(names()["/tmp/other"], "Bob");
+    }
+}
+
+#[test]
 fn repo_history_focus_round_trips_and_clears() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();

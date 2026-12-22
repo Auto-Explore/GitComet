@@ -728,7 +728,7 @@ impl GixRepo {
     pub(in super::super) fn log_history_mode_page_filtered_cancellable_impl(
         &self,
         mode: HistoryMode,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
@@ -743,7 +743,7 @@ impl GixRepo {
     pub(in super::super) fn log_history_mode_page_streaming_impl(
         &self,
         mode: HistoryMode,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
@@ -905,7 +905,7 @@ impl GixRepo {
     pub(super) fn log_history_mode_page_impl_inner(
         &self,
         mode: HistoryMode,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: Option<&CancellationToken>,

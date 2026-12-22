@@ -125,7 +125,9 @@ mod tests {
             Loadable::Ready(names) => names.clone(),
             _ => panic!(),
         };
-        state.repos[0].set_history_author_filter(Some("Alice".into()));
+        state.repos[0].set_history_author_filter(Some(
+            gitcomet_core::domain::HistoryAuthorFilter::Name("Alice".into()),
+        ));
         state.repos[0].history_state.indexed.rev += 1;
         state.repos[0].history_state.log_rev += 1;
         assert!(

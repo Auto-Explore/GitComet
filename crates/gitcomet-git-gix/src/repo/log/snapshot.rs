@@ -7,7 +7,7 @@ impl GixRepo {
     pub(in super::super) fn read_history_impl(
         &self,
         walk: &HistoryWalk,
-        author: Option<&str>,
+        author: Option<&HistoryAuthorFilter>,
         focus: &HistoryFocusSet,
         request: &HistoryReadRequest,
         cancellation: &CancellationToken,

@@ -337,26 +337,57 @@ pub fn persist_repo_history_focus_to_path(
     })
 }
 
-/// Persists the history author filter for `workdir`. `None` clears the stored
-/// filter; a `Some(Some(_))` stores the active author.
+/// The stored author filters as one value per repository. An email wins over a
+/// name, since saving either removes the other.
+pub(super) fn author_filters(
+    names: Option<BTreeMap<String, Option<String>>>,
+    emails: Option<BTreeMap<String, String>>,
+) -> BTreeMap<String, HistoryAuthorFilter> {
+    let names = names
+        .into_iter()
+        .flatten()
+        .filter_map(|(workdir, name)| name.map(|name| (workdir, HistoryAuthorFilter::Name(name))));
+    let emails = emails
+        .into_iter()
+        .flatten()
+        .map(|(workdir, email)| (workdir, HistoryAuthorFilter::Email(email)));
+    names.chain(emails).collect()
+}
+
+/// Persists the history author filter for `workdir`. `None` clears it.
 pub fn persist_repo_history_author_filter_to_path(
     workdir: &Path,
-    author: Option<&str>,
+    author: Option<&HistoryAuthorFilter>,
     session_file_path: &Path,
 ) -> io::Result<()> {
     update_session_file(session_file_path, |file| {
-        let stored = file
+        let names = file
             .repo_history_author_filters
             .get_or_insert_with(BTreeMap::new);
+        let emails = file
+            .repo_history_author_emails
+            .get_or_insert_with(BTreeMap::new);
         let workdir_key = path_storage_key(workdir);
-        let existing = stored.get(&workdir_key).cloned().flatten();
-        if existing == author.map(ToOwned::to_owned) {
+        let stored = (
+            names.remove(&workdir_key).flatten(),
+            emails.remove(&workdir_key),
+        );
+        let next = match author {
+            Some(HistoryAuthorFilter::Name(name)) => (Some(name.clone()), None),
+            Some(HistoryAuthorFilter::Email(email)) => (None, Some(email.clone())),
+            None => (None, None),
+        };
+        if stored == next {
             return SessionUpdate::Unchanged;
         }
-        if let Some(author) = author {
-            stored.insert(workdir_key, Some(author.to_owned()));
-        } else {
-            stored.remove(&workdir_key);
+        match next {
+            (Some(name), _) => {
+                names.insert(workdir_key, Some(name));
+            }
+            (_, Some(email)) => {
+                emails.insert(workdir_key, email);
+            }
+            (None, None) => {}
         }
         SessionUpdate::Write
     })

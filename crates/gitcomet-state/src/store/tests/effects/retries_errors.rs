@@ -35,7 +35,9 @@ fn history_author_filter_persistence_does_not_depend_on_available_git() {
         Effect::Persistence(PersistenceEffect::PersistRepoHistoryAuthorFilter {
             repo_id: Some(RepoId(7)),
             workdir: workdir.clone(),
-            author: Some("alice".into()),
+            author: Some(gitcomet_core::domain::HistoryAuthorFilter::Name(
+                "alice".into(),
+            )),
             action: "remember author filter",
         }),
     );
@@ -48,7 +50,9 @@ fn history_author_filter_persistence_does_not_depend_on_available_git() {
         preferences
             .repo_history_author_filters
             .get(&crate::session::path_storage_key(&workdir)),
-        Some(&Some("alice".into()))
+        Some(&gitcomet_core::domain::HistoryAuthorFilter::Name(
+            "alice".into()
+        ))
     );
 }
 
