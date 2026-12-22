@@ -28,8 +28,8 @@ impl Effect {
     }
 }
 
-/// The first page is bounded. Its continuation reads the entire remaining
-/// history for search, following a file through its renames.
+/// The first page is bounded. Its continuation reads the rest for search: all
+/// of a file's history, through its renames, or a folder's up to its limit.
 #[derive(Clone, Debug)]
 pub struct FileHistoryPageRequest {
     pub request: crate::model::FileHistoryRequestId,

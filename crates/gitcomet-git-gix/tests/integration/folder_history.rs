@@ -1,8 +1,9 @@
 //! The history of a folder: every commit that changed something below it.
 use crate::git_cli::{configure_test_commits, git_stdout, run_git};
-use gitcomet_core::domain::{CommitId, HistoryMode};
+use gitcomet_core::domain::{CommitId, FOLDER_HISTORY_LIMIT, HistoryMode};
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
+use gitcomet_core::test_support::git_fixture::{LinearCommit, git_command, import_linear_history};
 use gitcomet_git_gix::GixBackend;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -260,6 +261,42 @@ fn a_cancelled_or_repeated_read_leaves_the_list_whole() {
     }
     token.cancel();
     assert!(matches!(rest().unwrap_err().kind(), ErrorKind::Cancelled));
+}
+
+/// The page after the first reads one commit past the limit, which says that
+/// older ones were left out.
+#[test]
+fn a_long_history_is_read_only_to_its_limit() {
+    let dir = repo();
+    let texts: Vec<_> = (0..FOLDER_HISTORY_LIMIT + 3)
+        .map(|ix| ix.to_string())
+        .collect();
+    let commits = texts.iter().map(|text| LinearCommit {
+        author: "You <you@example.com>",
+        timestamp: 1_700_000_000,
+        message: text,
+        path: "src/a",
+        contents: text,
+    });
+    import_linear_history(git_command().arg("-C").arg(dir.path()), "main", commits);
+    let repo = open(dir.path());
+    let (folder, token) = (Path::new("src"), CancellationToken::new());
+    let first = repo
+        .log_folder_page_cancellable(folder, 2, None, &token)
+        .unwrap();
+    let rest = repo
+        .log_folder_page_cancellable(folder, usize::MAX, first.next_cursor.as_ref(), &token)
+        .unwrap();
+    assert_eq!(
+        first.commits.len() + rest.commits.len(),
+        FOLDER_HISTORY_LIMIT + 1
+    );
+    let room = FOLDER_HISTORY_LIMIT - first.commits.len();
+    let listed = repo
+        .log_folder_page_cancellable(folder, room, first.next_cursor.as_ref(), &token)
+        .unwrap();
+    assert_eq!(listed.commits.len(), room);
+    assert!(listed.next_cursor.is_some());
 }
 
 #[test]

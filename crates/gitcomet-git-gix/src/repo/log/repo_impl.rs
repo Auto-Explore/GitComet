@@ -119,8 +119,8 @@ impl GixRepo {
         });
     }
 
-    /// The key of `path`'s follow walk now, from a handle that sees packed
-    /// refs rewritten without a newer mtime.
+    /// The key of `subject`'s walk now, from a handle that sees packed refs
+    /// rewritten without a newer mtime.
     pub(super) fn log_file_follow_cache_key(
         &self,
         subject: HistorySubject,
@@ -1281,7 +1281,12 @@ impl GixRepo {
                 let row = gix::ObjectId::from_hex(cursor.last_seen.as_ref().as_bytes()).ok()?;
                 Some((row, Name::from(name.as_bytes())))
             });
-            let span = Span { first, ..Span::ALL };
+            let limit = key.subject.commit_limit();
+            let span = Span {
+                first,
+                max_count: limit.map_or(usize::MAX, |limit| limit + 1),
+                ..Span::ALL
+            };
             let rows = self.log_subject_commits(&key.subject, key.head_oid, &span, cancellation)?;
             let commits = Arc::new(rows.commits);
             self.store_log_file_follow_commits(key, Arc::clone(&commits), cancellation)?;
