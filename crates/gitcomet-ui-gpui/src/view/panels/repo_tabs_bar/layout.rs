@@ -4,9 +4,7 @@ use crate::view::lane_colors::{BranchLaneColors, BranchLaneColorsCache, detached
 use crate::view::worktree_checkouts::WorktreeHead;
 use crate::view::{RepoGroupClose, RepoGroupCloseTab, path_display};
 use gitcomet_core::domain::{HeadTracking, Worktree};
-use gitcomet_state::model::{
-    AppState, RepoId, RepoState, RepoTabGroup, RepoTabNode, RepoTrackingState,
-};
+use gitcomet_state::model::{AppState, RepoId, RepoState, RepoTabGroup, RepoTabNode};
 use gitcomet_state::msg::RepoTabSource;
 use gitcomet_state::session::Workspace;
 use gpui::SharedString;
@@ -86,9 +84,22 @@ fn group_title(
     label.automatic_name(key)
 }
 
-fn checkout_branch(repo: &RepoState, listed: Option<&Worktree>) -> Option<SharedString> {
+fn checkout_branch(
+    repo: &RepoState,
+    listed: Option<&Worktree>,
+    active: Option<RepoId>,
+) -> Option<SharedString> {
     if repo.is_bare() {
         return None;
+    }
+    let tracking = super::RepoTabsBarView::repo_tab_tracking(repo);
+    // A sweep can observe an external checkout before the retained HEAD or
+    // the worktree list changes. Label the mark with the branch it describes.
+    if Some(repo.id) != active
+        && !repo.tracking_is_stale()
+        && let Some(HeadTracking::Tracking { branch, .. }) = tracking
+    {
+        return Some(SharedString::new(branch.as_str()));
     }
     let branch = listed
         .and_then(|tree| tree.branch.as_deref())
@@ -104,10 +115,12 @@ fn checkout_branch(repo: &RepoState, listed: Option<&Worktree>) -> Option<Shared
         WorktreeHead::Unknown if repo.is_backend_parked() => return None,
         WorktreeHead::Unknown => {}
     }
-    if !repo.tracking_is_stale()
-        && let RepoTrackingState::Current(snapshot) = &repo.tracking
+    // A failed fetch can make counts stale even when the initial sweep
+    // supplied a restored tab's only local branch name.
+    if let Some(tracking) = tracking
+        && (!repo.tracking_is_stale() || repo.accepts_restored_tab_location())
     {
-        return match &snapshot.tracking {
+        return match tracking {
             HeadTracking::Tracking { branch, .. } | HeadTracking::Untracked { branch } => {
                 Some(SharedString::new(branch.as_str()))
             }
@@ -129,16 +142,17 @@ pub(super) fn worktree_palette(
         .iter()
         .map(|tree| tree.repo)
         .filter(|repo| !repo.is_bare() && !repo.is_backend_parked())
-        .map(|repo| (checkout_branch(repo, None), detached_head(repo)));
+        .map(|repo| (checkout_branch(repo, None, None), detached_head(repo)));
     Arc::new(BranchLaneColors::for_open_worktrees(tabs))
 }
 
 fn grouped_checkout<'a>(
     repo: &'a RepoState,
     tree: Option<&Worktree>,
+    active: Option<RepoId>,
     sibling_colors: Option<&BranchLaneColors>,
 ) -> Checkout<'a> {
-    let branch = checkout_branch(repo, tree);
+    let branch = checkout_branch(repo, tree, active);
     let sibling_lane = sibling_colors
         .filter(|_| !repo.is_bare())
         .and_then(|colors| {
@@ -185,9 +199,14 @@ pub(super) fn group_close(
         .tabs()
         .map(|repo| {
             let label = if roots.contains(&repo.id) {
-                grouped_checkout(repo, listed.get(&repo.spec.workdir).copied(), None)
-                    .parts
-                    .0
+                grouped_checkout(
+                    repo,
+                    listed.get(&repo.spec.workdir).copied(),
+                    state.active_repo,
+                    None,
+                )
+                .parts
+                .0
             } else {
                 repository_names::tab_parts(repo, names).0
             };
@@ -314,7 +333,7 @@ pub(super) fn project<'a>(
             for root in &group.worktrees {
                 let repo = root.repo;
                 let tree = listed.get(&repo.spec.workdir).copied();
-                let mut checkout = grouped_checkout(repo, tree, colors);
+                let mut checkout = grouped_checkout(repo, tree, active, colors);
                 if header.is_none() {
                     checkout.parts = repository_names::tab_parts(repo, names);
                 }
@@ -349,7 +368,8 @@ mod tests {
     use super::*;
     use gitcomet_core::domain::RepoSpec;
     use gitcomet_state::model::{
-        Loadable, RepoTabMode, RepositoryKey, RepositoryPreferencesSnapshot,
+        Loadable, RepoTabMode, RepoTrackingSnapshot, RepoTrackingState, RepositoryKey,
+        RepositoryPreferencesSnapshot,
     };
 
     fn checkout(id: u64, folder: &str, branch: Option<&str>) -> RepoState {
@@ -384,6 +404,38 @@ mod tests {
             }) => name.to_string(),
         })
         .collect()
+    }
+
+    #[test]
+    fn inactive_checkout_uses_the_branch_of_its_current_tracking_mark() {
+        use gitcomet_core::domain::{Upstream, UpstreamDivergence};
+        let mut state = AppState::test_default();
+        state.repos = vec![
+            checkout(1, "project", Some("main")),
+            checkout(2, "linked", Some("old")),
+        ];
+        state.active_repo = Some(state.repos[0].id);
+        state.repos[1].tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
+            tracking: HeadTracking::Tracking {
+                branch: "new".into(),
+                upstream: Upstream {
+                    remote: "origin".into(),
+                    branch: "main".into(),
+                },
+                divergence: Some(UpstreamDivergence {
+                    ahead: 1,
+                    behind: 0,
+                }),
+            },
+            checked_at: std::time::UNIX_EPOCH,
+        });
+        assert_eq!(titles(&state)[2], "new");
+        state.active_repo = Some(state.repos[1].id);
+        assert_eq!(
+            titles(&state)[2],
+            "old",
+            "the selected tab has its own HEAD"
+        );
     }
 
     #[test]
@@ -427,13 +479,12 @@ mod tests {
         assert_eq!(titles(&state)[4], "listed");
         state.repos[4].restored_tab_branch = Some("newly-restored".into());
         assert_eq!(titles(&state)[5], "newly-restored");
-        state.repos[4].tracking =
-            RepoTrackingState::Current(gitcomet_state::model::RepoTrackingSnapshot {
-                tracking: HeadTracking::Untracked {
-                    branch: "retained".into(),
-                },
-                checked_at: std::time::UNIX_EPOCH,
-            });
+        state.repos[4].tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
+            tracking: HeadTracking::Untracked {
+                branch: "retained".into(),
+            },
+            checked_at: std::time::UNIX_EPOCH,
+        });
         assert_eq!(titles(&state)[5], "retained");
         state.repos[4].set_backend_parked_for_test(true);
         assert_eq!(titles(&state)[5], "unknown");
@@ -442,6 +493,20 @@ mod tests {
             titles(&state),
             ["project", "topic-tree", "detached", "pending", "unknown"]
         );
+    }
+
+    #[test]
+    fn restored_checkout_keeps_its_local_branch_when_fetch_is_stale() {
+        let mut repo = checkout(1, "linked", None);
+        repo.open = Loadable::NotLoaded;
+        repo.common_dir = None;
+        repo.tracking = RepoTrackingState::Stale(RepoTrackingSnapshot {
+            tracking: HeadTracking::Untracked {
+                branch: "topic".into(),
+            },
+            checked_at: std::time::UNIX_EPOCH,
+        });
+        assert_eq!(checkout_branch(&repo, None, None).as_deref(), Some("topic"));
     }
 
     #[test]

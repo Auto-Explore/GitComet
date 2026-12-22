@@ -83,8 +83,9 @@ or detached HEAD details.
 The group header uses the repository name by default. Each worktree tab shows its
 current branch, or the folder name when HEAD is detached or the branch
 is unknown. Hover over a tab to see the checkout path. If you switch
-branches outside GitComet, an inactive tab can keep its previous label
-until you select it, just like its worktree row in the sidebar.
+branches outside GitComet, the next successful tracking check updates
+an inactive tab's label to match its pull or push mark. Without current
+tracking information, the previous label can remain until you select the tab.
 
 To name a group in one workspace, right-click the header or press Shift+F10
 and choose **Rename group**. This opens the name field in **Global Settings
