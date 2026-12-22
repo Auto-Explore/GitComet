@@ -153,12 +153,12 @@ impl SidebarSearch {
                     self.matches_ref(search_text)
                 }
                 BranchSidebarRow::AnnexRepositoryItem { name, .. } => self.matcher.is_match(name),
-                BranchSidebarRow::Placeholder { message, .. }
-                | BranchSidebarRow::WorktreePlaceholder { message }
-                | BranchSidebarRow::SubmodulePlaceholder { message, .. }
-                | BranchSidebarRow::AnnexPlaceholder { message, .. }
-                | BranchSidebarRow::StashPlaceholder { message }
-                | BranchSidebarRow::TagPlaceholder { message } => !message.starts_with("No "),
+                BranchSidebarRow::Placeholder { .. }
+                | BranchSidebarRow::WorktreePlaceholder { .. }
+                | BranchSidebarRow::SubmodulePlaceholder { .. }
+                | BranchSidebarRow::AnnexPlaceholder { .. }
+                | BranchSidebarRow::StashPlaceholder { .. }
+                | BranchSidebarRow::TagPlaceholder { .. } => true,
                 _ => false,
             };
             if matched {

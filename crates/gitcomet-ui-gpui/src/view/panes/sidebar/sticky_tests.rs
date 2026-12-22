@@ -519,8 +519,13 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     });
     let row_height = px(tops.line());
     assert_eq!(sections.len(), 6);
-    for section in &sections[1..] {
-        assert!(matches!(rows[section - 1], BranchSidebarRow::SectionSpacer));
+    // A gap ends each section's rows; the header under an empty section's
+    // header has none.
+    for pair in sections.windows(2) {
+        assert_eq!(
+            matches!(rows[pair[1] - 1], BranchSidebarRow::SectionSpacer),
+            pair[1] - pair[0] > 1
+        );
     }
     let set_offset = |cx: &mut gpui::VisualTestContext, offset: Pixels| {
         cx.update(|_, app| {
@@ -1347,8 +1352,7 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
                 let handle = pane.branches_scroll.0.borrow();
                 let offset = handle.base_handle.offset().y;
                 assert_ne!(offset, px(-1_000.0));
-                // Rows above differ in height (the Worktrees card), so place
-                // the row by its own top.
+                // Rows above differ in height, so place the row by its own top.
                 let natural_top = handle.base_handle.bounds().top()
                     + offset
                     + px(pane.sidebar_row_tops_for_test().top(ix));
@@ -2575,6 +2579,20 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
     .repos[0]
         .stashes
         .clone();
+    // Every section needs a row, so folding it shows in the row count.
+    Arc::make_mut(&mut state).repos[0].submodules = long_list_tests::fixture(
+        2,
+        CollapsedSidebarSection::Builtin(SidebarSection::Submodules),
+    )
+    .repos[0]
+        .submodules
+        .clone();
+    Arc::make_mut(&mut state).repos[0].tags =
+        Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
+            name: "v1".into(),
+            target: CommitId("a".into()),
+            created: None,
+        }]));
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
         view.update(app, |view, cx| {

@@ -439,8 +439,7 @@ impl DetailsPaneView {
         actions.child(all_button).into_any_element()
     }
 
-    /// The dashed card an empty section shows, in the style of the sidebar's
-    /// empty sections.
+    /// The dashed card an empty section shows.
     fn status_empty_card(
         theme: AppTheme,
         ui_scale: crate::ui_scale::UiScale,

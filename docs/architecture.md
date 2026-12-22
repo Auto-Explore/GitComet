@@ -468,7 +468,7 @@ Edit selects the file and opens the editor. The stream closes its live diff sess
 
 ## Branch sidebar list
 
-The branch sidebar uses one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs). Only open item details and empty-section cards can exceed one line. The list knows every height before layout and renders only the rows in view.
+The branch sidebar uses one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs). Only open item details and the card shown when every section is hidden can exceed one line. The list knows every height before layout and renders only the rows in view.
 
 The [worktree sort](../crates/gitcomet-ui-gpui/src/view/branch_sidebar/worktree_sort.rs) applies to filtered sidebar rows before the list assigns row keys and inserts open details. The repository keeps Git’s original order. Branch sorting uses the live checkout in each open tab. Activity sorting invalidates the cached ordering when the worktree revision changes. Equal sort keys use the full path in ascending order.
 

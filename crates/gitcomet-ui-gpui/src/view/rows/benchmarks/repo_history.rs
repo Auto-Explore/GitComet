@@ -633,7 +633,7 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 collapsed.hash(&mut h);
             }
             BranchSidebarRow::SectionSpacer
-            | BranchSidebarRow::EmptyCard { .. }
+            | BranchSidebarRow::AllSectionsHidden
             | BranchSidebarRow::WorktreePlaceholder { .. }
             | BranchSidebarRow::SubmodulePlaceholder { .. }
             | BranchSidebarRow::AnnexPlaceholder { .. }

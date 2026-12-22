@@ -302,15 +302,23 @@ fn with_every_section_hidden_the_sidebar_shows_the_way_back(cx: &mut gpui::TestA
                 .to_vec()
         })
     });
+    assert_eq!(rows, [BranchSidebarRow::AllSectionsHidden]);
+    // The card is the list's first row, which the list measures: it is
+    // still laid out two lines tall.
+    let row_height = cx.update(|_, app| {
+        crate::view::rows::sidebar::sidebar_list_row_height(
+            AppTheme::current(app),
+            crate::ui_scale::current(app).percent,
+        )
+    });
+    let card = cx.debug_bounds("all_sections_hidden_card_0").unwrap();
+    assert_eq!(card.size.height, row_height * 2.0);
     assert_eq!(
-        rows,
-        [BranchSidebarRow::EmptyCard {
-            section: branch_sidebar::EmptySection::AllHidden
-        }]
+        cx.update(|_, app| pane.read(app).branch_list_content_height_for_test()),
+        Some(row_height * 2.0)
     );
-    assert!(cx.debug_bounds("empty_section_card_0").is_some());
     assert!(
-        cx.debug_bounds("empty_card_action_0").is_some(),
+        cx.debug_bounds("all_sections_hidden_settings_0").is_some(),
         "the card offers Settings"
     );
     assert!(
