@@ -1057,9 +1057,6 @@ impl PopoverHost {
                 self.store
                     .dispatch(Msg::Fetch(FetchMsg::Remote { repo_id, remote }));
             }
-            ContextMenuAction::PruneMergedBranches { repo_id } => {
-                self.store.dispatch(Msg::PruneMergedBranches { repo_id });
-            }
             ContextMenuAction::PruneLocalTags { repo_id } => {
                 self.store.dispatch(Msg::PruneLocalTags { repo_id });
             }

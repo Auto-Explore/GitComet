@@ -13,6 +13,7 @@ mod app_menu;
 mod apply_file_change_confirm;
 mod author_filter;
 pub(in crate::view) mod bare_mode;
+mod branch_cleanup;
 mod branch_exists_prompt;
 mod branch_picker;
 mod checkout_remote_branch_prompt;
@@ -431,6 +432,7 @@ pub(in super::super) struct PopoverHost {
     checkout_remote_branch_focus: DialogFocus,
     stash_message_input: Entity<components::TextInput>,
     stash_prompt: Option<Box<stash_prompt::StashPromptState>>,
+    branch_cleanup: Option<Box<branch_cleanup::BranchCleanup>>,
     stash_focus: DialogFocus,
     stash_picker_prompt_selected_index: Option<usize>,
     file_history_file_picker_selected_index: Option<usize>,
@@ -636,6 +638,23 @@ fn checkbox_mark(state: CheckState, theme: AppTheme, cx: &mut App) -> gpui::Div 
         })
 }
 
+/// The space of a checkbox beside the first line of a 14 px label.
+fn checkbox_slot(theme: AppTheme, cx: &mut gpui::Context<PopoverHost>) -> gpui::Div {
+    div()
+        .h(checkbox_label_line_height(theme))
+        .min_h(popover_scaled_px_fn(cx)(16.0))
+        .flex_none()
+        .flex()
+        .items_center()
+}
+
+/// The label's line box: GPUI's default for 14 px text (φ × 14 px), set
+/// explicitly so the box's slot can match it and a one-line row keeps its
+/// height.
+fn checkbox_label_line_height(theme: AppTheme) -> gpui::Rems {
+    theme.ui_text(14.0 * 1.618)
+}
+
 pub(super) fn checkbox_row(
     id: impl Into<ElementId>,
     debug_selector: impl Into<SharedString>,
@@ -645,12 +664,7 @@ pub(super) fn checkbox_row(
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Stateful<gpui::Div> {
-    let scaled_px = popover_scaled_px_fn(cx);
-
-    // The label's line box: GPUI's default for 14 px text (φ × 14 px), set
-    // explicitly so the box's slot can match it and a one-line row keeps its
-    // height.
-    let line_height = theme.ui_text(14.0 * 1.618);
+    let line_height = checkbox_label_line_height(theme);
     let debug_selector: SharedString = debug_selector.into();
     let box_selector = format!("{debug_selector}_box");
     let label_selector = format!("{debug_selector}_label");
@@ -665,24 +679,18 @@ pub(super) fn checkbox_row(
         .justify_start()
         .items_start()
         .child(
-            div()
-                .h(line_height)
-                .min_h(scaled_px(16.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .child(
-                    checkbox_mark(
-                        if checked {
-                            CheckState::Checked
-                        } else {
-                            CheckState::Clear
-                        },
-                        theme,
-                        cx,
-                    )
-                    .debug_selector(move || box_selector),
-                ),
+            checkbox_slot(theme, cx).child(
+                checkbox_mark(
+                    if checked {
+                        CheckState::Checked
+                    } else {
+                        CheckState::Clear
+                    },
+                    theme,
+                    cx,
+                )
+                .debug_selector(move || box_selector),
+            ),
         )
         .child(
             div()
@@ -789,7 +797,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
         kind,
         PopoverKind::StashDropConfirm { .. }
             | PopoverKind::Repo {
-                kind: RepoPopoverKind::DisableBareModeConfirm,
+                kind: RepoPopoverKind::DisableBareModeConfirm | RepoPopoverKind::CleanUpBranches,
                 ..
             }
             | PopoverKind::ErrorDetails { .. }
@@ -1276,6 +1284,7 @@ fn repo_popover_width(kind: &RepoPopoverKind) -> PopoverWidthSpec {
             | GitFlowPopoverKind::Update { .. }
             | GitFlowPopoverKind::Integrate { .. },
         ) => DIALOG_540_WIDTH,
+        RepoPopoverKind::CleanUpBranches => DIALOG_640_WIDTH,
         RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu) => REMOTE_WEB_PICKER_WIDTH,
         RepoPopoverKind::Remote(
             RemotePopoverKind::RemoveConfirm { .. } | RemotePopoverKind::DeleteBranchConfirm { .. },

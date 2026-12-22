@@ -1309,10 +1309,24 @@ fn capture_command(
             }
         }
     }
-    if let Some(WorktreeCleanup::Removed(path)) = command.worktree_cleanup(succeeded) {
+    let removed: Vec<_> = command
+        .worktree_cleanup(succeeded)
+        .into_iter()
+        .filter_map(|cleanup| match cleanup {
+            WorktreeCleanup::Removed(path) => Some(path),
+            WorktreeCleanup::Detached(_) => None,
+        })
+        .collect();
+    if !removed.is_empty() {
         let mut order = state.repo_tab_order();
         let mut active = state.active_repo;
-        for removed in state.repos.iter().filter(|repo| repo.spec.workdir == path) {
+        let closed = removed.iter().flat_map(|path| {
+            state
+                .repos
+                .iter()
+                .filter(move |repo| repo.spec.workdir == *path)
+        });
+        for removed in closed {
             let index = order
                 .iter()
                 .position(|id| *id == removed.id)

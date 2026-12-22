@@ -139,6 +139,16 @@ impl GitCometView {
         }
     }
 
+    fn open_clean_up_branches(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let (Some(window), Some(repo_id)) = (window, self.active_repo_id()) {
+            self.open_popover_centered(PopoverKind::clean_up_branches(repo_id), window, cx);
+        }
+    }
+
     fn git_flow(
         &mut self,
         command: GitFlowCommand,
@@ -463,9 +473,7 @@ impl GitCometView {
             Command::ContinueGitFlow => self.git_flow(GitFlowCommand::Continue, window, cx),
             Command::AbortGitFlow => self.git_flow(GitFlowCommand::Abort, window, cx),
             Command::UndoGitFlowFinish => self.git_flow(GitFlowCommand::Undo, window, cx),
-            Command::PruneMergedBranches => {
-                self.dispatch_to_active_repo(|repo_id| Msg::PruneMergedBranches { repo_id })
-            }
+            Command::CleanUpBranches => self.open_clean_up_branches(window, cx),
             Command::PruneLocalTags => {
                 self.dispatch_to_active_repo(|repo_id| Msg::PruneLocalTags { repo_id })
             }

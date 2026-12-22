@@ -426,46 +426,6 @@ fn ref_metadata_is_keyed_by_the_branch_name_when_a_tag_shares_it() {
     assert_eq!(topic.summary, "topic");
 }
 
-#[test]
-fn prune_merged_deletes_a_merged_branch_with_a_gone_upstream_when_a_tag_shares_its_name() {
-    let dir = tempfile::tempdir().expect("create tempdir");
-    let ServerAndClone { server, work } = server_and_work(dir.path());
-    run(&work, &["branch", "topic"]);
-    run(&work, &["push", "-q", "-u", "origin", "topic"]);
-    run(&work, &["tag", "topic"]);
-    run(&server, &["update-ref", "-d", "refs/heads/topic"]);
-
-    let opened = GixBackend.open(&work).expect("open repository");
-    opened
-        .prune_merged_branches_with_output()
-        .expect("prune merged branches");
-
-    assert!(
-        !ref_exists(&work, "refs/heads/topic"),
-        "the merged branch `topic` whose upstream is gone was not pruned"
-    );
-    assert!(ref_exists(&work, "refs/tags/topic"), "the tag must stay");
-}
-
-#[test]
-fn prune_merged_keeps_a_branch_whose_upstream_exists_when_a_tag_shares_the_upstream_name() {
-    let dir = tempfile::tempdir().expect("create tempdir");
-    let ServerAndClone { work, .. } = server_and_work(dir.path());
-    run(&work, &["branch", "keep"]);
-    run(&work, &["push", "-q", "-u", "origin", "keep"]);
-    run(&work, &["tag", "origin/keep"]);
-
-    let opened = GixBackend.open(&work).expect("open repository");
-    opened
-        .prune_merged_branches_with_output()
-        .expect("prune merged branches");
-
-    assert!(
-        ref_exists(&work, "refs/heads/keep"),
-        "the branch `keep` was pruned although `origin/keep` still exists"
-    );
-}
-
 /// The branch picker's "Create branch ... Based off topic" passes the current
 /// branch qualified, because the start point is resolved as a revision and a
 /// short name would find the tag first.

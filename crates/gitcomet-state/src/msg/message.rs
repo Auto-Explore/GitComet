@@ -1175,8 +1175,11 @@ pub enum Msg {
     },
     Fetch(super::FetchMsg),
     GitFlow(super::GitFlowMsg),
-    PruneMergedBranches {
+    /// Deletes the branches the user chose, each only while it is still as the
+    /// dialog showed it.
+    CleanUpBranches {
         repo_id: RepoId,
+        choice: gitcomet_core::branch_cleanup::BranchCleanupChoice,
     },
     PruneLocalTags {
         repo_id: RepoId,

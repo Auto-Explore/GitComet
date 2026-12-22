@@ -195,7 +195,7 @@ impl Msg {
             | Self::LoadAnnexWhereis { repo_id, .. }
             | Self::LoadAnnexUnused { repo_id, .. }
             | Self::SafePushAfterCommit { repo_id, .. }
-            | Self::PruneMergedBranches { repo_id, .. }
+            | Self::CleanUpBranches { repo_id, .. }
             | Self::PruneLocalTags { repo_id, .. }
             | Self::StartRepoMaintenance { repo_id, .. }
             | Self::SnoozeRepoMaintenance { repo_id, .. }

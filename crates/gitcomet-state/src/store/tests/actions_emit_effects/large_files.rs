@@ -642,7 +642,10 @@ fn review_annex_sync_is_not_blocked_by_fetch_or_prune() {
             let (mut repos, id_alloc, mut state, repo_id) = large_file_fixture();
             let message = match operation {
                 0 => Msg::Fetch(crate::msg::FetchMsg::All { repo_id }),
-                1 => Msg::PruneMergedBranches { repo_id },
+                1 => Msg::CleanUpBranches {
+                    repo_id,
+                    choice: chosen_branches(&[]),
+                },
                 _ => Msg::PruneLocalTags { repo_id },
             };
             reduce(&mut repos, &id_alloc, &mut state, message);
@@ -1153,7 +1156,7 @@ fn only_commands_that_can_change_support_reload_it() {
             message: None,
             annotated: false,
         },
-        RepoCommandKind::FetchAll,
+        RepoCommandKind::FetchAll { prune: false },
         RepoCommandKind::LargeFile {
             command: LargeFileCommand::LfsLock {
                 paths: vec!["a.bin".into()],

@@ -130,7 +130,7 @@ impl OperationProgress {
         match self.label.as_str() {
             "Fetch" => "Fetching…".to_string(),
             "Pull" => "Pulling…".to_string(),
-            "Prune branches" => "Fetching and pruning branches…".to_string(),
+            "Clean up branches" => "Cleaning up branches…".to_string(),
             "Maintenance" => "Optimizing repository…".to_string(),
             label => format!("{label}…"),
         }

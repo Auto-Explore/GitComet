@@ -40,7 +40,10 @@ fn pull_and_push_mark_in_flight_until_command_finished() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::PruneMergedBranches { repo_id },
+        Msg::CleanUpBranches {
+            repo_id,
+            choice: chosen_branches(&[]),
+        },
     );
     assert_eq!(state.repos[0].pull_in_flight, 3);
 
@@ -110,7 +113,7 @@ fn pull_and_push_mark_in_flight_until_command_finished() {
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
             repo_id,
-            command: RepoCommandKind::FetchAll,
+            command: RepoCommandKind::FetchAll { prune: false },
             result: Ok(CommandOutput::empty_success("git fetch --all")),
         }),
     );
@@ -136,8 +139,8 @@ fn pull_and_push_mark_in_flight_until_command_finished() {
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
             repo_id,
-            command: RepoCommandKind::PruneMergedBranches,
-            result: Ok(CommandOutput::empty_success("git prune merged branches")),
+            command: RepoCommandKind::clean_up_branches(chosen_branches(&[])),
+            result: Ok(CommandOutput::empty_success("Clean up branches")),
         }),
     );
     assert_eq!(state.repos[0].pull_in_flight, 1);

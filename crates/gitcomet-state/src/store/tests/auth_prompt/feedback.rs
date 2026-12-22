@@ -460,7 +460,7 @@ fn aborting_a_clone_that_exits_for_credentials_stays_quiet_behind_another_prompt
         output: Some("passphrase required".into()),
         operation: AuthRetryOperation::RepoCommand {
             repo_id,
-            command: RepoCommandKind::FetchAll,
+            command: RepoCommandKind::FetchAll { prune: false },
         },
     };
     state.auth_prompt = Some(fetch.clone());
@@ -552,7 +552,7 @@ fn a_command_that_succeeds_another_way_discards_only_its_own_prompt() {
         &mut state,
         Msg::Internal(InternalMsg::RepoCommandFinished {
             repo_id,
-            command: RepoCommandKind::FetchAll,
+            command: RepoCommandKind::FetchAll { prune: false },
             result: Ok(CommandOutput::default()),
         }),
     );

@@ -594,9 +594,6 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         remote: String,
     },
-    PruneMergedBranches {
-        repo_id: RepoId,
-    },
     /// Fetch `remote`'s tags without forcing any local tag to move.
     FetchTags {
         repo_id: RepoId,

@@ -523,7 +523,7 @@ fn a_running_pull_refuses_a_reviewed_apply_but_a_fetch_does_not() {
             recv_effect_message(&rx, Duration::from_secs(2)).unwrap(),
             Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                 command: crate::msg::RepoCommandKind::Pull { .. }
-                    | crate::msg::RepoCommandKind::FetchAll,
+                    | crate::msg::RepoCommandKind::FetchAll { .. },
                 ..
             })
         ) {}

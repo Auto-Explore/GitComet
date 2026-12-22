@@ -60,6 +60,7 @@ mod apply_change;
 pub(crate) mod bare;
 mod bare_lifecycle;
 mod blame;
+mod branch_cleanup;
 mod branch_ops;
 mod commit_authors;
 mod comparison;
@@ -1695,7 +1696,26 @@ impl GitRepository for GixRepo {
 
     fn delete_branch_force(&self, name: &str) -> Result<()> {
         let _operation = self.operation_lease()?;
-        self.delete_branch_force_impl(name)
+        self.delete_branch_force_impl(name, None)
+    }
+
+    fn cleanup_candidates(
+        &self,
+        request: &gitcomet_core::branch_cleanup::CleanupRequest,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<gitcomet_core::branch_cleanup::CleanupBranch>> {
+        let _operation = self.operation_lease()?;
+        self.cleanup_candidates_impl(request, cancellation)
+    }
+
+    fn branch_worktree(&self, name: &str) -> Result<Option<PathBuf>> {
+        let _operation = self.operation_lease()?;
+        self.branch_worktree_impl(name)
+    }
+
+    fn delete_branch_at(&self, name: &str, tip: &CommitId) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.delete_branch_force_impl(name, Some(tip))
     }
 
     fn checkout_branch(&self, name: &str) -> Result<()> {
@@ -2168,11 +2188,6 @@ impl GitRepository for GixRepo {
     fn delete_tag_with_output(&self, name: &str) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.delete_tag_with_output_impl(name)
-    }
-
-    fn prune_merged_branches_with_output(&self) -> Result<CommandOutput> {
-        let _operation = self.operation_lease()?;
-        self.prune_merged_branches_with_output_impl()
     }
 
     fn prune_local_tags_with_output(&self) -> Result<CommandOutput> {

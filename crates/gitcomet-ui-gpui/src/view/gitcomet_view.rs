@@ -2251,8 +2251,10 @@ impl GitCometView {
     ) {
         let actions = ToastAction::for_success(repo_id, entry);
         let summary = entry.summary.clone();
-        self.toast_host
-            .update(cx, |host, cx| host.push_success_toast(summary, actions, cx));
+        let until_closed = entry.kind == gitcomet_state::model::CommandLogKind::CommitsLost;
+        self.toast_host.update(cx, |host, cx| {
+            host.push_success_toast(summary, actions, until_closed, cx)
+        });
     }
 
     /// Refreshes the active repository and rechecks the other tabs, unless

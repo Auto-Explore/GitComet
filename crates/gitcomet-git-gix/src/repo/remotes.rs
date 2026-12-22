@@ -1,8 +1,7 @@
 use super::porcelain::edit_local_config_strict;
 use super::{GixRepo, oid_to_arc_str};
 use crate::util::{
-    bytes_to_text_preserving_utf8, describe_path_list, run_git_capture, run_git_simple,
-    run_git_with_output, validate_ref_like_arg,
+    bytes_to_text_preserving_utf8, describe_path_list, run_git_with_output, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, Remote, RemoteBranch, Upstream};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
@@ -18,6 +17,9 @@ use std::process::Command;
 use std::str;
 
 const PENDING_UPSTREAM_CONFIG_KEY: &str = "gitcometPendingUpstream";
+/// The tracking ref of an upstream GitComet unlinked because the remote branch
+/// is gone. Unlinking leaves no other trace of it.
+const DELETED_UPSTREAM_CONFIG_KEY: &str = "gitcometDeletedUpstream";
 
 /// Whether the remote has the branch an upstream names yet.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -95,6 +97,7 @@ pub(super) fn write_branch_upstream_config(
             })?;
         }
         while section.remove(PENDING_UPSTREAM_CONFIG_KEY).is_some() {}
+        while section.remove(DELETED_UPSTREAM_CONFIG_KEY).is_some() {}
         if upstream_branch == UpstreamBranch::Pending {
             section
                 .set(PENDING_UPSTREAM_CONFIG_KEY, "true")
@@ -138,45 +141,6 @@ fn remote_set_url_label(name: &str, url: &str, kind: RemoteUrlKind) -> String {
         RemoteUrlKind::Fetch => format!("git remote set-url {name} {url}"),
         RemoteUrlKind::Push => format!("git remote set-url --push {name} {url}"),
     }
-}
-
-fn parse_refname_set(output: &str) -> FxHashSet<String> {
-    output
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
-}
-
-/// Merged branches whose upstream Git reports as gone. Each line of
-/// `branches_output` is a branch and its `%(upstream:track,nobracket)`.
-fn branches_to_prune(
-    branches_output: &str,
-    merged: &FxHashSet<String>,
-    current_branch: Option<&str>,
-) -> Vec<String> {
-    let mut candidates = Vec::new();
-
-    for line in branches_output
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-    {
-        let (branch, upstream_track) = line.split_once('\t').unwrap_or((line, ""));
-        if branch.is_empty() || upstream_track != "gone" {
-            continue;
-        }
-        if current_branch == Some(branch) {
-            continue;
-        }
-        if !merged.contains(branch) {
-            continue;
-        }
-        candidates.push(branch.to_string());
-    }
-
-    candidates
 }
 
 /// The branch `refs/remotes/<remote>/HEAD` points at, as `git remote set-head`
@@ -417,6 +381,7 @@ struct ConfiguredRemoteUpstream {
 }
 
 enum UpstreamCleanupScope<'a> {
+    All,
     Remotes(&'a [String]),
     RemoteBranches {
         remote: &'a str,
@@ -427,6 +392,7 @@ enum UpstreamCleanupScope<'a> {
 impl UpstreamCleanupScope<'_> {
     fn includes(&self, upstream: &ConfiguredRemoteUpstream) -> bool {
         match self {
+            Self::All => true,
             Self::Remotes(remotes) => remotes.contains(&upstream.remote),
             Self::RemoteBranches { remote, branches } => {
                 upstream.remote == *remote
@@ -830,13 +796,7 @@ impl GixRepo {
                     .push(format!("{}: {error}", upstream.local_branch));
                 continue;
             }
-            let label = format!("git branch --unset-upstream {}", upstream.local_branch);
-            let mut cmd = self.git_workdir_cmd();
-            cmd.arg("branch")
-                .arg("--unset-upstream")
-                .arg("--")
-                .arg(&upstream.local_branch);
-            match run_git_simple(cmd, &label) {
+            match self.unlink_deleted_upstream(&upstream) {
                 Ok(()) => result.branches.push(upstream.local_branch),
                 Err(error) => result
                     .failures
@@ -845,6 +805,65 @@ impl GixRepo {
         }
 
         result
+    }
+
+    /// Drops the branch's upstream and records it as deleted, in one edit so
+    /// that neither can be lost without the other.
+    fn unlink_deleted_upstream(&self, upstream: &ConfiguredRemoteUpstream) -> Result<()> {
+        let branch = upstream.local_branch.as_bytes().as_bstr();
+        let repo = self.reopen_repo()?;
+        edit_local_config_strict(&repo, |config| {
+            for key in ["remote", "merge", PENDING_UPSTREAM_CONFIG_KEY] {
+                if let Ok(mut values) = config.raw_values_mut_by("branch", Some(branch), key) {
+                    values.delete_all();
+                }
+            }
+            let Some(tracking_ref) = &upstream.tracking_ref else {
+                return Ok(true);
+            };
+            config
+                .section_mut_or_create_new("branch", Some(branch))
+                .map_err(|e| Error::new(ErrorKind::Backend(e.to_string())))?
+                .set(DELETED_UPSTREAM_CONFIG_KEY, tracking_ref.as_str())
+                .map_err(|e| Error::new(ErrorKind::Backend(e.to_string())))?;
+            Ok(true)
+        })
+    }
+
+    /// Local branches whose remote branch was deleted, by the last fetch.
+    pub(super) fn branches_with_deleted_upstream(&self) -> Result<FxHashSet<String>> {
+        let missing = self.missing_configured_remote_upstreams(UpstreamCleanupScope::All)?;
+        let mut names: FxHashSet<String> = missing
+            .into_iter()
+            .map(|upstream| upstream.local_branch)
+            .collect();
+        let repo = self.reopen_repo()?;
+        let refs = crate::refs::view(&repo)?;
+        let config = repo.config_snapshot();
+        let Some(sections) = config.plumbing().sections_by_name("branch") else {
+            return Ok(names);
+        };
+        for section in sections {
+            let Some(name) = section.header().subsection_name() else {
+                continue;
+            };
+            let value = |key: &str| {
+                config
+                    .plumbing()
+                    .raw_value_by("branch", Some(name), key)
+                    .ok()
+            };
+            // An upstream set since, or a tracking ref that came back, ends
+            // the record even when it happened outside GitComet.
+            if let Some(tracking_ref) = value(DELETED_UPSTREAM_CONFIG_KEY)
+                && value("remote").is_none()
+                && value("merge").is_none()
+                && refs.find(tracking_ref.to_str_lossy().as_ref())?.is_none()
+            {
+                names.insert(name.to_str_lossy().into_owned());
+            }
+        }
+        Ok(names)
     }
 
     fn unlink_missing_remote_upstreams(
@@ -1754,7 +1773,9 @@ impl GixRepo {
                 else {
                     return Ok(false);
                 };
-                Ok(section.remove(PENDING_UPSTREAM_CONFIG_KEY).is_some())
+                let pending = section.remove(PENDING_UPSTREAM_CONFIG_KEY).is_some();
+                let deleted = section.remove(DELETED_UPSTREAM_CONFIG_KEY).is_some();
+                Ok(pending || deleted)
             });
         }
         Ok(output)
@@ -1900,93 +1921,6 @@ impl GixRepo {
         }
         missing
     }
-
-    pub(super) fn prune_merged_branches_with_output_impl(&self) -> Result<CommandOutput> {
-        // Keep configured upstreams intact until merged local branches have
-        // been selected: that command intentionally uses a missing upstream as
-        // one of its deletion criteria. Surviving branches are unlinked below.
-        let remotes = self.fetch_all_remotes()?;
-        let fetch_output = self.fetch_remotes_command_with_output_impl(&remotes, true)?;
-
-        let mut merged_cmd = self.git_workdir_cmd();
-        merged_cmd
-            .arg("for-each-ref")
-            .arg("--format=%(refname:lstrip=2)")
-            .arg("--merged=HEAD")
-            .arg("refs/heads");
-        let merged_output =
-            run_git_capture(merged_cmd, "git for-each-ref --merged=HEAD refs/heads")?;
-        let merged = parse_refname_set(&merged_output);
-
-        let mut branches_cmd = self.git_workdir_cmd();
-        // `%(upstream:track)` spells "gone" in the user's Git locale.
-        branches_cmd.env("LC_ALL", "C");
-        branches_cmd
-            .arg("for-each-ref")
-            .arg("--format=%(refname:lstrip=2)\t%(upstream:track,nobracket)")
-            .arg("refs/heads");
-        let branches_output = run_git_capture(
-            branches_cmd,
-            "git for-each-ref --format=%(refname:lstrip=2)\\t%(upstream:track,nobracket) refs/heads",
-        )?;
-
-        let current_branch = self.current_branch_name()?;
-        let prune_candidates =
-            branches_to_prune(&branches_output, &merged, current_branch.as_deref());
-        let mut deleted: Vec<String> = Vec::new();
-        let mut deleted_outputs: Vec<CommandOutput> = Vec::new();
-
-        for branch in prune_candidates {
-            let mut delete_cmd = self.git_workdir_cmd();
-            delete_cmd.arg("branch").arg("-d").arg("--").arg(&branch);
-            let output = run_git_with_output(delete_cmd, &format!("git branch -d {branch}"))?;
-            deleted.push(branch);
-            deleted_outputs.push(output);
-        }
-
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        if !fetch_output.stdout.is_empty() {
-            stdout.push_str(&fetch_output.stdout);
-        }
-        if !fetch_output.stderr.is_empty() {
-            stderr.push_str(&fetch_output.stderr);
-        }
-        for output in &deleted_outputs {
-            if !output.stdout.is_empty() {
-                stdout.push_str(&output.stdout);
-            }
-            if !output.stderr.is_empty() {
-                stderr.push_str(&output.stderr);
-            }
-        }
-        if deleted.is_empty() {
-            if !stdout.ends_with('\n') && !stdout.is_empty() {
-                stdout.push('\n');
-            }
-            stdout.push_str("No merged local branches to prune.\n");
-        } else {
-            if !stdout.ends_with('\n') && !stdout.is_empty() {
-                stdout.push('\n');
-            }
-            stdout.push_str("Pruned merged local branches:\n");
-            for branch in deleted {
-                stdout.push_str("- ");
-                stdout.push_str(&branch);
-                stdout.push('\n');
-            }
-        }
-
-        let output = CommandOutput {
-            command: "git prune merged branches".to_string(),
-            stdout,
-            stderr,
-            exit_code: Some(0),
-        };
-        let unlinked =
-            self.unlink_missing_remote_upstreams(UpstreamCleanupScope::Remotes(&remotes.names));
-        Ok(append_unlinked_upstreams(output, &unlinked))
-    }
 }
 
 /// A remote-tracking ref one remote's fetch refspecs write.
@@ -2126,8 +2060,7 @@ pub(super) fn hidden_remote_tracking_refs(
 
 #[cfg(test)]
 mod tests {
-    use super::{branches_to_prune, normalize_remote_url, parse_refname_set};
-    use rustc_hash::FxHashSet;
+    use super::normalize_remote_url;
 
     #[test]
     fn local_branch_name_keeps_the_allocation_when_already_trimmed() {
@@ -2174,40 +2107,6 @@ mod tests {
         std::fs::write(root.join(".git/HEAD"), b"invalid head\n").unwrap();
         assert!(repo.current_branch_name().is_err());
         assert!(repo.commit_amend_with_outcome_impl("invalid").is_err());
-    }
-
-    #[test]
-    fn parse_refname_set_trims_and_deduplicates_lines() {
-        let output =
-            "refs/remotes/origin/main\n\n refs/remotes/origin/main \nrefs/remotes/upstream/dev\n";
-        let refs = parse_refname_set(output);
-        assert_eq!(refs.len(), 2);
-        assert!(refs.contains("refs/remotes/origin/main"));
-        assert!(refs.contains("refs/remotes/upstream/dev"));
-    }
-
-    #[test]
-    fn branches_to_prune_filters_by_merge_state_tracking_and_current_branch() {
-        let branches_output = "\
-feature/stale\tgone\n\
-feature/tracked\tahead 1\n\
-feature/in-sync\t\n\
-feature/unmerged\tgone\n\
-feature/current\tgone\n\
-feature/no-upstream\t\n";
-        let merged: FxHashSet<String> = [
-            "feature/stale",
-            "feature/tracked",
-            "feature/in-sync",
-            "feature/current",
-            "feature/no-upstream",
-        ]
-        .into_iter()
-        .map(ToOwned::to_owned)
-        .collect();
-
-        let prune = branches_to_prune(branches_output, &merged, Some("feature/current"));
-        assert_eq!(prune, vec!["feature/stale".to_string()]);
     }
 
     #[test]

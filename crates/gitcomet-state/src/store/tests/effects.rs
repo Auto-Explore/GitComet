@@ -1444,6 +1444,7 @@ fn run_effect_with_fixture(
     msg_rx
 }
 
+mod branch_cleanup;
 mod branch_ops;
 mod cancellation;
 mod interactive_load_tests;

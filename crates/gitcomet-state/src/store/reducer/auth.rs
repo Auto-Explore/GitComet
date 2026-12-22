@@ -342,14 +342,16 @@ pub(crate) fn repo_command_replay_msg_for_test(
 
 pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Option<Msg> {
     Some(match command {
-        RepoCommandKind::FetchAll => Msg::Fetch(FetchMsg::All { repo_id }),
+        // A retry prunes as the fetch did, which need not follow the setting.
+        RepoCommandKind::FetchAll { prune: true } => Msg::Fetch(FetchMsg::AllAndPrune { repo_id }),
+        RepoCommandKind::FetchAll { prune: false } => Msg::Fetch(FetchMsg::All { repo_id }),
         RepoCommandKind::FetchRemote { remote } => Msg::Fetch(FetchMsg::Remote { repo_id, remote }),
         RepoCommandKind::FetchRefspecs { remote, refspecs } => Msg::Fetch(FetchMsg::Refspecs {
             repo_id,
             remote,
             refspecs,
         }),
-        RepoCommandKind::PruneMergedBranches => Msg::PruneMergedBranches { repo_id },
+        RepoCommandKind::CleanUpBranches { choice, .. } => Msg::CleanUpBranches { repo_id, choice },
         RepoCommandKind::PruneLocalTags => Msg::PruneLocalTags { repo_id },
         RepoCommandKind::RunMaintenance => Msg::StartRepoMaintenance { repo_id },
         RepoCommandKind::Pull { mode } => Msg::Pull { repo_id, mode },
@@ -1006,7 +1008,7 @@ pub(super) fn repo_command_finished(
             )
         });
     }
-    let cleanup = command.worktree_cleanup(result.is_ok());
+    let cleanups = command.worktree_cleanup(result.is_ok());
     let force_remove_prompt = worktree_removal::force_prompt(
         state
             .force_remove_worktree_prompt_generation
@@ -1073,7 +1075,7 @@ pub(super) fn repo_command_finished(
         inputs, repos, state, repo_id,
     ));
 
-    if let Some(cleanup) = cleanup {
+    for cleanup in cleanups {
         repo_management::apply_worktree_cleanup(inputs, repos, state, cleanup, &mut effects);
     }
 
