@@ -1486,9 +1486,8 @@ fn reduce_inner(
             branch_exists_prompt::resolve(state, prompt, choice)
         }
         Msg::ShowBranchExistsPrompt { prompt } => branch_exists_prompt::show(state, prompt),
-        Msg::DismissForceDeleteBranchPrompt { prompt } => {
-            force_offers::dismiss_branch(state, &prompt);
-            Vec::new()
+        Msg::AnswerForceDeleteBranchPrompt { prompt, force } => {
+            force_offers::answer_branch(state, prompt, force)
         }
         Msg::RenameBranch {
             repo_id,
@@ -1582,9 +1581,8 @@ fn reduce_inner(
             path,
             delete_branch,
         } => worktree_removal::request(inputs, state, repo_id, path, delete_branch, true),
-        Msg::DismissForceRemoveWorktreePrompt { prompt } => {
-            force_offers::dismiss_worktree(state, &prompt);
-            Vec::new()
+        Msg::AnswerForceRemoveWorktreePrompt { prompt, force } => {
+            force_offers::answer_worktree(inputs, state, prompt, force)
         }
         Msg::AnswerUnpushedSubmodulesPrompt { prompt, answer } => {
             submodule_push::answer(inputs, repos, id_alloc, state, prompt, answer)

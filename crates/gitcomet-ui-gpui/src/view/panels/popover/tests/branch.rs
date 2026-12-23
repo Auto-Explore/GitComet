@@ -848,6 +848,21 @@ fn unmerged_branch_offers_force_delete(cx: &mut gpui::TestAppContext) {
     delete();
     let second = wait_for_force_delete_offer(&store, &view, cx, "feature");
     assert_ne!(first, second, "the next refusal asks again");
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.handle_prompt_toast_action(
+                crate::view::toast_host::PromptToastAction::ForceDeleteBranch(first),
+                cx,
+            );
+        });
+    });
+    store.barrier_for_test().recv().unwrap();
+    assert_eq!(
+        store.snapshot().force_delete_branch_prompts,
+        std::slice::from_ref(&second),
+        "a delayed click on the earlier offer cannot answer its replacement"
+    );
+    assert!(forced_deletes(&repo).is_empty());
     click_force_delete_button(cx, "go", &second);
     wait_until("the forced delete", || !forced_deletes(&repo).is_empty());
     assert_eq!(

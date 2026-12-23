@@ -1161,7 +1161,10 @@ fn dismissing_clears_only_the_force_delete_prompt_it_answers() {
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceDeleteBranchPrompt { prompt: first },
+        Msg::AnswerForceDeleteBranchPrompt {
+            prompt: first,
+            force: false,
+        },
     );
     assert_eq!(
         state.force_delete_branch_prompts,
@@ -1172,7 +1175,10 @@ fn dismissing_clears_only_the_force_delete_prompt_it_answers() {
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceDeleteBranchPrompt { prompt: second },
+        Msg::AnswerForceDeleteBranchPrompt {
+            prompt: second,
+            force: false,
+        },
     );
     assert_eq!(state.force_delete_branch_prompts, []);
 }
@@ -1208,7 +1214,10 @@ fn refusals_of_two_branches_keep_both_offers_and_answering_one_keeps_the_other()
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceDeleteBranchPrompt { prompt: second },
+        Msg::AnswerForceDeleteBranchPrompt {
+            prompt: second,
+            force: false,
+        },
     );
     assert_eq!(state.force_delete_branch_prompts, [first]);
 }
@@ -1236,6 +1245,47 @@ fn two_refusals_of_one_branch_leave_one_offer_under_a_new_generation() {
     assert_eq!(kept, &other);
     assert_eq!(second.name, "feature");
     assert!(second.generation > first.generation);
+}
+
+#[test]
+fn deleting_from_a_linked_tab_answers_the_same_branch_offer_only() {
+    let mut repos = RepositoryRuntimes::default();
+    let mut state = state_with_repo();
+    state.repos[0].common_dir = Some(Arc::from(Path::new("/tmp/repo/.git")));
+    let mut linked = RepoState::new_opening(
+        RepoId(2),
+        RepoSpec {
+            workdir: "/tmp/linked".into(),
+        },
+    );
+    linked.common_dir.clone_from(&state.repos[0].common_dir);
+    state.repos.push(linked);
+    state.repos.push(RepoState::new_opening(
+        RepoId(3),
+        RepoSpec {
+            workdir: "/other/repo".into(),
+        },
+    ));
+    let other = refuse_unmerged_delete_of(&mut repos, &mut state, "other");
+    refuse_unmerged_delete(&mut repos, &mut state);
+    let delete = |repo_id| Msg::DeleteBranch {
+        repo_id,
+        name: "feature".into(),
+    };
+    reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        delete(RepoId(3)),
+    );
+    assert_eq!(state.force_delete_branch_prompts.len(), 2);
+    reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        delete(RepoId(2)),
+    );
+    assert_eq!(state.force_delete_branch_prompts, [other]);
 }
 
 #[test]
@@ -1308,6 +1358,26 @@ fn stash_branch_clears_stale_force_push_lease_and_recent_messages() {
         Loadable::NotLoaded
     ));
     assert_eq!(state.repos[0].local_actions_in_flight, 1);
+}
+
+#[test]
+fn a_failed_branch_delete_after_its_tab_closed_is_reported() {
+    let mut state = AppState::test_default();
+    reduce(
+        &mut RepositoryRuntimes::default(),
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoActionFinished {
+            repo_id: RepoId(1),
+            action: crate::msg::RepoActionKind::DeleteBranch,
+            result: Err(Error::new(ErrorKind::Backend(
+                "topic is checked out".into(),
+            ))),
+        }),
+    );
+    let notice = state.notifications.last().expect("error after tab closed");
+    assert_eq!(notice.kind, crate::model::AppNotificationKind::Error);
+    assert!(notice.message.contains("topic is checked out"));
 }
 
 #[test]

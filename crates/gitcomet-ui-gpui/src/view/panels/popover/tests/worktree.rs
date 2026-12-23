@@ -1142,6 +1142,39 @@ fn force_removal_toast_keeps_its_buttons_inside_the_card(cx: &mut gpui::TestAppC
     }
 }
 
+#[test]
+fn branch_offers_for_identically_named_repositories_show_different_paths() {
+    use crate::view::toast_host::PromptToast;
+    let mut state = gitcomet_state::model::AppState::test_default();
+    for (id, path) in [(1, "/one/project"), (2, "/two/project")] {
+        let mut repo = repo_with_feature_worktree(RepoId(id));
+        repo.spec.workdir = path.into();
+        state.repos.push(repo);
+        state
+            .force_delete_branch_prompts
+            .push(gitcomet_state::model::ForceDeleteBranchPrompt {
+                generation: id,
+                repo_id: RepoId(id),
+                name: "feature".into(),
+            });
+    }
+    let offers = crate::view::prompt_toasts::force_offer_toasts(&state)
+        .filter_map(|toast| match toast {
+            PromptToast::ForceDeleteBranch(branch) => Some(branch.lead()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(offers.len(), 2);
+    for (offer, repo) in offers.iter().zip(&state.repos) {
+        assert!(
+            offer.contains(
+                crate::view::path_display::home_relative_display(&repo.spec.workdir).as_ref()
+            ),
+            "{offer}"
+        );
+    }
+}
+
 /// The toast shows over any tab, so it says what it removes and from where.
 #[gpui::test]
 fn force_offer_toasts_name_their_target_and_repository(cx: &mut gpui::TestAppContext) {
@@ -1800,7 +1833,7 @@ fn cancelled_force_removal_removes_nothing_and_asks_again(cx: &mut gpui::TestApp
     let linked = linked_worktree(&repo, &workdir, "feature");
     let removal = format!("remove:{}", linked.display());
 
-    request_removal(&view, cx, repo_id, &linked, false);
+    request_removal(&view, cx, repo_id, &linked, true);
     settle(&view, cx, &store, &repo, &removal, 1);
     let first = force_removal_offer(&view, cx).expect("the refusal offers to force the removal");
     click_force_removal(cx, "cancel", first.generation);
@@ -1814,7 +1847,23 @@ fn cancelled_force_removal_removes_nothing_and_asks_again(cx: &mut gpui::TestApp
     settle(&view, cx, &store, &repo, &removal, 2);
     let second = force_removal_offer(&view, cx).expect("a second refusal asks again");
     assert_eq!(second.path, linked);
-    assert_ne!(first, second);
+    assert_ne!(first.generation, second.generation);
+    assert_eq!(first.delete_branch.as_deref(), Some("feat/x"));
+    assert_eq!(second.delete_branch, None);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.handle_prompt_toast_action(
+                crate::view::toast_host::PromptToastAction::ForceRemoveWorktree(first),
+                cx,
+            );
+        });
+    });
+    store.barrier_for_test().recv().unwrap();
+    assert_eq!(
+        store.snapshot().force_remove_worktree_prompts,
+        [second],
+        "the old answer cannot remove the worktree and its branch"
+    );
     assert!(
         !repo
             .actions()

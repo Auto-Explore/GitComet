@@ -71,25 +71,28 @@ impl GitCometView {
             PromptToastAction::ReportStartupCrash => self.report_startup_crash_report(cx),
             PromptToastAction::DismissStartupCrash => self.ignore_startup_crash_report(cx),
             PromptToastAction::ForceDeleteBranch(prompt) => {
-                self.store.dispatch(Msg::ForceDeleteBranch {
-                    repo_id: prompt.repo_id,
-                    name: prompt.name,
+                self.store.dispatch(Msg::AnswerForceDeleteBranchPrompt {
+                    prompt,
+                    force: true,
                 });
             }
             PromptToastAction::DismissForceDeleteBranch(prompt) => {
-                self.store
-                    .dispatch(Msg::DismissForceDeleteBranchPrompt { prompt });
+                self.store.dispatch(Msg::AnswerForceDeleteBranchPrompt {
+                    prompt,
+                    force: false,
+                });
             }
             PromptToastAction::ForceRemoveWorktree(prompt) => {
-                self.store.dispatch(Msg::ForceRemoveWorktree {
-                    repo_id: prompt.repo_id,
-                    path: prompt.path,
-                    delete_branch: prompt.delete_branch,
+                self.store.dispatch(Msg::AnswerForceRemoveWorktreePrompt {
+                    prompt,
+                    force: true,
                 });
             }
             PromptToastAction::DismissForceRemoveWorktree(prompt) => {
-                self.store
-                    .dispatch(Msg::DismissForceRemoveWorktreePrompt { prompt });
+                self.store.dispatch(Msg::AnswerForceRemoveWorktreePrompt {
+                    prompt,
+                    force: false,
+                });
             }
         }
     }
@@ -246,7 +249,16 @@ pub(super) fn force_offer_toasts(state: &AppState) -> impl Iterator<Item = Promp
             .repos
             .iter()
             .find(|repo| repo.id == repo_id)
-            .map(|repo| path_display::repo_path_name(&repo.spec.workdir))
+            .map(|repo| {
+                let path = &repo.spec.workdir;
+                if state.repos.iter().any(|other| {
+                    other.id != repo_id && other.spec.workdir.file_name() == path.file_name()
+                }) {
+                    path_display::home_relative_display(path)
+                } else {
+                    path_display::repo_path_name(path)
+                }
+            })
             .unwrap_or_default()
     };
     let branches = state.force_delete_branch_prompts.iter().map(move |prompt| {

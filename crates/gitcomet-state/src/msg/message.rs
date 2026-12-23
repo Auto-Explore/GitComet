@@ -939,8 +939,9 @@ pub enum Msg {
     ShowBranchExistsPrompt {
         prompt: BranchExistsPromptState,
     },
-    DismissForceDeleteBranchPrompt {
+    AnswerForceDeleteBranchPrompt {
         prompt: ForceDeleteBranchPrompt,
+        force: bool,
     },
     RenameBranch {
         repo_id: RepoId,
@@ -1002,8 +1003,9 @@ pub enum Msg {
         path: PathBuf,
         delete_branch: Option<String>,
     },
-    DismissForceRemoveWorktreePrompt {
+    AnswerForceRemoveWorktreePrompt {
         prompt: ForceRemoveWorktreePrompt,
+        force: bool,
     },
     AnswerUnpushedSubmodulesPrompt {
         prompt: UnpushedSubmodulesPrompt,

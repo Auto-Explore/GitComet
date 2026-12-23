@@ -16,24 +16,31 @@ pub(super) fn request(
     delete_branch: Option<String>,
     force: bool,
 ) -> Vec<Effect> {
-    let mut missing = false;
-    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
-        if repo.worktree_status_is_stale(&path) {
-            let refresh = super::effects::request_worktree_dirty_path_effect(repo, path);
-            super::util::push_notification(
-                inputs,
-                state,
-                crate::model::AppNotificationKind::Warning,
-                "Worktree status is unavailable. Refresh before removing it.".into(),
-            );
-            return refresh.into_iter().collect();
-        }
-        missing = repo.worktree_is_missing(&path);
-        repo.worktrees_in_flight = repo.worktrees_in_flight.saturating_add(1);
-        state.worktree_removals.start(repo_id, path.clone());
+    let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    if state
+        .worktree_removals
+        .running()
+        .any(|record| record.path == path)
+    {
+        return Vec::new();
     }
+    if repo.worktree_status_is_stale(&path) {
+        let refresh = super::effects::request_worktree_dirty_path_effect(repo, path);
+        super::util::push_notification(
+            inputs,
+            state,
+            AppNotificationKind::Warning,
+            "Worktree status is unavailable. Refresh before removing it.".into(),
+        );
+        return refresh.into_iter().collect();
+    }
+    let missing = repo.worktree_is_missing(&path);
+    repo.worktrees_in_flight = repo.worktrees_in_flight.saturating_add(1);
+    state.worktree_removals.start(repo_id, path.clone());
     // A request that starts answers the offer; one refused above keeps it.
-    super::force_offers::clear_worktree(state, repo_id, &path);
+    super::force_offers::clear_worktree(state, &path);
     let removal = if missing {
         WorktreeRemoval::UnregisterMissing
     } else if force {

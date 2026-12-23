@@ -817,6 +817,21 @@ fn finish_repo_action(
                 push_diagnostic(inputs, repo_state, DiagnosticKind::Error, e.to_string());
             }
         }
+    } else if let RepoActionCompletion::Failed(error) = completion
+        && matches!(
+            action,
+            RepoActionKind::DeleteBranch
+                | RepoActionKind::ForceDeleteBranch
+                | RepoActionKind::DeleteBranches
+        )
+    {
+        // The tab can close between removing a worktree and deleting its branch.
+        super::util::push_notification(
+            inputs,
+            state,
+            crate::model::AppNotificationKind::Error,
+            super::util::format_failure_summary(action.hook_activity_label(), &error),
+        );
     }
 
     // HEAD-changing actions invalidate this cache when they start. Classify the

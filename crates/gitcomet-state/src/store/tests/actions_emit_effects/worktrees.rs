@@ -774,6 +774,19 @@ fn a_worktree_removal_outlives_the_tab_that_asked_for_it() {
     assert!(state.repos.is_empty());
     assert_eq!(running_removals(&state), std::slice::from_ref(&path));
 
+    let late = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RemoveWorktree {
+            repo_id: RepoId(1),
+            path: path.clone(),
+            delete_branch: None,
+        },
+    );
+    assert!(late.is_empty(), "a closed tab cannot issue another removal");
+    assert_eq!(running_removals(&state), std::slice::from_ref(&path));
+
     finish_removal(
         &mut state,
         RepoCommandKind::RemoveWorktree {
@@ -967,7 +980,10 @@ fn dismissing_clears_only_the_prompt_it_answers() {
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceRemoveWorktreePrompt { prompt: stale },
+        Msg::AnswerForceRemoveWorktreePrompt {
+            prompt: stale,
+            force: false,
+        },
     );
     assert_eq!(
         state.force_remove_worktree_prompts,
@@ -978,7 +994,10 @@ fn dismissing_clears_only_the_prompt_it_answers() {
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceRemoveWorktreePrompt { prompt: shown },
+        Msg::AnswerForceRemoveWorktreePrompt {
+            prompt: shown,
+            force: false,
+        },
     );
     assert_eq!(state.force_remove_worktree_prompts, []);
 }
@@ -1120,7 +1139,10 @@ fn refusals_of_two_worktrees_keep_both_offers_and_answering_one_keeps_the_other(
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceRemoveWorktreePrompt { prompt: second },
+        Msg::AnswerForceRemoveWorktreePrompt {
+            prompt: second,
+            force: false,
+        },
     );
     assert_eq!(state.force_remove_worktree_prompts, [first]);
 }
@@ -1134,6 +1156,46 @@ fn two_refusals_of_one_worktree_leave_one_offer_under_a_new_generation() {
 
     assert_eq!(state.force_remove_worktree_prompts, [other, second.clone()]);
     assert!(second.generation > first.generation);
+}
+
+#[test]
+fn a_second_removal_cannot_reuse_a_running_worktrees_path() {
+    let mut state = state_with_origin_repo();
+    let path = "/tmp/pending";
+    request_removal(&mut state, path, false);
+    request_removal(&mut state, path, false);
+    assert_eq!(running_removals(&state), [PathBuf::from(path)]);
+    assert_eq!(state.repos[0].worktrees_in_flight, 1);
+}
+
+#[test]
+fn a_worktree_removed_from_another_tab_no_longer_offers_to_force_it() {
+    let mut state = state_with_origin_repo();
+    let path = "/tmp/feature";
+    let other = refuse_removal(&mut state, "/tmp/other");
+    refuse_removal(&mut state, path);
+    state.repos.push(RepoState::new_opening(
+        RepoId(2),
+        RepoSpec {
+            workdir: "/tmp/linked".into(),
+        },
+    ));
+    reduce(
+        &mut RepositoryRuntimes::default(),
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id: RepoId(2),
+            command: RepoCommandKind::RemoveWorktree {
+                path: path.into(),
+                delete_branch: None,
+            },
+            result: Ok(CommandOutput::empty_success(
+                "git worktree remove /tmp/feature",
+            )),
+        }),
+    );
+    assert_eq!(state.force_remove_worktree_prompts, [other]);
 }
 
 #[test]
@@ -1172,7 +1234,10 @@ fn a_repeated_refusal_is_a_new_prompt() {
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceRemoveWorktreePrompt { prompt: first },
+        Msg::AnswerForceRemoveWorktreePrompt {
+            prompt: first,
+            force: false,
+        },
     );
     assert_eq!(state.force_remove_worktree_prompts, [second]);
 }
