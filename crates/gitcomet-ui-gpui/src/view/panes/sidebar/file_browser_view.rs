@@ -291,7 +291,7 @@ impl SidebarPaneView {
                         },
                     ))
                     .on_mouse_exit(cx.listener(|this, _: &gpui::MouseExitEvent, _window, cx| {
-                        this.clear_explorer_drag_state(cx)
+                        this.clear_drag_state(cx)
                     }))
                     // Resolve drops from the same geometry as hover feedback;
                     // controls, pinned buffers and scrollbars are excluded.

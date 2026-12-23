@@ -555,6 +555,8 @@ pub(crate) enum PopoverKind {
         repo_id: RepoId,
         target: BranchMenuTarget,
     },
+    /// One branch dropped on another in the sidebar.
+    BranchDropMenu(BranchDrop),
     BranchSectionMenu {
         repo_id: RepoId,
         section: BranchSection,

@@ -320,6 +320,7 @@ fn note_opened_repos_for_activation(
 mod app_model;
 mod bottom_panel_providers;
 mod branch_actions;
+mod branch_drop;
 mod branch_ops;
 mod branch_sidebar;
 mod caches;
@@ -454,6 +455,7 @@ mod user_survey;
 use gitcomet_core::word_diff;
 
 use app_model::{ActiveRepoIndex, AppUiModel};
+use branch_drop::BranchDrop;
 use branch_sidebar::{BranchMenuTarget, BranchSection, BranchSidebarRow, SidebarSection};
 use caches::{
     HistoryAuthorVm, HistoryBaseCache, HistoryBaseCacheRequest, HistoryBaseRowVm,

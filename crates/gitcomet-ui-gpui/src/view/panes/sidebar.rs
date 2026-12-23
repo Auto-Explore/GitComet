@@ -1,5 +1,7 @@
+pub(in crate::view) mod branch_drag;
 mod contributions;
 mod details;
+pub(in crate::view) mod drag;
 mod header;
 pub(in crate::view) mod hidden_sections;
 mod keyboard;
@@ -432,7 +434,7 @@ pub(in super::super) struct SidebarPaneView {
     /// with destinations, so only this identifies the claimant.
     explorer_drop_row: Option<PathBuf>,
     explorer_hover_task: Option<gpui::Task<()>>,
-    explorer_scroll_task: Option<gpui::Task<()>>,
+    drag_scroll_task: Option<gpui::Task<()>>,
     explorer_empty_bounds: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     contributions: Option<contributions::SidebarContributions>,
     pub(in super::super) store: Arc<AppStore>,
@@ -828,7 +830,7 @@ impl SidebarPaneView {
             explorer_drag_repo: None,
             explorer_drop_row: None,
             explorer_hover_task: None,
-            explorer_scroll_task: None,
+            drag_scroll_task: None,
             explorer_empty_bounds: Rc::new(Cell::new(None)),
             contributions: contributions::SidebarContributions::new(cx),
             store,
@@ -2399,6 +2401,7 @@ impl SidebarPaneView {
                     }
                 }
             })
+            .on_drag_move(cx.listener(Self::branch_dragged))
             .min_h(px(0.0))
             .relative()
             .flex()
@@ -2632,7 +2635,7 @@ impl Render for SidebarPaneView {
             self.explorer_drop_row = None;
             self.explorer_drop_target = None;
             self.explorer_hover_task = None;
-            self.explorer_scroll_task = None;
+            self.drag_scroll_task = None;
         }
         #[cfg(any(test, feature = "benchmarks"))]
         {
@@ -2866,6 +2869,8 @@ mod long_list_tests;
 mod search;
 mod sticky;
 
+#[cfg(test)]
+mod branch_drag_tests;
 #[cfg(test)]
 mod details_tests;
 #[cfg(test)]

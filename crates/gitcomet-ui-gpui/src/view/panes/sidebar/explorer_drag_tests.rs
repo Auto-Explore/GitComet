@@ -384,7 +384,7 @@ fn drawing_the_tree_does_not_read_the_platform_clipboard_each_frame(cx: &mut gpu
     );
 }
 
-fn drag_frame(cx: &mut gpui::VisualTestContext, elapsed: std::time::Duration) {
+pub(super) fn drag_frame(cx: &mut gpui::VisualTestContext, elapsed: std::time::Duration) {
     cx.run_until_parked();
     cx.executor().advance_clock(elapsed);
     cx.update(|window, app| {
@@ -540,7 +540,7 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
     drag_frame(cx, std::time::Duration::from_millis(32));
     cx.update(|_, app| {
         let pane = pane.read(app);
-        assert!(pane.explorer_scroll_task.is_none());
+        assert!(pane.drag_scroll_task.is_none());
         assert!(pane.explorer_hover_task.is_none());
         assert!(pane.explorer_drop_target.is_none());
     });

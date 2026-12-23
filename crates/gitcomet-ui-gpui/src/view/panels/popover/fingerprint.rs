@@ -266,6 +266,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::StatusFileMenu { repo_id, .. }
         | PopoverKind::StatusConflictMenu { repo_id, .. }
         | PopoverKind::BranchMenu { repo_id, .. }
+        | PopoverKind::BranchDropMenu(BranchDrop { repo_id, .. })
         | PopoverKind::BranchSectionMenu { repo_id, .. }
         | PopoverKind::BranchGroupMenu { repo_id, .. }
         | PopoverKind::SidebarPinnedOverflow { repo_id, .. }
@@ -528,6 +529,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::Hosted { .. }
         // A menu repaints when its model changes, whatever state that read.
         | PopoverKind::BranchMenu { .. }
+        | PopoverKind::BranchDropMenu(_)
         | PopoverKind::BranchSectionMenu { .. }
         | PopoverKind::BranchGroupMenu { .. }
         | PopoverKind::SidebarAncestorMenu { .. }
