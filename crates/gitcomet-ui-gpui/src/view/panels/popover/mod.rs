@@ -18,6 +18,7 @@ mod branch_picker;
 mod checkout_remote_branch_prompt;
 mod cherry_pick_commit_confirm;
 mod clone_repo;
+mod close_deletes_confirm;
 mod close_guard_confirm;
 mod close_repo_group;
 mod commit_mainline;
@@ -40,9 +41,7 @@ mod file_history_file_picker;
 mod filesystem_conflict_prompt;
 mod filesystem_unsaved_edits_confirm;
 mod fingerprint;
-mod force_delete_branch_confirm;
 mod force_push_confirm;
-mod force_remove_worktree_confirm;
 pub(in crate::view) mod git_flow;
 mod hook_activity;
 mod interactive_cherry_pick_confirm;
@@ -805,9 +804,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::RebaseOntoConfirm { .. }
             | PopoverKind::RebaseReword { .. }
             | PopoverKind::BranchExistsPrompt { .. }
-            | PopoverKind::ForceDeleteBranchConfirm(_)
             | PopoverKind::DeleteBranchesConfirm { .. }
-            | PopoverKind::ForceRemoveWorktreeConfirm(_)
             | PopoverKind::UnpushedSubmodulesConfirm(_)
             | PopoverKind::LinkedPushConfirm(_)
             | PopoverKind::SubmoduleCheckoutConfirm(_)
@@ -818,13 +815,10 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::StageConflictMarkersConfirm { .. }
             | PopoverKind::ResetPrompt { .. }
             | PopoverKind::PullReconcilePrompt { .. }
-            | PopoverKind::TerminalShutdownConfirm(_)
-            | PopoverKind::UnsavedFileEditsConfirm(_)
             | PopoverKind::FilesystemConflict(_)
             | PopoverKind::TrashFilesConfirm { .. }
             | PopoverKind::DeletePermanentlyConfirm(_)
             | PopoverKind::FilesystemUnsavedEditsConfirm(_)
-            | PopoverKind::CloseGuardConfirm(_)
             | PopoverKind::CloseRepoGroupConfirm(_)
             | PopoverKind::Repo {
                 kind: RepoPopoverKind::GitFlow(
@@ -853,6 +847,19 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
                 kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::RemoveConfirm { .. }),
                 ..
             }
+    ) || popover_is_close_confirmation(kind)
+}
+
+/// The dialogs the close paths raise (window, workspace, app, repository tab,
+/// terminal). They are modal: dimmed scrim, above the toasts, and only
+/// another one replaces one (`PopoverHost::refuses_popover`).
+pub(in crate::view) fn popover_is_close_confirmation(kind: &PopoverKind) -> bool {
+    matches!(
+        kind,
+        PopoverKind::UnsavedFileEditsConfirm(_)
+            | PopoverKind::TerminalShutdownConfirm(_)
+            | PopoverKind::CloseGuardConfirm(_)
+            | PopoverKind::CloseDeletesConfirm
     )
 }
 
@@ -933,16 +940,40 @@ impl ConfirmDialog {
 
     /// Muted body paragraph.
     pub(super) fn text(mut self, theme: AppTheme, text: impl Into<SharedString>) -> Self {
+        self.sections
+            .push(Self::body(theme).child(text.into()).into_any_element());
+        self
+    }
+
+    /// A body paragraph at least `lines` tall, so a text that changes length
+    /// while the dialog is open does not move what is below it.
+    pub(super) fn text_of_lines(
+        mut self,
+        theme: AppTheme,
+        text: impl Into<SharedString>,
+        lines: usize,
+    ) -> Self {
+        let strut = div()
+            .flex_none()
+            .w_0()
+            .children((0..lines).map(|_| div().child("\u{a0}")));
         self.sections.push(
-            div()
-                .px_2()
-                .py_1()
-                .text_size(theme.ui_text(14.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child(text.into())
+            Self::body(theme)
+                .debug_selector(|| "confirm_dialog_body".into())
+                .flex()
+                .child(strut)
+                .child(div().flex_1().min_w_0().child(text.into()))
                 .into_any_element(),
         );
         self
+    }
+
+    fn body(theme: AppTheme) -> gpui::Div {
+        div()
+            .px_2()
+            .py_1()
+            .text_size(theme.ui_text(14.0))
+            .text_color(theme.colors.foreground.secondary)
     }
 
     /// Smaller muted footnote.
@@ -1198,8 +1229,6 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)
-        | PopoverKind::ForceDeleteBranchConfirm(_)
-        | PopoverKind::ForceRemoveWorktreeConfirm(_)
         | PopoverKind::UnpushedSubmodulesConfirm(_)
         | PopoverKind::LinkedPushConfirm(_)
         | PopoverKind::SubmoduleCheckoutConfirm(_)
@@ -1309,7 +1338,6 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::CheckoutRemoteBranchPrompt { .. } => Some(DIALOG_540_WIDTH),
         PopoverKind::StashDropConfirm { .. }
         | PopoverKind::ForcePushConfirm { .. }
-        | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::DeleteBranchesConfirm { .. }
         | PopoverKind::DiscardChangesConfirm { .. }
         | PopoverKind::DiscardFolderChangesConfirm { .. }
@@ -1326,7 +1354,6 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
             Some(DIALOG_540_WIDTH)
         }
         PopoverKind::MergeAbortConfirm { .. } => Some(DIALOG_360_WIDTH),
-        PopoverKind::ForceRemoveWorktreeConfirm(_) => Some(DIALOG_460_WIDTH),
         PopoverKind::SubmoduleCheckoutConfirm(_) | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {
             Some(DIALOG_540_WIDTH)
         }
@@ -1339,6 +1366,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::UnsavedFileEditsConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
+        | PopoverKind::CloseDeletesConfirm
         | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)

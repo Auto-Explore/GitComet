@@ -295,7 +295,7 @@ fn worktree_removal_rechecks_stale_status_even_for_an_already_open_force_prompt(
         dispatch(&mut state, unavailable(WorktreeDirtyScope::All));
         let blocked = dispatch(&mut state, request());
         assert!(!blocked.iter().any(|e| matches!(e, Effect::RepoCommand(_))));
-        assert!(state.repos[0].worktree_removals_in_flight.is_empty());
+        assert!(state.worktree_removals.records.is_empty());
         assert!(!state.notifications.is_empty());
         dispatch(
             &mut state,

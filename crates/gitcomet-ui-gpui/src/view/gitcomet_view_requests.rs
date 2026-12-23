@@ -146,8 +146,6 @@ pub(in crate::view) enum RootRequest {
         app_menu_open: bool,
         repo_picker_open: bool,
     },
-    /// Whether the next force-delete prompt for a branch opens centered.
-    SetForceDeleteBranchCentered(bool),
     ScheduleWorkspacePersist,
     /// The popover closed; these say what the closing dismissed.
     PopoverClosed {
@@ -315,9 +313,6 @@ impl GitCometView {
                 title_bar.set_app_menu_open(app_menu_open, cx);
                 title_bar.set_repo_picker_open(repo_picker_open, cx);
             }),
-            RootRequest::SetForceDeleteBranchCentered(centered) => {
-                self.pending_force_delete_branch_centered = centered;
-            }
             RootRequest::ScheduleWorkspacePersist => self.schedule_workspace_persist(cx),
             RootRequest::PopoverClosed {
                 dismissing_unsaved_prompt,
@@ -335,8 +330,9 @@ impl GitCometView {
                     self.filesystem_dialog_dismissed(prompt_id, cx);
                 }
                 self.set_history_refs_hover_item_menu_open(false, cx);
-                // A file-operation dialog may be waiting for this one to close.
-                self.notify_if_filesystem_dialog_queued(cx);
+                // A prompt or file-operation dialog held back while this one
+                // was up opens on the next render.
+                cx.notify();
             }
             RootRequest::FilesystemDialogDisplaced(prompt_id) => {
                 self.filesystem_dialog_displaced(prompt_id, cx)

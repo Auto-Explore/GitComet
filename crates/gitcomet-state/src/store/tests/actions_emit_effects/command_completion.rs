@@ -1029,7 +1029,7 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
     ));
     assert_eq!(state.repos[0].worktrees_in_flight, 2);
     assert_eq!(
-        state.repos[0].worktree_removals_in_flight,
+        running_removals(&state),
         [PathBuf::from("/tmp/repo/nested/worktree")]
     );
 

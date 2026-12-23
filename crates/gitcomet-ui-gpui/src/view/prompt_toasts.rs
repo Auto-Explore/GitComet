@@ -1,16 +1,22 @@
 //! The questions the main window asks through its toast stack: credentials
-//! and passphrases git waits for, special remotes to confirm and the previous
-//! session's crash report. Each stays up until the user answers it.
+//! and passphrases git waits for, special remotes to confirm, deletes git
+//! refused that can be forced, and the previous session's crash report. Each
+//! stays up until the user answers it.
 
 use super::toast_host::{
-    AnnexRemoteCheckToast, AuthPromptToast, PromptToast, PromptToastAction, StartupCrashReportToast,
+    AnnexRemoteCheckToast, AuthPromptToast, ForceDeleteBranchToast, ForceRemoveWorktreeToast,
+    PromptToast, PromptToastAction, StartupCrashReportToast,
 };
-use super::*;
+use super::{GitCometView, GitCometViewMode, path_display, worktree_checkouts};
+use gitcomet_state::model::{AppState, AuthPromptKind, AuthPromptStatus, Loadable, RepoId};
+use gitcomet_state::msg::Msg;
+use gpui::{App, Window};
 
 impl GitCometView {
     /// Hands the toast host the questions that are open now.
     pub(super) fn sync_prompt_toasts(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let mut prompts = Vec::new();
+        // First: they scroll above the prompts that stay in view.
+        let mut prompts = force_offer_toasts(&self.state).collect::<Vec<_>>();
         if let Some(report) = self.startup_crash_report_toast(cx) {
             prompts.push(PromptToast::StartupCrashReport(report));
         }
@@ -67,6 +73,30 @@ impl GitCometView {
             }
             PromptToastAction::ReportStartupCrash => self.report_startup_crash_report(cx),
             PromptToastAction::DismissStartupCrash => self.ignore_startup_crash_report(cx),
+            PromptToastAction::ForceDeleteBranch(prompt) => {
+                self.store.dispatch(Msg::AnswerForceDeleteBranchPrompt {
+                    prompt,
+                    force: true,
+                });
+            }
+            PromptToastAction::DismissForceDeleteBranch(prompt) => {
+                self.store.dispatch(Msg::AnswerForceDeleteBranchPrompt {
+                    prompt,
+                    force: false,
+                });
+            }
+            PromptToastAction::ForceRemoveWorktree(prompt) => {
+                self.store.dispatch(Msg::AnswerForceRemoveWorktreePrompt {
+                    prompt,
+                    force: true,
+                });
+            }
+            PromptToastAction::DismissForceRemoveWorktree(prompt) => {
+                self.store.dispatch(Msg::AnswerForceRemoveWorktreePrompt {
+                    prompt,
+                    force: false,
+                });
+            }
         }
     }
 
@@ -212,4 +242,47 @@ impl GitCometView {
             rejecting,
         })
     }
+}
+
+/// One toast per delete git refused, whichever tab is active: each names its
+/// repository. The root renders again when these change.
+pub(super) fn force_offer_toasts(state: &AppState) -> impl Iterator<Item = PromptToast> + '_ {
+    let repository = |repo_id: RepoId| {
+        state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .map(|repo| {
+                let path = &repo.spec.workdir;
+                if state.repos.iter().any(|other| {
+                    other.id != repo_id && other.spec.workdir.file_name() == path.file_name()
+                }) {
+                    path_display::home_relative_display(path)
+                } else {
+                    path_display::repo_path_name(path)
+                }
+            })
+            .unwrap_or_default()
+    };
+    let branches = state.force_delete_branch_prompts.iter().map(move |prompt| {
+        PromptToast::ForceDeleteBranch(ForceDeleteBranchToast {
+            prompt: prompt.clone(),
+            repository: repository(prompt.repo_id),
+        })
+    });
+    let worktrees = state
+        .force_remove_worktree_prompts
+        .iter()
+        .map(move |prompt| {
+            PromptToast::ForceRemoveWorktree(ForceRemoveWorktreeToast {
+                prompt: prompt.clone(),
+                repository: repository(prompt.repo_id),
+                status_is_stale: worktree_checkouts::worktree_status_is_stale(
+                    state,
+                    prompt.repo_id,
+                    &prompt.path,
+                ),
+            })
+        });
+    branches.chain(worktrees)
 }

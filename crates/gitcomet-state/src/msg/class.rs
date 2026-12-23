@@ -268,6 +268,10 @@ fn diff_session(message: &DiffSessionMsg) -> MsgClass<'_> {
     }
 }
 
+fn force_answer(force: bool) -> MsgClass<'static> {
+    if force { GIT } else { PLAIN }
+}
+
 /// One row per variant, in declaration order, and no wildcard arm: a
 /// variant without a row does not compile.
 fn msg_class(message: &Msg) -> MsgClass<'_> {
@@ -277,6 +281,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::FilesystemRequest(..) => PLAIN,
         Msg::FilesystemProgress(..) => PLAIN,
         Msg::AcknowledgeFilesystemResults(..) => PLAIN,
+        Msg::AcknowledgeWorktreeRemovals(..) => PLAIN,
         Msg::FilesystemJournalUpdated { .. } => PLAIN,
         Msg::FilesystemFinished(..) => PLAIN.prepares(QUERIES),
         Msg::FilesystemPathsChanged { .. } => PLAIN.prepares(QUERIES),
@@ -416,7 +421,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CreateBranchAndCheckout { .. } => GIT,
         Msg::ResolveBranchExistsPrompt { .. } => PLAIN,
         Msg::ShowBranchExistsPrompt { .. } => PLAIN,
-        Msg::DismissForceDeleteBranchPrompt { .. } => PLAIN,
+        Msg::AnswerForceDeleteBranchPrompt { force, .. } => force_answer(*force),
         Msg::RenameBranch { .. } => GIT,
         Msg::DeleteBranch { .. } => GIT,
         Msg::ForceDeleteBranch { .. } => GIT,
@@ -428,7 +433,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::AddWorktree { .. } => GIT,
         Msg::RemoveWorktree { .. } => GIT.prepares(PATHS),
         Msg::ForceRemoveWorktree { .. } => GIT.prepares(PATHS),
-        Msg::DismissForceRemoveWorktreePrompt { .. } => PLAIN,
+        Msg::AnswerForceRemoveWorktreePrompt { force, .. } => force_answer(*force),
         Msg::AnswerUnpushedSubmodulesPrompt { .. } => GIT,
         Msg::DismissUnpushedSubmodulesPrompt { .. } => PLAIN,
         Msg::AnswerSubmoduleCheckoutPrompt { .. } => GIT,

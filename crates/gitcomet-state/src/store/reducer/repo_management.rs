@@ -887,6 +887,7 @@ pub(super) fn apply_worktree_cleanup(
 ) {
     match cleanup {
         WorktreeCleanup::Removed(path) => {
+            super::force_offers::clear_worktree(state, &path);
             let tabs: Vec<_> = state
                 .repos
                 .iter()

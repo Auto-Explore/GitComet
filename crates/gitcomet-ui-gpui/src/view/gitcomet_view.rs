@@ -226,6 +226,9 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
         // Both are scrim-backed modals over the same overlay layer, so opening
         // one on top of the other stacks two scrims and leaves the lower one
         // behind when the upper is dismissed. Closing first also means the
@@ -421,6 +424,9 @@ impl GitCometView {
     }
 
     pub(super) fn open_reveal_commit(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
         // See `open_command_palette`: two stacked modal scrims are never right.
         if self.command_palette_open {
             self.close_command_palette(window, cx);
@@ -893,7 +899,7 @@ impl GitCometView {
                 cx,
             )
         });
-        let toast_host = cx.new(|cx| ToastHost::for_window(Some(weak_view.clone()), window, cx));
+        let toast_host = cx.new(|cx| ToastHost::for_root(&weak_view, &tooltip_host, window, cx));
         let history_refs_hover_host = cx.new(|_cx| HistoryRefsHoverHost::new(weak_view.clone()));
         let commit_message_hover_host =
             cx.new(|_cx| CommitMessageHoverHost::new(Arc::clone(&store), ui_model.clone()));
@@ -1403,9 +1409,6 @@ impl GitCometView {
             pending_quit_other_views: Vec::new(),
             pending_pull_reconcile_prompt: None,
             pending_branch_exists_prompt: initial_state.branch_exists_prompt.clone(),
-            pending_force_delete_branch_prompt: None,
-            pending_force_delete_branch_centered: false,
-            pending_force_remove_worktree_prompt: None,
             pending_submodule_prompts: PendingSubmodulePrompts::default(),
             pending_hook_activity_open: None,
             minimized_hook_activity_chains: FxHashSet::default(),

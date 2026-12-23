@@ -1100,9 +1100,19 @@ fn a_removing_worktree_replaces_its_icon_and_hover_arrow_until_completion(
     assert!(bounds(cx, glyph.clone()).is_some());
     let set_pending =
         |cx: &mut gpui::VisualTestContext, state: &mut Arc<AppState>, pending: Vec<PathBuf>| {
-            let repo = &mut Arc::make_mut(state).repos[0];
-            repo.worktrees_in_flight = pending.len() as u32;
-            repo.worktree_removals_in_flight = pending;
+            let state_mut = Arc::make_mut(state);
+            state_mut.repos[0].worktrees_in_flight = pending.len() as u32;
+            let repo_id = state_mut.repos[0].id;
+            state_mut.worktree_removals.records = pending
+                .into_iter()
+                .zip(1..)
+                .map(|(path, id)| gitcomet_state::model::WorktreeRemovalRecord {
+                    id,
+                    repo_id,
+                    path,
+                    status: gitcomet_state::model::WorktreeRemovalStatus::Running,
+                })
+                .collect();
             store.replace_snapshot_for_test(state.clone());
             cx.update(|_, app| {
                 view.update(app, |view, cx| {

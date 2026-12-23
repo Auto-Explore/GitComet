@@ -620,7 +620,7 @@ impl SettingsWindowView {
             .as_ref()
             .is_some_and(|dialog| dialog.application_close_prompt)
         {
-            crate::app::cancel_pending_restart(cx);
+            crate::view::close_deletes::cancel_quit(cx);
         }
         self.close_resolved_hosted_dialog(window, cx);
     }

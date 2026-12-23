@@ -240,7 +240,7 @@ impl RepositoryWindow {
         })
         .detach();
         Self {
-            toast_host: cx.new(|cx| super::ToastHost::for_window(None, window, cx)),
+            toast_host: cx.new(|cx| super::ToastHost::for_window(window, cx)),
             title_bar: TitleBarState::default(),
             title,
             theme,
@@ -329,7 +329,7 @@ impl RepositoryWindow {
     ) {
         if self.confirming || self.saving() {
             if quitting {
-                crate::app::cancel_pending_restart(cx);
+                crate::view::close_deletes::cancel_quit(cx);
             }
             return;
         }
@@ -364,7 +364,7 @@ impl RepositoryWindow {
                         cx.defer(crate::app::quit_app_or_warn);
                     }
                 } else if quitting {
-                    crate::app::cancel_pending_restart(cx);
+                    crate::view::close_deletes::cancel_quit(cx);
                 }
             });
         })

@@ -10,6 +10,14 @@ fn upstream_target(remote: &str, branch: &str) -> Upstream {
     }
 }
 
+fn running_removals(state: &AppState) -> Vec<PathBuf> {
+    state
+        .worktree_removals
+        .running()
+        .map(|removal| removal.path.clone())
+        .collect()
+}
+
 fn test_force_push_lease() -> gitcomet_core::services::ForcePushLease {
     gitcomet_core::services::ForcePushLease {
         remote: "origin".to_string(),

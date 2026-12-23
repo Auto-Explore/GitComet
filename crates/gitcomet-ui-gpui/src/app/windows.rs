@@ -474,11 +474,30 @@ where
     mark_clean_shutdown(cx);
 }
 
+/// Whether the app ends when `window_id` closes: a focused tool quits with its
+/// window, and elsewhere closing the last window quits, except on macOS (see
+/// `should_quit_when_all_windows_closed`).
+pub(crate) fn closing_window_ends_app(cx: &App, window_id: gpui::WindowId) -> bool {
+    let registry = cx.try_read_global::<GitCometWindowRegistry>();
+    let focused_tool = registry
+        .and_then(|registry| registry.windows.get(&window_id))
+        .is_some_and(|entry| entry.view_mode != GitCometViewMode::Normal);
+    // A detached diff closes with its owner and cannot keep the app alive.
+    focused_tool
+        || (!cfg!(target_os = "macos")
+            && cx.windows().iter().all(|other| {
+                other.window_id() == window_id
+                    || registry.and_then(|r| r.external_diff_windows.get(&other.window_id()))
+                        == Some(&window_id)
+            }))
+}
+
 /// Closing the last main window keeps its workspace for the next launch, as
 /// quitting does, including when an auxiliary Settings window stays open.
 /// The window is unmapped (parked) because macOS keeps the app running and a
 /// Dock click reopens the workspace from there.
 pub(crate) fn mark_window_closing(cx: &mut App, window_id: gpui::WindowId) {
+    crate::view::close_deletes::window_closed(window_id, cx);
     let last_window = cx.windows().len() == 1;
     let normal_windows = live_normal_windows(cx);
     let last_main_window =
@@ -659,6 +678,7 @@ pub(crate) fn finish_quit_or_restart(cx: &mut App) {
         .cloned()
         .unwrap_or_default();
     gitcomet_ui_kit::globals::set(cx, PendingRestart::None);
+    crate::view::close_deletes::quit_finished(cx);
     mark_clean_shutdown(cx);
     match restart {
         PendingRestart::None => cx.quit(),
@@ -671,6 +691,63 @@ pub(crate) fn finish_quit_or_restart(cx: &mut App) {
     }
 }
 
+/// The first quit guard: deletes still running in any window are asked about
+/// in one dialog, in the active window. Returns whether it took the quit over.
+fn quit_deletes_take_over(cx: &mut App, entries: &[GitCometWindowEntry]) -> bool {
+    use crate::view::close_deletes;
+    let running = entries
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .view
+                .read_with(cx, |view, _| view.running_delete_rows())
+                .ok()
+        })
+        .try_fold(Vec::new(), |mut all, rows| {
+            all.extend(rows?);
+            Some(all)
+        });
+    let active_window_id = cx.active_window().map(|window| window.window_id());
+    let Some(prompt_entry) = entries
+        .iter()
+        .find(|entry| Some(entry.handle.window_id()) == active_window_id)
+        .or_else(|| entries.first())
+    else {
+        return false;
+    };
+    let Some(shown_by) = close_deletes::request(
+        close_deletes::CloseDeletesAction::QuitApp,
+        running,
+        prompt_entry.view.clone(),
+        cx,
+    ) else {
+        return false;
+    };
+    // An attempt already asking keeps the window it first asked in.
+    if let Some(entry) = entries.iter().find(|entry| entry.view == shown_by) {
+        activate_gitcomet_window(cx, entry.handle);
+    }
+    true
+}
+
+/// A terminal or Git confirmation was accepted. The window that showed it
+/// has released its root, so it participates just once in both passes.
+pub(crate) fn confirm_quit(cx: &mut App) {
+    if crate::view::settings_window::repository::guard_quit(cx) {
+        return;
+    }
+    let entries = gitcomet_window_entries(cx);
+    if quit_deletes_take_over(cx, &entries) {
+        return;
+    }
+    for entry in entries {
+        let _ = entry
+            .view
+            .read_with(cx, |view, _| view.shutdown_all_terminals());
+    }
+    finish_quit_or_restart(cx);
+}
+
 pub(crate) fn quit_app_or_warn(cx: &mut App) {
     if crate::view::settings_window::repository::guard_quit(cx) {
         return;
@@ -681,6 +758,9 @@ pub(crate) fn quit_app_or_warn(cx: &mut App) {
             return;
         }
         finish_quit_or_restart(cx);
+        return;
+    }
+    if quit_deletes_take_over(cx, &entries) {
         return;
     }
 
@@ -752,20 +832,24 @@ pub(crate) fn quit_app_or_warn(cx: &mut App) {
         .or_else(|| entries.first().cloned());
 
     if let Some(entry) = prompt_entry {
-        let all_views: Vec<_> = entries.iter().map(|e| e.view.clone()).collect();
         if late_reasons.is_empty() {
+            let other_views = entries
+                .iter()
+                .filter(|e| e.view != entry.view)
+                .map(|e| e.view.clone())
+                .collect();
             let _ = entry.view.update(cx, |view, cx| {
                 view.request_quit_or_warn(
                     terminal_count,
                     running_command_count,
                     repo_names,
-                    all_views,
+                    other_views,
                     cx,
                 );
             });
         } else {
             let _ = entry.view.update(cx, |view, cx| {
-                view.request_quit_close_guards(late_reasons, all_views, cx);
+                view.request_quit_close_guards(late_reasons, cx);
             });
             activate_gitcomet_window(cx, entry.handle);
         }

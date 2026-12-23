@@ -347,8 +347,6 @@ pub(crate) enum PopoverKind {
         target: String,
         operation: BranchExistsPromptOperation,
     },
-    ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt),
-    ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
     UnpushedSubmodulesConfirm(gitcomet_state::model::UnpushedSubmodulesPrompt),
     LinkedPushConfirm(gitcomet_state::model::LinkedPushPrompt),
     SubmoduleCheckoutConfirm(gitcomet_state::model::SubmoduleCheckoutPrompt),
@@ -438,6 +436,8 @@ pub(crate) enum PopoverKind {
     FilesystemUnsavedEditsConfirm(FilesystemUnsavedEditsPrompt),
     /// Running Git operations or an extension asked before a close.
     CloseGuardConfirm(CloseGuardPrompt),
+    /// Deletes were still running at a close; `close_deletes` holds the rows.
+    CloseDeletesConfirm,
     TerminalMenu {
         repo_id: RepoId,
         session_seq: u64,
@@ -1773,12 +1773,7 @@ impl PopoverKind {
     pub(in crate::view) fn survives_gate(&self) -> bool {
         matches!(
             self,
-            Self::Hosted { .. }
-                | Self::AppMenu
-                | Self::CloseGuardConfirm(_)
-                | Self::UnsavedFileEditsConfirm(_)
-                | Self::TerminalShutdownConfirm(_)
-                | Self::ErrorDetails { .. }
-        )
+            Self::Hosted { .. } | Self::AppMenu | Self::ErrorDetails { .. }
+        ) || crate::view::panels::popover::popover_is_close_confirmation(self)
     }
 }

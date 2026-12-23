@@ -8,6 +8,8 @@ use gitcomet_state::store::AppStore;
 use gpui::{Modifiers, MouseButton};
 use std::sync::Arc;
 
+mod close_deletes;
+
 fn open_window(
     cx: &mut gpui::TestAppContext,
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {

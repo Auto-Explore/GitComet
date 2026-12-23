@@ -289,6 +289,10 @@ fn repository_windows_reuse_the_clone_and_guard_drafts(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 fn confirming_quit_protects_a_name_edited_after_the_terminal_prompt(cx: &mut gpui::TestAppContext) {
+    use crate::view::close_deletes::{
+        self, CloseDeletesAction, ClosePhase, DeleteRow, DeleteStatus,
+    };
+    use gitcomet_core::filesystem::{Operation, Request};
     let (_dir, settings, target) = fixture();
     cx.update(|app| show(settings, target, app));
     let editor = cx.update(|app| windows(app)[0]);
@@ -298,6 +302,20 @@ fn confirming_quit_protects_a_name_edited_after_the_terminal_prompt(cx: &mut gpu
     let prompt = cx.update(|_, app| {
         assert!(!guard_quit(app));
         main.update(app, |view, cx| {
+            // The delete stage has already been approved for this quit.
+            let rows = DeleteRow::for_request(&Request::new(Operation::Trash {
+                sources: vec!["/tmp/file".into()],
+            }));
+            close_deletes::request(
+                CloseDeletesAction::QuitApp,
+                Some(rows),
+                cx.weak_entity(),
+                cx,
+            );
+            close_deletes::record(cx).unwrap().update(cx, |record, _| {
+                record.rows[0].status = DeleteStatus::Stopped;
+                record.phase = ClosePhase::Approved;
+            });
             assert!(view.request_quit_or_warn(1, 1, Vec::new(), Vec::new(), cx));
             view.pending_terminal_shutdown_prompt.take().unwrap()
         })
@@ -317,6 +335,10 @@ fn confirming_quit_protects_a_name_edited_after_the_terminal_prompt(cx: &mut gpu
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("Keep editing");
     cx.run_until_parked();
+    assert!(
+        cx.update(|_, app| close_deletes::record(app).is_none()),
+        "Keep editing cancels the entire quit, including its previous approval"
+    );
     editor
         .read_with(cx, |view, app| {
             assert_eq!(view.input.read(app).text(), "Draft")

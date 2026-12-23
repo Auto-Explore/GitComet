@@ -608,9 +608,9 @@ impl SidebarNotifyFingerprint {
             worktree_dirty_rev: repo.map_or(0, |repo| repo.worktree_dirty_rev),
             worktrees_in_flight: repo.map_or(0, |repo| repo.worktrees_in_flight),
             worktree_removals: state
-                .repos
-                .iter()
-                .flat_map(|repo| repo.worktree_removals_in_flight.iter().cloned())
+                .worktree_removals
+                .running()
+                .map(|removal| removal.path.clone())
                 .collect(),
         }
     }

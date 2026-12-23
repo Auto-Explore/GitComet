@@ -2816,7 +2816,7 @@ pub(super) fn schedule(
             delete_branch,
             removal,
         } => schedule_remove_worktree(
-            executor,
+            &crate::store::executor::WORKTREE_REMOVAL_QUEUE,
             repos,
             msg_tx,
             repo_id,

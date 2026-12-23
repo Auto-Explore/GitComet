@@ -99,8 +99,6 @@ impl PopoverKind {
             | Self::FileHistoryCommitMenu { .. }
             | Self::PushSetUpstreamPrompt { .. }
             | Self::ForcePushConfirm { .. }
-            | Self::ForceDeleteBranchConfirm(_)
-            | Self::ForceRemoveWorktreeConfirm(_)
             | Self::UnpushedSubmodulesConfirm(_)
             | Self::LinkedPushConfirm(_)
             | Self::SubmoduleCheckoutConfirm(_)
@@ -122,6 +120,7 @@ impl PopoverKind {
             | Self::DeletePermanentlyConfirm(_)
             | Self::FilesystemUnsavedEditsConfirm(_)
             | Self::CloseGuardConfirm(_)
+            | Self::CloseDeletesConfirm
             | Self::TerminalMenu { .. }
             | Self::DiffMenu
             | Self::MergetoolSettingsMenu

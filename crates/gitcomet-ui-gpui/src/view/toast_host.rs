@@ -9,9 +9,12 @@ use gitcomet_state::model::SubmoduleAddProgressState;
 
 mod prompts;
 pub(super) use prompts::{
-    AnnexRemoteCheckToast, AuthPromptToast, PromptToast, PromptToastAction, StartupCrashReportToast,
+    AnnexRemoteCheckToast, AuthPromptToast, ForceDeleteBranchToast, ForceRemoveWorktreeToast,
+    PromptToast, PromptToastAction, StartupCrashReportToast,
 };
 
+/// The toast layer's padding on each side, before the UI scale.
+const TOAST_LAYER_PADDING_PX: f32 = 16.0;
 const PROGRESS_PERCENT_SAMPLE: &str = "100%";
 const PROGRESS_ESTIMATED_PERCENT_SAMPLE: &str = "~100%";
 const PROGRESS_BYTES_SAMPLE: &str = "1023.99 MiB";
@@ -71,6 +74,8 @@ struct HookProgressToast {
 
 pub(super) struct ToastHost {
     root_view: Option<WeakEntity<GitCometView>>,
+    /// The main window's. Other windows have none and show no prompts.
+    tooltip_host: Option<WeakEntity<TooltipHost>>,
 
     toasts: Vec<ToastState>,
     /// Monotonic, so an id is never reused. Deriving the next id from
@@ -92,7 +97,7 @@ pub(super) struct ToastHost {
     /// Questions waiting for an answer, such as a passphrase git needs. Like
     /// the maintenance recommendations they never expire and are never
     /// pushed out of view.
-    prompts: Vec<PromptToast>,
+    prompts: prompts::PromptStack,
     /// Repaints elapsed times while an operation's or an extension's card is
     /// up, and takes away a card whose handle was dropped.
     progress_ticker: Option<gpui::Task<()>>,
@@ -289,7 +294,25 @@ fn submodule_add_progress_url_label(url: &str) -> String {
 const DETAIL_TEXT_SIZE: f32 = 13.0;
 
 impl ToastHost {
-    pub(super) fn for_window(
+    /// The main window's host: its toasts can ask the root view for things,
+    /// and cut text shows in full through the window's tooltip host.
+    pub(super) fn for_root(
+        root_view: &WeakEntity<GitCometView>,
+        tooltip_host: &Entity<TooltipHost>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        let mut host = Self::for_window_of(Some(root_view.clone()), window, cx);
+        host.tooltip_host = Some(tooltip_host.downgrade());
+        host
+    }
+
+    /// A host for a window without the root view.
+    pub(super) fn for_window(window: &Window, cx: &mut gpui::Context<Self>) -> Self {
+        Self::for_window_of(None, window, cx)
+    }
+
+    fn for_window_of(
         root_view: Option<WeakEntity<GitCometView>>,
         window: &Window,
         cx: &mut gpui::Context<Self>,
@@ -313,7 +336,7 @@ impl ToastHost {
             .id("toast_layer")
             .absolute()
             .inset_0()
-            .p(scaled_px(16.0))
+            .p(scaled_px(TOAST_LAYER_PADDING_PX))
             .flex()
             .flex_col()
             .gap(scaled_px(12.0))
@@ -321,9 +344,20 @@ impl ToastHost {
             .items_start()
     }
 
+    /// The widest and tallest a toast can be inside the layer's padding.
+    fn layer_room(window: &Window, ui_scale_percent: u32) -> (Pixels, Pixels) {
+        let padding = crate::ui_scale::scaler(ui_scale_percent)(2.0 * TOAST_LAYER_PADDING_PX);
+        let viewport = window.viewport_size();
+        (
+            (viewport.width - padding).max(px(0.0)),
+            (viewport.height - padding).max(px(0.0)),
+        )
+    }
+
     fn new(root_view: Option<WeakEntity<GitCometView>>) -> Self {
         Self {
             root_view,
+            tooltip_host: None,
             toasts: Vec::new(),
             next_toast_id: 1,
             clone_progress: None,
@@ -334,7 +368,7 @@ impl ToastHost {
             operation_progress: Vec::new(),
             hosted_progress: Vec::new(),
             maintenance_recommendations: Vec::new(),
-            prompts: Vec::new(),
+            prompts: prompts::PromptStack::default(),
             progress_ticker: None,
             hook_activity_dialog_repo: None,
             #[cfg(any(test, feature = "benchmarks"))]
@@ -2054,6 +2088,44 @@ impl ToastHost {
                     .child(show),
             )
     }
+
+    /// Error toasts do not expire. Keep those pushed out of the stack reachable
+    /// without collecting the entire list of hidden error IDs on each render.
+    fn render_hidden_error_button(
+        &self,
+        visible: usize,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut hidden = self
+            .toasts
+            .iter()
+            .rev()
+            .skip(visible)
+            .filter(|toast| matches!(toast.body, ToastBody::Error(_)));
+        let first = hidden.next()?.id;
+        let count = 1 + hidden.count();
+        let label = if count == 1 {
+            "+1 more error".to_string()
+        } else {
+            format!("+{count} more errors")
+        };
+        Some(
+            div()
+                .bg(theme.colors.surface.raised)
+                .border_1()
+                .border_color(theme.colors.stroke.default)
+                .rounded(px(theme.radii.popover))
+                .child(
+                    components::Button::new("toast_more_errors", label)
+                        .style(components::ButtonStyle::Transparent)
+                        .on_click(theme, cx, move |this, _e, window, cx| {
+                            this.open_error_details(first, window, cx);
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for ToastHost {
@@ -2123,46 +2195,17 @@ impl Render for ToastHost {
         {
             progress_toasts.push(self.render_hosted_progress_toast(progress, now, window, cx));
         }
-        let max_width = (window.viewport_size().width - scaled_px(32.0)).max(px(0.0));
-        // Nearest the corner: the toast the user has to act on.
-        for prompt in self.prompts.clone() {
-            progress_toasts.push(self.render_prompt_toast(&prompt, max_width, cx));
-        }
+        let (max_width, max_height) = Self::layer_room(window, ui_scale_percent);
+        // Nearest the corner: the toasts the user has to act on.
+        progress_toasts.extend(self.render_prompt_toasts(max_width, max_height, cx));
         let has_progress = !progress_toasts.is_empty();
         let max_other = if has_progress { 2 } else { 3 };
-        let visible = self.toasts.iter().rev();
-        let mut displayed = visible.clone().take(max_other).cloned().collect::<Vec<_>>();
-        // Errors never expire, so ones pushed out of view must stay reachable.
-        let hidden_errors = visible
-            .skip(max_other)
-            .filter(|toast| matches!(toast.body, ToastBody::Error(_)))
-            .map(|toast| toast.id)
-            .collect::<Vec<_>>();
-
-        let more_errors = hidden_errors.first().map(|&first_hidden| {
-            let count = hidden_errors.len();
-            let label = if count == 1 {
-                "+1 more error".to_string()
-            } else {
-                format!("+{count} more errors")
-            };
-            div()
-                .bg(theme.colors.surface.raised)
-                .border_1()
-                .border_color(theme.colors.stroke.default)
-                .rounded(px(theme.radii.popover))
-                .child(
-                    components::Button::new("toast_more_errors", label)
-                        .style(components::ButtonStyle::Transparent)
-                        .on_click(theme, cx, move |this, _e, window, cx| {
-                            this.open_error_details(first_hidden, window, cx);
-                        }),
-                )
-                .into_any_element()
-        });
-
-        let mut children = displayed
-            .drain(..)
+        let more_errors = self.render_hidden_error_button(max_other, theme, cx);
+        let mut children = self
+            .toasts
+            .iter()
+            .rev()
+            .take(max_other)
             .map(move |t| {
                 let toast_id = t.id;
                 let dismiss_behavior = t.dismiss_behavior.clone();
@@ -2197,7 +2240,7 @@ impl Render for ToastHost {
                         Self::render_error_toast_body(theme, ui_scale_percent, toast_id, notice, cx)
                     }
                 };
-                Self::render_toast_frame(theme, ui_scale_percent, max_width, &t, body, close)
+                Self::render_toast_frame(theme, ui_scale_percent, max_width, t, body, close)
             })
             .collect::<Vec<_>>();
         children.extend(more_errors);

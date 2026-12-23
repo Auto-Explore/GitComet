@@ -184,12 +184,6 @@ impl PopoverHost {
             Some(PopoverKind::BranchPicker {
                 purpose: BranchPickerPurpose::Delete,
             }) => {
-                let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
-                self.root_view.request(
-                    RootRequest::SetForceDeleteBranchCentered(is_centered),
-                    None,
-                    cx,
-                );
                 self.store.dispatch(Msg::DeleteBranch { repo_id, name });
                 self.close_popover(cx);
             }

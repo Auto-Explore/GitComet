@@ -1,6 +1,6 @@
-use super::Msg;
+use super::{BranchExistsChoice, Msg};
 use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
-use crate::model::{RepoId, UnpushedSubmodulesPrompt};
+use crate::model::{BranchExistsPromptOperation, RepoId, UnpushedSubmodulesPrompt};
 use gitcomet_core::domain::{BlameSource, DiffTarget, FileSource, RepositoryRequirement};
 use gitcomet_core::services::ResetMode;
 
@@ -272,16 +272,12 @@ impl Msg {
             Self::ResolveBranchExistsPrompt { prompt, choice } => Some((
                 prompt.repo_id,
                 match choice {
-                    super::BranchExistsChoice::Cancel => Repository,
-                    super::BranchExistsChoice::CheckoutExisting => WorkingTree,
-                    super::BranchExistsChoice::OverwriteAndCheckout => match prompt.operation {
-                        crate::model::BranchExistsPromptOperation::RenameBranch { .. } => {
-                            Repository
-                        }
-                        crate::model::BranchExistsPromptOperation::CreateBranch
-                        | crate::model::BranchExistsPromptOperation::CheckoutRemoteBranch {
-                            ..
-                        } => WorkingTree,
+                    BranchExistsChoice::Cancel => Repository,
+                    BranchExistsChoice::CheckoutExisting => WorkingTree,
+                    BranchExistsChoice::OverwriteAndCheckout => match prompt.operation {
+                        BranchExistsPromptOperation::RenameBranch { .. } => Repository,
+                        BranchExistsPromptOperation::CreateBranch
+                        | BranchExistsPromptOperation::CheckoutRemoteBranch { .. } => WorkingTree,
                     },
                 },
             )),
@@ -289,6 +285,7 @@ impl Msg {
             | Self::FilesystemRequest(..)
             | Self::FilesystemProgress(..)
             | Self::AcknowledgeFilesystemResults(..)
+            | Self::AcknowledgeWorktreeRemovals(..)
             | Self::FilesystemJournalUpdated { .. }
             | Self::FilesystemFinished(..)
             | Self::FilesystemPathsChanged { .. }
@@ -321,8 +318,6 @@ impl Msg {
             | Self::ApplyRepositoryPreferences(..)
             | Self::SetSidebarMode { .. }
             | Self::ShowBranchExistsPrompt { .. }
-            | Self::DismissForceDeleteBranchPrompt { .. }
-            | Self::DismissForceRemoveWorktreePrompt { .. }
             | Self::DismissUnpushedSubmodulesPrompt { .. }
             | Self::DismissSubmoduleCheckoutPrompt { .. }
             | Self::CloneRepo { .. }
@@ -330,6 +325,12 @@ impl Msg {
             | Self::AnswerSubmoduleTrustPrompt { .. }
             | Self::Fetch(..)
             | Self::Internal(..) => None,
+            Self::AnswerForceDeleteBranchPrompt { prompt, force } => {
+                force.then_some((prompt.repo_id, Repository))
+            }
+            Self::AnswerForceRemoveWorktreePrompt { prompt, force } => {
+                force.then_some((prompt.repo_id, Repository))
+            }
             Self::GitFlow(message) => Some(message.repository_requirement()),
         }
     }

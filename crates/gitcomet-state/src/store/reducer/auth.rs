@@ -3,8 +3,8 @@
 
 use super::{
     actions_emit_effects, begin_commit_action, begin_local_action, external_and_history,
-    maintenance, refresh_selected_head_gitlink, repo_management, submodule_push, util,
-    worktree_removal,
+    force_offers, maintenance, refresh_selected_head_gitlink, repo_management, submodule_push,
+    util, worktree_removal,
 };
 use crate::model::{AppState, AuthPromptState, AuthRetryOperation, CommitRequest, RepoId};
 use crate::model::{AuthPromptKind, AuthPromptStatus};
@@ -966,6 +966,8 @@ pub(super) fn repo_command_finished(
     command: RepoCommandKind,
     result: Result<CommandOutput, Error>,
 ) -> Vec<Effect> {
+    worktree_removal::settle(state, repo_id, &command, result.is_ok());
+    worktree_removal::report_without_repository(inputs, state, repo_id, &command, &result);
     let auth_prompt = result
         .as_ref()
         .err()
@@ -1080,8 +1082,7 @@ pub(super) fn repo_command_finished(
         install_auth_prompt(state, prompt);
     }
     if let Some(prompt) = force_remove_prompt {
-        state.force_remove_worktree_prompt_generation = prompt.generation;
-        state.force_remove_worktree_prompt = Some(prompt);
+        force_offers::offer_worktree_removal(state, prompt);
     }
     if let Some(prompt) = unpushed_submodules_prompt {
         submodule_push::install(state, prompt);
@@ -1094,6 +1095,7 @@ pub(super) fn repo_command_finished(
     if let Some(branch) = branch_to_delete
         && state.repos.iter().any(|repo| repo.id == repo_id)
     {
+        force_offers::clear_branch(state, repo_id, &branch);
         begin_local_action(state, repo_id);
         effects.extend(actions_emit_effects::delete_branch(repo_id, branch, false));
     }

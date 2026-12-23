@@ -1116,6 +1116,72 @@ fn hosted_menu_entries_show_their_tooltips_on_hover(cx: &mut gpui::TestAppContex
     }
 }
 
+/// A close confirmation is modal: an extension's dialog or menu asked for
+/// under it is not shown and nothing is kept for it, and a menu's extension
+/// is told it closed, as when another popover displaces it.
+#[gpui::test]
+fn a_close_confirmation_refuses_an_extensions_dialog_and_menu(cx: &mut gpui::TestAppContext) {
+    use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    cx.update(install_example);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    test_support::redraw(cx);
+    let guard = CloseGuardPrompt {
+        action: TerminalShutdownAction::CloseWindow,
+        reasons: vec!["A task is still running.".into()],
+    };
+    let confirmation = Some(PopoverKind::CloseGuardConfirm(guard.clone()));
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.pending_close_guard_prompt = Some(guard);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let view = view.read(app);
+            (
+                test_support::popover_kind(view, app),
+                view.popover_host
+                    .read(app)
+                    .holds_extension_dialog_for_tests(),
+            )
+        })
+    };
+    assert_eq!(shown(cx), (confirmation.clone(), false));
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            assert!(this.run_extension_command(SHOW_SUMMARY, cx))
+        })
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(shown(cx), (confirmation.clone(), false), "dialog refused");
+    assert!(cx.debug_bounds("extension_dialog_content").is_none());
+
+    let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
+    let closed = Rc::new(Cell::new(0));
+    let told = closed.clone();
+    cx.update(|_window, app| {
+        host.open_menu_with_on_closed(
+            gpui::point(px(100.0), px(100.0)),
+            vec![HostedMenuItem::action(HostedAction::new("Do it", |_| {}))],
+            move |_| told.set(told.get() + 1),
+            app,
+        )
+        .expect("the window is open");
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(shown(cx), (confirmation, false), "menu refused");
+    assert_eq!(closed.get(), 1, "its extension is told it closed");
+}
+
 /// An extension is told once its menu has closed, however it closed, on a
 /// later turn: dismissed, chosen from, or replaced by another popover.
 #[gpui::test]

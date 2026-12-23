@@ -33,6 +33,20 @@ impl PopoverHost {
         }
     }
 
+    /// The scrim behind a centered dialog; a click on it dismisses the dialog.
+    /// A close confirmation has its own, which does not (`PopoverHost::render`).
+    fn prompt_scrim(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        (!self.showing_close_confirmation()).then(|| {
+            components::modal_scrim(theme)
+                .id("prompt_scrim")
+                .on_pointer_click(MouseButton::Left, cx.listener(Self::on_prompt_scrim_click))
+        })
+    }
+
     fn worktree_panel(
         &mut self,
         repo_id: RepoId,
@@ -58,7 +72,10 @@ impl PopoverHost {
 
     fn prompt_scope(&self, panel: AnyElement, cx: &gpui::Context<Self>) -> AnyElement {
         let scope = self.tab_scope.wrap(panel);
-        if matches!(self.popover, Some(PopoverKind::CloseRepoGroupConfirm(_))) {
+        if matches!(
+            self.popover,
+            Some(PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm)
+        ) {
             scope
                 .on_key_down(cx.listener(close_repo_group::scroll_list))
                 .into_any_element()
@@ -258,12 +275,6 @@ impl PopoverHost {
             } => merge_commit_confirm::panel(self, repo_id, commit_id, fast_forward, cx),
             PopoverKind::MergeAbortConfirm { repo_id } => {
                 merge_abort_confirm::panel(self, repo_id, cx)
-            }
-            PopoverKind::ForceDeleteBranchConfirm(prompt) => {
-                force_delete_branch_confirm::panel(self, prompt, cx)
-            }
-            PopoverKind::ForceRemoveWorktreeConfirm(prompt) => {
-                force_remove_worktree_confirm::panel(self, prompt, cx)
             }
             PopoverKind::LinkedPushConfirm(prompt) => linked_push_confirm::panel(self, prompt, cx),
             PopoverKind::UnpushedSubmodulesConfirm(prompt) => {
@@ -740,6 +751,7 @@ impl PopoverHost {
                 filesystem_unsaved_edits_confirm::panel(self, prompt, cx)
             }
             PopoverKind::CloseGuardConfirm(prompt) => close_guard_confirm::panel(self, prompt, cx),
+            PopoverKind::CloseDeletesConfirm => close_deletes_confirm::panel(self, cx),
             PopoverKind::CloseRepoGroupConfirm(prompt) => close_repo_group::panel(self, prompt, cx),
         };
 
@@ -837,7 +849,6 @@ impl PopoverHost {
         }
 
         if is_centered {
-            let scrim_close = cx.listener(Self::on_prompt_scrim_click);
             let placement = div()
                 .absolute()
                 .left_0()
@@ -854,11 +865,7 @@ impl PopoverHost {
                 .top_0()
                 .left_0()
                 .size_full()
-                .child(
-                    components::modal_scrim(theme)
-                        .id("prompt_scrim")
-                        .on_pointer_click(MouseButton::Left, scrim_close),
-                )
+                .children(self.prompt_scrim(theme, cx))
                 .child(placement)
                 .into_any_element()
         } else if let Some(layout) = menu_layout {

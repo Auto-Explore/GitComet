@@ -81,7 +81,7 @@ impl AppStore {
     /// Acknowledge queued reductions and return their publication sequence.
     /// Effects scheduled by those reductions can still finish afterwards.
     pub fn barrier_for_test(&self) -> mpsc::Receiver<u64> {
-        self.msg_tx.barrier_for_test()
+        self.msg_tx.barrier()
     }
 
     /// Pause the FIFO worker without taking a state lock. Dropping the guard resumes it.

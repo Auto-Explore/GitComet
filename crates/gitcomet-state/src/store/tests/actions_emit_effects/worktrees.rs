@@ -618,10 +618,7 @@ fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
             },
         );
     }
-    assert_eq!(
-        state.repos[0].worktree_removals_in_flight,
-        [first.clone(), second.clone()]
-    );
+    assert_eq!(running_removals(&state), [first.clone(), second.clone()]);
     finish_removal(
         &mut state,
         RepoCommandKind::RemoveWorktree {
@@ -630,10 +627,7 @@ fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
         },
         Err(removal_blocked_by_submodules("/tmp/feature")),
     );
-    assert_eq!(
-        state.repos[0].worktree_removals_in_flight,
-        std::slice::from_ref(&second)
-    );
+    assert_eq!(running_removals(&state), std::slice::from_ref(&second));
     reduce(
         &mut repos,
         &id_alloc,
@@ -652,10 +646,7 @@ fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
         },
         Ok(CommandOutput::empty_success("git worktree remove /tmp/fix")),
     );
-    assert_eq!(
-        state.repos[0].worktree_removals_in_flight,
-        std::slice::from_ref(&first)
-    );
+    assert_eq!(running_removals(&state), std::slice::from_ref(&first));
     finish_removal(
         &mut state,
         RepoCommandKind::ForceRemoveWorktree {
@@ -666,8 +657,211 @@ fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
             "git worktree remove --force /tmp/feature",
         )),
     );
-    assert!(state.repos[0].worktree_removals_in_flight.is_empty());
+    assert!(running_removals(&state).is_empty());
     assert_eq!(state.repos[0].worktrees_in_flight, 0);
+}
+
+#[test]
+fn a_worktree_removal_record_says_how_it_ended_until_acknowledged() {
+    use crate::model::WorktreeRemovalStatus::{Failed, Finished, Running};
+    let mut state = state_with_origin_repo();
+    let mut repos = RepositoryRuntimes::default();
+    let id_alloc = AtomicU64::new(1);
+    let refused = PathBuf::from("/tmp/feature");
+    let removed = PathBuf::from("/tmp/fix");
+    for path in [&refused, &removed] {
+        reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::RemoveWorktree {
+                repo_id: RepoId(1),
+                path: path.clone(),
+                delete_branch: None,
+            },
+        );
+    }
+    let statuses = |state: &AppState| {
+        state
+            .worktree_removals
+            .records
+            .iter()
+            .map(|record| (record.id, record.path.clone(), record.status))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        statuses(&state),
+        [(1, refused.clone(), Running), (2, removed.clone(), Running)]
+    );
+
+    finish_removal(
+        &mut state,
+        RepoCommandKind::RemoveWorktree {
+            path: refused.clone(),
+            delete_branch: None,
+        },
+        Err(removal_blocked_by_submodules("/tmp/feature")),
+    );
+    finish_removal(
+        &mut state,
+        RepoCommandKind::RemoveWorktree {
+            path: removed.clone(),
+            delete_branch: None,
+        },
+        Ok(CommandOutput::empty_success("git worktree remove /tmp/fix")),
+    );
+    assert_eq!(
+        statuses(&state),
+        [(1, refused.clone(), Failed), (2, removed, Finished)]
+    );
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::AcknowledgeWorktreeRemovals(vec![2]),
+    );
+    assert_eq!(statuses(&state), [(1, refused, Failed)]);
+}
+
+#[test]
+fn a_running_worktree_removal_is_not_dropped_by_an_acknowledgement() {
+    let mut state = state_with_origin_repo();
+    let mut repos = RepositoryRuntimes::default();
+    let id_alloc = AtomicU64::new(1);
+    let path = PathBuf::from("/tmp/feature");
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RemoveWorktree {
+            repo_id: RepoId(1),
+            path: path.clone(),
+            delete_branch: None,
+        },
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::AcknowledgeWorktreeRemovals(vec![1]),
+    );
+    assert_eq!(running_removals(&state), [path]);
+}
+
+#[test]
+fn a_worktree_removal_outlives_the_tab_that_asked_for_it() {
+    let mut state = state_with_origin_repo();
+    let mut repos = RepositoryRuntimes::default();
+    let id_alloc = AtomicU64::new(1);
+    let path = PathBuf::from("/tmp/feature");
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RemoveWorktree {
+            repo_id: RepoId(1),
+            path: path.clone(),
+            delete_branch: None,
+        },
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::CloseRepo { repo_id: RepoId(1) },
+    );
+    assert!(state.repos.is_empty());
+    assert_eq!(running_removals(&state), std::slice::from_ref(&path));
+
+    let late = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::RemoveWorktree {
+            repo_id: RepoId(1),
+            path: path.clone(),
+            delete_branch: None,
+        },
+    );
+    assert!(late.is_empty(), "a closed tab cannot issue another removal");
+    assert_eq!(running_removals(&state), std::slice::from_ref(&path));
+
+    finish_removal(
+        &mut state,
+        RepoCommandKind::RemoveWorktree {
+            path,
+            delete_branch: None,
+        },
+        Ok(CommandOutput::empty_success(
+            "git worktree remove /tmp/feature",
+        )),
+    );
+    assert_eq!(
+        state.worktree_removals.records[0].status,
+        crate::model::WorktreeRemovalStatus::Finished
+    );
+}
+
+/// The removal a closed tab asked for still ends somewhere the user sees.
+#[test]
+fn a_removal_that_ends_after_its_tab_closed_reports_what_was_left_undone() {
+    use crate::model::AppNotificationKind::{Error as Failed, Warning};
+    let removal = |delete_branch: Option<&str>| RepoCommandKind::RemoveWorktree {
+        path: PathBuf::from("/tmp/feature"),
+        delete_branch: delete_branch.map(str::to_owned),
+    };
+    let removed = || {
+        Ok(CommandOutput::empty_success(
+            "git worktree remove /tmp/feature",
+        ))
+    };
+    let notices = |tab_open: bool,
+                   command: RepoCommandKind,
+                   result: std::result::Result<CommandOutput, Error>| {
+        let mut state = state_with_origin_repo();
+        if !tab_open {
+            state.repos.clear();
+        }
+        finish_removal(&mut state, command, result);
+        state
+            .notifications
+            .iter()
+            .map(|notice| (notice.kind, notice.message.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        notices(false, removal(Some("topic")), removed()),
+        [(
+            Warning,
+            "The worktree at /tmp/feature was removed, but the branch 'topic' was not deleted: its repository tab was closed.".to_string()
+        )]
+    );
+    let refused = notices(
+        false,
+        removal(None),
+        Err(removal_blocked_by_submodules("/tmp/feature")),
+    );
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].0, Failed);
+    assert!(
+        refused[0]
+            .1
+            .starts_with("Removing the worktree at /tmp/feature failed:\n\n"),
+        "{refused:?}"
+    );
+
+    assert_eq!(notices(false, removal(None), removed()), []);
+    assert_eq!(notices(true, removal(Some("topic")), removed()), []);
+    assert_eq!(
+        notices(
+            true,
+            removal(None),
+            Err(removal_blocked_by_submodules("/tmp/feature"))
+        ),
+        []
+    );
 }
 
 /// The prompt keeps the removal as data: a path ending in a space is still
@@ -687,14 +881,14 @@ fn refused_removal_offers_force_for_the_exact_worktree_and_branch() {
     );
 
     assert_eq!(
-        state.force_remove_worktree_prompt,
-        Some(crate::model::ForceRemoveWorktreePrompt {
+        state.force_remove_worktree_prompts,
+        [crate::model::ForceRemoveWorktreePrompt {
             generation: 1,
             repo_id: RepoId(1),
             path: PathBuf::from(path),
             delete_branch: Some("feat/x".to_string()),
             blocker: gitcomet_core::error::WorktreeRemovalBlocker::Submodules,
-        })
+        }]
     );
     let entry = state.repos[0].feedback.command_log.last().expect("logged");
     assert!(
@@ -717,7 +911,7 @@ fn other_removal_failures_offer_no_force() {
         Err(Error::new(ErrorKind::Backend("not a working tree".into()))),
     );
 
-    assert_eq!(state.force_remove_worktree_prompt, None);
+    assert_eq!(state.force_remove_worktree_prompts, []);
     assert!(
         !state.repos[0]
             .feedback
@@ -752,7 +946,7 @@ fn forcing_answers_the_prompt_and_keeps_the_branch_request() {
         },
     );
 
-    assert_eq!(state.force_remove_worktree_prompt, None);
+    assert_eq!(state.force_remove_worktree_prompts, []);
     assert!(matches!(
         effects.as_slice(),
         [Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
@@ -775,7 +969,7 @@ fn dismissing_clears_only_the_prompt_it_answers() {
         },
         Err(removal_blocked_by_submodules("/tmp/feature")),
     );
-    let shown = state.force_remove_worktree_prompt.clone().expect("prompt");
+    let shown = state.force_remove_worktree_prompts[0].clone();
     let mut repos: RepositoryRuntimes = Default::default();
 
     let stale = crate::model::ForceRemoveWorktreePrompt {
@@ -786,17 +980,26 @@ fn dismissing_clears_only_the_prompt_it_answers() {
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceRemoveWorktreePrompt { prompt: stale },
+        Msg::AnswerForceRemoveWorktreePrompt {
+            prompt: stale,
+            force: false,
+        },
     );
-    assert_eq!(state.force_remove_worktree_prompt.as_ref(), Some(&shown));
+    assert_eq!(
+        state.force_remove_worktree_prompts,
+        std::slice::from_ref(&shown)
+    );
 
     reduce(
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceRemoveWorktreePrompt { prompt: shown },
+        Msg::AnswerForceRemoveWorktreePrompt {
+            prompt: shown,
+            force: false,
+        },
     );
-    assert_eq!(state.force_remove_worktree_prompt, None);
+    assert_eq!(state.force_remove_worktree_prompts, []);
 }
 
 #[test]
@@ -865,7 +1068,7 @@ fn closing_the_repo_drops_its_force_prompt() {
         },
         Err(removal_blocked_by_submodules("/tmp/feature")),
     );
-    assert!(state.force_remove_worktree_prompt.is_some());
+    assert_eq!(state.force_remove_worktree_prompts.len(), 1);
 
     let mut repos: RepositoryRuntimes = Default::default();
     reduce(
@@ -874,11 +1077,139 @@ fn closing_the_repo_drops_its_force_prompt() {
         &mut state,
         Msg::CloseRepo { repo_id: RepoId(1) },
     );
-    assert_eq!(state.force_remove_worktree_prompt, None);
+    assert_eq!(state.force_remove_worktree_prompts, []);
 }
 
-/// The view opens the dialog when the prompt changes; a repeat of the same
-/// refusal must still be a new prompt, and answering the old one leaves it.
+fn refuse_removal(state: &mut AppState, path: &str) -> crate::model::ForceRemoveWorktreePrompt {
+    finish_removal(
+        state,
+        RepoCommandKind::RemoveWorktree {
+            path: PathBuf::from(path),
+            delete_branch: None,
+        },
+        Err(removal_blocked_by_submodules(path)),
+    );
+    state
+        .force_remove_worktree_prompts
+        .iter()
+        .find(|prompt| prompt.path == Path::new(path))
+        .cloned()
+        .expect("prompt")
+}
+
+fn request_removal(state: &mut AppState, path: &str, force: bool) {
+    let (repo_id, path, delete_branch) = (RepoId(1), PathBuf::from(path), None);
+    let msg = if force {
+        Msg::ForceRemoveWorktree {
+            repo_id,
+            path,
+            delete_branch,
+        }
+    } else {
+        Msg::RemoveWorktree {
+            repo_id,
+            path,
+            delete_branch,
+        }
+    };
+    let mut repos: RepositoryRuntimes = Default::default();
+    reduce(&mut repos, &AtomicU64::new(1), state, msg);
+}
+
+/// A second refusal used to overwrite the first, leaving its worktree behind.
+#[test]
+fn refusals_of_two_worktrees_keep_both_offers_and_answering_one_keeps_the_other() {
+    let mut state = state_with_origin_repo();
+    let first = refuse_removal(&mut state, "/tmp/one");
+    let second = refuse_removal(&mut state, "/tmp/two");
+    assert_eq!(
+        state.force_remove_worktree_prompts,
+        [first.clone(), second.clone()]
+    );
+
+    request_removal(&mut state, "/tmp/one", true);
+    assert_eq!(
+        state.force_remove_worktree_prompts,
+        std::slice::from_ref(&second)
+    );
+
+    let first = refuse_removal(&mut state, "/tmp/one");
+    let mut repos: RepositoryRuntimes = Default::default();
+    reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::AnswerForceRemoveWorktreePrompt {
+            prompt: second,
+            force: false,
+        },
+    );
+    assert_eq!(state.force_remove_worktree_prompts, [first]);
+}
+
+#[test]
+fn two_refusals_of_one_worktree_leave_one_offer_under_a_new_generation() {
+    let mut state = state_with_origin_repo();
+    let other = refuse_removal(&mut state, "/tmp/other");
+    let first = refuse_removal(&mut state, "/tmp/feature");
+    let second = refuse_removal(&mut state, "/tmp/feature");
+
+    assert_eq!(state.force_remove_worktree_prompts, [other, second.clone()]);
+    assert!(second.generation > first.generation);
+}
+
+#[test]
+fn a_second_removal_cannot_reuse_a_running_worktrees_path() {
+    let mut state = state_with_origin_repo();
+    let path = "/tmp/pending";
+    request_removal(&mut state, path, false);
+    request_removal(&mut state, path, false);
+    assert_eq!(running_removals(&state), [PathBuf::from(path)]);
+    assert_eq!(state.repos[0].worktrees_in_flight, 1);
+}
+
+#[test]
+fn a_worktree_removed_from_another_tab_no_longer_offers_to_force_it() {
+    let mut state = state_with_origin_repo();
+    let path = "/tmp/feature";
+    let other = refuse_removal(&mut state, "/tmp/other");
+    refuse_removal(&mut state, path);
+    state.repos.push(RepoState::new_opening(
+        RepoId(2),
+        RepoSpec {
+            workdir: "/tmp/linked".into(),
+        },
+    ));
+    reduce(
+        &mut RepositoryRuntimes::default(),
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id: RepoId(2),
+            command: RepoCommandKind::RemoveWorktree {
+                path: path.into(),
+                delete_branch: None,
+            },
+            result: Ok(CommandOutput::empty_success(
+                "git worktree remove /tmp/feature",
+            )),
+        }),
+    );
+    assert_eq!(state.force_remove_worktree_prompts, [other]);
+}
+
+#[test]
+fn a_new_plain_removal_request_clears_the_worktree_offer() {
+    let mut state = state_with_origin_repo();
+    let other = refuse_removal(&mut state, "/tmp/other");
+    refuse_removal(&mut state, "/tmp/feature");
+
+    request_removal(&mut state, "/tmp/feature", false);
+    assert_eq!(state.force_remove_worktree_prompts, [other]);
+}
+
+/// A repeat of the same refusal must still be a new prompt, and answering
+/// the old one leaves it.
 #[test]
 fn a_repeated_refusal_is_a_new_prompt() {
     let mut state = state_with_origin_repo();
@@ -891,7 +1222,7 @@ fn a_repeated_refusal_is_a_new_prompt() {
             },
             Err(removal_blocked_by_submodules("/tmp/feature")),
         );
-        state.force_remove_worktree_prompt.clone().expect("prompt")
+        state.force_remove_worktree_prompts[0].clone()
     };
 
     let first = refuse(&mut state);
@@ -903,9 +1234,12 @@ fn a_repeated_refusal_is_a_new_prompt() {
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
-        Msg::DismissForceRemoveWorktreePrompt { prompt: first },
+        Msg::AnswerForceRemoveWorktreePrompt {
+            prompt: first,
+            force: false,
+        },
     );
-    assert_eq!(state.force_remove_worktree_prompt, Some(second));
+    assert_eq!(state.force_remove_worktree_prompts, [second]);
 }
 
 #[test]
@@ -921,5 +1255,5 @@ fn a_refusal_for_a_closed_repo_offers_no_prompt() {
         Err(removal_blocked_by_submodules("/tmp/feature")),
     );
 
-    assert_eq!(state.force_remove_worktree_prompt, None);
+    assert_eq!(state.force_remove_worktree_prompts, []);
 }

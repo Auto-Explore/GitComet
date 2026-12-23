@@ -137,8 +137,7 @@ impl AppUiModel {
 }
 
 pub(super) struct Poller {
-    _task: gpui::Task<()>,
-    _held_events: Option<smol::channel::Receiver<StoreEvent>>,
+    _closed: gpui::Subscription,
 }
 
 impl Poller {
@@ -149,18 +148,31 @@ impl Poller {
         window: &mut Window,
         cx: &mut gpui::Context<GitCometView>,
     ) -> Poller {
-        let runtime = crate::ui_runtime::current();
-        if !runtime.uses_live_store_poller() {
-            // GPUI's test scheduler does not allow cross-thread wakes into a foreground task.
-            // Keep the receiver alive so store notifications stay coalesced, but require tests
-            // to pull snapshots explicitly via `crate::view::test_support::sync_store_snapshot`.
-            return Poller {
-                _task: gpui::Task::ready(()),
-                _held_events: Some(events),
-            };
-        }
+        let id = window.window_handle().window_id();
+        // Keep the receiver even without a live poller. GPUI tests pull
+        // snapshots explicitly to avoid cross-thread foreground wakes.
+        let mut task = crate::ui_runtime::current()
+            .uses_live_store_poller()
+            .then(|| Self::watch(Arc::clone(&store), events.clone(), model, window, cx));
+        let closed = cx.on_window_closed(move |cx, closed| {
+            if closed == id {
+                // Hand the receiver to the app only after its old reader stops.
+                drop(task.take());
+                super::close_deletes::follow_remaining_removals(id, &store, &events, cx);
+            }
+        });
+        Poller { _closed: closed }
+    }
 
-        let task = window.spawn(cx, async move |cx| {
+    fn watch(
+        store: Arc<AppStore>,
+        events: smol::channel::Receiver<StoreEvent>,
+        model: WeakEntity<AppUiModel>,
+        window: &mut Window,
+        cx: &mut gpui::Context<GitCometView>,
+    ) -> gpui::Task<()> {
+        let runtime = crate::ui_runtime::current();
+        window.spawn(cx, async move |cx| {
             loop {
                 if events.recv().await.is_err() {
                     break;
@@ -188,11 +200,6 @@ impl Poller {
                     })
                 });
             }
-        });
-
-        Poller {
-            _task: task,
-            _held_events: None,
-        }
+        })
     }
 }

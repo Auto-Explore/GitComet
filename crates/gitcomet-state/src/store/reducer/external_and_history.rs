@@ -817,6 +817,21 @@ fn finish_repo_action(
                 push_diagnostic(inputs, repo_state, DiagnosticKind::Error, e.to_string());
             }
         }
+    } else if let RepoActionCompletion::Failed(error) = completion
+        && matches!(
+            action,
+            RepoActionKind::DeleteBranch
+                | RepoActionKind::ForceDeleteBranch
+                | RepoActionKind::DeleteBranches
+        )
+    {
+        // The tab can close between removing a worktree and deleting its branch.
+        super::util::push_notification(
+            inputs,
+            state,
+            crate::model::AppNotificationKind::Error,
+            super::util::format_failure_summary(action.hook_activity_label(), &error),
+        );
     }
 
     // HEAD-changing actions invalidate this cache when they start. Classify the
@@ -918,13 +933,17 @@ pub(super) fn branch_not_fully_merged(
     name: String,
 ) -> Vec<Effect> {
     if state.repos.iter().any(|repo| repo.id == repo_id) {
-        let generation = state.force_delete_branch_prompt_generation.wrapping_add(1);
-        state.force_delete_branch_prompt_generation = generation;
-        state.force_delete_branch_prompt = Some(crate::model::ForceDeleteBranchPrompt {
-            generation,
-            repo_id,
-            name,
-        });
+        super::force_offers::offer_branch_delete(state, repo_id, name);
+    } else {
+        // No tab is left to hold the offer.
+        super::util::push_notification(
+            inputs,
+            state,
+            crate::model::AppNotificationKind::Warning,
+            format!(
+                "The branch '{name}' was not deleted: it is not fully merged, and its repository tab was closed."
+            ),
+        );
     }
     finish_repo_action(
         inputs,

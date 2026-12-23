@@ -359,6 +359,7 @@ fn named_saved_workspace(name: &str, repo: &str) -> gitcomet_state::session::Wor
 mod bar_placement;
 mod bare_mode;
 mod canvas_overlays;
+mod close_confirmations;
 mod commit_box_items;
 mod extension_sidebar;
 mod extension_signals;

@@ -376,6 +376,8 @@ pub enum Msg {
     FilesystemRequest(gitcomet_core::filesystem::Request),
     FilesystemProgress(gitcomet_core::filesystem::Progress),
     AcknowledgeFilesystemResults(Vec<gitcomet_core::filesystem::OperationId>),
+    /// The UI has read how these worktree removals ended.
+    AcknowledgeWorktreeRemovals(Vec<u64>),
     FilesystemJournalUpdated {
         undo: bool,
         redo: bool,
@@ -937,8 +939,9 @@ pub enum Msg {
     ShowBranchExistsPrompt {
         prompt: BranchExistsPromptState,
     },
-    DismissForceDeleteBranchPrompt {
+    AnswerForceDeleteBranchPrompt {
         prompt: ForceDeleteBranchPrompt,
+        force: bool,
     },
     RenameBranch {
         repo_id: RepoId,
@@ -1000,8 +1003,9 @@ pub enum Msg {
         path: PathBuf,
         delete_branch: Option<String>,
     },
-    DismissForceRemoveWorktreePrompt {
+    AnswerForceRemoveWorktreePrompt {
         prompt: ForceRemoveWorktreePrompt,
+        force: bool,
     },
     AnswerUnpushedSubmodulesPrompt {
         prompt: UnpushedSubmodulesPrompt,

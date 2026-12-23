@@ -545,13 +545,18 @@ impl StoreWorkerSender {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn barrier_for_test(&self) -> mpsc::Receiver<u64> {
+    /// Ordered with ordinary messages. A reply means all earlier reductions
+    /// have published, including ones which refused to start an operation.
+    pub(super) fn barrier(&self) -> mpsc::Receiver<u64> {
         let (reply, receive) = mpsc::channel();
-        if self.is_alive()
-            && let StoreWorkerSenderInner::Command(sender) = &self.inner
-        {
-            let _ = sender.send(StoreWorkerCommand::Barrier(reply));
+        if self.is_alive() {
+            match &self.inner {
+                StoreWorkerSenderInner::Command(sender) => {
+                    let _ = sender.send(StoreWorkerCommand::Barrier(reply));
+                }
+                #[cfg(test)]
+                StoreWorkerSenderInner::MsgForTest(_) => {}
+            }
         }
         receive
     }

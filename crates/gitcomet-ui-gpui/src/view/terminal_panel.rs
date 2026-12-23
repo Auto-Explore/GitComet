@@ -895,21 +895,29 @@ impl GitCometView {
         self.perform_close_action(prompt.action, window, cx);
     }
 
-    /// Terminates the action's terminals and performs it. Every guard has
-    /// passed by the time this runs.
+    pub(crate) fn shutdown_all_terminals(&self) {
+        for session in self.terminal_sessions.values() {
+            for instance in &session.instances {
+                shutdown_terminal_instance(instance, true);
+            }
+        }
+    }
+
+    /// A delete can start while a later confirmation is open. Check again
+    /// before shutting down any terminals, including those in other windows.
     pub(in crate::view) fn perform_close_action(
         &mut self,
         action: TerminalShutdownAction,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if action == TerminalShutdownAction::QuitApp
-            && super::settings_window::repository::guard_quit(cx)
-        {
+        if action == TerminalShutdownAction::QuitApp {
             self.pending_quit_other_views.clear();
+            // Release this root before the app visits every window.
+            cx.defer(crate::app::confirm_quit);
             return;
         }
-        if !self.group_close_still_valid(&action, cx) {
+        if !self.group_close_still_valid(&action, cx) || self.recheck_window_deletes(&action, cx) {
             return;
         }
         terminate_terminals_for_action(self, &action);
@@ -973,20 +981,7 @@ impl GitCometView {
                     crate::app::finish_workspace_delete(cx, window_id, workspace_id);
                 });
             }
-            TerminalShutdownAction::QuitApp => {
-                for weak in self.pending_quit_other_views.drain(..) {
-                    if let Some(view) = weak.upgrade() {
-                        view.update(cx, |v, _cx| {
-                            for session in v.terminal_sessions.values() {
-                                for instance in &session.instances {
-                                    shutdown_terminal_instance(instance, true);
-                                }
-                            }
-                        });
-                    }
-                }
-                cx.defer(crate::app::finish_quit_or_restart);
-            }
+            TerminalShutdownAction::QuitApp => unreachable!("quit is handled by the app"),
         }
     }
 
@@ -1717,13 +1712,7 @@ fn terminate_terminals_for_action(view: &mut GitCometView, action: &TerminalShut
         }
         TerminalShutdownAction::CloseWindow
         | TerminalShutdownAction::DeleteWorkspace { .. }
-        | TerminalShutdownAction::QuitApp => {
-            for session in view.terminal_sessions.values() {
-                for instance in &session.instances {
-                    shutdown_terminal_instance(instance, true);
-                }
-            }
-        }
+        | TerminalShutdownAction::QuitApp => view.shutdown_all_terminals(),
     }
 }
 

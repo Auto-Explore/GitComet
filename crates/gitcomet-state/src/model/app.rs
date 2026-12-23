@@ -171,6 +171,7 @@ pub struct NavigationPublication(pub(crate) CancellationToken);
 #[derive(Clone, Debug, Default)]
 pub struct AppState {
     pub filesystem: FilesystemState,
+    pub worktree_removals: super::WorktreeRemovals,
     /// Recent failed opens remain observable after their provisional tab is removed.
     pub repository_open_failures:
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,
@@ -214,11 +215,13 @@ pub struct AppState {
     /// Cancels local key validation; submitted secrets live only in its effect.
     pub auth_validation_cancellation: Option<gitcomet_core::services::CancellationToken>,
     pub branch_exists_prompt: Option<BranchExistsPromptState>,
-    pub force_delete_branch_prompt: Option<ForceDeleteBranchPrompt>,
+    /// One offer per refused branch; a repeated refusal replaces its entry.
+    pub force_delete_branch_prompts: Vec<ForceDeleteBranchPrompt>,
     /// Every force-delete prompt has a distinct generation, so a refusal that
     /// repeats the last one is still a new prompt.
     pub force_delete_branch_prompt_generation: u64,
-    pub force_remove_worktree_prompt: Option<ForceRemoveWorktreePrompt>,
+    /// One offer per refused worktree; a repeated refusal replaces its entry.
+    pub force_remove_worktree_prompts: Vec<ForceRemoveWorktreePrompt>,
     /// Every force prompt has a distinct generation, so a refusal that
     /// repeats the last one is still a new prompt.
     pub force_remove_worktree_prompt_generation: u64,

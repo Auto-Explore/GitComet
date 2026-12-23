@@ -220,13 +220,6 @@ fn worktree_removal_and_branch_actions_close_when_the_checkout_changes(
     let (view, cx) = open_view(cx, initial.clone(), repo_id);
     for kind in [
         remove_confirm(repo_id, Some("feat/x")),
-        PopoverKind::ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt {
-            generation: 1,
-            repo_id,
-            path: PathBuf::from(FEATURE),
-            delete_branch: Some("feat/x".to_string()),
-            blocker: gitcomet_core::error::WorktreeRemovalBlocker::Changes,
-        }),
         PopoverKind::worktree(
             repo_id,
             WorktreePopoverKind::Menu {
@@ -1057,37 +1050,647 @@ fn browse_opens_at_the_typed_worktree_folder_when_it_exists(cx: &mut gpui::TestA
     );
 }
 
+fn force_removal_prompt(
+    generation: u64,
+    repo_id: RepoId,
+    path: &str,
+) -> gitcomet_state::model::ForceRemoveWorktreePrompt {
+    gitcomet_state::model::ForceRemoveWorktreePrompt {
+        generation,
+        repo_id,
+        path: PathBuf::from(path),
+        delete_branch: None,
+        blocker: gitcomet_core::error::WorktreeRemovalBlocker::Changes,
+    }
+}
+
+/// Shows the view `repo` with these refused removals.
+fn show_force_removals(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    repo: RepoState,
+    prompts: Vec<gitcomet_state::model::ForceRemoveWorktreePrompt>,
+) {
+    let state = Arc::new(gitcomet_state::model::AppState {
+        active_repo: Some(repo.id),
+        repos: vec![repo],
+        force_remove_worktree_prompts: prompts,
+        ..gitcomet_state::model::AppState::test_default()
+    });
+    cx.update(|_window, app| view.update(app, |this, cx| push_test_state(this, state, cx)));
+    redraw(cx);
+}
+
+/// The refused removals the toast stack shows, in order.
+fn force_removal_toasts(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<crate::view::toast_host::ForceRemoveWorktreeToast> {
+    use crate::view::toast_host::PromptToast;
+    cx.update(|_window, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .prompts_for_tests()
+            .iter()
+            .filter_map(|prompt| match prompt {
+                PromptToast::ForceRemoveWorktree(toast) => Some(toast.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn force_removal_bounds(
+    cx: &mut gpui::VisualTestContext,
+    part: &str,
+    generation: u64,
+) -> Bounds<Pixels> {
+    let selector = format!("force_remove_worktree_{part}_{generation}");
+    cx.debug_bounds(selector.clone().leak())
+        .unwrap_or_else(|| panic!("{selector} must be drawn"))
+}
+
+fn click_force_removal(cx: &mut gpui::VisualTestContext, button: &str, generation: u64) {
+    click(
+        cx,
+        format!("force_remove_worktree_{button}_{generation}").leak(),
+    );
+}
+
 #[gpui::test]
-fn force_removal_dialog_wraps_its_explanation_at_the_dialog_width(cx: &mut gpui::TestAppContext) {
+fn force_removal_toast_keeps_its_buttons_inside_the_card(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
-    open_popover(
-        &view,
-        cx,
-        PopoverKind::ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt {
-            generation: 1,
+    let prompt = gitcomet_state::model::ForceRemoveWorktreePrompt {
+        delete_branch: Some("feat/x".to_string()),
+        blocker: gitcomet_core::error::WorktreeRemovalBlocker::Submodules,
+        ..force_removal_prompt(1, repo_id, FEATURE)
+    };
+    show_force_removals(&view, cx, repo_with_feature_worktree(repo_id), vec![prompt]);
+
+    let card = force_removal_bounds(cx, "toast", 1);
+    for button in ["go", "cancel"] {
+        let bounds = force_removal_bounds(cx, button, 1);
+        assert!(
+            card.left() <= bounds.left()
+                && bounds.right() <= card.right()
+                && card.top() <= bounds.top()
+                && bounds.bottom() <= card.bottom(),
+            "{button} stays within the card: {bounds:?} in {card:?}"
+        );
+    }
+}
+
+#[test]
+fn branch_offers_for_identically_named_repositories_show_different_paths() {
+    use crate::view::toast_host::PromptToast;
+    let mut state = gitcomet_state::model::AppState::test_default();
+    for (id, path) in [(1, "/one/project"), (2, "/two/project")] {
+        let mut repo = repo_with_feature_worktree(RepoId(id));
+        repo.spec.workdir = path.into();
+        state.repos.push(repo);
+        state
+            .force_delete_branch_prompts
+            .push(gitcomet_state::model::ForceDeleteBranchPrompt {
+                generation: id,
+                repo_id: RepoId(id),
+                name: "feature".into(),
+            });
+    }
+    let offers = crate::view::prompt_toasts::force_offer_toasts(&state)
+        .filter_map(|toast| match toast {
+            PromptToast::ForceDeleteBranch(branch) => Some(branch.lead()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(offers.len(), 2);
+    for (offer, repo) in offers.iter().zip(&state.repos) {
+        assert!(
+            offer.contains(
+                crate::view::path_display::home_relative_display(&repo.spec.workdir).as_ref()
+            ),
+            "{offer}"
+        );
+    }
+}
+
+/// The toast shows over any tab, so it says what it removes and from where.
+#[gpui::test]
+fn force_offer_toasts_name_their_target_and_repository(cx: &mut gpui::TestAppContext) {
+    use crate::view::toast_host::PromptToast;
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    let state = Arc::new(gitcomet_state::model::AppState {
+        repos: vec![repo_with_feature_worktree(repo_id)],
+        active_repo: Some(repo_id),
+        force_delete_branch_prompts: vec![gitcomet_state::model::ForceDeleteBranchPrompt {
+            generation: 4,
             repo_id,
-            path: PathBuf::from(FEATURE),
-            delete_branch: Some("feat/x".to_string()),
-            blocker: gitcomet_core::error::WorktreeRemovalBlocker::Submodules,
-        }),
+            name: "feat/unmerged".to_string(),
+        }],
+        force_remove_worktree_prompts: vec![force_removal_prompt(7, repo_id, FEATURE)],
+        ..gitcomet_state::model::AppState::test_default()
+    });
+    cx.update(|_window, app| view.update(app, |this, cx| push_test_state(this, state, cx)));
+    redraw(cx);
+
+    let prompts = cx.update(|_window, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .prompts_for_tests()
+            .to_vec()
+    });
+    let [
+        PromptToast::ForceDeleteBranch(branch),
+        PromptToast::ForceRemoveWorktree(removal),
+    ] = prompts.as_slice()
+    else {
+        panic!("one toast per offer: {prompts:?}");
+    };
+    assert_eq!(
+        branch.lead(),
+        "Git did not delete \u{201c}feat/unmerged\u{201d} in main: it is not fully merged. \
+         Deleting it anyway can lose its commits."
+    );
+    assert_eq!(branch.command(), "git branch -D feat/unmerged");
+    assert_eq!(
+        removal.lead(),
+        "Git did not remove this worktree of main: it has modified or untracked files, \
+         which are lost if you delete it anyway."
+    );
+    assert_eq!(removal.shown_path(), FEATURE);
+    assert_eq!(
+        removal.command(),
+        format!("git worktree remove --force {FEATURE}")
+    );
+    assert!(cx.debug_bounds("force_delete_branch_toast_4").is_some());
+    assert!(cx.debug_bounds("force_remove_worktree_toast_7").is_some());
+}
+
+#[test]
+fn force_offer_commands_keep_each_target_in_one_argument() {
+    use crate::view::toast_host::{ForceDeleteBranchToast, ForceRemoveWorktreeToast};
+    let path = "/work/John's project/checkout ";
+    let removal = ForceRemoveWorktreeToast {
+        prompt: force_removal_prompt(1, RepoId(1), path),
+        repository: "project".into(),
+        status_is_stale: false,
+    };
+    assert_eq!(
+        shlex::split(&removal.command()).unwrap(),
+        ["git", "worktree", "remove", "--force", path]
+    );
+    let name = "topic/it's-good";
+    let branch = ForceDeleteBranchToast {
+        prompt: gitcomet_state::model::ForceDeleteBranchPrompt {
+            generation: 1,
+            repo_id: RepoId(1),
+            name: name.into(),
+        },
+        repository: "project".into(),
+    };
+    assert_eq!(
+        shlex::split(&branch.command()).unwrap(),
+        ["git", "branch", "-D", name]
+    );
+}
+
+/// Each refusal says what Git refused, why, and what forcing it loses, under
+/// a title and a button that name the same action.
+#[test]
+fn force_removal_toast_words_every_refusal() {
+    use crate::view::toast_host::{ForceRemoveWorktreeToast, PromptToast};
+    use gitcomet_core::error::WorktreeRemovalBlocker;
+    let toast = |blocker, delete_branch: Option<&str>| ForceRemoveWorktreeToast {
+        prompt: gitcomet_state::model::ForceRemoveWorktreePrompt {
+            delete_branch: delete_branch.map(str::to_string),
+            blocker,
+            ..force_removal_prompt(1, RepoId(1), FEATURE)
+        },
+        repository: "main".into(),
+        status_is_stale: false,
+    };
+    assert_eq!(PromptToast::FORCE_CONFIRM_LABEL, "Delete anyway");
+
+    let changes = toast(WorktreeRemovalBlocker::Changes, None);
+    assert_eq!(changes.title(), "Delete worktree anyway?");
+    assert_eq!(
+        changes.lead(),
+        "Git did not remove this worktree of main: it has modified or untracked files, \
+         which are lost if you delete it anyway."
     );
 
-    let cancel = cx
-        .debug_bounds("force_remove_worktree_cancel")
-        .expect("cancel is drawn");
-    let go = cx
-        .debug_bounds("force_remove_worktree_go")
-        .expect("Delete anyway is drawn");
-    let width = cx.update(|_window, app| {
-        DIALOG_460_WIDTH.preferred_px(crate::ui_scale::UiScale::from_percent(
-            crate::ui_scale::current(app).percent,
-        ))
+    let submodules = toast(WorktreeRemovalBlocker::Submodules, None);
+    assert_eq!(submodules.title(), "Delete worktree anyway?");
+    assert_eq!(
+        submodules.lead(),
+        "Git did not remove this worktree of main: it has initialized submodules. \
+         Deleting it anyway loses its uncommitted changes and any submodule commits \
+         that exist only in it."
+    );
+
+    let with_branch = toast(WorktreeRemovalBlocker::Changes, Some("feat/x"));
+    assert_eq!(with_branch.title(), "Delete worktree and branch anyway?");
+    assert_eq!(
+        with_branch.lead(),
+        "Git did not remove this worktree of main: it has modified or untracked files, \
+         which are lost if you delete it anyway. Git then tries to delete the local \
+         branch \u{201c}feat/x\u{201d} without forcing it."
+    );
+}
+
+const LONG_WORKTREE: &str = "/tmp/ws/a-rather-long-directory-name-for-linked-worktrees/\
+                             customer-portal-redesign-2026-q4/checkout";
+
+/// A deep worktree path made the card three lines taller: the path and the
+/// command each wrapped. Both are one cut line now, with the whole text a
+/// hover away.
+#[gpui::test]
+fn force_removal_toast_cuts_its_path_and_command_to_one_line(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    let prompt = force_removal_prompt(1, repo_id, LONG_WORKTREE);
+    show_force_removals(&view, cx, repo_with_feature_worktree(repo_id), vec![prompt]);
+
+    let card = force_removal_bounds(cx, "toast", 1);
+    let path = force_removal_bounds(cx, "path", 1);
+    let command = force_removal_bounds(cx, "command", 1);
+    for (name, line) in [("path", path), ("command", command)] {
+        assert!(
+            card.left() <= line.left() && line.right() <= card.right(),
+            "the {name} stays within the card: {line:?} in {card:?}"
+        );
+    }
+    assert_eq!(
+        path.size.height, command.size.height,
+        "the path and the command are one line each"
+    );
+    for (line, full) in [
+        (path, LONG_WORKTREE.to_string()),
+        (
+            command,
+            format!("git worktree remove --force {LONG_WORKTREE}"),
+        ),
+    ] {
+        cx.simulate_mouse_move(line.center(), None, gpui::Modifiers::default());
+        assert_eq!(
+            crate::view::test_support::tooltip_text(cx, &view).as_deref(),
+            Some(full.as_str()),
+            "hovering a cut line shows all of it"
+        );
+    }
+}
+
+/// The toast stack occludes the root's pointer tracking, so a cut line's
+/// tooltip opened wherever the pointer had last been outside the stack: the
+/// window's top-left corner in a fresh window.
+#[gpui::test]
+fn force_offer_tooltip_opens_at_the_hovered_line(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    let prompt = force_removal_prompt(1, repo_id, LONG_WORKTREE);
+    show_force_removals(&view, cx, repo_with_feature_worktree(repo_id), vec![prompt]);
+    let tooltip_host = cx.update(|_window, app| view.read(app).tooltip_host_for_test());
+    cx.update(|_window, app| {
+        tooltip_host.update(app, |host, cx| {
+            host.on_mouse_moved(gpui::point(px(4.0), px(4.0)), cx);
+        });
+    });
+
+    let line = force_removal_bounds(cx, "command", 1).center();
+    cx.simulate_mouse_move(line, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    redraw(cx);
+    let (anchor, text) = cx.update(|_window, app| {
+        let host = tooltip_host.read(app);
+        (host.anchor_for_test(), host.tooltip_text_for_test())
+    });
+    assert_eq!(
+        text.as_deref(),
+        Some(format!("git worktree remove --force {LONG_WORKTREE}").as_str())
+    );
+    assert_eq!(anchor, line, "the tooltip opens at the pointer");
+}
+
+/// Five refused removals in a window too short for them.
+fn show_overflowing_force_removals(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+    Bounds<Pixels>,
+) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    cx.simulate_resize(gpui::size(px(900.0), px(520.0)));
+    redraw(cx);
+    let prompts = (1..=5)
+        .map(|n| force_removal_prompt(n, repo_id, &format!("/tmp/ws/linked-{n}")))
+        .collect();
+    show_force_removals(&view, cx, repo_with_feature_worktree(repo_id), prompts);
+    // The gutter follows the overflow the first frame measured.
+    redraw(cx);
+    let viewport = cx
+        .debug_bounds("force_offer_toasts")
+        .expect("the force offers are drawn");
+    let overflow = cx.update(|_window, app| {
+        let host = view.read(app).toast_host.read(app);
+        host.offer_scroll_for_tests().max_offset().y
     });
     assert!(
-        go.right() - cancel.left() <= width,
-        "the buttons stay within the dialog's {width:?}: {cancel:?} {go:?}"
+        overflow > px(0.0),
+        "five toasts must not fit, or nothing is proven"
     );
+    (view, cx, viewport)
+}
+
+fn force_offer_buttons_in_view(
+    cx: &mut gpui::VisualTestContext,
+    kind: &str,
+    generation: u64,
+) -> bool {
+    let viewport = cx
+        .debug_bounds("force_offer_toasts")
+        .expect("the force offers are drawn");
+    ["go", "cancel"].iter().all(|button| {
+        let selector = format!("force_{kind}_{button}_{generation}");
+        let bounds = cx
+            .debug_bounds(selector.clone().leak())
+            .unwrap_or_else(|| panic!("{selector} must be drawn"));
+        viewport.top() <= bounds.top() && bounds.bottom() <= viewport.bottom()
+    })
+}
+
+/// The stack used to grow to the window's top edge, over the title bar, the
+/// repository tabs and the action bar.
+#[gpui::test]
+fn overflowing_force_offers_stay_below_the_title_and_action_bars(cx: &mut gpui::TestAppContext) {
+    let (_view, cx, viewport) = show_overflowing_force_removals(cx);
+    let action_bar = cx
+        .debug_bounds("action_bar")
+        .expect("the action bar is drawn");
+    assert!(
+        action_bar.bottom() > px(0.0)
+            && action_bar.bottom() <= viewport.top()
+            && viewport.bottom() <= px(520.0),
+        "the offers scroll between the action bar and the window's bottom edge: \
+         {viewport:?} under {action_bar:?}"
+    );
+}
+
+/// Nothing showed that the stack scrolls, or where in it the view is.
+#[gpui::test]
+fn overflowing_force_offers_show_a_scrollbar_beside_the_cards(cx: &mut gpui::TestAppContext) {
+    let (view, cx, viewport) = show_overflowing_force_removals(cx);
+    let scrollbar = cx
+        .debug_bounds("force_offer_scrollbar")
+        .expect("the scrollbar is drawn");
+    assert_eq!(
+        (scrollbar.top(), scrollbar.bottom(), scrollbar.right()),
+        (viewport.top(), viewport.bottom(), viewport.right()),
+        "the scrollbar runs down the scroll area's right edge"
+    );
+    let card = force_removal_bounds(cx, "toast", 5);
+    assert!(
+        card.right() <= scrollbar.left(),
+        "the cards leave the scrollbar its gutter: {card:?} {scrollbar:?}"
+    );
+    let has_thumb = cx.update(|_window, app| {
+        let host = view.read(app).toast_host.read(app);
+        components::Scrollbar::thumb_visible_for_test(
+            host.offer_scroll_for_tests(),
+            viewport.size.height,
+        )
+    });
+    assert!(has_thumb, "an overflowing stack has a thumb to drag");
+}
+
+/// A refusal that arrived below or above the part in view went unseen.
+#[gpui::test]
+fn a_new_force_offer_scrolls_into_view(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _viewport) = show_overflowing_force_removals(cx);
+    assert!(
+        force_offer_buttons_in_view(cx, "remove_worktree", 5),
+        "the last offer added is in view"
+    );
+    assert!(
+        !force_offer_buttons_in_view(cx, "remove_worktree", 1),
+        "the first is scrolled out, or nothing is proven"
+    );
+
+    // A refused branch delete joins the stack at its top.
+    let repo_id = RepoId(1);
+    let state = Arc::new(gitcomet_state::model::AppState {
+        active_repo: Some(repo_id),
+        repos: vec![repo_with_feature_worktree(repo_id)],
+        force_delete_branch_prompts: vec![gitcomet_state::model::ForceDeleteBranchPrompt {
+            generation: 9,
+            repo_id,
+            name: "feat/unmerged".to_string(),
+        }],
+        force_remove_worktree_prompts: (1..=5)
+            .map(|n| force_removal_prompt(n, repo_id, &format!("/tmp/ws/linked-{n}")))
+            .collect(),
+        ..gitcomet_state::model::AppState::test_default()
+    });
+    cx.update(|_window, app| view.update(app, |this, cx| push_test_state(this, state, cx)));
+    redraw(cx);
+    assert!(
+        force_offer_buttons_in_view(cx, "delete_branch", 9),
+        "the new offer is in view"
+    );
+}
+
+/// The scan that would say what a forced removal destroys has not landed.
+/// The view is shown a stale scan while the store keeps the real offer, so a
+/// click that got through would force the removal there.
+#[gpui::test]
+fn a_stale_worktree_status_disables_delete_anyway(cx: &mut gpui::TestAppContext) {
+    let (view, cx, store, repo, repo_id, workdir) =
+        open_store_view(cx, "worktree-force-remove-stale");
+    repo.block_worktree_removal(gitcomet_core::error::WorktreeRemovalBlocker::Changes);
+    let linked = linked_worktree(&repo, &workdir, "feature");
+    let removal = format!("remove:{}", linked.display());
+    request_removal(&view, cx, repo_id, &linked, false);
+    settle(&view, cx, &store, &repo, &removal, 1);
+    let offer = force_removal_offer(&view, cx).expect("the refusal offers to force the removal");
+    let forced = || {
+        repo.actions()
+            .iter()
+            .any(|done| done.starts_with("force-remove:"))
+    };
+
+    let mut stale = (*store.snapshot()).clone();
+    let shown = stale
+        .repos
+        .iter_mut()
+        .find(|repo| repo.id == repo_id)
+        .expect("the repository is open");
+    shown.worktree_dirty = Loadable::Ready(Arc::new(vec![
+        gitcomet_core::domain::WorktreeDirtySummary {
+            path: linked.clone(),
+            modified: 1,
+            ..Default::default()
+        },
+    ]));
+    Arc::make_mut(&mut shown.worktree_status_unknown).insert(linked.clone());
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| push_test_state(this, Arc::new(stale), cx))
+    });
+    redraw(cx);
+    let is_stale = |cx: &mut gpui::VisualTestContext| {
+        force_removal_toasts(&view, cx)
+            .iter()
+            .map(|toast| toast.status_is_stale)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(is_stale(cx), [true]);
+
+    click_force_removal(cx, "go", offer.generation);
+    store
+        .barrier_for_test()
+        .recv()
+        .expect("the store handled what the click sent");
+    assert_eq!(
+        store.snapshot().force_remove_worktree_prompts,
+        std::slice::from_ref(&offer)
+    );
+    assert!(!forced(), "a disabled button forces nothing");
+
+    // A fresh scan enables it again.
+    settle(&view, cx, &store, &repo, &removal, 1);
+    assert_eq!(is_stale(cx), [false]);
+    click_force_removal(cx, "go", offer.generation);
+    super::branch::wait_until("the forced removal", forced);
+}
+
+/// Six refused removals are taller than a small window: the offers scroll,
+/// every one can be brought into view and answered, and the prompt git is
+/// waiting on stays in view below them without scrolling.
+#[gpui::test]
+fn six_force_removals_in_a_small_window_scroll_to_every_action(cx: &mut gpui::TestAppContext) {
+    let (view, cx, store, repo, repo_id, workdir) =
+        open_store_view(cx, "worktree-force-remove-six");
+    let window_size = gpui::size(px(900.0), px(520.0));
+    cx.simulate_resize(window_size);
+    repo.block_worktree_removal(gitcomet_core::error::WorktreeRemovalBlocker::Changes);
+    let linked = (1..=6)
+        .map(|n| {
+            let path = workdir.join(format!("linked-{n}"));
+            std::fs::create_dir_all(&path).expect("create linked worktree directory");
+            let mut tree = worktree("linked", None);
+            tree.path = gitcomet_core::path_utils::canonicalize_or_original(path);
+            tree
+        })
+        .collect::<Vec<_>>();
+    repo.set_worktrees(linked.clone());
+    for tree in &linked {
+        store.dispatch(Msg::RemoveWorktree {
+            repo_id,
+            path: tree.path.clone(),
+            delete_branch: None,
+        });
+    }
+    let offered = || {
+        store
+            .snapshot()
+            .force_remove_worktree_prompts
+            .iter()
+            .map(|prompt| prompt.generation)
+            .collect::<Vec<_>>()
+    };
+    super::branch::wait_until("six refusals", || offered().len() == 6);
+    // The view also shows a passphrase prompt; the store keeps the offers.
+    let mut shown = (*store.snapshot()).clone();
+    shown.auth_prompt = Some(gitcomet_state::model::AuthPromptState {
+        generation: 1,
+        challenge: None,
+        status: gitcomet_state::model::AuthPromptStatus::AwaitingInput,
+        kind: gitcomet_state::model::AuthPromptKind::Passphrase,
+        output: Some("Enter passphrase for key '/home/me/.ssh/id_ed25519':".to_string()),
+        operation: gitcomet_state::model::AuthRetryOperation::Clone {
+            url: "git@example.com:repo.git".to_string(),
+            dest: PathBuf::from("/tmp/repo"),
+        },
+    });
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| push_test_state(this, Arc::new(shown), cx))
+    });
+    redraw(cx);
+    let generations = offered();
+    assert_eq!(
+        force_removal_toasts(&view, cx)
+            .iter()
+            .map(|toast| toast.prompt.generation)
+            .collect::<Vec<_>>(),
+        generations,
+        "one toast per refused removal"
+    );
+
+    let viewport = cx
+        .debug_bounds("force_offer_toasts")
+        .expect("the force offers are drawn");
+    let auth = cx
+        .debug_bounds("auth_prompt_toast")
+        .expect("the passphrase prompt is drawn");
+    assert!(
+        px(0.0) <= viewport.top()
+            && viewport.bottom() <= auth.top()
+            && auth.bottom() <= window_size.height,
+        "the offers scroll above the passphrase prompt, all inside the window: \
+         {viewport:?} {auth:?}"
+    );
+    let confirm = cx
+        .debug_bounds("auth_prompt_confirm")
+        .expect("the passphrase prompt's button is drawn");
+    assert!(
+        auth.top() <= confirm.top() && confirm.bottom() <= auth.bottom(),
+        "its button is in view without scrolling: {confirm:?} in {auth:?}"
+    );
+    let visible = |cx: &mut gpui::VisualTestContext, generation: u64| {
+        ["go", "cancel"].iter().all(|button| {
+            let bounds = force_removal_bounds(cx, button, generation);
+            viewport.top() <= bounds.top() && bounds.bottom() <= viewport.bottom()
+        })
+    };
+    let hidden = generations
+        .iter()
+        .filter(|generation| !visible(cx, **generation))
+        .count();
+    assert!(hidden > 0, "six toasts must not fit, or nothing is proven");
+
+    // The view keeps showing all six; the store answers one per click.
+    let mut left = generations.clone();
+    for generation in generations.into_iter().rev() {
+        let button = force_removal_bounds(cx, "cancel", generation);
+        let delta = if button.bottom() > viewport.bottom() {
+            viewport.bottom() - button.bottom() - px(8.0)
+        } else if button.top() < viewport.top() {
+            viewport.top() - button.top() + px(8.0)
+        } else {
+            px(0.0)
+        };
+        cx.simulate_mouse_move(viewport.center(), None, gpui::Modifiers::default());
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: viewport.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), delta)),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        redraw(cx);
+        assert!(
+            visible(cx, generation),
+            "offer {generation} scrolls into view"
+        );
+        click_force_removal(cx, "cancel", generation);
+        left.retain(|other| *other != generation);
+        super::branch::wait_until("the clicked offer to be answered", || {
+            offered().len() == left.len()
+        });
+        assert_eq!(offered(), left, "only the clicked offer is answered");
+    }
 }
 
 // Driven through the real store: the remove dialog dispatches, the tracked
@@ -1178,14 +1781,16 @@ fn request_removal(
     click(cx, "worktree_remove_go");
 }
 
-fn force_prompt_path(
+/// The one refused removal offered as a toast, if any.
+fn force_removal_offer(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
-) -> Option<PathBuf> {
-    match popover_kind(view, cx) {
-        Some(PopoverKind::ForceRemoveWorktreeConfirm(prompt)) => Some(prompt.path),
-        _ => None,
-    }
+) -> Option<gitcomet_state::model::ForceRemoveWorktreePrompt> {
+    let toasts = force_removal_toasts(view, cx);
+    assert!(toasts.len() <= 1, "{toasts:?}");
+    let offer = toasts.into_iter().next()?.prompt;
+    force_removal_bounds(cx, "toast", offer.generation);
+    Some(offer)
 }
 
 fn error_toast_count(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> usize {
@@ -1207,18 +1812,20 @@ fn force_removal_after_submodule_refusal(cx: &mut gpui::TestAppContext, label: &
         1,
     );
 
+    let offer = force_removal_offer(&view, cx).expect("the refusal offers to force the removal");
     assert_eq!(
-        force_prompt_path(&view, cx),
-        Some(linked.clone()),
-        "the refusal asks to force-remove the worktree the user chose"
+        (&offer.path, offer.delete_branch.as_deref()),
+        (&linked, Some("feat/x")),
+        "the offer is for the worktree and branch the user chose"
     );
+    assert_eq!(popover_kind(&view, cx), None, "the offer opens no dialog");
     assert_eq!(
         error_toast_count(&view, cx),
         0,
         "the prompt replaces the error"
     );
 
-    click(cx, "force_remove_worktree_go");
+    click_force_removal(cx, "go", offer.generation);
     settle(
         &view,
         cx,
@@ -1254,17 +1861,36 @@ fn cancelled_force_removal_removes_nothing_and_asks_again(cx: &mut gpui::TestApp
     let linked = linked_worktree(&repo, &workdir, "feature");
     let removal = format!("remove:{}", linked.display());
 
-    request_removal(&view, cx, repo_id, &linked, false);
+    request_removal(&view, cx, repo_id, &linked, true);
     settle(&view, cx, &store, &repo, &removal, 1);
-    click(cx, "force_remove_worktree_cancel");
-    assert_eq!(popover_kind(&view, cx), None);
+    let first = force_removal_offer(&view, cx).expect("the refusal offers to force the removal");
+    click_force_removal(cx, "cancel", first.generation);
+    super::branch::wait_until("the dismissal", || {
+        store.snapshot().force_remove_worktree_prompts.is_empty()
+    });
+    settle(&view, cx, &store, &repo, &removal, 1);
+    assert_eq!(force_removal_offer(&view, cx), None);
 
     request_removal(&view, cx, repo_id, &linked, false);
     settle(&view, cx, &store, &repo, &removal, 2);
+    let second = force_removal_offer(&view, cx).expect("a second refusal asks again");
+    assert_eq!(second.path, linked);
+    assert_ne!(first.generation, second.generation);
+    assert_eq!(first.delete_branch.as_deref(), Some("feat/x"));
+    assert_eq!(second.delete_branch, None);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.handle_prompt_toast_action(
+                crate::view::toast_host::PromptToastAction::ForceRemoveWorktree(first),
+                cx,
+            );
+        });
+    });
+    store.barrier_for_test().recv().unwrap();
     assert_eq!(
-        force_prompt_path(&view, cx),
-        Some(linked.clone()),
-        "a second refusal asks again"
+        store.snapshot().force_remove_worktree_prompts,
+        [second],
+        "the old answer cannot remove the worktree and its branch"
     );
     assert!(
         !repo
@@ -1357,18 +1983,15 @@ fn removal_checkbox_resets_when_the_dialog_reopens(cx: &mut gpui::TestAppContext
     );
 }
 
-/// A refusal can land while another tab is active; the dialog then waits for
-/// its repository instead of being dropped.
+/// A refusal can land while another tab is active. Its toast shows there
+/// too, naming the repository it is about.
 #[gpui::test]
-fn force_removal_prompt_waits_for_its_repository_tab(cx: &mut gpui::TestAppContext) {
+fn force_removal_toast_shows_over_another_repository_tab(cx: &mut gpui::TestAppContext) {
     let (origin, other) = (RepoId(1), RepoId(2));
     let (view, cx) = open_view(cx, repo_with_feature_worktree(origin), origin);
     let prompt = gitcomet_state::model::ForceRemoveWorktreePrompt {
-        generation: 1,
-        repo_id: origin,
-        path: PathBuf::from(FEATURE),
-        delete_branch: None,
         blocker: gitcomet_core::error::WorktreeRemovalBlocker::Submodules,
+        ..force_removal_prompt(1, origin, FEATURE)
     };
     let state_with_active = |active: RepoId| {
         Arc::new(gitcomet_state::model::AppState {
@@ -1377,27 +2000,32 @@ fn force_removal_prompt_waits_for_its_repository_tab(cx: &mut gpui::TestAppConte
                 opening_repo_state(other, Path::new("/tmp/ws/other")),
             ],
             active_repo: Some(active),
-            force_remove_worktree_prompt: Some(prompt.clone()),
+            force_remove_worktree_prompts: vec![prompt.clone()],
             ..gitcomet_state::model::AppState::test_default()
         })
     };
 
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            push_test_state(this, state_with_active(other), cx)
+    for active in [other, origin] {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                push_test_state(this, state_with_active(active), cx)
+            });
         });
-    });
-    redraw(cx);
-    assert_eq!(popover_kind(&view, cx), None, "not over another repository");
-
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            push_test_state(this, state_with_active(origin), cx)
-        });
-    });
-    redraw(cx);
-    assert_eq!(
-        popover_kind(&view, cx),
-        Some(PopoverKind::ForceRemoveWorktreeConfirm(prompt))
-    );
+        redraw(cx);
+        assert_eq!(popover_kind(&view, cx), None, "the offer opens no dialog");
+        let toasts = force_removal_toasts(&view, cx);
+        let [toast] = toasts.as_slice() else {
+            panic!("one toast while {active:?} is active: {toasts:?}");
+        };
+        assert_eq!(toast.prompt, prompt);
+        assert!(
+            toast
+                .lead()
+                .starts_with("Git did not remove this worktree of main: "),
+            "{}",
+            toast.lead()
+        );
+        assert_eq!(toast.shown_path(), FEATURE);
+        force_removal_bounds(cx, "toast", 1);
+    }
 }

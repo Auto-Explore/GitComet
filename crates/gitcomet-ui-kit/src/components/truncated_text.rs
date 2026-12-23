@@ -24,6 +24,28 @@ use crate::text_truncation::{
 
 pub use crate::text_truncation::PathTruncationAlignmentGroup;
 
+/// The font family each text was last shaped in, for tests: no painted
+/// primitive names its typeface.
+#[cfg(any(test, feature = "test-support"))]
+pub mod shaped_families {
+    use gpui::SharedString;
+    use rustc_hash::FxHashMap;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static SHAPED: RefCell<FxHashMap<SharedString, SharedString>> = RefCell::default();
+    }
+
+    pub(super) fn record(text: &SharedString, family: &SharedString) {
+        SHAPED.with_borrow_mut(|shaped| shaped.insert(text.clone(), family.clone()));
+    }
+
+    /// The family `text` was last shaped in on this thread.
+    pub fn of(text: &str) -> Option<SharedString> {
+        SHAPED.with_borrow(|shaped| shaped.get(text).cloned())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TruncatedTextTooltipMode {
     #[default]
@@ -360,6 +382,10 @@ impl Element for TruncatedTextElement {
         let text_size = self.text_size;
         let font_weight = self.font_weight;
         let font_family = self.font_family.clone();
+        // The typeface is the ancestors', read while their styles are in
+        // force: a layout measured from the window's root runs after they
+        // are gone, and would shape in the window's default face.
+        let inherited = window.text_style();
 
         let layout_id = window.request_measured_layout(
             Default::default(),
@@ -369,6 +395,9 @@ impl Element for TruncatedTextElement {
                     _ => None,
                 });
                 let mut base_style = window.text_style();
+                base_style.font_family = inherited.font_family.clone();
+                base_style.font_features = inherited.font_features.clone();
+                base_style.font_fallbacks = inherited.font_fallbacks.clone();
                 base_style
                     .font_fallbacks
                     .get_or_insert_with(|| crate::font_preferences::current_fallbacks(cx));
@@ -382,6 +411,8 @@ impl Element for TruncatedTextElement {
                 if let Some(font_family) = font_family.as_ref() {
                     base_style.font_family = font_family.clone();
                 }
+                #[cfg(any(test, feature = "test-support"))]
+                shaped_families::record(&text, &base_style.font_family);
                 let line = shape_truncated_line_cached_with_path_anchor(
                     window,
                     cx,
@@ -570,6 +601,40 @@ mod tests {
                         ),
                 )
         }
+    }
+
+    struct FamilyBlock;
+
+    impl Render for FamilyBlock {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .font_family("Ancestor Family")
+                .child(TruncatedText::path("inherits/the/face.rs", px(14.0)).render(cx))
+                .child(
+                    TruncatedText::new("names its own face", px(14.0))
+                        .font_family("Own Family")
+                        .render(cx),
+                )
+        }
+    }
+
+    /// A window's root measures after every ancestor's text style is popped,
+    /// so the face has to be taken while the element is still inside them.
+    #[gpui::test]
+    fn the_ancestors_font_family_reaches_the_shaped_line(cx: &mut gpui::TestAppContext) {
+        let (_view, cx) = cx.add_window_view(|_window, _cx| FamilyBlock);
+        crate::test_support::redraw(cx);
+
+        assert_eq!(
+            shaped_families::of("inherits/the/face.rs").as_deref(),
+            Some("Ancestor Family"),
+            "a path beside ordinary text must share its typeface"
+        );
+        assert_eq!(
+            shaped_families::of("names its own face").as_deref(),
+            Some("Own Family"),
+            "a family set on the text itself still wins"
+        );
     }
 
     struct SizedTextBlock;

@@ -506,6 +506,9 @@ impl GitCometView {
         follow_up_msgs: &mut Vec<Msg>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let window = self.window_handle.window_id();
+        super::close_deletes::settle_worktree_removals(window, &next.worktree_removals, cx);
+        follow_up_msgs.extend(settled_worktree_removals(next));
         let hook_activity_workflow_repo = self
             .hook_activity_workflow_repo_id(cx)
             .or_else(|| self.pending_hook_activity_open.map(|(repo_id, _)| repo_id));
@@ -688,13 +691,6 @@ impl GitCometView {
         if previous.branch_exists_prompt != self.state.branch_exists_prompt {
             self.pending_branch_exists_prompt = self.state.branch_exists_prompt.clone();
         }
-        if previous.force_delete_branch_prompt != self.state.force_delete_branch_prompt {
-            self.pending_force_delete_branch_prompt = self.state.force_delete_branch_prompt.clone();
-        }
-        if previous.force_remove_worktree_prompt != self.state.force_remove_worktree_prompt {
-            self.pending_force_remove_worktree_prompt =
-                self.state.force_remove_worktree_prompt.clone();
-        }
         if previous.unpushed_submodules_prompt != self.state.unpushed_submodules_prompt {
             self.pending_submodule_prompts.unpushed = self.state.unpushed_submodules_prompt.clone();
         }
@@ -705,14 +701,24 @@ impl GitCometView {
             self.pending_submodule_prompts.checkout = self.state.submodule_checkout_prompt.clone();
         }
         if previous.submodule_trust_prompt != self.state.submodule_trust_prompt {
-            self.pending_submodule_prompts.trust = self.state.submodule_trust_prompt.clone();
+            // An open spinner fills in from state without opening a second
+            // dialog after the first one closes.
+            self.pending_submodule_prompts.trust =
+                self.state.submodule_trust_prompt.clone().filter(|prompt| {
+                    !self
+                        .popover_host
+                        .read(cx)
+                        .is_kind_open(&PopoverKind::submodule(
+                            prompt.repo_id,
+                            SubmodulePopoverKind::TrustConfirm,
+                        ))
+                });
         }
         if previous.submodule_trust_check_pending != self.state.submodule_trust_check_pending {
-            // A newly-started check opens the spinner popover on the next render.
-            if self.state.submodule_trust_check_pending.is_some() {
-                self.pending_submodule_prompts.trust_check =
-                    self.state.submodule_trust_check_pending;
-            } else if let Some(prev) = previous.submodule_trust_check_pending.as_ref()
+            // A queued spinner can finish before the current dialog closes.
+            self.pending_submodule_prompts.trust_check = self.state.submodule_trust_check_pending;
+            if self.state.submodule_trust_check_pending.is_none()
+                && let Some(prev) = previous.submodule_trust_check_pending.as_ref()
                 && self.state.submodule_trust_prompt.is_none()
             {
                 // The check resolved without a prompt (silent proceed or error),
@@ -908,7 +914,7 @@ impl GitCometView {
         self.sync_pending_prompts(&previous, cx);
         if prev_had_repos && self.state.repos.is_empty() {
             self.popover_host
-                .update(cx, |host, cx| host.close_popover(cx));
+                .update(cx, |host, cx| host.close_popover_without_repositories(cx));
             self.open_repo_panel = false;
         }
         // The rail's git-annex icon comes and goes with the active repository.
@@ -936,12 +942,13 @@ impl GitCometView {
     }
 }
 
-/// Whether a prompt the next render opens came, went or changed.
+/// Whether a prompt the next render opens or shows as a toast came, went or
+/// changed.
 fn prompts_changed(previous: &AppState, next: &AppState) -> bool {
+    use super::prompt_toasts::force_offer_toasts;
     previous.auth_prompt != next.auth_prompt
         || previous.branch_exists_prompt != next.branch_exists_prompt
-        || previous.force_delete_branch_prompt != next.force_delete_branch_prompt
-        || previous.force_remove_worktree_prompt != next.force_remove_worktree_prompt
+        || force_offer_toasts(previous).ne(force_offer_toasts(next))
         || previous.unpushed_submodules_prompt != next.unpushed_submodules_prompt
         || previous.linked_push_prompt != next.linked_push_prompt
         || previous.submodule_checkout_prompt != next.submodule_checkout_prompt
@@ -1015,6 +1022,18 @@ fn canvas_requested(prev: &AppState, next: &AppState) -> bool {
             .map(|repo| repo.navigation.canvas_requests)
     };
     matches!((requests(prev), requests(next)), (Some(prev), Some(next)) if prev != next)
+}
+
+/// Settled removal records are read once and then dropped from the store.
+fn settled_worktree_removals(state: &AppState) -> Option<Msg> {
+    let settled: Vec<u64> = state
+        .worktree_removals
+        .records
+        .iter()
+        .filter(|record| record.status != gitcomet_state::model::WorktreeRemovalStatus::Running)
+        .map(|record| record.id)
+        .collect();
+    (!settled.is_empty()).then_some(Msg::AcknowledgeWorktreeRemovals(settled))
 }
 
 #[cfg(test)]
@@ -1162,6 +1181,57 @@ mod tests {
                 &next
             ),
             vec![PathBuf::from("/tmp/repo-new")]
+        );
+    }
+
+    /// The removal toast's button follows its worktree's status, so the root
+    /// has to render again when only that status changed.
+    #[test]
+    fn a_force_removal_offer_follows_its_worktree_status() {
+        let path = std::path::PathBuf::from("/tmp/ws/feature");
+        let mut repo = RepoState::new_opening(
+            RepoId(1),
+            gitcomet_core::domain::RepoSpec {
+                workdir: "/tmp/ws/main".into(),
+            },
+        );
+        repo.worktree_dirty = Loadable::Ready(Arc::new(vec![
+            gitcomet_core::domain::WorktreeDirtySummary {
+                path: path.clone(),
+                modified: 1,
+                ..Default::default()
+            },
+        ]));
+        let mut stale_repo = repo.clone();
+        Arc::make_mut(&mut stale_repo.worktree_status_unknown).insert(path.clone());
+        let state = |repo: &RepoState, offered: bool| AppState {
+            repos: vec![repo.clone()],
+            force_remove_worktree_prompts: offered
+                .then(|| gitcomet_state::model::ForceRemoveWorktreePrompt {
+                    generation: 1,
+                    repo_id: RepoId(1),
+                    path: path.clone(),
+                    delete_branch: None,
+                    blocker: gitcomet_core::error::WorktreeRemovalBlocker::Changes,
+                })
+                .into_iter()
+                .collect(),
+            ..AppState::test_default()
+        };
+
+        assert!(prompts_changed(
+            &state(&repo, true),
+            &state(&stale_repo, true)
+        ));
+        assert!(prompts_changed(
+            &state(&stale_repo, true),
+            &state(&repo, true)
+        ));
+        assert!(prompts_changed(&state(&repo, false), &state(&repo, true)));
+        assert!(!prompts_changed(&state(&repo, true), &state(&repo, true)));
+        assert!(
+            !prompts_changed(&state(&repo, false), &state(&stale_repo, false)),
+            "no offer shows the status"
         );
     }
 }

@@ -1218,6 +1218,50 @@ impl PopoverHost {
         self.popover.is_some()
     }
 
+    /// Whether `kind` may not open now. This is the one place that decides
+    /// what replaces a close confirmation: only another one does.
+    fn refuses_popover(&mut self, kind: &PopoverKind, cx: &mut gpui::Context<Self>) -> bool {
+        if self.showing_close_confirmation() && !popover_is_close_confirmation(kind) {
+            // An extension dialog or menu registered for this open is never
+            // shown: dropping it tells its extension, as when one is displaced.
+            self.extension_dialog = None;
+            return true;
+        }
+        let Some(reason) = self.popover_unavailable_reason(kind) else {
+            return false;
+        };
+        self.explain_unavailable(reason, cx);
+        true
+    }
+
+    /// Whether a close confirmation is the popover on screen.
+    pub(in crate::view) fn showing_close_confirmation(&self) -> bool {
+        self.popover
+            .as_ref()
+            .is_some_and(popover_is_close_confirmation)
+    }
+
+    /// Whether the delete-in-progress dialog is the popover on screen.
+    pub(in crate::view) fn showing_close_deletes(&self) -> bool {
+        matches!(self.popover, Some(PopoverKind::CloseDeletesConfirm))
+    }
+
+    /// Whether `root` is the window root this host draws for.
+    pub(in crate::view) fn belongs_to(&self, root: &WeakEntity<GitCometView>) -> bool {
+        self.root_view == *root
+    }
+
+    /// The last repository tab closed: nothing a popover acts on is left,
+    /// except for a close confirmation, whose question still stands.
+    pub(in crate::view) fn close_popover_without_repositories(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.showing_close_confirmation() {
+            self.close_popover(cx);
+        }
+    }
+
     /// The file-operation dialog on screen, if any.
     pub(in crate::view) fn open_filesystem_prompt_id(&self) -> Option<u64> {
         self.popover.as_ref().and_then(filesystem_prompt_id)
@@ -1370,7 +1414,7 @@ impl PopoverHost {
     fn close_popover_with_resolution(&mut self, resolved: bool, cx: &mut gpui::Context<Self>) {
         self.stash_prompt = None;
         if !resolved {
-            self.dismiss_open_force_prompt();
+            self.dismiss_open_state_prompt();
         }
         if let Some(PopoverKind::Repo {
             repo_id,
@@ -1391,10 +1435,17 @@ impl PopoverHost {
             Some(PopoverKind::CloseGuardConfirm(prompt)) => {
                 matches!(prompt.action, TerminalShutdownAction::QuitApp)
             }
+            Some(PopoverKind::CloseDeletesConfirm) => {
+                crate::view::close_deletes::closes_application(cx)
+            }
             _ => false,
         };
         if !resolved && application_close {
             crate::app::cancel_pending_restart(cx);
+        }
+        // A close prompt dismissed unanswered ends its attempt's approval.
+        if !resolved && let Some(kind) = self.popover.as_ref() {
+            crate::view::close_deletes::close_prompt_dismissed(kind, &self.root_view, cx);
         }
         let dismissing_unsaved_prompt = self.showing_unsaved_file_edits_prompt();
         let dismissed_filesystem_prompt = self.open_filesystem_prompt_id();
@@ -1513,10 +1564,16 @@ impl PopoverHost {
         self.popover.is_some()
     }
 
-    pub(in crate::view) fn has_anchored_overlay(&self) -> bool {
+    fn has_anchored_overlay(&self) -> bool {
         self.is_open()
             && (self.picker_row_menu.is_some()
                 || !matches!(self.popover_anchor, Some(PopoverAnchor::Centered)))
+    }
+
+    /// Anchored popovers cover the toasts; so does a close confirmation,
+    /// wherever it sits, so its scrim dims them and takes their clicks.
+    pub(in crate::view) fn paints_above_toasts(&self) -> bool {
+        self.has_anchored_overlay() || self.showing_close_confirmation()
     }
 
     /// A form the user fills in. Escape dismisses it through
@@ -1560,14 +1617,9 @@ impl PopoverHost {
         ) || self.popover.as_ref().is_some_and(popover_is_confirm_dialog)
     }
 
-    /// A force prompt lives in shared state and must be dismissed there too,
-    /// or the same refusal could not offer it again.
-    fn dismiss_open_force_prompt(&self) {
-        if let Some(PopoverKind::ForceRemoveWorktreeConfirm(prompt)) = self.popover.as_ref() {
-            self.store.dispatch(Msg::DismissForceRemoveWorktreePrompt {
-                prompt: prompt.clone(),
-            });
-        }
+    /// A submodule or linked-push prompt lives in shared state: closing its
+    /// dialog unanswered dismisses it there, or it could not be offered again.
+    fn dismiss_open_state_prompt(&self) {
         if let Some(PopoverKind::UnpushedSubmodulesConfirm(prompt)) = self.popover.as_ref() {
             self.store.dispatch(Msg::DismissUnpushedSubmodulesPrompt {
                 prompt: prompt.clone(),
@@ -1582,11 +1634,6 @@ impl PopoverHost {
         }
         if let Some(PopoverKind::SubmoduleCheckoutConfirm(prompt)) = self.popover.as_ref() {
             self.store.dispatch(Msg::DismissSubmoduleCheckoutPrompt {
-                prompt: prompt.clone(),
-            });
-        }
-        if let Some(PopoverKind::ForceDeleteBranchConfirm(prompt)) = self.popover.as_ref() {
-            self.store.dispatch(Msg::DismissForceDeleteBranchPrompt {
                 prompt: prompt.clone(),
             });
         }
@@ -1844,8 +1891,7 @@ impl PopoverHost {
             markdown_image_approval,
             mut menu,
         } = kind.into();
-        if let Some(reason) = self.popover_unavailable_reason(&kind) {
-            self.explain_unavailable(reason, cx);
+        if self.refuses_popover(&kind, cx) {
             return;
         }
         self.focus_return = focus_return;
@@ -1865,7 +1911,7 @@ impl PopoverHost {
         // collision cannot emit a fresh prompt later.
         if self.popover.as_ref() != Some(&kind) {
             self.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
-            self.dismiss_open_force_prompt();
+            self.dismiss_open_state_prompt();
             // An extension's dialog this popover does not show is gone, and
             // its extension is told.
             if self.extension_dialog.as_ref().is_some_and(
@@ -2004,7 +2050,7 @@ impl PopoverHost {
         } else {
             match &kind {
                 PopoverKind::KeyboardShortcuts => keyboard_shortcuts::open(self, window, cx),
-                PopoverKind::CloseRepoGroupConfirm(_) => {
+                PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm => {
                     self.picker_prompt_scroll.set_offset(Default::default());
                     window.focus(self.tab_scope.container(), cx);
                 }

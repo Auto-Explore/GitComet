@@ -42,13 +42,13 @@ fn has_pending_continuation(state: &AppState, repo_id: RepoId) -> bool {
             .as_ref()
             .is_some_and(|prompt| prompt.repo_id == repo_id)
         || state
-            .force_delete_branch_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.repo_id == repo_id)
+            .force_delete_branch_prompts
+            .iter()
+            .any(|prompt| prompt.repo_id == repo_id)
         || state
-            .force_remove_worktree_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.repo_id == repo_id)
+            .force_remove_worktree_prompts
+            .iter()
+            .any(|prompt| prompt.repo_id == repo_id)
         || state
             .unpushed_submodules_prompt
             .as_ref()

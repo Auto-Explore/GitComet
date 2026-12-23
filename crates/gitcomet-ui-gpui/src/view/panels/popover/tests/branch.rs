@@ -742,29 +742,70 @@ pub(super) fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn wait_for_force_delete_prompt(
+/// Waits for the refusal of `name` and returns the offer its toast shows.
+fn wait_for_force_delete_offer(
     store: &AppStore,
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     name: &str,
-) {
-    wait_until("the force-delete prompt", || {
+) -> gitcomet_state::model::ForceDeleteBranchPrompt {
+    wait_until("the force-delete offer", || {
         store
             .snapshot()
-            .force_delete_branch_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.name == name)
+            .force_delete_branch_prompts
+            .iter()
+            .any(|prompt| prompt.name == name)
     });
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            crate::view::test_support::sync_store_snapshot(this, cx)
-        });
+    sync_force_delete_offers(view, cx)
+        .into_iter()
+        .find(|prompt| prompt.name == name)
+        .expect("the offer is a toast")
+}
+
+/// Shows the store's state in the view and returns the offers drawn as toasts.
+fn sync_force_delete_offers(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<gitcomet_state::model::ForceDeleteBranchPrompt> {
+    use crate::view::toast_host::PromptToast;
+    crate::view::test_support::redraw_from_store(view, cx);
+    let offers = cx.update(|_window, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .prompts_for_tests()
+            .iter()
+            .filter_map(|prompt| match prompt {
+                PromptToast::ForceDeleteBranch(toast) => Some(toast.prompt.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
     });
-    crate::view::test_support::redraw(cx);
+    for offer in &offers {
+        let card = format!("force_delete_branch_toast_{}", offer.generation);
+        assert!(cx.debug_bounds(card.leak()).is_some(), "{offer:?} is drawn");
+    }
+    offers
+}
+
+fn click_force_delete_button(
+    cx: &mut gpui::VisualTestContext,
+    button: &str,
+    offer: &gitcomet_state::model::ForceDeleteBranchPrompt,
+) {
+    let selector = format!("force_delete_branch_{button}_{}", offer.generation);
+    click_debug_selector(cx, selector.leak());
+}
+
+fn forced_deletes(repo: &TrackingRepo) -> Vec<String> {
+    repo.actions()
+        .into_iter()
+        .filter(|done| done.starts_with("force-delete-branch:"))
+        .collect()
 }
 
 /// The refusal is recognised from repository state, so no message text is
-/// read: the dialog replaces the error, a cancel forces nothing, and the next
+/// read: the toast replaces the error, a cancel forces nothing, and the next
 /// refusal asks again.
 #[gpui::test]
 fn unmerged_branch_offers_force_delete(cx: &mut gpui::TestAppContext) {
@@ -777,14 +818,6 @@ fn unmerged_branch_offers_force_delete(cx: &mut gpui::TestAppContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
-    let popover = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| {
-            view.read(app)
-                .popover_host
-                .read(app)
-                .popover_kind_for_tests()
-        })
-    };
     let delete = || {
         store.dispatch(Msg::DeleteBranch {
             repo_id,
@@ -793,32 +826,105 @@ fn unmerged_branch_offers_force_delete(cx: &mut gpui::TestAppContext) {
     };
 
     delete();
-    wait_for_force_delete_prompt(&store, &view, cx, "feature");
-    assert!(matches!(
-        popover(cx),
-        Some(PopoverKind::ForceDeleteBranchConfirm(prompt)) if prompt.name == "feature"
-    ));
-    click_debug_selector(cx, "force_delete_branch_cancel");
-    wait_until("the dismissal", || {
-        store.snapshot().force_delete_branch_prompt.is_none()
+    let first = wait_for_force_delete_offer(&store, &view, cx, "feature");
+    cx.update(|_window, app| {
+        let view = view.read(app);
+        assert_eq!(
+            view.popover_host.read(app).popover_kind_for_tests(),
+            None,
+            "the offer opens no dialog"
+        );
+        assert!(
+            view.toast_host.read(app).error_notices().is_empty(),
+            "the offer replaces the error"
+        );
     });
+    click_force_delete_button(cx, "cancel", &first);
+    wait_until("the dismissal", || {
+        store.snapshot().force_delete_branch_prompts.is_empty()
+    });
+    assert_eq!(sync_force_delete_offers(&view, cx), []);
 
     delete();
-    wait_for_force_delete_prompt(&store, &view, cx, "feature");
-    click_debug_selector(cx, "force_delete_branch_go");
-    wait_until("the forced delete", || {
-        repo.actions()
-            .iter()
-            .any(|done| done == "force-delete-branch:feature")
+    let second = wait_for_force_delete_offer(&store, &view, cx, "feature");
+    assert_ne!(first, second, "the next refusal asks again");
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.handle_prompt_toast_action(
+                crate::view::toast_host::PromptToastAction::ForceDeleteBranch(first),
+                cx,
+            );
+        });
     });
+    store.barrier_for_test().recv().unwrap();
     assert_eq!(
-        repo.actions()
-            .iter()
-            .filter(|done| done.as_str() == "force-delete-branch:feature")
-            .count(),
-        1,
-        "only the confirmed prompt forces"
+        store.snapshot().force_delete_branch_prompts,
+        std::slice::from_ref(&second),
+        "a delayed click on the earlier offer cannot answer its replacement"
     );
+    assert!(forced_deletes(&repo).is_empty());
+    click_force_delete_button(cx, "go", &second);
+    wait_until("the forced delete", || !forced_deletes(&repo).is_empty());
+    assert_eq!(
+        forced_deletes(&repo),
+        ["force-delete-branch:feature"],
+        "only the confirmed offer forces"
+    );
+    wait_until("the answered offer to go", || {
+        store.snapshot().force_delete_branch_prompts.is_empty()
+    });
+    assert_eq!(sync_force_delete_offers(&view, cx), []);
+}
+
+/// One slot used to hold the offer, so a second refusal dropped the first.
+#[gpui::test]
+fn two_refused_branches_each_keep_a_toast_that_acts_on_its_own_branch(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _workdir) = create_tracking_store("force-delete-two");
+    repo.add_unmerged_branch("one");
+    repo.add_unmerged_branch("two");
+    let repo_id = store.snapshot().active_repo.expect("expected active repo");
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    // One at a time: refusals of deletes sent together land in either order.
+    let mut refuse = |name: &str| {
+        store.dispatch(Msg::DeleteBranch {
+            repo_id,
+            name: name.to_string(),
+        });
+        wait_for_force_delete_offer(&store, &view, cx, name)
+    };
+    let one = refuse("one");
+    let two = refuse("two");
+    assert_eq!(
+        sync_force_delete_offers(&view, cx),
+        [one.clone(), two.clone()]
+    );
+
+    // The first toast's button, with the second toast below it.
+    click_force_delete_button(cx, "go", &one);
+    wait_until("the forced delete", || !forced_deletes(&repo).is_empty());
+    wait_until("the answered offer to go", || {
+        store.snapshot().force_delete_branch_prompts.len() == 1
+    });
+    assert_eq!(forced_deletes(&repo), ["force-delete-branch:one"]);
+    assert_eq!(
+        sync_force_delete_offers(&view, cx),
+        std::slice::from_ref(&two),
+        "the other branch's toast stays"
+    );
+
+    click_force_delete_button(cx, "cancel", &two);
+    wait_until("the dismissal", || {
+        store.snapshot().force_delete_branch_prompts.is_empty()
+    });
+    assert_eq!(sync_force_delete_offers(&view, cx), []);
+    assert_eq!(forced_deletes(&repo), ["force-delete-branch:one"]);
 }
 
 fn wait_for_branch_exists_prompt(

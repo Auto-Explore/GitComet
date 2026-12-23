@@ -57,7 +57,6 @@ pub(super) fn target_changed(
                     | WorktreePopoverKind::RemoveConfirm { path, .. },
                 ),
         }) => (*repo_id, path),
-        Some(PopoverKind::ForceRemoveWorktreeConfirm(prompt)) => (prompt.repo_id, &prompt.path),
         _ => return false,
     };
     let head = |state: &AppState| WorktreeHead::at(state, repo_id, path);
