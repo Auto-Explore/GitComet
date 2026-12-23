@@ -774,3 +774,57 @@ fn a_tab_selected_while_its_folder_was_gone_opens_once_the_folder_is_back() {
     });
     shut_down(&store);
 }
+
+#[test]
+fn a_manual_fetch_updates_a_sibling_worktree_tab_that_was_never_selected() {
+    let (temp, _, clone, _) = remote_fixture();
+    let linked = clone.with_file_name("linked");
+    git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--track",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+            "origin/main",
+        ],
+    );
+    let _session = crate::session::push_test_session_file_path_override(Some(
+        temp.path().join("session.json"),
+    ));
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let (store, events) = AppStore::new_test(backend);
+    restore_without_automatic_fetch(&store, &[&clone, &linked]);
+    wait_for_store(&store, &events, |state| {
+        behind_count(state, &linked) == Some(0)
+            && state
+                .repos
+                .iter()
+                .any(|repo| repo.spec.workdir == clone && matches!(repo.open, Loadable::Ready(())))
+    });
+    let repo_id = store
+        .snapshot()
+        .repos
+        .iter()
+        .find(|repo| repo.spec.workdir == clone)
+        .unwrap()
+        .id;
+
+    store.dispatch(Msg::Fetch(FetchMsg::All { repo_id }));
+
+    wait_for_store(&store, &events, |state| {
+        behind_count(state, &linked) == Some(1)
+    });
+    let state = store.snapshot();
+    let sibling = state
+        .repos
+        .iter()
+        .find(|repo| repo.spec.workdir == linked)
+        .unwrap();
+    assert!(matches!(sibling.open, Loadable::NotLoaded));
+    drop(state);
+    shut_down(&store);
+}

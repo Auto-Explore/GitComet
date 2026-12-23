@@ -285,7 +285,7 @@ impl WorkerLoopContext<'_> {
                 repo.id.hash(&mut inputs);
                 repo.lifetime_id().hash(&mut inputs);
                 repo.spec.workdir.hash(&mut inputs);
-                repo.common_dir.hash(&mut inputs);
+                repo.opened_or_swept_common_dir().hash(&mut inputs);
                 repos
                     .repository(&repo.id)
                     .map(|repository| Arc::as_ptr(repository).cast::<()>())
@@ -303,7 +303,9 @@ impl WorkerLoopContext<'_> {
                     repo_id: repo.id,
                     lifetime: repo.lifetime_id(),
                     workdir: repo.spec.workdir.clone(),
-                    common_dir: repo.common_dir.as_ref().map(|path| path.to_path_buf()),
+                    common_dir: repo
+                        .opened_or_swept_common_dir()
+                        .map(std::path::Path::to_path_buf),
                     repository: repos.repository(&repo.id).cloned(),
                     active: state.active_repo == Some(repo.id),
                     needs_refresh: repo.needs_auto_fetch_refresh(),
