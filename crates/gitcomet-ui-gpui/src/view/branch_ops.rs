@@ -40,8 +40,12 @@ fn other_branch<'a>(repo: &'a RepoState, name: &str) -> Offer<&'a Branch> {
     if repo.branches.ready().is_none() {
         return Err(REPOSITORY_LOADING_REASON.into());
     }
-    if !repo.is_bare() && repo.head_branch.ready().is_some_and(|head| head == name) {
-        return Err(CURRENT_BRANCH.into());
+    if !repo.is_bare() {
+        match repo.head_branch.ready() {
+            None => return Err(REPOSITORY_LOADING_REASON.into()),
+            Some(head) if head == name => return Err(CURRENT_BRANCH.into()),
+            Some(_) => {}
+        }
     }
     repo.local_branch(name)
         .ok_or_else(|| format!("The branch {name} no longer exists.").into())

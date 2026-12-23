@@ -5,7 +5,7 @@ use super::{
     FILE_BROWSER_UNSAVED_SECTION_KEY, FileBrowserVisibleRow, FileEntry, FileEntryKind, FontWeight,
     FxHashSet, Loadable, MouseButton, Msg, PathBuf, PopoverKind, Range, Rc, RepoState,
     SharedString, SidebarPaneView, TextSearchMatcher, UnsavedFileRowCtx, Window, branch_sidebar,
-    components, controls, div, explorer_operations, file_browser_row_label_color, file_icons,
+    components, controls, div, drag, explorer_operations, file_browser_row_label_color, file_icons,
     file_search_highlight_ranges, file_search_matches, px, restrict_scroll_to_vertical_axis,
     selected_row_bg, sidebar_list_row_height, ui_scale, uniform_list, unsaved_file_row, with_alpha,
 };
@@ -895,14 +895,14 @@ impl SidebarPaneView {
                         .when(drop_region.contains(&ix), |row| {
                             let first = ix == drop_region.start;
                             let last = ix + 1 == drop_region.end;
-                            let color = theme.colors.accent.foreground;
-                            row.relative().bg(with_alpha(color, 0.16)).child(
+                            let outline = drag::drop_outline(theme);
+                            row.relative().bg(drag::drop_fill(theme)).child(
                                 gpui::canvas(
                                     |_, _, _| {},
                                     move |bounds, _, window, _| {
                                         window.paint_quad(
                                             gpui::PaintQuad::new(bounds)
-                                                .border_color(with_alpha(color, 0.7))
+                                                .border_color(outline)
                                                 .border_widths(gpui::Edges {
                                                     top: px(if first { 1.0 } else { 0.0 }),
                                                     bottom: px(if last { 1.0 } else { 0.0 }),

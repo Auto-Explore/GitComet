@@ -112,10 +112,7 @@ impl Sidebar {
     fn outlined(&self, cx: &mut gpui::VisualTestContext) -> Vec<gpui::Bounds<Pixels>> {
         cx.update(|window, app| {
             let theme = AppTheme::current(app);
-            let fill = composite_over(
-                theme.colors.sidebar.background,
-                with_alpha(theme.colors.accent.foreground, 0.16),
-            );
+            let fill = composite_over(theme.colors.sidebar.background, drag::drop_fill(theme));
             let scale = window.scale_factor();
             let drop = window
                 .painted_quads()
@@ -169,6 +166,20 @@ fn dropping_a_branch_on_another_opens_the_menu_there_and_runs_nothing(
     let (feature, main) = (local("feature"), local("main"));
     let start = sidebar.row(cx, &feature).center();
     let over = sidebar.row(cx, &main);
+    let marked = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let pane = sidebar.pane.read(app);
+            pane.active_context_menu_invoker.clone()
+        })
+    };
+    cx.simulate_mouse_down(over.center(), MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(over.center(), MouseButton::Right, Default::default());
+    test_support::redraw(cx);
+    let own_menu = marked(cx);
+    assert!(own_menu.is_some());
+    cx.simulate_keystrokes("escape");
+    test_support::redraw(cx);
+    assert_eq!(marked(cx), None);
 
     drag_from(cx, start);
     assert!(sidebar.outlined(cx).is_empty(), "not on itself");
@@ -178,6 +189,7 @@ fn dropping_a_branch_on_another_opens_the_menu_there_and_runs_nothing(
     release(cx, over.center());
 
     assert_eq!(sidebar.popover(cx), drop_menu(feature, main));
+    assert_eq!(marked(cx), own_menu, "the row shows whose menu is open");
     assert!(sidebar.outlined(cx).is_empty());
     assert!(cx.debug_bounds("branch_drag_preview").is_none());
     let menu = cx.debug_bounds("context_menu_merge").unwrap();
