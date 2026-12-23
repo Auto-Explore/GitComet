@@ -9,6 +9,7 @@ use gitcomet_core::domain::Upstream;
 mod activate;
 mod annex;
 mod branch;
+mod branch_drop;
 mod branch_group;
 mod branch_section;
 mod browse_history;
@@ -67,7 +68,7 @@ mod worktree_section;
 
 fn branch_op_entry(
     repo_id: RepoId,
-    label: &'static str,
+    label: impl Into<SharedString>,
     icon: &'static str,
     offer: crate::view::branch_ops::Offer<gitcomet_state::msg::BranchOp>,
 ) -> ContextMenuItem {
@@ -895,6 +896,7 @@ impl PopoverHost {
             PopoverKind::BranchMenu { repo_id, target } => {
                 Some(branch::model(self, *repo_id, target))
             }
+            PopoverKind::BranchDropMenu(drop) => Some(branch_drop::model(&self.state, drop)),
             PopoverKind::BranchSectionMenu { repo_id, section } => {
                 Some(branch_section::model(self, *repo_id, *section))
             }

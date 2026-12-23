@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_core::domain::Upstream;
 use gitcomet_extension_api::RefMenuTarget;
 use gitcomet_state::msg::BranchOp;
+use std::path::PathBuf;
 
 pub(super) fn model(
     this: &PopoverHost,
@@ -20,18 +21,28 @@ pub(super) fn worktree_submenu(
     build_menu(this, repo_id, &BranchMenuTarget::local(name), Some(path))
 }
 
-fn branch_entry(
+pub(super) fn branch_entry(
     label: impl Into<SharedString>,
     icon: &'static str,
-    disabled_reason: Option<&'static str>,
+    disabled_reason: Option<SharedString>,
     action: ContextMenuAction,
 ) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: label.into(),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled_reason: disabled_reason.map(Into::into),
+        disabled_reason,
         action: Box::new(action),
+    }
+}
+
+/// The branch as a revision argument, kept distinct from its display name. A
+/// local branch can itself be named refs/heads/x, and a custom fetch refspec
+/// can rename a remote-tracking ref. Pull and delete use the original names.
+pub(super) fn revision(target: &BranchMenuTarget, tip: Option<&CommitId>) -> Option<String> {
+    match target {
+        BranchMenuTarget::Local { name } => Some(format!("refs/heads/{name}")),
+        BranchMenuTarget::Remote { .. } => tip.map(|id| id.as_ref().to_owned()),
     }
 }
 
@@ -44,13 +55,7 @@ fn build_menu(
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let name = target.display_name();
     let tip = repo.and_then(|repo| crate::view::rows::sidebar::branch_commit_id(repo, target));
-    // Keep revision arguments distinct from display names. A local branch
-    // can itself be named refs/heads/x, and a custom fetch refspec can
-    // rename a remote-tracking ref. Pull and delete use the original names.
-    let reference = match target {
-        BranchMenuTarget::Local { .. } => Some(format!("refs/heads/{name}")),
-        BranchMenuTarget::Remote { .. } => tip.as_ref().map(|id| id.as_ref().to_owned()),
-    };
+    let reference = revision(target, tip.as_ref());
     let (header, checkout) = match target {
         BranchMenuTarget::Local { name } => (
             "Local branch",
@@ -151,7 +156,7 @@ fn build_menu(
                 "Delete branch",
                 "icons/trash.svg",
                 is_current
-                    .then_some("Switch to another branch before deleting the current branch."),
+                    .then(|| "Switch to another branch before deleting the current branch.".into()),
                 ContextMenuAction::DeleteBranch {
                     repo_id,
                     name: name.to_string(),
@@ -222,23 +227,16 @@ fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextM
         ("Fast-forward to upstream", false),
         ("Fetch and fast-forward", true),
     ] {
-        let offer = branch_ops::fast_forward(repo, name, fetch);
+        let (entry, worktree) = fast_forward_entry(repo, name, label, fetch);
         let mut detail = upstream.as_ref().map_or_else(
             || format!("No upstream for {name}"),
-            |source| format!("{source} → {name}"),
+            |upstream| format!("{upstream} → {name}"),
         );
-        if let Ok(request) = &offer
-            && let Some(path) = &request.expected_worktree
-        {
-            detail.push_str(&format!(" · Updates {}", path.display()));
+        if let Some(worktree) = worktree {
+            detail.push_str(&format!(" · Updates {}", worktree.display()));
         }
         details.insert(items.len(), detail.into());
-        items.push(branch_op_entry(
-            repo_id,
-            label,
-            "icons/arrow_down.svg",
-            offer.map(BranchOp::FastForward),
-        ));
+        items.push(entry);
     }
     let destination = upstream.map_or_else(
         || format!("Choose a destination for {name}…"),
@@ -285,6 +283,65 @@ fn branch_update_menu(repo_id: RepoId, repo: &RepoState, name: &str) -> ContextM
     )
 }
 
+/// The entry, and the worktree whose files change with it: the one that has
+/// the branch checked out.
+pub(super) fn fast_forward_entry(
+    repo: &RepoState,
+    name: &str,
+    label: impl Into<SharedString>,
+    fetch: bool,
+) -> (ContextMenuItem, Option<PathBuf>) {
+    let offer = crate::view::branch_ops::fast_forward(repo, name, fetch);
+    let worktree = offer
+        .as_ref()
+        .ok()
+        .and_then(|request| request.expected_worktree.clone());
+    let entry = branch_op_entry(
+        repo.id,
+        label,
+        "icons/arrow_down.svg",
+        offer.map(BranchOp::FastForward),
+    );
+    (entry, worktree)
+}
+
+/// The three ways to merge `reference`, under the menu's own labels.
+pub(super) fn merge_entries(
+    repo_id: RepoId,
+    reference: &str,
+    [merge, no_fast_forward, squash]: [&'static str; 3],
+    blocker: Option<SharedString>,
+) -> [ContextMenuItem; 3] {
+    let merge_ref = |fast_forward| ContextMenuAction::MergeRef {
+        repo_id,
+        reference: reference.to_owned(),
+        fast_forward,
+    };
+    [
+        branch_entry(
+            merge,
+            "icons/swap.svg",
+            blocker.clone(),
+            merge_ref(MergeFastForward::Allow),
+        ),
+        branch_entry(
+            no_fast_forward,
+            "icons/swap.svg",
+            blocker.clone(),
+            merge_ref(MergeFastForward::Never),
+        ),
+        branch_entry(
+            squash,
+            "icons/arrow_right.svg",
+            blocker,
+            ContextMenuAction::SquashRef {
+                repo_id,
+                reference: reference.to_owned(),
+            },
+        ),
+    ]
+}
+
 /// Actions that bring the selected branch into the checked-out one.
 fn push_integration_entries(
     items: &mut Vec<ContextMenuItem>,
@@ -303,7 +360,7 @@ fn push_integration_entries(
     items.push(branch_entry(
         "Pull into current",
         "icons/arrow_down.svg",
-        pull_blocker,
+        pull_blocker.map(Into::into),
         ContextMenuAction::PullBranch {
             repo_id,
             remote: remote.to_owned(),
@@ -315,38 +372,20 @@ fn push_integration_entries(
         repo,
         &this.state.large_file_settings,
     );
-    let mut merge = Vec::new();
-    for (label, fast_forward) in [
-        ("Merge into current", MergeFastForward::Allow),
-        (
+    let merge = merge_entries(
+        repo_id,
+        reference,
+        [
+            "Merge into current",
             "Merge into current (no fast-forward)",
-            MergeFastForward::Never,
-        ),
-    ] {
-        merge.push(branch_entry(
-            label,
-            "icons/swap.svg",
-            merge_blocker,
-            ContextMenuAction::MergeRef {
-                repo_id,
-                reference: reference.to_owned(),
-                fast_forward,
-            },
-        ));
-    }
-    merge.push(branch_entry(
-        "Squash into current",
-        "icons/arrow_right.svg",
-        merge_blocker,
-        ContextMenuAction::SquashRef {
-            repo_id,
-            reference: reference.to_owned(),
-        },
-    ));
+            "Squash into current",
+        ],
+        merge_blocker.map(Into::into),
+    );
     items.push(ContextMenuItem::submenu(
         "Merge",
         "icons/git_merge.svg",
-        ContextMenuModel::new(merge),
+        ContextMenuModel::new(merge.into()),
     ));
     let current = repo
         .and_then(|r| r.head_branch.ready())
@@ -354,7 +393,8 @@ fn push_integration_entries(
     items.push(branch_entry(
         format!("Rebase {current} onto {name}"),
         "icons/arrow_up.svg",
-        repo.and_then(history_rewrite_disabled_reason),
+        repo.and_then(history_rewrite_disabled_reason)
+            .map(Into::into),
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::RebaseOntoConfirm {
                 repo_id,
@@ -396,7 +436,7 @@ fn push_remote_entries(
                 "Unlink upstream branch",
                 "icons/unlink.svg",
                 (upstream.remote != remote || upstream.branch != branch)
-                    .then_some("This is not the upstream of the current branch."),
+                    .then(|| "This is not the upstream of the current branch.".into()),
                 ContextMenuAction::BranchOp {
                     repo_id,
                     op: Some(BranchOp::UnsetUpstream {

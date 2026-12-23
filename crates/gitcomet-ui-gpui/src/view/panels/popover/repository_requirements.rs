@@ -137,6 +137,7 @@ impl PopoverKind {
             | Self::StatusFileMenu { .. }
             | Self::StatusConflictMenu { .. }
             | Self::BranchMenu { .. }
+            | Self::BranchDropMenu(_)
             | Self::BranchSectionMenu { .. }
             | Self::BranchGroupMenu { .. }
             | Self::SidebarPinnedOverflow { .. }

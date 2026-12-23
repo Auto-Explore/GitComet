@@ -226,6 +226,9 @@ field. Clearing the search restores the repository's saved folds.
 
 On the Files tab, `Space` and `Enter` toggle folders. Only `Enter` opens a file.
 
+Drag a branch onto another for a menu to merge or rebase them. `Escape`
+cancels the drag.
+
 ## Review navigation
 
 Start in the graph with `F6` (reverse with `Shift-F6`) or Tab. Each file list is

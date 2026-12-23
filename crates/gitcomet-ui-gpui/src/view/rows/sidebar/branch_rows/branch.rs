@@ -74,7 +74,6 @@ impl SidebarPaneView {
         } = slot;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
-        let full_name_for_checkout: SharedString = name.clone();
         let surface = if ix < ctx.pin_count {
             SidebarRowSurface::Pins
         } else {
@@ -82,8 +81,8 @@ impl SidebarPaneView {
         };
         let pin_key = (ix < ctx.pin_count).then(|| ctx.row_keys[ix].clone());
         let full_name_for_tooltip: SharedString = name.clone();
-        let target_for_reveal = target.clone();
-        let target_for_checkout = target.clone();
+        let target_for_click = target.clone();
+        let target_for_drag = target.clone();
         let branch_menu = this.item_menu(ctx, ix);
         let context_menu_invoker: SharedString =
             format!("branch_menu_{}_{}", repo_id.0, ctx.row_keys[ix]).into();
@@ -355,8 +354,7 @@ impl SidebarPaneView {
                             {
                                 return;
                             }
-                            if this.reveal_branch(&target_for_reveal, is_head, pin_key.clone(), cx)
-                            {
+                            if this.reveal_branch(&target_for_click, is_head, pin_key.clone(), cx) {
                                 this.retain_sidebar_click_target(ix, surface, e);
                             }
                         }
@@ -364,14 +362,14 @@ impl SidebarPaneView {
                             BranchSection::Local => this.run_local_branch_double_click(
                                 repo_id,
                                 local_branch_double_click_action(
-                                    full_name_for_checkout.as_ref(),
+                                    target_for_click.branch_name(),
                                     badge_worktree_path.as_deref(),
                                 ),
                                 window,
                                 cx,
                             ),
                             BranchSection::Remote => {
-                                if let Some((remote, branch)) = target_for_checkout.remote_parts() {
+                                if let Some((remote, branch)) = target_for_click.remote_parts() {
                                     this.open_popover_at(
                                         PopoverKind::CheckoutRemoteBranchPrompt {
                                             repo_id,
@@ -395,7 +393,8 @@ impl SidebarPaneView {
             )
             .gitcomet_rich_tooltip(theme, tooltip);
 
-        row.into_any_element()
+        this.branch_drag_and_drop(row, repo_id, &target_for_drag, row_surface, cx)
+            .into_any_element()
     }
 
     fn run_local_branch_double_click(
