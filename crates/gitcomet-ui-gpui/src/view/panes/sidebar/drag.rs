@@ -25,7 +25,8 @@ pub(super) fn drop_fill(theme: AppTheme) -> gpui::Rgba {
 }
 
 pub(super) fn drop_outline(theme: AppTheme) -> gpui::Rgba {
-    with_alpha(theme.colors.accent.foreground, 0.7)
+    let alpha = if theme.is_dark { 0.7 } else { 0.8 };
+    with_alpha(theme.colors.accent.foreground, alpha)
 }
 
 /// The bubble that follows the pointer.

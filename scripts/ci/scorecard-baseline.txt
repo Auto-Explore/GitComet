@@ -91,7 +91,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 75
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 645 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 168 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/branch_picker.rs::panel 178 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_model 303 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_model 304 the branch drop menu
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/activate.rs::context_menu_activate_action 1371 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/annex.rs::section_model 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/commit.rs::model_with_header 313 -
@@ -107,7 +107,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::panel
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::new 567 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::open_popover 627 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/keyboard_shortcuts.rs::panel 152 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popover_view 801 one arm per submodule sync prompt
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popover_view 804 one arm per submodule sync prompt; the branch drop menu
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/push_set_upstream_prompt.rs::panel 191 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repo_picker.rs::panel 172 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::bare_action_reason 178 -
@@ -172,7 +172,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_canvas.rs::history_commit
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_canvas.rs::layout_history_ref_chips 280 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_graph_paint.rs::paint_history_graph 260 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows.rs::render_sidebar_row 234 -
-fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/branch.rs::sidebar_branch_row 345 -
+fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/branch.rs::sidebar_branch_row 355 the branch drop menu
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/headers.rs::sidebar_group_header_row 245 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/headers.rs::sidebar_remote_header_row 180 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/items.rs::sidebar_worktree_item_row 319 -
