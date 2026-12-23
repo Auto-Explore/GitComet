@@ -6,7 +6,7 @@ use gitcomet_core::branch_cleanup::{
     clean_up_branches, list_cleanup_branches, outcome_details,
 };
 use gitcomet_core::domain::*;
-use gitcomet_core::error::WorktreeRemovalBlocker;
+use gitcomet_core::error::{Error, ErrorKind, WorktreeRemovalBlocker};
 use gitcomet_core::git_flow::inputs::GitFlowInputs;
 use gitcomet_core::git_operation::{self, GitOperationContext, GitOperationEvent};
 use gitcomet_core::services::{
@@ -671,6 +671,7 @@ fn a_cancelled_clean_up_changes_nothing_more() {
 /// program can meanwhile.
 struct Interrupted<'a> {
     inner: Arc<dyn GitRepository>,
+    settings_fail: bool,
     after_removal: Box<dyn Fn() + Send + Sync + 'a>,
 }
 
@@ -683,6 +684,15 @@ impl GitRepository for Interrupted<'_> {
         let removed = self.inner.remove_worktree_with_output(path);
         (self.after_removal)();
         removed
+    }
+
+    fn delete_branch_at(&self, name: &str, tip: &CommitId) -> Result<Result<()>> {
+        let settings = self.inner.delete_branch_at(name, tip)?;
+        Ok(if self.settings_fail {
+            Err(Error::new(ErrorKind::Backend("the disk is full".into())))
+        } else {
+            settings
+        })
     }
 
     gitcomet_core::unimplemented_repository_methods!(
@@ -718,7 +728,6 @@ impl GitRepository for Interrupted<'_> {
         branch_worktree(&self, name: &str) -> Result<Option<PathBuf>>;
         open_worktree(&self, path: &Path) -> Result<Arc<dyn GitRepository>>;
         common_dir(&self) -> Option<PathBuf>;
-        delete_branch_at(&self, name: &str, tip: &CommitId) -> Result<Result<()>>;
     }
 }
 
@@ -732,6 +741,7 @@ fn clean_up_interrupted(
     let rows = targets(&list(&fixture.work));
     let repo = Interrupted {
         inner: open(&fixture.work),
+        settings_fail: false,
         after_removal: Box::new(after_removal),
     };
     clean_up_branches(&repo, &choice(&rows), cancellation).unwrap()
@@ -835,6 +845,13 @@ fn set_mode(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
+/// Whether the folder now takes no new files. Root writes regardless.
+#[cfg(unix)]
+fn lock_folder(path: &Path) -> bool {
+    set_mode(path, 0o555);
+    fs::write(path.join("probe"), "").is_err()
+}
+
 /// Git deletes what it can, forgets the worktree and only then fails.
 #[cfg(unix)]
 #[test]
@@ -846,7 +863,9 @@ fn a_worktree_that_is_removed_in_part_is_reported_as_such() {
     run_git(work, &["branch", "topic"]);
     let tree = worktree(&fixture, "topic");
     let rows = list(work);
-    set_mode(&tree.join("stuck"), 0o555);
+    if !lock_folder(&tree.join("stuck")) {
+        return;
+    }
 
     let outcomes = clean_up(work, &targets(&rows));
     set_mode(&tree.join("stuck"), 0o755);
@@ -861,6 +880,25 @@ fn a_worktree_that_is_removed_in_part_is_reported_as_such() {
 }
 
 /// The commit in the message may be the last record of the branch.
+#[test]
+fn a_deleted_branch_whose_settings_are_left_names_its_commit() {
+    let fixture = fixture();
+    run_git(&fixture.work, &["branch", "topic"]);
+    let targets = targets(&list(&fixture.work));
+    let repo = Interrupted {
+        inner: open(&fixture.work),
+        settings_fail: true,
+        after_removal: Box::new(|| {}),
+    };
+
+    let outcomes = clean_up_branches(&repo, &choice(&targets), &CancellationToken::new()).unwrap();
+
+    assert!(!exists(&fixture.work, "topic"));
+    let left = BranchCleanupResult::SettingsLeft("the disk is full".into());
+    assert_eq!(outcomes[0].result, left);
+    assert!(outcome_details(&outcomes).contains(targets[0].tip.as_ref()));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_deleted_branch_whose_settings_cannot_be_written_is_not_called_kept() {
@@ -876,7 +914,9 @@ fn a_deleted_branch_whose_settings_cannot_be_written_is_not_called_kept() {
     fs::create_dir(&elsewhere).unwrap();
     fs::rename(work.join(".git/config"), elsewhere.join("config")).unwrap();
     std::os::unix::fs::symlink(elsewhere.join("config"), work.join(".git/config")).unwrap();
-    set_mode(&elsewhere, 0o555);
+    if !lock_folder(&elsewhere) {
+        return;
+    }
 
     let outcomes = clean_up(work, &[row.target()]);
     set_mode(&elsewhere, 0o755);

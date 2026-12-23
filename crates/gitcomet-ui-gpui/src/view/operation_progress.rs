@@ -1,4 +1,5 @@
-//! The progress card for long git operations: fetch, pull and maintenance.
+//! The progress card for long git operations: fetch, pull, maintenance and
+//! cleaning up branches.
 use gitcomet_core::git_operation::GitOperationId;
 use gitcomet_core::git_progress::{GitProgressMeter, parse_progress_detail};
 use gitcomet_state::model::{GitHookOperation, GitHookOperationStatus, RepoId};

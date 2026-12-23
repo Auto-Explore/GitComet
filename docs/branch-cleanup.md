@@ -49,9 +49,12 @@ checkbox covers both. The row has no checkbox and says why when the worktree
 
 Every branch is checked again right before it is deleted. One that got new
 commits, moved to another worktree or would now lose more than the dialog showed
-is kept, and the others go on. **Stop** keeps every branch whose deletion has
-not begun; a worktree removal that has started runs to its end. A message says
-what was deleted and what stayed, and names the last commit of each deleted
-branch, so `git branch <name> <commit>` brings it back. It stays until you close
-it when a deleted branch had commits of its own. When something stayed, the
-commits are under **Show**.
+is kept, and the others go on.
+
+**Stop** keeps every branch whose deletion has not begun. A worktree removal
+that has started runs to its end.
+
+A message says what was deleted and what stayed, and names the last commit of
+each deleted branch, so `git branch <name> <commit>` brings it back. It stays
+until you close it when a deleted branch had commits of its own. When something
+stayed, the commits are under **Show**.
