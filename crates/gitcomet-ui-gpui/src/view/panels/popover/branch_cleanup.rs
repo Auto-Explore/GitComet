@@ -3,10 +3,11 @@
 use super::{
     AppTheme, CheckState, ConfirmDialog, DIALOG_640_WIDTH, Loadable, Msg, PopoverAnchor,
     PopoverHost, RepoId, RepoState, SharedString, Window, checkbox_mark, checkbox_slot, components,
-    dialog_cancel_button, div, px,
+    dialog_cancel_button, disabled_checkbox_mark, div, popover_scaled_px_fn, px,
 };
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _, focus_outline};
 use crate::view::date_time::format_relative_time;
+use crate::view::icons::svg_spinner;
 use crate::view::path_display::home_relative_display;
 use gitcomet_core::branch_cleanup::{
     BranchCleanupChoice, CleanupBranch, CleanupReason, LostCommits, list_cleanup_branches,
@@ -19,6 +20,8 @@ use gpui::{
     ListState, prelude::*,
 };
 use std::time::SystemTime;
+
+const WAIT_FOR_FETCH: &str = "Wait for the fetch to finish.";
 
 pub(super) struct BranchCleanup {
     repo_id: RepoId,
@@ -33,7 +36,7 @@ pub(super) struct BranchCleanup {
     focus: FocusHandle,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Refresh {
     Done,
     /// **Fetch and prune** was pressed at this `ops_rev` of the repository.
@@ -88,7 +91,7 @@ impl Row {
     fn worktree(&self) -> Option<(String, SharedString)> {
         let worktree = self.branch.worktree.as_ref()?;
         let text = match worktree.blocked {
-            None => "Also removes its worktree at".to_string(),
+            None => "Also removes its worktree, with the files Git ignores:".to_string(),
             Some(blocker) => format!("Its worktree {}:", blocker.reason()),
         };
         Some((text, home_relative_display(&worktree.path)))
@@ -126,6 +129,22 @@ impl BranchCleanup {
         repos
             .iter()
             .find(|repo| repo.id == self.repo_id && repo.lifetime() == self.lifetime)
+    }
+
+    fn fetching(&self) -> bool {
+        matches!(self.refresh, Refresh::Fetching(_))
+    }
+
+    fn status(&self) -> String {
+        match (self.refresh, &self.rows) {
+            (Refresh::Fetching(_), _) => "Fetching from every remote…".into(),
+            (Refresh::Reading, _) | (_, Loadable::NotLoaded | Loadable::Loading) => {
+                "Looking for branches…".into()
+            }
+            (_, Loadable::Error(error)) => format!("The branches could not be read. {error}"),
+            (_, Loadable::Ready(rows)) if rows.is_empty() => "No branches to clean up.".into(),
+            (_, Loadable::Ready(_)) => "Choose the local branches to delete.".into(),
+        }
     }
 
     /// The rows on screen are about to be replaced.
@@ -267,6 +286,11 @@ impl PopoverHost {
         let Some(repo) = cleanup.repo(&self.state.repos) else {
             return;
         };
+        if cleanup.fetching() {
+            return;
+        }
+        // A list read before the fetch must not end the wait for it.
+        cleanup.cancellation.cancel();
         cleanup.refresh = Refresh::Fetching(repo.ops_rev);
         self.store.dispatch(Msg::Fetch(FetchMsg::AllAndPrune {
             repo_id: cleanup.repo_id,
@@ -333,8 +357,16 @@ fn row(
     };
     let theme = AppTheme::current(cx);
     let blocked = row.branch.blocked().is_some();
-    let secondary = theme.colors.foreground.secondary;
-    let warning = theme.colors.status.warning.foreground;
+    let outdated = cleanup.outdated();
+    let unless_outdated = |color| {
+        if outdated {
+            theme.colors.foreground.disabled
+        } else {
+            color
+        }
+    };
+    let secondary = unless_outdated(theme.colors.foreground.secondary);
+    let warning = unless_outdated(theme.colors.status.warning.foreground);
     let line = |id: &'static str, text: String, color| {
         div().flex().min_w_0().child(
             components::TruncatedText::new(text, theme.ui_text(12.0))
@@ -355,7 +387,7 @@ fn row(
                     .text_color(if blocked {
                         secondary
                     } else {
-                        theme.colors.foreground.primary
+                        unless_outdated(theme.colors.foreground.primary)
                     })
                     .font_weight(FontWeight::MEDIUM)
                     .full_text_tooltip(this.tooltip_host.clone())
@@ -420,7 +452,7 @@ fn row(
         .rounded(px(theme.radii.row))
         .control_interaction(
             components::InteractionStyle::new(theme),
-            components::InteractionState::default().disabled(blocked || cleanup.outdated()),
+            components::InteractionState::default().disabled(blocked || outdated),
         )
         .when(on_cursor, |row| {
             row.shadow(vec![focus_outline(theme.colors.interaction.focus_ring)])
@@ -429,7 +461,11 @@ fn row(
             checkbox_slot(theme, cx)
                 // A blocked branch has no box to check; its row says why.
                 .when(blocked, |slot| slot.invisible())
-                .child(checkbox_mark(state, theme, cx)),
+                .child(if outdated {
+                    disabled_checkbox_mark(state, theme, cx)
+                } else {
+                    checkbox_mark(state, theme, cx)
+                }),
         )
         .child(text)
         .on_activate(
@@ -493,40 +529,45 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         .repo(&this.state.repos)
         .and_then(|repo| repo.remotes.ready())
         .is_some_and(|remotes| remotes.is_empty());
-    let outdated = cleanup.outdated();
+    let fetching = cleanup.fetching();
     let rows = cleanup.rows.ready().map_or(&[][..], Vec::as_slice);
     let checked = rows.iter().filter(|row| row.checked).count();
-    let status = match &cleanup.rows {
-        Loadable::NotLoaded | Loadable::Loading => "Looking for branches…".to_string(),
-        Loadable::Error(error) => format!("The branches could not be read. {error}"),
-        Loadable::Ready(rows) if rows.is_empty() => "No branches to clean up.".to_string(),
-        Loadable::Ready(_) if outdated => "Fetching from every remote…".to_string(),
-        Loadable::Ready(_) => "Choose the local branches to delete.".to_string(),
-    };
+    let spinner = (cleanup.refresh != Refresh::Done).then(|| {
+        svg_spinner(
+            "branch_cleanup_spinner",
+            theme.colors.foreground.secondary,
+            popover_scaled_px_fn(cx)(14.0),
+        )
+    });
     let header = div()
         .px_2()
         .py_1()
         .flex()
         .items_center()
         .gap_2()
+        .children(spinner)
         .child(
             div()
+                .debug_selector(|| "branch_cleanup_status".into())
                 .flex_1()
                 .min_w_0()
                 .text_size(theme.ui_text(14.0))
                 .text_color(theme.colors.foreground.secondary)
-                .child(status),
+                .child(cleanup.status()),
         )
         .child(
             components::Button::new("branch_cleanup_fetch", "Fetch and prune")
                 .style(components::ButtonStyle::Outlined)
-                .busy(outdated)
-                .disabled_reason(no_remote.then_some("This repository has no remote."))
+                .disabled_reason(if fetching {
+                    Some(WAIT_FOR_FETCH)
+                } else {
+                    no_remote.then_some("This repository has no remote.")
+                })
                 .on_click(theme, cx, |this, _, _, cx| this.fetch_for_cleanup(cx))
                 .debug_selector(|| "branch_cleanup_fetch".into()),
         );
-    let disabled_reason = if outdated {
-        Some("Wait for the fetch to finish.")
+    let disabled_reason = if fetching || cleanup.outdated() {
+        Some(WAIT_FOR_FETCH)
     } else {
         (checked == 0).then_some("Check the branches to delete.")
     };

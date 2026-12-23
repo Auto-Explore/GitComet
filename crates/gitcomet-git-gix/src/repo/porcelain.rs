@@ -222,11 +222,12 @@ fn cannot_force_update_branch_error(command: &str, branch: &str, worktree: &Path
 
 /// Delete `refs/heads/<name>` and its config; the caller checked no worktree
 /// holds it. With `expected`, only while the branch is still at that commit.
+/// The inner error is the config's, once the ref is gone.
 fn delete_local_branch_ref_and_config(
     repo: &gix::Repository,
     name: &str,
     expected: Option<&CommitId>,
-) -> Result<()> {
+) -> Result<Result<()>> {
     let ref_name = local_branch_ref_name(name);
     let deleted = match expected {
         None => crate::refs::delete_named(repo, &ref_name)?,
@@ -250,7 +251,7 @@ fn delete_local_branch_ref_and_config(
             "error: branch '{name}' not found"
         )));
     }
-    delete_local_branch_config_section(repo, name)
+    Ok(delete_local_branch_config_section(repo, name))
 }
 
 fn delete_local_branch_config_section(repo: &gix::Repository, branch: &str) -> Result<()> {
@@ -838,7 +839,7 @@ impl GixRepo {
             cmd.arg("checkout").arg("--detach");
             run_git_simple(cmd, "git checkout --detach")?;
         }
-        delete_local_branch_ref_and_config(&self.reopen_repo()?, old_name, None)
+        delete_local_branch_ref_and_config(&self.reopen_repo()?, old_name, None)?
     }
 
     pub(super) fn delete_branch_impl(&self, name: &str) -> Result<()> {
@@ -902,11 +903,11 @@ impl GixRepo {
         }
     }
 
-    pub(super) fn delete_branch_force_impl(
+    pub(super) fn delete_unheld_branch(
         &self,
         name: &str,
         expected: Option<&CommitId>,
-    ) -> Result<()> {
+    ) -> Result<Result<()>> {
         validate_ref_like_arg(name, "branch name")?;
 
         let repo = self.reopen_repo()?;

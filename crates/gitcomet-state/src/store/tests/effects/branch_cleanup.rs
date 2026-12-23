@@ -1,6 +1,5 @@
 //! Cleaning up branches from the message to the closed worktree tabs.
 
-use super::repository_operations::apply_effect_with_state_for_test;
 use super::*;
 use crate::model::CommandLogKind;
 use crate::msg::{FetchMsg, InternalMsg, RepoCommandEffect, RepoCommandKind};
@@ -129,9 +128,22 @@ fn a_partial_result_names_what_was_deleted_and_what_stayed() {
     );
     assert_eq!(state.repos[0].pull_in_flight, 1);
     let executor = crate::store::executor::TaskExecutor::new(1);
+    let (tx, replies) = std::sync::mpsc::channel();
     for effect in effects {
-        apply_effect_with_state_for_test(&executor, &backend, &mut repos, &mut state, effect);
+        let (state, tx) = (state.clone(), tx.clone());
+        schedule_effect_with_state_for_test(
+            &executor, &executor, &backend, &mut repos, state, tx, effect,
+        );
     }
+    drop(tx);
+    let mut shows_progress = false;
+    for reply in replies {
+        if let Msg::Internal(InternalMsg::GitOperationStarted { progress_lane, .. }) = reply {
+            shows_progress = progress_lane;
+        }
+        reduce(&mut repos, &AtomicU64::new(9600), &mut state, reply);
+    }
+    assert!(shows_progress, "the card has the Stop button");
 
     assert_eq!(state.repos[0].pull_in_flight, 0);
     let entry = state.repos[0].feedback.command_log.last().unwrap();

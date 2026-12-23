@@ -597,20 +597,30 @@ enum CheckState {
 }
 
 fn checkbox_mark(state: CheckState, theme: AppTheme, cx: &mut App) -> gpui::Div {
-    let scaled_px = crate::ui_scale::scaler(crate::ui_scale::UiScale::current(cx));
-    let checked = state != CheckState::Clear;
-    let border = if checked {
+    let color = if state != CheckState::Clear {
         theme.colors.status.success.foreground
     } else if theme.is_dark {
         with_alpha(theme.colors.foreground.secondary, 0.55)
     } else {
         theme.colors.stroke.control
     };
+    checkbox_mark_in(color, state, theme, cx)
+}
+
+fn disabled_checkbox_mark(state: CheckState, theme: AppTheme, cx: &mut App) -> gpui::Div {
+    checkbox_mark_in(theme.colors.foreground.disabled, state, theme, cx)
+}
+
+fn checkbox_mark_in(
+    color: gpui::Rgba,
+    state: CheckState,
+    theme: AppTheme,
+    cx: &mut App,
+) -> gpui::Div {
+    let scaled_px = crate::ui_scale::scaler(crate::ui_scale::UiScale::current(cx));
+    let checked = state != CheckState::Clear;
     let background = if checked {
-        with_alpha(
-            theme.colors.status.success.foreground,
-            if theme.is_dark { 0.18 } else { 0.12 },
-        )
+        with_alpha(color, if theme.is_dark { 0.18 } else { 0.12 })
     } else {
         gpui::rgba(0x00000000)
     };
@@ -622,7 +632,7 @@ fn checkbox_mark(state: CheckState, theme: AppTheme, cx: &mut App) -> gpui::Div 
         .items_center()
         .justify_center()
         .border_1()
-        .border_color(border)
+        .border_color(color)
         .rounded(scaled_px(theme.radii.control * 0.5))
         .bg(background)
         .when(checked, |this| {
@@ -632,7 +642,7 @@ fn checkbox_mark(state: CheckState, theme: AppTheme, cx: &mut App) -> gpui::Div 
                 } else {
                     "icons/check.svg"
                 },
-                theme.colors.status.success.foreground,
+                color,
                 scaled_px(10.0),
             ))
         })

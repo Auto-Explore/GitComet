@@ -1,16 +1,22 @@
 use crate::git_cli::{git_output, git_stdout, run_git, run_git_with_env};
+use crate::git_flow_finish::delegate;
 use gitcomet_core::branch_cleanup::{
     BranchCleanupChoice, BranchCleanupOutcome, BranchCleanupResult, BranchCleanupTarget,
-    CleanupBlocker, CleanupBranch, CleanupReason, INACTIVE_AFTER, LostCommits, clean_up_branches,
-    list_cleanup_branches,
+    CleanupBlocker, CleanupBranch, CleanupReason, CleanupRequest, INACTIVE_AFTER, LostCommits,
+    clean_up_branches, list_cleanup_branches, outcome_details,
 };
+use gitcomet_core::domain::*;
 use gitcomet_core::error::WorktreeRemovalBlocker;
-use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
+use gitcomet_core::git_flow::inputs::GitFlowInputs;
+use gitcomet_core::git_operation::{self, GitOperationContext, GitOperationEvent};
+use gitcomet_core::services::{
+    CancellationToken, CommandOutput, GitBackend, GitRepository, Result,
+};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
 /// When every fixture commit was made, and so "now" for a list that has
@@ -637,7 +643,10 @@ fn a_worktree_that_moved_on_to_another_branch_stays() {
 
     assert_eq!(
         problem(&outcomes[0]),
-        "another worktree has it checked out now"
+        format!(
+            "its worktree at {} no longer has it checked out",
+            tree.display()
+        )
     );
     assert!(tree.exists());
     assert!(exists(work, "topic"));
@@ -656,6 +665,228 @@ fn a_cancelled_clean_up_changes_nothing_more() {
 
     assert!(result.is_err());
     assert!(exists(work, "topic"));
+}
+
+/// Runs `after_removal` once a worktree was removed, as a user or another
+/// program can meanwhile.
+struct Interrupted<'a> {
+    inner: Arc<dyn GitRepository>,
+    after_removal: Box<dyn Fn() + Send + Sync + 'a>,
+}
+
+impl GitRepository for Interrupted<'_> {
+    fn spec(&self) -> &RepoSpec {
+        self.inner.spec()
+    }
+
+    fn remove_worktree_with_output(&self, path: &Path) -> Result<CommandOutput> {
+        let removed = self.inner.remove_worktree_with_output(path);
+        (self.after_removal)();
+        removed
+    }
+
+    gitcomet_core::unimplemented_repository_methods!(
+        log_head_page,
+        commit_details,
+        reflog_head,
+        list_remote_branches,
+        status,
+        diff_unified,
+        create_branch,
+        delete_branch,
+        checkout_branch,
+        checkout_commit,
+        stash_create,
+        stash_list,
+        stash_apply,
+        stash_drop,
+        stage,
+        unstage,
+        commit_with_outcome,
+        fetch_all,
+        pull,
+        push_with_output,
+        discard_worktree_changes_with_submodules
+    );
+    delegate! {
+        current_branch(&self, cancellation: &CancellationToken) -> Result<String>;
+        list_branches(&self, cancellation: &CancellationToken) -> Result<Vec<Branch>>;
+        list_remotes(&self, cancellation: &CancellationToken) -> Result<Vec<Remote>>;
+        list_worktrees(&self, cancellation: &CancellationToken) -> Result<Vec<Worktree>>;
+        git_flow_inputs(&self, cancellation: &CancellationToken) -> Result<GitFlowInputs>;
+        cleanup_candidates(&self, request: &CleanupRequest, cancellation: &CancellationToken) -> Result<Vec<CleanupBranch>>;
+        branch_worktree(&self, name: &str) -> Result<Option<PathBuf>>;
+        open_worktree(&self, path: &Path) -> Result<Arc<dyn GitRepository>>;
+        common_dir(&self) -> Option<PathBuf>;
+        delete_branch_at(&self, name: &str, tip: &CommitId) -> Result<Result<()>>;
+    }
+}
+
+/// Two merged branches, each in a worktree of its own, cleaned up while
+/// `after_removal` runs after each removal.
+fn clean_up_interrupted(
+    fixture: &Fixture,
+    cancellation: &CancellationToken,
+    after_removal: impl Fn() + Send + Sync,
+) -> Vec<BranchCleanupOutcome> {
+    let rows = targets(&list(&fixture.work));
+    let repo = Interrupted {
+        inner: open(&fixture.work),
+        after_removal: Box::new(after_removal),
+    };
+    clean_up_branches(&repo, &choice(&rows), cancellation).unwrap()
+}
+
+fn two_worktrees(fixture: &Fixture) -> [PathBuf; 2] {
+    ["one", "two"].map(|name| {
+        run_git(&fixture.work, &["branch", name]);
+        worktree(fixture, name)
+    })
+}
+
+#[test]
+fn a_clean_up_reports_the_branch_it_is_at_and_no_command_output() {
+    let fixture = fixture();
+    two_worktrees(&fixture);
+    let rows = targets(&list(&fixture.work));
+    let (sender, events) = mpsc::channel();
+    let operation = GitOperationContext::new("Clean up branches", move |_, event| {
+        let _ = sender.send(event);
+    });
+    {
+        let _scope = git_operation::attach(&operation);
+        clean_up(&fixture.work, &rows);
+    }
+
+    let (mut phases, mut output) = (Vec::new(), String::new());
+    for event in events.try_iter() {
+        match event {
+            GitOperationEvent::Progress(meter) => {
+                phases.push((meter.title.to_string(), meter.percent));
+            }
+            GitOperationEvent::Output { chunks } => {
+                output.extend(chunks.into_iter().map(|chunk| chunk.text));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        phases,
+        [
+            ("Deleting one".into(), Some(0)),
+            ("Deleting two".into(), Some(50))
+        ]
+    );
+    assert_eq!(output, "");
+}
+
+#[test]
+fn stopping_a_clean_up_finishes_the_branch_it_is_at_and_keeps_the_rest() {
+    let fixture = fixture();
+    let [first, second] = two_worktrees(&fixture);
+    let cancellation = CancellationToken::new();
+
+    let outcomes = clean_up_interrupted(&fixture, &cancellation, || cancellation.cancel());
+
+    assert_eq!(outcomes[0].result, BranchCleanupResult::Deleted);
+    assert!(!first.exists() && !exists(&fixture.work, "one"));
+    assert_eq!(problem(&outcomes[1]), "cancelled");
+    assert!(second.exists() && exists(&fixture.work, "two"));
+}
+
+#[test]
+fn work_that_starts_in_a_worktree_during_the_clean_up_is_kept() {
+    let fixture = fixture();
+    let [_, second] = two_worktrees(&fixture);
+    let new_file = second.join("new-work");
+
+    let outcomes = clean_up_interrupted(&fixture, &CancellationToken::new(), || {
+        fs::write(&new_file, "mine").unwrap();
+    });
+
+    assert_eq!(outcomes[0].result, BranchCleanupResult::Deleted);
+    assert!(problem(&outcomes[1]).contains("has changes or untracked files"));
+    assert!(new_file.exists() && exists(&fixture.work, "two"));
+}
+
+#[test]
+fn a_branch_that_moves_once_its_worktree_is_gone_stays_without_it() {
+    let fixture = fixture();
+    let work = &fixture.work;
+    run_git(work, &["branch", "topic"]);
+    let tree = worktree(&fixture, "topic");
+    branch(work, "newer");
+
+    let outcomes = clean_up_interrupted(&fixture, &CancellationToken::new(), || {
+        run_git(work, &["branch", "-f", "topic", "newer"]);
+    });
+
+    assert!(!tree.exists());
+    assert_eq!(
+        outcomes[0].problem().unwrap(),
+        "Kept topic without its worktree: topic moved since the list was read"
+    );
+    assert!(exists(work, "topic"));
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Git deletes what it can, forgets the worktree and only then fails.
+#[cfg(unix)]
+#[test]
+fn a_worktree_that_is_removed_in_part_is_reported_as_such() {
+    let fixture = fixture();
+    let work = &fixture.work;
+    fs::create_dir(work.join("stuck")).unwrap();
+    commit(work, "stuck/file");
+    run_git(work, &["branch", "topic"]);
+    let tree = worktree(&fixture, "topic");
+    let rows = list(work);
+    set_mode(&tree.join("stuck"), 0o555);
+
+    let outcomes = clean_up(work, &targets(&rows));
+    set_mode(&tree.join("stuck"), 0o755);
+
+    let expected = format!(
+        "only part of its worktree at {} could be removed: ",
+        tree.display()
+    );
+    assert!(problem(&outcomes[0]).starts_with(&expected), "{outcomes:?}");
+    assert!(tree.join("stuck/file").exists() && !tree.join("base").exists());
+    assert!(exists(work, "topic"));
+}
+
+/// The commit in the message may be the last record of the branch.
+#[cfg(unix)]
+#[test]
+fn a_deleted_branch_whose_settings_cannot_be_written_is_not_called_kept() {
+    let fixture = fixture();
+    let work = &fixture.work;
+    branch(work, "topic");
+    publish(&fixture, "topic");
+    delete_on_server(&fixture, "topic");
+    run_git(work, &["fetch", "-q", "--prune"]);
+    let row = row(&list(work), "topic");
+    // Git follows the link, so the lock file goes where nothing can be made.
+    let elsewhere = work.parent().unwrap().join("config");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::rename(work.join(".git/config"), elsewhere.join("config")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("config"), work.join(".git/config")).unwrap();
+    set_mode(&elsewhere, 0o555);
+
+    let outcomes = clean_up(work, &[row.target()]);
+    set_mode(&elsewhere, 0o755);
+
+    assert!(!exists(work, "topic"));
+    let BranchCleanupResult::SettingsLeft(reason) = &outcomes[0].result else {
+        panic!("{outcomes:?}");
+    };
+    assert!(reason.contains("local config"), "{reason}");
+    assert!(outcome_details(&outcomes).contains(row.tip.as_ref()));
 }
 
 /// A tag of the same name must not be taken for the branch.

@@ -354,6 +354,53 @@ fn fetch_and_prune_reads_the_list_again_and_starts_the_rows_over(cx: &mut gpui::
     assert_eq!(fixture.checked(cx), ["gone"]);
 }
 
+/// The list can be empty, unread or still being read when the user fetches.
+#[gpui::test]
+fn a_fetch_is_shown_and_waited_for_whatever_the_list_was(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = Fixture::open(cx);
+    let host = fixture.host(cx);
+    let mut repo = fixture.repo.clone();
+    let lists: [fn(&mut PopoverHost, &mut gpui::Context<PopoverHost>); 3] = [
+        |host, _| host.branch_cleanup.as_mut().unwrap().rows = Loadable::Ready(Vec::new()),
+        |host, _| host.branch_cleanup.as_mut().unwrap().rows = Loadable::Error("no".into()),
+        |host, cx| {
+            host.branch_cleanup.as_mut().unwrap().rows = Loadable::NotLoaded;
+            host.read_cleanup_branches(cx);
+        },
+    ];
+    let seen = |cx: &mut gpui::VisualTestContext| {
+        host.read_with(cx, |host, _| {
+            let cleanup = host.branch_cleanup.as_ref().unwrap();
+            (cleanup.status(), cleanup.refresh)
+        })
+    };
+    for list in lists {
+        host.update(cx, |host, cx| {
+            list(host, cx);
+            host.fetch_for_cleanup(cx);
+        });
+        cx.run_until_parked();
+        let waiting = (
+            "Fetching from every remote…".to_string(),
+            Refresh::Fetching(repo.ops_rev),
+        );
+        assert_eq!(seen(cx), waiting);
+
+        repo.ops_rev += 1;
+        repo.pull_in_flight = 1;
+        fixture.push(repo.clone(), cx);
+        // A second click can arrive before the button is drawn disabled.
+        host.update(cx, |host, cx| host.fetch_for_cleanup(cx));
+        assert_eq!(seen(cx), waiting, "it is fetched once");
+
+        repo.ops_rev += 1;
+        repo.pull_in_flight = 0;
+        fixture.push(repo.clone(), cx);
+        assert_eq!(fixture.rows(cx).len(), 4);
+        assert_eq!(seen(cx).0, "Choose the local branches to delete.");
+    }
+}
+
 #[gpui::test]
 fn the_dialog_closes_with_its_repository(cx: &mut gpui::TestAppContext) {
     // Closed, or closed and opened again.
