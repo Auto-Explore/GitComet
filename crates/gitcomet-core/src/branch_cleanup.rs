@@ -29,6 +29,7 @@ pub enum CleanupReason {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum LostCommits {
     Counted(usize),
+    UnverifiedReflog,
     Unknown,
 }
 
@@ -66,7 +67,7 @@ impl CleanupBlocker {
             Self::SeveralWorktrees => "is not the only one with this branch",
             Self::Missing => "is missing",
             Self::ExtraFiles => "contains ignored or untracked files",
-            Self::PrivateData => "has its own refs or settings",
+            Self::PrivateData => "has private files, refs or recovery history",
             Self::Overlap => "overlaps another worktree",
             Self::Unreadable => "could not be verified",
         }
@@ -96,6 +97,9 @@ impl CleanupBranch {
     fn branch_refusal(&self) -> Option<&'static str> {
         if self.reason == CleanupReason::UpstreamMissing {
             return Some("its upstream deletion was not verified");
+        }
+        if self.lost_commits == LostCommits::UnverifiedReflog {
+            return Some("its previous tips are not known to be safe");
         }
         (!self.lost_commits.is_none()).then_some("its commits are not known to be safe")
     }
@@ -569,12 +573,13 @@ pub fn success_message(outcomes: &[BranchCleanupOutcome]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::LostCommits::{Counted, Unknown};
+    use super::LostCommits::{Counted, Unknown, UnverifiedReflog};
 
     #[test]
     fn only_a_verified_zero_allows_deletion() {
         assert!(Counted(0).is_none());
         assert!(!Counted(1).is_none());
+        assert!(!UnverifiedReflog.is_none());
         assert!(!Unknown.is_none());
     }
 }

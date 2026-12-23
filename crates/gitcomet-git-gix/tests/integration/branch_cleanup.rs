@@ -954,6 +954,7 @@ fn published_then_pruned(f: &Fixture, name: &str) {
     open(&f.work).fetch_all(true).unwrap();
 }
 
+mod reflog;
 mod retention;
 mod settings;
 

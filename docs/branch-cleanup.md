@@ -40,6 +40,12 @@ other cleanup candidates, remote-tracking refs and detached worktrees cannot
 serve as that copy. A squash merge creates a different commit, so the
 original branch may still have commits that need to be kept.
 
+GitComet also checks the previous tips stored in the branch reflog, the
+linked worktree's HEAD reflog and its ORIG_HEAD. An earlier commit outside
+the current tip's history can be the last record of work before a reset
+or rebase. Cleanup keeps the branch if it finds one, cannot read a log or
+would need to check more than 10,000 entries in a log.
+
 Branches with unique commits or an unknown count stay disabled. Only a
 confirmed remote deletion with no commits at risk and no linked worktree
 starts checked. Review the list before choosing **Delete branches**.

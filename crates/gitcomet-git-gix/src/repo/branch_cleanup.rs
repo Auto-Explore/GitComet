@@ -24,7 +24,7 @@ impl GixRepo {
         let mut repo = self.reopen_repo()?;
         repo.objects.ignore_replacements = true;
         worktree::check_registrations(&repo)?;
-        let refs = crate::refs::view(&repo)?;
+        let refs = crate::refs::view_cancellable(&repo, cancellation)?;
         let branches = &request.branches;
         let mut kept_names = local_upstreams(&repo)?;
         kept_names.extend(request.kept.iter().cloned());
@@ -86,20 +86,34 @@ impl GixRepo {
 
         let tips: Vec<gix::ObjectId> = rows.iter().map(|(_, tip, _)| *tip).collect();
         let lost = self.count_lost_commits(&repo, &tips, remaining, cancellation)?;
-        Ok(rows
-            .into_iter()
-            .map(|(branch, tip, reason)| CleanupBranch {
-                worktree: held.get(&branch.name).and_then(worktree_of),
-                lost_commits: lost
+        rows.into_iter()
+            .map(|(branch, tip, reason)| {
+                cancellation.check_cancelled()?;
+                let mut lost_commits = lost
                     .as_ref()
                     .and_then(|counts| counts.get(&tip))
-                    .map_or(LostCommits::Unknown, |count| LostCommits::Counted(*count)),
-                tip: branch.target.clone(),
-                name: branch.name.clone(),
-                committed_at: branch.committed_at,
-                reason,
+                    .map_or(LostCommits::Unknown, |count| LostCommits::Counted(*count));
+                if lost_commits.is_none()
+                    && !retention::reflog_retained(
+                        &repo,
+                        &refs,
+                        &format!("refs/heads/{}", branch.name),
+                        tip,
+                    )
+                    .unwrap_or(false)
+                {
+                    lost_commits = LostCommits::UnverifiedReflog;
+                }
+                Ok(CleanupBranch {
+                    worktree: held.get(&branch.name).and_then(worktree_of),
+                    lost_commits,
+                    tip: branch.target.clone(),
+                    name: branch.name.clone(),
+                    committed_at: branch.committed_at,
+                    reason,
+                })
             })
-            .collect())
+            .collect()
     }
 
     fn branches_merged_into(

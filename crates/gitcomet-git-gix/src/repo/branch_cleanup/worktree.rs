@@ -287,6 +287,9 @@ impl GixRepo {
         }
         let id = object_id_from_commit_id(tip, linked.object_hash())
             .ok_or_else(|| failure("invalid branch tip"))?;
+        if !super::retention::reflog_retained(&linked, &refs, "HEAD", id)? {
+            return Ok(Some(CleanupBlocker::PrivateData));
+        }
         let tree = linked
             .find_commit(id)
             .and_then(|commit| commit.tree_id())
