@@ -256,6 +256,20 @@ fi
 #[test]
 fn a_branch_referenced_by_a_symbolic_checkout_stays_intact() {
     let f = fixture();
+    check_symbolic_checkout(&f);
+}
+
+#[test]
+fn a_symbolic_reftable_checkout_keeps_the_branch_it_resolves_to() {
+    if !crate::formats::reftable_available() {
+        return;
+    }
+    let f = fixture();
+    run_git(&f.work, &["refs", "migrate", "--ref-format=reftable"]);
+    check_symbolic_checkout(&f);
+}
+
+fn check_symbolic_checkout(f: &Fixture) {
     let w = &f.work;
     run_git(w, &["branch", "topic"]);
     let targets = targets(&list(w));
@@ -273,10 +287,19 @@ fn a_branch_referenced_by_a_symbolic_checkout_stays_intact() {
     run_git(w, &["symbolic-ref", "refs/heads/alias", "refs/heads/topic"]);
     run_git(&linked, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
     let before = git_stdout(&linked, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        git_stdout(&linked, &["symbolic-ref", "--no-recurse", "HEAD"]),
+        "refs/heads/alias"
+    );
 
     let outcomes = clean_up(w, &targets);
 
     assert!(exists(w, "topic"), "{outcomes:?}");
+    if let Some(current) = list(w).iter().find(|row| row.name == "topic") {
+        let outcomes = clean_up(w, &[current.target()]);
+        assert!(exists(w, "topic") && linked.is_dir(), "{outcomes:?}");
+        assert!(!current.can_delete(), "{current:?}");
+    }
     assert_eq!(git_stdout(&linked, &["rev-parse", "HEAD"]), before);
     assert!(linked.join("base").exists());
 }
