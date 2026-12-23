@@ -175,9 +175,10 @@ impl ForceRemoveWorktreeToast {
             self.repository
         );
         match self.prompt.delete_branch.as_ref() {
-            Some(branch) => {
-                format!("{lead} Its local branch \u{201c}{branch}\u{201d} is then deleted too.")
-            }
+            Some(branch) => format!(
+                "{lead} Git then tries to delete the local branch \u{201c}{branch}\u{201d} \
+                 without forcing it."
+            ),
             None => lead,
         }
     }

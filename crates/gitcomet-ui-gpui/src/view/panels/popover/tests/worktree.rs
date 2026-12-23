@@ -1296,8 +1296,8 @@ fn force_removal_toast_words_every_refusal() {
     assert_eq!(
         with_branch.lead(),
         "Git did not remove this worktree of main: it has modified or untracked files, \
-         which are lost if you delete it anyway. Its local branch \u{201c}feat/x\u{201d} \
-         is then deleted too."
+         which are lost if you delete it anyway. Git then tries to delete the local \
+         branch \u{201c}feat/x\u{201d} without forcing it."
     );
 }
 
