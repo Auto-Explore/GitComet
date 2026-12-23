@@ -625,6 +625,12 @@ pub(crate) fn is_git_directory(dir: &std::path::Path) -> bool {
     dir.join("HEAD").is_file() && dir.join("refs").is_dir() && dir.join("objects").is_dir()
 }
 
+pub(crate) fn is_worktree_registration(dir: &std::path::Path) -> bool {
+    ["HEAD", "gitdir"].iter().all(|name| {
+        std::fs::symlink_metadata(dir.join(name)).is_ok_and(|file| file.is_file() && file.len() > 0)
+    })
+}
+
 pub(crate) fn head_oid(repo: &gix::Repository) -> Result<Option<gix::ObjectId>> {
     view(repo)?.head_oid()
 }

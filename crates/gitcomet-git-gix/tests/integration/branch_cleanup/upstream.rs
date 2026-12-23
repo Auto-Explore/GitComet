@@ -123,3 +123,24 @@ fn a_missing_remote_default_after_listing_blocks_worktree_removal() {
     );
     assert!(problem(&outcomes[0]).contains("default branch"));
 }
+
+#[test]
+fn a_dangling_default_after_listing_cannot_unprotect_the_old_default() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let selected = targets(&list(w));
+    run_git(
+        w,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/unknown",
+        ],
+    );
+
+    let outcomes = clean_up(w, &selected);
+
+    assert!(exists(w, "topic"), "{outcomes:?}");
+    assert!(problem(&outcomes[0]).contains("default branch"));
+}

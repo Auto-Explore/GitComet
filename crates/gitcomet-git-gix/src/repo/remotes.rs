@@ -151,11 +151,16 @@ fn remote_default_branch(refs: &crate::refs::RefsView<'_>, remote: &str) -> Opti
         return None;
     };
     let prefix = format!("refs/remotes/{remote}/");
-    target
+    let branch = target
         .as_bstr()
         .strip_prefix(prefix.as_bytes())
         .filter(|branch| !branch.is_empty())
-        .and_then(|branch| str::from_utf8(branch).ok().map(str::to_owned))
+        .and_then(|branch| str::from_utf8(branch).ok())?;
+    refs.find_exact(target.as_bstr())
+        .ok()??
+        .target
+        .try_id()
+        .map(|_| branch.to_owned())
 }
 
 /// Forward-map an exact remote branch through that remote's fetch refspecs.
