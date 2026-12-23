@@ -270,7 +270,7 @@ impl GixRepo {
         linked.objects.ignore_replacements = true;
         let local = format!("refs/heads/{branch}");
         let refs = crate::refs::view(&linked)?;
-        if !crate::refs::head_name(&linked)?.is_some_and(|name| name.as_bstr() == local.as_bytes())
+        if !matches!(refs.head_referents()?.as_slice(), [name] if name.as_bstr() == local.as_bytes())
             || direct_tip(&refs, &local)?.as_ref() != Some(tip)
         {
             return Ok(Some(CleanupBlocker::Unreadable));

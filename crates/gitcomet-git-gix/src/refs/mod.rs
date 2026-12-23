@@ -113,6 +113,8 @@ impl<'r> Reference<'r> {
     }
 }
 
+type SymbolicChain = smallvec::SmallVec<[gix::refs::FullName; 5]>;
+
 pub(crate) struct RefsView<'r> {
     repo: &'r gix::Repository,
     common: Option<Arc<reftable::Stack>>,
@@ -291,7 +293,22 @@ impl<'r> RefsView<'r> {
     }
 
     fn resolve_exact(&self, name: &[u8]) -> Result<Option<(gix::ObjectId, Option<gix::ObjectId>)>> {
-        let mut seen = smallvec::SmallVec::<[gix::refs::FullName; 5]>::new();
+        self.resolve_chain(name, &mut SymbolicChain::new())
+    }
+
+    pub fn head_referents(&self) -> Result<SymbolicChain> {
+        let mut names = SymbolicChain::new();
+        if self.resolve_chain(b"HEAD", &mut names)?.is_none() && names.is_empty() {
+            return Err(failure("HEAD is missing"));
+        }
+        Ok(names)
+    }
+
+    fn resolve_chain(
+        &self,
+        name: &[u8],
+        seen: &mut SymbolicChain,
+    ) -> Result<Option<(gix::ObjectId, Option<gix::ObjectId>)>> {
         for _ in 0..5 {
             let current = seen.last().map_or(name, |target| target.as_bstr().as_ref());
             match self.find_exact(current)? {

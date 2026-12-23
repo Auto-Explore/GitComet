@@ -50,13 +50,11 @@ fn branches_held_by(repo: &gix::Repository) -> Result<Vec<(String, BranchHold)>>
         name.strip_prefix(b"refs/heads/")
             .map(|name| name.to_str_lossy().into_owned())
     };
-    let head_name = crate::refs::head_name(repo).map_err(|e| {
-        Error::new(ErrorKind::Backend(format!("gix head_name: {e}"))).with_source(e)
-    })?;
-    let mut held: Vec<(String, BranchHold)> = head_name
-        .and_then(|name| short(name.as_bstr()))
-        .map(|name| (name, BranchHold::Head))
+    let mut held: Vec<(String, BranchHold)> = crate::refs::view(repo)?
+        .head_referents()?
         .into_iter()
+        .filter_map(|name| short(name.as_bstr()))
+        .map(|name| (name, BranchHold::Head))
         .collect();
     let git_dir = repo.git_dir();
     let lines = |path: &str| -> Result<Vec<Vec<u8>>> {

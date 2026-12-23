@@ -53,6 +53,7 @@ the row. Both stay if the worktree has any of the following.
   `.env` and build output.
 - A loaded submodule, a lock, or a Git operation in progress.
 - Private refs or a `config.worktree` file with worktree-specific settings.
+- A checkout pointing to the branch through a symbolic alias.
 - A missing, unreadable, overlapping or ambiguous checkout.
 - A directory that cannot be removed safely, such as a mount point.
 - A tracked file that cannot be recovered from Git's object database.
