@@ -14,10 +14,11 @@ use std::time::{Duration, SystemTime};
 /// A branch whose last commit is older counts as inactive: six months.
 pub const INACTIVE_AFTER: Duration = Duration::from_secs(183 * 24 * 60 * 60);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum CleanupReason {
     /// It tracked a branch that its remote no longer has.
     RemoteDeleted,
+    UpstreamMissing,
     /// The named branch, which the clean-up never offers, contains it.
     MergedInto(String),
     Inactive,
@@ -33,15 +34,6 @@ pub enum LostCommits {
 impl LostCommits {
     pub fn is_none(self) -> bool {
         self == Self::Counted(0)
-    }
-
-    /// Whether `now` loses nothing the user did not see in `self`.
-    fn covers(self, now: Self) -> bool {
-        match (self, now) {
-            (Self::Counted(shown), Self::Counted(now)) => now <= shown,
-            (Self::Counted(_), Self::Unknown) => false,
-            (Self::Unknown, _) => true,
-        }
     }
 }
 
@@ -94,6 +86,17 @@ pub struct CleanupBranch {
 }
 
 impl CleanupBranch {
+    fn branch_refusal(&self) -> Option<&'static str> {
+        if self.reason == CleanupReason::UpstreamMissing {
+            return Some("its upstream deletion was not verified");
+        }
+        (!self.lost_commits.is_none()).then_some("its commits are not known to be safe")
+    }
+
+    pub fn can_delete(&self) -> bool {
+        self.branch_refusal().is_none() && self.blocked().is_none()
+    }
+
     pub fn blocked(&self) -> Option<CleanupBlocker> {
         self.worktree.as_ref()?.blocked
     }
@@ -102,6 +105,7 @@ impl CleanupBranch {
         BranchCleanupTarget {
             name: self.name.clone(),
             tip: self.tip.clone(),
+            reason: self.reason.clone(),
             lost_commits: self.lost_commits,
             worktree: self.worktree.as_ref().map(|worktree| worktree.path.clone()),
         }
@@ -113,6 +117,7 @@ impl CleanupBranch {
 pub struct BranchCleanupTarget {
     pub name: String,
     pub tip: CommitId,
+    pub reason: CleanupReason,
     pub lost_commits: LostCommits,
     /// Removed before the branch is deleted.
     pub worktree: Option<PathBuf>,
@@ -124,14 +129,6 @@ pub struct BranchCleanupChoice {
     /// When the list was read, so that the same branches count as inactive.
     pub listed_at: SystemTime,
     pub targets: Vec<BranchCleanupTarget>,
-}
-
-impl BranchCleanupChoice {
-    pub fn loses_commits(&self) -> bool {
-        self.targets
-            .iter()
-            .any(|target| !target.lost_commits.is_none())
-    }
 }
 
 /// What became of one target.
@@ -223,6 +220,15 @@ fn kept_branches(
 ) -> Result<Vec<String>> {
     let branches = repo.list_branches(cancellation)?;
     let remotes = repo.list_remotes(cancellation)?;
+    if let Some(remote) = remotes
+        .iter()
+        .find(|remote| remote.default_branch.is_none())
+    {
+        return Err(refusal(format!(
+            "Cannot verify the default branch of {}. Fetch it and run git remote set-head {} --auto before cleanup.",
+            remote.name, remote.name
+        )));
+    }
     let is_default = |remote: &Remote, name: &str| remote.default_branch.as_deref() == Some(name);
     let defaults = branches
         .iter()
@@ -303,7 +309,7 @@ pub fn clean_up_branches(
     // What the commands list to decide says nothing to the user.
     let silent = operation.as_ref().map(GitOperationContext::silent);
     let _scope = silent.as_ref().map(git_operation::attach);
-    let rows = candidates(repo, choice.listed_at, cancellation)?;
+    cancellation.check_cancelled()?;
     Ok(choice
         .targets
         .iter()
@@ -317,41 +323,47 @@ pub fn clean_up_branches(
                     (done * 100 / choice.targets.len()) as u8,
                 )));
             }
-            let row = rows.iter().find(|row| row.name == target.name);
-            clean_up(repo, target, row, cancellation)
+            clean_up(repo, choice, target, cancellation)
         })
         .collect())
 }
 
 fn clean_up(
     repo: &dyn GitRepository,
+    choice: &BranchCleanupChoice,
     target: &BranchCleanupTarget,
-    row: Option<&CleanupBranch>,
     cancellation: &CancellationToken,
 ) -> BranchCleanupOutcome {
     let mut removed_worktree = None;
-    let deleted = may_go(repo, target, row, cancellation).and_then(|()| {
+    let deleted = (|| {
+        may_go(
+            repo,
+            choice,
+            target,
+            target.worktree.as_deref(),
+            cancellation,
+        )?;
+        cancellation.check_cancelled()?;
+        let finishing = GitOperationContext::new("Clean up branches", |_, _| {});
+        let _scope = git_operation::attach(&finishing);
         if let Some(path) = &target.worktree {
             repo.remove_worktree_with_output(path)
                 .map_err(|error| removal_error(repo, &target.name, path, error))?;
             removed_worktree = Some(path.clone());
+            may_go(repo, choice, target, None, finishing.cancellation())?;
         }
-        repo.delete_branch_at(&target.name, &target.tip)
-    });
+        let settings = repo.delete_branch_at(&target.name, &target.tip)?;
+        let keys = clear_branch_keys(repo, &[&target.name], finishing.cancellation());
+        Ok(settings.and(keys))
+    })();
     let reason = |error: Error| match error.kind() {
         ErrorKind::Cancelled => "cancelled".to_string(),
         _ => error.to_string(),
     };
     let result = match deleted {
         Err(error) => BranchCleanupResult::Kept(reason(error)),
-        // The branch is gone, so its keys go even when the rest is cancelled.
-        Ok(settings) => {
-            let keys = clear_branch_keys(repo, &[&target.name], &CancellationToken::new());
-            match settings.and(keys) {
-                Ok(()) => BranchCleanupResult::Deleted,
-                Err(error) => BranchCleanupResult::SettingsLeft(reason(error)),
-            }
-        }
+        Ok(Ok(())) => BranchCleanupResult::Deleted,
+        Ok(Err(error)) => BranchCleanupResult::SettingsLeft(reason(error)),
     };
     BranchCleanupOutcome {
         name: target.name.clone(),
@@ -378,20 +390,32 @@ fn removal_error(repo: &dyn GitRepository, branch: &str, path: &Path, error: Err
 
 fn may_go(
     repo: &dyn GitRepository,
+    choice: &BranchCleanupChoice,
     target: &BranchCleanupTarget,
-    row: Option<&CleanupBranch>,
+    expected_worktree: Option<&Path>,
     cancellation: &CancellationToken,
 ) -> Result<()> {
     cancellation.check_cancelled()?;
     let changed = || refusal("it changed since the list was read".into());
-    let row = row.ok_or_else(changed)?;
-    if row.tip != target.tip || !target.lost_commits.covers(row.lost_commits) {
+    let rows = candidates(repo, choice.listed_at, cancellation)?;
+    let row = rows
+        .iter()
+        .find(|row| row.name == target.name)
+        .ok_or_else(changed)?;
+    if row.tip != target.tip
+        || row.reason != target.reason
+        || row.lost_commits != target.lost_commits
+    {
         return Err(changed());
     }
-    // Read now rather than with the rows: removing the worktrees before this
-    // one took time, and other programs work in the rest meanwhile.
-    match (repo.branch_worktree(&target.name)?, &target.worktree) {
-        (now, shown) if now == *shown => {}
+    if let Some(reason) = row.branch_refusal() {
+        return Err(refusal(reason.into()));
+    }
+    match (
+        repo.branch_worktree(&target.name)?.as_deref(),
+        expected_worktree,
+    ) {
+        (now, shown) if now == shown => {}
         (None, Some(path)) => {
             return Err(refusal(format!(
                 "its worktree at {} no longer has it checked out",
@@ -400,21 +424,23 @@ fn may_go(
         }
         _ => return Err(refusal("another worktree has it checked out now".into())),
     }
-    let Some(path) = &target.worktree else {
-        return Ok(());
-    };
-    let blocked = match row.blocked() {
-        Some(blocked) => Some(blocked),
-        None => worktree_blocker(repo, &target.name, path, cancellation)?,
-    };
-    match blocked {
-        Some(blocker) => Err(refusal(format!(
-            "its worktree at {} {}",
-            path.display(),
-            blocker.reason()
-        ))),
-        None => Ok(()),
+    if row.worktree.as_ref().map(|tree| tree.path.as_path()) != expected_worktree {
+        return Err(changed());
     }
+    if let Some(path) = expected_worktree {
+        let blocked = match row.blocked() {
+            Some(blocked) => Some(blocked),
+            None => worktree_blocker(repo, &target.name, path, cancellation)?,
+        };
+        if let Some(blocker) = blocked {
+            return Err(refusal(format!(
+                "its worktree at {} {}",
+                path.display(),
+                blocker.reason()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn refusal(reason: String) -> Error {
@@ -481,17 +507,9 @@ mod tests {
     use super::LostCommits::{Counted, Unknown};
 
     #[test]
-    fn a_branch_may_go_only_while_it_loses_no_more_than_was_shown() {
-        let cases = [
-            (Counted(2), Counted(2), true),
-            (Counted(2), Counted(1), true),
-            (Counted(2), Counted(3), false),
-            (Counted(2), Unknown, false),
-            (Unknown, Counted(3), true),
-            (Unknown, Unknown, true),
-        ];
-        for (shown, now, expected) in cases {
-            assert_eq!(shown.covers(now), expected, "{shown:?} then {now:?}");
-        }
+    fn only_a_verified_zero_allows_deletion() {
+        assert!(Counted(0).is_none());
+        assert!(!Counted(1).is_none());
+        assert!(!Unknown.is_none());
     }
 }

@@ -89,7 +89,7 @@ impl ToastAction {
             CommandLogKind::Pull
             | CommandLogKind::GitFlow
             | CommandLogKind::GitFlowPushFailed
-            | CommandLogKind::CommitsLost
+            | CommandLogKind::BranchCleanup
             | CommandLogKind::Other => Vec::new(),
         }
     }

@@ -167,7 +167,7 @@ fn a_squash_merged_branch_is_listed_with_its_commits() {
     run_git(work, &["merge", "-q", "--squash", "squashed"]);
     run_git(work, &["commit", "-qm", "squashed"]);
     delete_on_server(&fixture, "squashed");
-    run_git(work, &["fetch", "-q", "--prune"]);
+    open(work).fetch_all(true).unwrap();
 
     let row = row(&list(work), "squashed");
 
@@ -187,7 +187,10 @@ fn a_deleted_remote_branch_is_known_before_and_after_fetch_all_unlinks_it() {
     assert!(list(work).is_empty(), "no fetch has told of it yet");
 
     run_git(work, &["fetch", "-q", "--prune"]);
-    assert_eq!(names(&list(work)), ["topic"]);
+    let rows = list(work);
+    assert_eq!(names(&rows), ["topic"]);
+    assert_eq!(rows[0].reason, CleanupReason::UpstreamMissing);
+    assert!(!rows[0].can_delete());
 
     open(work).fetch_all(true).unwrap();
     let upstream = git_output(work, &["config", "branch.topic.merge"]);
@@ -267,6 +270,8 @@ fn a_branch_without_a_remote_copy_to_miss_is_not_one_whose_remote_branch_was_del
     // A remote whose fetches keep no copy of its branches.
     let url = fixture.server.to_string_lossy().into_owned();
     run_git(work, &["config", "remote.bare.url", &url]);
+    run_git(work, &["update-ref", "refs/remotes/bare/main", "main"]);
+    run_git(work, &["remote", "set-head", "bare", "main"]);
     run_git(work, &["config", "branch.unmapped.remote", "bare"]);
     run_git(work, &["config", "branch.unmapped.merge", "refs/heads/x"]);
     run_git(work, &["branch", "-q", "-u", "unpublished", "local"]);
@@ -396,18 +401,18 @@ fn listed_branches_that_share_commits_each_count_them() {
         publish(&fixture, name);
         delete_on_server(&fixture, name);
     }
-    run_git(work, &["fetch", "-q", "--prune"]);
+    open(work).fetch_all(true).unwrap();
 
     let rows = list(work);
     assert_eq!(row(&rows, "first").lost_commits, LostCommits::Counted(1));
     assert_eq!(row(&rows, "second").lost_commits, LostCommits::Counted(2));
 
-    // Neither needs the other to stay, since both rows said so.
     let outcomes = clean_up(work, &targets(&rows));
     assert!(
-        outcomes.iter().all(|outcome| outcome.deleted()),
+        outcomes.iter().all(|outcome| !outcome.deleted()),
         "{outcomes:?}"
     );
+    assert!(exists(work, "first") && exists(work, "second"));
 }
 
 #[test]
@@ -482,7 +487,7 @@ fn a_branch_that_changed_after_the_list_was_read_stays() {
     run_git(work, &["branch", "keeps-it", "loses-more"]);
     publish(&fixture, "loses-more");
     delete_on_server(&fixture, "loses-more");
-    run_git(work, &["fetch", "-q", "--prune"]);
+    open(work).fetch_all(true).unwrap();
     let rows = list(work);
     assert_eq!(
         row(&rows, "loses-more").lost_commits,
@@ -834,7 +839,7 @@ fn a_branch_that_moves_once_its_worktree_is_gone_stays_without_it() {
     assert!(!tree.exists());
     assert_eq!(
         outcomes[0].problem().unwrap(),
-        "Kept topic without its worktree: topic moved since the list was read"
+        "Kept topic without its worktree: it changed since the list was read"
     );
     assert!(exists(work, "topic"));
 }
@@ -943,6 +948,13 @@ fn a_branch_that_shares_its_name_with_a_tag_goes_and_the_tag_stays() {
     run_git(work, &["rev-parse", "--verify", "-q", "refs/tags/topic"]);
 }
 
-mod settings;
+fn published_then_pruned(f: &Fixture, name: &str) {
+    publish(f, name);
+    delete_on_server(f, name);
+    open(&f.work).fetch_all(true).unwrap();
+}
 
 mod retention;
+mod settings;
+
+mod upstream;

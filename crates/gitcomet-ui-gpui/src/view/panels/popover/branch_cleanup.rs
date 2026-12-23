@@ -59,9 +59,8 @@ struct Row {
 impl Row {
     fn new(branch: CleanupBranch, now: SystemTime) -> Self {
         Self {
-            // Only what loses nothing the user could still want.
             checked: branch.reason == CleanupReason::RemoteDeleted
-                && branch.lost_commits.is_none()
+                && branch.can_delete()
                 && branch.worktree.is_none(),
             age: branch
                 .committed_at
@@ -70,9 +69,16 @@ impl Row {
         }
     }
 
+    fn selected(&self) -> bool {
+        self.checked && self.branch.can_delete()
+    }
+
     fn reason(&self) -> String {
         match &self.branch.reason {
             CleanupReason::RemoteDeleted => "Remote branch deleted".into(),
+            CleanupReason::UpstreamMissing => {
+                "Upstream missing locally. Fetch and prune to verify.".into()
+            }
             CleanupReason::MergedInto(name) => format!("Merged into {name}"),
             CleanupReason::Inactive => "No commits for 6 months".into(),
         }
@@ -81,9 +87,13 @@ impl Row {
     fn lost_commits(&self) -> Option<String> {
         match self.branch.lost_commits {
             LostCommits::Counted(0) => None,
-            LostCommits::Counted(1) => Some("1 commit is only here".into()),
-            LostCommits::Counted(count) => Some(format!("{count} commits are only here")),
-            LostCommits::Unknown => Some("Its commits could not be counted".into()),
+            LostCommits::Counted(1) => {
+                Some("Kept because 1 commit has no other verified local copy".into())
+            }
+            LostCommits::Counted(count) => Some(format!(
+                "Kept because {count} commits have no other verified local copy"
+            )),
+            LostCommits::Unknown => Some("Kept because commit safety could not be verified".into()),
         }
     }
 
@@ -91,36 +101,11 @@ impl Row {
     fn worktree(&self) -> Option<(String, SharedString)> {
         let worktree = self.branch.worktree.as_ref()?;
         let text = match worktree.blocked {
-            None => "Also removes its worktree, with the files Git ignores:".to_string(),
+            None if self.branch.can_delete() => "Also removes the clean worktree at".to_string(),
+            None => "Keeps the worktree at".to_string(),
             Some(blocker) => format!("Its worktree {}:", blocker.reason()),
         };
         Some((text, home_relative_display(&worktree.path)))
-    }
-}
-
-/// Warns about the checked branches whose commits would be lost.
-fn loss_warning(rows: &[Row]) -> Option<String> {
-    let count = |loses: fn(LostCommits) -> bool| {
-        rows.iter()
-            .filter(|row| row.checked && loses(row.branch.lost_commits))
-            .count()
-    };
-    let lost = count(|lost| matches!(lost, LostCommits::Counted(1..)));
-    let unknown = count(|lost| lost == LostCommits::Unknown);
-    let lost_text = match lost {
-        0 => None,
-        1 => Some("1 checked branch has commits that are only here".to_string()),
-        lost => Some(format!(
-            "{lost} checked branches have commits that are only here"
-        )),
-    };
-    match (lost_text, unknown) {
-        (text, 0) => text.map(|text| format!("{text}.")),
-        (Some(text), unknown) => Some(format!("{text}, {unknown} could not be counted.")),
-        (None, 1) => Some("1 checked branch has commits that could not be counted.".into()),
-        (None, unknown) => Some(format!(
-            "{unknown} checked branches have commits that could not be counted."
-        )),
     }
 }
 
@@ -161,7 +146,7 @@ impl BranchCleanup {
             return;
         };
         if let Some(row) = rows.get_mut(index)
-            && row.branch.blocked().is_none()
+            && row.branch.can_delete()
         {
             row.checked = !row.checked;
         }
@@ -305,12 +290,19 @@ impl PopoverHost {
         let Loadable::Ready(rows) = &cleanup.rows else {
             return;
         };
-        let checked = rows.iter().filter(|row| row.checked);
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|row| row.selected())
+            .map(|row| row.branch.target())
+            .collect();
+        if cleanup.outdated() || targets.is_empty() {
+            return;
+        }
         self.store.dispatch(Msg::CleanUpBranches {
             repo_id: cleanup.repo_id,
             choice: BranchCleanupChoice {
                 listed_at: cleanup.listed_at,
-                targets: checked.map(|row| row.branch.target()).collect(),
+                targets,
             },
         });
         self.close_popover_and_restore_focus(window, cx);
@@ -356,7 +348,7 @@ fn row(
         return div().into_any_element();
     };
     let theme = AppTheme::current(cx);
-    let blocked = row.branch.blocked().is_some();
+    let blocked = !row.branch.can_delete();
     let outdated = cleanup.outdated();
     let unless_outdated = |color| {
         if outdated {
@@ -434,7 +426,7 @@ fn row(
                     ),
                 )
         }));
-    let state = if row.checked {
+    let state = if row.selected() {
         CheckState::Checked
     } else {
         CheckState::Clear
@@ -531,7 +523,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         .is_some_and(|remotes| remotes.is_empty());
     let fetching = cleanup.fetching();
     let rows = cleanup.rows.ready().map_or(&[][..], Vec::as_slice);
-    let checked = rows.iter().filter(|row| row.checked).count();
+    let checked = rows.iter().filter(|row| row.selected()).count();
     let spinner = (cleanup.refresh != Refresh::Done).then(|| {
         svg_spinner(
             "branch_cleanup_spinner",
@@ -576,7 +568,6 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         1 => "Delete 1 branch".to_string(),
         count => format!("Delete {count} branches"),
     };
-    let warning = loss_warning(rows);
 
     let mut dialog = ConfirmDialog::new("Clean up branches", DIALOG_640_WIDTH).section(header);
     if !rows.is_empty() {
@@ -586,17 +577,8 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                 .px_2()
                 .py_1()
                 .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.status.warning.foreground)
-                // Reserved, so that checking a row moves nothing.
-                .child(
-                    div()
-                        .min_h(theme.ui_text(12.0 * 1.618))
-                        .children(warning.map(|warning| {
-                            div()
-                                .debug_selector(|| "branch_cleanup_warning".into())
-                                .child(warning)
-                        })),
-                ),
+                .text_color(theme.colors.foreground.secondary)
+                .child("Only branches with another local copy of their commits can go. Ignored files keep a worktree."),
         );
     }
     dialog.render(

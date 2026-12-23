@@ -44,7 +44,7 @@ fn expiring_toasts_fade_out_then_leave(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn a_success_that_names_lost_commits_stays_until_closed(cx: &mut gpui::TestAppContext) {
+fn the_branch_cleanup_summary_stays_until_closed(cx: &mut gpui::TestAppContext) {
     let host = cx.update(|app| {
         app.new(|cx| {
             let mut host = ToastHost::new(None);
