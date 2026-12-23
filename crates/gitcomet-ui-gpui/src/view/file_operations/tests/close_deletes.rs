@@ -914,37 +914,118 @@ fn the_keyboard_scrolls_a_long_list(cx: &mut gpui::TestAppContext) {
     hold(&root, cx, trash(&paths));
     close_window(cx);
 
+    // Only the rows in view are drawn, so a row scrolled away has no bounds.
+    const FIRST: &str = "close_deletes_row_0_running";
+    const LAST: &str = "close_deletes_row_14_running";
     let list = bounds(cx, "close_deletes_rows");
-    let first = |cx: &mut gpui::VisualTestContext| bounds(cx, "close_deletes_row_0_running");
-    let last = |cx: &mut gpui::VisualTestContext| bounds(cx, "close_deletes_row_14_running");
-    let top = first(cx).top();
-    assert!(last(cx).top() > list.bottom(), "the list is cut");
+    let top = bounds(cx, FIRST).top();
+    assert!(!drawn(cx, LAST), "the list is cut");
 
     cx.simulate_keystrokes("pagedown");
     cx.run_until_parked();
-    let paged = first(cx).top();
-    assert!(paged < top - gpui::px(1.0), "Page Down scrolls");
+    assert!(!drawn(cx, FIRST), "Page Down scrolls the first row away");
 
     cx.simulate_keystrokes("home");
     cx.run_until_parked();
-    assert_eq!(first(cx).top(), top);
+    assert_eq!(bounds(cx, FIRST).top(), top);
 
     cx.simulate_keystrokes("end");
     cx.run_until_parked();
-    assert!(first(cx).top() < top - gpui::px(1.0));
+    assert!(!drawn(cx, FIRST));
     assert!(
-        last(cx).bottom() <= list.bottom() + gpui::px(0.5),
+        bounds(cx, LAST).bottom() <= list.bottom() + gpui::px(0.5),
         "End shows the last row"
     );
 
     cx.simulate_keystrokes("pageup");
     cx.run_until_parked();
-    assert!(last(cx).bottom() > list.bottom());
+    assert!(!drawn(cx, LAST), "Page Up leaves the end");
 
     cx.simulate_keystrokes("home");
     cx.run_until_parked();
-    assert_eq!(first(cx).top(), top);
+    assert_eq!(bounds(cx, FIRST).top(), top);
     assert!(dialog_open(&root, cx), "the keys only scroll");
+}
+
+#[gpui::test]
+fn the_longest_bodies_fit_the_two_lines_the_dialog_keeps(cx: &mut gpui::TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (root, cx) = open_window(cx);
+    let removing = |ids: [u64; 2]| {
+        with_removals(
+            AppState::test_default(),
+            ids.map(|id| removal(id, "/work/wt", WorktreeRemovalStatus::Running))
+                .to_vec(),
+        )
+    };
+    let body = |cx: &mut gpui::VisualTestContext| {
+        cx.cx
+            .update(|app| close_deletes::record(app).unwrap().read(app).body())
+    };
+
+    // Whether closing the only window ends the app differs by platform; the
+    // wording for a close that does is the longest, so it is set here.
+    let ends_the_app = |cx: &mut gpui::VisualTestContext| {
+        cx.cx.update(|app| {
+            close_deletes::record(app)
+                .unwrap()
+                .update(app, |record, cx| {
+                    record.ends_app = true;
+                    cx.notify();
+                })
+        });
+        cx.run_until_parked();
+    };
+
+    // Removals behind the running one are dropped: the longest wording for
+    // removals alone.
+    report(&root, cx, removing([1, 2]));
+    close_window(cx);
+    ends_the_app(cx);
+    assert_eq!(
+        body(cx),
+        "The worktree removal Git is running cannot be stopped. \
+         Closing the window drops the ones that have not started."
+    );
+    let removals_only = bounds(cx, "close_deletes_anyway").top();
+    click(cx, "close_deletes_cancel");
+
+    // With file deletes too: the longest wording of all.
+    let request = hold(&root, cx, trash(&["/work/a.txt", "/work/b.txt"]));
+    close_window(cx);
+    ends_the_app(cx);
+    assert_eq!(
+        body(cx),
+        "Closing the window stops the file deletes and drops worktree removals not yet \
+         started. The running one cannot be stopped."
+    );
+    // Two more rows above the buttons, each one row lower.
+    let row = bounds(cx, "close_deletes_row_1_running").top()
+        - bounds(cx, "close_deletes_row_0_running").top();
+    let with_files = bounds(cx, "close_deletes_anyway").top();
+    assert!(
+        (with_files - (removals_only + row * 2.0)).abs() < gpui::px(0.5),
+        "both bodies take the same room: {removals_only:?} {with_files:?} {row:?}"
+    );
+
+    // Settled, the body is one short line: nothing may move.
+    report(
+        &root,
+        cx,
+        with_removals(
+            AppState::test_default(),
+            [1, 2]
+                .map(|id| removal(id, "/work/wt", WorktreeRemovalStatus::Finished))
+                .to_vec(),
+        ),
+    );
+    deliver(
+        &root,
+        cx,
+        result(request.id, &[("", ItemOutcome::Failed("refused".into()))]),
+    );
+    assert_eq!(body(cx), "2 deletes failed.");
+    assert_eq!(bounds(cx, "close_deletes_confirm").top(), with_files);
 }
 
 #[gpui::test]
@@ -1027,4 +1108,69 @@ fn the_buttons_stay_put_as_the_body_changes(cx: &mut gpui::TestAppContext) {
     click(cx, "close_deletes_anyway");
     assert_eq!(phase(cx), Some(ClosePhase::Stopping));
     assert_eq!(bounds(cx, "close_deletes_stopping").top(), asking);
+}
+
+#[gpui::test]
+fn a_delete_of_thousands_of_files_draws_only_the_rows_in_view(cx: &mut gpui::TestAppContext) {
+    const FILES: usize = 5_000;
+    let (root, cx) = open_window(cx);
+    let paths: Vec<String> = (0..FILES)
+        .map(|ix| format!("/work/file-{ix}.txt"))
+        .collect();
+    let sources: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let request = hold(&root, cx, trash(&sources));
+    close_window(cx);
+
+    assert_eq!(statuses(cx), vec![DeleteStatus::Running; FILES]);
+    assert!(drawn(cx, "close_deletes_row_0_running"));
+    // Each drawn row is laid out and animates its spinner every frame: the
+    // rows below the 200px list must not exist as elements.
+    let drawn_rows = (0..FILES)
+        .filter(|ix| {
+            let selector: &'static str = format!("close_deletes_row_{ix}_running").leak();
+            cx.debug_bounds(selector).is_some()
+        })
+        .count();
+    assert!(
+        (1..=20).contains(&drawn_rows),
+        "{drawn_rows} rows were drawn for a list a few rows tall"
+    );
+
+    // Every row settles, drawn or not.
+    let items: Vec<(&str, ItemOutcome)> = sources
+        .iter()
+        .map(|path| (*path, ItemOutcome::Completed))
+        .collect();
+    deliver(&root, cx, result(request.id, &items));
+    let settled = statuses(cx);
+    for ix in [0, FILES / 2, FILES - 1] {
+        assert_eq!(settled[ix], DeleteStatus::Finished, "row {ix}");
+    }
+    assert!(drawn(cx, "close_deletes_row_0_finished"));
+    assert!(drawn(cx, "close_deletes_confirm"));
+}
+
+#[gpui::test]
+fn rows_are_one_text_line_and_the_gap_apart(cx: &mut gpui::TestAppContext) {
+    // Real shaping: the pitch is a line of the row's own text size.
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (root, cx) = open_window(cx);
+    let request = hold(&root, cx, trash(&["/work/a.txt", "/work/b.txt"]));
+    close_window(cx);
+    deliver(
+        &root,
+        cx,
+        result(request.id, &[("", ItemOutcome::Failed("refused".into()))]),
+    );
+
+    // A row is as tall as its text, and the note is one line of that text;
+    // rows are 4px apart, as in the list they were first drawn in. The list
+    // lays rows out on whole pixels, hence the half pixel of slack.
+    let line = bounds(cx, "close_deletes_note_0").size.height;
+    let pitch = bounds(cx, "close_deletes_row_1_failed").top()
+        - bounds(cx, "close_deletes_row_0_failed").top();
+    assert!(
+        (pitch - (line + gpui::px(4.0))).abs() <= gpui::px(0.5),
+        "rows are {pitch:?} apart for a {line:?} line"
+    );
 }

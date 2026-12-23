@@ -8,7 +8,8 @@ use crate::view::close_deletes::{self, CloseDeletesAction, ClosePhase, DeleteRow
 use crate::view::icons::{svg_icon, svg_spinner};
 use crate::view::{components, path_display};
 use gpui::prelude::*;
-use gpui::{SharedString, div};
+use gpui::{ListSizingBehavior, SharedString, UniformListScrollHandle, div, uniform_list};
+use std::ops::Range;
 
 /// Rows past this height scroll, so the buttons stay in the window.
 const ROWS_MAX_HEIGHT: f32 = 200.0;
@@ -68,10 +69,16 @@ fn row(
     div()
         .debug_selector(move || format!("close_deletes_row_{ix}_{state}"))
         .flex()
-        .flex_none()
+        // The list's width, whatever the path would take.
+        .w_full()
         .items_center()
         .gap_2()
         .px_2()
+        // The space between rows is part of each: the list's rows are uniform.
+        .pb_1()
+        // On the row, not the list: the list measures a row outside its own
+        // text style, and a row of the window's default size is taller.
+        .text_size(theme.ui_text(14.0))
         .child(icon)
         .child(div().flex_none().child(row.key.label(row.status)))
         .child(
@@ -106,33 +113,39 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
     let label: SharedString = record.confirm_label().into();
     let title = title(&record.action);
     let body = record.body();
-    let rows: Vec<gpui::Div> = record
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(ix, delete)| row(this, theme, scale, ix, delete, cx))
-        .collect();
+    let count = record.rows.len();
     let scroll = this.picker_prompt_scroll.clone();
-    // Rows carry the side padding and the list's right padding is the
-    // scrollbar's gutter, so a short list ends on the buttons' edge.
-    let list = div()
-        .id("close_deletes_rows")
-        .debug_selector(|| "close_deletes_rows".into())
-        .pb_1()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .min_h_0()
-        .max_h(scale.px(ROWS_MAX_HEIGHT))
-        .pr(components::Scrollbar::visible_gutter(
-            &scroll,
-            components::ScrollbarAxis::Vertical,
-        ))
-        .text_size(theme.ui_text(14.0))
-        .text_color(theme.colors.foreground.primary)
-        .track_scroll(&scroll)
-        .overflow_y_scroll()
-        .children(rows);
+    // The list scrolls the handle the dialog's keys and scrollbar use.
+    let list_scroll = UniformListScrollHandle::new();
+    list_scroll.0.borrow_mut().base_handle = scroll.clone();
+    // Only the rows in view are built: a delete can list thousands of files,
+    // and every row drawn is laid out, and may animate, each frame. Rows
+    // carry the side padding and the list's right padding is the scrollbar's
+    // gutter, so a short list ends on the buttons' edge.
+    let list = uniform_list(
+        "close_deletes_rows",
+        count,
+        cx.processor(move |this, range: Range<usize>, _, cx| {
+            let Some(record) = close_deletes::record(cx) else {
+                return Vec::new();
+            };
+            let rows = &record.read(cx).rows;
+            range
+                .filter_map(|ix| Some(row(this, theme, scale, ix, rows.get(ix)?, cx)))
+                .collect()
+        }),
+    )
+    .with_sizing_behavior(ListSizingBehavior::Infer)
+    .debug_selector(|| "close_deletes_rows".into())
+    .w_full()
+    .flex_none()
+    .max_h(scale.px(ROWS_MAX_HEIGHT))
+    .pr(components::Scrollbar::visible_gutter(
+        &scroll,
+        components::ScrollbarAxis::Vertical,
+    ))
+    .text_color(theme.colors.foreground.primary)
+    .track_scroll(&list_scroll);
     let scrollbar = components::Scrollbar::new("close_deletes_scrollbar", scroll).render(theme);
     let confirm = if stopping {
         components::Button::new("close_deletes_stopping", label)

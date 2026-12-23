@@ -17,6 +17,7 @@ use gitcomet_state::model::{WorktreeRemovalRecord, WorktreeRemovalStatus, Worktr
 use gitcomet_state::session::WorkspaceId;
 use gpui::prelude::*;
 use gpui::{App, Entity, WeakEntity, Window};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
@@ -81,7 +82,7 @@ pub(in crate::view) enum ClosePhase {
     Approved,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(in crate::view) enum DeleteKey {
     /// One source path of a filesystem request.
     Filesystem {
@@ -103,7 +104,7 @@ pub(in crate::view) enum DeleteStatus {
 }
 
 /// How a filesystem request deletes its sources.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(in crate::view) enum FileDelete {
     Trash,
     Permanent,
@@ -156,25 +157,24 @@ impl DeleteRow {
             | Operation::Undo
             | Operation::Redo => return Vec::new(),
         };
-        let mut rows: Vec<Self> = Vec::new();
-        for path in request.operation.sources() {
-            let key = DeleteKey::Filesystem {
-                id: request.id,
-                path: path.clone(),
-                form,
-            };
-            // A path selected twice is one delete.
-            if rows.iter().any(|row| row.key == key) {
-                continue;
-            }
-            rows.push(Self {
-                key,
+        // A path selected twice is one delete.
+        let mut listed = FxHashSet::default();
+        request
+            .operation
+            .sources()
+            .iter()
+            .filter(|path| listed.insert(path.as_path()))
+            .map(|path| Self {
+                key: DeleteKey::Filesystem {
+                    id: request.id,
+                    path: path.clone(),
+                    form,
+                },
                 path: path.clone(),
                 status: DeleteStatus::Running,
                 cancellation: Some(request.cancellation.clone()),
-            });
-        }
-        rows
+            })
+            .collect()
     }
 
     /// The row of a running worktree removal in `window`'s store. Git cannot
@@ -200,6 +200,9 @@ impl DeleteRow {
 /// One close attempt and the deletes it was asked about.
 pub(in crate::view) struct CloseDeletes {
     pub(in crate::view) action: CloseDeletesAction,
+    /// Whether the close ends the app, and with it the worktree removals
+    /// that wait behind the one Git is running.
+    pub(in crate::view) ends_app: bool,
     pub(in crate::view) rows: Vec<DeleteRow>,
     pub(in crate::view) phase: ClosePhase,
 }
@@ -251,6 +254,21 @@ impl CloseDeletes {
                 CloseDeletesAction::CloseWindow(_) => "Closing the window",
                 CloseDeletesAction::DeleteWorkspace { .. } => "Deleting the workspace",
             };
+            // Removals run one at a time. Where the close ends the app, the
+            // ones still waiting for their turn never start.
+            if self.ends_app && removals > 1 {
+                return match files {
+                    0 => format!(
+                        "The worktree removal Git is running cannot be stopped. \
+                         {closing} drops the ones that have not started."
+                    ),
+                    files => format!(
+                        "{closing} stops the file {} and drops worktree removals not yet \
+                         started. The running one cannot be stopped.",
+                        if files == 1 { "delete" } else { "deletes" }
+                    ),
+                };
+            }
             let stops = match files {
                 0 => None,
                 1 => Some(format!(
@@ -296,9 +314,10 @@ impl CloseDeletes {
             // The open dialog is the answer to wait for, whatever runs now.
             ClosePhase::Asking | ClosePhase::Stopping => true,
             ClosePhase::Approved => {
+                let asked: FxHashSet<&DeleteKey> = self.rows.iter().map(|row| &row.key).collect();
                 let unasked: Vec<DeleteRow> = running
                     .into_iter()
-                    .filter(|row| !self.rows.iter().any(|asked| asked.key == row.key))
+                    .filter(|row| !asked.contains(&row.key))
                     .collect();
                 if unasked.is_empty() {
                     return false;
@@ -349,10 +368,25 @@ pub(crate) fn request(
     show_in: WeakEntity<GitCometView>,
     cx: &mut App,
 ) -> Option<WeakEntity<GitCometView>> {
+    let ends_app = match action {
+        CloseDeletesAction::QuitApp => true,
+        CloseDeletesAction::CloseWindow(window_id) => {
+            crate::app::closing_window_ends_app(cx, window_id)
+        }
+        // The last window stays, back on Home.
+        CloseDeletesAction::DeleteWorkspace { .. } => false,
+    };
     if let Some((record, shown_by)) = attempt(cx) {
         if record.read(cx).action == action {
             return record
-                .update(cx, |record, cx| record.meet(running, cx))
+                .update(cx, |record, cx| {
+                    // Other windows may have come or gone since it was asked.
+                    if record.ends_app != ends_app {
+                        record.ends_app = ends_app;
+                        cx.notify();
+                    }
+                    record.meet(running, cx)
+                })
                 .then_some(shown_by);
         }
         // Another close replaces the attempt, and a restart that rode on it.
@@ -366,6 +400,7 @@ pub(crate) fn request(
     }
     let record = cx.new(|_| CloseDeletes {
         action,
+        ends_app,
         rows: running,
         phase: ClosePhase::Asking,
     });
@@ -501,13 +536,14 @@ pub(in crate::view) fn settle_filesystem(result: &OperationResult, cx: &mut App)
         return;
     };
     record.update(cx, |record, cx| {
+        let outcomes = FilesystemOutcomes::new(result);
         let mut settled = false;
         for row in &mut record.rows {
             let DeleteKey::Filesystem { id, path, .. } = &row.key else {
                 continue;
             };
             if *id == result.id && row.status == DeleteStatus::Running {
-                row.status = filesystem_outcome(path, result);
+                row.status = outcomes.of(path);
                 settled = true;
             }
         }
@@ -554,34 +590,59 @@ pub(in crate::view) fn settle_worktree_removals(
     });
 }
 
-/// How the delete of `path` ended. The engine reports one item per job, not
-/// per source: a path takes its own item, else the item of the folder that
-/// covered it, else the request's result as a whole.
-fn filesystem_outcome(path: &Path, result: &OperationResult) -> DeleteStatus {
-    let identity = service_identity(path);
-    let own = |source: &Path| source == path || source == identity;
-    // A request that could not be planned reports one item with no path.
-    let covers = |source: &Path| {
-        !source.as_os_str().is_empty() && (path.starts_with(source) || identity.starts_with(source))
-    };
-    let item = result
-        .items
-        .iter()
-        .find(|item| own(&item.source))
-        .or_else(|| result.items.iter().find(|item| covers(&item.source)));
-    match item.map(|item| &item.outcome) {
-        Some(ItemOutcome::Completed | ItemOutcome::Skipped) => DeleteStatus::Finished,
-        Some(ItemOutcome::Cancelled) => DeleteStatus::Stopped,
-        Some(ItemOutcome::Failed(_) | ItemOutcome::Conflict(_)) => DeleteStatus::Failed,
-        None if result.succeeded() => DeleteStatus::Finished,
-        None if result
-            .items
-            .iter()
-            .any(|item| matches!(item.outcome, ItemOutcome::Cancelled)) =>
-        {
-            DeleteStatus::Stopped
+/// How each source path of one request ended. The engine reports one item
+/// per job, not per source: a path takes its own item, else the item of the
+/// folder that covered it, else the request's result as a whole.
+struct FilesystemOutcomes<'a> {
+    by_source: FxHashMap<&'a Path, DeleteStatus>,
+    /// For a path no item names.
+    whole_request: DeleteStatus,
+}
+
+impl<'a> FilesystemOutcomes<'a> {
+    fn new(result: &'a OperationResult) -> Self {
+        let mut by_source = FxHashMap::default();
+        let mut cancelled = false;
+        for item in &result.items {
+            let status = match item.outcome {
+                ItemOutcome::Completed | ItemOutcome::Skipped => DeleteStatus::Finished,
+                ItemOutcome::Cancelled => DeleteStatus::Stopped,
+                ItemOutcome::Failed(_) | ItemOutcome::Conflict(_) => DeleteStatus::Failed,
+            };
+            cancelled |= status == DeleteStatus::Stopped;
+            // A request that could not be planned reports one item with no path.
+            if !item.source.as_os_str().is_empty() {
+                by_source.entry(item.source.as_path()).or_insert(status);
+            }
         }
-        None => DeleteStatus::Failed,
+        let whole_request = if result.succeeded() {
+            DeleteStatus::Finished
+        } else if cancelled {
+            DeleteStatus::Stopped
+        } else {
+            DeleteStatus::Failed
+        };
+        Self {
+            by_source,
+            whole_request,
+        }
+    }
+
+    /// The item of `path` or of its nearest listed ancestor.
+    fn named(&self, path: &Path) -> Option<DeleteStatus> {
+        path.ancestors()
+            .find_map(|ancestor| self.by_source.get(ancestor).copied())
+    }
+
+    fn of(&self, path: &Path) -> DeleteStatus {
+        if self.by_source.is_empty() {
+            return self.whole_request;
+        }
+        self.named(path)
+            // The engine names paths by their identity; resolving one reads
+            // the disk, so only a path its own spelling did not find pays.
+            .or_else(|| self.named(&service_identity(path)))
+            .unwrap_or(self.whole_request)
     }
 }
 

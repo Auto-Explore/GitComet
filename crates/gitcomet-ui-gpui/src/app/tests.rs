@@ -2786,6 +2786,58 @@ fn should_quit_when_all_windows_closed_depends_on_launch_mode() {
     assert!(should_quit_when_all_windows_closed(&focused));
 }
 
+#[gpui::test]
+fn closing_a_window_ends_the_app_when_it_is_the_last_or_a_focused_tool(
+    cx: &mut gpui::TestAppContext,
+) {
+    let open = |cx: &mut gpui::TestAppContext, view_mode: GitCometViewMode| {
+        let handle: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::Empty).into();
+        cx.update(|app| {
+            gitcomet_ui_kit::globals::update_default::<GitCometWindowRegistry, _>(
+                app,
+                |registry| {
+                    registry.windows.insert(
+                        handle.window_id(),
+                        GitCometWindowEntry {
+                            diff_fallback_enabled: true,
+                            handle,
+                            view: gpui::WeakEntity::new_invalid(),
+                            diff_renderer: gpui::WeakEntity::new_invalid(),
+                            documents: gpui::WeakEntity::new_invalid(),
+                            view_mode,
+                            workspace_id: None,
+                            repo_paths: Arc::from(Vec::new()),
+                        },
+                    );
+                },
+            );
+        });
+        handle.window_id()
+    };
+
+    let first = open(cx, GitCometViewMode::Normal);
+    assert_eq!(
+        cx.update(|app| closing_window_ends_app(app, first)),
+        !cfg!(target_os = "macos"),
+        "the last window takes the app with it, except on macOS"
+    );
+
+    let second = open(cx, GitCometViewMode::Normal);
+    for window in [first, second] {
+        assert!(
+            !cx.update(|app| closing_window_ends_app(app, window)),
+            "another window stays open"
+        );
+    }
+
+    let tool = open(cx, GitCometViewMode::FocusedMergetool);
+    assert!(
+        cx.update(|app| closing_window_ends_app(app, tool)),
+        "a focused tool quits with its window, whatever else is open"
+    );
+    assert!(!cx.update(|app| closing_window_ends_app(app, first)));
+}
+
 #[test]
 fn normal_launch_config_keeps_startup_paths_in_restore_session_mode() {
     let launch = normal_launch_config(Some(PathBuf::from("/repo")), None);

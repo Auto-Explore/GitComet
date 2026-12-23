@@ -103,8 +103,10 @@ ends, and nothing closes until you choose.
 
 While a delete is running, the red button reads **Close anyway**, **Quit
 anyway** or **Delete anyway**. It stops the running file deletes, reads
-**Stopping…** until they have stopped, and then closes. A worktree removal
-cannot be stopped, so the close does not wait for it.
+**Stopping…** until they have stopped, and then closes. The worktree removal
+Git is running cannot be stopped, so the close does not wait for it. Removals
+run one at a time: when the close ends the app (a quit, or closing its last
+window where that quits), the removals that have not started are dropped.
 
 Once nothing is running, the button reads **Close window**, **Quit** or
 **Delete workspace**. The close then goes on to its other checks, such as

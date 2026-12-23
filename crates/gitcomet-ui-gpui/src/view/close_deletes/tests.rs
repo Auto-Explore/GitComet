@@ -40,11 +40,25 @@ fn row(kind: Kind, status: DeleteStatus) -> DeleteRow {
     row
 }
 
+/// The body of a close that ends the app only when it is a quit.
 fn body(action: CloseDeletesAction, phase: ClosePhase, rows: Vec<DeleteRow>) -> String {
+    let ends_app = action == CloseDeletesAction::QuitApp;
     CloseDeletes {
         action,
+        ends_app,
         rows,
         phase,
+    }
+    .body()
+}
+
+/// The asking body of closing a window, the app's last one or not.
+fn closing_window(last: bool, rows: Vec<DeleteRow>) -> String {
+    CloseDeletes {
+        action: CloseDeletesAction::CloseWindow(window()),
+        ends_app: last,
+        rows,
+        phase: ClosePhase::Asking,
     }
     .body()
 }
@@ -114,12 +128,63 @@ fn the_asking_body_says_what_the_button_does_to_what_is_listed() {
         asking(vec![row(RemoveWorktree, Running), row(Trash, Failed)]),
         "The worktree removal cannot be stopped."
     );
+}
+
+#[test]
+fn removals_waiting_their_turn_are_dropped_only_where_the_close_ends_the_app() {
+    let removals = |n| vec![row(RemoveWorktree, Running); n];
+    // The queue outlives a window that is not the last, and a deleted
+    // workspace, whose window stays.
+    assert_eq!(
+        closing_window(false, removals(3)),
+        "Worktree removals cannot be stopped."
+    );
+    let [_, _, delete_workspace] = actions();
+    assert_eq!(
+        body(delete_workspace, ClosePhase::Asking, removals(2)),
+        "Worktree removals cannot be stopped."
+    );
+
+    assert_eq!(
+        asking(removals(2)),
+        "The worktree removal Git is running cannot be stopped. \
+         Quitting drops the ones that have not started."
+    );
+    assert_eq!(
+        closing_window(true, removals(3)),
+        "The worktree removal Git is running cannot be stopped. \
+         Closing the window drops the ones that have not started."
+    );
+    // One removal is the one Git is running: nothing waits behind it.
+    assert_eq!(
+        closing_window(true, removals(1)),
+        "The worktree removal cannot be stopped."
+    );
+    assert_eq!(
+        asking(removals(1)),
+        "The worktree removal cannot be stopped."
+    );
+    // A removal that has ended is not counted.
     assert_eq!(
         asking(vec![
             row(RemoveWorktree, Running),
-            row(RemoveWorktree, Running)
+            row(RemoveWorktree, Finished)
         ]),
-        "Worktree removals cannot be stopped."
+        "The worktree removal cannot be stopped."
+    );
+
+    let mut with_files = removals(2);
+    with_files.push(row(Trash, Running));
+    assert_eq!(
+        asking(with_files.clone()),
+        "Quitting stops the file delete and drops worktree removals not yet started. \
+         The running one cannot be stopped."
+    );
+    with_files.push(row(Delete, Running));
+    assert_eq!(
+        closing_window(true, with_files),
+        "Closing the window stops the file deletes and drops worktree removals not yet \
+         started. The running one cannot be stopped."
     );
 }
 

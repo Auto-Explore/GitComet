@@ -474,6 +474,17 @@ where
     mark_clean_shutdown(cx);
 }
 
+/// Whether the app ends when `window_id` closes: a focused tool quits with its
+/// window, and elsewhere closing the last window quits, except on macOS (see
+/// `should_quit_when_all_windows_closed`).
+pub(crate) fn closing_window_ends_app(cx: &App, window_id: gpui::WindowId) -> bool {
+    let focused_tool = cx
+        .try_read_global::<GitCometWindowRegistry>()
+        .and_then(|registry| registry.windows.get(&window_id))
+        .is_some_and(|entry| entry.view_mode != GitCometViewMode::Normal);
+    focused_tool || (cx.windows().len() == 1 && !cfg!(target_os = "macos"))
+}
+
 /// Closing the last main window keeps its workspace for the next launch, as
 /// quitting does, including when an auxiliary Settings window stays open.
 /// The window is unmapped (parked) because macOS keeps the app running and a
