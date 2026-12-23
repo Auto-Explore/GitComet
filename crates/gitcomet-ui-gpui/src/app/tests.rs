@@ -2822,6 +2822,14 @@ fn closing_a_window_ends_the_app_when_it_is_the_last_or_a_focused_tool(
         "the last window takes the app with it, except on macOS"
     );
 
+    let popped = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|app| set_external_diff_window(popped.window_id(), Some(first), app));
+    assert_eq!(
+        cx.update(|app| closing_window_ends_app(app, first)),
+        !cfg!(target_os = "macos"),
+        "the detached diff closes with its owner"
+    );
+
     let second = open(cx, GitCometViewMode::Normal);
     for window in [first, second] {
         assert!(

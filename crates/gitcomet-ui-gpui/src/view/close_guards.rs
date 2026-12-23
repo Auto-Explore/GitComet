@@ -752,15 +752,12 @@ impl GitCometView {
         self.late_close_guard_reasons(&TerminalShutdownAction::QuitApp, cx)
     }
 
-    /// Asks before quitting for reasons gathered from every window; `views`
-    /// are all windows, whose terminals a confirmed quit shuts down.
+    /// Asks before quitting for reasons gathered from every window.
     pub(crate) fn request_quit_close_guards(
         &mut self,
         reasons: Vec<SharedString>,
-        views: Vec<gpui::WeakEntity<Self>>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.pending_quit_other_views = views;
         self.pending_close_guard_prompt = Some(CloseGuardPrompt {
             action: TerminalShutdownAction::QuitApp,
             reasons,

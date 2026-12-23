@@ -107,6 +107,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
     let Some(record) = close_deletes::record(cx) else {
         return div();
     };
+    let shown = record.entity_id();
     let record = record.read(cx);
     let running = record.any_running();
     let stopping = record.phase == ClosePhase::Stopping;
@@ -170,8 +171,8 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                 cx,
                 |this, _e, _window, cx| this.close_popover(cx),
             ),
-            confirm.on_click(theme, cx, |_this, _e, _window, cx| {
-                close_deletes::confirm(cx)
+            confirm.on_click(theme, cx, move |_this, _e, _window, cx| {
+                close_deletes::confirm(shown, cx)
             }),
             cx,
         )

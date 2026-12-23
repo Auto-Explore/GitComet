@@ -88,6 +88,15 @@ fn expect_restart_on_quit(cx: &mut gpui::VisualTestContext) {
     });
 }
 
+/// Wait for the worker first, then let the close retry on GPUI's test clock.
+fn finish_store_publication(store: &AppStore, cx: &mut gpui::VisualTestContext) {
+    store.barrier_for_test().recv().unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
 fn window_count(cx: &mut gpui::VisualTestContext) -> usize {
     cx.cx.update(|app| app.windows().len())
 }
@@ -281,11 +290,17 @@ fn close_anyway_stops_the_deletes_and_waits_for_them(cx: &mut gpui::TestAppConte
     assert_eq!(phase(cx), Some(ClosePhase::Stopping));
     assert_eq!(window_count(cx), 1);
 
+    // The store may still be publishing when the last file delete stops.
+    let store = cx.update(|_, app| root.read(app).store.clone());
+    let publishing = store.hold_state_for_test();
     deliver(
         &root,
         cx,
         result(request.id, &[("/work/a.txt", ItemOutcome::Cancelled)]),
     );
+    assert_eq!(phase(cx), Some(ClosePhase::Approved));
+    drop(publishing);
+    finish_store_publication(&store, cx);
     assert_eq!(window_count(cx), 0, "the close goes on by itself");
 }
 
@@ -471,10 +486,25 @@ fn dismissing_a_later_guard_of_the_close_ends_the_attempt(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn a_file_inside_a_deleted_folder_settles_with_the_folder(cx: &mut gpui::TestAppContext) {
-    let (root, cx) = open_window(cx);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
+    check_deleted_folder(cx, &workdir);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_nested_delete_under_a_symlink_settles_with_its_deleted_folder(cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let link = directory.path().join("link");
+    let real = directory.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    check_deleted_folder(cx, &link);
+}
+
+fn check_deleted_folder(cx: &mut gpui::TestAppContext, workdir: &std::path::Path) {
+    let (root, cx) = open_window(cx);
     let folder = workdir.join("folder");
     let inner = folder.join("inner.txt");
     std::fs::create_dir(&folder).unwrap();
@@ -645,19 +675,281 @@ fn close_anyway_does_not_wait_for_a_worktree_removal(cx: &mut gpui::TestAppConte
     assert_eq!(window_count(cx), 0);
 }
 
+fn add_window(cx: &mut gpui::TestAppContext) -> (Root, gpui::VisualTestContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let root = window.root(cx).unwrap();
+    (
+        root,
+        gpui::VisualTestContext::from_window(window.into(), cx),
+    )
+}
+
+#[gpui::test]
+fn a_replaced_close_cannot_resume_after_its_confirmation(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    report(
+        &root,
+        cx,
+        with_removals(
+            AppState::test_default(),
+            vec![removal(1, "/one", WorktreeRemovalStatus::Running)],
+        ),
+    );
+    close_window(cx);
+    let original = cx.cx.update(|app| {
+        let original = close_deletes::record(app).unwrap().entity_id();
+        close_deletes::confirm(original, app);
+        // A quit supersedes the approved window close before its deferred retry.
+        crate::app::quit_app_or_warn(app);
+        original
+    });
+    cx.run_until_parked();
+    assert_eq!(action(cx), Some(CloseDeletesAction::QuitApp));
+    cx.cx.update(|app| close_deletes::confirm(original, app));
+    assert_eq!(phase(cx), Some(ClosePhase::Asking));
+    assert_eq!(window_count(cx), 1);
+}
+
+#[gpui::test]
+fn quitting_after_a_late_guard_shuts_down_each_window_once(cx: &mut gpui::TestAppContext) {
+    let (first, mut first_cx) = add_window(cx);
+    let (_second, mut second_cx) = add_window(cx);
+    report(&first, &mut first_cx, pushing_state(None));
+    draw(&mut first_cx);
+    draw(&mut second_cx);
+    first_cx.update(|window, _| window.activate());
+    expect_restart_on_quit(&mut first_cx);
+    quit(&mut first_cx);
+    click_and_settle(&mut first_cx, "close_guard_confirm");
+    assert!(!quit_is_pending(&mut first_cx));
+}
+
+#[gpui::test]
+fn a_quit_rechecks_deletes_started_in_another_window_during_a_later_guard(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (first, mut first_cx) = add_window(cx);
+    let (second, mut second_cx) = add_window(cx);
+    report(&first, &mut first_cx, pushing_state(None));
+    draw(&mut first_cx);
+    draw(&mut second_cx);
+    first_cx.update(|window, _| window.activate());
+    expect_restart_on_quit(&mut first_cx);
+    quit(&mut first_cx);
+    assert!(drawn(&mut first_cx, "close_guard_confirm"));
+
+    let request = hold(&second, &mut second_cx, trash(&["/second/new.txt"]));
+    click_and_settle(&mut first_cx, "close_guard_confirm");
+    assert!(
+        quit_is_pending(&mut first_cx),
+        "the new delete still needs approval"
+    );
+    draw(&mut first_cx);
+    assert!(dialog_open(&first, &mut first_cx));
+    assert_eq!(statuses(&mut first_cx), [DeleteStatus::Running]);
+    click(&mut first_cx, "close_deletes_cancel");
+    assert!(!request.cancellation.is_cancelled());
+    assert!(!quit_is_pending(&mut first_cx));
+}
+
+#[gpui::test]
+fn quitting_waits_for_a_queued_worktree_request_to_reach_the_store(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    let store = cx.update(|_, app| root.read(app).store.clone());
+    let paused = store.pause_worker_for_test();
+    store.dispatch(gitcomet_state::msg::Msg::RemoveWorktree {
+        repo_id: RepoId(1),
+        path: "/work/queued".into(),
+        delete_branch: None,
+    });
+    expect_restart_on_quit(cx);
+    quit(cx);
+    assert!(
+        quit_is_pending(cx),
+        "the worker has not read the request yet"
+    );
+    drop(paused);
+    // Model the worker having accepted it before the UI's next turn.
+    store.replace_snapshot_for_test(with_removals(
+        AppState::test_default(),
+        vec![removal(1, "/work/queued", WorktreeRemovalStatus::Running)],
+    ));
+    finish_store_publication(&store, cx);
+    draw(cx);
+    assert!(dialog_open(&root, cx));
+    assert_eq!(statuses(cx), [DeleteStatus::Running]);
+    click(cx, "close_deletes_cancel");
+    assert!(!quit_is_pending(cx));
+}
+
+#[gpui::test]
+fn quitting_leaves_a_busy_store_to_publish_without_blocking_the_ui(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    let store = cx.update(|_, app| root.read(app).store.clone());
+    let held = store.hold_state_for_test();
+    expect_restart_on_quit(cx);
+    cx.cx.update(crate::app::quit_app_or_warn);
+    assert!(
+        store.try_snapshot().is_none(),
+        "quit took a blocking snapshot"
+    );
+    assert!(quit_is_pending(cx));
+    drop(held);
+    finish_store_publication(&store, cx);
+    assert!(!quit_is_pending(cx));
+}
+
+#[gpui::test]
+fn a_window_close_supersedes_a_restart_waiting_for_the_store(cx: &mut gpui::TestAppContext) {
+    let (root, mut first) = add_window(cx);
+    let (other, mut second) = add_window(cx);
+    let store = first.update(|_, app| root.read(app).store.clone());
+    let paused = store.pause_worker_for_test();
+    store.dispatch(gitcomet_state::msg::Msg::RemoveWorktree {
+        repo_id: RepoId(1),
+        path: "/work/queued".into(),
+        delete_branch: None,
+    });
+    expect_restart_on_quit(&mut first);
+    quit(&mut first);
+    assert!(quit_is_pending(&mut first));
+    hold(&other, &mut second, trash(&["/other"]));
+    close_window(&mut second);
+    assert!(dialog_open(&other, &mut second));
+    assert!(!quit_is_pending(&mut second));
+    drop(paused);
+    finish_store_publication(&store, &mut second);
+    assert!(matches!(
+        action(&mut second),
+        Some(CloseDeletesAction::CloseWindow(_))
+    ));
+}
+
+#[gpui::test]
+fn quitting_continues_when_the_store_rejects_a_queued_worktree_request(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (root, cx) = open_window(cx);
+    let store = cx.update(|_, app| root.read(app).store.clone());
+    let paused = store.pause_worker_for_test();
+    store.dispatch(gitcomet_state::msg::Msg::ForceRemoveWorktree {
+        repo_id: RepoId(99),
+        path: "/closed/worktree".into(),
+        delete_branch: None,
+    });
+    expect_restart_on_quit(cx);
+    quit(cx);
+    assert!(quit_is_pending(cx));
+    drop(paused);
+    finish_store_publication(&store, cx);
+    assert!(!quit_is_pending(cx));
+    assert_eq!(phase(cx), None);
+}
+
+#[gpui::test]
+fn quit_includes_a_removal_the_window_has_not_drawn_yet(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    let store = cx.update(|_, app| root.read(app).store.clone());
+    store.replace_snapshot_for_test(with_removals(
+        AppState::test_default(),
+        vec![removal(1, "/work/wt", WorktreeRemovalStatus::Running)],
+    ));
+    expect_restart_on_quit(cx);
+    quit(cx);
+    assert!(quit_is_pending(cx));
+    assert_eq!(statuses(cx), [DeleteStatus::Running]);
+    assert!(dialog_open(&root, cx));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn closing_now_drops_queued_removals_if_the_other_window_has_gone(cx: &mut gpui::TestAppContext) {
+    let ancillary = cx.add_window(|_, _| gpui::Empty);
+    let (root, cx) = open_window(cx);
+    report(
+        &root,
+        cx,
+        with_removals(
+            AppState::test_default(),
+            vec![
+                removal(1, "/one", WorktreeRemovalStatus::Running),
+                removal(2, "/two", WorktreeRemovalStatus::Running),
+            ],
+        ),
+    );
+    close_window(cx);
+    let drops_queued = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| close_deletes::record(app).unwrap().read(app).ends_app)
+    };
+    assert!(!drops_queued(cx));
+    ancillary
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    click_and_settle(cx, "close_deletes_anyway");
+    assert_eq!(
+        window_count(cx),
+        1,
+        "the old answer did not approve losing queued work"
+    );
+    assert!(drops_queued(cx));
+    assert_eq!(phase(cx), Some(ClosePhase::Asking));
+    click_and_settle(cx, "close_deletes_anyway");
+    assert_eq!(window_count(cx), 0);
+}
+
+#[gpui::test]
+fn quit_still_lists_worktree_removals_after_their_window_closes(cx: &mut gpui::TestAppContext) {
+    // Send the update from the test thread, as required by GPUI's scheduler.
+    let (changed, events) = smol::channel::bounded(1);
+    let (store, _held_events) = AppStore::new_test(Arc::new(TestBackend));
+    let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let first = window.root(cx).unwrap();
+    let mut first_cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    let (second, mut second_cx) = add_window(cx);
+    let store = first_cx.update(|_, app| Arc::downgrade(&first.read(app).store));
+    report(
+        &first,
+        &mut first_cx,
+        with_removals(
+            AppState::test_default(),
+            vec![removal(1, "/first/wt", WorktreeRemovalStatus::Running)],
+        ),
+    );
+    draw(&mut second_cx);
+    close_window(&mut first_cx);
+    click_and_settle(&mut first_cx, "close_deletes_anyway");
+    assert_eq!(window_count(&mut second_cx), 1);
+    drop(first);
+    second_cx.update(|window, _| window.activate());
+    expect_restart_on_quit(&mut second_cx);
+    quit(&mut second_cx);
+    assert!(quit_is_pending(&mut second_cx));
+    assert!(dialog_open(&second, &mut second_cx));
+    assert_eq!(
+        rows(&mut second_cx),
+        [("Removing worktree /first/wt".into(), DeleteStatus::Running)]
+    );
+    store
+        .upgrade()
+        .expect("store follows the removal")
+        .replace_snapshot_for_test(with_removals(
+            AppState::test_default(),
+            vec![removal(1, "/first/wt", WorktreeRemovalStatus::Finished)],
+        ));
+    changed
+        .try_send(gitcomet_state::msg::StoreEvent::StateChanged)
+        .unwrap();
+    second_cx.run_until_parked();
+    assert_eq!(statuses(&mut second_cx), [DeleteStatus::Finished]);
+    assert_eq!(confirm_label(&mut second_cx), Some("Quit"));
+    assert!(store.upgrade().is_none(), "the finished store is released");
+}
+
 #[gpui::test]
 fn a_quit_lists_the_deletes_of_every_window(cx: &mut gpui::TestAppContext) {
-    let open = |cx: &mut gpui::TestAppContext| {
-        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
-        let root = window.root(cx).unwrap();
-        (
-            root,
-            gpui::VisualTestContext::from_window(window.into(), cx),
-        )
-    };
-    let (first, mut first_cx) = open(cx);
-    let (second, mut second_cx) = open(cx);
+    let (first, mut first_cx) = add_window(cx);
+    let (second, mut second_cx) = add_window(cx);
     // Each store numbers its own records: both removals are record 1.
     for (root, cx, path) in [
         (&first, &mut first_cx, "/first/wt"),

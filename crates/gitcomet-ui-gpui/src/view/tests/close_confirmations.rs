@@ -89,7 +89,7 @@ fn ask_about_a_running_delete(view: &GitCometView, cx: &mut gpui::Context<GitCom
         sources: vec!["/parent/a.txt".into()],
     }));
     let action = CloseDeletesAction::CloseWindow(view.window_handle.window_id());
-    let shown_by = close_deletes::request(action, running, cx.weak_entity(), cx);
+    let shown_by = close_deletes::request(action, Some(running), cx.weak_entity(), cx);
     assert!(shown_by.is_some());
 }
 

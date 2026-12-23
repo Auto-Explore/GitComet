@@ -1227,7 +1227,11 @@ fn check_quit_anyway_asks_about_a_running_removal_once(
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, backend);
         gitcomet_ui_kit::globals::set(app, PendingRestart::Restart { executable: None });
-        view.update(app, |this, cx| push_test_state(this, Arc::new(state), cx));
+        view.update(app, |this, cx| {
+            let state = Arc::new(state);
+            this.store.replace_snapshot_for_test(state.clone());
+            push_test_state(this, state, cx);
+        });
         pane.update(app, |pane, cx| {
             pane.auto_save_file_edits = !save_all;
             pane.ensure_file_editor_loaded(cx);

@@ -8,17 +8,18 @@
 //! compared with what is running now.
 
 use super::close_guards::retry_close_action;
-use super::file_operations::service_identity;
 use super::{GitCometView, PopoverKind, TerminalShutdownAction, UnsavedFileEditsAction};
 use gitcomet_core::filesystem::{
     Cancellation, ItemOutcome, Operation, OperationId, OperationResult, Request,
 };
 use gitcomet_state::model::{WorktreeRemovalRecord, WorktreeRemovalStatus, WorktreeRemovals};
 use gitcomet_state::session::WorkspaceId;
+use gitcomet_state::store::AppStore;
 use gpui::prelude::*;
 use gpui::{App, Entity, WeakEntity, Window};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
@@ -309,7 +310,25 @@ impl CloseDeletes {
 
     /// A close of this record's action arrived with `running` deletes.
     /// Returns whether the record takes it over.
-    fn meet(&mut self, running: Vec<DeleteRow>, cx: &mut gpui::Context<Self>) -> bool {
+    fn meet(
+        &mut self,
+        running: Vec<DeleteRow>,
+        ends_app: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        // A window that was going to stay open may have closed in the
+        // meantime. Approval to leave the queue running cannot discard it.
+        let now_drops_queued = ends_app
+            && !self.ends_app
+            && running
+                .iter()
+                .filter(|row| matches!(row.key, DeleteKey::Worktree { .. }))
+                .nth(1)
+                .is_some();
+        if self.ends_app != ends_app && self.phase != ClosePhase::Stopping {
+            self.ends_app = ends_app;
+            cx.notify();
+        }
         match self.phase {
             // The open dialog is the answer to wait for, whatever runs now.
             ClosePhase::Asking | ClosePhase::Stopping => true,
@@ -319,7 +338,7 @@ impl CloseDeletes {
                     .into_iter()
                     .filter(|row| !asked.contains(&row.key))
                     .collect();
-                if unasked.is_empty() {
+                if unasked.is_empty() && !now_drops_queued {
                     return false;
                 }
                 self.rows.extend(unasked);
@@ -331,10 +350,72 @@ impl CloseDeletes {
     }
 }
 
-/// The current attempt, and the window root that shows its dialog.
+const STORE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// A pending close can already own a restart before it has a dialog.
 #[derive(Default)]
-struct CloseDeletesSlot(Option<Attempt>);
+struct CloseDeletesSlot {
+    current: Option<Attempt>,
+    retry: Option<(CloseDeletesAction, gpui::Task<()>)>,
+}
 gitcomet_ui_kit::global_state!(CloseDeletesSlot);
+
+fn current_action(cx: &App) -> Option<CloseDeletesAction> {
+    let slot = cx.try_read_global::<CloseDeletesSlot>()?;
+    slot.current
+        .as_ref()
+        .map(|attempt| attempt.record.read(cx).action.clone())
+        .or_else(|| slot.retry.as_ref().map(|(action, _)| action.clone()))
+}
+
+/// Git continues a removal after its window closes. Keep that store alive
+/// until it receives the last result, so a later quit still sees the work.
+#[derive(Default)]
+struct ClosedWindowRemovals(FxHashMap<gpui::WindowId, Arc<AppStore>>);
+gitcomet_ui_kit::global_state!(ClosedWindowRemovals);
+
+pub(super) fn follow_remaining_removals(
+    window: gpui::WindowId,
+    store: &Arc<AppStore>,
+    events: &smol::channel::Receiver<gitcomet_state::msg::StoreEvent>,
+    cx: &mut App,
+) {
+    if store
+        .try_snapshot()
+        .is_some_and(|snapshot| snapshot.worktree_removals.running().next().is_none())
+    {
+        return;
+    }
+    gitcomet_ui_kit::globals::update_default::<ClosedWindowRemovals, _>(cx, |closed| {
+        closed.0.insert(window, Arc::clone(store));
+    });
+    let store = Arc::clone(store);
+    let events = events.clone();
+    cx.spawn(async move |cx| {
+        // Check before waiting in case the window already consumed the
+        // notification for the last removal.
+        loop {
+            let finished = {
+                let Some(snapshot) = store.try_snapshot() else {
+                    cx.background_executor().timer(STORE_RETRY_DELAY).await;
+                    continue;
+                };
+                let removals = &snapshot.worktree_removals;
+                cx.update(|cx| settle_worktree_removals(window, removals, cx));
+                removals.running().next().is_none()
+            };
+            if finished || events.recv().await.is_err() {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            gitcomet_ui_kit::globals::update_default::<ClosedWindowRemovals, _>(cx, |closed| {
+                closed.0.remove(&window);
+            });
+        });
+    })
+    .detach();
+}
 
 struct Attempt {
     record: Entity<CloseDeletes>,
@@ -343,7 +424,7 @@ struct Attempt {
 }
 
 fn attempt(cx: &App) -> Option<(Entity<CloseDeletes>, WeakEntity<GitCometView>)> {
-    let attempt = cx.try_read_global::<CloseDeletesSlot>()?.0.as_ref()?;
+    let attempt = cx.try_read_global::<CloseDeletesSlot>()?.current.as_ref()?;
     // A record whose window is gone can show no dialog: it is over.
     attempt.shown_by.upgrade()?;
     Some((attempt.record.clone(), attempt.shown_by.clone()))
@@ -356,18 +437,41 @@ pub(in crate::view) fn record(cx: &App) -> Option<Entity<CloseDeletes>> {
 
 /// Whether dismissing the dialog cancels an application quit.
 pub(in crate::view) fn closes_application(cx: &App) -> bool {
-    record(cx).is_some_and(|record| record.read(cx).action == CloseDeletesAction::QuitApp)
+    current_action(cx) == Some(CloseDeletesAction::QuitApp)
 }
 
-/// The delete stage of a close. `running` is every delete the close would
-/// cut short; `show_in` shows the dialog of a new attempt. Returns the root
-/// showing the dialog when the close is taken over.
+fn include_closed_windows(mut running: Vec<DeleteRow>, cx: &App) -> Option<Vec<DeleteRow>> {
+    if let Some(closed) = cx.try_read_global::<ClosedWindowRemovals>() {
+        for (&window, store) in &closed.0 {
+            running.extend(
+                store
+                    .try_snapshot()?
+                    .worktree_removals
+                    .running()
+                    .map(|removal| DeleteRow::for_worktree_removal(window, removal)),
+            );
+        }
+    }
+    Some(running)
+}
+
+/// The delete stage of a close. `running` is absent while a store is
+/// publishing or has yet to process a removal request.
 pub(crate) fn request(
     action: CloseDeletesAction,
-    running: Vec<DeleteRow>,
+    running: Option<Vec<DeleteRow>>,
     show_in: WeakEntity<GitCometView>,
     cx: &mut App,
 ) -> Option<WeakEntity<GitCometView>> {
+    if let Some(previous) = current_action(cx)
+        && previous != action
+    {
+        // Another close replaces the attempt and any restart riding on it.
+        if previous == CloseDeletesAction::QuitApp {
+            crate::app::cancel_pending_restart(cx);
+        }
+        end_attempt(cx);
+    }
     let ends_app = match action {
         CloseDeletesAction::QuitApp => true,
         CloseDeletesAction::CloseWindow(window_id) => {
@@ -376,24 +480,40 @@ pub(crate) fn request(
         // The last window stays, back on Home.
         CloseDeletesAction::DeleteWorkspace { .. } => false,
     };
+    let running = if ends_app {
+        running.and_then(|rows| include_closed_windows(rows, cx))
+    } else {
+        running
+    };
+    let Some(running) = running else {
+        if let Some((record, shown_by)) = attempt(cx)
+            && record.read(cx).phase != ClosePhase::Approved
+        {
+            return Some(shown_by);
+        }
+        // Never block the UI on the worker. A newer close replaces this retry.
+        let pending = action.clone();
+        let retry = cx.spawn(async move |cx| {
+            cx.background_executor().timer(STORE_RETRY_DELAY).await;
+            cx.update(|cx| retry_close_action(action.into(), cx));
+        });
+        gitcomet_ui_kit::globals::update_default::<CloseDeletesSlot, _>(cx, |slot| {
+            slot.retry = Some((pending, retry));
+        });
+        return Some(show_in);
+    };
+    if cx
+        .try_read_global::<CloseDeletesSlot>()
+        .is_some_and(|slot| slot.retry.is_some())
+    {
+        gitcomet_ui_kit::globals::update_default::<CloseDeletesSlot, _>(cx, |slot| {
+            slot.retry = None;
+        });
+    }
     if let Some((record, shown_by)) = attempt(cx) {
-        if record.read(cx).action == action {
-            return record
-                .update(cx, |record, cx| {
-                    // Other windows may have come or gone since it was asked.
-                    if record.ends_app != ends_app {
-                        record.ends_app = ends_app;
-                        cx.notify();
-                    }
-                    record.meet(running, cx)
-                })
-                .then_some(shown_by);
-        }
-        // Another close replaces the attempt, and a restart that rode on it.
-        if record.read(cx).action == CloseDeletesAction::QuitApp {
-            crate::app::cancel_pending_restart(cx);
-        }
-        end_attempt(cx);
+        return record
+            .update(cx, |record, cx| record.meet(running, ends_app, cx))
+            .then_some(shown_by);
     }
     if running.is_empty() {
         return None;
@@ -412,11 +532,14 @@ pub(crate) fn request(
     });
     gitcomet_ui_kit::globals::set(
         cx,
-        CloseDeletesSlot(Some(Attempt {
-            record: record.clone(),
-            shown_by: show_in.clone(),
-            _observer: observer,
-        })),
+        CloseDeletesSlot {
+            current: Some(Attempt {
+                record: record.clone(),
+                shown_by: show_in.clone(),
+                _observer: observer,
+            }),
+            retry: None,
+        },
     );
     // The showing root opens the dialog on its next render.
     record.update(cx, |_, cx| cx.notify());
@@ -425,22 +548,24 @@ pub(crate) fn request(
 
 /// Drops the record; its dialog closes once the caller's update has ended.
 fn end_attempt(cx: &mut App) {
-    let Some(shown_by) = cx
-        .try_read_global::<CloseDeletesSlot>()
-        .and_then(|slot| slot.0.as_ref())
-        .map(|attempt| attempt.shown_by.clone())
-    else {
+    let Some(slot) = cx.try_read_global::<CloseDeletesSlot>() else {
         return;
     };
-    gitcomet_ui_kit::globals::set(cx, CloseDeletesSlot(None));
-    cx.defer(move |cx| {
-        let _ = shown_by.update(cx, |root, cx| root.close_stale_close_deletes_dialog(cx));
-    });
+    let shown_by = slot
+        .current
+        .as_ref()
+        .map(|attempt| attempt.shown_by.clone());
+    gitcomet_ui_kit::globals::set(cx, CloseDeletesSlot::default());
+    if let Some(shown_by) = shown_by {
+        cx.defer(move |cx| {
+            let _ = shown_by.update(cx, |root, cx| root.close_stale_close_deletes_dialog(cx));
+        });
+    }
 }
 
 /// The window closed or its workspace was deleted: its attempt is complete.
 pub(crate) fn window_closed(window_id: gpui::WindowId, cx: &mut App) {
-    if record(cx).is_some_and(|record| record.read(cx).action.window() == Some(window_id)) {
+    if current_action(cx).is_some_and(|action| action.window() == Some(window_id)) {
         end_attempt(cx);
     }
 }
@@ -448,6 +573,15 @@ pub(crate) fn window_closed(window_id: gpui::WindowId, cx: &mut App) {
 /// The app quits: whatever attempt there was is complete.
 pub(crate) fn quit_finished(cx: &mut App) {
     end_attempt(cx);
+}
+
+/// A quit guard outside the main window declined the quit. Its native
+/// prompt has no popover dismissal to clear an earlier approval.
+pub(in crate::view) fn cancel_quit(cx: &mut App) {
+    crate::app::cancel_pending_restart(cx);
+    if closes_application(cx) {
+        end_attempt(cx);
+    }
 }
 
 /// A close prompt was dismissed unanswered. That ends the attempt it
@@ -464,7 +598,7 @@ pub(in crate::view) fn close_prompt_dismissed(
     // A window's own close is asked in that window; a quit in any.
     let in_its_window = action == CloseDeletesAction::QuitApp || shown_by == *root;
     let of_this_attempt = match kind {
-        PopoverKind::CloseDeletesConfirm => true,
+        PopoverKind::CloseDeletesConfirm => shown_by == *root,
         PopoverKind::UnsavedFileEditsConfirm(prompt) => {
             prompt.action == UnsavedFileEditsAction::from(action)
         }
@@ -482,8 +616,8 @@ pub(in crate::view) fn close_prompt_dismissed(
 }
 
 /// The dialog's confirm button: stop what can be stopped, then go on.
-pub(in crate::view) fn confirm(cx: &mut App) {
-    let Some(record) = record(cx) else {
+pub(in crate::view) fn confirm(shown: gpui::EntityId, cx: &mut App) {
+    let Some(record) = record(cx).filter(|record| record.entity_id() == shown) else {
         return;
     };
     record.update(cx, |record, cx| {
@@ -525,7 +659,13 @@ fn advance(cx: &mut App) {
         let _ = shown_by.update(cx, |root, cx| root.close_stale_close_deletes_dialog(cx));
         // Behind the dialog's own close, so its cleanup cannot undo a prompt
         // the re-run queues.
-        cx.defer(move |cx| retry_close_action(action.into(), cx));
+        cx.defer(move |cx| {
+            if attempt(cx).is_some_and(|(current, _)| {
+                current == record && current.read(cx).phase == ClosePhase::Approved
+            }) {
+                retry_close_action(action.into(), cx);
+            }
+        });
     });
 }
 
@@ -601,6 +741,14 @@ struct FilesystemOutcomes<'a> {
 
 impl<'a> FilesystemOutcomes<'a> {
     fn new(result: &'a OperationResult) -> Self {
+        // A successful batch needs neither a per-path index nor lookups of
+        // deleted paths through symlinks on the UI thread.
+        if result.succeeded() {
+            return Self {
+                by_source: FxHashMap::default(),
+                whole_request: DeleteStatus::Finished,
+            };
+        }
         let mut by_source = FxHashMap::default();
         let mut cancelled = false;
         for item in &result.items {
@@ -615,9 +763,7 @@ impl<'a> FilesystemOutcomes<'a> {
                 by_source.entry(item.source.as_path()).or_insert(status);
             }
         }
-        let whole_request = if result.succeeded() {
-            DeleteStatus::Finished
-        } else if cancelled {
+        let whole_request = if cancelled {
             DeleteStatus::Stopped
         } else {
             DeleteStatus::Failed
@@ -639,27 +785,38 @@ impl<'a> FilesystemOutcomes<'a> {
             return self.whole_request;
         }
         self.named(path)
-            // The engine names paths by their identity; resolving one reads
-            // the disk, so only a path its own spelling did not find pays.
-            .or_else(|| self.named(&service_identity(path)))
+            // The engine resolves symlinked parents. Once a whole folder
+            // has gone, only the folder's own parent can still be resolved.
+            .or_else(|| {
+                let source = path.ancestors().find_map(|ancestor| {
+                    gitcomet_core::filesystem::absolute_identity(ancestor).ok()
+                })?;
+                self.named(&source)
+            })
             .unwrap_or(self.whole_request)
     }
 }
 
 impl GitCometView {
     /// Every delete this window is running, as rows for the dialog.
-    pub(crate) fn running_delete_rows(&self) -> Vec<DeleteRow> {
+    pub(crate) fn running_delete_rows(&self) -> Option<Vec<DeleteRow>> {
         let window = self.window_handle.window_id();
-        let removals = self
-            .state
+        if self.store.has_unpublished_worktree_removal() {
+            return None;
+        }
+        // The store may have accepted a removal since this window last drew.
+        let latest = self.store.try_snapshot()?;
+        let removals = latest
             .worktree_removals
             .running()
             .map(|removal| DeleteRow::for_worktree_removal(window, removal));
-        self.file_operations
-            .running_requests()
-            .flat_map(DeleteRow::for_request)
-            .chain(removals)
-            .collect()
+        Some(
+            self.file_operations
+                .running_requests()
+                .flat_map(DeleteRow::for_request)
+                .chain(removals)
+                .collect(),
+        )
     }
 
     /// The delete stage for a close of this window. Returns whether it took
@@ -671,6 +828,25 @@ impl GitCometView {
     ) -> bool {
         let running = self.running_delete_rows();
         request(action, running, cx.weak_entity(), cx).is_some()
+    }
+
+    pub(in crate::view) fn recheck_window_deletes(
+        &mut self,
+        action: &TerminalShutdownAction,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let window_id = self.window_handle.window_id();
+        let action = match action {
+            TerminalShutdownAction::CloseWindow => CloseDeletesAction::CloseWindow(window_id),
+            TerminalShutdownAction::DeleteWorkspace { workspace_id } => {
+                CloseDeletesAction::DeleteWorkspace {
+                    window_id,
+                    workspace_id: *workspace_id,
+                }
+            }
+            _ => return false,
+        };
+        self.request_close_deletes(action, cx)
     }
 
     /// Whether this window shows the dialog of an unanswered attempt, on
