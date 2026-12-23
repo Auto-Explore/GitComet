@@ -1535,18 +1535,7 @@ impl RepoTabsBarView {
         if is_hovered && self.show_close_button {
             tab = tab.end_slot(Self::close_overlay(repo_id, label_bg, theme, cx));
         }
-        let mut tooltip = Self::repo_tab_tooltip(repo);
-        if grouped && !repo.is_submodule() && Self::repo_tab_tracking(repo).is_none() {
-            tooltip = format!("{}\n{tooltip}", measured.name).into();
-        }
-        for edge in [RepositoryTabEdge::Trailing, RepositoryTabEdge::Leading] {
-            if let Some(line) = self
-                .extension_status(repo, edge)
-                .and_then(|status| status.tooltip.as_ref())
-            {
-                tooltip = format!("{line}\n{tooltip}").into();
-            }
-        }
+        let tooltip = self.checkout_tooltip(repo, grouped, &measured.name);
         let tab_label = self
             .checkout_label(repo, measured, grouped, label_bg, cx)
             .when(joined.is_some() && is_active, |label| {
@@ -1561,22 +1550,7 @@ impl RepoTabsBarView {
             .when(joined_left, |tab| tab.ml_0())
             .when(joined_right, |tab| tab.mr_0())
             .when(show_inactive_separator, |tab| {
-                tab.child(
-                    div()
-                        .debug_selector(move || format!("repo_tab_separator_after_{}", repo_id.0))
-                        .absolute()
-                        // Paint in the margin the two neighbouring tabs
-                        // share, so the divider sits in their gap rather
-                        // than on either tab shape.
-                        .right(px(-components::Tab::HORIZONTAL_MARGIN_PX))
-                        .top(px(7.0))
-                        .w(px(1.0))
-                        .h(px(16.0))
-                        .bg(with_alpha(
-                            components::Tab::outline_color(theme),
-                            if theme.is_dark { 0.55 } else { 0.50 },
-                        )),
-                )
+                tab.child(Self::inactive_tab_separator(repo_id, theme))
             })
             .debug_selector(move || format!("repo_tab_{}", repo_id.0))
             .on_hover(cx.listener(move |this, hovering: &bool, _w, cx| {
@@ -1628,6 +1602,43 @@ impl RepoTabsBarView {
                 cx.stop_propagation();
                 this.close_repo_tab(repo_id, cx);
             }))
+    }
+
+    fn checkout_tooltip(
+        &self,
+        repo: &RepoState,
+        grouped: bool,
+        name: &SharedString,
+    ) -> SharedString {
+        let mut tooltip = Self::repo_tab_tooltip(repo);
+        if grouped && !repo.is_submodule() && Self::repo_tab_tracking(repo).is_none() {
+            tooltip = format!("{name}\n{tooltip}").into();
+        }
+        for edge in [RepositoryTabEdge::Trailing, RepositoryTabEdge::Leading] {
+            if let Some(line) = self
+                .extension_status(repo, edge)
+                .and_then(|status| status.tooltip.as_ref())
+            {
+                tooltip = format!("{line}\n{tooltip}").into();
+            }
+        }
+        tooltip
+    }
+
+    fn inactive_tab_separator(repo_id: RepoId, theme: AppTheme) -> gpui::Div {
+        div()
+            .debug_selector(move || format!("repo_tab_separator_after_{}", repo_id.0))
+            .absolute()
+            // Paint in the margin the two neighbouring tabs share, so the
+            // divider sits in their gap rather than on either tab shape.
+            .right(px(-components::Tab::HORIZONTAL_MARGIN_PX))
+            .top(px(7.0))
+            .w(px(1.0))
+            .h(px(16.0))
+            .bg(with_alpha(
+                components::Tab::outline_color(theme),
+                if theme.is_dark { 0.55 } else { 0.50 },
+            ))
     }
 
     fn group_snapshot(
