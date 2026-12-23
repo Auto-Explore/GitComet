@@ -42,7 +42,7 @@ fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailabl
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 387 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1493 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 249 one arm per submodule sync message or effect
-fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 297 one arm per submodule sync message or effect; a retried fetch keeps its pruning
+fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 295 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 242 -
 fn-lines crates/gitcomet-state/src/store/reducer/external_and_history.rs::repo_externally_changed 167 -
 fn-lines crates/gitcomet-state/src/store/reducer/indexed_history.rs::reduce 240 -
@@ -104,7 +104,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/fingerprint.rs::hash_re
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::history_row 170 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::operation_detail 400 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::panel 260 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::new 568 the clean-up dialog's state, one field
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::new 567 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::open_popover 627 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/keyboard_shortcuts.rs::panel 152 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popover_view 801 one arm per submodule sync prompt

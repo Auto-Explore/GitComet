@@ -382,8 +382,8 @@ impl PopoverHost {
         let state = Arc::clone(&ui_model.read(cx).state);
         let subscription = cx.observe(&ui_model, Self::observe_model);
 
-        let clone_repo_url_input =
-            components::TextInput::single_line("https://example.com/org/repo.git", cx);
+        const REPO_URL_EXAMPLE: &str = "https://example.com/org/repo.git";
+        let clone_repo_url_input = components::TextInput::single_line(REPO_URL_EXAMPLE, cx);
 
         let clone_repo_parent_dir_input =
             components::TextInput::single_line("/path/to/parent/folder", cx);
@@ -414,11 +414,9 @@ impl PopoverHost {
 
         let remote_name_input = components::TextInput::single_line("origin", cx);
 
-        let remote_url_input =
-            components::TextInput::single_line("https://example.com/org/repo.git", cx);
+        let remote_url_input = components::TextInput::single_line(REPO_URL_EXAMPLE, cx);
 
-        let remote_url_edit_input =
-            components::TextInput::single_line("https://example.com/org/repo.git", cx);
+        let remote_url_edit_input = components::TextInput::single_line(REPO_URL_EXAMPLE, cx);
 
         let create_branch_input = components::TextInput::single_line("branch-name", cx);
 
@@ -480,8 +478,7 @@ impl PopoverHost {
         let worktree_new_branch_input =
             components::TextInput::single_line("Enter a new branch name", cx);
 
-        let submodule_url_input =
-            components::TextInput::single_line("https://example.com/org/repo.git", cx);
+        let submodule_url_input = components::TextInput::single_line(REPO_URL_EXAMPLE, cx);
 
         let submodule_path_input = components::TextInput::single_line("path/in/repo", cx);
 
@@ -2112,12 +2109,8 @@ impl PopoverHost {
                             target.clone()
                         };
                     if *source_selectable {
-                        let _ = self.ensure_branch_picker_search_input(window, cx);
-                        if let Some(input) = &self.branch_picker_search_input {
-                            input.update(cx, |input, cx| {
-                                input.set_text(target.clone(), cx);
-                            });
-                        }
+                        let input = self.ensure_branch_picker_search_input(window, cx);
+                        input.update(cx, |input, cx| input.set_text(target.clone(), cx));
                     }
                     self.focus_branch_name(name_prefix, window, cx);
                 }

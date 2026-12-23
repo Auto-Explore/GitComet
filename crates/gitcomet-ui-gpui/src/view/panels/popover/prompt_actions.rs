@@ -103,6 +103,8 @@ impl PopoverHost {
         let margin_x = scaled_px(16.0);
         let is_centered = matches!(anchor_source, PopoverAnchor::Centered);
         let top_offset = scaled_px(80.0);
+        let panel_top = if is_centered { top_offset } else { px(0.0) };
+        let panel_height = (surface.size.height - panel_top - scaled_px(28.0)).max(px(0.0));
 
         let is_context_menu = popover_is_context_menu(&kind);
         if is_context_menu {
@@ -201,18 +203,12 @@ impl PopoverHost {
                 create_tag_prompt::panel(self, repo_id, target, cx)
             }
             PopoverKind::Repo { repo_id, kind } => match kind {
-                RepoPopoverKind::RepositoryModeMenu => self.context_menu_view(
-                    PopoverKind::Repo {
-                        repo_id,
-                        kind: RepoPopoverKind::RepositoryModeMenu,
-                    },
-                    cx,
-                ),
+                RepoPopoverKind::RepositoryModeMenu => {
+                    self.context_menu_view(PopoverKind::Repo { repo_id, kind }, cx)
+                }
                 RepoPopoverKind::DisableBareModeConfirm => bare_mode::panel(self, repo_id, cx),
                 RepoPopoverKind::CleanUpBranches => {
-                    let top = if is_centered { top_offset } else { px(0.0) };
-                    let room = surface.size.height - top - scaled_px(28.0);
-                    branch_cleanup::panel(self, cx).max_h(room.max(px(0.0)))
+                    branch_cleanup::panel(self, cx).max_h(panel_height)
                 }
                 RepoPopoverKind::Remote(remote_kind) => match remote_kind {
                     RemotePopoverKind::AddPrompt => remote_add_prompt::panel(self, repo_id, cx),
@@ -249,10 +245,8 @@ impl PopoverHost {
                 RepoPopoverKind::GitFlow(kind) => {
                     let limit_height = matches!(kind, GitFlowPopoverKind::Finish { .. })
                         || self.git_flow.reviewing();
-                    git_flow::panel(self, repo_id, kind, cx).when(limit_height, |panel| {
-                        let top = if is_centered { top_offset } else { px(0.0) };
-                        panel.max_h((surface.size.height - top - scaled_px(28.0)).max(px(0.0)))
-                    })
+                    git_flow::panel(self, repo_id, kind, cx)
+                        .when(limit_height, |panel| panel.max_h(panel_height))
                 }
             },
             PopoverKind::PushSetUpstreamPrompt {
