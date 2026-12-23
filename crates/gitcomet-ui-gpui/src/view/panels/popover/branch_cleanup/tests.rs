@@ -386,7 +386,10 @@ fn a_fetch_is_shown_and_waited_for_whatever_the_list_was(cx: &mut gpui::TestAppC
         repo.pull_in_flight = 0;
         fixture.push(repo.clone(), cx);
         assert_eq!(fixture.rows(cx).len(), 4);
-        assert_eq!(seen(cx).0, "Choose the local branches to delete.");
+        assert_eq!(
+            seen(cx).0,
+            "Choose local branches to delete. Remote defaults come from local records."
+        );
     }
 }
 
