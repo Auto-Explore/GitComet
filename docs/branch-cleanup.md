@@ -1,60 +1,76 @@
 # Clean up branches
 
-**Clean up branches** lists the local branches that you may no longer need and
-deletes the ones you check, with their worktrees. It is in the menus of the
-Local and Remote sections, a remote, a remote branch and the Pull button, and in
-the command palette, which also finds it by "prune".
+Open **Clean up branches** from the Pull menu, a Local or Remote section menu,
+a remote or a remote branch. The command palette also finds it under *prune*.
 
-## What is listed
+The dialog lists local branches you might no longer need. A checkbox means
+GitComet could verify that the branch and its worktree are safe to remove.
+**There is no force option in bulk cleanup.**
 
-Each row says why the branch is there. The first reason that holds is shown:
+## Why a branch appears
 
-| Reason | Meaning |
+| Reason | What GitComet found |
 | --- | --- |
-| Remote branch deleted | The branch had an upstream, and the last fetch with pruning found that branch gone. |
-| Merged into main | One of the branches that are never listed contains it. |
-| No commits for 6 months | Its last commit is older than 183 days. |
+| Remote branch deleted | A pruning fetch or remote deletion in GitComet recorded the removal of this branch's upstream. |
+| Upstream missing locally | The tracking ref is missing. **Fetch and prune** can check the remote. Until then, the branch stays. |
+| Merged into main | A protected branch, in this example `main`, contains the branch tip. |
+| No commits for 6 months | The most recent commit is older than 183 days. |
 
-These are never listed: each remote's default branch, the branches checked out
-in this worktree and in the main one, and the Git Flow base branches.
+GitComet protects the branches checked out here and in the main worktree,
+Git Flow base branches, and each remote's default branch and local branches
+tracking it. The dialog uses the local remote HEAD records and does not
+contact the server when opened. If a default is unknown, cleanup stops.
+Fetch that remote and run `git remote set-head <remote> --auto` to refresh
+its local record.
 
-The dialog reads what is known locally and never fetches by itself. **Fetch and
-prune** fetches every remote, drops the remote branches that are gone whatever
-the prune setting says, and reads the list again.
+**Fetch and prune** fetches the configured remotes eligible for Fetch All,
+prunes stale remote-tracking refs even if automatic pruning is off, and
+reloads the list. When GitComet unlinks a deleted upstream it records the
+local branch, tip and upstream in the repository configuration. Observing
+a new upstream or a restored tracking ref retires the record.
 
-## What a deletion loses
+## What protects commits
 
-A row says how many commits are only on that branch. A commit counts as safe when
-a branch without a row, a remote branch, a tag or a worktree with a detached HEAD
-has it too. Two listed branches that share commits both count them, since you may
-delete both. A squash-merged branch keeps its count: the merge made a new commit.
+GitComet must verify that a local branch outside the list or a tag still
+contains the commit. It checks the original commit history. Symbolic aliases,
+other cleanup candidates, remote-tracking refs and detached worktrees cannot
+serve as that copy. A squash merge creates a different commit, so the
+original branch may still have commits that need to be kept.
 
-Removing a worktree deletes its folder, and with it the files that Git ignores
-there, such as `.env` or build output. Nothing brings these back.
+Branches with unique commits or an unknown count stay disabled. Only a
+confirmed remote deletion with no commits at risk and no linked worktree
+starts checked. Review the list before choosing **Delete branches**.
 
-Only a branch whose remote branch was deleted, that loses no commit and has no
-worktree starts checked. These come first in the list.
+## Linked worktrees
 
-## Worktrees
+Checking a branch with a linked worktree also selects the folder shown in
+the row. Both stay if the worktree has any of the following.
 
-A branch checked out in a linked worktree goes together with that worktree; one
-checkbox covers both. The row has no checkbox and says why when the worktree
+- Staged or unstaged changes, untracked files, or **ignored files** such as
+  `.env` and build output.
+- A loaded submodule, a lock, or a Git operation in progress.
+- A missing, unreadable, overlapping or ambiguous checkout.
 
-- has changes, untracked files or loaded submodules,
-- is locked or has a Git operation in progress,
-- is missing or cannot be read, or
-- is not the only one with the branch.
+GitComet checks the registered folder and its branch, compares the index
+with the committed tree, and checks file contents directly. A clean Git
+status alone is insufficient. Index flags can hide edits. Checkout filters
+and line-ending conversions can also produce files whose bytes differ from
+the committed version. Those files keep the worktree.
 
-## While it runs
+## While cleanup runs
 
-Every branch is checked again right before it is deleted. One that got new
-commits, moved to another worktree or would now lose more than the dialog showed
-is kept, and the others go on.
+GitComet rechecks each selection before acting and locks the branch and the
+ref preserving its commits. It asks Git to remove a verified worktree without
+force. It then checks the branch again before deleting it. A changed tip,
+reason, checkout or loss of the other copy keeps the branch. Avoid editing a
+selected folder while Git removes it. Git's ref locks cannot prevent writes
+by other programs to files in the folder.
 
-**Stop** keeps every branch whose deletion has not begun. A worktree removal
-that has started runs to its end.
+**Stop** lets the current removal finish and keeps the remaining branches.
+A failed worktree removal can leave part of the folder behind. A worktree
+can also be removed successfully and a later check can keep its branch.
 
-A message says what was deleted and what stayed, and names the last commit of
-each deleted branch, so `git branch <name> <commit>` brings it back. It stays
-until you close it when a deleted branch had commits of its own. When something
-stayed, the commits are under **Show**.
+The result names what was removed, what stayed and why. It includes the
+commit ID of each deleted branch, so you can recreate it with
+`git branch <name> <commit>`. The success message stays until dismissed.
+For a partial result, open **Show** to see the commit IDs.
