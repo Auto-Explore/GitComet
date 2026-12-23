@@ -1473,12 +1473,15 @@ fn refresh_worktrees_after_command(
     succeeded: bool,
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
-    let refresh_worktrees = matches!(
-        command,
+    let refresh_worktrees = match command {
         RepoCommandKind::AddWorktree { .. }
-            | RepoCommandKind::RemoveWorktree { .. }
-            | RepoCommandKind::ForceRemoveWorktree { .. }
-    ) && succeeded;
+        | RepoCommandKind::RemoveWorktree { .. }
+        | RepoCommandKind::ForceRemoveWorktree { .. } => succeeded,
+        RepoCommandKind::CleanUpBranches { choice, .. } => {
+            choice.targets.iter().any(|target| target.worktree.is_some())
+        }
+        _ => false,
+    };
     let linked = command.fast_forward_worktree();
     if (refresh_worktrees || linked.is_some())
         && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)

@@ -456,6 +456,7 @@ impl RepoCommandKind {
             || matches!(
                 self,
                 Self::RunMaintenance
+                    | Self::CleanUpBranches { .. }
                     | Self::PruneLocalTags
                     | Self::Push
                     | Self::PushWithTags { .. }
@@ -637,14 +638,12 @@ impl RepoCommandKind {
     pub(crate) fn requires_exclusive_worktree_access(&self) -> bool {
         match self {
             Self::BranchOp(BranchOp::FastForward(_)) => true,
-            Self::RemoveWorktree { .. } | Self::ForceRemoveWorktree { .. } => true,
+            Self::RemoveWorktree { .. }
+            | Self::ForceRemoveWorktree { .. }
+            | Self::CleanUpBranches { .. } => true,
             // Continue reads the remaining steps from disk after taking the gate.
             Self::GitFlow(super::GitFlowCommandKind::Continue { .. }) => true,
             Self::GitFlow(command) => command.worktree_cleanup().is_some(),
-            Self::CleanUpBranches { choice, .. } => {
-                let mut targets = choice.targets.iter();
-                targets.any(|target| target.worktree.is_some())
-            }
             _ => false,
         }
     }
