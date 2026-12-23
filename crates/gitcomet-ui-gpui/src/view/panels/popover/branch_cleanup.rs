@@ -112,6 +112,44 @@ impl Row {
     }
 }
 
+#[derive(Default)]
+struct SelectionCounts {
+    branches: usize,
+    worktrees: usize,
+}
+
+impl SelectionCounts {
+    fn from_rows(rows: &[Row]) -> Self {
+        let mut counts = Self::default();
+        for row in rows.iter().filter(|row| row.selected()) {
+            counts.branches += 1;
+            counts.worktrees += usize::from(row.branch.worktree.is_some());
+        }
+        counts
+    }
+
+    fn label(&self) -> String {
+        let branches = match self.branches {
+            0 => "Delete branches".to_string(),
+            1 => "Delete 1 branch".to_string(),
+            count => format!("Delete {count} branches"),
+        };
+        match self.worktrees {
+            0 => branches,
+            1 => format!("{branches} and 1 worktree"),
+            count => format!("{branches} and {count} worktrees"),
+        }
+    }
+
+    fn notice(&self) -> &'static str {
+        if self.worktrees == 0 {
+            "A local branch or tag must keep every commit. Ignored files block worktree removal."
+        } else {
+            "Stop edits and builds in selected folders first. Ignored files block removal."
+        }
+    }
+}
+
 impl BranchCleanup {
     fn repo<'a>(&self, repos: &'a [RepoState]) -> Option<&'a RepoState> {
         repos
@@ -528,7 +566,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         .is_some_and(|remotes| remotes.is_empty());
     let fetching = cleanup.fetching();
     let rows = cleanup.rows.ready().map_or(&[][..], Vec::as_slice);
-    let checked = rows.iter().filter(|row| row.selected()).count();
+    let selection = SelectionCounts::from_rows(rows);
     let spinner = (cleanup.refresh != Refresh::Done).then(|| {
         svg_spinner(
             "branch_cleanup_spinner",
@@ -566,12 +604,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
     let disabled_reason = if fetching || cleanup.outdated() {
         Some(WAIT_FOR_FETCH)
     } else {
-        (checked == 0).then_some("Check the branches to delete.")
-    };
-    let label = match checked {
-        0 => "Delete branches".to_string(),
-        1 => "Delete 1 branch".to_string(),
-        count => format!("Delete {count} branches"),
+        (selection.branches == 0).then_some("Check the branches to delete.")
     };
 
     let mut dialog = ConfirmDialog::new("Clean up branches", DIALOG_640_WIDTH).section(header);
@@ -583,7 +616,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                 .py_1()
                 .text_size(theme.ui_text(12.0))
                 .text_color(theme.colors.foreground.secondary)
-                .child("A local branch or tag must keep every commit. Ignored files block worktree removal."),
+                .child(selection.notice()),
         );
     }
     dialog.render(
@@ -594,7 +627,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
             theme,
             cx,
         ),
-        components::Button::new("branch_cleanup_go", label)
+        components::Button::new("branch_cleanup_go", selection.label())
             .style(components::ButtonStyle::Danger)
             .disabled_reason(disabled_reason)
             .on_click(theme, cx, |this, _, window, cx| {
