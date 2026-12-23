@@ -5,20 +5,78 @@ use std::ops::Range;
 /// Longer runs of digits are timestamps and ids of other systems.
 const MAX_DIGITS: usize = 10;
 
-/// A text that makes the number after it a reference, and the address the
-/// number completes.
+/// Stands for the number in an address a user writes.
+const ID: &str = "{id}";
+
+/// A text that makes the number after it a reference, and the address with a
+/// place for the number.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IssueLink {
     prefix: String,
-    address: String,
+    before_number: String,
+    after_number: String,
+}
+
+/// Why a user's link cannot work.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IssueLinkRefusal {
+    NoPrefix,
+    /// Its last digits could not be told from the number.
+    PrefixEndsInDigit,
+    NotWebAddress,
+    SpaceInAddress,
+    /// The address has no `{id}`, or more than one.
+    NotOneId,
+    /// The number would choose the site.
+    IdInHost,
 }
 
 impl IssueLink {
+    /// A link whose address ends in the number.
     pub(crate) fn new(prefix: impl Into<String>, address: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
-            address: address.into(),
+            before_number: address.into(),
+            after_number: String::new(),
         }
+    }
+
+    pub fn parse(prefix: &str, address: &str) -> Result<Self, IssueLinkRefusal> {
+        if prefix.trim().is_empty() {
+            return Err(IssueLinkRefusal::NoPrefix);
+        }
+        if prefix.ends_with(|char: char| char.is_ascii_digit()) {
+            return Err(IssueLinkRefusal::PrefixEndsInDigit);
+        }
+        let host = address
+            .split_once("://")
+            .filter(|(scheme, _)| {
+                ["http", "https"]
+                    .iter()
+                    .any(|web| scheme.eq_ignore_ascii_case(web))
+            })
+            .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default())
+            .filter(|host| !host.is_empty())
+            .ok_or(IssueLinkRefusal::NotWebAddress)?;
+        if address.contains(char::is_whitespace) {
+            return Err(IssueLinkRefusal::SpaceInAddress);
+        }
+        if host.contains(ID) {
+            return Err(IssueLinkRefusal::IdInHost);
+        }
+        let (before, after) = address
+            .split_once(ID)
+            .filter(|(_, after)| !after.contains(ID))
+            .ok_or(IssueLinkRefusal::NotOneId)?;
+        Ok(Self {
+            prefix: prefix.into(),
+            before_number: before.into(),
+            after_number: after.into(),
+        })
+    }
+
+    fn address(&self, number: &str) -> String {
+        format!("{}{number}{}", self.before_number, self.after_number)
     }
 }
 
@@ -50,7 +108,7 @@ impl IssueLinker {
                 found.pop();
             }
             if found.last().is_none_or(|(last, _)| last.end <= range.start) {
-                found.push((range, format!("{}{}", link.address, &text[digits])));
+                found.push((range, link.address(&text[digits])));
             }
         }
         found
@@ -193,6 +251,63 @@ mod tests {
             texts(&links, "ABC-1 abc-2 XABC-3 (ABC-4)"),
             ["ABC-1", "ABC-4"]
         );
+    }
+
+    #[test]
+    fn a_users_link_puts_the_number_where_the_address_says() {
+        for (address, opened) in [
+            ("https://a.test/{id}", "https://a.test/12"),
+            (
+                "HTTP://a.test:8080/?id={id}&all=1",
+                "HTTP://a.test:8080/?id=12&all=1",
+            ),
+            ("https://a.test#{id}", "https://a.test#12"),
+        ] {
+            let link = IssueLink::parse("bug ", address).unwrap();
+            assert_eq!(
+                IssueLinker::new(vec![link]).find("Fix bug 12"),
+                [(4..10, opened.to_string())]
+            );
+        }
+    }
+
+    #[test]
+    fn a_users_link_that_cannot_work_is_refused() {
+        let good = "https://a.test/{id}";
+        for (prefix, address, refusal) in [
+            ("", good, IssueLinkRefusal::NoPrefix),
+            (" ", good, IssueLinkRefusal::NoPrefix),
+            ("V2", good, IssueLinkRefusal::PrefixEndsInDigit),
+            ("#", "", IssueLinkRefusal::NotWebAddress),
+            ("#", "a.test/{id}", IssueLinkRefusal::NotWebAddress),
+            (
+                "#",
+                "javascript:alert({id})",
+                IssueLinkRefusal::NotWebAddress,
+            ),
+            (
+                "#",
+                "javascript://a.test/{id}",
+                IssueLinkRefusal::NotWebAddress,
+            ),
+            ("#", "file:///tmp/{id}", IssueLinkRefusal::NotWebAddress),
+            ("#", "https:///{id}", IssueLinkRefusal::NotWebAddress),
+            (
+                "#",
+                "https://a.test/b c/{id}",
+                IssueLinkRefusal::SpaceInAddress,
+            ),
+            ("#", "https://a.test/", IssueLinkRefusal::NotOneId),
+            ("#", "https://a.test/{id}/{id}", IssueLinkRefusal::NotOneId),
+            ("#", "https://a{id}.test/", IssueLinkRefusal::IdInHost),
+            ("#", "https://a{id}.test/{id}", IssueLinkRefusal::IdInHost),
+        ] {
+            assert_eq!(
+                IssueLink::parse(prefix, address),
+                Err(refusal),
+                "{prefix:?} {address}"
+            );
+        }
     }
 
     #[test]

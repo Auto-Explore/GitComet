@@ -112,7 +112,7 @@ pub use settings_rows::{
 };
 pub use settings_table::{
     SettingsTable, SettingsTableColumn, SettingsTableLayout, settings_table_add_button,
-    settings_table_mark,
+    settings_table_mark, settings_table_text,
 };
 pub(crate) use shortcut_keys::shortcut_alternatives;
 pub use shortcut_keys::{

@@ -141,7 +141,7 @@ pub const PAGES: &[Page] = &[
                 settings_checkbox_row settings_link_row settings_info_row \
                 settings_nav_item settings_detail_container SettingsTable::new \
                 SettingsTableColumn::field SettingsTableColumn::separator \
-                settings_table_mark settings_table_add_button",
+                settings_table_mark settings_table_text settings_table_add_button",
         aliases: "SettingsOptionDetail SettingsOptionLayout SettingsTableLayout",
         source: "settings_window/rows.rs",
         behavior: "The settings window supplies values and callbacks for validation and \

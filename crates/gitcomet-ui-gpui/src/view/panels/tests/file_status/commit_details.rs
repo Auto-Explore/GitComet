@@ -1,6 +1,9 @@
 //! Commit details: message links, signatures, text selection, input focus.
 
 use super::*;
+use gitcomet_state::model::{
+    RepositoryKey, RepositoryPreferencesSnapshot, SharedRepositoryPreferences,
+};
 
 #[path = "commit_reword_lifecycle.rs"]
 mod reword_lifecycle;
@@ -509,6 +512,36 @@ fn an_issue_number_links_once_the_repositorys_forge_is_known(cx: &mut gpui::Test
             popover,
             Some(PopoverKind::WebLinkMenu { ref url, .. })
                 if url.as_ref() == "https://github.com/org/repo/issues/12"
+        ),
+        "{popover:?}"
+    );
+
+    // A link of the user's wins over the forge's, once it is saved.
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            let mut repo = this.state.repos[0].clone();
+            let mut preferences = SharedRepositoryPreferences::default();
+            preferences
+                .issue_links
+                .insert("#".into(), "https://a.test/{id}/show".into());
+            repo.shared_preferences = Some(RepositoryPreferencesSnapshot {
+                key: RepositoryKey::Worktree(repo.spec.workdir.clone()),
+                revision: 1,
+                preferences: Arc::new(preferences),
+            });
+            let next = app_state_with_repo(repo, repo_id);
+            this.store.replace_snapshot_for_test(Arc::clone(&next));
+            push_test_state(this, next, cx);
+        });
+        let _ = window.draw(app);
+    });
+    let popover = click_commit_details_link(cx, &view, link, 1);
+    assert!(
+        matches!(
+            popover,
+            Some(PopoverKind::WebLinkMenu { ref url, .. })
+                if url.as_ref() == "https://a.test/12/show"
         ),
         "{popover:?}"
     );

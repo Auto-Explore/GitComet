@@ -10,9 +10,20 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 mod git_flow;
+mod links;
 
 fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut App) {
-    show_section(settings, target, RepositorySection::General, cx)
+    show_at(settings, target, RepositorySection::General, cx)
+}
+
+fn show_at(
+    settings: RepositorySettings,
+    target: RepositorySettingsTarget,
+    section: RepositorySection,
+    cx: &mut App,
+) {
+    let links = settings.lookup().issue_links(&target.key);
+    show_section(settings, target, links, section, cx)
 }
 
 fn windows(cx: &App) -> Vec<gpui::WindowHandle<RepositoryWindow>> {

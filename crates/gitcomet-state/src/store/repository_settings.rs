@@ -55,6 +55,27 @@ impl RepositorySettings {
         target: RepositorySettingsTarget,
         name: String,
     ) -> smol::channel::Receiver<Result<()>> {
+        self.save(target, RepositoryPreferenceUpdate::CustomName(Some(name)))
+    }
+
+    /// Without an address the link is removed.
+    pub fn save_issue_link(
+        &self,
+        target: RepositorySettingsTarget,
+        prefix: String,
+        address: Option<String>,
+    ) -> smol::channel::Receiver<Result<()>> {
+        self.save(
+            target,
+            RepositoryPreferenceUpdate::IssueLink { prefix, address },
+        )
+    }
+
+    fn save(
+        &self,
+        target: RepositorySettingsTarget,
+        update: RepositoryPreferenceUpdate,
+    ) -> smol::channel::Receiver<Result<()>> {
         let (tx, rx) = smol::channel::bounded(1);
         let settings = self.clone();
         TaskExecutor::shared_for_store(
@@ -67,7 +88,6 @@ impl RepositorySettings {
                 return;
             }
             TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1).spawn(move || {
-                let update = RepositoryPreferenceUpdate::CustomName(Some(name));
                 let _ = tx.try_send(
                     settings
                         .hub
@@ -138,6 +158,18 @@ impl RepositoryLookup {
     ) -> Result<(RepositorySettingsTarget, Option<String>)> {
         let (location, branch) = self.settings.backend.repository_tab_location(workdir)?;
         Ok((self.target(workdir, location), branch))
+    }
+
+    pub fn issue_links(&self, key: &RepositoryKey) -> BTreeMap<String, String> {
+        let hub = &self.settings.hub;
+        match hub.latest(key) {
+            Some(snapshot) => snapshot.preferences.issue_links.clone(),
+            None => hub
+                .session_path
+                .as_deref()
+                .map(|path| crate::session::repository_issue_links(path, key))
+                .unwrap_or_default(),
+        }
     }
 
     pub fn target(&self, workdir: &Path, location: RepositoryLocation) -> RepositorySettingsTarget {
