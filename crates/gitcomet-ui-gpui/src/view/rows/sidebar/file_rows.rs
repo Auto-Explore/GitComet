@@ -461,15 +461,9 @@ impl DetailsPaneView {
                 let source_ix = *projection.source_indices.get(ordinal.0)?;
                 let (f, presentation) = files.get(source_ix).zip(file_rows.get(source_ix))?;
                 let selected = selected_ix_now == Some(source_ix);
-                // The handlers read the target from the list's inputs, which
-                // they share, instead of each holding a copy of it.
                 let target = &inputs.entries.get(source_ix)?.target;
-                let inputs_for_click = Arc::clone(&inputs);
-                let inputs_for_menu = Arc::clone(&inputs);
-                let worktree_path_for_menu = Arc::clone(&worktree_path);
                 let menu_invoker = worktree_file_menu_invoker(repo_id, &worktree_path, target);
                 let context_menu_active = active_menu.as_ref() == Some(&menu_invoker);
-                let worktree_path_for_click = Arc::clone(&worktree_path);
 
                 let row = changed_file_row(
                     ChangedFileRow {
@@ -490,52 +484,77 @@ impl DetailsPaneView {
                     ui_scale_percent,
                     cx,
                 );
-                let row = row
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Composite,
-                        cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            if !e.standard_click() {
-                                return;
-                            }
-                            let Some(entry) = inputs_for_click.entries.get(source_ix) else {
-                                return;
-                            };
-                            this.open_worktree_file_diff(
-                                repo_id,
-                                &worktree_path_for_click,
-                                &entry.target,
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        }),
-                    )
-                    .on_pointer_click(
-                        MouseButton::Right,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            let Some(entry) = inputs_for_menu.entries.get(source_ix) else {
-                                return;
-                            };
-                            this.open_popover_at(
-                                PopoverKind::WorktreeFileMenu {
-                                    repo_id,
-                                    worktree_path: worktree_path_for_menu.to_path_buf(),
-                                    target: entry.target.clone(),
-                                }
-                                .invoked_by(menu_invoker.clone()),
-                                e.position,
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        }),
-                    );
+                let row = Self::with_worktree_file_handlers(
+                    row,
+                    repo_id,
+                    source_ix,
+                    &inputs.entries,
+                    &worktree_path,
+                    menu_invoker,
+                    cx,
+                );
 
                 Some(row.into_any_element())
             })
             .collect()
+    }
+
+    /// The handlers read the target from the list's entries, which they share,
+    /// instead of each holding a copy of it.
+    fn with_worktree_file_handlers(
+        row: gpui::Stateful<gpui::Div>,
+        repo_id: RepoId,
+        source_ix: usize,
+        entries: &Arc<[gitcomet_state::model::InlineSubmoduleDiffEntry]>,
+        worktree_path: &Arc<Path>,
+        menu_invoker: SharedString,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let entries_for_click = Arc::clone(entries);
+        let entries_for_menu = Arc::clone(entries);
+        let worktree_path_for_click = Arc::clone(worktree_path);
+        let worktree_path_for_menu = Arc::clone(worktree_path);
+        row.on_activate(
+            false,
+            controls::ControlActivation::Composite,
+            cx.listener(move |this, e: &ClickEvent, window, cx| {
+                if !e.standard_click() {
+                    return;
+                }
+                let Some(entry) = entries_for_click.get(source_ix) else {
+                    return;
+                };
+                this.open_worktree_file_diff(
+                    repo_id,
+                    &worktree_path_for_click,
+                    &entry.target,
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }),
+        )
+        .on_pointer_click(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                let Some(entry) = entries_for_menu.get(source_ix) else {
+                    return;
+                };
+                this.open_popover_at(
+                    PopoverKind::WorktreeFileMenu {
+                        repo_id,
+                        worktree_path: worktree_path_for_menu.to_path_buf(),
+                        target: entry.target.clone(),
+                    }
+                    .invoked_by(menu_invoker.clone()),
+                    e.position,
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }),
+        )
     }
 
     /// Render the changed-file rows for an active two-point comparison. Mirrors
