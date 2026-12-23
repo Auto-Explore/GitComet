@@ -203,18 +203,12 @@ impl PopoverHost {
                 create_tag_prompt::panel(self, repo_id, target, cx)
             }
             PopoverKind::Repo { repo_id, kind } => match kind {
-                RepoPopoverKind::RepositoryModeMenu => self.context_menu_view(
-                    PopoverKind::Repo {
-                        repo_id,
-                        kind: RepoPopoverKind::RepositoryModeMenu,
-                    },
-                    cx,
-                ),
+                RepoPopoverKind::RepositoryModeMenu => {
+                    self.context_menu_view(PopoverKind::Repo { repo_id, kind }, cx)
+                }
                 RepoPopoverKind::DisableBareModeConfirm => bare_mode::panel(self, repo_id, cx),
                 RepoPopoverKind::CleanUpBranches => {
-                    let top = if is_centered { top_offset } else { px(0.0) };
-                    let room = surface.size.height - top - scaled_px(28.0);
-                    branch_cleanup::panel(self, cx).max_h(room.max(px(0.0)))
+                    branch_cleanup::panel(self, cx).max_h(height_limit)
                 }
                 RepoPopoverKind::Remote(remote_kind) => match remote_kind {
                     RemotePopoverKind::AddPrompt => remote_add_prompt::panel(self, repo_id, cx),
