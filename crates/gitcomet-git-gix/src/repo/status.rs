@@ -2132,7 +2132,7 @@ fn gitlink_checkout(workdir: &Path, path: &Path) -> GitlinkCheckout {
     if is_repository { Repository } else { Uncertain }
 }
 
-fn is_plain_directory(path: &Path) -> bool {
+pub(super) fn is_plain_directory(path: &Path) -> bool {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return false;
     };

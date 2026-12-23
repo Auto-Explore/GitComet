@@ -384,7 +384,7 @@ fn plain_directory(metadata: &std::fs::Metadata) -> bool {
 /// `path` and `reference` are typed by the user, so `--` keeps a value that
 /// starts with `-` out of the option parser, and the reference is checked the
 /// way every other ref argument in this crate is.
-fn push_worktree_args(
+pub(super) fn push_worktree_args(
     cmd: &mut Command,
     args: &[&str],
     path: &Path,

@@ -1696,7 +1696,7 @@ impl GitRepository for GixRepo {
 
     fn delete_branch_force(&self, name: &str) -> Result<()> {
         let _operation = self.operation_lease()?;
-        self.delete_unheld_branch(name, None)?
+        self.delete_unheld_branch(name)
     }
 
     fn cleanup_candidates(
@@ -1713,9 +1713,24 @@ impl GitRepository for GixRepo {
         self.branch_worktree_impl(name)
     }
 
-    fn delete_branch_at(&self, name: &str, tip: &CommitId) -> Result<Result<()>> {
+    fn remove_cleanup_worktree(
+        &self,
+        target: &gitcomet_core::branch_cleanup::BranchCleanupTarget,
+        excluded: &[String],
+    ) -> Result<()> {
         let _operation = self.operation_lease()?;
-        self.delete_unheld_branch(name, Some(tip))
+        self.require_working_tree()?;
+        self.remove_cleanup_worktree_impl(target, excluded)
+    }
+
+    fn delete_branch_at(
+        &self,
+        name: &str,
+        tip: &CommitId,
+        excluded: &[String],
+    ) -> Result<Result<()>> {
+        let _operation = self.operation_lease()?;
+        self.delete_cleanup_branch(name, tip, excluded)
     }
 
     fn checkout_branch(&self, name: &str) -> Result<()> {

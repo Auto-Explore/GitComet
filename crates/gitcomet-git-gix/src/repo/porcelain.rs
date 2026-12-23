@@ -220,43 +220,17 @@ fn cannot_force_update_branch_error(command: &str, branch: &str, worktree: &Path
     )))
 }
 
-/// Delete `refs/heads/<name>` and its config; the caller checked no worktree
-/// holds it. With `expected`, only while the branch is still at that commit.
-/// The inner error is the config's, once the ref is gone.
-fn delete_local_branch_ref_and_config(
-    repo: &gix::Repository,
-    name: &str,
-    expected: Option<&CommitId>,
-) -> Result<Result<()>> {
-    let ref_name = local_branch_ref_name(name);
-    let deleted = match expected {
-        None => crate::refs::delete_named(repo, &ref_name)?,
-        Some(tip) => match crate::refs::find_exact(repo, &ref_name)? {
-            None => false,
-            Some(reference) => {
-                let at = reference.target().try_id().map(|id| id.to_string());
-                if at.as_deref() != Some(tip.as_ref()) {
-                    return Err(Error::new(ErrorKind::Backend(format!(
-                        "{name} moved since the list was read"
-                    ))));
-                }
-                // Deletes only while the ref still has the target just read.
-                crate::refs::delete(reference)?;
-                true
-            }
-        },
-    };
-    if !deleted {
+fn delete_local_branch_ref_and_config(repo: &gix::Repository, name: &str) -> Result<()> {
+    if !crate::refs::delete_named(repo, &local_branch_ref_name(name))? {
         return Err(delete_branch_force_error(format!(
             "error: branch '{name}' not found"
         )));
     }
-    let policy = if expected.is_some() {
-        LocalConfigEditPolicy::Required
-    } else {
-        LocalConfigEditPolicy::BestEffortCleanup
-    };
-    Ok(delete_local_branch_config_section(repo, name, policy))
+    delete_local_branch_config_section(repo, name, LocalConfigEditPolicy::BestEffortCleanup)
+}
+
+pub(super) fn remove_cleanup_settings(repo: &gix::Repository, name: &str) -> Result<()> {
+    delete_local_branch_config_section(repo, name, LocalConfigEditPolicy::Required)
 }
 
 fn delete_local_branch_config_section(
@@ -848,7 +822,7 @@ impl GixRepo {
             cmd.arg("checkout").arg("--detach");
             run_git_simple(cmd, "git checkout --detach")?;
         }
-        delete_local_branch_ref_and_config(&self.reopen_repo()?, old_name, None)?
+        delete_local_branch_ref_and_config(&self.reopen_repo()?, old_name)
     }
 
     pub(super) fn delete_branch_impl(&self, name: &str) -> Result<()> {
@@ -912,11 +886,7 @@ impl GixRepo {
         }
     }
 
-    pub(super) fn delete_unheld_branch(
-        &self,
-        name: &str,
-        expected: Option<&CommitId>,
-    ) -> Result<Result<()>> {
+    pub(super) fn delete_unheld_branch(&self, name: &str) -> Result<()> {
         validate_ref_like_arg(name, "branch name")?;
 
         let repo = self.reopen_repo()?;
@@ -926,7 +896,7 @@ impl GixRepo {
                 worktree.display_path().display()
             )));
         }
-        delete_local_branch_ref_and_config(&repo, name, expected)
+        delete_local_branch_ref_and_config(&repo, name)
     }
 
     pub(super) fn checkout_branch_impl(&self, name: &str) -> Result<()> {

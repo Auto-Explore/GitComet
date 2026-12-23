@@ -1,7 +1,10 @@
 //! The branches **Clean up branches** offers, and deleting one as it was shown.
 
+mod retention;
+mod worktree;
+
 use super::GixRepo;
-use super::git_ops::{count_unpushed, remote_branch_tips};
+use super::git_ops::count_unpushed;
 use super::porcelain::HeldBranch;
 use super::{object_id_from_commit_id, with_object_cache};
 use crate::util::run_git_capture_bytes_cancellable;
@@ -18,15 +21,35 @@ impl GixRepo {
         request: &CleanupRequest,
         cancellation: &CancellationToken,
     ) -> Result<Vec<CleanupBranch>> {
-        let repo = self.reopen_repo()?;
-        let branches = self.list_branches_impl()?;
+        let mut repo = self.reopen_repo()?;
+        repo.objects.ignore_replacements = true;
+        worktree::check_registrations(&repo)?;
+        let refs = crate::refs::view(&repo)?;
+        let branches = &request.branches;
+        let kept_names: FxHashSet<_> = request.kept.iter().collect();
+        let mut direct = FxHashMap::default();
+        for reference in refs.local_branches()? {
+            let reference = reference?;
+            if let Some(id) = reference.target().try_id()
+                && let Ok(name) = std::str::from_utf8(reference.name().shorten())
+            {
+                direct.insert(name.to_owned(), id.to_owned());
+            }
+        }
+        let mut checked = FxHashSet::default();
         let mut merged_into: FxHashMap<String, &str> = FxHashMap::default();
         for kept in &request.kept {
-            for name in self.branches_merged_into(kept, cancellation)? {
+            let Some(&tip) = direct.get(kept) else {
+                continue;
+            };
+            if !checked.insert(tip) {
+                continue;
+            }
+            for name in self.branches_merged_into(tip, cancellation)? {
                 merged_into.entry(name).or_insert(kept);
             }
         }
-        let upstreams = self.cleanup_upstreams(&repo, &branches)?;
+        let upstreams = self.cleanup_upstreams(&repo, branches)?;
         cancellation.check_cancelled()?;
         let held = self.held_branches(&repo)?;
 
@@ -37,10 +60,13 @@ impl GixRepo {
                 object_id_from_commit_id(&branch.target, repo.object_hash()).ok_or_else(|| {
                     Error::new(ErrorKind::Backend("Unexpected branch commit id".into()))
                 })?;
+            if direct.get(&branch.name) != Some(&tip) {
+                continue;
+            }
             let inactive = branch
                 .committed_at
                 .is_some_and(|time| time < request.inactive_before);
-            let reason = if request.kept.contains(&branch.name)
+            let reason = if kept_names.contains(&branch.name)
                 || matches!(held.get(&branch.name), Some(HeldBranch::Here))
             {
                 None
@@ -67,35 +93,32 @@ impl GixRepo {
                     .as_ref()
                     .and_then(|counts| counts.get(&tip))
                     .map_or(LostCommits::Unknown, |count| LostCommits::Counted(*count)),
-                tip: branch.target,
-                name: branch.name,
+                tip: branch.target.clone(),
+                name: branch.name.clone(),
                 committed_at: branch.committed_at,
                 reason,
             })
             .collect())
     }
 
-    /// The local branches that the local branch `kept` contains.
     fn branches_merged_into(
         &self,
-        kept: &str,
+        kept: gix::ObjectId,
         cancellation: &CancellationToken,
     ) -> Result<Vec<String>> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.cleanup_refs_command();
         cmd.arg("for-each-ref")
             .arg("--format=%(refname)")
-            .arg(format!("--merged=refs/heads/{kept}"))
+            .arg(format!("--merged={kept}"))
             .arg("refs/heads");
         let output = run_git_capture_bytes_cancellable(cmd, "git for-each-ref", cancellation)?;
-        Ok(String::from_utf8_lossy(&output)
+        Ok(std::str::from_utf8(&output)
+            .map_err(crate::refs::failure)?
             .lines()
             .filter_map(|name| Some(name.strip_prefix("refs/heads/")?.to_owned()))
             .collect())
     }
 
-    /// For each of `tips`, its commits that no ref the clean-up leaves alone
-    /// has: `remaining` local branches, remote branches, tags and detached
-    /// worktrees. `None` when there are too many to count.
     fn count_lost_commits(
         &self,
         repo: &gix::Repository,
@@ -106,22 +129,17 @@ impl GixRepo {
         if tips.is_empty() {
             return Ok(Some(FxHashMap::default()));
         }
-        let kind = repo.object_hash();
         let mut kept: FxHashSet<gix::ObjectId> = remaining.into_iter().collect();
-        kept.extend(remote_branch_tips(repo)?);
-        let tags = self.list_tags_cancellable_impl(cancellation)?;
-        kept.extend(tags.iter().filter_map(|tag| {
-            let id = object_id_from_commit_id(&tag.target, kind)?;
-            // A tag can name a tree or a file, which no walk starts from.
-            repo.find_commit(id).ok().map(|commit| commit.id)
-        }));
-        let worktrees = self.list_worktrees_cancellable_impl(cancellation)?;
-        kept.extend(
-            worktrees
-                .iter()
-                .filter(|worktree| worktree.branch.is_none())
-                .filter_map(|worktree| object_id_from_commit_id(worktree.head.as_ref()?, kind)),
-        );
+        let refs = crate::refs::view(repo)?;
+        for tag in refs.tags()? {
+            cancellation.check_cancelled()?;
+            let mut tag = tag?;
+            if tag.target().try_id().is_some()
+                && let Ok(commit) = tag.peel_to_commit()
+            {
+                kept.insert(commit.id);
+            }
+        }
         cancellation.check_cancelled()?;
         let kept: Vec<gix::ObjectId> = kept.into_iter().collect();
         Ok(count_unpushed(&with_object_cache(repo), tips, &kept).ok())

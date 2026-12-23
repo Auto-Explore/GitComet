@@ -49,6 +49,19 @@ fn check_the_loss_again_after_removing_the_worktree() {
 }
 
 #[test]
+fn a_symbolic_alias_is_not_an_independent_copy() {
+    let f = fixture();
+    let w = &f.work;
+    branch(w, "topic");
+    published_then_pruned(&f, "topic");
+    run_git(w, &["symbolic-ref", "refs/heads/alias", "refs/heads/topic"]);
+
+    let topic = row(&list(w), "topic");
+
+    assert_ne!(topic.lost_commits, LostCommits::Counted(0), "{topic:?}");
+}
+
+#[test]
 fn reftable_stop_finishes_the_current_branch_with_an_attached_operation() {
     if !crate::formats::reftable_available() {
         return;
@@ -122,6 +135,50 @@ fn a_new_merge_does_not_make_an_unsafe_old_selection_valid() {
 }
 
 #[test]
+fn a_symbolic_tag_or_remote_cannot_keep_a_tip_alive() {
+    let f = fixture();
+    let w = &f.work;
+    branch(w, "topic");
+    published_then_pruned(&f, "topic");
+    run_git(w, &["symbolic-ref", "refs/tags/alias", "refs/heads/topic"]);
+    run_git(
+        w,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/alias",
+            "refs/heads/topic",
+        ],
+    );
+
+    let topic = row(&list(w), "topic");
+
+    assert_ne!(topic.lost_commits, LostCommits::Counted(0), "{topic:?}");
+    assert!(!clean_up(w, &[topic.target()])[0].deleted());
+    assert!(exists(w, "topic"));
+}
+
+#[test]
+fn replacement_parents_cannot_prove_that_a_tip_is_retained() {
+    let f = fixture();
+    let w = &f.work;
+    branch(w, "topic");
+    published_then_pruned(&f, "topic");
+    commit(w, "other");
+    run_git(w, &["replace", "--graft", "main", "topic"]);
+    assert!(
+        git_output(w, &["merge-base", "--is-ancestor", "topic", "main"])
+            .status
+            .success()
+    );
+
+    let branch = row(&list(w), "topic");
+
+    assert_ne!(branch.lost_commits, LostCommits::Counted(0));
+    assert!(!clean_up(w, &[branch.target()])[0].deleted());
+    assert!(exists(w, "topic"));
+}
+
+#[test]
 fn losing_the_only_tag_during_a_batch_also_protects_the_later_checkout() {
     let f = fixture();
     let w = &f.work;
@@ -140,4 +197,104 @@ fn losing_the_only_tag_during_a_batch_also_protects_the_later_checkout() {
     assert!(!first.exists() && !exists(w, "one"), "{outcomes:?}");
     assert!(second.join("two").exists() && exists(w, "two"));
     assert!(outcomes[1].removed_worktree.is_none());
+}
+
+#[test]
+fn a_busy_branch_cannot_lose_its_checkout() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let tree = worktree(&f, "topic");
+    let targets = targets(&list(w));
+    fs::write(w.join(".git/refs/heads/topic.lock"), "busy").unwrap();
+
+    let outcomes = clean_up(w, &targets);
+
+    assert!(
+        tree.join("base").exists() && exists(w, "topic"),
+        "{outcomes:?}"
+    );
+    assert!(outcomes[0].removed_worktree.is_none());
+}
+
+#[test]
+fn a_prepared_deletion_prevents_a_concurrent_writer_from_removing_the_retaining_tag() {
+    let f = fixture();
+    let w = &f.work;
+    branch(w, "topic");
+    published_then_pruned(&f, "topic");
+    run_git(w, &["tag", "-am", "protected", "backup", "topic"]);
+    let backup = git_stdout(w, &["rev-parse", "refs/tags/backup"]);
+    let targets = targets(&list(w));
+    fs::create_dir_all(w.join(".git/hooks")).unwrap();
+    gitcomet_core::test_support::script::install_hook(
+        w,
+        "reference-transaction",
+        r#"#!/bin/sh
+if test "$1" = prepared && grep -q 'refs/heads/topic$'; then
+    if git -c core.hooksPath=no-hooks update-ref -d refs/tags/backup; then
+        echo removed > competing-update
+    else
+        echo protected > competing-update
+    fi
+fi
+"#,
+    );
+
+    let outcomes = clean_up(w, &targets);
+
+    assert!(outcomes[0].deleted() && !exists(w, "topic"), "{outcomes:?}");
+    assert_eq!(
+        fs::read_to_string(w.join("competing-update"))
+            .unwrap()
+            .trim(),
+        "protected"
+    );
+    assert_eq!(git_stdout(w, &["rev-parse", "refs/tags/backup"]), backup);
+}
+
+#[test]
+fn a_branch_referenced_by_a_symbolic_checkout_stays_intact() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let targets = targets(&list(w));
+    let linked = w.parent().unwrap().join("other");
+    run_git(
+        w,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+        ],
+    );
+    run_git(w, &["symbolic-ref", "refs/heads/alias", "refs/heads/topic"]);
+    run_git(&linked, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
+    let before = git_stdout(&linked, &["rev-parse", "HEAD"]);
+
+    let outcomes = clean_up(w, &targets);
+
+    assert!(exists(w, "topic"), "{outcomes:?}");
+    assert_eq!(git_stdout(&linked, &["rev-parse", "HEAD"]), before);
+    assert!(linked.join("base").exists());
+}
+
+#[test]
+fn a_registration_missing_its_location_cannot_hide_a_checked_out_branch() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let targets = targets(&list(w));
+    let tree = worktree(&f, "topic");
+    let gitdir = PathBuf::from(git_stdout(&tree, &["rev-parse", "--absolute-git-dir"]));
+    fs::rename(gitdir.join("gitdir"), gitdir.join("missing")).unwrap();
+
+    let outcomes = clean_up(w, &targets);
+
+    assert!(
+        exists(w, "topic") && tree.join("base").exists(),
+        "{outcomes:?}"
+    );
 }

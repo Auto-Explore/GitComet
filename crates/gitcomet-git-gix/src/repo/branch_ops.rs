@@ -19,14 +19,14 @@ fn refused(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Backend(message.into()))
 }
 
-fn validate_branch(name: &str) -> Result<()> {
+pub(super) fn validate_branch(name: &str) -> Result<()> {
     validate_ref_like_arg(name, "branch name")?;
     gix::refs::FullName::try_from(format!("refs/heads/{name}"))
         .map_err(|error| refused(format!("Invalid branch name: {error}")))?;
     Ok(())
 }
 
-fn direct_tip(refs: &crate::refs::RefsView<'_>, name: &str) -> Result<Option<CommitId>> {
+pub(super) fn direct_tip(refs: &crate::refs::RefsView<'_>, name: &str) -> Result<Option<CommitId>> {
     match refs.find_exact(name)?.map(|record| record.target) {
         Some(gix::refs::Target::Object(id)) => Ok(Some(CommitId(oid_to_arc_str(&id)))),
         Some(gix::refs::Target::Symbolic(_)) => Err(refused(format!(

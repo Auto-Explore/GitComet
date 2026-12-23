@@ -1640,10 +1640,22 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
-    /// Deletes a branch no worktree has checked out, merged or not, only
-    /// while it is still at `tip`. An outer error left the branch as it was;
-    /// an inner one deleted it but left its settings.
-    fn delete_branch_at(&self, _name: &str, _tip: &CommitId) -> Result<Result<()>> {
+    fn remove_cleanup_worktree(
+        &self,
+        _target: &crate::branch_cleanup::BranchCleanupTarget,
+        _excluded: &[String],
+    ) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "removing a verified worktree is not implemented for this backend",
+        )))
+    }
+
+    fn delete_branch_at(
+        &self,
+        _name: &str,
+        _tip: &CommitId,
+        _excluded: &[String],
+    ) -> Result<Result<()>> {
         Err(Error::new(ErrorKind::Unsupported(
             "deleting a branch at a commit is not implemented for this backend",
         )))
