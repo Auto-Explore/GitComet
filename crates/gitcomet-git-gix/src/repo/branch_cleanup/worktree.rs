@@ -3,7 +3,10 @@ use crate::refs::failure;
 use crate::repo::branch_ops::direct_tip;
 use crate::repo::object_id_from_commit_id;
 use crate::repo::status::is_plain_directory;
-use crate::util::{git_command_timeout, run_git_parsed_stdout_maybe_cancellable};
+use crate::util::{
+    disable_fsmonitor, git_command_timeout, git_workdir_cmd_for,
+    run_git_parsed_stdout_maybe_cancellable,
+};
 use gitcomet_core::branch_cleanup::CleanupBlocker;
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::WorktreeRemovalBlocker;
@@ -170,6 +173,49 @@ fn matches_blob(path: &Path, entry: &gix::index::Entry) -> Result<bool> {
     let id = blob_id(hash, &mut file, meta.len())?;
     let after = file.metadata()?;
     Ok(id == entry.id && meta.len() == after.len() && meta.modified()? == after.modified()?)
+}
+
+fn uses_filter(
+    path: &Path,
+    index: &gix::index::State,
+    cancellation: &CancellationToken,
+) -> Result<bool> {
+    let mut paths = BufWriter::new(tempfile::tempfile()?);
+    for entry in index.entries() {
+        cancellation.check_cancelled()?;
+        paths.write_all(entry.path(index))?;
+        paths.write_all(&[0])?;
+    }
+    paths.rewind()?;
+    let mut cmd = git_workdir_cmd_for(path);
+    disable_fsmonitor(&mut cmd);
+    cmd.env("GIT_NO_LAZY_FETCH", "1").args([
+        "--no-optional-locks",
+        "check-attr",
+        "--stdin",
+        "--all",
+        "-z",
+    ]);
+    run_git_parsed_stdout_maybe_cancellable(
+        cmd,
+        "git check-attr",
+        false,
+        Some(paths.into_inner().map_err(failure)?),
+        Some(cancellation),
+        git_command_timeout(),
+        |stdout| {
+            let mut fields = BufReader::new(stdout).split(0);
+            let mut filtered = false;
+            while let Some(path) = fields.next() {
+                path?;
+                let incomplete = || failure("Incomplete git check-attr output");
+                let name = fields.next().transpose()?.ok_or_else(incomplete)?;
+                fields.next().transpose()?.ok_or_else(incomplete)?;
+                filtered |= name == b"filter";
+            }
+            Ok(filtered)
+        },
+    )
 }
 
 fn check_files(
@@ -342,6 +388,9 @@ impl GixRepo {
                 })
         {
             return Ok(Some(CHANGES));
+        }
+        if uses_filter(path, &index, cancellation)? {
+            return Ok(Some(CleanupBlocker::Filter));
         }
         self.verify_stored_blobs(&index, cancellation)?;
         check_files(path, &index, cancellation)

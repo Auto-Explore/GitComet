@@ -51,6 +51,7 @@ pub enum CleanupBlocker {
     /// Its folder is gone, such as one on a drive that is not connected.
     Missing,
     ExtraFiles,
+    Filter,
     PrivateData,
     Overlap,
     Unreadable,
@@ -67,6 +68,7 @@ impl CleanupBlocker {
             Self::SeveralWorktrees => "is not the only one with this branch",
             Self::Missing => "is missing",
             Self::ExtraFiles => "contains ignored or untracked files",
+            Self::Filter => "uses a Git filter that may run during removal",
             Self::PrivateData => "has private files, refs or recovery history",
             Self::Overlap => "overlaps another worktree",
             Self::Unreadable => "could not be verified",

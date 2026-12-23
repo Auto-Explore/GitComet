@@ -207,6 +207,11 @@ fn a_clean_tree_with_nested_tracked_files_and_absent_sparse_files_can_go() {
     let w = &f.work;
     fs::create_dir(w.join("src")).unwrap();
     commit(w, "src/kept");
+    fs::write(
+        w.join(".git/info/attributes"),
+        "*.bin filter=unused\nsrc/* text\n",
+    )
+    .unwrap();
     run_git(w, &["branch", "topic"]);
     let tree = worktree(&f, "topic");
     run_git(&tree, &["update-index", "--skip-worktree", "base"]);
@@ -397,4 +402,38 @@ fn an_unrecognized_private_file_is_never_discarded() {
 #[test]
 fn an_uncommitted_message_is_never_discarded() {
     preserve_private_file("COMMIT_EDITMSG");
+}
+
+#[test]
+fn a_clean_filter_cannot_create_an_ignored_file_during_removal() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let tree = worktree(&f, "topic");
+    let selected = targets(&list(w));
+    fs::write(w.join(".git/info/exclude"), ".env\n").unwrap();
+    fs::write(w.join(".git/info/attributes"), "base filter=save\n").unwrap();
+    run_git(
+        w,
+        &[
+            "config",
+            "filter.save.clean",
+            r#"case "$GIT_CONFIG_PARAMETERS" in *status.showUntrackedFiles*) printf private > .env;; esac; cat"#,
+        ],
+    );
+    fs::OpenOptions::new()
+        .write(true)
+        .open(tree.join("base"))
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(COMMITTED))
+        .unwrap();
+
+    let outcomes = clean_up(w, &selected);
+
+    assert!(tree.is_dir() && exists(w, "topic"), "{outcomes:?}");
+    assert!(!outcomes[0].deleted() && !tree.join(".env").exists());
+    assert_eq!(
+        row(&list(w), "topic").blocked(),
+        Some(CleanupBlocker::Filter)
+    );
 }
