@@ -740,6 +740,7 @@ impl GitRepository for Interrupted<'_> {
         git_flow_inputs(&self, cancellation: &CancellationToken) -> Result<GitFlowInputs>;
         cleanup_candidates(&self, request: &CleanupRequest, cancellation: &CancellationToken) -> Result<Vec<CleanupBranch>>;
         branch_worktree(&self, name: &str) -> Result<Option<PathBuf>>;
+        check_cleanup_worktree(&self, branch: &str, tip: &CommitId, path: &Path, cancellation: &CancellationToken) -> Result<Option<CleanupBlocker>>;
         open_worktree(&self, path: &Path) -> Result<Arc<dyn GitRepository>>;
         common_dir(&self) -> Option<PathBuf>;
     }
@@ -967,3 +968,5 @@ mod retention;
 mod settings;
 
 mod upstream;
+
+mod worktree;

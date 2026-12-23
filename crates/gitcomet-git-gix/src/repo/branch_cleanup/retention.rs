@@ -8,7 +8,7 @@ use crate::util::{run_git_capture_bytes, run_git_with_output_uncancellable};
 use gitcomet_core::branch_cleanup::BranchCleanupTarget;
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::Result;
+use gitcomet_core::services::{CancellationToken, Result};
 use rustc_hash::FxHashSet;
 use std::process::Command;
 
@@ -134,8 +134,17 @@ impl GixRepo {
             .ok_or_else(|| refused("no worktree selected"))?;
         let _locks =
             self.prepare_cleanup(&target.name, &target.tip, excluded, Step::RemoveWorktree)?;
-        if self.branch_worktree_impl(&target.name)?.as_deref() != Some(path) {
-            return Err(refused("a different worktree is using the branch"));
+        if let Some(blocker) = self.check_cleanup_worktree_impl(
+            &target.name,
+            &target.tip,
+            path,
+            &CancellationToken::new(),
+        )? {
+            return Err(refused(format!(
+                "its worktree at {} {}",
+                path.display(),
+                blocker.reason()
+            )));
         }
         let mut cmd = self.git_workdir_cmd();
         let label = push_worktree_args(&mut cmd, &["remove"], path, None)?;

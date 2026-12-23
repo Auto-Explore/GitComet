@@ -1,7 +1,24 @@
+use super::GixRepo;
 use crate::refs::failure;
+use crate::repo::branch_ops::direct_tip;
+use crate::repo::object_id_from_commit_id;
 use crate::repo::status::is_plain_directory;
-use gitcomet_core::services::Result;
+use crate::util::{git_command_timeout, run_git_parsed_stdout_maybe_cancellable};
+use gitcomet_core::branch_cleanup::CleanupBlocker;
+use gitcomet_core::domain::CommitId;
+use gitcomet_core::error::WorktreeRemovalBlocker;
+use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
+use gitcomet_core::services::{CancellationToken, Result};
+use gix::index::entry::{Flags, Mode};
 use std::fs;
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+
+const CHANGES: CleanupBlocker = CleanupBlocker::Removal(WorktreeRemovalBlocker::Changes);
+
+fn canonical(path: &Path) -> Result<PathBuf> {
+    Ok(strip_windows_verbatim_prefix(fs::canonicalize(path)?))
+}
 
 pub(super) fn check_registrations(repo: &gix::Repository) -> Result<()> {
     let dir = repo.common_dir().join("worktrees");
@@ -23,4 +40,256 @@ pub(super) fn check_registrations(repo: &gix::Repository) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn registration(
+    owner: &gix::Repository,
+    linked: &gix::Repository,
+    path: &Path,
+) -> Result<Option<CleanupBlocker>> {
+    let common = canonical(owner.common_dir())?;
+    let private = canonical(linked.git_dir())?;
+    if !is_plain_directory(path)
+        || canonical(path)? != path
+        || !fs::symlink_metadata(path.join(".git"))?.is_file()
+        || linked.workdir().map(canonical).transpose()?.as_deref() != Some(path)
+        || private.parent() != Some(common.join("worktrees").as_path())
+        || common.starts_with(path)
+        || path.starts_with(&common)
+    {
+        return Ok(Some(CleanupBlocker::Unreadable));
+    }
+    if let Some(main) = owner.workdir()
+        && canonical(main)?.starts_with(path)
+    {
+        return Ok(Some(CleanupBlocker::Overlap));
+    }
+    let mut matched = false;
+    for proxy in owner.worktrees().map_err(failure)? {
+        let base = proxy.base().map_err(failure)?;
+        let other = canonical(&base)?;
+        if other == path {
+            if matched || !is_plain_directory(&base) || canonical(proxy.git_dir())? != private {
+                return Ok(Some(CleanupBlocker::Overlap));
+            }
+            if proxy.is_locked() || private.join("locked").try_exists()? {
+                return Ok(Some(CleanupBlocker::Locked));
+            }
+            matched = true;
+        } else if other.starts_with(path) || path.starts_with(other) {
+            return Ok(Some(CleanupBlocker::Overlap));
+        }
+    }
+    Ok((!matched).then_some(CleanupBlocker::Unreadable))
+}
+
+fn blob_id(hash: gix::hash::Kind, stream: &mut dyn Read, len: u64) -> Result<gix::ObjectId> {
+    gix::objs::compute_stream_hash(
+        hash,
+        gix::objs::Kind::Blob,
+        stream,
+        len,
+        &mut gix::progress::Discard,
+        &Default::default(),
+    )
+    .map_err(failure)
+}
+
+fn matches_blob(path: &Path, entry: &gix::index::Entry) -> Result<bool> {
+    let meta = fs::symlink_metadata(path)?;
+    let hash = entry.id.kind();
+    let kind = gix::objs::Kind::Blob;
+    if meta.is_symlink() && entry.mode == Mode::SYMLINK {
+        let link = fs::read_link(path)?;
+        return Ok(
+            gix::objs::compute_hash(hash, kind, link.as_os_str().as_encoded_bytes())
+                .map_err(failure)?
+                == entry.id,
+        );
+    }
+    if !meta.is_file() || !matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE) {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if (meta.permissions().mode() & 0o100 != 0) != (entry.mode == Mode::FILE_EXECUTABLE) {
+            return Ok(false);
+        }
+    }
+    let mut file = fs::File::open(path)?;
+    let id = blob_id(hash, &mut file, meta.len())?;
+    let after = file.metadata()?;
+    Ok(id == entry.id && meta.len() == after.len() && meta.modified()? == after.modified()?)
+}
+
+fn check_files(
+    root: &Path,
+    index: &gix::index::State,
+    cancellation: &CancellationToken,
+) -> Result<Option<CleanupBlocker>> {
+    let mut folders = vec![root.to_owned()];
+    let mut present = 0;
+    while let Some(dir) = folders.pop() {
+        cancellation.check_cancelled()?;
+        if !is_plain_directory(&dir) {
+            return Ok(Some(CleanupBlocker::Unreadable));
+        }
+        for item in fs::read_dir(&dir)? {
+            cancellation.check_cancelled()?;
+            let item = item?;
+            let path = item.path();
+            let relative = path.strip_prefix(root).map_err(failure)?;
+            if relative == Path::new(".git") {
+                continue;
+            }
+            let key = gix::path::to_unix_separators_on_windows(
+                gix::path::into_bstr(relative).map_err(failure)?,
+            );
+            let entry = index.entry_by_path(key.as_ref());
+            if item.file_type()?.is_dir() {
+                if entry.is_some_and(|entry| entry.mode == Mode::COMMIT) {
+                    if fs::read_dir(&path)?.next().is_some() {
+                        return Ok(Some(CleanupBlocker::Removal(
+                            WorktreeRemovalBlocker::Submodules,
+                        )));
+                    }
+                    continue;
+                }
+                let mut prefix = key.to_vec();
+                prefix.push(b'/');
+                if index.prefixed_entries(prefix.as_slice().into()).is_none() {
+                    return Ok(Some(CleanupBlocker::ExtraFiles));
+                }
+                folders.push(path);
+                continue;
+            }
+            let Some(entry) = entry else {
+                return Ok(Some(CleanupBlocker::ExtraFiles));
+            };
+            if !matches_blob(&path, entry)? {
+                return Ok(Some(CHANGES));
+            }
+            if !entry.flags.contains(Flags::SKIP_WORKTREE) {
+                present += 1;
+            }
+        }
+    }
+    let expected = index
+        .entries()
+        .iter()
+        .filter(|entry| entry.mode != Mode::COMMIT && !entry.flags.contains(Flags::SKIP_WORKTREE))
+        .count();
+    Ok((present != expected).then_some(CHANGES))
+}
+
+impl GixRepo {
+    fn verify_stored_blobs(
+        &self,
+        index: &gix::index::State,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let mut input = BufWriter::new(tempfile::tempfile()?);
+        let mut blobs = Vec::new();
+        for entry in index.entries() {
+            if entry.mode != Mode::COMMIT {
+                cancellation.check_cancelled()?;
+                writeln!(input, "{}", entry.id)?;
+                blobs.push(entry.id);
+            }
+        }
+        input.rewind()?;
+        let mut cmd = self.cleanup_refs_command();
+        cmd.args(["cat-file", "--batch"]);
+        run_git_parsed_stdout_maybe_cancellable(
+            cmd,
+            "git cat-file --batch",
+            false,
+            Some(input.into_inner().map_err(failure)?),
+            Some(cancellation),
+            git_command_timeout(),
+            move |stdout| {
+                let mut reader = BufReader::new(stdout);
+                let mut header = String::new();
+                for id in blobs {
+                    header.clear();
+                    reader.read_line(&mut header)?;
+                    let invalid = || failure(format!("Could not verify the stored file {id}"));
+                    let len = header
+                        .strip_prefix(&format!("{id} blob "))
+                        .and_then(|size| size.trim_end().parse::<u64>().ok())
+                        .ok_or_else(invalid)?;
+                    let stored = blob_id(id.kind(), &mut reader, len)?;
+                    let mut end = [0];
+                    reader.read_exact(&mut end)?;
+                    if stored != id || end != [b'\n'] {
+                        return Err(invalid());
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+
+    pub(in crate::repo) fn check_cleanup_worktree_impl(
+        &self,
+        branch: &str,
+        tip: &CommitId,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<CleanupBlocker>> {
+        cancellation.check_cancelled()?;
+        let repo = self.reopen_repo()?;
+        let owner = repo.main_repo().map_err(failure)?;
+        let Some((held, mut linked)) = self.unique_branch_holder(&repo, branch)? else {
+            return Ok(Some(CleanupBlocker::Missing));
+        };
+        if held != path || self.is_own_workdir(path) {
+            return Ok(Some(CleanupBlocker::Unreadable));
+        }
+        if let Some(blocker) = registration(&owner, &linked, path)? {
+            return Ok(Some(blocker));
+        }
+        linked.objects.ignore_replacements = true;
+        let local = format!("refs/heads/{branch}");
+        let refs = crate::refs::view(&linked)?;
+        if !refs
+            .head_name()?
+            .is_some_and(|name| name.as_bstr() == local.as_bytes())
+            || direct_tip(&refs, &local)?.as_ref() != Some(tip)
+        {
+            return Ok(Some(CleanupBlocker::Unreadable));
+        }
+        if crate::refs::operation_state(&linked)?.is_some()
+            || linked.git_dir().join("index.lock").try_exists()?
+            || linked.git_dir().join("HEAD.lock").try_exists()?
+        {
+            return Ok(Some(CleanupBlocker::Operation));
+        }
+        let id = object_id_from_commit_id(tip, linked.object_hash())
+            .ok_or_else(|| failure("invalid branch tip"))?;
+        let tree = linked
+            .find_commit(id)
+            .and_then(|commit| commit.tree_id())
+            .map_err(failure)?;
+        let committed = linked.index_from_tree(&tree).map_err(failure)?;
+        let index = linked.open_index().map_err(failure)?;
+        if committed.entries().len() != index.entries().len()
+            || committed
+                .entries()
+                .iter()
+                .zip(index.entries())
+                .any(|(a, b)| {
+                    a.path(&committed) != b.path(&index)
+                        || a.mode != b.mode
+                        || a.id != b.id
+                        || b.stage_raw() != 0
+                        || b.flags.contains(Flags::INTENT_TO_ADD)
+                })
+        {
+            return Ok(Some(CHANGES));
+        }
+        self.verify_stored_blobs(&index, cancellation)?;
+        check_files(path, &index, cancellation)
+    }
 }
