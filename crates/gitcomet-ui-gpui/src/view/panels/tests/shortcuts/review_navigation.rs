@@ -91,6 +91,13 @@ fn wait_for_review_file(cx: &mut gpui::VisualTestContext, view: &Entity<GitComet
     sync_store_snapshot(cx, view);
 }
 
+fn wait_for_review_diff_to_close(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+    wait_until(cx, "review diff to close", |cx| {
+        selected_path(cx, view).is_none()
+    });
+    sync_store_snapshot(cx, view);
+}
+
 fn open_file(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, path: &str) {
     cx.simulate_keystrokes("enter");
     wait_for_review_file(cx, view, path);
@@ -593,10 +600,7 @@ fn review_enter_escape_restores_each_pane_and_keeps_graph_selection(cx: &mut gpu
         Some(std::path::Path::new("a.rs"))
     );
     cx.simulate_keystrokes("escape");
-    wait_until(cx, "graph restored", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).is_none()
-    });
+    wait_for_review_diff_to_close(cx, &view);
     assert!(graph_focused(cx, &view));
     assert!(
         cx.debug_bounds("review_file_focus").is_none(),
@@ -611,10 +615,7 @@ fn review_enter_escape_restores_each_pane_and_keeps_graph_selection(cx: &mut gpu
         "return to the same block"
     );
     cx.simulate_keystrokes("escape");
-    wait_until(cx, "graph restored again", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).is_none()
-    });
+    wait_for_review_diff_to_close(cx, &view);
     cx.simulate_keystrokes("escape");
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {

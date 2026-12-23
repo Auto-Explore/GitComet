@@ -752,6 +752,8 @@ pub struct Upstream {
     pub branch: String,
 }
 
+pub const DIVERGENCE_COUNT_CAP: usize = 100_000;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct UpstreamDivergence {
     pub ahead: usize,

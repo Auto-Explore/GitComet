@@ -24,6 +24,9 @@ fn signature_work_survives_repo_load_cancellation_and_does_not_use_primary_worke
             worktree_scan_executor: &std::sync::LazyLock::new(|| {
                 super::super::executor::TaskExecutor::new(1)
             }),
+            tab_read_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
             metadata_executor: &primary,
             session_persist_executor: &primary,
             signature_executor: &signatures,
@@ -376,6 +379,9 @@ fn open_repo_effect_suppresses_result_after_cancellation() {
             worktree_scan_executor: &std::sync::LazyLock::new(|| {
                 super::super::executor::TaskExecutor::new(1)
             }),
+            tab_read_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
             session_persist_executor: &executor,
             metadata_executor: &metadata_executor,
             signature_executor: &metadata_executor,
@@ -404,6 +410,9 @@ fn open_repo_effect_suppresses_result_after_cancellation() {
             repo_load_executor: &repo_load_executor,
             interactive_executor: &crate::store::executor::interactive_queue(),
             worktree_scan_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
+            tab_read_executor: &std::sync::LazyLock::new(|| {
                 super::super::executor::TaskExecutor::new(1)
             }),
             session_persist_executor: &executor,
@@ -505,6 +514,9 @@ fn cancelled_selected_diff_does_not_keep_executor_busy_for_next_repo() {
         repo_load_executor: &repo_load_executor,
         interactive_executor: &crate::store::executor::interactive_queue(),
         worktree_scan_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
+        tab_read_executor: &std::sync::LazyLock::new(|| {
             super::super::executor::TaskExecutor::new(1)
         }),
         session_persist_executor: &executor,
@@ -652,6 +664,9 @@ fn cancelled_uncommitted_line_stats_frees_the_repo_load_executor() {
         repo_load_executor: &repo_load_executor,
         interactive_executor: &crate::store::executor::interactive_queue(),
         worktree_scan_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
+        tab_read_executor: &std::sync::LazyLock::new(|| {
             super::super::executor::TaskExecutor::new(1)
         }),
         session_persist_executor: &executor,

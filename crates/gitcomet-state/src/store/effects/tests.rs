@@ -4,6 +4,57 @@ use crate::store::repository_runtime::RepoTaskScope;
 use gitcomet_core::services::GitRepository;
 
 #[test]
+fn shutdown_cancels_the_current_tab_read_and_skips_the_rest_of_the_batch() {
+    use crate::model::RepoLifetime;
+    use crate::msg::RepoTabRead;
+    use gitcomet_core::services::{RepositoryTabSnapshot, Result};
+    use std::path::Path;
+    use std::sync::mpsc;
+
+    struct ClosingBackend {
+        store: StoreWorkerSender,
+        reads: mpsc::Sender<CancellationToken>,
+    }
+
+    impl GitBackend for ClosingBackend {
+        fn open(&self, _: &Path) -> Result<Arc<dyn GitRepository>> {
+            unreachable!()
+        }
+
+        fn repository_tab_tracking(
+            &self,
+            _: &Path,
+            cancellation: &CancellationToken,
+        ) -> Result<RepositoryTabSnapshot> {
+            self.reads.send(cancellation.clone()).unwrap();
+            self.store.shutdown();
+            Err(gitcomet_core::error::Error::new(
+                gitcomet_core::error::ErrorKind::Cancelled,
+            ))
+        }
+    }
+
+    let executor = TaskExecutor::new(1);
+    let store = StoreWorkerSender::for_test_msg_sender(mpsc::channel().0);
+    let (reads, started) = mpsc::channel();
+    let backend: Arc<dyn GitBackend> = Arc::new(ClosingBackend {
+        store: store.clone(),
+        reads,
+    });
+    let tabs = ["first", "second"]
+        .map(|path| RepoTabRead {
+            lifetime: RepoLifetime::allocate(),
+            workdir: path.into(),
+            tracking_rev: 0,
+        })
+        .into();
+    repo_tabs::schedule_read(&executor, &backend, store, tabs);
+    executor.join();
+    assert!(started.try_recv().unwrap().is_cancelled());
+    assert!(started.try_recv().is_err());
+}
+
+#[test]
 fn selecting_a_new_diff_cancels_only_the_previous_diff() {
     let mut token = RepoTaskScope::new(crate::model::RepoLoadEpoch(1));
     let a = DiffTarget::working_tree("a".into(), gitcomet_core::domain::DiffArea::Unstaged);
@@ -105,6 +156,7 @@ fn messages_without_selected_diff_work_skip_the_selection_index() {
             repo_load_executor: &executor,
             interactive_executor: &crate::store::executor::interactive_queue(),
             worktree_scan_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),
+            tab_read_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),
             metadata_executor: &executor,
             signature_executor: &executor,
             history_find_executor: &std::sync::LazyLock::new(|| TaskExecutor::new(1)),

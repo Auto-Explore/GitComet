@@ -205,7 +205,7 @@ pub const PAGES: &[Page] = &[
         title: "Badges and links",
         icon: "icons/git_commit.svg",
         calls: "author_avatar author_avatar_sized repository_initials_box \
-                repository_initials_box_with_color repository_behind_box diff_stat \
+                repository_initials_box_with_color repository_tracking_box diff_stat \
                 diff_stat_optional large_file_chip CommitLinkMenu::new \
                 CommitLinkMenu::with_opener interactive_commit_message",
         aliases: "author_initials LFS annex MessageLink",

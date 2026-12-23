@@ -104,15 +104,17 @@ fn stale_automatic_messages_cannot_change_a_reopened_tab_or_newer_success() {
 #[test]
 fn automatic_refresh_keeps_unselected_restored_tabs_lazy() {
     let mut state = state();
+    state.active_repo = None;
     state.repos[0].set_open(Loadable::NotLoaded);
     let lifetime = state.repos[0].lifetime_id();
     let effects = refresh(&mut state, RepoId(1), lifetime);
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::References(
-            ReferenceEffect::LoadUpstreamDivergence { repo_id: RepoId(1) }
-        )]
-    ));
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::ReadRepoTabs(tabs)] if tabs.len() == 1 && tabs[0].lifetime == lifetime
+        ),
+        "the tab sweep reads it by path: {effects:?}"
+    );
     assert!(matches!(state.repos[0].open, Loadable::NotLoaded));
     assert!(matches!(
         state.repos[0].history_state.log,
@@ -129,18 +131,33 @@ fn automatic_refresh_keeps_parked_visited_tabs_lazy() {
     repo.backend_parked = true;
     repo.auto_fetch.status = AutoFetchStatus::Succeeded { at: UNIX_EPOCH };
     let lifetime = repo.lifetime_id();
+    state.active_repo = None;
     let effects = refresh(&mut state, RepoId(1), lifetime);
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::References(
-            ReferenceEffect::LoadUpstreamDivergence { repo_id: RepoId(1) }
-        )]
-    ));
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::ReadRepoTabs(tabs)] if tabs.len() == 1 && tabs[0].lifetime == lifetime
+        ),
+        "the tab sweep reads it by path: {effects:?}"
+    );
     assert!(state.repos[0].is_backend_parked());
     assert!(matches!(
         state.repos[0].auto_fetch.status,
         AutoFetchStatus::Succeeded { .. }
     ));
+}
+
+#[test]
+fn automatic_refresh_leaves_a_selected_tab_that_is_still_opening_to_its_open() {
+    let mut state = state();
+    state.repos[0].set_open(Loadable::Loading);
+    let lifetime = state.repos[0].lifetime_id();
+    let effects = refresh(&mut state, RepoId(1), lifetime);
+    assert!(
+        effects.is_empty(),
+        "the open reads tracking itself, and no handle is attached yet: {effects:?}"
+    );
+    assert!(!state.repos[0].loads_in_flight.any_in_flight());
 }
 
 #[test]
@@ -411,7 +428,7 @@ fn a_count_whose_remote_the_fetch_skipped_stays_stale() {
         Ok(tracking("origin")),
     );
     assert!(
-        state.repos[0].incoming_is_stale(),
+        state.repos[0].tracking_is_stale(),
         "nothing checked origin, so its ↓1 may be out of date"
     );
     refresh(&mut state, RepoId(1), lifetime);
@@ -421,7 +438,7 @@ fn a_count_whose_remote_the_fetch_skipped_stays_stale() {
         RepoId(1),
         Ok(tracking("other")),
     );
-    assert!(!state.repos[0].incoming_is_stale(), "other was fetched");
+    assert!(!state.repos[0].tracking_is_stale(), "other was fetched");
     // origin's server waits out a failure, so the next fetch skips it.
     updated(
         &inputs,
@@ -437,7 +454,7 @@ fn a_count_whose_remote_the_fetch_skipped_stays_stale() {
         None,
     );
     assert!(
-        state.repos[0].incoming_is_stale(),
+        state.repos[0].tracking_is_stale(),
         "the count other's fetch left unchecked greys at once"
     );
 }

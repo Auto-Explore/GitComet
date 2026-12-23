@@ -308,7 +308,7 @@ fn removed_repo_tab_tooltip_does_not_reappear_after_hover_target_disappears(
             .map(|r| r.spec.workdir.clone())
             .unwrap_or_else(|| PathBuf::from("/tmp/splash-tooltip-clear-test"));
         format!(
-            "{}\nIncoming commits unknown.",
+            "{}\nPull and push counts unknown.",
             path_display::path_display_string(&workdir)
         )
     };

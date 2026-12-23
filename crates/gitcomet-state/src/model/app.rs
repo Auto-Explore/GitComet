@@ -201,6 +201,7 @@ pub struct AppState {
     pub repo_open_failures: Arc<FxHashMap<PathBuf, u64>>,
     /// Store-wide sequence; acknowledgements must not reset retry baselines.
     pub repo_open_failure_revision: u64,
+    pub tab_sweep: super::TabSweep,
     pub clone: Option<CloneOpState>,
     /// Notifications the window has not acknowledged yet
     /// (`Msg::AcknowledgeNotifications`).

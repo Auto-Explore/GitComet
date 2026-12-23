@@ -115,9 +115,10 @@ pub struct RepoState {
     pub maintenance: RepoMaintenanceState,
     pub auto_fetch: super::RepoAutoFetchState,
     pub(crate) auto_fetch_revision: u64,
-    /// A read the last automatic-fetch refresh started failed.
+    /// A read that the last automatic-fetch refresh or tab sweep started failed.
     pub(crate) refresh_read_failed: bool,
-    pub incoming: super::RepoIncomingState,
+    pub tracking: super::RepoTrackingState,
+    pub(crate) tab_read: super::TabRead,
 
     pub open: Loadable<()>,
     /// The tab remains open, but its reloadable data and worker-owned backend
@@ -441,7 +442,8 @@ impl RepoState {
             auto_fetch: super::RepoAutoFetchState::default(),
             auto_fetch_revision: 0,
             refresh_read_failed: false,
-            incoming: super::RepoIncomingState::default(),
+            tracking: super::RepoTrackingState::default(),
+            tab_read: super::TabRead::default(),
             open: Loadable::Loading,
             backend_parked: false,
             descriptor_retry_epoch: None,
@@ -1473,23 +1475,36 @@ impl RepoState {
 
     /// Last-known counts stay current while a fetch or reload is merely
     /// running, so routine background checks don't repaint every tab.
-    pub fn incoming_is_stale(&self) -> bool {
-        matches!(self.incoming, super::RepoIncomingState::Stale(_))
+    pub fn tracking_is_stale(&self) -> bool {
+        matches!(self.tracking, super::RepoTrackingState::Stale(_))
             || matches!(
                 self.auto_fetch.status,
                 super::AutoFetchStatus::Failed { .. }
             )
     }
 
-    /// The tab shows no current incoming count and loads none, or a refresh
+    /// The tab shows no current tracking and loads none, or a refresh
     /// read failed, so automatic fetch refreshes it after its next fetch even
     /// when that moves nothing.
     pub(crate) fn needs_auto_fetch_refresh(&self) -> bool {
         self.refresh_read_failed
-            || (!matches!(self.incoming, super::RepoIncomingState::Current(_))
+            || (!matches!(self.tracking, super::RepoTrackingState::Current(_))
+                && self.tab_read == super::TabRead::Idle
                 && !self
                     .loads_in_flight
                     .is_in_flight(super::LoadKind::UpstreamDivergence))
+    }
+
+    /// The folder is gone, or back. A tab whose open failed on the missing
+    /// folder is unopened again once it returns, so selecting it retries.
+    pub(crate) fn set_missing_on_disk(&mut self, missing: bool) {
+        if self.feedback.missing_on_disk == missing {
+            return;
+        }
+        self.feedback_mut().missing_on_disk = missing;
+        if !missing && matches!(self.open, Loadable::Error(_)) {
+            self.set_open(Loadable::NotLoaded);
+        }
     }
 
     pub(crate) fn set_open(&mut self, v: Loadable<()>) {

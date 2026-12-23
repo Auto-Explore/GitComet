@@ -18,6 +18,7 @@ mod references;
 mod repo_actions;
 mod repo_commands;
 mod repo_load;
+mod repo_tabs;
 mod status;
 mod unavailable;
 mod util;
@@ -61,6 +62,9 @@ pub(super) struct EffectExecutors<'a> {
     pub(super) interactive_executor: &'a std::sync::LazyLock<TaskExecutor>,
     /// Status scans of other checkouts must not occupy foreground load workers.
     pub(super) worktree_scan_executor: &'a std::sync::LazyLock<TaskExecutor>,
+    /// The tab sweep's reads: a window restoring hundreds of tabs, or one
+    /// on a hung mount, must not hold up loads or worktree scans.
+    pub(super) tab_read_executor: &'a std::sync::LazyLock<TaskExecutor>,
     pub(super) session_persist_executor: &'a TaskExecutor,
     pub(super) metadata_executor: &'a TaskExecutor,
     pub(super) signature_executor: &'a TaskExecutor,
@@ -224,6 +228,9 @@ pub(super) fn schedule_effect(
             persistence::schedule(session_persist_executor, thread_state, msg_tx, work)
         }
         Effect::Control(work) => control::schedule(executor, repos, msg_tx, work),
+        Effect::ReadRepoTabs(tabs) => {
+            repo_tabs::schedule_read(executors.tab_read_executor, backend, msg_tx, tabs)
+        }
         Effect::Status(work) => {
             status::schedule(repo_load_executor, thread_state, repos, msg_tx, work)
         }
@@ -231,7 +238,6 @@ pub(super) fn schedule_effect(
             repo_load_executor,
             metadata_executor,
             thread_state,
-            backend,
             repos,
             msg_tx,
             work,

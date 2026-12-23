@@ -237,15 +237,12 @@ fn sidebar_titles_counts_and_nested_labels_follow_the_same_columns(cx: &mut gpui
         let badge = fit.whole(format!("sidebar_section_count_{header}"));
         let section = fit.whole(format!("worktrees_section_{header}"));
         let item = fit.whole(format!("worktree_row_81_{worktree}"));
-        let add = fit.whole("sidebar_add_worktree".into());
         let sort = fit.whole("sidebar_worktree_sort".into());
         let actions = fit.whole(format!("sidebar_section_{header}_actions"));
-        assert_eq!(section.right() - add.right(), px(6.0));
-        assert_eq!(add.left() - sort.right(), px(4.0));
+        assert_eq!(section.right() - sort.right(), px(6.0));
         assert_eq!(sort.left() - actions.right(), px(4.0));
-        assert_eq!(sort.size, add.size);
-        assert_eq!(add.size, gpui::size(px(26.0), px(26.0)));
-        assert_eq!(actions.size, add.size);
+        assert_eq!(sort.size, gpui::size(px(26.0), px(26.0)));
+        assert_eq!(actions.size, sort.size);
         assert_eq!(section.size.height, px(36.0));
         assert_eq!(item.size.height, px(30.0));
         assert_eq!(item.top(), section.bottom());
@@ -283,7 +280,7 @@ fn worktree_sort_stays_visible_on_a_busy_compact_header(cx: &mut gpui::TestAppCo
     for width in [200., 220., 240., 244., 280., 501.] {
         fit.at(width);
         let row = fit.whole(format!("worktrees_section_{ix}"));
-        let mut parts = vec![
+        let parts = [
             fit.whole(format!("sidebar_section_title_{ix}")),
             fit.whole(format!("sidebar_section_count_{ix}")),
             fit.whole(format!("sidebar_header_toggle_{ix}")),
@@ -291,9 +288,6 @@ fn worktree_sort_stays_visible_on_a_busy_compact_header(cx: &mut gpui::TestAppCo
             fit.whole(format!("sidebar_section_{ix}_actions")),
             fit.whole("sidebar_worktree_sort".into()),
         ];
-        let add = fit.part("sidebar_add_worktree".into());
-        assert_eq!(add.is_some(), width > 240., "at {width}px");
-        parts.extend(add);
         Fit::assert_parts_fit(width, row, &parts);
     }
 }

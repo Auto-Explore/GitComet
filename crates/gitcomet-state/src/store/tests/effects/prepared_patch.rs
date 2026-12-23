@@ -197,6 +197,9 @@ fn run_queued_patch_with_view_change(
             repo_load_executor: &executor,
             interactive_executor: &crate::store::executor::interactive_queue(),
             worktree_scan_executor: &scan_executor,
+            tab_read_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
             session_persist_executor: &executor,
             metadata_executor: &executor,
             signature_executor: &executor,
@@ -332,6 +335,9 @@ fn reviewed_apply_excludes_repository_mutations_and_editor_saves() {
                 repo_load_executor: &executor,
                 interactive_executor: &crate::store::executor::interactive_queue(),
                 worktree_scan_executor: &scan_executor,
+                tab_read_executor: &std::sync::LazyLock::new(|| {
+                    super::super::executor::TaskExecutor::new(1)
+                }),
                 session_persist_executor: &executor,
                 metadata_executor: &executor,
                 signature_executor: &executor,
@@ -443,6 +449,9 @@ fn a_running_pull_refuses_a_reviewed_apply_but_a_fetch_does_not() {
                 repo_load_executor: &executor,
                 interactive_executor: &crate::store::executor::interactive_queue(),
                 worktree_scan_executor: &scan_executor,
+                tab_read_executor: &std::sync::LazyLock::new(|| {
+                    super::super::executor::TaskExecutor::new(1)
+                }),
                 session_persist_executor: &executor,
                 metadata_executor: &executor,
                 signature_executor: &executor,

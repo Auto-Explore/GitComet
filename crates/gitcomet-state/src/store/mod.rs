@@ -136,14 +136,6 @@ fn warm_inactive_repos(
     recent.into_iter().map(|repo| repo.id).collect()
 }
 
-// Executor trace labels need a static name; derive it once from the product identity.
-static WORKTREE_SCAN_THREAD_NAME: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        "{}-worktree-scan",
-        gitcomet_core::identity::current().executable_name()
-    )
-});
-
 fn canonicalize_path(path: PathBuf) -> PathBuf {
     canonicalize_or_original(path)
 }
@@ -984,8 +976,7 @@ impl AppStore {
             #[allow(unused_mut)]
             let mut interactive_executor = executor::interactive_queue();
             #[allow(unused_mut)]
-            let mut worktree_scan_executor: std::sync::LazyLock<TaskExecutor> =
-                std::sync::LazyLock::new(|| TaskExecutor::named(&WORKTREE_SCAN_THREAD_NAME, 1));
+            let (mut worktree_scan_executor, mut tab_read_executor) = executor::background_queues();
             let metadata_executor = TaskExecutor::shared_for_store(
                 StoreExecutorPool::Metadata,
                 metadata_worker_threads(),
@@ -1157,6 +1148,7 @@ impl AppStore {
                         repo_load_executor: &repo_load_executor,
                         interactive_executor: &interactive_executor,
                         worktree_scan_executor: &worktree_scan_executor,
+                        tab_read_executor: &tab_read_executor,
                         metadata_executor: &metadata_executor,
                         signature_executor: &signature_executor,
                         history_find_executor: &history_find_executor,
@@ -1285,7 +1277,7 @@ impl AppStore {
             #[cfg(any(test, feature = "test-support"))]
             {
                 repo_load_executor.join_workers();
-                for executor in [&mut interactive_executor, &mut worktree_scan_executor, &mut history_find_executor]
+                for executor in [&mut interactive_executor, &mut worktree_scan_executor, &mut tab_read_executor, &mut history_find_executor]
                     .into_iter()
                     .chain(store_filesystem_executor.as_mut())
                     .filter_map(std::sync::LazyLock::get_mut)

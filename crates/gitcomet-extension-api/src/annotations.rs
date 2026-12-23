@@ -257,8 +257,8 @@ pub type RepositoryTabStatusProvider =
 /// Which end of a repository's tab a status is drawn at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RepositoryTabEdge {
-    /// The status slot ahead of the name, in place of the incoming count
-    /// and the badge. A tab keeps its busy spinner there while that shows.
+    /// The status slot ahead of the name, in place of the pull and push
+    /// mark and the badge. A tab keeps its busy spinner there while that shows.
     #[default]
     Leading,
     /// After the name and whatever the tab draws behind it. The tab's

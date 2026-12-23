@@ -1,7 +1,7 @@
 use super::*;
 use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
 use crate::view::branch_sidebar::worktree_sort::WorktreeSort;
-use crate::view::branch_sidebar::{self, BranchSidebarRow, EmptySection, SidebarSection};
+use crate::view::branch_sidebar::{self, BranchSidebarRow, SidebarSection};
 use crate::view::panes::{hidden_sections::move_section, section_preferences};
 use crate::view::preferences::SidebarPreferences;
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
@@ -600,9 +600,7 @@ fn the_all_hidden_card_opens_settings_on_the_sidebar_page(cx: &mut gpui::TestApp
     crate::view::test_support::redraw(cx);
     assert_eq!(
         sidebar_rows(cx, &main_view).1,
-        [BranchSidebarRow::EmptyCard {
-            section: EmptySection::AllHidden
-        }]
+        [BranchSidebarRow::AllSectionsHidden]
     );
     cx.update(|_window, app| {
         assert!(
@@ -613,7 +611,7 @@ fn the_all_hidden_card_opens_settings_on_the_sidebar_page(cx: &mut gpui::TestApp
     });
 
     let button = cx
-        .debug_bounds("empty_card_action_0")
+        .debug_bounds("all_sections_hidden_settings_0")
         .expect("the card's Settings button");
     cx.simulate_click(button.center(), Modifiers::default());
     cx.run_until_parked();

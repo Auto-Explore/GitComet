@@ -1153,6 +1153,54 @@ fn window_activation_dispatch_is_throttled_per_repo() {
 }
 
 #[test]
+fn window_activation_rechecks_the_tabs_on_its_own_throttle() {
+    use gitcomet_state::msg::RepoTabsMsg;
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    let opened = Instant::now();
+    let mut refreshed = ActivationRefreshes::opened(&state, opened);
+    let mut dispatched = |state: &AppState, after: Duration| {
+        activation_refresh_msgs(
+            state,
+            &mut refreshed,
+            opened + after,
+            REPO_ACTIVATION_THROTTLE,
+        )
+        .collect::<Vec<_>>()
+    };
+
+    assert!(
+        dispatched(&state, Duration::from_secs(1)).is_empty(),
+        "opening the window just read every tab"
+    );
+    let both = dispatched(&state, REPO_ACTIVATION_THROTTLE);
+    assert!(
+        matches!(
+            both.as_slice(),
+            [
+                Msg::RepoActivated { .. },
+                Msg::RepoTabs(RepoTabsMsg::Recheck)
+            ]
+        ),
+        "{both:?}"
+    );
+    assert!(dispatched(&state, REPO_ACTIVATION_THROTTLE + Duration::from_secs(1)).is_empty());
+
+    // The selected tab failed to open: it has no refresh of its own, and
+    // the recheck is all that can find its folder again.
+    state.repos[0].open = Loadable::Error("gone".into());
+    let failed = dispatched(&state, REPO_ACTIVATION_THROTTLE * 2);
+    assert!(
+        matches!(failed.as_slice(), [Msg::RepoTabs(RepoTabsMsg::Recheck)]),
+        "{failed:?}"
+    );
+
+    state.repos.clear();
+    state.active_repo = None;
+    assert!(dispatched(&state, REPO_ACTIVATION_THROTTLE * 3).is_empty());
+}
+
+#[test]
 fn refresh_click_joins_only_a_refresh_from_the_last_second() {
     let repo_id = RepoId(1);
     let state = view_state_with_active_ready_repo(repo_id);

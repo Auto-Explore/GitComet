@@ -806,9 +806,7 @@ fn project_rows(
     }
     // With every section hidden the list says so and offers the way back.
     if scope.is_none() && !sidebar.hidden_sections.is_empty() && !tree.iter().any(is_section) {
-        combined.push(BranchSidebarRow::EmptyCard {
-            section: branch_sidebar::EmptySection::AllHidden,
-        });
+        combined.push(BranchSidebarRow::AllSectionsHidden);
     }
     let rows = Rc::new(combined);
     let structure = Rc::new(super::sidebar_sticky::SidebarStructure::with_pins(

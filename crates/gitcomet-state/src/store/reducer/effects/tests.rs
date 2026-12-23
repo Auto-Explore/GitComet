@@ -18,7 +18,7 @@ use gitcomet_core::error::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-mod incoming;
+mod tracking;
 mod worktrees;
 
 fn file_browser_loaded(

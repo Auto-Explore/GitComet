@@ -1071,7 +1071,7 @@ pub struct GitCometView {
     pub(super) workspace_persist_seq: u64,
     #[cfg(test)]
     pub(super) ui_settings_persist_requests_for_test: u64,
-    pub(super) last_repo_activation_dispatch_at: FxHashMap<RepoId, Instant>,
+    pub(super) activation_refreshes: ActivationRefreshes,
     /// Set when a deactivation was caused by a move/resize grab we requested, so
     /// the matching re-activation does not trigger a repo refresh.
     pub(super) window_grab_activation_suppressed_at: Option<Instant>,

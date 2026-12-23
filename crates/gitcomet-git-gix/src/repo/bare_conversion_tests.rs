@@ -724,8 +724,10 @@ fn background_fetch_and_tracking_refuse_while_conversion_waits() {
     let changed = |result: Result<()>| matches!(result, Err(error) if matches!(error.kind(), ErrorKind::RepositoryChanged));
     assert!(changed(repo.fetch_all_background(false, &token).map(drop)));
     assert!(changed(repo.head_tracking(&token).map(drop)));
+    let read = crate::backend::GixBackend.repository_tab_tracking(&root, &token);
     drop(lease);
     thread.join().unwrap().unwrap();
+    assert!(changed(read.map(drop)));
 }
 
 #[test]

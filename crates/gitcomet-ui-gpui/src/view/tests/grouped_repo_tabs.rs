@@ -268,6 +268,55 @@ fn submodule_badges_refresh_when_the_parent_gitlink_changes(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn restored_tabs_reuse_the_swept_location_for_names(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::HeadTracking;
+    use gitcomet_state::model::{RepoTrackingSnapshot, RepoTrackingState};
+    use gitcomet_state::msg::{RepoTabLocation, RepoTabsMsg};
+
+    let backend = Arc::new(LocationBackend::default());
+    let (store, _events) = AppStore::new_test(Arc::new(TestBackend));
+    let store = Arc::new(store);
+    let mut state = interleaved();
+    let repo = &mut state.repos[2];
+    repo.open = Loadable::NotLoaded;
+    repo.head_branch = Loadable::NotLoaded;
+    repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
+        tracking: HeadTracking::Untracked {
+            branch: "topic".into(),
+        },
+        checked_at: std::time::UNIX_EPOCH,
+    });
+    let location = RepoTabLocation {
+        lifetime: repo.lifetime_id(),
+        workdir: repo.spec.workdir.clone(),
+        common_dir: repo.common_dir.take(),
+        branch: None,
+        superprojects: None,
+    };
+    store.replace_snapshot_for_test(Arc::new(state));
+    store.dispatch(Msg::RepoTabs(RepoTabsMsg::Locations(vec![location])));
+    store
+        .barrier_for_test()
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    cx.update(|app| {
+        crate::app::install_app_shortcuts_for_test(app, backend.clone());
+        repository_names::initialize(false, app);
+        repository_names::lookup_tabs(None, &store.snapshot(), &store, app);
+    });
+    cx.run_until_parked();
+    let names = cx.update(|app| repository_names::RepositoryNames::snapshot(app));
+    let target = names.target(Path::new("/work/feature")).unwrap();
+    assert!(target.linked);
+    assert_eq!(
+        target.key,
+        RepositoryKey::CommonDir("/work/project/.git".into())
+    );
+    assert!(backend.requests.lock().unwrap().is_empty());
+    assert!(backend.branch_requests.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
 fn restored_repo_tab_refreshes_stale_identity_without_an_alias_or_activation(
     cx: &mut gpui::TestAppContext,
 ) {
