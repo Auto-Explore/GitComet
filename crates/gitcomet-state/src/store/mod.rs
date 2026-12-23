@@ -826,6 +826,7 @@ pub struct AppStore {
 struct StorePublicLifetime {
     msg_tx: StoreWorkerSender,
     navigation_input: std::sync::Mutex<navigation_input::NavigationInput>,
+    removal_barrier: std::sync::Mutex<Option<mpsc::Receiver<u64>>>,
     #[cfg(any(test, feature = "test-support"))]
     history_find_dispatches: AtomicU64,
     /// Lets a test's state hold go; see [`AppStore::hold_state_for_test`].
@@ -838,6 +839,7 @@ impl StorePublicLifetime {
         Self {
             msg_tx,
             navigation_input: Default::default(),
+            removal_barrier: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             history_find_dispatches: AtomicU64::new(0),
             #[cfg(any(test, feature = "test-support"))]
@@ -1337,7 +1339,42 @@ impl AppStore {
                 .history_find_dispatches
                 .fetch_add(1, Ordering::Relaxed);
         }
-        self.dispatch_navigation_input(msg);
+        if matches!(
+            &msg,
+            Msg::RemoveWorktree { .. }
+                | Msg::ForceRemoveWorktree { .. }
+                | Msg::AnswerForceRemoveWorktreePrompt { force: true, .. }
+        ) {
+            // A close can arrive before the worker publishes the removal.
+            // The latest barrier covers earlier requests in this queue too.
+            let mut receipt = self
+                .public_lifetime
+                .removal_barrier
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            self.dispatch_navigation_input(msg);
+            *receipt = Some(self.msg_tx.barrier());
+        } else {
+            self.dispatch_navigation_input(msg);
+        }
+    }
+
+    /// True until the worker has either published or rejected all requested
+    /// worktree removals. Does not wait for Git to finish running them.
+    pub fn has_unpublished_worktree_removal(&self) -> bool {
+        let mut receipt = self
+            .public_lifetime
+            .removal_barrier
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if receipt
+            .as_ref()
+            .is_some_and(|reply| matches!(reply.try_recv(), Err(mpsc::TryRecvError::Empty)))
+        {
+            return true;
+        }
+        *receipt = None;
+        false
     }
 
     /// Probe the closest repository boundary, including nested repos and .git

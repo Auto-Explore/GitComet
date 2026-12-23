@@ -1859,6 +1859,65 @@ fn a_worktree_removal_does_not_wait_for_the_primary_pool() {
 }
 
 #[test]
+fn a_worktree_removal_is_visible_from_dispatch_until_git_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repos, backend, path, _) = linked_worktree_removal(dir.path());
+    let repo_id = RepoId(1);
+    let repository = repos.repository(&repo_id).unwrap().clone();
+    let (store, events) = AppStore::new_test(backend);
+    let mut state = AppState::test_default();
+    let mut repo = RepoState::new_opening(repo_id, repository.spec().clone());
+    repo.open = Loadable::Ready(());
+    state.repos.push(repo);
+    store.replace_snapshot_for_test(Arc::new(state));
+    store.insert_repo_for_test(repo_id, repository);
+
+    // Pause the store and the Git queue independently. A close needs to
+    // wait for the first, then ask about the second.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    super::super::executor::WORKTREE_REMOVAL_QUEUE.spawn(move || {
+        let _ = held.recv();
+    });
+    let paused = store.pause_worker_for_test();
+    store.clone().dispatch(Msg::RemoveWorktree {
+        repo_id,
+        path: path.clone(),
+        delete_branch: None,
+    });
+    assert!(store.has_unpublished_worktree_removal());
+    assert!(store.snapshot().worktree_removals.records.is_empty());
+    drop(paused);
+    store.barrier_for_test().recv().unwrap();
+    assert!(!store.has_unpublished_worktree_removal());
+    assert_eq!(
+        store
+            .snapshot()
+            .worktree_removals
+            .running()
+            .next()
+            .unwrap()
+            .path,
+        path
+    );
+    assert!(path.exists());
+    drop(release);
+    while store
+        .snapshot()
+        .worktree_removals
+        .running()
+        .next()
+        .is_some()
+    {
+        wait_for_state_changed(&events);
+    }
+    assert_eq!(
+        store.snapshot().worktree_removals.records[0].status,
+        crate::model::WorktreeRemovalStatus::Finished
+    );
+    assert!(!path.exists());
+}
+
+#[test]
 fn a_queued_worktree_removal_completes_after_its_tab_closes() {
     let dir = tempfile::tempdir().unwrap();
     let (mut repos, backend, path, effect) = linked_worktree_removal(dir.path());
