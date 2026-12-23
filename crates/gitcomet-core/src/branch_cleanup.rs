@@ -332,6 +332,17 @@ pub fn clean_up_branches(
     let silent = operation.as_ref().map(GitOperationContext::silent);
     let _scope = silent.as_ref().map(git_operation::attach);
     cancellation.check_cancelled()?;
+    if choice.targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = candidates(repo, choice.listed_at, cancellation);
+    let excluded = rows
+        .as_ref()
+        .into_iter()
+        .flatten()
+        .map(|row| row.name.as_str())
+        .chain(choice.targets.iter().map(|target| target.name.as_str()))
+        .collect();
     Ok(choice
         .targets
         .iter()
@@ -345,36 +356,34 @@ pub fn clean_up_branches(
                     (done * 100 / choice.targets.len()) as u8,
                 )));
             }
-            clean_up(repo, choice, target, cancellation)
+            let selection = CleanupSelection {
+                target,
+                listed_at: choice.listed_at,
+                excluded: &excluded,
+            };
+            clean_up(repo, &selection, rows.as_deref(), cancellation)
         })
         .collect())
 }
 
 fn clean_up(
     repo: &dyn GitRepository,
-    choice: &BranchCleanupChoice,
-    target: &BranchCleanupTarget,
+    selection: &CleanupSelection<'_>,
+    rows: std::result::Result<&[CleanupBranch], &Error>,
     cancellation: &CancellationToken,
 ) -> BranchCleanupOutcome {
+    let target = selection.target;
     let mut removed_worktree = None;
     let deleted = (|| {
-        let mut excluded = may_go(
-            repo,
-            choice,
-            target,
-            target.worktree.as_deref(),
-            cancellation,
-        )?;
         cancellation.check_cancelled()?;
+        checked_row(rows.map_err(Clone::clone)?, target)?;
         let finishing = GitOperationContext::new("Clean up branches", |_, _| {});
         let _scope = git_operation::attach(&finishing);
         if let Some(path) = &target.worktree {
-            repo.remove_cleanup_worktree(target, &excluded)
-                .map_err(|error| removal_error(repo, &target.name, path, error))?;
+            repo.remove_cleanup_worktree(selection)?;
             removed_worktree = Some(path.clone());
-            excluded = may_go(repo, choice, target, None, finishing.cancellation())?;
         }
-        repo.delete_branch_at(&target.name, &target.tip, &excluded)
+        repo.delete_cleanup_branch(selection)
     })();
     let reason = |error: Error| match error.kind() {
         ErrorKind::Cancelled => "cancelled".to_string(),
@@ -393,78 +402,91 @@ fn clean_up(
     }
 }
 
-/// Git goes on after a file it cannot delete, and forgets the worktree.
-fn removal_error(repo: &dyn GitRepository, branch: &str, path: &Path, error: Error) -> Error {
-    let whole = path.join(".git").exists()
-        && repo
-            .branch_worktree(branch)
-            .is_ok_and(|worktree| worktree.as_deref() == Some(path));
-    if whole {
-        return error;
-    }
-    refusal(format!(
-        "only part of its worktree at {} could be removed: {error}",
-        path.display()
-    ))
+fn changed_selection() -> Error {
+    refusal("it changed since the list was read".into())
 }
 
-fn may_go(
-    repo: &dyn GitRepository,
-    choice: &BranchCleanupChoice,
+fn checked_row<'a>(
+    rows: &'a [CleanupBranch],
     target: &BranchCleanupTarget,
-    expected_worktree: Option<&Path>,
-    cancellation: &CancellationToken,
-) -> Result<Vec<String>> {
-    cancellation.check_cancelled()?;
-    let changed = || refusal("it changed since the list was read".into());
-    let rows = candidates(repo, choice.listed_at, cancellation)?;
+) -> Result<&'a CleanupBranch> {
     let row = rows
         .iter()
         .find(|row| row.name == target.name)
-        .ok_or_else(changed)?;
+        .ok_or_else(changed_selection)?;
     if row.tip != target.tip
         || row.reason != target.reason
         || row.lost_commits != target.lost_commits
     {
-        return Err(changed());
+        return Err(changed_selection());
     }
     if let Some(reason) = row.branch_refusal() {
         return Err(refusal(reason.into()));
     }
-    match (
-        repo.branch_worktree(&target.name)?.as_deref(),
-        expected_worktree,
-    ) {
-        (now, shown) if now == shown => {}
-        (None, Some(path)) => {
-            return Err(refusal(format!(
-                "its worktree at {} no longer has it checked out",
-                path.display()
-            )));
+    Ok(row)
+}
+
+pub struct CleanupSelection<'a> {
+    pub(crate) target: &'a BranchCleanupTarget,
+    pub(crate) listed_at: SystemTime,
+    pub(crate) excluded: &'a FxHashSet<&'a str>,
+}
+
+impl CleanupSelection<'_> {
+    pub fn target(&self) -> &BranchCleanupTarget {
+        self.target
+    }
+
+    pub fn excludes(&self, branch: &str) -> bool {
+        self.excluded.contains(branch)
+    }
+
+    pub fn verify_while_locked(
+        &self,
+        repo: &dyn GitRepository,
+        keeper: &str,
+        expected_worktree: Option<&Path>,
+    ) -> Result<()> {
+        let target = self.target;
+        let cancellation = CancellationToken::new();
+        let rows = candidates(repo, self.listed_at, &cancellation)?;
+        if let Some(name) = keeper.strip_prefix("refs/heads/")
+            && (self.excludes(name) || rows.iter().any(|row| row.name == name))
+        {
+            return Err(changed_selection());
         }
-        _ => return Err(refusal("another worktree has it checked out now".into())),
-    }
-    if row.worktree.as_ref().map(|tree| tree.path.as_path()) != expected_worktree {
-        return Err(changed());
-    }
-    if let Some(path) = expected_worktree {
-        let blocked = match row.blocked() {
-            Some(blocked) => Some(blocked),
-            None => worktree_blocker(repo, &target.name, path, cancellation)?,
-        };
-        if let Some(blocker) = blocked {
-            return Err(refusal(format!(
-                "its worktree at {} {}",
-                path.display(),
-                blocker.reason()
-            )));
+        let row = checked_row(&rows, target)?;
+        match (
+            repo.branch_worktree(&target.name)?.as_deref(),
+            expected_worktree,
+        ) {
+            (now, shown) if now == shown => {}
+            (None, Some(path)) => {
+                return Err(refusal(format!(
+                    "its worktree at {} no longer has it checked out",
+                    path.display()
+                )));
+            }
+            _ => return Err(refusal("another worktree has it checked out now".into())),
         }
+        if row.worktree.as_ref().map(|tree| tree.path.as_path()) != expected_worktree {
+            return Err(changed_selection());
+        }
+        if let Some(path) = expected_worktree {
+            let blocked = match row.blocked() {
+                Some(blocked) => Some(blocked),
+                None => worktree_blocker(repo, &target.name, path, &cancellation)?,
+            };
+            if let Some(blocker) = blocked {
+                return Err(refusal(format!(
+                    "its worktree at {} {}",
+                    path.display(),
+                    blocker.reason()
+                )));
+            }
+        }
+        Ok(())
     }
-    Ok(rows
-        .into_iter()
-        .map(|row| row.name)
-        .chain(choice.targets.iter().map(|target| target.name.clone()))
-        .collect())
 }
 
 fn refusal(reason: String) -> Error {
