@@ -336,6 +336,28 @@ impl PopoverHost {
         }
     }
 
+    fn multiline_prompt_input(
+        placeholder: &'static str,
+        min_lines: u32,
+        scroll: &ScrollHandle,
+        cx: &mut gpui::Context<Self>,
+    ) -> Entity<components::TextInput> {
+        cx.new(|cx| {
+            let mut input = components::TextInput::new(
+                components::TextInputOptions {
+                    placeholder: placeholder.into(),
+                    multiline: true,
+                    soft_wrap: true,
+                    min_lines,
+                    ..Default::default()
+                },
+                cx,
+            );
+            input.set_vertical_scroll_handle(Some(scroll.clone()));
+            input
+        })
+    }
+
     pub(in crate::view) fn new(
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
@@ -368,54 +390,26 @@ impl PopoverHost {
         let create_tag_input = components::TextInput::single_line("v1.0.0", cx);
 
         let create_tag_message_scroll = ScrollHandle::new();
-        let create_tag_message_input = cx.new(|cx| {
-            let mut input = components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Annotation message (optional)".into(),
-                    multiline: true,
-                    soft_wrap: true,
-                    min_lines: 3,
-                    ..Default::default()
-                },
-                cx,
-            );
-            input.set_vertical_scroll_handle(Some(create_tag_message_scroll.clone()));
-            input
-        });
+        let create_tag_message_input = Self::multiline_prompt_input(
+            "Annotation message (optional)",
+            3,
+            &create_tag_message_scroll,
+            cx,
+        );
 
         let gitignore_patterns_scroll = ScrollHandle::new();
-        let gitignore_patterns_input = cx.new(|cx| {
-            let mut input = components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/file".into(),
-                    multiline: true,
-                    soft_wrap: true,
-                    min_lines: 3,
-                    ..Default::default()
-                },
-                cx,
-            );
-            input.set_vertical_scroll_handle(Some(gitignore_patterns_scroll.clone()));
-            input
-        });
+        let gitignore_patterns_input =
+            Self::multiline_prompt_input("/path/to/file", 3, &gitignore_patterns_scroll, cx);
 
         let squash_message_input = components::TextInput::single_line("Commit message", cx);
 
         let squash_description_scroll = ScrollHandle::new();
-        let squash_description_input = cx.new(|cx| {
-            let mut input = components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Description (optional)".into(),
-                    multiline: true,
-                    soft_wrap: true,
-                    min_lines: 4,
-                    ..Default::default()
-                },
-                cx,
-            );
-            input.set_vertical_scroll_handle(Some(squash_description_scroll.clone()));
-            input
-        });
+        let squash_description_input = Self::multiline_prompt_input(
+            "Description (optional)",
+            4,
+            &squash_description_scroll,
+            cx,
+        );
 
         let remote_name_input = components::TextInput::single_line("origin", cx);
 
@@ -472,7 +466,7 @@ impl PopoverHost {
             );
             input.set_scrollable(
                 commit_prompt_message_scroll.clone(),
-                crate::view::panels::COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX,
+                crate::view::commit_message_text::COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX,
                 cx,
             );
             input
@@ -498,20 +492,12 @@ impl PopoverHost {
 
         let rebase_reword_input = components::TextInput::single_line("Commit subject", cx);
         let rebase_reword_description_scroll = ScrollHandle::new();
-        let rebase_reword_description_input = cx.new(|cx| {
-            let mut input = components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Description (optional)".into(),
-                    multiline: true,
-                    soft_wrap: true,
-                    min_lines: 4,
-                    ..Default::default()
-                },
-                cx,
-            );
-            input.set_vertical_scroll_handle(Some(rebase_reword_description_scroll.clone()));
-            input
-        });
+        let rebase_reword_description_input = Self::multiline_prompt_input(
+            "Description (optional)",
+            4,
+            &rebase_reword_description_scroll,
+            cx,
+        );
 
         let mut prompt_input_subscriptions =
             vec![
