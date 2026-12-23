@@ -506,6 +506,8 @@ impl GitCometView {
         follow_up_msgs: &mut Vec<Msg>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let window = self.window_handle.window_id();
+        super::close_deletes::settle_worktree_removals(window, &next.worktree_removals, cx);
         follow_up_msgs.extend(settled_worktree_removals(next));
         let hook_activity_workflow_repo = self
             .hook_activity_workflow_repo_id(cx)

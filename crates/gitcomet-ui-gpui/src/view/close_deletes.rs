@@ -13,6 +13,7 @@ use super::{GitCometView, PopoverKind, TerminalShutdownAction, UnsavedFileEditsA
 use gitcomet_core::filesystem::{
     Cancellation, ItemOutcome, Operation, OperationId, OperationResult, Request,
 };
+use gitcomet_state::model::{WorktreeRemovalRecord, WorktreeRemovalStatus, WorktreeRemovals};
 use gitcomet_state::session::WorkspaceId;
 use gpui::prelude::*;
 use gpui::{App, Entity, Pixels, Point, SharedString, WeakEntity, Window};
@@ -81,6 +82,9 @@ pub(in crate::view) enum ClosePhase {
 pub(in crate::view) enum DeleteKey {
     /// One source path of a filesystem request.
     Filesystem { id: OperationId, path: PathBuf },
+    /// A worktree-removal record. Record ids are per store, so the window
+    /// whose store holds it is part of the key.
+    Worktree { window: gpui::WindowId, id: u64 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -141,6 +145,20 @@ impl DeleteRow {
             });
         }
         rows
+    }
+
+    /// The row of a running worktree removal in `window`'s store. Git cannot
+    /// be stopped half way, so a close that goes on leaves it running.
+    fn for_worktree_removal(window: gpui::WindowId, removal: &WorktreeRemovalRecord) -> Self {
+        Self {
+            key: DeleteKey::Worktree {
+                window,
+                id: removal.id,
+            },
+            label: format!("Removing worktree {}", removal.path.display()).into(),
+            status: DeleteStatus::Running,
+            cancellation: None,
+        }
     }
 
     /// A running delete the close waits for once it is cancelled.
@@ -393,7 +411,9 @@ pub(in crate::view) fn settle_filesystem(result: &OperationResult, cx: &mut App)
     record.update(cx, |record, cx| {
         let mut settled = false;
         for row in &mut record.rows {
-            let DeleteKey::Filesystem { id, path } = &row.key;
+            let DeleteKey::Filesystem { id, path } = &row.key else {
+                continue;
+            };
             if *id == result.id && row.status == DeleteStatus::Running {
                 row.status = filesystem_outcome(path, result);
                 settled = true;
@@ -404,6 +424,42 @@ pub(in crate::view) fn settle_filesystem(result: &OperationResult, cx: &mut App)
         }
     });
     advance(cx);
+}
+
+/// `window`'s store reports removals that ended: their rows leave Running.
+/// Read before the records are acknowledged, which drops them.
+pub(in crate::view) fn settle_worktree_removals(
+    window: gpui::WindowId,
+    removals: &WorktreeRemovals,
+    cx: &mut App,
+) {
+    let Some(record) = record(cx) else {
+        return;
+    };
+    record.update(cx, |record, cx| {
+        let mut settled = false;
+        for row in &mut record.rows {
+            let DeleteKey::Worktree { window: owner, id } = &row.key else {
+                continue;
+            };
+            if *owner != window || row.status != DeleteStatus::Running {
+                continue;
+            }
+            let status = match removals.records.iter().find(|removal| removal.id == *id) {
+                Some(removal) => removal.status,
+                None => continue,
+            };
+            row.status = match status {
+                WorktreeRemovalStatus::Running => continue,
+                WorktreeRemovalStatus::Finished => DeleteStatus::Finished,
+                WorktreeRemovalStatus::Failed => DeleteStatus::Failed,
+            };
+            settled = true;
+        }
+        if settled {
+            cx.notify();
+        }
+    });
 }
 
 /// How the delete of `path` ended. The engine reports one item per job, not
@@ -440,9 +496,16 @@ fn filesystem_outcome(path: &Path, result: &OperationResult) -> DeleteStatus {
 impl GitCometView {
     /// Every delete this window is running, as rows for the dialog.
     pub(crate) fn running_delete_rows(&self) -> Vec<DeleteRow> {
+        let window = self.window_handle.window_id();
+        let removals = self
+            .state
+            .worktree_removals
+            .running()
+            .map(|removal| DeleteRow::for_worktree_removal(window, removal));
         self.file_operations
             .running_requests()
             .flat_map(DeleteRow::for_request)
+            .chain(removals)
             .collect()
     }
 

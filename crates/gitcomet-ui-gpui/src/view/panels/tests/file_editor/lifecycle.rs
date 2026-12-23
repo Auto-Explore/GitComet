@@ -1195,3 +1195,118 @@ fn check_discard_after_save_timeout(
         }
     });
 }
+
+/// "Quit anyway" during a worktree removal, with an edit still to write: the
+/// quit runs again once the write lands, and the removal it was already
+/// asked about must not raise the delete dialog a second time.
+fn check_quit_anyway_asks_about_a_running_removal_once(
+    cx: &mut gpui::TestAppContext,
+    save_all: bool,
+) {
+    use crate::app::PendingRestart;
+    use gitcomet_state::model::{WorktreeRemovalRecord, WorktreeRemovalStatus};
+
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
+    let (store, events) = AppStore::new_test(Arc::clone(&backend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = gitcomet_state::model::RepoId(974);
+    let directory = tempfile::tempdir().unwrap();
+    let workdir = directory.path().canonicalize().unwrap();
+    let file = std::path::PathBuf::from("main.rs");
+    std::fs::write(workdir.join(&file), "fn main() {}\n").expect("write fixture");
+    let mut state = AppState::clone(&editor_state(repo_id, &workdir, &file));
+    state.worktree_removals.records = vec![WorktreeRemovalRecord {
+        id: 1,
+        repo_id,
+        path: workdir.join("wt"),
+        status: WorktreeRemovalStatus::Running,
+    }];
+
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|window, app| {
+        crate::app::install_app_shortcuts_for_test(app, backend);
+        gitcomet_ui_kit::globals::set(app, PendingRestart::Restart { executable: None });
+        view.update(app, |this, cx| push_test_state(this, Arc::new(state), cx));
+        pane.update(app, |pane, cx| {
+            pane.auto_save_file_edits = !save_all;
+            pane.ensure_file_editor_loaded(cx);
+        });
+        let _ = window.draw(app);
+    });
+    cx.run_until_parked();
+    cx.update(|_window, app| {
+        pane.update(app, |pane, cx| {
+            pane.file_editor_input.update(cx, |input, cx| {
+                input.replace_utf8_range(0..0, "// edited\n", cx);
+            });
+        });
+    });
+    cx.run_until_parked();
+
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        crate::view::test_support::redraw(cx);
+        cx.update(|_, app| {
+            view.read(app)
+                .popover_host
+                .read(app)
+                .popover_kind_for_tests()
+        })
+    };
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        crate::view::test_support::redraw(cx);
+        let center = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} must be drawn"))
+            .center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+        cx.run_until_parked();
+    };
+    use crate::view::test_support::quit_is_pending;
+
+    cx.cx.update(crate::app::quit_app_or_warn);
+    cx.run_until_parked();
+    assert_eq!(shown(cx), Some(PopoverKind::CloseDeletesConfirm));
+    click(cx, "close_deletes_anyway");
+
+    if save_all {
+        assert!(matches!(
+            shown(cx),
+            Some(PopoverKind::UnsavedFileEditsConfirm(_))
+        ));
+        click(cx, "unsaved_file_edits_save");
+    }
+    assert!(
+        cx.update(|_, app| view.read(app).pending_unsaved_file_edits_flush.is_some()),
+        "the quit waits for the write"
+    );
+    assert!(quit_is_pending(cx));
+
+    finish_editor_saves(&view, cx);
+    advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(200));
+
+    assert_eq!(
+        cx.update(|_, app| view.read(app).state.worktree_removals.running().count()),
+        1,
+        "the removal still runs"
+    );
+    assert_eq!(shown(cx), None, "the removal was asked about once");
+    assert!(!quit_is_pending(cx), "the quit went through");
+    assert!(
+        std::fs::read_to_string(workdir.join(&file))
+            .unwrap()
+            .starts_with("// edited\n")
+    );
+}
+
+#[gpui::test]
+fn quit_anyway_with_a_pending_auto_save_asks_about_a_running_removal_once(
+    cx: &mut gpui::TestAppContext,
+) {
+    check_quit_anyway_asks_about_a_running_removal_once(cx, false);
+}
+
+#[gpui::test]
+fn quit_anyway_then_save_all_asks_about_a_running_removal_once(cx: &mut gpui::TestAppContext) {
+    check_quit_anyway_asks_about_a_running_removal_once(cx, true);
+}

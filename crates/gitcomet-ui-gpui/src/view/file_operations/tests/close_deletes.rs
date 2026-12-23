@@ -8,8 +8,11 @@
 use super::*;
 use crate::app::PendingRestart;
 use crate::view::close_deletes::{self, CloseDeletesAction, ClosePhase, DeleteStatus};
+use crate::view::test_support::quit_is_pending;
 use gitcomet_core::filesystem::{ItemResult, OperationResult};
-use gitcomet_state::model::{AppState, Loadable, RepoId, RepoState};
+use gitcomet_state::model::{
+    AppState, Loadable, RepoId, RepoState, WorktreeRemovalRecord, WorktreeRemovalStatus,
+};
 
 type Root = gpui::Entity<GitCometView>;
 
@@ -83,13 +86,6 @@ fn expect_restart_on_quit(cx: &mut gpui::VisualTestContext) {
     cx.cx.update(|app| {
         gitcomet_ui_kit::globals::set(app, PendingRestart::Restart { executable: None })
     });
-}
-
-fn quit_is_pending(cx: &mut gpui::VisualTestContext) -> bool {
-    cx.cx.update(|app| {
-        app.try_read_global::<PendingRestart>()
-            .is_some_and(PendingRestart::is_pending)
-    })
 }
 
 fn window_count(cx: &mut gpui::VisualTestContext) -> usize {
@@ -510,4 +506,315 @@ fn a_file_inside_a_deleted_folder_settles_with_the_folder(cx: &mut gpui::TestApp
         ],
         "the engine reports the folder only; its file went with it"
     );
+}
+
+fn removal(id: u64, path: &str, status: WorktreeRemovalStatus) -> WorktreeRemovalRecord {
+    WorktreeRemovalRecord {
+        id,
+        repo_id: RepoId(1),
+        path: path.into(),
+        status,
+    }
+}
+
+/// `state` with these worktree-removal records.
+fn with_removals(mut state: AppState, records: Vec<WorktreeRemovalRecord>) -> Arc<AppState> {
+    state.worktree_removals.records = records;
+    Arc::new(state)
+}
+
+/// The window's store holds `state`, and the window has read it.
+fn report(root: &Root, cx: &mut gpui::VisualTestContext, state: Arc<AppState>) {
+    let store = cx.update(|_, app| root.read(app).store.clone());
+    store.replace_snapshot_for_test(Arc::clone(&state));
+    cx.update(|_, app| {
+        root.update(app, |root, cx| {
+            crate::view::test_support::push_test_state(root, state, cx)
+        })
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_running_worktree_removal_is_listed_and_settles_from_its_record(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    let running = |id, path| removal(id, path, WorktreeRemovalStatus::Running);
+    report(
+        &root,
+        cx,
+        with_removals(
+            AppState::test_default(),
+            vec![
+                running(1, "/work/wt-done"),
+                running(2, "/work/wt-refused"),
+                running(3, "/work/wt-slow"),
+            ],
+        ),
+    );
+
+    close_window(cx);
+    assert!(dialog_open(&root, cx));
+    assert_eq!(
+        rows(cx),
+        vec![
+            (
+                "Removing worktree /work/wt-done".to_string(),
+                DeleteStatus::Running
+            ),
+            (
+                "Removing worktree /work/wt-refused".to_string(),
+                DeleteStatus::Running
+            ),
+            (
+                "Removing worktree /work/wt-slow".to_string(),
+                DeleteStatus::Running
+            ),
+        ]
+    );
+    assert_eq!(confirm_label(cx), Some("Close anyway"));
+
+    // One removal ends, and Git refuses another.
+    report(
+        &root,
+        cx,
+        with_removals(
+            AppState::test_default(),
+            vec![
+                removal(1, "/work/wt-done", WorktreeRemovalStatus::Finished),
+                removal(2, "/work/wt-refused", WorktreeRemovalStatus::Failed),
+                running(3, "/work/wt-slow"),
+            ],
+        ),
+    );
+    assert_eq!(
+        statuses(cx),
+        vec![
+            DeleteStatus::Finished,
+            DeleteStatus::Failed,
+            DeleteStatus::Running
+        ]
+    );
+    assert!(drawn(cx, "close_deletes_row_0_finished"));
+    assert!(drawn(cx, "close_deletes_row_1_failed"));
+    assert!(drawn(cx, "close_deletes_anyway"), "one still runs");
+
+    // The store drops the records it was told were read; the rows keep
+    // what they showed.
+    report(
+        &root,
+        cx,
+        with_removals(
+            AppState::test_default(),
+            vec![removal(3, "/work/wt-slow", WorktreeRemovalStatus::Finished)],
+        ),
+    );
+    assert_eq!(
+        statuses(cx),
+        vec![
+            DeleteStatus::Finished,
+            DeleteStatus::Failed,
+            DeleteStatus::Finished
+        ]
+    );
+    assert!(dialog_open(&root, cx), "a refused removal is still shown");
+    assert!(drawn(cx, "close_deletes_confirm"));
+    assert_eq!(confirm_label(cx), Some("Close window"));
+    assert_eq!(window_count(cx), 1);
+}
+
+#[gpui::test]
+fn close_anyway_does_not_wait_for_a_worktree_removal(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    report(
+        &root,
+        cx,
+        with_removals(
+            AppState::test_default(),
+            vec![removal(1, "/work/wt", WorktreeRemovalStatus::Running)],
+        ),
+    );
+    close_window(cx);
+    assert!(dialog_open(&root, cx));
+
+    // Git cannot be stopped half way: the close goes on and Git finishes.
+    click_and_settle(cx, "close_deletes_anyway");
+    assert_eq!(window_count(cx), 0);
+}
+
+#[gpui::test]
+fn a_quit_lists_the_deletes_of_every_window(cx: &mut gpui::TestAppContext) {
+    let open = |cx: &mut gpui::TestAppContext| {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let root = window.root(cx).unwrap();
+        (
+            root,
+            gpui::VisualTestContext::from_window(window.into(), cx),
+        )
+    };
+    let (first, mut first_cx) = open(cx);
+    let (second, mut second_cx) = open(cx);
+    // Each store numbers its own records: both removals are record 1.
+    for (root, cx, path) in [
+        (&first, &mut first_cx, "/first/wt"),
+        (&second, &mut second_cx, "/second/wt"),
+    ] {
+        report(
+            root,
+            cx,
+            with_removals(
+                AppState::test_default(),
+                vec![removal(1, path, WorktreeRemovalStatus::Running)],
+            ),
+        );
+        draw(cx);
+    }
+    hold(&first, &mut first_cx, trash(&["/first/a.txt"]));
+    second_cx.update(|window, _| window.activate());
+
+    cx.update(crate::app::quit_app_or_warn);
+    cx.run_until_parked();
+    draw(&mut first_cx);
+    draw(&mut second_cx);
+
+    assert!(dialog_open(&second, &mut second_cx), "in the active window");
+    assert!(!dialog_open(&first, &mut first_cx), "one dialog");
+    let mut listed = rows(&mut second_cx);
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        listed,
+        vec![
+            (
+                "Moving /first/a.txt to Trash".to_string(),
+                DeleteStatus::Running
+            ),
+            (
+                "Removing worktree /first/wt".to_string(),
+                DeleteStatus::Running
+            ),
+            (
+                "Removing worktree /second/wt".to_string(),
+                DeleteStatus::Running
+            ),
+        ]
+    );
+
+    // The first window's record 1 ends; the second window's still runs.
+    report(
+        &first,
+        &mut first_cx,
+        with_removals(
+            AppState::test_default(),
+            vec![removal(1, "/first/wt", WorktreeRemovalStatus::Finished)],
+        ),
+    );
+    let mut listed = rows(&mut second_cx);
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        listed[1..],
+        [
+            (
+                "Removing worktree /first/wt".to_string(),
+                DeleteStatus::Finished
+            ),
+            (
+                "Removing worktree /second/wt".to_string(),
+                DeleteStatus::Running
+            ),
+        ]
+    );
+}
+
+#[gpui::test]
+fn deleting_a_workspace_during_a_delete_asks_first(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    let mut workspace = gitcomet_state::session::Workspace::new(Vec::new());
+    workspace.custom_name = Some("Alpha".into());
+    let workspace_id = workspace.id;
+    cx.update(|_, app| {
+        crate::workspaces::initialize_for_test(app, vec![workspace.clone()]);
+        root.update(app, |root, cx| root.adopt_workspace(workspace, cx));
+    });
+    // The window registry learns the window's workspace with its next state.
+    report(&root, cx, Arc::new(AppState::test_default()));
+    draw(cx);
+    let window_id = cx.update(|window, _| window.window_handle().window_id());
+    let request = hold(&root, cx, trash(&["/work/a.txt"]));
+
+    let delete_workspace = |cx: &mut gpui::VisualTestContext| {
+        cx.cx
+            .update(|app| crate::app::delete_workspace(app, workspace_id));
+        cx.run_until_parked();
+        draw(cx);
+    };
+    delete_workspace(cx);
+
+    assert!(dialog_open(&root, cx));
+    assert_eq!(
+        action(cx),
+        Some(CloseDeletesAction::DeleteWorkspace {
+            window_id,
+            workspace_id
+        })
+    );
+    assert_eq!(confirm_label(cx), Some("Delete anyway"));
+    assert!(
+        cx.cx
+            .update(|app| crate::workspaces::workspace(app, workspace_id))
+            .is_some(),
+        "nothing is deleted before the answer"
+    );
+
+    deliver(
+        &root,
+        cx,
+        result(request.id, &[("/work/a.txt", ItemOutcome::Completed)]),
+    );
+    assert_eq!(confirm_label(cx), Some("Delete workspace"));
+    click(cx, "close_deletes_confirm");
+
+    assert!(
+        cx.cx
+            .update(|app| crate::workspaces::workspace(app, workspace_id))
+            .is_none()
+    );
+    assert_eq!(window_count(cx), 1, "the last window returns to Home");
+    assert!(!dialog_open(&root, cx));
+    assert_eq!(phase(cx), None, "the attempt ends with the workspace");
+}
+
+#[gpui::test]
+fn quitting_again_after_a_later_guard_was_cancelled_asks_again(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    let state = || {
+        let mut state = AppState::clone(&pushing_state(None));
+        state.worktree_removals.records =
+            vec![removal(1, "/work/wt", WorktreeRemovalStatus::Running)];
+        Arc::new(state)
+    };
+    report(&root, cx, state());
+    draw(cx);
+
+    quit(cx);
+    assert!(dialog_open(&root, cx));
+    click(cx, "close_deletes_anyway");
+    assert!(
+        pump_until(&root, cx, |root, app| matches!(
+            popover_kind(root, app),
+            Some(PopoverKind::CloseGuardConfirm(_))
+        )),
+        "the quit goes on to the running push while the removal runs"
+    );
+    assert_eq!(phase(cx), Some(ClosePhase::Approved));
+
+    click(cx, "close_guard_cancel");
+    assert_eq!(phase(cx), None);
+    assert!(!dialog_open(&root, cx));
+
+    quit(cx);
+    assert!(
+        dialog_open(&root, cx),
+        "the removal still runs and the earlier answer went with the cancelled quit"
+    );
+    assert_eq!(phase(cx), Some(ClosePhase::Asking));
 }

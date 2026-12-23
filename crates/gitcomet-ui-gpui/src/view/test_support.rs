@@ -171,6 +171,14 @@ fn fixture_repository_survives_refresh_after_its_lifetime_changes() {
     assert!(Arc::ptr_eq(&retained, &backend));
 }
 
+/// Whether a quit or restart is waiting on its close guards.
+pub(in crate::view) fn quit_is_pending(cx: &mut gpui::VisualTestContext) -> bool {
+    cx.cx.update(|app| {
+        app.try_read_global::<crate::app::PendingRestart>()
+            .is_some_and(crate::app::PendingRestart::is_pending)
+    })
+}
+
 pub(crate) fn push_test_state(
     view: &GitCometView,
     state: Arc<AppState>,
