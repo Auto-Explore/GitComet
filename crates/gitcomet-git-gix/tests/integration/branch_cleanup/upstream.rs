@@ -144,3 +144,45 @@ fn a_dangling_default_after_listing_cannot_unprotect_the_old_default() {
     assert!(exists(w, "topic"), "{outcomes:?}");
     assert!(problem(&outcomes[0]).contains("default branch"));
 }
+
+#[test]
+fn branches_needed_as_local_upstreams_or_git_flow_bases_stay_protected() {
+    let f = fixture();
+    let w = &f.work;
+    for name in ["local-base", "flow-base", "team-base", "free"] {
+        run_git(w, &["branch", name]);
+    }
+    let tree = worktree(&f, "team-base");
+    let selected = targets(&list(w));
+    run_git(w, &["branch", "--track", "stacked", "local-base"]);
+    run_git(w, &["config", "gitflow.branch.stacked.base", "flow-base"]);
+    fs::write(
+        w.join(".gitflow"),
+        "[gitflow \"branch\"]\n master = main\n develop = team-base\n",
+    )
+    .unwrap();
+
+    let rows = list(w);
+    let outcomes = clean_up(w, &selected);
+
+    assert_eq!(names(&rows), ["free", "stacked"]);
+    assert!(!exists(w, "free"), "{outcomes:?}");
+    assert!(tree.join("base").exists());
+    for name in ["local-base", "flow-base", "team-base"] {
+        assert!(exists(w, name), "{outcomes:?}");
+    }
+}
+
+#[test]
+fn unreadable_shared_settings_cannot_expose_an_unknown_base() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let selected = targets(&list(w));
+    fs::write(w.join(".gitflow"), "[gitflow \"branch").unwrap();
+
+    let outcomes = clean_up(w, &selected);
+
+    assert!(exists(w, "topic"), "{outcomes:?}");
+    assert!(problem(&outcomes[0]).contains("Git Flow"));
+}
