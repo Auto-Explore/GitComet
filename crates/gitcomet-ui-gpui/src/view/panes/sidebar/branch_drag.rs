@@ -1,14 +1,14 @@
 //! Dragging a branch onto another one.
 use super::drag::{self, DragList};
 use super::{BranchSection, SidebarPaneView};
-use crate::theme::{AppTheme, composite_over, with_alpha};
+use crate::theme::{AppTheme, composite_over};
 use crate::view::branch_drop::{self, BranchDrop};
 use crate::view::branch_sidebar::BranchMenuTarget;
 use crate::view::mod_helpers::PopoverKind;
 use gitcomet_state::model::{RepoId, RepoState};
 use gitcomet_ui_kit::interaction::inset_outline;
 use gpui::prelude::*;
-use gpui::{EntityId, Pixels, Point, Render, Window};
+use gpui::{EntityId, Pixels, Point, Render, SharedString, Window};
 
 /// A branch on its way to another one.
 #[derive(Clone)]
@@ -77,6 +77,7 @@ impl SidebarPaneView {
         repo_id: RepoId,
         branch: &BranchMenuTarget,
         row_surface: gpui::Rgba,
+        menu_invoker: SharedString,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let drag = BranchDrag {
@@ -86,7 +87,7 @@ impl SidebarPaneView {
         };
         let sidebar = cx.weak_entity();
         let target = branch.clone();
-        let accent = AppTheme::current(cx).colors.accent.foreground;
+        let theme = AppTheme::current(cx);
         row.on_drag(drag, |drag, grab_offset, _, cx| {
             let branch = drag.branch.clone();
             cx.new(|_| BranchDragPreview {
@@ -112,13 +113,13 @@ impl SidebarPaneView {
         .on_drag_over::<BranchDrag>(move |style, _, _, _| {
             // Opaque: a pinned header lies over other rows.
             style
-                .bg(composite_over(row_surface, with_alpha(accent, 0.16)))
-                .shadow(vec![inset_outline(with_alpha(accent, 0.7), 1.0)])
+                .bg(composite_over(row_surface, drag::drop_fill(theme)))
+                .shadow(vec![inset_outline(drag::drop_outline(theme), 1.0)])
         })
         .on_drop(cx.listener(move |this, drag: &BranchDrag, window, cx| {
             if let Some(drop) = this.branch_drop(cx.entity_id(), drag, &target) {
-                let position = window.mouse_position();
-                this.open_popover_at(PopoverKind::BranchDropMenu(drop), position, window, cx);
+                let menu = PopoverKind::BranchDropMenu(drop).invoked_by(menu_invoker.clone());
+                this.open_popover_at(menu, window.mouse_position(), window, cx);
             }
         }))
     }

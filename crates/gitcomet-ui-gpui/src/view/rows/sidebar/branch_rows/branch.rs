@@ -389,12 +389,23 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                sidebar_menu_click(branch_menu.invoked_by(context_menu_invoker), None, cx),
+                sidebar_menu_click(
+                    branch_menu.invoked_by(context_menu_invoker.clone()),
+                    None,
+                    cx,
+                ),
             )
             .gitcomet_rich_tooltip(theme, tooltip);
 
-        this.branch_drag_and_drop(row, repo_id, &target_for_drag, row_surface, cx)
-            .into_any_element()
+        this.branch_drag_and_drop(
+            row,
+            repo_id,
+            &target_for_drag,
+            row_surface,
+            context_menu_invoker,
+            cx,
+        )
+        .into_any_element()
     }
 
     fn run_local_branch_double_click(

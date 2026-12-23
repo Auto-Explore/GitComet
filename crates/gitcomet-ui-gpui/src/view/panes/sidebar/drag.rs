@@ -1,7 +1,7 @@
 //! What the sidebar's lists share while something is dragged over them.
 use super::SidebarPaneView;
 use crate::kit::{ScrollbarAxis, ScrollbarDriver};
-use crate::theme::AppTheme;
+use crate::theme::{AppTheme, with_alpha};
 use crate::ui_scale;
 use gpui::prelude::*;
 use gpui::{Pixels, Point, SharedString, Window, div, px};
@@ -16,6 +16,17 @@ const SCROLL_PX_PER_SEC: f32 = 400.0;
 /// Ceiling on the gap between two steps, so a stalled frame cannot launch the
 /// list across a whole screen at once.
 const SCROLL_MAX_STEP: Duration = Duration::from_millis(50);
+
+/// Marks where a dragged item would land. The light fill is weaker so that
+/// the rows' secondary text stays readable on it.
+pub(super) fn drop_fill(theme: AppTheme) -> gpui::Rgba {
+    let alpha = if theme.is_dark { 0.16 } else { 0.08 };
+    with_alpha(theme.colors.accent.foreground, alpha)
+}
+
+pub(super) fn drop_outline(theme: AppTheme) -> gpui::Rgba {
+    with_alpha(theme.colors.accent.foreground, 0.7)
+}
 
 /// The bubble that follows the pointer.
 pub(super) fn preview(

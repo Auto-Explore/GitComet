@@ -515,6 +515,10 @@ mod tests {
     fn a_repository_that_is_loading_or_busy_offers_no_step() {
         let mut loading = state();
         loading.repos[0].head_branch = Loadable::Loading;
+        // Nor may a fast-forward take the current branch for another one.
+        for (label, shown, _) in entries(&drop_menu(&loading, "origin/main", "main")) {
+            assert_eq!(shown.as_deref(), Some(REPOSITORY_LOADING_REASON), "{label}");
+        }
         let mut rebasing = state();
         rebasing.repos[0].head_branch = Loadable::Ready("HEAD".into());
         rebasing.repos[0].rebase_in_progress = Loadable::Ready(true);

@@ -818,9 +818,7 @@ impl SidebarPaneView {
             .flex_1()
             .min_h(px(44.0))
             .debug_selector(|| "explorer_empty_area".into())
-            .when(highlighted, |row| {
-                row.bg(with_alpha(theme.colors.accent.foreground, 0.16))
-            })
+            .when(highlighted, |row| row.bg(drag::drop_fill(theme)))
             .child(
                 gpui::canvas(
                     move |area, _, _| bounds.set(Some(area)),
@@ -829,7 +827,7 @@ impl SidebarPaneView {
                             window.paint_quad(
                                 gpui::PaintQuad::new(bounds)
                                     .border_widths(1f32)
-                                    .border_color(with_alpha(theme.colors.accent.foreground, 0.7)),
+                                    .border_color(drag::drop_outline(theme)),
                             );
                         }
                     },
