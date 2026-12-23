@@ -162,18 +162,14 @@ pub(crate) fn view_cancellable<'r>(
     })
 }
 
+const WORKTREE_PREFIXES: [&[u8]; 3] = [b"refs/worktree/", b"refs/bisect/", b"refs/rewritten/"];
+
 fn per_worktree(name: &[u8]) -> bool {
     (!name.is_empty()
         && name
             .iter()
             .all(|b| b.is_ascii_uppercase() || matches!(*b, b'_' | b'-')))
-        || [
-            b"refs/worktree/".as_slice(),
-            b"refs/bisect/",
-            b"refs/rewritten/",
-        ]
-        .iter()
-        .any(|p| name.starts_with(p))
+        || WORKTREE_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 impl<'r> RefsView<'r> {
@@ -490,6 +486,14 @@ impl<'r> RefsView<'r> {
     }
     pub fn tags(&self) -> Result<RefIter<'_, 'r>> {
         self.iter(b"refs/tags/")
+    }
+    pub fn has_worktree_refs(&self) -> Result<bool> {
+        for prefix in WORKTREE_PREFIXES {
+            if self.prefixed(prefix)?.next().transpose()?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub fn reflog(&self, name: &str, limit: Option<usize>) -> Result<Vec<gix::refs::log::Line>> {

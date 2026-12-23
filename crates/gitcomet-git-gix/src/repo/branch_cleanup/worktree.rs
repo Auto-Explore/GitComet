@@ -278,8 +278,12 @@ impl GixRepo {
         if crate::refs::operation_state(&linked)?.is_some()
             || linked.git_dir().join("index.lock").try_exists()?
             || linked.git_dir().join("HEAD.lock").try_exists()?
+            || linked.git_dir().join("config.worktree.lock").try_exists()?
         {
             return Ok(Some(CleanupBlocker::Operation));
+        }
+        if linked.git_dir().join("config.worktree").try_exists()? || refs.has_worktree_refs()? {
+            return Ok(Some(CleanupBlocker::PrivateData));
         }
         let id = object_id_from_commit_id(tip, linked.object_hash())
             .ok_or_else(|| failure("invalid branch tip"))?;
