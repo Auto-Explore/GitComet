@@ -87,7 +87,7 @@ fn valid_updates(updates: &[RefUpdate]) -> Result<String> {
 }
 /// Owns the prepared ref locks. Closing stdin aborts Git's transaction;
 /// every early return also reaps the process before releasing this guard.
-struct RefTransaction {
+pub(super) struct RefTransaction {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     // Git acknowledges commit/abort on stdout. Keep the reader alive until
@@ -96,7 +96,7 @@ struct RefTransaction {
 }
 
 impl RefTransaction {
-    fn prepare(mut command: Command, input: &str) -> Result<Self> {
+    pub(super) fn prepare(mut command: Command, input: &str) -> Result<Self> {
         command
             .args(["update-ref", "--no-deref", "--stdin"])
             .stdin(Stdio::piped())
@@ -170,7 +170,7 @@ impl RefTransaction {
         Ok(transaction)
     }
 
-    fn commit(mut self) -> Result<()> {
+    pub(super) fn commit(mut self) -> Result<()> {
         self.stdin
             .as_mut()
             .expect("prepared transaction has stdin")

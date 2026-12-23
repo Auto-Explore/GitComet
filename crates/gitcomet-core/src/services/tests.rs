@@ -230,13 +230,24 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     assert_unsupported(repo.delete_tag_with_output("v1.0.0"));
     assert_unsupported(repo.cleanup_candidates(
         &crate::branch_cleanup::CleanupRequest {
+            branches: Vec::new(),
             kept: Vec::new(),
             inactive_before: 0,
         },
         &CancellationToken::new(),
     ));
     assert_unsupported(repo.branch_worktree("topic"));
-    assert_unsupported(repo.delete_branch_at("topic", &CommitId("abc".into())));
+    assert_unsupported(repo.remove_cleanup_worktree(
+        &crate::branch_cleanup::BranchCleanupTarget {
+            name: "topic".into(),
+            tip: commit.clone(),
+            reason: crate::branch_cleanup::CleanupReason::Inactive,
+            worktree: Some(path.to_owned()),
+            lost_commits: crate::branch_cleanup::LostCommits::Counted(0),
+        },
+        &[],
+    ));
+    assert_unsupported(repo.delete_branch_at("topic", &commit, &[]));
     assert_unsupported(repo.maintenance_needed());
     assert_unsupported(repo.run_maintenance_with_output());
     assert_eq!(repo.common_dir(), None);

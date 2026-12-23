@@ -9,9 +9,7 @@ use gitcomet_core::domain::*;
 use gitcomet_core::error::{Error, ErrorKind, WorktreeRemovalBlocker};
 use gitcomet_core::git_flow::inputs::GitFlowInputs;
 use gitcomet_core::git_operation::{self, GitOperationContext, GitOperationEvent};
-use gitcomet_core::services::{
-    CancellationToken, CommandOutput, GitBackend, GitRepository, Result,
-};
+use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository, Result};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::io::Write;
@@ -383,10 +381,12 @@ fn only_commits_nothing_else_keeps_are_lost() {
     let rows = list(work);
 
     let lost = |name: &str| row(&rows, name).lost_commits;
-    for kept in ["tagged", "held", "contained", "stacked"] {
+    for kept in ["tagged", "contained"] {
         assert_eq!(lost(kept), LostCommits::Counted(0), "{kept}");
     }
-    assert_eq!(lost("alone"), LostCommits::Counted(1));
+    for unprotected in ["alone", "held", "stacked"] {
+        assert_eq!(lost(unprotected), LostCommits::Counted(1), "{unprotected}");
+    }
 }
 
 #[test]
@@ -685,14 +685,23 @@ impl GitRepository for Interrupted<'_> {
         self.inner.spec()
     }
 
-    fn remove_worktree_with_output(&self, path: &Path) -> Result<CommandOutput> {
-        let removed = self.inner.remove_worktree_with_output(path);
+    fn remove_cleanup_worktree(
+        &self,
+        target: &BranchCleanupTarget,
+        excluded: &[String],
+    ) -> Result<()> {
+        let removed = self.inner.remove_cleanup_worktree(target, excluded);
         (self.after_removal)();
         removed
     }
 
-    fn delete_branch_at(&self, name: &str, tip: &CommitId) -> Result<Result<()>> {
-        let settings = self.inner.delete_branch_at(name, tip)?;
+    fn delete_branch_at(
+        &self,
+        name: &str,
+        tip: &CommitId,
+        excluded: &[String],
+    ) -> Result<Result<()>> {
+        let settings = self.inner.delete_branch_at(name, tip, excluded)?;
         Ok(if self.settings_fail {
             Err(Error::new(ErrorKind::Backend("the disk is full".into())))
         } else {

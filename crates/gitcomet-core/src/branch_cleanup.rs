@@ -1,6 +1,6 @@
 //! Which local branches can go, and deleting the ones the user chose.
 
-use crate::domain::{CommitId, Remote, SubmoduleStatus};
+use crate::domain::{Branch, CommitId, Remote, SubmoduleStatus};
 use crate::error::{Error, ErrorKind, WorktreeRemovalBlocker};
 use crate::git_flow::branch_keys::clear_branch_keys;
 use crate::git_flow::config::FlowConfig;
@@ -8,6 +8,7 @@ use crate::git_flow::facts::{open_sibling, read_branch_worktree};
 use crate::git_operation::{self, GitOperationContext, GitOperationEvent};
 use crate::git_progress::GitProgressMeter;
 use crate::services::{CancellationToken, GitRepository, Result};
+use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -172,6 +173,7 @@ impl BranchCleanupOutcome {
 
 /// What a backend needs to find the branches that can go.
 pub struct CleanupRequest {
+    pub branches: Vec<Branch>,
     /// Local branches that never go, in the order **Merged into** prefers.
     pub kept: Vec<String>,
     /// Unix seconds; a branch last committed to before is inactive.
@@ -205,8 +207,10 @@ fn candidates(
         .checked_sub(INACTIVE_AFTER)
         .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
         .map_or(0, |age| i64::try_from(age.as_secs()).unwrap_or(i64::MAX));
+    let branches = repo.list_branches(cancellation)?;
     let request = CleanupRequest {
-        kept: kept_branches(repo, cancellation)?,
+        kept: kept_branches(repo, &branches, cancellation)?,
+        branches,
         inactive_before,
     };
     repo.cleanup_candidates(&request, cancellation)
@@ -216,9 +220,9 @@ fn candidates(
 /// checked out, and the Git Flow base branches.
 fn kept_branches(
     repo: &dyn GitRepository,
+    branches: &[Branch],
     cancellation: &CancellationToken,
 ) -> Result<Vec<String>> {
-    let branches = repo.list_branches(cancellation)?;
     let remotes = repo.list_remotes(cancellation)?;
     if let Some(remote) = remotes
         .iter()
@@ -251,13 +255,14 @@ fn kept_branches(
         .flat_map(|config| config.bases)
         .map(|base| base.name);
 
-    let mut kept: Vec<String> = Vec::new();
+    let mut available: FxHashSet<_> = branches.iter().map(|branch| branch.name.as_str()).collect();
+    let mut kept = Vec::new();
     for name in defaults
         .chain([current])
         .chain(main_worktree.and_then(|worktree| worktree.branch))
         .chain(bases)
     {
-        if !kept.contains(&name) && branches.iter().any(|branch| branch.name == name) {
+        if available.remove(name.as_str()) {
             kept.push(name);
         }
     }
@@ -336,7 +341,7 @@ fn clean_up(
 ) -> BranchCleanupOutcome {
     let mut removed_worktree = None;
     let deleted = (|| {
-        may_go(
+        let mut excluded = may_go(
             repo,
             choice,
             target,
@@ -347,12 +352,12 @@ fn clean_up(
         let finishing = GitOperationContext::new("Clean up branches", |_, _| {});
         let _scope = git_operation::attach(&finishing);
         if let Some(path) = &target.worktree {
-            repo.remove_worktree_with_output(path)
+            repo.remove_cleanup_worktree(target, &excluded)
                 .map_err(|error| removal_error(repo, &target.name, path, error))?;
             removed_worktree = Some(path.clone());
-            may_go(repo, choice, target, None, finishing.cancellation())?;
+            excluded = may_go(repo, choice, target, None, finishing.cancellation())?;
         }
-        let settings = repo.delete_branch_at(&target.name, &target.tip)?;
+        let settings = repo.delete_branch_at(&target.name, &target.tip, &excluded)?;
         let keys = clear_branch_keys(repo, &[&target.name], finishing.cancellation());
         Ok(settings.and(keys))
     })();
@@ -394,7 +399,7 @@ fn may_go(
     target: &BranchCleanupTarget,
     expected_worktree: Option<&Path>,
     cancellation: &CancellationToken,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     cancellation.check_cancelled()?;
     let changed = || refusal("it changed since the list was read".into());
     let rows = candidates(repo, choice.listed_at, cancellation)?;
@@ -440,7 +445,11 @@ fn may_go(
             )));
         }
     }
-    Ok(())
+    Ok(rows
+        .into_iter()
+        .map(|row| row.name)
+        .chain(choice.targets.iter().map(|target| target.name.clone()))
+        .collect())
 }
 
 fn refusal(reason: String) -> Error {
