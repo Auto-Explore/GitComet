@@ -337,3 +337,53 @@ fn a_local_cleanup_failure_must_not_ask_for_a_passphrase() {
     assert!(state.auth_prompt.is_none());
     assert!(state.repos[0].feedback.last_error.is_some());
 }
+
+#[test]
+fn refusals_during_bulk_cleanup_never_offer_or_schedule_a_force_retry() {
+    use gitcomet_core::error::{GitFailure, GitFailureId, WorktreeRemovalBlocker};
+
+    for failure in [
+        GitFailureId::BranchNotFullyMerged,
+        GitFailureId::WorktreeRemovalBlocked(WorktreeRemovalBlocker::Changes),
+        GitFailureId::WorktreeRemovalBlocked(WorktreeRemovalBlocker::Submodules),
+    ] {
+        let mut repos = RepositoryRuntimes::default();
+        let mut state = AppState::test_default();
+        state.repos.push(tab(1, "/tmp/repo"));
+        state.repos.push(tab(2, WORKTREE));
+        let branch_prompts = state.force_delete_branch_prompt_generation;
+        let worktree_prompts = state.force_remove_worktree_prompt_generation;
+        let error = Error::new(ErrorKind::Git(GitFailure::new(
+            "git worktree remove",
+            failure,
+            Some(128),
+            Vec::new(),
+            b"refused".to_vec(),
+            None,
+        )));
+
+        let effects = reduce(
+            &mut repos,
+            &AtomicU64::new(1),
+            &mut state,
+            Msg::Internal(InternalMsg::RepoCommandFinished {
+                repo_id: RepoId(1),
+                command: command(Vec::new()),
+                result: Err(error),
+            }),
+        );
+
+        assert!(state.repos[0].feedback.last_error.is_some());
+        assert_eq!(state.repos.len(), 2);
+        assert_eq!(state.force_delete_branch_prompt_generation, branch_prompts);
+        assert_eq!(
+            state.force_remove_worktree_prompt_generation,
+            worktree_prompts
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::RepoCommand(_)))
+        );
+    }
+}
