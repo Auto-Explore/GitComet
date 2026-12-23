@@ -88,7 +88,7 @@ fn linux_mount(path: &Path) -> Option<(u32, u32, u64)> {
     ))
 }
 
-fn same_volume(candidate: &Path, parent: &Path) -> bool {
+pub fn same_volume(candidate: &Path, parent: &Path) -> bool {
     #[cfg(target_os = "linux")]
     if let Some((a, b)) = linux_mount(candidate).zip(linux_mount(parent)) {
         return a == b;

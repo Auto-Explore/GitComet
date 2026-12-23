@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+pub use storage::same_volume;
 
 /// Identity of a live filesystem document, independent of repository tabs.
 /// Revision previews retain their separate Git revision identities.

@@ -218,3 +218,60 @@ fn a_clean_tree_with_nested_tracked_files_and_absent_sparse_files_can_go() {
 
     assert!(!exists(w, "topic") && !tree.exists(), "{outcomes:?}");
 }
+
+#[test]
+fn files_created_by_a_monitor_must_not_be_lost_during_git_removal() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let tree = worktree(&f, "topic");
+    fs::write(w.join(".git/info/exclude"), ".env\n").unwrap();
+    let selected = targets(&list(w));
+    fs::create_dir_all(w.join(".git/hooks")).unwrap();
+    gitcomet_core::test_support::script::install_hook(
+        w,
+        "monitor",
+        r#"#!/bin/sh
+if test -f .git; then
+    echo created > ../monitor-ran
+    printf 'private' > .env
+fi
+exit 1
+"#,
+    );
+    let monitor = w.join(".git/hooks/monitor");
+    run_git(w, &["config", "core.fsmonitor", monitor.to_str().unwrap()]);
+
+    let outcomes = clean_up(w, &selected);
+
+    if w.parent().unwrap().join("monitor-ran").exists() {
+        assert!(exists(w, "topic") && tree.is_dir(), "{outcomes:?}");
+        assert_eq!(fs::read_to_string(tree.join(".env")).unwrap(), "private");
+    } else {
+        assert!(outcomes[0].deleted() && !tree.exists(), "{outcomes:?}");
+    }
+}
+
+#[test]
+fn a_single_ignored_file_in_a_tracked_subfolder_blocks_listing_and_deletion() {
+    let f = fixture();
+    let w = &f.work;
+    fs::create_dir(w.join("src")).unwrap();
+    fs::write(w.join(".gitignore"), "src/*.local\n").unwrap();
+    run_git(w, &["add", ".gitignore"]);
+    commit(w, "src/tracked");
+    run_git(w, &["branch", "topic"]);
+    let tree = worktree(&f, "topic");
+    let selected = targets(&list(w));
+    fs::write(tree.join("src/config.local"), "local settings").unwrap();
+    assert!(git_stdout(&tree, &["status", "--porcelain"]).is_empty());
+
+    assert!(!row(&list(w), "topic").can_delete());
+    let outcomes = clean_up(w, &selected);
+
+    assert!(exists(w, "topic") && !outcomes[0].deleted(), "{outcomes:?}");
+    assert_eq!(
+        fs::read_to_string(tree.join("src/config.local")).unwrap(),
+        "local settings"
+    );
+}
