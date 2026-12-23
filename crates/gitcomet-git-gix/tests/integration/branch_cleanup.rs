@@ -858,10 +858,9 @@ fn lock_folder(path: &Path) -> bool {
     fs::write(path.join("probe"), "").is_err()
 }
 
-/// Git deletes what it can, forgets the worktree and only then fails.
 #[cfg(unix)]
 #[test]
-fn a_worktree_that_is_removed_in_part_is_reported_as_such() {
+fn a_read_only_folder_keeps_the_entire_worktree_and_its_registration() {
     let fixture = fixture();
     let work = &fixture.work;
     fs::create_dir(work.join("stuck")).unwrap();
@@ -876,13 +875,13 @@ fn a_worktree_that_is_removed_in_part_is_reported_as_such() {
     let outcomes = clean_up(work, &targets(&rows));
     set_mode(&tree.join("stuck"), 0o755);
 
-    let expected = format!(
-        "only part of its worktree at {} could be removed: ",
-        tree.display()
-    );
-    assert!(problem(&outcomes[0]).starts_with(&expected), "{outcomes:?}");
+    assert!(outcomes[0].removed_worktree.is_none(), "{outcomes:?}");
     assert!(tree.join("stuck/file").exists());
-    assert!(open(work).branch_worktree("topic").unwrap().is_none());
+    assert!(
+        tree.join("base").exists() && tree.join(".git").exists(),
+        "{outcomes:?}"
+    );
+    assert_eq!(open(work).branch_worktree("topic").unwrap(), Some(tree));
     assert!(exists(work, "topic"));
 }
 

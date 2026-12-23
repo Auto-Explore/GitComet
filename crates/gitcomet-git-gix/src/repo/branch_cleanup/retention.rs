@@ -135,6 +135,8 @@ impl GixRepo {
             )));
         }
         let mut cmd = self.git_workdir_cmd();
+        crate::util::disable_fsmonitor(&mut cmd);
+        cmd.args(["--no-optional-locks", "-c", "status.showUntrackedFiles=all"]);
         let label = push_worktree_args(&mut cmd, &["remove"], path, None)?;
         if let Err(error) = run_git_with_output_uncancellable(cmd, &label) {
             if path.join(".git").exists()

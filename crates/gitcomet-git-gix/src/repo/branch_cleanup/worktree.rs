@@ -7,6 +7,7 @@ use crate::util::{git_command_timeout, run_git_parsed_stdout_maybe_cancellable};
 use gitcomet_core::branch_cleanup::CleanupBlocker;
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::WorktreeRemovalBlocker;
+use gitcomet_core::filesystem::same_volume;
 use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::index::entry::{Flags, Mode};
@@ -18,6 +19,24 @@ const CHANGES: CleanupBlocker = CleanupBlocker::Removal(WorktreeRemovalBlocker::
 
 fn canonical(path: &Path) -> Result<PathBuf> {
     Ok(strip_windows_verbatim_prefix(fs::canonicalize(path)?))
+}
+
+fn removable_directory(path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if !is_plain_directory(path) || !same_volume(path, parent) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Access, access};
+        let mode = Access::WRITE_OK | Access::EXEC_OK;
+        if access(path, mode).is_err() || access(parent, mode).is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 pub(super) fn check_registrations(repo: &gix::Repository) -> Result<()> {
@@ -46,7 +65,8 @@ fn registration(
 ) -> Result<Option<CleanupBlocker>> {
     let common = canonical(owner.common_dir())?;
     let private = canonical(linked.git_dir())?;
-    if !is_plain_directory(path)
+    if !removable_directory(path)
+        || !removable_directory(&private)
         || canonical(path)? != path
         || !fs::symlink_metadata(path.join(".git"))?.is_file()
         || linked.workdir().map(canonical).transpose()?.as_deref() != Some(path)
@@ -129,7 +149,7 @@ fn check_files(
     let mut present = 0;
     while let Some(dir) = folders.pop() {
         cancellation.check_cancelled()?;
-        if !is_plain_directory(&dir) {
+        if !removable_directory(&dir) {
             return Ok(Some(CleanupBlocker::Unreadable));
         }
         for item in fs::read_dir(&dir)? {
@@ -146,7 +166,7 @@ fn check_files(
             let entry = index.entry_by_path(key.as_ref());
             if item.file_type()?.is_dir() {
                 if entry.is_some_and(|entry| entry.mode == Mode::COMMIT) {
-                    if fs::read_dir(&path)?.next().is_some() {
+                    if !removable_directory(&path) || fs::read_dir(&path)?.next().is_some() {
                         return Ok(Some(CleanupBlocker::Removal(
                             WorktreeRemovalBlocker::Submodules,
                         )));
