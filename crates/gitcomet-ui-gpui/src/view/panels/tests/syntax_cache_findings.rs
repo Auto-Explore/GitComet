@@ -1,6 +1,7 @@
 //! Regression coverage for file-diff syntax cache retention and recovery.
 
 use super::*;
+use crate::view::panes::diff::diff_cache::PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENTRIES;
 use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::domain::{Diff, DiffArea, FileDiffText, FileDiffTextSource, FileStatusKind};
 use gitcomet_state::model::{Loadable, RepoId};
@@ -200,9 +201,10 @@ fn long_sessions_keep_both_file_diff_sides_coloured(cx: &mut gpui::TestAppContex
         let workdir = directory.path().to_path_buf();
         let (view, cx) = new_view(cx);
         let repo_id = RepoId(7101);
-        // Two documents a view, so stale ones would overflow the cache halfway.
-        for i in 0..crate::view::panes::diff::diff_cache::PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENTRIES
-        {
+        // A view prepares two documents, so stale ones would overflow the
+        // cache after half as many views as it has entries.
+        let overflow = PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENTRIES / 2;
+        for i in 0..overflow + 16 {
             let old = workdir.join(format!("old_{i}.rs"));
             let new = workdir.join(format!("new_{i}.rs"));
             std::fs::write(&old, fixture_text(i)).unwrap();
