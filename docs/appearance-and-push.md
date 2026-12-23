@@ -438,6 +438,12 @@ The count appears once the list loads. For example, **Local Branches 5**
 counts the five branches, excluding their folders. A section in which an
 extension hides rows shows no count.
 
+An empty Worktrees, Local Branches, Remote Branches, Submodules, Stashes or
+Tags section shows its header alone, counting 0. Add to it from the header's
+menu, which a right-click or **⋮** opens: **Add worktree**, **Add branch**,
+**Add remote**, **Add submodule**, **Stash changes** or **Create tag on
+HEAD**.
+
 Clicking a folded header opens the section and scrolls to its rows in one
 step, even when the header is stuck to the top or bottom of the list. If the
 section is already open, clicking its stuck header scrolls to its rows and
@@ -465,8 +471,7 @@ The locate buttons unfold the section that holds the item they scroll to.
 
 Click the **Sort** icon in the **Worktrees** header to choose an order.
 The icon stays visible when the section is folded and in the minimized
-sidebar’s Worktrees popover. In a narrow sidebar, use **⋮ → Add worktree**
-to add a checkout.
+sidebar’s Worktrees popover.
 
 - **Git order** follows Git’s listing and is the default.
 - **Last activity** puts the newest or oldest worktree first. Worktrees

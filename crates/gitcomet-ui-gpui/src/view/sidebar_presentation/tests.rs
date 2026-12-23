@@ -40,15 +40,7 @@ fn review_search_edits_reuse_unfiltered_tree_and_pins() {
     let mut cache = SidebarPresentationCache::default();
     let closed = build_sidebar_presentation(&mut cache, &state, &collapsed, &pins, "").unwrap();
     let first = build_sidebar_presentation(&mut cache, &state, &collapsed, &pins, "feat").unwrap();
-    // Empty-section cards and the slots they span are not search results, so
-    // leave them out of the comparison between the collapsed tree and the
-    // filtered one.
-    let listed = |rows: &[BranchSidebarRow]| {
-        rows.iter()
-            .filter(|row| !matches!(row, BranchSidebarRow::EmptyCard { .. }))
-            .count()
-    };
-    assert!(listed(&first.rows) > listed(&closed.rows));
+    assert!(first.rows.len() > closed.rows.len());
     let tree = cache.projection.as_ref().unwrap().tree.clone();
     let raw_pins = cache.projection.as_ref().unwrap().pins.clone();
     let second =
@@ -90,26 +82,39 @@ fn review_identical_repo_refresh_reuses_pins_and_row_keys() {
     );
 }
 
+/// The rows that are gaps.
+fn gap_rows(p: &SidebarPresentation) -> Vec<usize> {
+    p.rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| matches!(row, BranchSidebarRow::SectionSpacer))
+        .map(|(ix, _)| ix)
+        .collect()
+}
+
+/// Where gaps belong: right above each section header that follows rows. A
+/// header under an empty or folded section's header has none.
+fn expected_gap_rows(p: &SidebarPresentation) -> Vec<usize> {
+    let sections = &p.structure.sections;
+    sections
+        .iter()
+        .filter(|section| {
+            (0..**section)
+                .rev()
+                .find(|ix| !matches!(p.rows[*ix], BranchSidebarRow::SectionSpacer))
+                .is_some_and(|above| !sections.contains(&above))
+        })
+        .map(|section| section - 1)
+        .collect()
+}
+
 #[test]
-fn section_gaps_precede_every_section_except_the_first_row() {
+fn section_gaps_separate_a_sections_rows_from_the_next_header() {
     let (state, pins) = review_cache_fixture();
     let empty = BTreeMap::new();
     let gaps = |p: &SidebarPresentation| {
-        let gaps: Vec<_> = p
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| matches!(row, BranchSidebarRow::SectionSpacer))
-            .map(|(ix, _)| ix)
-            .collect();
-        let expected: Vec<_> = p
-            .structure
-            .sections
-            .iter()
-            .filter(|ix| **ix > 0)
-            .map(|ix| ix - 1)
-            .collect();
-        assert_eq!(gaps, expected);
+        let gaps = gap_rows(p);
+        assert_eq!(gaps, expected_gap_rows(p));
         assert_eq!(
             p.row_keys.iter().collect::<BTreeSet<_>>().len(),
             p.row_keys.len()
@@ -129,7 +134,11 @@ fn section_gaps_precede_every_section_except_the_first_row() {
         BranchSidebarRow::WorktreesHeader { .. }
     ));
     assert!(plain.structure.sections.len() > 1);
-    assert_eq!(gaps(&plain).len(), plain.structure.sections.len() - 1);
+    assert_eq!(
+        gaps(&plain).len(),
+        plain.structure.sections.len() - 2,
+        "none above the first header, and none under the empty Remote Branches"
+    );
     assert!(!matches!(
         plain.rows.last(),
         Some(BranchSidebarRow::SectionSpacer)
@@ -145,7 +154,11 @@ fn section_gaps_precede_every_section_except_the_first_row() {
     .unwrap();
     assert!(!pinned.pins.is_empty());
     assert_eq!(pinned.structure.sections[0], pinned.pins.len() + 1);
-    assert_eq!(gaps(&pinned).len(), pinned.structure.sections.len());
+    assert_eq!(
+        gaps(&pinned).len(),
+        pinned.structure.sections.len() - 1,
+        "one under the pins too"
+    );
 
     let filtered = build_sidebar_presentation(
         &mut SidebarPresentationCache::default(),
@@ -405,18 +418,13 @@ fn a_hidden_section_has_no_rows_and_a_search_does_not_look_in_it() {
         "a hidden section has no header"
     );
     assert_eq!(
-        some.rows
-            .iter()
-            .filter(|row| matches!(row, BranchSidebarRow::SectionSpacer))
-            .count(),
-        some.structure.sections.len() - 1,
+        gap_rows(&some),
+        expected_gap_rows(&some),
         "and leaves no gap behind"
     );
     assert_eq!(some.heights.len(), some.rows.len());
     assert!(
-        !some.rows.contains(&BranchSidebarRow::EmptyCard {
-            section: branch_sidebar::EmptySection::AllHidden
-        }),
+        !some.rows.contains(&BranchSidebarRow::AllSectionsHidden),
         "sections are still shown, so nothing says they are hidden"
     );
     let again = build_hiding(&mut cache, &state, &empty, &hiding(&[stash, tags]), "");
@@ -522,9 +530,7 @@ fn with_every_section_hidden_the_list_says_so_under_the_pins() {
         branch_sidebar::tags_section_storage_key(),
     ]
     .to_vec();
-    let all_hidden = BranchSidebarRow::EmptyCard {
-        section: branch_sidebar::EmptySection::AllHidden,
-    };
+    let all_hidden = BranchSidebarRow::AllSectionsHidden;
     let mut cache = SidebarPresentationCache::default();
     let p = build_hiding(&mut cache, &state, &BTreeMap::new(), &hiding(&every), "");
     assert_eq!(
@@ -1816,12 +1822,7 @@ mod contributed {
             branch_sidebar::tags_section_storage_key(),
         ]);
         let p = build_hiding(&every, "");
-        assert_eq!(
-            *p.rows,
-            [BranchSidebarRow::EmptyCard {
-                section: branch_sidebar::EmptySection::AllHidden
-            }]
-        );
+        assert_eq!(*p.rows, [BranchSidebarRow::AllSectionsHidden]);
         // A shown contributed section is a section: no card.
         let p = build_hiding(&every[1..], "");
         assert_eq!(labels(&p), ["one", "two"]);

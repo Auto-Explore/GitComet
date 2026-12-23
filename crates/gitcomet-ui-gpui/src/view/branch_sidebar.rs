@@ -36,24 +36,13 @@ const REMOTE_HEADER_GROUP_PREFIX: &str = "group:remote-header:";
 const LOCAL_GROUP_PREFIX: &str = "group:local:";
 const REMOTE_GROUP_PREFIX: &str = "group:remote:";
 
-/// A section that has nothing to list yet, and what its card says instead.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum EmptySection {
-    Branches,
-    Remotes,
-    Worktrees,
-    Submodules,
-    /// Not a section: every section is hidden, and Settings brings them back.
-    AllHidden,
-}
-
 /// How tall the sidebar list draws a row; the list turns it into pixels.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RowHeight {
     Line,
     Section,
     SectionGap,
-    /// An empty section's card: a title and an action.
+    /// The card shown when every section is hidden: a title and an action.
     Card,
     /// An item's details: this many detail lines and the gap under them.
     Details {
@@ -437,10 +426,9 @@ pub(super) enum BranchSidebarRow {
         count: Option<usize>,
     },
     SectionSpacer,
-    /// An empty section's card, [`RowHeight::Card`] tall.
-    EmptyCard {
-        section: EmptySection,
-    },
+    /// Every section is hidden: the card that leads to Settings, which
+    /// brings them back. [`RowHeight::Card`] tall.
+    AllSectionsHidden,
     Placeholder {
         section: BranchSection,
         message: SharedString,
@@ -615,7 +603,7 @@ impl BranchSidebarRow {
             | Self::TagsHeader { .. }
             | Self::ContributionHeader { .. } => RowHeight::Section,
             Self::SectionSpacer => RowHeight::SectionGap,
-            Self::EmptyCard { .. } => RowHeight::Card,
+            Self::AllSectionsHidden => RowHeight::Card,
             Self::ItemDetails { lines } => RowHeight::Details {
                 lines: u8::try_from(lines.len()).unwrap_or(u8::MAX),
             },
@@ -1960,9 +1948,6 @@ fn push_worktree_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<Branc
 
     if !collapsed {
         match &repo.worktrees {
-            Loadable::Ready(worktrees) if worktrees.is_empty() => {
-                push_empty_card(rows, EmptySection::Worktrees);
-            }
             Loadable::Ready(worktrees) => {
                 for worktree in worktrees.iter() {
                     rows.push(BranchSidebarRow::WorktreeItem {
@@ -2007,9 +1992,6 @@ fn push_local_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSi
 
     if !collapsed {
         match &repo.branches {
-            Loadable::Ready(branches) if branches.is_empty() => {
-                push_empty_card(rows, EmptySection::Branches);
-            }
             Loadable::Ready(branches) => {
                 let mut tree = SlashTree::default();
                 let mut local_leaf_meta = Vec::with_capacity(branches.len());
@@ -2125,9 +2107,8 @@ fn push_remote_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchS
         }
 
         if !remote_section_is_loading_or_error {
-            // Empty remote groups (and the "No remotes" hint) only make sense in
-            // the unfiltered view; while filtering, a group is shown only if it
-            // has a matching branch.
+            // Empty remote groups only make sense in the unfiltered view; while
+            // filtering, a group is shown only if it has a matching branch.
             if !filtering && let Loadable::Ready(known) = &repo.remotes {
                 for remote in known.iter() {
                     remote_names_need_sort |= slash_tree_label_needs_sort(remote.name.as_str());
@@ -2135,30 +2116,24 @@ fn push_remote_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchS
                 }
             }
 
-            if remotes.is_empty() {
-                if !filtering {
-                    push_empty_card(rows, EmptySection::Remotes);
-                }
+            if remote_names_need_sort {
+                remotes.sort_unstable_by(|left, right| {
+                    cmp_case_insensitive_then_case_sensitive(left.name, right.name)
+                });
             } else {
-                if remote_names_need_sort {
-                    remotes.sort_unstable_by(|left, right| {
-                        cmp_case_insensitive_then_case_sensitive(left.name, right.name)
-                    });
-                } else {
-                    remotes.sort_unstable_by(|left, right| left.name.cmp(right.name));
-                }
+                remotes.sort_unstable_by(|left, right| left.name.cmp(right.name));
+            }
 
-                let hidden_in_history = repo.history_hidden_remotes();
-                for remote in remotes {
-                    push_remote_branch_sidebar_rows(
-                        remote.name,
-                        remote.branches,
-                        rows,
-                        input.upstream,
-                        input.collapsed_items,
-                        hidden_in_history.contains(remote.name),
-                    );
-                }
+            let hidden_in_history = repo.history_hidden_remotes();
+            for remote in remotes {
+                push_remote_branch_sidebar_rows(
+                    remote.name,
+                    remote.branches,
+                    rows,
+                    input.upstream,
+                    input.collapsed_items,
+                    hidden_in_history.contains(remote.name),
+                );
             }
         }
     }
@@ -2179,9 +2154,6 @@ fn push_submodule_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<Bran
 
     if !collapsed {
         match &repo.submodules {
-            Loadable::Ready(submodules) if submodules.is_empty() => {
-                push_empty_card(rows, EmptySection::Submodules);
-            }
             Loadable::Ready(submodules) => {
                 for submodule in submodules.iter() {
                     rows.push(BranchSidebarRow::SubmoduleItem {
@@ -2226,11 +2198,6 @@ fn push_stash_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSi
 
     if !collapsed {
         match &repo.stashes {
-            Loadable::Ready(stashes) if stashes.is_empty() => {
-                rows.push(BranchSidebarRow::StashPlaceholder {
-                    message: "No stashes".into(),
-                });
-            }
             Loadable::Ready(_) => {
                 for stash in repo.stash_targets() {
                     let parsed = gitcomet_core::domain::StashMessage::parse(&stash.key.message);
@@ -2272,11 +2239,6 @@ fn push_tag_section_rows(
     }
     if !collapsed {
         match &repo.tags {
-            Loadable::Ready(tags) if tags.is_empty() => {
-                rows.push(BranchSidebarRow::TagPlaceholder {
-                    message: "No tags".into(),
-                });
-            }
             Loadable::Ready(tags) => rows.extend_from_slice(tag_rows.rows(tags)),
             Loadable::Loading | Loadable::NotLoaded => {
                 rows.push(BranchSidebarRow::TagPlaceholder {
@@ -3247,7 +3209,3 @@ fn push_branch_sidebar_branch_row(
 
 #[cfg(test)]
 mod tests;
-
-fn push_empty_card(rows: &mut Vec<BranchSidebarRow>, section: EmptySection) {
-    rows.push(BranchSidebarRow::EmptyCard { section });
-}

@@ -1,4 +1,4 @@
-//! The Stashes and Tags header menus, and the stash and submodule row menus.
+//! The section header menus, and the stash and submodule row menus.
 
 use super::*;
 use gitcomet_core::domain::{Remote, RepoSpec, RepoStatus, StashEntry, Submodule, SubmoduleStatus};
@@ -85,6 +85,71 @@ pub(super) fn stash(index: usize, id: &str, message: &str) -> StashEntry {
         id: CommitId(id.into()),
         message: message.into(),
         created_at: Some(SystemTime::now()),
+    }
+}
+
+/// An empty section lists nothing, so its header's menu is where something
+/// is added to it.
+#[gpui::test]
+fn every_section_headers_menu_adds_to_the_section(cx: &mut gpui::TestAppContext) {
+    for section in SidebarSection::DEFAULT_ORDER {
+        let branch_menu = |section| PopoverKind::BranchSectionMenu {
+            repo_id: REPO,
+            section,
+        };
+        let (menu, label, prompt) = match section {
+            SidebarSection::Worktrees => (
+                PopoverKind::worktree(REPO, WorktreePopoverKind::SectionMenu),
+                "Add worktree",
+                PopoverKind::worktree(REPO, WorktreePopoverKind::AddPrompt),
+            ),
+            SidebarSection::Local => (
+                branch_menu(BranchSection::Local),
+                "Add branch",
+                PopoverKind::CreateBranchFromRefPrompt {
+                    repo_id: REPO,
+                    target: "main".into(),
+                    source_selectable: true,
+                    name_prefix: String::new(),
+                },
+            ),
+            SidebarSection::Remote => (
+                branch_menu(BranchSection::Remote),
+                "Add remote",
+                PopoverKind::remote(REPO, RemotePopoverKind::AddPrompt),
+            ),
+            SidebarSection::Submodules => (
+                PopoverKind::submodule(REPO, SubmodulePopoverKind::SectionMenu),
+                "Add submodule",
+                PopoverKind::submodule(REPO, SubmodulePopoverKind::AddPrompt),
+            ),
+            SidebarSection::Stashes => (
+                PopoverKind::StashSectionMenu { repo_id: REPO },
+                "Stash changes",
+                PopoverKind::stash_all(),
+            ),
+            SidebarSection::Tags => (
+                PopoverKind::TagSectionMenu { repo_id: REPO },
+                "Create tag on HEAD",
+                PopoverKind::CreateTagPrompt {
+                    repo_id: REPO,
+                    target: "HEAD".into(),
+                },
+            ),
+            // git-annex lists where content lives; a remote adds to it.
+            SidebarSection::Annex => continue,
+        };
+        let model = menu_model(
+            cx,
+            |repo| repo.head_branch = Loadable::Ready("main".into()),
+            menu,
+        );
+        let (disabled, _, action) = entry(&model, label);
+        assert!(!disabled, "{label}");
+        assert!(
+            *action == ContextMenuAction::OpenPopover { kind: prompt },
+            "{label}"
+        );
     }
 }
 

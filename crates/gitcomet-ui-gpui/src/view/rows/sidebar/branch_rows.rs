@@ -6,10 +6,10 @@ use crate::view::lane_colors::{LaneSelection, LaneTone, lane_rgba};
 use crate::view::sidebar_details::DetailsToggle;
 use gitcomet_state::history_filter::HistoryFilterMsg;
 
+mod all_hidden_card;
 mod annex;
 mod branch;
 mod details;
-mod empty_card;
 mod extension;
 mod headers;
 mod items;
@@ -1767,8 +1767,8 @@ impl SidebarPaneView {
                 let fold = SectionFold::new(collapsed, collapse_key, count);
                 Self::sidebar_section_header_row(this, ctx, slot, section, fold, cx)
             }
-            BranchSidebarRow::EmptyCard { section } => {
-                Self::sidebar_empty_card_row(this, ctx, slot.ix, section, cx)
+            BranchSidebarRow::AllSectionsHidden => {
+                Self::sidebar_all_hidden_card_row(ctx, slot.ix, cx)
             }
             BranchSidebarRow::SectionSpacer => div()
                 .id(("branch_section_spacer", slot.ix))

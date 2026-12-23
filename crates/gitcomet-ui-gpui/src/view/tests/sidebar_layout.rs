@@ -1936,142 +1936,10 @@ fn local_section_locator_expands_scrolls_and_selects_the_active_branch(
     cx.run_until_parked();
 }
 
-/// An empty section's card is one row two lines tall: it paints while any
-/// part of it is in view and stops once it has wholly scrolled off.
+/// An empty section lists nothing in the rail popover either: no card and no
+/// line saying so, and its menu, which adds to it, stays in reach.
 #[gpui::test]
-fn empty_section_card_is_one_tall_row_that_survives_partial_scroll(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
-
-    let mut state = view_state_with_active_ready_repo(RepoId(1));
-    state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
-    state.repos[0].worktrees = Loadable::Ready(Arc::new(Vec::new()));
-    state.repos[0].worktrees_rev = 1;
-    // Enough rows below the card for the list to scroll past it.
-    state.repos[0].tags = Loadable::Ready(Arc::new(
-        (0..120)
-            .map(|ix| gitcomet_core::domain::Tag {
-                name: format!("v{ix:03}"),
-                target: CommitId(format!("tag-{ix:03}").into()),
-                created: None,
-            })
-            .collect(),
-    ));
-    state.repos[0].tags_rev = 1;
-    store.replace_snapshot_for_test(Arc::new(state));
-    sync_view_snapshot(cx, &view);
-    test_support::redraw(cx);
-
-    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
-    let card_ix = cx.update(|_window, app| {
-        sidebar_pane.update(app, |pane, _cx| {
-            pane.branch_sidebar_presentation_cached()
-                .unwrap()
-                .rows
-                .iter()
-                .position(|row| {
-                    matches!(
-                        row,
-                        BranchSidebarRow::EmptyCard {
-                            section: branch_sidebar::EmptySection::Worktrees
-                        }
-                    )
-                })
-                .expect("expected the empty Worktrees card")
-        })
-    });
-
-    let card_selector: &'static str = format!("empty_section_card_{card_ix}").leak();
-    let row_height = cx.update(|_window, app| {
-        crate::view::rows::sidebar::sidebar_list_row_height(
-            AppTheme::current(app),
-            crate::ui_scale::current(app).percent,
-        )
-    });
-    let viewport_top =
-        cx.update(|_window, app| sidebar_pane.read(app).list_scroll_for_test().bounds().top());
-    let natural = cx.debug_bounds(card_selector).expect("expected the card");
-    assert_eq!(natural.size.height, row_height * 2.0);
-    let card_top = natural.top() - viewport_top;
-
-    let scroll_to = |cx: &mut gpui::VisualTestContext, top: Pixels| {
-        cx.update(|_window, app| {
-            sidebar_pane.update(app, |pane, cx| {
-                pane.list_scroll_for_test().set_offset(point(px(0.0), -top));
-                cx.notify();
-            })
-        });
-        test_support::redraw(cx);
-    };
-
-    // Only the card's lower line is in view: it still paints.
-    scroll_to(cx, card_top + row_height);
-    let partial = cx
-        .debug_bounds(card_selector)
-        .expect("the card must paint while its top is scrolled off");
-    assert_eq!(partial.size.height, row_height * 2.0);
-    assert_eq!(partial.bottom(), viewport_top + row_height);
-
-    scroll_to(cx, card_top + row_height * 2.0);
-    assert!(
-        cx.debug_bounds(card_selector).is_none(),
-        "a card wholly above the viewport must not paint"
-    );
-}
-
-/// In the rail popover the card is the list's first item, which the list
-/// measures: the list still lays it out, and sizes itself, by row heights.
-#[gpui::test]
-fn rail_popover_lays_a_leading_card_out_at_its_own_height(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
-
-    let mut state = view_state_with_active_ready_repo(RepoId(1));
-    state.repos[0].worktrees = Loadable::Ready(Arc::new(Vec::new()));
-    store.replace_snapshot_for_test(Arc::new(state));
-    sync_view_snapshot(cx, &view);
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(
-                CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
-                cx,
-            );
-        });
-    });
-    finish_pane_transitions(cx, &view);
-
-    let row_height = cx.update(|_window, app| {
-        crate::view::rows::sidebar::sidebar_list_row_height(
-            AppTheme::current(app),
-            crate::ui_scale::current(app).percent,
-        )
-    });
-    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
-    let (rows, content) = cx.update(|_window, app| {
-        sidebar_pane.update(app, |pane, _cx| {
-            (
-                pane.branch_sidebar_presentation_cached().unwrap().rows,
-                pane.branch_list_content_height_for_test().unwrap(),
-            )
-        })
-    });
-    assert!(matches!(&rows[..], [BranchSidebarRow::EmptyCard { .. }]));
-    assert_eq!(content, row_height * 2.0);
-    let card = cx
-        .debug_bounds("empty_section_card_0")
-        .expect("expected the card as the popover's first row");
-    assert_eq!(card.size.height, row_height * 2.0);
-}
-
-/// An empty Stashes section has nothing to offer, so it shows the same
-/// one-line placeholder as an empty Tags section rather than a card.
-#[gpui::test]
-fn the_empty_stashes_section_shows_a_placeholder_not_a_card(cx: &mut gpui::TestAppContext) {
+fn the_rail_popover_of_an_empty_section_lists_nothing(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2101,16 +1969,12 @@ fn the_empty_stashes_section_shows_a_placeholder_not_a_card(cx: &mut gpui::TestA
                 .clone()
         })
     });
-    assert!(rows.iter().any(|row| matches!(
-        row,
-        BranchSidebarRow::StashPlaceholder { message } if message.as_ref() == "No stashes"
-    )));
+    assert_eq!(*rows, []);
     assert!(
-        !rows
-            .iter()
-            .any(|row| matches!(row, BranchSidebarRow::EmptyCard { .. }))
+        cx.debug_bounds("collapsed_sidebar_popover_content")
+            .is_some()
     );
-    assert!(cx.debug_bounds("empty_section_card_0").is_none());
+    assert!(cx.debug_bounds("collapsed_popover_section_menu").is_some());
 }
 
 /// A worktree row is one line, and the row after it starts at its bottom:

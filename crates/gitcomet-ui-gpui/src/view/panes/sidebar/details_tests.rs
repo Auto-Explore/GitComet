@@ -1219,19 +1219,32 @@ fn worktree_sort_accepts_keyboard_selection_while_folded(cx: &mut gpui::TestAppC
     ));
 }
 
+/// The header has no button that adds a worktree: sort ends it, and "⋮"
+/// opens the menu that adds one.
 #[gpui::test]
-fn add_worktree_opens_the_prompt_without_folding_the_section(cx: &mut gpui::TestAppContext) {
+fn the_worktrees_menu_button_opens_the_menu_without_folding_the_section(
+    cx: &mut gpui::TestAppContext,
+) {
     let (_store, view, pane, cx) = open_with_state(cx, current_worktree_state());
-    let add = cx.debug_bounds("sidebar_add_worktree").unwrap();
+    let header = rows(&pane, cx)
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::WorktreesHeader { .. }))
+        .unwrap();
+    let sort = cx.debug_bounds("sidebar_worktree_sort").unwrap();
     let panel = cx.debug_bounds("sidebar_pane").unwrap();
-    assert_eq!(panel.right() - add.right(), px(6.0));
-    assert_eq!(add.size.width, px(26.0));
-    click(cx, add.center(), 1);
+    assert_eq!(panel.right() - sort.right(), px(6.0));
+    let actions = bounds(cx, format!("sidebar_section_{header}_actions")).unwrap();
+    assert!(actions.right() < sort.left());
+    // The button shows once the pointer is on the header.
+    cx.simulate_mouse_move(actions.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    click(cx, actions.center(), 1);
     assert_eq!(
         cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
         Some(PopoverKind::worktree(
             RepoId(81),
-            WorktreePopoverKind::AddPrompt
+            WorktreePopoverKind::SectionMenu
         ))
     );
     assert!(

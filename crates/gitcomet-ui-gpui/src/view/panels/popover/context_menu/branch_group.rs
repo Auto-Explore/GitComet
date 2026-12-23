@@ -340,9 +340,9 @@ fn current_branch_name(this: &PopoverHost, repo_id: RepoId) -> Option<&str> {
         })
 }
 
-/// What a branch created from this group should branch off: the checked-out
-/// branch, or `HEAD` when detached.
-fn current_branch_target(this: &PopoverHost, repo_id: RepoId) -> String {
+/// What a branch created from the branch list should branch off: the
+/// checked-out branch, or `HEAD` when detached.
+pub(super) fn current_branch_target(this: &PopoverHost, repo_id: RepoId) -> String {
     current_branch_name(this, repo_id)
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| "HEAD".to_string())

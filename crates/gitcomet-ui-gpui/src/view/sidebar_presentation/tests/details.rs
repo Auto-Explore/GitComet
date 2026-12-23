@@ -127,8 +127,8 @@ fn open_details_follow_their_item_and_move_the_rows_below_by_their_exact_height(
         "the scrollbar's content grows by the same"
     );
 
-    // Details are no header: they never stick, and every section still has
-    // its blank slot right before it.
+    // Details are no header: they never stick, and every section's rows
+    // still end in a blank slot.
     assert!(
         shown
             .structure
@@ -136,12 +136,7 @@ fn open_details_follow_their_item_and_move_the_rows_below_by_their_exact_height(
             .values()
             .all(|ix| !matches!(shown.rows[*ix], BranchSidebarRow::ItemDetails { .. }))
     );
-    for section in shown.structure.sections.iter().filter(|ix| **ix > 0) {
-        assert!(matches!(
-            shown.rows[section - 1],
-            BranchSidebarRow::SectionSpacer
-        ));
-    }
+    assert_eq!(gap_rows(&shown), expected_gap_rows(&shown));
     assert_eq!(
         shown.match_count, base.match_count,
         "details are not search results"

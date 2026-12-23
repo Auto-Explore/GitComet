@@ -1312,10 +1312,47 @@ fn tag_placeholder_messages_follow_the_loadable_state() {
             })
             .unwrap()
     };
-    assert_eq!(message(Loadable::Ready(Arc::new(Vec::new()))), "No tags");
     assert_eq!(message(Loadable::Loading), "Loading");
     assert_eq!(message(Loadable::NotLoaded), "Loading");
     assert_eq!(message(Loadable::Error("boom".into())), "boom");
+}
+
+/// A loaded section with nothing to list is its header alone: no card and
+/// no line saying so. Adding to it is in the header's menu.
+#[test]
+fn loaded_sections_with_nothing_to_list_are_their_headers_alone() {
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo"),
+        },
+    );
+    repo.worktrees = Loadable::Ready(Arc::new(Vec::new()));
+    repo.branches = Loadable::Ready(Arc::new(Vec::new()));
+    repo.remotes = Loadable::Ready(Arc::new(Vec::new()));
+    repo.remote_branches = Loadable::Ready(Arc::new(Vec::new()));
+    repo.submodules = Loadable::Ready(Arc::new(Vec::new()));
+    repo.stashes = Loadable::Ready(Arc::new(Vec::new()));
+    repo.tags = Loadable::Ready(Arc::new(Vec::new()));
+    let sidebar = Default::default();
+    let mut tag_rows = Default::default();
+    let expanded = expanded_sidebar_rows(&repo, &BTreeSet::new(), &sidebar, "", &mut tag_rows);
+    let flyout = flyout_sidebar_rows(&repo, &BTreeSet::new(), &sidebar, &mut tag_rows);
+    for rows in [expanded, flyout] {
+        let headers: Vec<Option<usize>> = rows
+            .iter()
+            .filter(|row| !matches!(row, BranchSidebarRow::SectionSpacer))
+            .map(|row| match row {
+                BranchSidebarRow::WorktreesHeader { count, .. }
+                | BranchSidebarRow::SectionHeader { count, .. }
+                | BranchSidebarRow::SubmodulesHeader { count, .. }
+                | BranchSidebarRow::StashHeader { count, .. }
+                | BranchSidebarRow::TagsHeader { count, .. } => *count,
+                row => panic!("an empty section lists nothing, got {row:?}"),
+            })
+            .collect();
+        assert_eq!(headers, [Some(0); 6], "every header, counting nothing");
+    }
 }
 
 #[test]
