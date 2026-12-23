@@ -29,10 +29,7 @@ pub(super) fn check_registrations(repo: &gix::Repository) -> Result<()> {
     };
     for entry in entries {
         let private = entry?.path();
-        if !is_plain_directory(&private)
-            || !fs::symlink_metadata(private.join("gitdir")).is_ok_and(|link| link.is_file())
-            || !fs::symlink_metadata(private.join("HEAD")).is_ok_and(|head| head.is_file())
-        {
+        if !is_plain_directory(&private) || !crate::refs::is_worktree_registration(&private) {
             return Err(failure(format!(
                 "Cannot verify the worktree registration at {}. Repair it before cleanup.",
                 private.display()
@@ -222,7 +219,7 @@ impl GixRepo {
                     let stored = blob_id(id.kind(), &mut reader, len)?;
                     let mut end = [0];
                     reader.read_exact(&mut end)?;
-                    if stored != id || end != [b'\n'] {
+                    if stored != id || end != *b"\n" {
                         return Err(invalid());
                     }
                 }
@@ -253,9 +250,7 @@ impl GixRepo {
         linked.objects.ignore_replacements = true;
         let local = format!("refs/heads/{branch}");
         let refs = crate::refs::view(&linked)?;
-        if !refs
-            .head_name()?
-            .is_some_and(|name| name.as_bstr() == local.as_bytes())
+        if !crate::refs::head_name(&linked)?.is_some_and(|name| name.as_bstr() == local.as_bytes())
             || direct_tip(&refs, &local)?.as_ref() != Some(tip)
         {
             return Ok(Some(CleanupBlocker::Unreadable));
