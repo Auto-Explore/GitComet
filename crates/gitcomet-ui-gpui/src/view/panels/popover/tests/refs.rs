@@ -969,7 +969,7 @@ fn remote_menu_lists_fetch_and_prune_actions(cx: &mut gpui::TestAppContext) {
 
         let clean_up_branches = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry { label, action, .. }
-                if label.as_ref() == "Clean up branches…" =>
+                if label.as_ref() == "Clean up branches" =>
             {
                 Some((**action).clone())
             }

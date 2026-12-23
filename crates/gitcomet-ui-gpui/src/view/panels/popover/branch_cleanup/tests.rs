@@ -240,6 +240,17 @@ impl Fixture {
         cx.run_until_parked();
     }
 
+    /// The real fetch ends by unlinking the deleted upstreams. A list read
+    /// while it writes the configuration fails; the app waits for the fetch.
+    fn wait_for_fetch(&self) {
+        let config = self.work().join(".git/config");
+        wait_until("the fetch to unlink the deleted upstreams", || {
+            let config = std::fs::read_to_string(&config).unwrap_or_default();
+            // Only `main` still has one.
+            config.matches("merge = ").count() == 1
+        });
+    }
+
     fn branches(&self) -> Vec<String> {
         let names = git(
             &self.work(),
@@ -332,9 +343,7 @@ fn fetch_and_prune_reads_the_list_again_and_starts_the_rows_over(cx: &mut gpui::
     assert_eq!(fixture.checked(cx), ["gone", "done"]);
 
     fixture.click(cx, "branch_cleanup_fetch");
-    wait_until("the fetch to prune", || {
-        git(&work, &["for-each-ref", "refs/remotes/origin/late"]).is_empty()
-    });
+    fixture.wait_for_fetch();
     let mut repo = fixture.repo.clone();
     repo.ops_rev += 1;
     repo.pull_in_flight = 1;
@@ -392,6 +401,7 @@ fn a_fetch_is_shown_and_waited_for_whatever_the_list_was(cx: &mut gpui::TestAppC
         // A second click can arrive before the button is drawn disabled.
         host.update(cx, |host, cx| host.fetch_for_cleanup(cx));
         assert_eq!(seen(cx), waiting, "it is fetched once");
+        fixture.wait_for_fetch();
 
         repo.ops_rev += 1;
         repo.pull_in_flight = 0;
