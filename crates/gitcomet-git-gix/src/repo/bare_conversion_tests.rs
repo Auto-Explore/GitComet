@@ -558,12 +558,12 @@ fn cancellation_during_required_smudge_preserves_source_and_removes_staging() {
             .unwrap();
     });
     let started = directory.path().join("filter-started");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while !started.exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     cancellation.cancel();
-    let result = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let result = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
     worker.join().unwrap();
     assert!(started.exists(), "required filter did not start");
     assert!(matches!(result.unwrap_err().kind(), ErrorKind::Cancelled));
@@ -744,7 +744,7 @@ fn cancellation_while_waiting_for_operations_releases_conversion_gate() {
             .unwrap()
     });
     token.cancel();
-    let outcome = rx.recv_timeout(std::time::Duration::from_secs(5));
+    let outcome = rx.recv_timeout(std::time::Duration::from_secs(30));
     drop(lease);
     thread.join().unwrap();
     assert!(matches!(
@@ -768,7 +768,7 @@ fn start_waiting_conversion<T: Send + 'static>(
         convert(&worker)
     });
     started
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("conversion did not enter exclusive wait");
     assert!(matches!(
         repo.ensure_current().unwrap_err().kind(),

@@ -247,7 +247,7 @@ fn a_double_click_runs_the_rows_action_and_leaves_the_row_under_the_pointer(
     click(cx, at, 1);
     assert_eq!(stash_row(cx, 1), row, "the first click moves nothing");
     click(cx, at, 2);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while ops_rev(&store) == idle {
         assert!(
             std::time::Instant::now() < deadline,
@@ -750,7 +750,7 @@ fn a_details_button_runs_its_menu_entrys_command(cx: &mut gpui::TestAppContext) 
     click(cx, apply.center(), 1);
     let copy = bounds(cx, format!("sidebar_details_{}_copy", ix + 1)).expect("copy");
     click(cx, copy.center(), 1);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while ops_rev(&store) == idle {
         assert!(
             std::time::Instant::now() < deadline,

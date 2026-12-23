@@ -2460,9 +2460,7 @@ fn hosted_renderer(
 }
 
 #[gpui::test]
-fn image_preview_regression_hosted_panes_zoom_without_changing_window_scale(
-    cx: &mut gpui::TestAppContext,
-) {
+fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::TestAppContext) {
     let (dir, store, view, cx) = open_repository(cx);
     let paths = ["first.png", "second.png"];
     for path in paths {

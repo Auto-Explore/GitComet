@@ -90,7 +90,7 @@ fn pump_until(
     mut ready: impl FnMut(&mut gpui::VisualTestContext) -> bool,
 ) {
     let _timer = FixtureTimer::new("ui-wait", description);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready(cx) {
             return;
@@ -113,7 +113,7 @@ fn pump_until(
 
 fn wait_until(description: &str, ready: impl Fn() -> bool) {
     let _timer = FixtureTimer::new("ui-wait", description);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready() {
             return;

@@ -42,7 +42,7 @@ fn open_stash_sidebar(
 /// The repo's `ops_rev` once no action is in flight and it has stopped
 /// moving. Every action bumps it, so its growth counts the actions run.
 fn settled_ops_rev(store: &AppStore) -> u64 {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut steady = (u64::MAX, 0);
     loop {
         let snapshot = store.snapshot();
@@ -111,7 +111,7 @@ fn sidebar_stash_row_click_reveals_the_stash_commit(cx: &mut gpui::TestAppContex
     cx.simulate_click(center, gpui::Modifiers::default());
     cx.run_until_parked();
     // The reveal is reduced on the store's worker thread.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while store.snapshot().repos[0]
         .history_state
         .reveal_target

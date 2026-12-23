@@ -25,7 +25,7 @@ pub(super) fn apply_effect_with_state_for_test(
     );
     let mut followups = Vec::new();
     loop {
-        match recv_effect_message(&rx, Duration::from_secs(5)) {
+        match recv_effect_message(&rx, Duration::from_secs(30)) {
             Ok(reply) => followups.extend(reduce(repos, &AtomicU64::new(9600), state, reply)),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return followups,
             Err(error) => panic!("effect did not finish: {error}"),
@@ -350,7 +350,7 @@ fn repository_refreshes_reload_selected_text_attributes_from_git() {
             tx,
             load,
         );
-        let reply = recv_effect_message(&rx, Duration::from_secs(5)).unwrap();
+        let reply = recv_effect_message(&rx, Duration::from_secs(30)).unwrap();
         assert!(matches!(
             reply,
             Msg::Internal(crate::msg::InternalMsg::TextAttributesLoaded { .. })
@@ -458,7 +458,7 @@ fn file_save_receipts_wait_for_execution_and_report_success_or_failure() {
         );
         assert_eq!(received.try_recv(), Err(smol::channel::TryRecvError::Empty));
         release.send(()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Ok(Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                 result, ..
@@ -594,7 +594,7 @@ fn safe_push_after_commit_without_backend_reports_completion() {
         }),
     );
     match msg_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("missing backend still completes")
     {
         Msg::Internal(crate::msg::InternalMsg::SafePushAfterCommitFinished {
@@ -662,7 +662,7 @@ fn safe_push_after_commit_effect_carries_auth_to_finished_message() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected safe-push completion message");
     match msg {
         Msg::Internal(crate::msg::InternalMsg::SafePushAfterCommitFinished {
@@ -943,7 +943,7 @@ fn save_worktree_file_effect_writes_and_can_stage() {
 
     let mut saw_write_and_stage = false;
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = recv_effect_message(&msg_rx, Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                 repo_id: rid,
@@ -1006,7 +1006,7 @@ fn save_worktree_file_effect_writes_and_can_stage() {
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = recv_effect_message(&msg_rx, Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                 repo_id: rid,
@@ -1120,7 +1120,7 @@ fn append_gitignore_patterns_effect_creates_appends_and_dedupes() {
             Effect::RepoCommand(RepoCommandEffect::AppendGitignorePatterns { repo_id, patterns }),
         );
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(5) {
+        while start.elapsed() < Duration::from_secs(30) {
             if let Ok(msg) = recv_effect_message(&msg_rx, Duration::from_millis(50))
                 && let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                     command,
@@ -1275,7 +1275,7 @@ fn checkout_conflict_base_effect_calls_repo_and_emits_finished() {
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = recv_effect_message(&msg_rx, Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                 repo_id: rid,
@@ -1386,7 +1386,7 @@ fn accept_conflict_deletion_effect_calls_repo_and_emits_finished() {
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = recv_effect_message(&msg_rx, Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                 repo_id: rid,
@@ -1505,7 +1505,7 @@ fn load_stashes_effect_truncates_results_to_limit() {
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         let msg = match recv_effect_message(&msg_rx, Duration::from_millis(100)) {
             Ok(m) => m,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -1617,7 +1617,7 @@ fn stash_effect_requests_stash_reload_on_success() {
     let start = Instant::now();
     let mut saw_load_stashes = false;
     let mut saw_finished = false;
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         let msg = match recv_effect_message(&msg_rx, Duration::from_millis(100)) {
             Ok(msg) => msg,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -2239,7 +2239,7 @@ fn run_pop_with_stash_change(replace_on_apply: bool) -> (Result<()>, Vec<String>
 
     let mut saw_load_stashes = false;
     loop {
-        match recv_effect_message(&msg_rx, Duration::from_secs(5)).unwrap() {
+        match recv_effect_message(&msg_rx, Duration::from_secs(30)).unwrap() {
             Msg::LoadStashes { repo_id: RepoId(1) } => saw_load_stashes = true,
             Msg::Internal(crate::msg::InternalMsg::RepoActionFinished {
                 repo_id: RepoId(1),
@@ -2351,7 +2351,7 @@ fn pop_stash_effect_propagates_apply_error_without_drop_or_reload() {
     let start = Instant::now();
     let mut saw_load_stashes = false;
     let mut saw_finished_err = false;
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         let msg = match recv_effect_message(&msg_rx, Duration::from_millis(100)) {
             Ok(msg) => msg,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -2471,7 +2471,7 @@ fn drop_stash_effect_requests_stash_reload_on_success() {
     let start = Instant::now();
     let mut saw_load_stashes = false;
     let mut saw_finished = false;
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         let msg = match recv_effect_message(&msg_rx, Duration::from_millis(100)) {
             Ok(msg) => msg,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -2589,7 +2589,7 @@ fn drop_stash_effect_requests_stash_reload_on_error() {
     let start = Instant::now();
     let mut saw_load_stashes = false;
     let mut saw_finished_err = false;
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         let msg = match recv_effect_message(&msg_rx, Duration::from_millis(100)) {
             Ok(msg) => msg,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -2862,7 +2862,7 @@ fn pull_lifecycle_retains_local_branch_without_tracking_metadata() {
         }),
     );
     match msg_rx
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .expect("Pull should start its lifecycle")
     {
         Msg::Internal(crate::msg::InternalMsg::GitOperationStarted { label, context, .. }) => {
@@ -2872,7 +2872,7 @@ fn pull_lifecycle_retains_local_branch_without_tracking_metadata() {
         other => panic!("unexpected first Pull lifecycle message: {other:?}"),
     }
     assert!(matches!(
-        msg_rx.recv_timeout(Duration::from_secs(2)),
+        msg_rx.recv_timeout(Duration::from_secs(30)),
         Ok(Msg::Internal(
             crate::msg::InternalMsg::GitOperationFinished { .. }
         ))
@@ -2930,7 +2930,7 @@ fn push_lifecycle_uses_cached_tracking_branch_context() {
     );
 
     match msg_rx
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .expect("push should start its hook activity lifecycle")
     {
         Msg::Internal(crate::msg::InternalMsg::GitOperationStarted {
@@ -2947,7 +2947,7 @@ fn push_lifecycle_uses_cached_tracking_branch_context() {
     }
     assert!(
         matches!(
-            msg_rx.recv_timeout(Duration::from_secs(2)),
+            msg_rx.recv_timeout(Duration::from_secs(30)),
             Ok(Msg::Internal(
                 crate::msg::InternalMsg::GitOperationFinished { .. }
             ))
@@ -3685,7 +3685,7 @@ fn pull_releases_the_object_store_before_its_refresh() {
     );
 
     let finished = loop {
-        match recv_effect_message(&msg_rx, Duration::from_secs(5)).expect("pull finishes") {
+        match recv_effect_message(&msg_rx, Duration::from_secs(30)).expect("pull finishes") {
             Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished { result, .. }) => {
                 break result;
             }

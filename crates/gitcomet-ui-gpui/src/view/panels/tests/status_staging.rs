@@ -89,7 +89,7 @@ impl ScenarioApp {
             .map(|store| {
                 store
                     .shutdown_for_test()
-                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .recv_timeout(std::time::Duration::from_secs(30))
             })
             .unwrap_or(Ok(()));
         self.finished = true;
@@ -139,7 +139,7 @@ fn wait_for(
     ready: impl Fn(&RepoState) -> bool,
 ) -> Arc<AppState> {
     crate::view::test_support::drain_store_worker(view, cx);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let snapshot = store.snapshot();
         let is_ready = ready(&snapshot.repos[0]);

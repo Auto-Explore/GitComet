@@ -302,9 +302,7 @@ async fn closing_a_repository_retains_its_unsaved_buffer_in_documents(
 }
 
 #[gpui::test]
-async fn review_regression_confirmed_noop_move_skips_destructive_guards(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn noop_move_skips_destructive_guards(cx: &mut gpui::TestAppContext) {
     let repo_id = gitcomet_state::model::RepoId(965);
     let workdir = unique_workdir("file_editor_noop_move_target");
     let file = std::path::PathBuf::from("main.rs");
@@ -358,9 +356,7 @@ async fn review_regression_confirmed_noop_move_skips_destructive_guards(
 }
 
 #[gpui::test]
-async fn review_regression_followup_saving_before_a_move_only_writes_the_moved_repository(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn saving_before_a_move_only_writes_the_moved_repository(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
@@ -465,55 +461,49 @@ async fn review_regression_followup_saving_before_a_move_only_writes_the_moved_r
 }
 
 #[gpui::test]
-fn pr530_close_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
+fn close_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
     check_shutdown_requested_during_move_drain(cx, false);
 }
 
 #[gpui::test]
-fn pr530_quit_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
+fn quit_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
     check_shutdown_requested_during_move_drain(cx, true);
 }
 
 #[gpui::test]
-fn review_regression_move_waits_for_dispatched_manual_saves(cx: &mut gpui::TestAppContext) {
+fn move_waits_for_dispatched_manual_saves(cx: &mut gpui::TestAppContext) {
     check_move_waits_for_existing_saves(cx, false, true);
 }
 
 #[gpui::test]
-fn review_regression_failed_dispatched_manual_save_keeps_move_recovery(
-    cx: &mut gpui::TestAppContext,
-) {
+fn failed_dispatched_manual_save_keeps_move_recovery(cx: &mut gpui::TestAppContext) {
     check_move_waits_for_existing_saves(cx, false, false);
 }
 
 #[gpui::test]
-fn review_regression_move_waits_for_dispatched_auto_saves(cx: &mut gpui::TestAppContext) {
+fn move_waits_for_dispatched_auto_saves(cx: &mut gpui::TestAppContext) {
     check_move_waits_for_existing_saves(cx, true, true);
 }
 
 #[gpui::test]
-fn review_regression_failed_dispatched_auto_save_keeps_move_recovery(
-    cx: &mut gpui::TestAppContext,
-) {
+fn failed_dispatched_auto_save_keeps_move_recovery(cx: &mut gpui::TestAppContext) {
     check_move_waits_for_existing_saves(cx, true, false);
 }
 
 #[gpui::test]
-fn review_regression_discard_after_save_timeout_closes_once_written(cx: &mut gpui::TestAppContext) {
+fn discard_after_save_timeout_closes_once_written(cx: &mut gpui::TestAppContext) {
     check_discard_after_save_timeout(cx, |window_id, _, _, _| {
         UnsavedFileEditsAction::CloseWindow(window_id)
     });
 }
 
 #[gpui::test]
-fn review_regression_discard_after_save_timeout_quits_once_written(cx: &mut gpui::TestAppContext) {
+fn discard_after_save_timeout_quits_once_written(cx: &mut gpui::TestAppContext) {
     check_discard_after_save_timeout(cx, |_, _, _, _| UnsavedFileEditsAction::QuitApp);
 }
 
 #[gpui::test]
-fn review_regression_discard_after_save_timeout_deletes_workspace_once_written(
-    cx: &mut gpui::TestAppContext,
-) {
+fn discard_after_save_timeout_deletes_workspace_once_written(cx: &mut gpui::TestAppContext) {
     check_discard_after_save_timeout(cx, |window_id, _, _, app| {
         UnsavedFileEditsAction::DeleteWorkspace {
             window_id,
@@ -525,9 +515,7 @@ fn review_regression_discard_after_save_timeout_deletes_workspace_once_written(
 }
 
 #[gpui::test]
-fn review_regression_discard_after_save_timeout_still_waits_before_move(
-    cx: &mut gpui::TestAppContext,
-) {
+fn discard_after_save_timeout_still_waits_before_move(cx: &mut gpui::TestAppContext) {
     check_discard_after_save_timeout(cx, |window_id, repo_id, path, _| {
         UnsavedFileEditsAction::MoveRepo {
             window_id,
@@ -658,9 +646,7 @@ async fn unsaved_edits_are_reported_and_discardable_per_file(cx: &mut gpui::Test
 /// A long action in another repository must not hold a close whose own
 /// write has already landed.
 #[gpui::test]
-async fn review_regression_unrelated_repo_action_does_not_block_close(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn unrelated_repo_action_does_not_block_close(cx: &mut gpui::TestAppContext) {
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
@@ -705,9 +691,7 @@ async fn review_regression_unrelated_repo_action_does_not_block_close(
 }
 
 #[gpui::test]
-async fn review_regression_confirmed_failed_save_aborts_repository_move(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn failed_save_aborts_repository_move(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));

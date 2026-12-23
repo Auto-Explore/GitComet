@@ -1030,7 +1030,7 @@ struct PreparedPatchBarrier {
 
 fn wait_for_remote_call(started: &std::sync::mpsc::Receiver<()>) {
     started
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .expect("the remote operation to start");
 }
 

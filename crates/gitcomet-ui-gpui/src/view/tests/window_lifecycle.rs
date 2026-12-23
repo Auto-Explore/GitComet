@@ -362,9 +362,7 @@ fn dropping_one_folder_on_repository_bar_dispatches_external_repo_open(
 }
 
 #[gpui::test]
-fn review_regression_lifecycle_provisional_external_drop_is_not_added_to_a_workspace(
-    cx: &mut gpui::TestAppContext,
-) {
+fn provisional_external_drop_is_not_added_to_a_workspace(cx: &mut gpui::TestAppContext) {
     let release = Arc::new((Mutex::new(false), Condvar::new()));
     let backend: Arc<dyn GitBackend> = Arc::new(BlockingFailingBackend {
         release: Arc::clone(&release),
@@ -378,7 +376,7 @@ fn review_regression_lifecycle_provisional_external_drop_is_not_added_to_a_works
 
     let dropped = std::env::temp_dir().join("gitcomet-provisional-invalid-drop");
     store.dispatch(Msg::OpenRepoFromExternalDrop(dropped.clone()));
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let snapshot = store.snapshot();
         if snapshot
@@ -423,9 +421,7 @@ fn review_regression_lifecycle_provisional_external_drop_is_not_added_to_a_works
 }
 
 #[gpui::test]
-fn review_regression_followup_window_bounds_do_not_schedule_global_settings_persistence(
-    cx: &mut gpui::TestAppContext,
-) {
+fn window_bounds_do_not_schedule_global_settings_persistence(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let before = cx.update(|_window, app| view.read(app).ui_settings_persist_requests_for_test);
@@ -440,9 +436,7 @@ fn review_regression_followup_window_bounds_do_not_schedule_global_settings_pers
 }
 
 #[gpui::test]
-fn review_regression_confirmed_focused_mergetool_bounds_persist_legacy_size(
-    cx: &mut gpui::TestAppContext,
-) {
+fn focused_mergetool_bounds_persist_legacy_size(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let config = GitCometViewConfig {
         view_mode: GitCometViewMode::FocusedMergetool,
@@ -691,7 +685,7 @@ fn restored_active_repository_is_not_reopened_before_view_snapshot_arrives(
     let settle_worker = |store: &AppStore| {
         store
             .barrier_for_test()
-            .recv_timeout(std::time::Duration::from_secs(3))
+            .recv_timeout(std::time::Duration::from_secs(30))
             .expect("the store worker acknowledges its barrier");
     };
     settle_worker(&store_for_state);
@@ -982,7 +976,7 @@ fn git_unavailable_splash_renders_open_settings_call_to_action(cx: &mut gpui::Te
 /// Repositories deferred until Git recovers keep bootstrap pending (so the
 /// workspace membership survives), but must not hide the unavailable screen.
 #[gpui::test]
-fn review_regression_deferred_restore_shows_git_unavailable_screen(cx: &mut gpui::TestAppContext) {
+fn deferred_restore_shows_git_unavailable_screen(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let next = Arc::new(AppState {

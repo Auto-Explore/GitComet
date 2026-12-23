@@ -527,14 +527,14 @@ fn unchanged_failed_policy_waits_for_throttled_recovery() {
     failing.store(true, Ordering::Relaxed);
     fs::write(root.join(".gitignore"), "generated/\n").unwrap();
     assert!(matches!(
-        monitor.rx.recv_timeout(Duration::from_secs(5)),
+        monitor.rx.recv_timeout(Duration::from_secs(30)),
         Ok(Msg::RepoWatchReport {
             report: crate::msg::WatchReport::Degraded(_),
             ..
         })
     ));
     assert!(matches!(
-        monitor.rx.recv_timeout(Duration::from_secs(5)),
+        monitor.rx.recv_timeout(Duration::from_secs(30)),
         Ok(Msg::RepoExternallyChanged { .. })
     ));
     // Native directory metadata can finish the triggering burst after the
@@ -633,7 +633,7 @@ fn incremental_directory_limit_warns_and_recovers() {
         nested.push("nested");
     }
     fs::create_dir_all(&nested).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match monitor
             .rx
@@ -654,7 +654,7 @@ fn incremental_directory_limit_warns_and_recovers() {
     );
     fs::remove_dir_all(&added).unwrap();
     // The throttled retry recovers from the limit and reconciles missed state.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match monitor
             .rx

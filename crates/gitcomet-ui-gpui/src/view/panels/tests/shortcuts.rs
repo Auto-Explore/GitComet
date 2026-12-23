@@ -97,7 +97,7 @@ pub(super) fn wait_until(
     description: &str,
     ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         draw_and_drain_test_window(cx);
         if ready(cx) {

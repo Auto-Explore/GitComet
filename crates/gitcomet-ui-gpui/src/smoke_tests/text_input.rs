@@ -1015,7 +1015,7 @@ fn text_input_supports_up_down_with_sticky_column(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
-fn text_input_supports_shift_up_down_selection(cx: &mut gpui::TestAppContext) {
+fn text_input_select_up_and_down_extend_the_selection_by_a_line(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(SmokeView::new);
 
     cx.update(|window, app| {

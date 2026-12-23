@@ -1105,7 +1105,7 @@ fn repo_tab_label_text_selector(repo_id: RepoId) -> &'static str {
 }
 
 fn wait_for_repo_order(store: &AppStore, expected: &[RepoId]) {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         let got = state.repos.iter().map(|r| r.id).collect::<Vec<_>>();

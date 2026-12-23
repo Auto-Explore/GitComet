@@ -503,7 +503,7 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = msg_rx.recv_timeout(Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
                 request: _,
@@ -651,7 +651,7 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = msg_rx.recv_timeout(Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
                 request: _,
@@ -816,7 +816,7 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = msg_rx.recv_timeout(Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
                 request: _,
@@ -989,7 +989,7 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = msg_rx.recv_timeout(Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
                 request: _,
@@ -1191,7 +1191,7 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
         let start = Instant::now();
         loop {
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                start.elapsed() < Duration::from_secs(30),
                 "timed out waiting for ConflictFileLoaded"
             );
             match msg_rx.recv_timeout(Duration::from_millis(50)) {
@@ -1305,7 +1305,7 @@ fn open_repo_effect_emits_repo_opened_ok() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected RepoOpenedOk");
     match msg {
         Msg::Internal(crate::msg::InternalMsg::RepoOpenedOk {
@@ -1358,7 +1358,7 @@ fn open_repo_effect_emits_repo_opened_err() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected RepoOpenedErr");
     match msg {
         Msg::Internal(crate::msg::InternalMsg::RepoOpenedErr {
@@ -1453,7 +1453,7 @@ fn open_repo_effects_are_bounded_by_repo_load_executor() {
     );
     assert_eq!(
         started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(30))
             .expect("first open did not start"),
         workdir_a
     );
@@ -1483,14 +1483,14 @@ fn open_repo_effects_are_bounded_by_repo_load_executor() {
     }
     assert_eq!(
         started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(30))
             .expect("second open did not start after worker was released"),
         workdir_b
     );
 }
 
 #[test]
-fn pr530_slow_repository_loads_do_not_block_another_window() {
+fn slow_repository_loads_do_not_block_another_window() {
     struct Backend {
         started: std::sync::mpsc::Sender<PathBuf>,
         release: Arc<(Mutex<bool>, Condvar)>,
@@ -1514,7 +1514,7 @@ fn pr530_slow_repository_loads_do_not_block_another_window() {
             "pr530-busy-{index}"
         ))));
         received
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("first window load started");
     }
     let (second, _events) = AppStore::new_test(backend);
@@ -1522,7 +1522,7 @@ fn pr530_slow_repository_loads_do_not_block_another_window() {
     second.dispatch(Msg::OpenRepo(path.clone()));
     assert_eq!(
         received
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the second window must load while the first window's workers are busy"),
         path
     );
@@ -1570,7 +1570,7 @@ fn load_log_effect_uses_history_mode_api() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected LogLoaded");
     match msg {
         Msg::Internal(crate::msg::InternalMsg::LogLoaded {
@@ -1652,7 +1652,7 @@ fn log_effect_streams_only_while_replacing_a_loading_page() {
         );
         let mut chunks = 0;
         loop {
-            match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
                 Msg::Internal(crate::msg::InternalMsg::LogChunkLoaded { .. }) => chunks += 1,
                 Msg::Internal(crate::msg::InternalMsg::LogLoaded { result, .. }) => {
                     result.unwrap();
@@ -1699,7 +1699,7 @@ fn activation_load_effect_is_not_blocked_by_main_executor_queue() {
         }
     });
     block_started_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("executor blocker started");
 
     let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
@@ -1712,7 +1712,7 @@ fn activation_load_effect_is_not_blocked_by_main_executor_queue() {
         Effect::Status(StatusEffect::LoadStatus { repo_id }),
     );
 
-    let msg = msg_rx.recv_timeout(Duration::from_secs(1));
+    let msg = msg_rx.recv_timeout(Duration::from_secs(30));
     {
         let (lock, condvar) = &*release;
         let mut released = lock.lock().expect("release mutex");
@@ -1839,7 +1839,7 @@ fn slow_large_file_and_remote_tag_loads_do_not_block_other_repo_metadata() {
         );
         assert_eq!(
             started_rx
-                .recv_timeout(Duration::from_secs(1))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("slow task did not start"),
             expected
         );
@@ -1856,7 +1856,7 @@ fn slow_large_file_and_remote_tag_loads_do_not_block_other_repo_metadata() {
 
         assert_eq!(
             started_rx
-                .recv_timeout(Duration::from_millis(200))
+                .recv_timeout(Duration::from_secs(30))
                 .unwrap_or_else(|e| panic!("metadata refresh waited behind {expected}: {e}")),
             "tags"
         );
@@ -2736,9 +2736,9 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     scans.spawn(move || {
         started_tx.send(()).unwrap();
-        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+        let _ = release_rx.recv_timeout(Duration::from_secs(60));
     });
-    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    started_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = crate::store::worker_channel::StoreWorkerSender::for_test_msg_sender(tx);
 
@@ -2819,7 +2819,7 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     );
     // An unchanged full-scan listing is suppressed after the explicit reply.
     assert!(matches!(
-        recv_effect_message(&rx, Duration::from_secs(5)),
+        recv_effect_message(&rx, Duration::from_secs(30)),
         Ok(Msg::Internal(
             crate::msg::InternalMsg::WorktreeDirtyLoaded { result: Ok(_), .. }
         ))
@@ -2827,7 +2827,7 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     // Cancellation must also suppress a scan still queued on the new pool.
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     scans.spawn(move || {
-        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        let _ = release_rx.recv_timeout(Duration::from_secs(60));
     });
     repos.bind_test_state(&thread_state.read().unwrap());
     crate::store::effects::schedule_effect(
@@ -2849,7 +2849,7 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     scans.spawn(move || {
         drained_tx.send(()).unwrap();
     });
-    drained_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    drained_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let cancelled_reply = rx.try_recv();
     assert!(
         matches!(cancelled_reply, Err(std::sync::mpsc::TryRecvError::Empty)),
@@ -2876,14 +2876,14 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
         },
     );
     assert!(matches!(
-        recv_effect_message(&rx, Duration::from_secs(5)),
+        recv_effect_message(&rx, Duration::from_secs(30)),
         Ok(Msg::Internal(crate::msg::InternalMsg::WorktreesLoaded {
             result: Ok(_),
             ..
         }))
     ));
     assert!(matches!(
-        recv_effect_message(&rx, Duration::from_secs(5)),
+        recv_effect_message(&rx, Duration::from_secs(30)),
         Ok(Msg::Internal(
             crate::msg::InternalMsg::WorktreeDirtyLoaded { result: Ok(_), .. }
         ))

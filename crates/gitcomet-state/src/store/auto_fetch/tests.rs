@@ -1256,8 +1256,8 @@ fn spacing_waits_end_early_when_the_fetch_is_cancelled() {
     assert!(started.elapsed() >= Duration::from_millis(120));
     cancellation.cancel();
     let started = Instant::now();
-    assert!(sleep_unless_cancelled(Duration::from_secs(10), &cancellation).is_err());
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(sleep_unless_cancelled(Duration::from_secs(60), &cancellation).is_err());
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[test]

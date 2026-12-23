@@ -313,7 +313,7 @@ fn background_results_refresh_the_panes_bar_once_settled(cx: &mut gpui::TestAppC
     cx.update(|_, app| first.update(app, |pane, _| pane.set_tab_size_override(Some(8))));
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     cx.update(|window, app| {
         stream.update(app, |stream, cx| {

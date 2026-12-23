@@ -163,7 +163,7 @@ fn fixture_repository_survives_refresh_after_its_lifetime_changes() {
     });
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     let retained = store
         .repository(repo_id, lifetime)
@@ -458,7 +458,7 @@ pub(crate) fn drain_store_worker(
 ) {
     let store = cx.update(|_window, app| view.read(app).store.clone());
     let barrier = store.barrier_for_test();
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         redraw(cx);
         cx.run_until_parked();

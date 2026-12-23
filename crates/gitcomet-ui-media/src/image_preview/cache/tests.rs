@@ -36,7 +36,7 @@ fn image_preview_lifecycle_finished_decode_survives_camera_cancellation() {
         std::thread::spawn(move || cache.render(&source, &[key], &generation, 0).unwrap())
     };
     decoded
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     generation.store(1, Ordering::Relaxed);
     resume.send(()).unwrap();
@@ -279,7 +279,7 @@ fn cached_original_does_not_wait_for_another_decode() {
         std::thread::spawn(move || cache.render(&slow, &[key], &AtomicU64::new(0), 0))
     };
     decoded
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     let (finished, pan) = std::sync::mpsc::channel();
     {

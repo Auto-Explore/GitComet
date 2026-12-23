@@ -592,6 +592,17 @@ pub(super) fn replace_stashes(
     cx: &mut gpui::VisualTestContext,
     entries: Vec<StashEntry>,
 ) {
+    use gitcomet_state::model::LoadKind;
+    // Let the startup load finish first. A snapshot copied while it is in
+    // flight restores that flag after the reply cleared it, and every later
+    // stash load then waits for a reply that never comes.
+    crate::view::test_support::drain_store_worker(view, cx);
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    super::branch::wait_until("the startup stash load to settle", || {
+        !store.snapshot().repos[0]
+            .loads_in_flight
+            .is_in_flight(LoadKind::Stashes)
+    });
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             let mut state = view.store.snapshot();

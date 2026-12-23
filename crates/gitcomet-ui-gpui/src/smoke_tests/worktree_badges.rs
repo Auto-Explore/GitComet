@@ -352,7 +352,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
 
     publish_worktrees_for_test(&store_for_test, repo_id, vec![]);
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let disappeared = loop {
         sync_view_for_tests(cx, &view);
 
@@ -437,7 +437,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
         }],
     );
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let disappeared = loop {
         sync_view_for_tests(cx, &view);
 
@@ -532,7 +532,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
         }],
     );
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let index = loop {
         sync_view_for_tests(cx, &view);
 
@@ -762,7 +762,7 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
         },
     });
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let disappeared = loop {
         sync_view_for_tests(cx, &view);
         if find_debug_index(cx, "branch_worktree_badge", 64).is_none() {

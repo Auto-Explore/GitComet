@@ -393,7 +393,7 @@ fn commit_file_click_opens_a_renamed_file_from_its_old_path(cx: &mut gpui::TestA
         gpui::Modifiers::default(),
     );
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let target = loop {
         let target = cx.update(|_window, app| {
             view.read(app).store.snapshot().repos[0]

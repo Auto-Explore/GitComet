@@ -730,7 +730,7 @@ fn normalize_store_workdir(path: &Path) -> PathBuf {
 }
 
 pub(super) fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready() {
             return;

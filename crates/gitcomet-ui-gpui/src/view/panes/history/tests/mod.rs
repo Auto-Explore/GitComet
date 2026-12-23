@@ -204,7 +204,7 @@ fn wait_until(
     description: &str,
     ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|window, app| {
             let _ = window.draw(app);

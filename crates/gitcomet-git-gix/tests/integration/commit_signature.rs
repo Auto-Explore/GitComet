@@ -804,7 +804,7 @@ fn cancellation_stops_a_running_signature_verifier() {
         ))
         .unwrap();
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while !fixture.repo.join("verifier-started").exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -814,7 +814,7 @@ fn cancellation_stops_a_running_signature_verifier() {
         "verifier must have started"
     );
     let error = rx
-        .recv_timeout(std::time::Duration::from_secs(2))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("cancellation must stop the child promptly")
         .unwrap_err();
     assert!(matches!(

@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn review_regression_maximized_linux_windows_keep_minimize_and_restore_controls() {
+    fn maximized_linux_windows_keep_minimize_and_restore_controls() {
         assert_eq!(
             resolve_visibility(
                 WindowControlsMode::System,
@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn review_regression_system_mode_preserves_button_side_and_order() {
+    fn system_mode_preserves_button_side_and_order() {
         let close_then_minimize_on_left = WindowButtonLayout {
             left: [
                 Some(WindowButton::Close),

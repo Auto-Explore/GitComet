@@ -723,7 +723,7 @@ async fn saving_keeps_the_caret_and_the_undo_stack(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
-async fn review_regression_moving_a_repository_prompts_before_detaching_dirty_editor_buffers(
+async fn moving_a_repository_prompts_before_detaching_dirty_editor_buffers(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));

@@ -100,20 +100,19 @@ fn an_extension_reveals_a_commit_selected_and_in_view(cx: &mut gpui::TestAppCont
     assert!(cx.debug_bounds("example_review_view").is_some());
 
     reveal(&view, "c150", cx);
-    assert!(
-        cx.debug_bounds("example_review_view").is_none(),
-        "History is shown again"
-    );
+    // The store selects the commit on its worker, then the view follows.
     drain_store_worker(&view, cx);
+    wait_until(cx, "History to be shown again", |cx| {
+        cx.debug_bounds("example_review_view").is_none()
+    });
     let selected = store.snapshot().repos[0]
         .history_state
         .selected_commit
         .clone();
     assert_eq!(selected, Some(CommitId("c150".into())));
-    assert!(
-        cx.debug_bounds("history_row_150").is_some(),
-        "its row is scrolled into view"
-    );
+    wait_until(cx, "its row to be scrolled into view", |cx| {
+        cx.debug_bounds("history_row_150").is_some()
+    });
     assert_eq!(
         store.snapshot().repos[0].history_state.history_scope,
         LogScope::FullReachable,

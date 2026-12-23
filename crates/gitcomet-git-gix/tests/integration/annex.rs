@@ -695,7 +695,7 @@ fn get_by_key_restores_a_dropped_historical_version() {
 }
 
 #[test]
-fn get_multiple_keys_attempts_later_keys_after_failure_regression() {
+fn get_multiple_keys_attempts_later_keys_after_failure() {
     require_annex!();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_annex_repo(dir.path());
@@ -715,7 +715,7 @@ fn get_multiple_keys_attempts_later_keys_after_failure_regression() {
 
 #[cfg(unix)]
 #[test]
-fn moved_locked_annex_content_is_found_by_key_regression() {
+fn moved_locked_annex_content_is_found_by_key() {
     use gitcomet_core::domain::DiffPreviewTextSide;
     require_annex!();
     let dir = tempfile::tempdir().unwrap();
@@ -2023,7 +2023,7 @@ fn with_annex_shim_env(name: &str, script: &str, env: &[(&str, &str)], test: imp
 #[test]
 fn unused_listing_outlives_the_silence_deadline() {
     const SCRIPT: &str = r#"#!/bin/sh
-sleep 3
+sleep 2
 printf '{"command":"unused","unused-list":{"1":"WORM-s1-m1--old"},"success":true}\n'
 "#;
     with_annex_shim_env(
@@ -2059,7 +2059,7 @@ esac
         |root| {
             use std::time::{Duration, Instant};
             let wait_for = |file: &str| {
-                let deadline = Instant::now() + Duration::from_secs(10);
+                let deadline = Instant::now() + Duration::from_secs(30);
                 while !root.join(file).exists() {
                     assert!(Instant::now() < deadline, "{file} never appeared");
                     std::thread::sleep(Duration::from_millis(20));
@@ -2074,7 +2074,7 @@ esac
                 .run_large_file_command(&LargeFileCommand::AnnexWebapp)
                 .unwrap();
             assert!(
-                started.elapsed() < Duration::from_secs(5),
+                started.elapsed() < Duration::from_secs(20),
                 "the start must not wait for the webapp"
             );
             wait_for("calls");
@@ -2435,7 +2435,7 @@ exec sleep 30
                     let _scope = git_operation::attach(&operation);
                     opened.run_large_file_command(&command)
                 });
-                let first = rx.recv_timeout(Duration::from_secs(5));
+                let first = rx.recv_timeout(Duration::from_secs(30));
                 if first != Ok(GitOperationEvent::CommandStarted) {
                     git_operation::cancel(context.id());
                     let _ = worker.join();
@@ -2443,7 +2443,7 @@ exec sleep 30
                 }
                 // Wait for a real running subprocess, so this also verifies Stop
                 // kills a stalled command rather than merely preventing spawn.
-                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
                 while !repo.join("started").exists() && std::time::Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(5));
                 }

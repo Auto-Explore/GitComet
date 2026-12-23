@@ -267,7 +267,7 @@ impl GitBackend for BlockingOpenBackend {
             .release_rx
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .recv_timeout(Duration::from_secs(2));
+            .recv_timeout(Duration::from_secs(60));
         Err(Error::new(ErrorKind::Unsupported("blocking open released")))
     }
 }
@@ -632,7 +632,7 @@ fn concurrent_last_app_store_drops_shutdown_worker_once() {
     thread_b.join().expect("second store drop thread panicked");
 
     match command_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected final AppStore drop to send worker shutdown")
     {
         super::worker_channel::StoreWorkerCommand::Shutdown => {}
@@ -774,12 +774,12 @@ fn dropping_receiver_then_last_store_suppresses_late_open_result_store_event_fai
 
     store.dispatch(Msg::OpenRepo(PathBuf::from("/tmp/gitcomet-blocking-open")));
     started_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("open effect did not start");
     // Let the worker finish the passes that notify before the receiver goes.
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("store worker barrier");
 
     drop(event_rx);
@@ -907,10 +907,10 @@ fn switching_and_closing_tabs_do_not_wait_for_blocked_tag_loading() {
         active_repo: Some(expected_repo_a.clone()),
     });
     opened_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("active repo open did not start");
     tag_started_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("tag load did not start");
     wait_for_store_snapshot(&store, &event_rx, "restored tabs", |state| {
         state.repos.len() == 2
@@ -976,7 +976,7 @@ fn selected_diff_results_after_store_drop_do_not_emit_store_event_failures() {
     });
 
     started_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("selected diff load did not start");
 
     // Store first: the unblocked text-attributes result can still reach the

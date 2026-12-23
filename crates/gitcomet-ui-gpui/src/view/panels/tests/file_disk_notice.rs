@@ -657,9 +657,7 @@ async fn auto_save_flush_keeps_edits_unwritten_while_the_notice_is_up(
 }
 
 #[gpui::test]
-async fn review_regression_auto_saved_repo_move_preserves_disk_conflicts(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn auto_saved_repo_move_preserves_disk_conflicts(cx: &mut gpui::TestAppContext) {
     let (h, cx) = Harness::open(cx, "disk_notice_repo_move", 981, "fn main() {}\n", true);
     h.update_pane(cx, |pane, cx| {
         pane.auto_save_file_edits = true;
@@ -718,7 +716,7 @@ async fn review_regression_auto_saved_repo_move_preserves_disk_conflicts(
 }
 
 #[gpui::test]
-async fn review_regression_auto_saved_repo_move_keeps_stashed_edits_for_explicit_resolution(
+async fn auto_saved_repo_move_keeps_stashed_edits_for_explicit_resolution(
     cx: &mut gpui::TestAppContext,
 ) {
     let (h, cx) = Harness::open(
@@ -778,9 +776,7 @@ async fn review_regression_auto_saved_repo_move_keeps_stashed_edits_for_explicit
 }
 
 #[gpui::test]
-async fn review_regression_auto_saved_repo_move_waits_for_a_nonconflicting_write(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn auto_saved_repo_move_waits_for_a_nonconflicting_write(cx: &mut gpui::TestAppContext) {
     let (h, cx) = Harness::open(
         cx,
         "disk_notice_safe_repo_move",
