@@ -58,7 +58,8 @@ the row. Both stay if the worktree has any of the following.
 - Staged or unstaged changes, untracked files, or **ignored files** such as
   `.env` and build output.
 - A loaded submodule, a lock, or a Git operation in progress.
-- Private refs or a `config.worktree` file with worktree-specific settings.
+- Private refs, worktree-specific settings, a draft commit message or
+  unexpected files in Git's directory for this worktree.
 - A checkout pointing to the branch through a symbolic alias.
 - A missing, unreadable, overlapping or ambiguous checkout.
 - A directory that cannot be removed safely, such as a mount point.

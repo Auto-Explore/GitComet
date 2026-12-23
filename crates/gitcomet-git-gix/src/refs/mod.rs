@@ -505,12 +505,28 @@ impl<'r> RefsView<'r> {
         self.iter(b"refs/tags/")
     }
     pub fn has_worktree_refs(&self) -> Result<bool> {
+        if let Some(private) = &self.private {
+            return Ok(private
+                .refs
+                .keys()
+                .any(|name| !matches!(name.as_slice(), b"HEAD" | b"ORIG_HEAD")));
+        }
         for prefix in WORKTREE_PREFIXES {
             if self.prefixed(prefix)?.next().transpose()?.is_some() {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    pub fn is_worktree_metadata(&self, dir: &std::ffi::OsStr, file: &std::ffi::OsStr) -> bool {
+        match &self.private {
+            Some(stack) => {
+                (dir == "refs" && file == "heads")
+                    || (dir == "reftable" && stack.contains_file(file))
+            }
+            None => dir == "logs" && file == "HEAD",
+        }
     }
 
     pub fn reflog(&self, name: &str, limit: Option<usize>) -> Result<Vec<gix::refs::log::Line>> {
