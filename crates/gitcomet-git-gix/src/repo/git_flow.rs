@@ -1,4 +1,5 @@
 use super::GixRepo;
+use super::bare_lifecycle::HeldFileLock;
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::inputs::{
@@ -69,28 +70,8 @@ impl GixRepo {
         Ok(CommitId(tree.trim().into()))
     }
 
-    pub(super) fn lock_git_flow(&self) -> Result<std::fs::File> {
-        use gitcomet_core::git_flow::run::FlowRefusal;
-        let dir = self
-            .repo()
-            .git_dir()
-            .join(gitcomet_core::identity::current().directory_name());
-        std::fs::create_dir_all(&dir).map_err(|error| io_error(error, &dir))?;
-        let path = dir.join("flow-operation.lock");
-        let guard = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|error| io_error(error, &path))?;
-        guard.try_lock().map_err(|error| match error {
-            std::fs::TryLockError::WouldBlock => {
-                Error::new(ErrorKind::GitFlow(FlowRefusal::OperationBusy))
-            }
-            std::fs::TryLockError::Error(error) => io_error(error, &path),
-        })?;
-        Ok(guard)
+    pub(super) fn lock_git_flow(&self) -> Result<HeldFileLock> {
+        lock_operation(self.repo().git_dir())
     }
 
     pub(super) fn git_flow_inputs_impl(
@@ -273,6 +254,27 @@ fn read_shared_file(path: &Path) -> SharedFlowFile {
     }
 }
 
+fn lock_operation(git_dir: &Path) -> Result<HeldFileLock> {
+    use gitcomet_core::git_flow::run::FlowRefusal;
+    let dir = git_dir.join(gitcomet_core::identity::current().directory_name());
+    std::fs::create_dir_all(&dir).map_err(|error| io_error(error, &dir))?;
+    let path = dir.join("flow-operation.lock");
+    let guard = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|error| io_error(error, &path))?;
+    guard.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => {
+            Error::new(ErrorKind::GitFlow(FlowRefusal::OperationBusy))
+        }
+        std::fs::TryLockError::Error(error) => io_error(error, &path),
+    })?;
+    Ok(HeldFileLock(guard))
+}
+
 /// GitComet's record, beside `MERGE_HEAD` in the worktree's own git directory.
 fn own_operation_path(git_dir: &Path) -> PathBuf {
     git_dir
@@ -298,5 +300,25 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Error::new(ErrorKind::Io(error.kind()))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A child process that is starting holds a copy of every open file for a
+    /// moment. The next command must not take that for a running one.
+    #[test]
+    fn a_finished_command_releases_its_lock_while_a_child_still_holds_the_file() {
+        let git_dir = tempfile::tempdir().unwrap();
+        let held = lock_operation(git_dir.path()).unwrap();
+        let inherited = held.0.try_clone().unwrap();
+        assert!(lock_operation(git_dir.path()).is_err());
+
+        drop(held);
+
+        lock_operation(git_dir.path()).unwrap();
+        drop(inherited);
     }
 }
