@@ -472,6 +472,48 @@ fn commit_details_message_mailto_click_opens_the_web_link_menu(cx: &mut gpui::Te
     );
 }
 
+/// The remotes can load after the message.
+#[gpui::test]
+fn an_issue_number_links_once_the_repositorys_forge_is_known(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = gitcomet_state::model::RepoId(45);
+    show_commit_details_message(
+        cx,
+        &view,
+        repo_id,
+        "/tmp/repo-commit-message-issue",
+        "#12 is fixed",
+    );
+    let link = commit_details_message_link_point(cx);
+    assert!(click_commit_details_link(cx, &view, link, 1).is_none());
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            let mut repo = this.state.repos[0].clone();
+            repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+                name: "origin".into(),
+                url: Some("git@github.com:org/repo.git".into()),
+                default_branch: None,
+            }]));
+            repo.remotes_rev += 1;
+            let next = app_state_with_repo(repo, repo_id);
+            this.store.replace_snapshot_for_test(Arc::clone(&next));
+            push_test_state(this, next, cx);
+        });
+        let _ = window.draw(app);
+    });
+    let popover = click_commit_details_link(cx, &view, link, 1);
+    assert!(
+        matches!(
+            popover,
+            Some(PopoverKind::WebLinkMenu { ref url, .. })
+                if url.as_ref() == "https://github.com/org/repo/issues/12"
+        ),
+        "{popover:?}"
+    );
+}
+
 /// The message that motivated the stricter commit-id rules, end to end: build
 /// ids, a Gerrit change id and URL path segments all used to linkify as commits.
 #[gpui::test]

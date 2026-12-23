@@ -132,7 +132,15 @@ impl DetailsPaneView {
         find_matches: &[std::ops::Range<usize>],
         cx: &mut gpui::Context<Self>,
     ) {
-        let (merged, links) = components::interactive_commit_message(message, theme, max_id_len);
+        let issues = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .map(|repo| self.issue_linkers.get(repo))
+            .unwrap_or_default();
+        let (merged, links) =
+            components::interactive_commit_message(message, theme, max_id_len, &issues);
         let merged = crate::text_runs::overlay_highlights(
             merged,
             find_matches,

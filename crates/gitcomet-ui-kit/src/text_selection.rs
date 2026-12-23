@@ -133,9 +133,11 @@ fn is_ascii_hex(byte: u8) -> bool {
 }
 
 /// What a linkified span of a commit message points at.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MessageLinkKind {
     Url,
+    /// An issue or pull request number, with its address.
+    Reference(String),
     CommitSha,
 }
 
@@ -151,16 +153,31 @@ pub struct MessageLinkRange {
 ///
 /// URLs are found first and claim their whole span, so the hex-looking pieces of
 /// a URL's path — a Gerrit change number, a buildbucket id — never masquerade as
-/// abbreviated commit ids.
-pub fn commit_message_link_ranges(text: &str, max_id_len: usize) -> Vec<MessageLinkRange> {
-    let urls = web_url_ranges(text);
-    let shas = commit_sha_ranges_outside(text, &urls, max_id_len);
-
-    let mut links = Vec::with_capacity(urls.len() + shas.len());
-    links.extend(urls.into_iter().map(|range| MessageLinkRange {
-        range,
-        kind: MessageLinkKind::Url,
-    }));
+/// abbreviated commit ids. `references` are the numbers the caller knows an
+/// address for; they give way to URLs and win over commit ids.
+pub fn commit_message_link_ranges(
+    text: &str,
+    max_id_len: usize,
+    references: Vec<(Range<usize>, String)>,
+) -> Vec<MessageLinkRange> {
+    let mut claimed = web_url_ranges(text);
+    let mut links: Vec<_> = claimed
+        .iter()
+        .map(|range| MessageLinkRange {
+            range: range.clone(),
+            kind: MessageLinkKind::Url,
+        })
+        .collect();
+    for (range, address) in references {
+        if !overlaps_any(range.clone(), &claimed) {
+            claimed.push(range.clone());
+            links.push(MessageLinkRange {
+                range,
+                kind: MessageLinkKind::Reference(address),
+            });
+        }
+    }
+    let shas = commit_sha_ranges_outside(text, &claimed, max_id_len);
     links.extend(shas.into_iter().map(|range| MessageLinkRange {
         range,
         kind: MessageLinkKind::CommitSha,
@@ -435,7 +452,7 @@ Change-Id: I7a5d480873e839444e4e188ffa87f9c635e2fb81
 Reviewed-on: https://chromium-review.googlesource.com/c/chromium/src/+/8186904";
 
     fn spans(text: &str, kind: MessageLinkKind) -> Vec<&str> {
-        commit_message_link_ranges(text, 40)
+        commit_message_link_ranges(text, 40, Vec::new())
             .into_iter()
             .filter(|link| link.kind == kind)
             .map(|link| &text[link.range])
@@ -634,22 +651,22 @@ chrome-mac-7922-1785755104-c2eee60da6765f60eca833b7c5c0d85ddcbc2940-551a1e94b700
     #[test]
     fn message_links_respect_the_repository_hash_width() {
         let id = "a1b2c3d4".repeat(8);
-        assert!(commit_message_link_ranges(&id, 40).is_empty());
-        let ranges = commit_message_link_ranges(&id, 64);
+        assert!(commit_message_link_ranges(&id, 40, Vec::new()).is_empty());
+        let ranges = commit_message_link_ranges(&id, 64, Vec::new());
         assert_eq!(ranges.len(), 1);
         assert_eq!(ranges[0].range, 0..64);
         assert_eq!(ranges[0].kind, MessageLinkKind::CommitSha);
-        assert!(commit_message_link_ranges(&format!("{id}a"), 64).is_empty());
+        assert!(commit_message_link_ranges(&format!("{id}a"), 64, Vec::new()).is_empty());
     }
 
     #[test]
     fn message_links_are_sorted_and_do_not_overlap() {
         let text = "fix deadbee, see https://example.com/c/8186904 and cafebabe1";
-        let links = commit_message_link_ranges(text, 40);
+        let links = commit_message_link_ranges(text, 40, Vec::new());
         assert_eq!(
             links
                 .iter()
-                .map(|link| (&text[link.range.clone()], link.kind))
+                .map(|link| (&text[link.range.clone()], link.kind.clone()))
                 .collect::<Vec<_>>(),
             vec![
                 ("deadbee", MessageLinkKind::CommitSha),
@@ -661,6 +678,28 @@ chrome-mac-7922-1785755104-c2eee60da6765f60eca833b7c5c0d85ddcbc2940-551a1e94b700
             links
                 .windows(2)
                 .all(|pair| pair[0].range.end <= pair[1].range.start)
+        );
+    }
+
+    #[test]
+    fn a_reference_gives_way_to_a_url_and_wins_over_a_commit_id() {
+        let text = "https://example.com/#12 then cab12345 and #3";
+        let reference = |found: &str| {
+            let start = text.find(found).unwrap();
+            (start..start + found.len(), format!("to {found}"))
+        };
+        let references = vec![reference("#12"), reference("cab12345"), reference("#3")];
+        let links = commit_message_link_ranges(text, 40, references);
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| (&text[link.range.clone()], link.kind.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("https://example.com/#12", MessageLinkKind::Url),
+                ("cab12345", MessageLinkKind::Reference("to cab12345".into())),
+                ("#3", MessageLinkKind::Reference("to #3".into())),
+            ]
         );
     }
 }

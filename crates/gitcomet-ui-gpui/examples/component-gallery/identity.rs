@@ -1,6 +1,7 @@
 use crate::preview::{caption, column, input, labeled, popup, row, section};
 use gitcomet_core::{
     annex::parse_key,
+    issue_links::IssueLinker,
     large_files::{LargeFilePointer, LargeFileState},
     lfs::{LfsOid, LfsPointer},
 };
@@ -24,7 +25,8 @@ pub struct Identity {
 impl Identity {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let input = input(TextInputOptions::selectable_multiline(), MESSAGE, cx);
-        let (_, targets) = interactive_commit_message(MESSAGE, AppTheme::current(cx), 40);
+        let (_, targets) =
+            interactive_commit_message(MESSAGE, AppTheme::current(cx), 40, &IssueLinker::default());
         let view = cx.weak_entity();
         let links = cx.new(|_| {
             CommitLinkMenu::with_opener(
@@ -166,7 +168,7 @@ impl Render for Identity {
                 "Repositories",
                 Self::repo_badges(theme, scale, window),
             ));
-        let (styles, _) = interactive_commit_message(MESSAGE, theme, 40);
+        let (styles, _) = interactive_commit_message(MESSAGE, theme, 40, &IssueLinker::default());
         self.input
             .update(cx, |input, cx| input.set_highlights(styles, cx));
         let message = div()

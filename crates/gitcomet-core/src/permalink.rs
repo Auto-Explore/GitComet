@@ -8,6 +8,7 @@
 //! names.
 
 use crate::domain::{Remote, RemoteBranch};
+use crate::issue_links::IssueLink;
 use crate::ssh_config::SshConfig;
 use std::borrow::Cow;
 
@@ -38,6 +39,13 @@ enum ForgeKind {
 struct ForgeWebBase {
     kind: ForgeKind,
     web_root: String,
+}
+
+impl ForgeWebBase {
+    /// The part after the host, e.g. `Auto-Explore/GitComet`.
+    fn repository(&self) -> &str {
+        self.web_root.splitn(4, '/').nth(3).unwrap_or_default()
+    }
 }
 
 /// The remote web links should be based on: `origin` when present, otherwise
@@ -152,6 +160,90 @@ pub fn file_permalink(
             )
         }
     })
+}
+
+/// The issue and pull request references of every remote's forge. A number
+/// without a repository belongs to the parent project of a fork, so to the
+/// remote named `upstream`, or else to the remote commit links use.
+pub fn issue_links(remotes: &[Remote], ssh: &SshConfig) -> Vec<IssueLink> {
+    let base = |remote: &Remote| parse_remote_url(remote.url.as_deref()?, ssh);
+    let own = remotes
+        .iter()
+        .find(|remote| remote.name == "upstream")
+        .and_then(base)
+        .or_else(|| web_base(remotes, ssh));
+    let mut links = own.as_ref().map(bare_references).unwrap_or_default();
+    links.extend(own.iter().flat_map(qualified_references));
+    let others = remotes.iter().filter_map(base);
+    links.extend(others.flat_map(|base| qualified_references(&base)));
+    links
+}
+
+/// References by number alone.
+fn bare_references(base: &ForgeWebBase) -> Vec<IssueLink> {
+    let root = &base.web_root;
+    match base.kind {
+        ForgeKind::GitHub | ForgeKind::Gitea => {
+            vec![IssueLink::new("#", format!("{root}/issues/"))]
+        }
+        ForgeKind::Generic if serves_other_addresses(base.repository()) => Vec::new(),
+        ForgeKind::Generic => vec![IssueLink::new("#", format!("{root}/issues/"))],
+        ForgeKind::GitLab => vec![
+            IssueLink::new("#", format!("{root}/-/issues/")),
+            IssueLink::new("!", format!("{root}/-/merge_requests/")),
+        ],
+        // Most repositories there keep their issues elsewhere, so a plain
+        // `#12` is not Bitbucket's.
+        ForgeKind::Bitbucket => vec![IssueLink::new(
+            "pull request #",
+            format!("{root}/pull-requests/"),
+        )],
+        ForgeKind::AzureDevOps => {
+            let project = root
+                .split_once("/_git/")
+                .map_or(&**root, |(project, _)| project);
+            vec![
+                IssueLink::new("Merged PR ", format!("{root}/pullrequest/")),
+                IssueLink::new("#", format!("{project}/_workitems/edit/")),
+            ]
+        }
+        ForgeKind::CodeCommit => Vec::new(),
+    }
+}
+
+/// References that name the repository, such as `owner/repo#12`.
+fn qualified_references(base: &ForgeWebBase) -> Vec<IssueLink> {
+    let root = &base.web_root;
+    let repository = base.repository();
+    match base.kind {
+        ForgeKind::GitHub | ForgeKind::Gitea => vec![IssueLink::new(
+            format!("{repository}#"),
+            format!("{root}/issues/"),
+        )],
+        ForgeKind::Generic if serves_other_addresses(repository) => Vec::new(),
+        ForgeKind::Generic => vec![
+            IssueLink::new(format!("{repository}#"), format!("{root}/issues/")),
+            // Only GitLab writes this, in its merge commits.
+            IssueLink::new(
+                format!("See merge request {repository}!"),
+                format!("{root}/-/merge_requests/"),
+            ),
+        ],
+        ForgeKind::GitLab => vec![
+            IssueLink::new(format!("{repository}#"), format!("{root}/-/issues/")),
+            IssueLink::new(
+                format!("{repository}!"),
+                format!("{root}/-/merge_requests/"),
+            ),
+        ],
+        ForgeKind::Bitbucket | ForgeKind::AzureDevOps | ForgeKind::CodeCommit => Vec::new(),
+    }
+}
+
+/// Whether the path is one of Bitbucket Server or Azure DevOps Server, whose
+/// addresses are not GitHub's.
+fn serves_other_addresses(repository: &str) -> bool {
+    repository.starts_with("scm/") || repository.split('/').any(|part| part == "_git")
 }
 
 fn web_base(remotes: &[Remote], ssh: &SshConfig) -> Option<ForgeWebBase> {
