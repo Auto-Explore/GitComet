@@ -9,7 +9,7 @@ use gitcomet_core::error::ErrorKind;
 use gitcomet_core::history_find::{HistoryFindQuery, HistoryFindTarget};
 use gitcomet_core::history_index::{HistoryIndex, HistoryProjection};
 use gitcomet_core::text_search::TextSearchOptions;
-use gitcomet_state::history_find::{HistoryFindMsg, HistoryMatchRows};
+use gitcomet_state::history_find::{HistoryFindMsg, HistoryFindState, HistoryMatchRows};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Weak;
@@ -55,6 +55,85 @@ pub(in crate::view) struct HistoryFind {
     #[cfg(test)]
     pub(super) paged_scans: usize,
     _input_subscription: gpui::Subscription,
+}
+
+impl HistoryFind {
+    /// Matches over the indexed list, from the store's scan and what it
+    /// carried over from the list before.
+    fn indexed_matches(
+        &mut self,
+        query: &HistoryFindQuery,
+        graph: &Arc<IndexedGraph>,
+        stashes_rev: u64,
+        results: &HistoryFindState,
+    ) -> Rc<FindMatches> {
+        let projection = &graph.projection;
+        let started = results.is_for(query, &projection.index, stashes_rev);
+        if started && (results.done || results.error.is_some()) {
+            self.carried = None;
+        }
+        let carried = self
+            .carried
+            .as_ref()
+            .filter(|carried| {
+                carried.query == *query
+                    && carried.stashes_rev == stashes_rev
+                    && carried.graph == FindIdentity::from(graph)
+            })
+            .map(|carried| Rc::clone(&carried.matches));
+        // Searching changed lines takes long, so what it finds is shown at
+        // once, above the carried answer for the rows it has not reached.
+        let joins = started && self.target == HistoryFindTarget::ChangedLines;
+        if let Some(carried) = &carried
+            && !joins
+        {
+            return Rc::clone(carried);
+        }
+        if !started {
+            return Rc::new(FindMatches {
+                pending: true,
+                ..FindMatches::default()
+            });
+        }
+        let key = FindMatchesKey::Indexed {
+            revision: results.rev,
+            stashes_rev,
+            graph: graph.into(),
+        };
+        if let Some((cached, matches)) = &self.matches
+            && *cached == key
+        {
+            return matches.clone();
+        }
+        let matches = Rc::new(FindMatches {
+            visible: match carried {
+                Some(carried) => VisibleRows::Local(
+                    results
+                        .visible
+                        .iter()
+                        .chain(carried.visible.iter_from(results.searched_to))
+                        .collect(),
+                ),
+                None => VisibleRows::Indexed(results.visible.clone()),
+            },
+            complete: results.done || results.error.is_some(),
+            failed: results.error.as_ref().map(|error| match error.kind() {
+                ErrorKind::MissingObject => FindFailure::MissingContents,
+                _ => FindFailure::Other,
+            }),
+            pending: false,
+            searched_to: results.searched_to,
+        });
+        if self.target == HistoryFindTarget::ChangedLines {
+            self.lines.update(ChangedLineAnswer {
+                generation: results.generation(),
+                projection: projection.clone(),
+                matches: matches.clone(),
+            });
+        }
+        self.matches = Some((key, matches.clone()));
+        matches
+    }
 }
 
 /// A weak identity reserves the allocation's address without retaining its data.
@@ -207,6 +286,10 @@ impl VisibleRows {
             .iter()
             .copied()
             .chain(indexed.into_iter().flat_map(HistoryMatchRows::iter))
+    }
+
+    fn iter_from(&self, first: usize) -> impl Iterator<Item = usize> + '_ {
+        self.iter().skip_while(move |&row| row < first)
     }
 
     fn partition_point(&self, before: impl Fn(usize) -> bool) -> usize {
@@ -718,62 +801,12 @@ impl HistoryView {
             .clone()
             .filter(|shown| shown.key.repo_id == repo_id)
         {
-            let projection = &shown.graph.projection;
-            let results = &repo.history_state.find;
-            let find = self.find.as_mut()?;
-            // Searching changed lines takes long: what it finds past the
-            // carried answer is shown before it is done.
-            let caught_up = find.target == HistoryFindTarget::ChangedLines
-                && find
-                    .carried
-                    .as_ref()
-                    .is_some_and(|carried| results.searched_to >= carried.matches.searched_to);
-            let answered = results.is_for(&query, &projection.index, shown.key.stashes_rev)
-                && (results.done || results.error.is_some() || caught_up);
-            if answered {
-                find.carried = None;
-            } else if let Some(carried) = find.carried.as_ref().filter(|carried| {
-                carried.query == query
-                    && carried.stashes_rev == shown.key.stashes_rev
-                    && carried.graph == FindIdentity::from(&shown.graph)
-            }) {
-                return Some(Rc::clone(&carried.matches));
-            }
-            if !results.is_for(&query, &projection.index, shown.key.stashes_rev) {
-                return Some(Rc::new(FindMatches {
-                    pending: true,
-                    ..FindMatches::default()
-                }));
-            }
-            let key = FindMatchesKey::Indexed {
-                revision: results.rev,
-                stashes_rev: shown.key.stashes_rev,
-                graph: (&shown.graph).into(),
-            };
-            if let Some((cached, matches)) = &find.matches
-                && *cached == key
-            {
-                return Some(matches.clone());
-            }
-            let matches = Rc::new(FindMatches {
-                visible: VisibleRows::Indexed(results.visible.clone()),
-                complete: results.done || results.error.is_some(),
-                failed: results.error.as_ref().map(|error| match error.kind() {
-                    ErrorKind::MissingObject => FindFailure::MissingContents,
-                    _ => FindFailure::Other,
-                }),
-                pending: false,
-                searched_to: results.searched_to,
-            });
-            if find.target == HistoryFindTarget::ChangedLines {
-                find.lines.update(ChangedLineAnswer {
-                    generation: results.generation(),
-                    projection: projection.clone(),
-                    matches: matches.clone(),
-                });
-            }
-            find.matches = Some((key, matches.clone()));
-            return Some(matches);
+            return Some(self.find.as_mut()?.indexed_matches(
+                &query,
+                &shown.graph,
+                shown.key.stashes_rev,
+                &repo.history_state.find,
+            ));
         }
 
         // Rendering the bar asks for both status and navigation before
@@ -786,14 +819,20 @@ impl HistoryView {
             .history_cache
             .as_ref()
             .filter(|cache| cache.base.request.repo_id == repo_id)?;
-        let index_is_coming =
-            repo.history_state.log_snapshot.is_some() && repo.history_state.indexed.error.is_none();
+        let history = &repo.history_state;
+        let index_is_coming = history.log_snapshot.is_some() && history.indexed.error.is_none();
         if query.target() == HistoryFindTarget::ChangedLines {
-            // The loaded page alone would answer for too few commits.
+            // The loaded page alone would answer for too few commits. While
+            // another history loads, both a missing snapshot and an index
+            // error are the last one's.
+            let failed = !matches!(history.log, Loadable::Loading)
+                && (history.log_snapshot.is_none()
+                    || history.indexed.error.is_some()
+                        && history.indexed.requested == history.log_snapshot);
             return Some(Rc::new(FindMatches {
-                pending: index_is_coming,
-                complete: !index_is_coming,
-                failed: (!index_is_coming).then_some(FindFailure::Other),
+                pending: !failed,
+                complete: failed,
+                failed: failed.then_some(FindFailure::Other),
                 ..FindMatches::default()
             }));
         }
@@ -867,16 +906,23 @@ impl HistoryView {
             return;
         }
         let old_identity = FindIdentity::from(old);
+        // The bar's own answer can already have more than the carried one.
         let answer = find
-            .carried
+            .matches
             .as_ref()
-            .filter(|carried| carried.query == query && carried.stashes_rev == stashes_rev && carried.graph == old_identity)
-            .map(|carried| Rc::clone(&carried.matches))
+            .filter(|(key, _)| {
+                matches!(key, FindMatchesKey::Indexed { graph, stashes_rev: revision, .. } if *graph == old_identity && *revision == stashes_rev)
+            })
+            .map(|(_, matches)| Rc::clone(matches))
             .or_else(|| {
-                find.matches.as_ref().and_then(|(key, matches)| {
-                    matches!(key, FindMatchesKey::Indexed { graph, stashes_rev: revision, .. } if *graph == old_identity && *revision == stashes_rev)
-                        .then(|| Rc::clone(matches))
-                })
+                find.carried
+                    .as_ref()
+                    .filter(|carried| {
+                        carried.query == query
+                            && carried.stashes_rev == stashes_rev
+                            && carried.graph == old_identity
+                    })
+                    .map(|carried| Rc::clone(&carried.matches))
             })
             .filter(|matches| {
                 !matches.pending
@@ -902,7 +948,6 @@ impl HistoryView {
                 // New commits have not been searched yet.
                 matches: Rc::new(FindMatches {
                     visible: VisibleRows::Local(visible),
-                    searched_to: answer.searched_to,
                     ..FindMatches::default()
                 }),
             }
@@ -1170,7 +1215,7 @@ impl HistoryView {
                 this.set_history_find_toggles(options, target, window, cx);
             })
             // For either search, so the toggle stays under the pointer.
-            .wide_label(true)
+            .label_slot(components::MatchLabelSlot::Progress)
             .status_tooltip(self.history_find_status_tooltip())
             .navigation(can_step, |this, forward, window, cx| {
                 this.history_find_step(forward, cx);

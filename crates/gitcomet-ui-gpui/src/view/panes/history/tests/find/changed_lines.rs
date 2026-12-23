@@ -174,6 +174,39 @@ fn a_refreshed_history_keeps_the_answers_by_commit(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+fn new_commits_are_answered_while_the_rest_keeps_its_answer(cx: &mut gpui::TestAppContext) {
+    let (index, commits) = dense_index(200, false);
+    let (view, store, cx, backend) = mount_indexed_find_history(cx, ScanMode::Hold, index, commits);
+    open_and_find_lines(cx, &view, &store, "needle");
+    report_matches(cx, &view, &store, &[8, 150], true);
+    // Ids count up from the oldest commit.
+    let first_match = indexed_find_id(INDEXED_ROWS - (200 - 8));
+    wait_for_selection(cx, &view, &store, &first_match);
+
+    let (fetched, commits) = dense_index(204, false);
+    *backend.0.commits.write().unwrap() = commits;
+    show_index(cx, &view, &store, &fetched);
+    assert_eq!(find_label(cx, &view), "1/2+, 0% searched");
+    report_lines(cx, &view, &store, &[2], 4);
+    assert_eq!(find_matches(cx, &view), [2, 12, 154]);
+    assert_eq!(find_label(cx, &view), "2/3+, 1% searched");
+    let dimmed = indexed_dimmed_rows(cx, &view, 0..6);
+    assert_eq!(dimmed, [0, 1, 3, 4, 5]);
+
+    // Another fetch before the scan ends.
+    let (fetched, commits) = dense_index(206, false);
+    *backend.0.commits.write().unwrap() = commits;
+    show_index(cx, &view, &store, &fetched);
+    assert_eq!(find_matches(cx, &view), [4, 14, 156]);
+    report_lines(cx, &view, &store, &[4], 100);
+    assert_eq!(
+        find_matches(cx, &view),
+        [4, 156],
+        "a row the scan passed has its own answer"
+    );
+}
+
+#[gpui::test]
 fn unread_file_contents_are_told_apart_from_a_failed_search(cx: &mut gpui::TestAppContext) {
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     open_and_find_lines(cx, &view, &store, "fix");
@@ -220,4 +253,50 @@ fn changed_lines_wait_for_the_index(cx: &mut gpui::TestAppContext) {
 
     click(cx, CHANGED_LINES);
     assert_eq!(find_matches(cx, &view), [0, 2, 4]);
+}
+
+/// Another mode, focus or author keeps the old page on screen while its log
+/// loads, without a snapshot and with the last index's error.
+#[gpui::test]
+fn changed_lines_wait_for_another_history_to_load(cx: &mut gpui::TestAppContext) {
+    let mut repo = find_fixture_repo(find_fixture_commits());
+    repo.history_state.indexed.error = Some("index failed".into());
+    let (view, store, cx) = mount_find_fixture(cx, repo);
+    open_find_with_shortcut(cx, &view);
+    click(cx, CHANGED_LINES);
+    type_query(cx, "fix");
+    assert_eq!(find_status(cx, &view), QuickSearchStatus::Failed);
+
+    let show = |cx: &mut gpui::VisualTestContext, change: fn(&mut RepoState)| {
+        let mut state = (*store.snapshot()).clone();
+        change(&mut state.repos[0]);
+        store.replace_snapshot_for_test(Arc::new(state));
+        sync_view_with_store(cx, &view);
+        draw_and_park(cx);
+        find_status(cx, &view)
+    };
+    let loading = show(cx, |repo| {
+        let Loadable::Ready(page) = &repo.history_state.log else {
+            panic!("the fixture has a page");
+        };
+        repo.history_state.retained_log_while_loading = Some(Arc::clone(page));
+        repo.history_state.log = Loadable::Loading;
+        repo.history_state.log_rev += 1;
+    });
+    assert_eq!(loading, QuickSearchStatus::Searching);
+    let loaded = show(cx, |repo| {
+        let page = repo
+            .history_state
+            .retained_log_while_loading
+            .take()
+            .unwrap();
+        repo.history_state.log = Loadable::Ready(page);
+        repo.history_state.log_rev += 1;
+        repo.history_state.log_snapshot = Some(HistorySnapshot("another".into()));
+    });
+    assert_eq!(
+        loaded,
+        QuickSearchStatus::Searching,
+        "the error is the last index's"
+    );
 }

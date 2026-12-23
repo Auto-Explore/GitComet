@@ -91,16 +91,7 @@ impl GixRepo {
         query: &HistoryFindQuery,
         cancellation: &CancellationToken,
     ) -> Box<dyn ChangedLineSearch + '_> {
-        Box::new(Search {
-            owner: self,
-            query: query.clone(),
-            cancellation: cancellation.clone(),
-            reader: None,
-            read_bytes: 0,
-            memo: Memo::default(),
-            tree_diff: Default::default(),
-            blob: Vec::new(),
-        })
+        Box::new(Search::new(self, query, cancellation))
     }
 }
 
@@ -119,7 +110,24 @@ impl ChangedLineSearch for Search<'_> {
     }
 }
 
-impl Search<'_> {
+impl<'repo> Search<'repo> {
+    fn new(
+        owner: &'repo GixRepo,
+        query: &HistoryFindQuery,
+        cancellation: &CancellationToken,
+    ) -> Self {
+        Self {
+            owner,
+            query: query.clone(),
+            cancellation: cancellation.clone(),
+            reader: None,
+            read_bytes: 0,
+            memo: Memo::default(),
+            tree_diff: Default::default(),
+            blob: Vec::new(),
+        }
+    }
+
     fn take_reader(&mut self) -> Result<gix::Repository> {
         if self.read_bytes < READER_MAX_BYTES
             && let Some(repo) = self.reader.take()
@@ -330,21 +338,24 @@ fn matching_lines(
     query: &HistoryFindQuery,
     cancellation: &CancellationToken,
 ) -> Result<MatchingLines> {
-    let (text, encoding) = match std::str::from_utf8(bytes) {
-        Ok(_) if commit_stats_looks_binary(bytes) => return Ok(None),
-        Ok(text) => (std::borrow::Cow::Borrowed(text), None),
-        Err(_) => {
-            let decoded = decode_bytes(
-                bytes,
-                SideKind::GitInternal,
-                &TextAttributes::default(),
-                None,
-            );
-            if decoded.format.binary {
-                return Ok(None);
-            }
-            (decoded.text, Some(decoded.format.format.encoding))
+    let has_nul = commit_stats_looks_binary(bytes);
+    let plain = std::str::from_utf8(bytes)
+        .ok()
+        .filter(|text| !has_nul && !text.starts_with('\u{feff}'));
+    let (text, encoding) = if let Some(text) = plain {
+        (std::borrow::Cow::Borrowed(text), None)
+    } else {
+        let decoded = decode_bytes(
+            bytes,
+            SideKind::GitInternal,
+            &TextAttributes::default(),
+            None,
+        );
+        let encoding = decoded.format.format.encoding;
+        if decoded.format.binary || has_nul && encoding.is_ascii_compatible() {
+            return Ok(None);
         }
+        (decoded.text, Some(encoding))
     };
     // The file's own bytes: what is shown for them can be the same for two
     // different lines, and can differ when the encoding is guessed again.
@@ -468,6 +479,9 @@ fn backend_error(action: &str, error: impl std::fmt::Display) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::open_repo;
+    use gitcomet_core::test_support::git_tool::run_git;
+    use gitcomet_core::text_search::TextSearchOptions;
 
     fn id(byte: u8) -> gix::ObjectId {
         gix::ObjectId::from([byte; 20])
@@ -511,5 +525,47 @@ mod tests {
             .map(|change| change.path.to_string())
             .collect();
         assert_eq!(left, ["copy", "edited", "gone"]);
+    }
+
+    /// A commit can change thousands of files and a file can be long, so a
+    /// search does not only stop between two commits.
+    #[test]
+    fn a_cancelled_search_stops_within_a_commit_and_within_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        run_git(dir.path(), &["init", "-q", "."]);
+        std::fs::write(dir.path().join("a"), "needle\n").unwrap();
+        run_git(dir.path(), &["add", "a"]);
+        let author = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+        run_git(
+            dir.path(),
+            &[&author[..], &["commit", "-q", "-m", "first"]].concat(),
+        );
+        let owner = open_repo(dir.path());
+        let token = CancellationToken::new();
+        let query = |regex| {
+            let options = TextSearchOptions {
+                regex,
+                ..TextSearchOptions::default()
+            };
+            HistoryFindQuery::new("needle", options).unwrap()
+        };
+        let mut search = Search::new(&owner, &query(false), &token);
+        let repo = search.take_reader().unwrap();
+        let tree = repo.head_commit().unwrap().tree().unwrap();
+        let empty = repo.empty_tree();
+        assert!(search.tree_matches(&repo, &empty, &tree, &[]).unwrap());
+
+        token.cancel();
+        let kind = |error: Error| error.kind().clone();
+        let between_files = search.tree_matches(&repo, &empty, &tree, &[]);
+        assert!(matches!(
+            kind(between_files.unwrap_err()),
+            ErrorKind::Cancelled
+        ));
+        let between_lines = matching_lines(b"needle\n", &query(true), &token);
+        assert!(matches!(
+            kind(between_lines.unwrap_err()),
+            ErrorKind::Cancelled
+        ));
     }
 }
