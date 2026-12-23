@@ -316,12 +316,9 @@ fn pending_failures(pending: &DiffSessionLoads, error: &Error) -> Vec<DiffSessio
     contents
 }
 
-fn reduce_event(
-    state: &mut AppState,
-    event: Event,
-    stream_owner: Option<StreamOwner>,
-) -> Vec<Effect> {
-    let requires_worktree = match &event {
+/// The repository whose working tree `event` reads or writes, if it needs one.
+fn worktree_repo(state: &AppState, event: &Event) -> Option<RepoId> {
+    match event {
         Event::Open {
             target:
                 DiffTarget::WorkingTree {
@@ -375,8 +372,17 @@ fn reduce_event(
         | Event::CloseChanges { .. }
         | Event::ChangesLoaded { .. }
         | Event::Loaded { .. } => None,
-    };
-    if requires_worktree.is_some_and(|repo_id| super::refuse_bare_worktree_action(state, repo_id)) {
+    }
+}
+
+fn reduce_event(
+    state: &mut AppState,
+    event: Event,
+    stream_owner: Option<StreamOwner>,
+) -> Vec<Effect> {
+    if worktree_repo(state, &event)
+        .is_some_and(|repo_id| super::refuse_bare_worktree_action(state, repo_id))
+    {
         return Vec::new();
     }
     match event {
@@ -388,46 +394,7 @@ fn reduce_event(
             target,
             request,
         } => with_repo(state, repo_id, lifetime, |repo| {
-            let (repo_id, lifetime) = (repo.id, repo.lifetime());
-            // Opening clears content preview, so the side is known up front
-            // and the first load already reads it.
-            let side = session_side(repo, &target, false);
-            let selected_override = stream_file_override(repo, &target)
-                .filter(|_| stream_owner == Some(StreamOwner::Selection));
-            let sessions = Arc::make_mut(&mut repo.diff_sessions);
-            let session = sessions
-                .entry(view)
-                .and_modify(|session| {
-                    if session.target.file_path() != target.file_path() {
-                        session.encoding = None;
-                        session.text_override = None;
-                        session.text_override_rev = session.text_override_rev.wrapping_add(1);
-                    }
-                    session.content_preview = false;
-                    session.content_image_target = None;
-                    session.edit_mode = false;
-                    session.edit_return_view = None;
-                    session.target = target.clone();
-                    session.diff_state.diff_target = Some(target.clone());
-                    session.diff_state.diff_target_rev =
-                        session.diff_state.diff_target_rev.wrapping_add(1);
-                    session.blame = Loadable::NotLoaded;
-                    session.stream_owner = stream_owner;
-                })
-                .or_insert_with(|| {
-                    let mut session = DiffSession::new(target);
-                    session.stream_owner = stream_owner;
-                    if let Some(open) = selected_override {
-                        session.encoding = open.value.encoding;
-                        session.diff_state.text_override = Some(open);
-                    }
-                    session
-                });
-            if request.is_some() {
-                session.open_request = request;
-            }
-            session.diff_state.one_sided_side = side;
-            load(repo_id, lifetime, view, session)
+            open_session(repo, view, target, request, stream_owner)
         }),
         Event::Clear {
             repo_id,
@@ -649,6 +616,54 @@ fn reduce_event(
             finish_load(repo_id, lifetime, view, session, cancelled)
         }),
     }
+}
+
+fn open_session(
+    repo: &mut RepoState,
+    view: DiffViewId,
+    target: DiffTarget,
+    request: Option<u64>,
+    stream_owner: Option<StreamOwner>,
+) -> Vec<Effect> {
+    let (repo_id, lifetime) = (repo.id, repo.lifetime());
+    // Opening clears content preview, so the side is known up front
+    // and the first load already reads it.
+    let side = session_side(repo, &target, false);
+    let selected_override = stream_file_override(repo, &target)
+        .filter(|_| stream_owner == Some(StreamOwner::Selection));
+    let sessions = Arc::make_mut(&mut repo.diff_sessions);
+    let session = sessions
+        .entry(view)
+        .and_modify(|session| {
+            if session.target.file_path() != target.file_path() {
+                session.encoding = None;
+                session.text_override = None;
+                session.text_override_rev = session.text_override_rev.wrapping_add(1);
+            }
+            session.content_preview = false;
+            session.content_image_target = None;
+            session.edit_mode = false;
+            session.edit_return_view = None;
+            session.target = target.clone();
+            session.diff_state.diff_target = Some(target.clone());
+            session.diff_state.diff_target_rev = session.diff_state.diff_target_rev.wrapping_add(1);
+            session.blame = Loadable::NotLoaded;
+            session.stream_owner = stream_owner;
+        })
+        .or_insert_with(|| {
+            let mut session = DiffSession::new(target);
+            session.stream_owner = stream_owner;
+            if let Some(open) = selected_override {
+                session.encoding = open.value.encoding;
+                session.diff_state.text_override = Some(open);
+            }
+            session
+        });
+    if request.is_some() {
+        session.open_request = request;
+    }
+    session.diff_state.one_sided_side = side;
+    load(repo_id, lifetime, view, session)
 }
 
 fn set_session_text_override(
