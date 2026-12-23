@@ -97,3 +97,27 @@ fn committed_ancestors_in_the_reflogs_do_not_block_safe_deletion() {
         assert!(!exists(w, "topic"));
     });
 }
+
+#[test]
+fn the_worktrees_other_private_root_refs_survive_cleanup() {
+    on_each_backend(|f| {
+        let w = &f.work;
+        run_git(w, &["branch", "topic"]);
+        let tree = worktree(f, "topic");
+        let selected = targets(&list(w));
+        let lost = git_stdout(&tree, &["commit-tree", "HEAD^{tree}", "-m", "saved"]);
+        run_git(&tree, &["update-ref", "SAVED_HEAD", &lost]);
+        assert!(
+            !git_output(w, &["rev-parse", "--verify", "SAVED_HEAD"])
+                .status
+                .success()
+        );
+
+        let shown = row(&list(w), "topic");
+        let outcomes = clean_up(w, &selected);
+
+        assert!(exists(w, "topic") && tree.is_dir(), "{outcomes:?}");
+        assert!(!shown.can_delete(), "{shown:?}");
+        assert_eq!(git_stdout(&tree, &["rev-parse", "SAVED_HEAD"]), lost);
+    });
+}

@@ -367,3 +367,34 @@ fn sha256_cleanup_preserves_ignored_files_and_then_removes_a_verified_clean_chec
         assert_eq!(git_stdout(w, &["rev-parse", "main"]), selected.tip.as_ref());
     }
 }
+
+fn preserve_private_file(name: &str) {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let tree = worktree(&f, "topic");
+    let selected = targets(&list(w));
+    let private = PathBuf::from(git_stdout(&tree, &["rev-parse", "--absolute-git-dir"]));
+    let file = private.join(name);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "unfinished work").unwrap();
+    assert!(git_stdout(&tree, &["status", "--porcelain", "--ignored"]).is_empty());
+
+    let shown = row(&list(w), "topic");
+    let outcomes = clean_up(w, &selected);
+
+    assert!(exists(w, "topic") && tree.is_dir(), "{name}: {outcomes:?}");
+    assert!(!shown.can_delete(), "{shown:?}");
+    assert_eq!(fs::read_to_string(file).unwrap(), "unfinished work");
+}
+
+#[test]
+fn an_unrecognized_private_file_is_never_discarded() {
+    preserve_private_file("info/notes");
+    preserve_private_file("logs/saved");
+}
+
+#[test]
+fn an_uncommitted_message_is_never_discarded() {
+    preserve_private_file("COMMIT_EDITMSG");
+}

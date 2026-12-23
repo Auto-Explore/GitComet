@@ -100,6 +100,38 @@ fn registration(
     Ok((!matched).then_some(CleanupBlocker::Unreadable))
 }
 
+fn has_private_data(dir: &Path, refs: &crate::refs::RefsView<'_>, message: &[u8]) -> Result<bool> {
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let name = item.file_name();
+        let kind = item.file_type()?;
+        if kind.is_file() {
+            match name.to_str() {
+                Some("HEAD" | "ORIG_HEAD" | "commondir" | "gitdir" | "index") => {}
+                Some("COMMIT_EDITMSG")
+                    if item.metadata()?.len() == message.len() as u64
+                        && fs::read(item.path())? == message => {}
+                _ => return Ok(true),
+            }
+            continue;
+        }
+        if !kind.is_dir()
+            || !matches!(name.to_str(), Some("refs" | "logs" | "reftable"))
+            || !removable_directory(&item.path())
+        {
+            return Ok(true);
+        }
+        for file in fs::read_dir(item.path())? {
+            let file = file?;
+            if !file.file_type()?.is_file() || !refs.is_worktree_metadata(&name, &file.file_name())
+            {
+                return Ok(true);
+            }
+        }
+    }
+    refs.has_worktree_refs()
+}
+
 fn blob_id(hash: gix::hash::Kind, stream: &mut dyn Read, len: u64) -> Result<gix::ObjectId> {
     gix::objs::compute_stream_hash(
         hash,
@@ -282,18 +314,18 @@ impl GixRepo {
         {
             return Ok(Some(CleanupBlocker::Operation));
         }
-        if linked.git_dir().join("config.worktree").try_exists()? || refs.has_worktree_refs()? {
-            return Ok(Some(CleanupBlocker::PrivateData));
-        }
         let id = object_id_from_commit_id(tip, linked.object_hash())
             .ok_or_else(|| failure("invalid branch tip"))?;
-        if !super::retention::reflog_retained(&linked, &refs, "HEAD", id)? {
+        let commit = linked.find_commit(id).map_err(failure)?;
+        if has_private_data(
+            linked.git_dir(),
+            &refs,
+            commit.message_raw().map_err(failure)?,
+        )? || !super::retention::reflog_retained(&linked, &refs, "HEAD", id)?
+        {
             return Ok(Some(CleanupBlocker::PrivateData));
         }
-        let tree = linked
-            .find_commit(id)
-            .and_then(|commit| commit.tree_id())
-            .map_err(failure)?;
+        let tree = commit.tree_id().map_err(failure)?;
         let committed = linked.index_from_tree(&tree).map_err(failure)?;
         let index = linked.open_index().map_err(failure)?;
         if committed.entries().len() != index.entries().len()
