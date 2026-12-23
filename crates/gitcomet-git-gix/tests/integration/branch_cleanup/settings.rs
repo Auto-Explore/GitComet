@@ -63,6 +63,42 @@ fn included_upstreams_stay_linked_and_the_failure_is_reported() {
 }
 
 #[test]
+fn a_recreated_branch_keeps_its_new_settings() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let selected = targets(&list(w));
+    fs::create_dir_all(w.join(".git/hooks")).unwrap();
+    gitcomet_core::test_support::script::install_hook(
+        w,
+        "reference-transaction",
+        r#"#!/bin/sh
+if test "$1" = committed && grep -q 'refs/heads/topic$'; then
+    git -c core.hooksPath=no-hooks branch topic main
+    git config branch.topic.description recreated
+    git config gitflow.branch.topic.base main
+fi
+"#,
+    );
+
+    let outcomes = clean_up(w, &selected);
+
+    assert!(exists(w, "topic"), "{outcomes:?}");
+    assert_eq!(
+        git_stdout(w, &["config", "branch.topic.description"]),
+        "recreated"
+    );
+    assert_eq!(
+        git_stdout(w, &["config", "gitflow.branch.topic.base"]),
+        "main"
+    );
+    assert!(matches!(
+        outcomes[0].result,
+        BranchCleanupResult::SettingsLeft(_)
+    ));
+}
+
+#[test]
 fn pruning_one_upstream_preserves_a_second_merge_destination() {
     let f = fixture();
     let w = &f.work;

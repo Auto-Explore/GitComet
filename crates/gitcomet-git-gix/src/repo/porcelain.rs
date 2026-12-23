@@ -226,28 +226,38 @@ fn delete_local_branch_ref_and_config(repo: &gix::Repository, name: &str) -> Res
             "error: branch '{name}' not found"
         )));
     }
-    delete_local_branch_config_section(repo, name, LocalConfigEditPolicy::BestEffortCleanup)
+    edit_local_config_with_policy(repo, LocalConfigEditPolicy::BestEffortCleanup, |config| {
+        Ok(remove_branch_section(config, name))
+    })
 }
 
 pub(super) fn remove_cleanup_settings(repo: &gix::Repository, name: &str) -> Result<()> {
-    delete_local_branch_config_section(repo, name, LocalConfigEditPolicy::Required)
-}
-
-fn delete_local_branch_config_section(
-    repo: &gix::Repository,
-    branch: &str,
-    policy: LocalConfigEditPolicy,
-) -> Result<()> {
-    edit_local_config_with_policy(repo, policy, |config| {
-        let mut removed = false;
-        while config
-            .remove_section("branch", Some(branch.into()))
+    edit_local_config_strict(repo, |config| {
+        if crate::refs::view(repo)?
+            .find_exact(local_branch_ref_name(name))?
             .is_some()
         {
-            removed = true;
+            return Err(crate::refs::failure(
+                "a branch with that name was recreated",
+            ));
+        }
+        let mut removed = remove_branch_section(config, name);
+        for key in gitcomet_core::git_flow::branch_keys::branch_keys(name) {
+            removed |= super::git_flow::remove_values(config, &key);
         }
         Ok(removed)
     })
+}
+
+fn remove_branch_section(config: &mut gix::config::File, branch: &str) -> bool {
+    let mut removed = false;
+    while config
+        .remove_section("branch", Some(branch.into()))
+        .is_some()
+    {
+        removed = true;
+    }
+    removed
 }
 
 /// Drop `branch.<name>.remote` and `.merge` so the branch tracks nothing.

@@ -7,7 +7,7 @@ use crate::git_flow::inputs::{BASE, GIT_TRUE, GitFlowInputs, MANAGED};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::services::{CancellationToken, GitRepository, Result};
 
-fn branch_keys(branch: &str) -> [FlowKey; 2] {
+pub fn branch_keys(branch: &str) -> [FlowKey; 2] {
     [
         FlowKey::branch(branch, BASE),
         FlowKey::worktree(branch, MANAGED),
