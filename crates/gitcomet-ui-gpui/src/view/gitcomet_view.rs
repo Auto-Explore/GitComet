@@ -226,6 +226,9 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
         // Both are scrim-backed modals over the same overlay layer, so opening
         // one on top of the other stacks two scrims and leaves the lower one
         // behind when the upper is dismissed. Closing first also means the
@@ -421,6 +424,9 @@ impl GitCometView {
     }
 
     pub(super) fn open_reveal_commit(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
         // See `open_command_palette`: two stacked modal scrims are never right.
         if self.command_palette_open {
             self.close_command_palette(window, cx);

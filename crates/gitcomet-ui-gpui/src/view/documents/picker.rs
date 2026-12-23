@@ -176,7 +176,7 @@ impl DocumentPicker {
         cx.notify();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    pub(in crate::view) fn close(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         if !self.open {
             return;
         }

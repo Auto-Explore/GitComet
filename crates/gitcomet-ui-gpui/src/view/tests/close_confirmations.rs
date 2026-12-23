@@ -273,6 +273,54 @@ fn a_prompt_arriving_under_a_close_confirmation_opens_after_it(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn two_prompts_queued_during_a_close_each_wait_for_an_answer(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_window(cx);
+    let [_, terminal, _, _] = confirmations(cx);
+    queue(&view, &terminal, cx);
+    let mut state = one_repo_state(Some(unpushed_prompt()));
+    Arc::make_mut(&mut state).branch_exists_prompt =
+        Some(gitcomet_state::model::BranchExistsPromptState {
+            repo_id: REPO,
+            name: "feature".into(),
+            target: "HEAD".into(),
+            operation: gitcomet_state::model::BranchExistsPromptOperation::CreateBranch,
+        });
+    push_state(&view, state, cx);
+    assert_eq!(open_kind(&view, cx), Some(terminal));
+    close_popover(&view, cx);
+    test_support::redraw(cx);
+    assert!(matches!(
+        open_kind(&view, cx),
+        Some(PopoverKind::BranchExistsPrompt { .. })
+    ));
+    close_popover(&view, cx);
+    assert_eq!(
+        open_kind(&view, cx),
+        Some(PopoverKind::UnpushedSubmodulesConfirm(unpushed_prompt()))
+    );
+}
+
+#[gpui::test]
+fn a_trust_check_finished_behind_a_close_does_not_open_a_stale_spinner(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_state::model::{SubmoduleTrustCheckOperation, SubmoduleTrustCheckState};
+    let (view, cx) = open_window(cx);
+    let [_, terminal, _, _] = confirmations(cx);
+    queue(&view, &terminal, cx);
+    let mut state = one_repo_state(None);
+    Arc::make_mut(&mut state).submodule_trust_check_pending = Some(SubmoduleTrustCheckState {
+        repo_id: REPO,
+        operation: SubmoduleTrustCheckOperation::Update,
+    });
+    push_state(&view, state, cx);
+    push_state(&view, one_repo_state(None), cx);
+    assert_eq!(open_kind(&view, cx), Some(terminal));
+    close_popover(&view, cx);
+    assert_eq!(open_kind(&view, cx), None);
+}
+
+#[gpui::test]
 fn a_queued_close_confirmation_holds_back_a_prompt_of_the_same_render(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -352,6 +400,37 @@ fn a_chord_opened_popover_does_not_replace_a_close_confirmation(cx: &mut gpui::T
         assert_eq!(open_kind(&view, cx).as_ref(), Some(&kind));
         close_popover(&view, cx);
     }
+}
+
+#[gpui::test]
+fn a_close_confirmation_keeps_keyboard_focus_above_background_commands(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_window(cx);
+    install_app_shortcuts_for_test(cx, Arc::new(TestBackend));
+    for kind in confirmations(cx) {
+        queue(&view, &kind, cx);
+        let focus = cx.update(|window, app| window.focused(app));
+        for chord in ["secondary-p", "secondary-g"] {
+            cx.simulate_keystrokes(chord);
+            test_support::redraw(cx);
+            assert!(
+                !command_palette_is_open(cx, &view),
+                "{chord} under {kind:?}"
+            );
+            assert!(!reveal_commit_is_open(cx, &view), "{chord} under {kind:?}");
+            assert_eq!(cx.update(|window, app| window.focused(app)), focus);
+            assert_eq!(open_kind(&view, cx).as_ref(), Some(&kind));
+        }
+        close_popover(&view, cx);
+    }
+    cx.simulate_keystrokes("secondary-p");
+    test_support::redraw(cx);
+    assert!(command_palette_is_open(cx, &view));
+    let [_, terminal, _, _] = confirmations(cx);
+    queue(&view, &terminal, cx);
+    assert!(!command_palette_is_open(cx, &view));
+    assert_eq!(open_kind(&view, cx), Some(terminal));
 }
 
 #[gpui::test]

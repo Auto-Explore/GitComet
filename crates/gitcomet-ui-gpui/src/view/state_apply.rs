@@ -701,14 +701,24 @@ impl GitCometView {
             self.pending_submodule_prompts.checkout = self.state.submodule_checkout_prompt.clone();
         }
         if previous.submodule_trust_prompt != self.state.submodule_trust_prompt {
-            self.pending_submodule_prompts.trust = self.state.submodule_trust_prompt.clone();
+            // An open spinner fills in from state without opening a second
+            // dialog after the first one closes.
+            self.pending_submodule_prompts.trust =
+                self.state.submodule_trust_prompt.clone().filter(|prompt| {
+                    !self
+                        .popover_host
+                        .read(cx)
+                        .is_kind_open(&PopoverKind::submodule(
+                            prompt.repo_id,
+                            SubmodulePopoverKind::TrustConfirm,
+                        ))
+                });
         }
         if previous.submodule_trust_check_pending != self.state.submodule_trust_check_pending {
-            // A newly-started check opens the spinner popover on the next render.
-            if self.state.submodule_trust_check_pending.is_some() {
-                self.pending_submodule_prompts.trust_check =
-                    self.state.submodule_trust_check_pending;
-            } else if let Some(prev) = previous.submodule_trust_check_pending.as_ref()
+            // A queued spinner can finish before the current dialog closes.
+            self.pending_submodule_prompts.trust_check = self.state.submodule_trust_check_pending;
+            if self.state.submodule_trust_check_pending.is_none()
+                && let Some(prev) = previous.submodule_trust_check_pending.as_ref()
                 && self.state.submodule_trust_prompt.is_none()
             {
                 // The check resolved without a prompt (silent proceed or error),

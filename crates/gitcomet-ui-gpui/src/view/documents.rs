@@ -1441,6 +1441,9 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
         self.dismiss_hover_popovers(cx);
         self.document_picker
             .update(cx, |picker, cx| picker.toggle(anchor, window, cx));

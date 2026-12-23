@@ -746,6 +746,15 @@ impl GitCometView {
         if self.close_confirmation_open_or_queued(cx) {
             return;
         }
+        // Opening a second prompt dismisses the first as if the user
+        // cancelled it. PopoverClosed schedules a render for the next one.
+        if !self.popover_host.read(cx).has_open_popover() {
+            self.open_next_repository_prompt(window, cx);
+        }
+        self.open_pending_hook_activity(window, cx);
+    }
+
+    fn open_next_repository_prompt(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         if self
             .pending_branch_exists_prompt
             .as_ref()
@@ -765,9 +774,7 @@ impl GitCometView {
                 window,
                 cx,
             );
-        }
-
-        if let Some(repo_id) = self.pending_pull_reconcile_prompt.take()
+        } else if let Some(repo_id) = self.pending_pull_reconcile_prompt.take()
             && self.active_repo_id() == Some(repo_id)
         {
             self.open_popover_at(
@@ -776,10 +783,9 @@ impl GitCometView {
                 window,
                 cx,
             );
+        } else {
+            self.open_pending_submodule_prompts(window, cx);
         }
-
-        self.open_pending_submodule_prompts(window, cx);
-        self.open_pending_hook_activity(window, cx);
     }
 
     fn open_pending_close_confirmations(
@@ -787,6 +793,20 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if !self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
+        // These dialogs manage their own keyboard focus outside the host.
+        if self.command_palette_open {
+            self.close_command_palette(window, cx);
+        }
+        if self.reveal_commit_open {
+            self.close_reveal_commit(window, cx);
+        }
+        if self.document_picker_open(cx) {
+            self.document_picker
+                .update(cx, |picker, cx| picker.close(window, cx));
+        }
         self.open_pending_close_deletes(window, cx);
         if let Some(prompt) = self.pending_unsaved_file_edits_prompt.take() {
             self.open_popover_centered(PopoverKind::UnsavedFileEditsConfirm(prompt), window, cx);
@@ -857,6 +877,7 @@ impl GitCometView {
             && let Some(prompt) = self.pending_submodule_prompts.unpushed.take()
         {
             self.open_popover_centered(PopoverKind::UnpushedSubmodulesConfirm(prompt), window, cx);
+            return;
         }
         // The submodule push ran in the background, too.
         if self
@@ -867,6 +888,7 @@ impl GitCometView {
             && let Some(prompt) = self.pending_submodule_prompts.linked_push.take()
         {
             self.open_popover_centered(PopoverKind::LinkedPushConfirm(prompt), window, cx);
+            return;
         }
         if self
             .pending_submodule_prompts
@@ -876,6 +898,7 @@ impl GitCometView {
             && let Some(prompt) = self.pending_submodule_prompts.checkout.take()
         {
             self.open_popover_centered(PopoverKind::SubmoduleCheckoutConfirm(prompt), window, cx);
+            return;
         }
 
         // A trust check just started: open the trust popover immediately in its
@@ -891,9 +914,7 @@ impl GitCometView {
                 window,
                 cx,
             );
-        }
-
-        if let Some(prompt) = self.pending_submodule_prompts.trust.take()
+        } else if let Some(prompt) = self.pending_submodule_prompts.trust.take()
             && self.active_repo_id() == Some(prompt.repo_id)
         {
             self.open_popover_at(
