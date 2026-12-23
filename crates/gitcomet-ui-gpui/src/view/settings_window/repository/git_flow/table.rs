@@ -1,4 +1,4 @@
-use super::super::RepositoryWindow;
+use super::super::{RepositoryWindow, SECTION_INSET_PX};
 use super::form::{MERGE_METHODS, SettingsForm, base_group, merge_method_label, topic_group};
 use super::summary::topic_summary;
 use crate::kit::interaction::ControlActivation;
@@ -58,8 +58,6 @@ const FINISH_COLUMN_PX: f32 = 116.0;
 const TAG_COLUMN_PX: f32 = 150.0;
 const WORKTREE_COLUMN_PX: f32 = 84.0;
 const REMOVE_COLUMN_PX: f32 = 24.0;
-/// Each section's inset from the card's edges, matching the card title's.
-pub(super) const SECTION_INSET_PX: f32 = 8.0;
 
 const SYNC_HELP: &str = "Before a branch starts or finishes, bring new commits from the parent \
      into this branch.";

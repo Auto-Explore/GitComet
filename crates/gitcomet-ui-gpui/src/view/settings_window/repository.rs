@@ -10,14 +10,18 @@ use gpui::prelude::*;
 use gpui::{
     App, Entity, FontWeight, Render, ScrollHandle, SharedString, Stateful, Window, div, px,
 };
+use smol::channel::Receiver;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod git_flow;
+mod links;
 mod navigation;
 #[cfg(test)]
 mod tests;
 
 use git_flow::GitFlowPage;
+use links::LinksPage;
 pub(super) use navigation::RepositorySection;
 
 pub(crate) fn menu_path(repo: &RepoState) -> Option<&Path> {
@@ -40,14 +44,16 @@ pub(super) fn open_section(
     cx.spawn(async move |cx| {
         let reader = settings.clone();
         let result = crate::ui_runtime::background_compute(move || {
-            reader
-                .lookup()
+            let lookup = reader.lookup();
+            let target = lookup
                 .resolve(&path)
-                .map_err(|error| (path, error.to_string()))
+                .map_err(|error| (path, error.to_string()))?;
+            let links = lookup.issue_links(&target.key);
+            Ok((target, links))
         })
         .await;
         cx.update(move |cx| match result {
-            Ok(target) => show_section(settings, target, section, cx),
+            Ok((target, links)) => show_section(settings, target, links, section, cx),
             Err((path, reason)) => {
                 let _ = origin.update(cx, |_, window, cx| {
                     window.prompt(
@@ -75,6 +81,7 @@ pub(super) fn open_windows(
 fn show_section(
     settings: RepositorySettings,
     target: RepositorySettingsTarget,
+    links: BTreeMap<String, String>,
     section: RepositorySection,
     cx: &mut App,
 ) {
@@ -130,7 +137,7 @@ fn show_section(
             false
         });
         cx.new(|cx| {
-            let mut view = RepositoryWindow::new(settings, target, title, window, cx);
+            let mut view = RepositoryWindow::new(settings, target, links, title, window, cx);
             view.select_section(section, window, cx);
             view
         })
@@ -163,17 +170,33 @@ pub(crate) struct RepositoryWindow {
     settings_window_scroll: ScrollHandle,
     section: RepositorySection,
     git_flow: GitFlowPage,
+    links: LinksPage,
     input: Entity<components::TextInput>,
     save_state: SaveState,
     confirming: bool,
 }
 
-const SAVING_NAME: &str = "Wait for the current save to finish.";
+/// The inset of a card's sections from its edges, matching the card title's.
+const SECTION_INSET_PX: f32 = 8.0;
+const SAVING: &str = "Wait for the current save to finish.";
+
+async fn save_result(saved: Receiver<gitcomet_core::services::Result<()>>) -> Result<(), String> {
+    // The store already runs the write on its own executor. Only the
+    // deterministic UI runtime needs to wait for it before parking.
+    if crate::ui_runtime::current().uses_background_compute() {
+        saved.recv().await
+    } else {
+        saved.recv_blocking()
+    }
+    .map_err(|error| error.to_string())
+    .and_then(|result| result.map_err(|error| error.to_string()))
+}
 
 impl RepositoryWindow {
     fn new(
         settings: RepositorySettings,
         target: RepositorySettingsTarget,
+        links: BTreeMap<String, String>,
         title: SharedString,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -253,6 +276,7 @@ impl RepositoryWindow {
             settings_window_scroll: ScrollHandle::default(),
             section: RepositorySection::General,
             git_flow: GitFlowPage::default(),
+            links: LinksPage::new(links, window, cx),
             input,
             save_state: SaveState::Idle,
             confirming: false,
@@ -271,11 +295,13 @@ impl RepositoryWindow {
     }
 
     fn saving(&self) -> bool {
-        matches!(self.save_state, SaveState::Saving) || self.git_flow.saving()
+        matches!(self.save_state, SaveState::Saving)
+            || self.git_flow.saving()
+            || self.links.saving()
     }
 
     fn dirty(&self, cx: &App) -> bool {
-        self.name_dirty(cx) || self.git_flow.dirty(cx)
+        self.name_dirty(cx) || self.git_flow.dirty(cx) || self.links.dirty(cx)
     }
 
     fn name_dirty(&self, cx: &App) -> bool {
@@ -288,20 +314,12 @@ impl RepositoryWindow {
         }
         let name = self.input.read(cx).text().trim().to_owned();
         self.input.update(cx, |input, cx| {
-            input.set_edit_disabled_reason(Some(SAVING_NAME), cx)
+            input.set_edit_disabled_reason(Some(SAVING), cx)
         });
         self.save_state = SaveState::Saving;
         let saved = self.settings.save_name(self.target.clone(), name.clone());
         cx.spawn(async move |view, cx| {
-            // The store already runs the write on its own executor. Only the
-            // deterministic UI runtime needs to wait for it before parking.
-            let result = if crate::ui_runtime::current().uses_background_compute() {
-                saved.recv().await
-            } else {
-                saved.recv_blocking()
-            }
-            .map_err(|error| error.to_string())
-            .and_then(|result| result.map_err(|error| error.to_string()));
+            let result = save_result(saved).await;
             let _ = view.update(cx, |this, cx| {
                 this.input
                     .update(cx, |input, cx| input.set_read_only(false, cx));
@@ -341,7 +359,7 @@ impl RepositoryWindow {
         self.confirming = true;
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            if self.git_flow.dirty(cx) {
+            if self.git_flow.dirty(cx) || self.links.dirty(cx) {
                 "Discard unsaved repository settings?"
             } else {
                 "Discard unsaved repository name?"
@@ -387,7 +405,7 @@ impl RepositoryWindow {
         let unchanged = (!self.name_dirty(cx)).then_some("The repository name has not changed.");
         let (button, reason) = match self.save_state {
             SaveState::Idle => ("Save", unchanged),
-            SaveState::Saving => ("Saving…", Some(SAVING_NAME)),
+            SaveState::Saving => ("Saving…", Some(SAVING)),
             SaveState::Failed { .. } => ("Retry", unchanged),
         };
         let save = components::Button::new("repository_name_save", button)
@@ -499,6 +517,7 @@ impl Render for RepositoryWindow {
             match self.section {
                 RepositorySection::General => self.general_card(theme, cx),
                 RepositorySection::GitFlow => self.git_flow_card(theme, percent, window, cx),
+                RepositorySection::Links => self.links_card(theme, percent, window, cx),
             },
             &self.settings_window_scroll,
             theme,

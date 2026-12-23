@@ -376,6 +376,9 @@ that a fork's messages lead to the project they were written for. Without one it
 opens in `origin`. `owner/repo#123` is a link when `owner/repo` is one of the
 repository's remotes.
 
+If your issues are in another tracker, such as Jira, add a link for them in
+[Repository Settings](repository-settings.md#links).
+
 ## Repository tab context menu
 
 In both the tab menu and the repository picker, **Open repository location**

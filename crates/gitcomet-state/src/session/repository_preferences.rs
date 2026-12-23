@@ -92,6 +92,13 @@ pub(crate) fn initialize_repository_preferences(
     (result, persistence)
 }
 
+pub(crate) fn repository_issue_links(path: &Path, key: &RepositoryKey) -> BTreeMap<String, String> {
+    load_file(path)
+        .and_then(|mut file| file.repository_preferences.remove(&key.storage_key()))
+        .map(|preferences| preferences.issue_links)
+        .unwrap_or_default()
+}
+
 pub(crate) fn persist_repository_preference_updates(
     path: &Path,
     key: &RepositoryKey,
@@ -287,6 +294,7 @@ mod tests {
             show_ignored_files: true,
             history_hidden_remotes: BTreeSet::from(["upstream".into()]),
             flow_delete_remote: BTreeMap::from([("release".into(), true)]),
+            issue_links: BTreeMap::from([("ABC-".into(), "https://a.test/{id}".into())]),
         };
         persist_repository_preference_updates(
             &path,
