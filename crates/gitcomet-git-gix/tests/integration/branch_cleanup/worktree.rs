@@ -329,3 +329,41 @@ fn private_worktree_configuration_is_preserved() {
         "Local user"
     );
 }
+
+#[test]
+fn sha256_cleanup_preserves_ignored_files_and_then_removes_a_verified_clean_checkout() {
+    for format in ["files", "reftable"] {
+        if format == "reftable" && !crate::formats::reftable_available() {
+            continue;
+        }
+        let repo = crate::formats::fixture("sha256", format);
+        let w = repo.path();
+        commit(w, "base");
+        run_git(w, &["branch", "topic"]);
+        run_git(w, &["pack-refs", "--all"]);
+        run_git(w, &["repack", "-ad"]);
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("checkout");
+        run_git(
+            w,
+            &["worktree", "add", "-q", tree.to_str().unwrap(), "topic"],
+        );
+        fs::write(w.join(".git/info/exclude"), ".env\n").unwrap();
+        let selected = row(&list(w), "topic");
+        assert!(selected.can_delete(), "{selected:?}");
+        assert_eq!(selected.tip.as_ref().len(), 64);
+        fs::write(tree.join(".env"), "private").unwrap();
+
+        let outcomes = clean_up(w, &[selected.target()]);
+
+        assert!(exists(w, "topic") && !outcomes[0].deleted(), "{outcomes:?}");
+        assert_eq!(fs::read_to_string(tree.join(".env")).unwrap(), "private");
+        fs::rename(tree.join(".env"), root.path().join("saved")).unwrap();
+
+        let outcomes = clean_up(w, &targets(&list(w)));
+
+        assert!(outcomes[0].deleted() && !tree.exists(), "{outcomes:?}");
+        assert!(!exists(w, "topic"));
+        assert_eq!(git_stdout(w, &["rev-parse", "main"]), selected.tip.as_ref());
+    }
+}
