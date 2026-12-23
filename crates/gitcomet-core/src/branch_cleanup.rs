@@ -2,7 +2,6 @@
 
 use crate::domain::{Branch, CommitId, Remote, SubmoduleStatus};
 use crate::error::{Error, ErrorKind, WorktreeRemovalBlocker};
-use crate::git_flow::branch_keys::clear_branch_keys;
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::facts::{open_sibling, read_branch_worktree};
 use crate::git_operation::{self, GitOperationContext, GitOperationEvent};
@@ -375,9 +374,7 @@ fn clean_up(
             removed_worktree = Some(path.clone());
             excluded = may_go(repo, choice, target, None, finishing.cancellation())?;
         }
-        let settings = repo.delete_branch_at(&target.name, &target.tip, &excluded)?;
-        let keys = clear_branch_keys(repo, &[&target.name], finishing.cancellation());
-        Ok(settings.and(keys))
+        repo.delete_branch_at(&target.name, &target.tip, &excluded)
     })();
     let reason = |error: Error| match error.kind() {
         ErrorKind::Cancelled => "cancelled".to_string(),
