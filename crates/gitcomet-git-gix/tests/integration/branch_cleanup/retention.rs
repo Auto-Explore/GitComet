@@ -332,3 +332,66 @@ fi
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_verbose_transaction_hook_can_finish_before_cleanup_needs_its_result() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let selected = targets(&list(w));
+    fs::create_dir_all(w.join(".git/hooks")).unwrap();
+    gitcomet_core::test_support::script::install_hook(
+        w,
+        "reference-transaction",
+        r#"#!/bin/sh
+if test "$1" = prepared; then
+    (dd if=/dev/zero bs=4096 count=128 2>/dev/null && touch drained) </dev/null >&2 &
+    attempts=0
+    until test -f drained; do
+        attempts=$((attempts + 1))
+        if test "$attempts" -ge 100; then
+            touch stalled
+            break
+        fi
+        sleep 0.02
+    done
+fi
+"#,
+    );
+
+    let outcomes = clean_up(w, &selected);
+
+    assert!(outcomes[0].deleted() && !exists(w, "topic"));
+    assert!(!w.join("stalled").exists());
+    assert!(w.join("drained").exists());
+}
+
+#[test]
+fn a_rejected_transaction_preserves_the_worktree_and_reports_the_hook_error() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let tree = worktree(&f, "topic");
+    let selected = targets(&list(w));
+    fs::create_dir_all(w.join(".git/hooks")).unwrap();
+    gitcomet_core::test_support::script::install_hook(
+        w,
+        "reference-transaction",
+        r#"#!/bin/sh
+if test "$1" = prepared; then
+    echo 'refused by repository policy' >&2
+    exit 1
+fi
+"#,
+    );
+
+    let outcomes = clean_up(w, &selected);
+
+    assert!(
+        problem(&outcomes[0]).contains("refused by repository policy"),
+        "{outcomes:?}"
+    );
+    assert!(exists(w, "topic") && tree.join("base").exists());
+    assert!(outcomes[0].removed_worktree.is_none());
+}
