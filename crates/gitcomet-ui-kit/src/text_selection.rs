@@ -154,29 +154,31 @@ pub struct MessageLinkRange {
 /// URLs are found first and claim their whole span, so the hex-looking pieces of
 /// a URL's path — a Gerrit change number, a buildbucket id — never masquerade as
 /// abbreviated commit ids. `references` are the numbers the caller knows an
-/// address for; they give way to URLs and win over commit ids.
+/// address for, without overlaps; they give way to URLs and win over commit ids.
 pub fn commit_message_link_ranges(
     text: &str,
     max_id_len: usize,
     references: Vec<(Range<usize>, String)>,
 ) -> Vec<MessageLinkRange> {
-    let mut claimed = web_url_ranges(text);
-    let mut links: Vec<_> = claimed
+    let urls = web_url_ranges(text);
+    let mut links: Vec<_> = urls
         .iter()
         .map(|range| MessageLinkRange {
             range: range.clone(),
             kind: MessageLinkKind::Url,
         })
         .collect();
-    for (range, address) in references {
-        if !overlaps_any(range.clone(), &claimed) {
-            claimed.push(range.clone());
-            links.push(MessageLinkRange {
+    links.extend(
+        references
+            .into_iter()
+            .filter(|(range, _)| !overlaps_any(range, &urls))
+            .map(|(range, address)| MessageLinkRange {
                 range,
                 kind: MessageLinkKind::Reference(address),
-            });
-        }
-    }
+            }),
+    );
+    links.sort_by_key(|link| link.range.start);
+    let claimed: Vec<_> = links.iter().map(|link| link.range.clone()).collect();
     let shas = commit_sha_ranges_outside(text, &claimed, max_id_len);
     links.extend(shas.into_iter().map(|range| MessageLinkRange {
         range,
@@ -325,7 +327,7 @@ fn commit_sha_ranges_outside(
         if (MIN_SHA_LEN..=max_id_len).contains(&len)
             && is_whole_word(bytes, start, cursor)
             && has_hex_letter(&bytes[start..cursor])
-            && !overlaps_any(start..cursor, excluded)
+            && !overlaps_any(&(start..cursor), excluded)
         {
             ranges.push(start..cursor);
         }
@@ -391,10 +393,17 @@ fn has_hex_letter(run: &[u8]) -> bool {
     run.iter().any(|byte| byte.is_ascii_alphabetic())
 }
 
-fn overlaps_any(range: Range<usize>, excluded: &[Range<usize>]) -> bool {
+/// `excluded` is in order and without overlaps. A message can hold tens of
+/// thousands of links, so this must not walk them all.
+fn overlaps_any(range: &Range<usize>, excluded: &[Range<usize>]) -> bool {
+    let next = excluded.partition_point(|other| {
+        #[cfg(test)]
+        tests::RANGES_COMPARED.with(|count| count.set(count.get() + 1));
+        other.end <= range.start
+    });
     excluded
-        .iter()
-        .any(|other| other.start < range.end && range.start < other.end)
+        .get(next)
+        .is_some_and(|other| other.start < range.end)
 }
 
 const DENIED_URL_SCHEMES: [&str; 4] = ["javascript", "data", "vbscript", "file"];
@@ -679,6 +688,26 @@ chrome-mac-7922-1785755104-c2eee60da6765f60eca833b7c5c0d85ddcbc2940-551a1e94b700
                 .windows(2)
                 .all(|pair| pair[0].range.end <= pair[1].range.start)
         );
+    }
+
+    thread_local! {
+        pub(super) static RANGES_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Anyone can write a commit message, and it is searched on every draw.
+    #[test]
+    fn a_message_full_of_links_is_not_compared_with_itself() {
+        const LINES: usize = 10_000;
+        let line = "#1 cafebabe1 a://b\n";
+        let text = line.repeat(LINES);
+        let references = (0..LINES)
+            .map(|ix| (ix * line.len()..ix * line.len() + 2, "x".to_owned()))
+            .collect();
+        RANGES_COMPARED.with(|count| count.set(0));
+        let links = commit_message_link_ranges(&text, 40, references);
+        assert_eq!(links.len(), LINES * 3);
+        let compared = RANGES_COMPARED.with(std::cell::Cell::get);
+        assert!(compared < LINES * 50, "{compared}");
     }
 
     #[test]

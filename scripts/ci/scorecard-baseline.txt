@@ -115,7 +115,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/squash_prompt.rs::panel
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/submodule_trust_confirm.rs::panel 215 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/worktree_add_prompt.rs::panel 212 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::apply_state_snapshot 218 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 254 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 255 issue links
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::resync_conflict_resolver_from_state 291 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 394 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/diff_wrap.rs::diff_wrap_ranges_for_source_visible_ix 212 -
