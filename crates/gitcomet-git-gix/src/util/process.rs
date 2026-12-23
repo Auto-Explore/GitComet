@@ -1057,7 +1057,7 @@ where
     )
 }
 
-pub(super) fn run_git_parsed_stdout_maybe_cancellable<T, F>(
+pub(crate) fn run_git_parsed_stdout_maybe_cancellable<T, F>(
     mut cmd: Command,
     label: &str,
     allow_exit_code_one: bool,

@@ -1713,6 +1713,17 @@ impl GitRepository for GixRepo {
         self.branch_worktree_impl(name)
     }
 
+    fn check_cleanup_worktree(
+        &self,
+        branch: &str,
+        tip: &CommitId,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<gitcomet_core::branch_cleanup::CleanupBlocker>> {
+        let _operation = self.operation_lease()?;
+        self.check_cleanup_worktree_impl(branch, tip, path, cancellation)
+    }
+
     fn remove_cleanup_worktree(
         &self,
         target: &gitcomet_core::branch_cleanup::BranchCleanupTarget,

@@ -49,6 +49,8 @@ pub enum CleanupBlocker {
     SeveralWorktrees,
     /// Its folder is gone, such as one on a drive that is not connected.
     Missing,
+    ExtraFiles,
+    Overlap,
     Unreadable,
 }
 
@@ -62,7 +64,9 @@ impl CleanupBlocker {
             Self::Operation => "has a Git operation in progress",
             Self::SeveralWorktrees => "is not the only one with this branch",
             Self::Missing => "is missing",
-            Self::Unreadable => "could not be read",
+            Self::ExtraFiles => "contains ignored or untracked files",
+            Self::Overlap => "overlaps another worktree",
+            Self::Unreadable => "could not be verified",
         }
     }
 }
@@ -193,6 +197,20 @@ pub fn list_cleanup_branches(
             && worktree.blocked.is_none()
         {
             worktree.blocked = worktree_blocker(repo, &branch.name, &worktree.path, cancellation)?;
+            if worktree.blocked.is_none() {
+                worktree.blocked = match repo.check_cleanup_worktree(
+                    &branch.name,
+                    &branch.tip,
+                    &worktree.path,
+                    cancellation,
+                ) {
+                    Ok(blocker) => blocker,
+                    Err(error) if matches!(error.kind(), ErrorKind::Cancelled) => {
+                        return Err(error);
+                    }
+                    Err(_) => Some(CleanupBlocker::Unreadable),
+                };
+            }
         }
     }
     Ok(branches)

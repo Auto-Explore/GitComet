@@ -237,6 +237,12 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
         &CancellationToken::new(),
     ));
     assert_unsupported(repo.branch_worktree("topic"));
+    assert_unsupported(repo.check_cleanup_worktree(
+        "topic",
+        &commit,
+        path,
+        &CancellationToken::new(),
+    ));
     assert_unsupported(repo.remove_cleanup_worktree(
         &crate::branch_cleanup::BranchCleanupTarget {
             name: "topic".into(),

@@ -1640,6 +1640,18 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    fn check_cleanup_worktree(
+        &self,
+        _branch: &str,
+        _tip: &CommitId,
+        _path: &Path,
+        _cancellation: &CancellationToken,
+    ) -> Result<Option<crate::branch_cleanup::CleanupBlocker>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "verifying a worktree for cleanup is not implemented for this backend",
+        )))
+    }
+
     fn remove_cleanup_worktree(
         &self,
         _target: &crate::branch_cleanup::BranchCleanupTarget,
