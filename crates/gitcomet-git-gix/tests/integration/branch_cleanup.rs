@@ -2,8 +2,8 @@ use crate::git_cli::{git_output, git_stdout, run_git, run_git_with_env};
 use crate::git_flow_finish::delegate;
 use gitcomet_core::branch_cleanup::{
     BranchCleanupChoice, BranchCleanupOutcome, BranchCleanupResult, BranchCleanupTarget,
-    CleanupBlocker, CleanupBranch, CleanupReason, CleanupRequest, INACTIVE_AFTER, LostCommits,
-    clean_up_branches, list_cleanup_branches, outcome_details,
+    CleanupBlocker, CleanupBranch, CleanupReason, CleanupRequest, CleanupSelection, INACTIVE_AFTER,
+    LostCommits, clean_up_branches, list_cleanup_branches, outcome_details,
 };
 use gitcomet_core::domain::*;
 use gitcomet_core::error::{Error, ErrorKind, WorktreeRemovalBlocker};
@@ -685,23 +685,14 @@ impl GitRepository for Interrupted<'_> {
         self.inner.spec()
     }
 
-    fn remove_cleanup_worktree(
-        &self,
-        target: &BranchCleanupTarget,
-        excluded: &[String],
-    ) -> Result<()> {
-        let removed = self.inner.remove_cleanup_worktree(target, excluded);
+    fn remove_cleanup_worktree(&self, selection: &CleanupSelection<'_>) -> Result<()> {
+        self.inner.remove_cleanup_worktree(selection)?;
         (self.after_removal)();
-        removed
+        Ok(())
     }
 
-    fn delete_branch_at(
-        &self,
-        name: &str,
-        tip: &CommitId,
-        excluded: &[String],
-    ) -> Result<Result<()>> {
-        let settings = self.inner.delete_branch_at(name, tip, excluded)?;
+    fn delete_cleanup_branch(&self, selection: &CleanupSelection<'_>) -> Result<Result<()>> {
+        let settings = self.inner.delete_cleanup_branch(selection)?;
         Ok(if self.settings_fail {
             Err(Error::new(ErrorKind::Backend("the disk is full".into())))
         } else {

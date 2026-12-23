@@ -1726,22 +1726,19 @@ impl GitRepository for GixRepo {
 
     fn remove_cleanup_worktree(
         &self,
-        target: &gitcomet_core::branch_cleanup::BranchCleanupTarget,
-        excluded: &[String],
+        selection: &gitcomet_core::branch_cleanup::CleanupSelection<'_>,
     ) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.remove_cleanup_worktree_impl(target, excluded)
+        self.remove_cleanup_worktree_impl(selection)
     }
 
-    fn delete_branch_at(
+    fn delete_cleanup_branch(
         &self,
-        name: &str,
-        tip: &CommitId,
-        excluded: &[String],
+        selection: &gitcomet_core::branch_cleanup::CleanupSelection<'_>,
     ) -> Result<Result<()>> {
         let _operation = self.operation_lease()?;
-        self.delete_cleanup_branch(name, tip, excluded)
+        self.delete_cleanup_branch_impl(selection)
     }
 
     fn checkout_branch(&self, name: &str) -> Result<()> {

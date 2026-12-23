@@ -1654,19 +1654,16 @@ pub trait GitRepository: Send + Sync {
 
     fn remove_cleanup_worktree(
         &self,
-        _target: &crate::branch_cleanup::BranchCleanupTarget,
-        _excluded: &[String],
+        _selection: &crate::branch_cleanup::CleanupSelection<'_>,
     ) -> Result<()> {
         Err(Error::new(ErrorKind::Unsupported(
             "removing a verified worktree is not implemented for this backend",
         )))
     }
 
-    fn delete_branch_at(
+    fn delete_cleanup_branch(
         &self,
-        _name: &str,
-        _tip: &CommitId,
-        _excluded: &[String],
+        _selection: &crate::branch_cleanup::CleanupSelection<'_>,
     ) -> Result<Result<()>> {
         Err(Error::new(ErrorKind::Unsupported(
             "deleting a branch at a commit is not implemented for this backend",

@@ -298,3 +298,37 @@ fn a_registration_missing_its_location_cannot_hide_a_checked_out_branch() {
         "{outcomes:?}"
     );
 }
+
+#[test]
+fn setting_a_protected_upstream_during_preparation_keeps_the_branch_and_checkout() {
+    for linked in [false, true] {
+        let f = fixture();
+        let w = &f.work;
+        run_git(w, &["branch", "topic"]);
+        let tree = linked.then(|| worktree(&f, "topic"));
+        let selected = targets(&list(w));
+        fs::create_dir_all(w.join(".git/hooks")).unwrap();
+        gitcomet_core::test_support::script::install_hook(
+            w,
+            "reference-transaction",
+            r#"#!/bin/sh
+if test "$1" = prepared && grep -q 'refs/heads/topic$'; then
+    git config branch.topic.remote origin
+    git config branch.topic.merge refs/heads/main
+fi
+"#,
+        );
+
+        let outcomes = clean_up(w, &selected);
+
+        assert!(exists(w, "topic"), "{outcomes:?}");
+        assert!(outcomes[0].removed_worktree.is_none(), "{outcomes:?}");
+        if let Some(tree) = tree {
+            assert!(tree.join("base").exists());
+        }
+        assert_eq!(
+            git_stdout(w, &["config", "branch.topic.merge"]),
+            "refs/heads/main"
+        );
+    }
+}
