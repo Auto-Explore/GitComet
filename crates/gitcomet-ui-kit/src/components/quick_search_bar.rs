@@ -210,6 +210,19 @@ impl QuickSearchStatus {
         }
     }
 
+    /// [`Self::label`] for [`QuickSearchTier::ShortProgress`].
+    fn progress_label(self) -> SharedString {
+        match self {
+            Self::Scanning {
+                current: Some(ix),
+                total,
+                percent,
+            } => format!("{}/{total}+, {percent}%", ix + 1).into(),
+            Self::Scanning { total, .. } if total > 0 => self.brief_label(),
+            _ => self.label(),
+        }
+    }
+
     /// Whether the label reads as an error.
     pub fn is_error(self) -> bool {
         matches!(self, Self::InvalidRegex | Self::Failed)
@@ -217,13 +230,14 @@ impl QuickSearchStatus {
 }
 
 /// How much of the bar fits, widest first. Each step down hides one more
-/// group: first previous/next and the in-row match label (which moves under
-/// the bar), then the toggles
-/// (into the "⋮" menu, with stepping), then the search icon.
+/// group: first the room for a [`MatchLabelSlot::Progress`] in full, then
+/// previous/next and the in-row match label (which moves under the bar), then
+/// the toggles (into the "⋮" menu, with stepping), then the search icon.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum QuickSearchTier {
     #[default]
     Full,
+    ShortProgress,
     NoNavigation,
     Overflow,
     Minimal,
@@ -231,7 +245,7 @@ pub enum QuickSearchTier {
 
 impl QuickSearchTier {
     fn shows_navigation(self) -> bool {
-        self == Self::Full
+        self <= Self::ShortProgress
     }
 
     fn shows_toggles(self) -> bool {
@@ -243,6 +257,20 @@ impl QuickSearchTier {
     }
 }
 
+/// The room a bar keeps for its match label. The host sets it for every
+/// status, so the bar keeps one width while results arrive.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MatchLabelSlot {
+    /// "3/10".
+    #[default]
+    Count,
+    /// [`QuickSearchStatus::Stream`]: "7 of 23 in 4 files".
+    Files,
+    /// [`QuickSearchStatus::Scanning`]: "3/12+, 40% searched", and "3/12+,
+    /// 40%" in a bar that would otherwise lose previous/next.
+    Progress,
+}
+
 /// Which optional controls a bar carries; its tier widths depend on them.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct QuickSearchFeatures {
@@ -251,8 +279,7 @@ pub struct QuickSearchFeatures {
     pub host_toggle: bool,
     pub newline: bool,
     pub navigation: bool,
-    /// The match label says more than a count: "7 of 23 in 4 files".
-    pub wide_label: bool,
+    pub label: MatchLabelSlot,
 }
 
 /// Fixed widths, in design pixels at 100%, before the ui scale.
@@ -260,12 +287,19 @@ const PAD_X_PX: f32 = 4.0;
 const GAP_PX: f32 = 2.0;
 const ICON_SLOT_PX: f32 = 22.0;
 const LABEL_PX: f32 = 72.0;
-/// The label slot for [`QuickSearchStatus::Stream`], "999 of 9999+ in 99
-/// files", and [`QuickSearchStatus::Scanning`].
+/// "999 of 9999+ in 99 files" and "999/9999+, 99% searched".
 const WIDE_LABEL_PX: f32 = 168.0;
+/// "999/9999+, 99%".
+const SHORT_PROGRESS_LABEL_PX: f32 = 104.0;
 
-fn label_px(wide: bool) -> f32 {
-    if wide { WIDE_LABEL_PX } else { LABEL_PX }
+fn label_px(slot: MatchLabelSlot, tier: QuickSearchTier) -> f32 {
+    match slot {
+        MatchLabelSlot::Count => LABEL_PX,
+        MatchLabelSlot::Progress if tier == QuickSearchTier::ShortProgress => {
+            SHORT_PROGRESS_LABEL_PX
+        }
+        MatchLabelSlot::Files | MatchLabelSlot::Progress => WIDE_LABEL_PX,
+    }
 }
 /// The narrowest input any tier but [`QuickSearchTier::Minimal`] accepts.
 const MIN_INPUT_PX: f32 = 120.0;
@@ -330,8 +364,11 @@ fn tier_width(
     let w = widths(ui_scale);
     let mut controls: Vec<Pixels> = Vec::new();
     match tier {
-        QuickSearchTier::Full | QuickSearchTier::NoNavigation => {
-            if tier == QuickSearchTier::Full && !features.navigation {
+        QuickSearchTier::Full | QuickSearchTier::ShortProgress | QuickSearchTier::NoNavigation => {
+            if tier.shows_navigation() && !features.navigation
+                || tier == QuickSearchTier::ShortProgress
+                    && features.label != MatchLabelSlot::Progress
+            {
                 return None;
             }
             if features.newline {
@@ -343,8 +380,8 @@ fn tier_width(
             if features.host_toggle {
                 controls.push(w.option_button);
             }
-            if tier == QuickSearchTier::Full {
-                controls.push(ui_scale.px(label_px(features.wide_label)));
+            if tier.shows_navigation() {
+                controls.push(ui_scale.px(label_px(features.label, tier)));
                 controls.extend([w.icon_button; 2]);
             }
         }
@@ -376,6 +413,7 @@ pub fn quick_search_tier_for_width(
 ) -> QuickSearchTier {
     for tier in [
         QuickSearchTier::Full,
+        QuickSearchTier::ShortProgress,
         QuickSearchTier::NoNavigation,
         QuickSearchTier::Overflow,
     ] {
@@ -486,7 +524,7 @@ pub struct QuickSearchBar<V: 'static> {
     navigation: Option<Navigation<V>>,
     on_close: Option<BarCallback<V>>,
     placement: Placement,
-    wide_label: bool,
+    label: MatchLabelSlot,
     status_tooltip: Option<SharedString>,
 }
 
@@ -507,7 +545,7 @@ impl<V: 'static> QuickSearchBar<V> {
             navigation: None,
             on_close: None,
             placement: Placement::Docked,
-            wide_label: false,
+            label: MatchLabelSlot::default(),
             status_tooltip: None,
         }
     }
@@ -582,12 +620,8 @@ impl<V: 'static> QuickSearchBar<V> {
         self
     }
 
-    /// Reserves the wide match label slot for a host whose status can say more
-    /// than a count ([`QuickSearchStatus::Stream`],
-    /// [`QuickSearchStatus::Scanning`]). The host sets it for every
-    /// status, so the bar keeps one width while results arrive.
-    pub fn wide_label(mut self, wide: bool) -> Self {
-        self.wide_label = wide;
+    pub fn label_slot(mut self, slot: MatchLabelSlot) -> Self {
+        self.label = slot;
         self
     }
 
@@ -613,7 +647,7 @@ impl<V: 'static> QuickSearchBar<V> {
             host_toggle: self.host_toggle.is_some(),
             newline: self.on_newline.is_some(),
             navigation: self.navigation.is_some(),
-            wide_label: self.wide_label,
+            label: self.label,
         }
     }
 
@@ -830,7 +864,7 @@ impl<V: 'static> QuickSearchBar<V> {
             on_newline,
             navigation,
             on_close,
-            wide_label,
+            label,
             status_tooltip,
             ..
         } = self;
@@ -845,7 +879,13 @@ impl<V: 'static> QuickSearchBar<V> {
         if tier.shows_navigation()
             && let Some(nav) = navigation.as_ref()
         {
-            bar = layout.append_navigation(bar, nav, status, wide_label, status_tooltip, cx);
+            let slot = ui_scale.px(label_px(label, tier));
+            let label = if tier == QuickSearchTier::ShortProgress {
+                status.progress_label()
+            } else {
+                status.label()
+            };
+            bar = layout.append_navigation(bar, nav, status, (label, slot), status_tooltip, cx);
         }
 
         let has_menu = !tier.shows_toggles()
@@ -1161,6 +1201,7 @@ impl BarLayout {
                     })
                     .role(gpui::Role::Button)
                     .aria_label(item.toggle.menu_label)
+                    .aria_toggled(item.on.into())
                     .gitcomet_tooltip(theme, item.toggle.tooltip.into()),
             );
         }
@@ -1172,18 +1213,17 @@ impl BarLayout {
         mut bar: Div,
         nav: &Navigation<V>,
         status: QuickSearchStatus,
-        wide_label: bool,
+        (label, slot): (SharedString, Pixels),
         status_tooltip: Option<SharedString>,
         cx: &mut Context<V>,
     ) -> Div {
         let theme = self.theme;
-        let ui_scale = self.ui_scale;
         let w = &self.widths;
         bar = bar.child(
             div()
                 .id(self.id("match_label"))
                 .flex_none()
-                .w(ui_scale.px(label_px(wide_label)))
+                .w(slot)
                 .h(w.row)
                 .flex()
                 .items_center()
@@ -1193,7 +1233,7 @@ impl BarLayout {
                 .text_size(theme.ui_text(12.0))
                 .text_color(status_color(status, theme))
                 .debug_selector(self.selector("match_label"))
-                .child(status.label())
+                .child(label)
                 .when_some(status_tooltip, |label, tooltip| {
                     label.gitcomet_tooltip(theme, tooltip)
                 }),
@@ -1329,7 +1369,8 @@ fn render_menu<V: 'static>(
                 .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
                     flip(this, window, cx);
                 })
-                .role(gpui::Role::MenuItem)
+                .role(gpui::Role::MenuItemCheckBox)
+                .aria_toggled(on.into())
                 .gitcomet_tooltip(theme, toggle.tooltip.into())
                 .into_any_element(),
         );
@@ -1556,7 +1597,11 @@ mod tests {
                     cx.notify();
                 })
                 .navigation(true, |_, _, _, _| {})
-                .wide_label(self.on)
+                .label_slot(if self.on {
+                    MatchLabelSlot::Files
+                } else {
+                    MatchLabelSlot::Count
+                })
                 .render(AppTheme::gitcomet_dark(), UiScale::from_percent(100), cx)
         }
     }
@@ -1567,15 +1612,26 @@ mod tests {
             bar: QuickSearchState::new(),
             on: false,
         });
-        let features = |wide_label| QuickSearchFeatures {
+        let features = |label| QuickSearchFeatures {
             host_toggle: true,
             navigation: true,
-            wide_label,
+            label,
             ..QuickSearchFeatures::default()
         };
         let scale = UiScale::from_percent(100);
-        let width = needed(QuickSearchTier::Full, features(false), scale) + px(20.0);
-        assert!(width < needed(QuickSearchTier::Full, features(true), scale));
+        let width = needed(
+            QuickSearchTier::Full,
+            features(MatchLabelSlot::Count),
+            scale,
+        ) + px(20.0);
+        assert!(
+            width
+                < needed(
+                    QuickSearchTier::Full,
+                    features(MatchLabelSlot::Files),
+                    scale
+                )
+        );
         let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
             let target = cx
                 .debug_bounds(selector)
@@ -1587,17 +1643,34 @@ mod tests {
         let shown = |cx: &mut gpui::VisualTestContext| {
             view.read_with(cx, |view, _| (view.on, view.bar.tier()))
         };
+        let toggled = |cx: &mut gpui::VisualTestContext, role: gpui::Role| {
+            cx.update(|window, _| {
+                let tree = window.a11y_tree().expect("an accessibility tree");
+                let mut nodes = tree.nodes.iter().map(|(_, node)| node);
+                nodes
+                    .find(|node| node.role() == role && node.label() == Some("Extra"))
+                    .expect("the toggle")
+                    .toggled()
+            })
+        };
+        cx.update(|window, _| window.set_a11y_forced(true));
         cx.simulate_resize(gpui::size(width, px(480.0)));
         crate::test_support::refresh_and_draw(cx);
         crate::test_support::refresh_and_draw(cx);
         assert_eq!(shown(cx), (false, QuickSearchTier::Full));
+        assert_eq!(toggled(cx, gpui::Role::Button), Some(gpui::Toggled::False));
         click(cx, "bar_extra");
+        assert_eq!(toggled(cx, gpui::Role::Button), Some(gpui::Toggled::True));
         assert_eq!(shown(cx), (true, QuickSearchTier::NoNavigation));
 
         cx.simulate_resize(gpui::size(px(150.0), px(480.0)));
         crate::test_support::refresh_and_draw(cx);
         crate::test_support::refresh_and_draw(cx);
         click(cx, "bar_more");
+        assert_eq!(
+            toggled(cx, gpui::Role::MenuItemCheckBox),
+            Some(gpui::Toggled::True)
+        );
         click(cx, "context_menu_entry_icon_Extra");
         assert!(!shown(cx).0, "the menu has the toggle too");
     }
@@ -1608,7 +1681,7 @@ mod tests {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             QuickSearchBar::<Self>::new("over", &self.0, QuickSearchStatus::NoMatches)
                 .navigation(true, |_, _, _, _| {})
-                .wide_label(true)
+                .label_slot(MatchLabelSlot::Files)
                 .floating()
                 .render(AppTheme::gitcomet_dark(), UiScale::from_percent(100), cx)
         }
@@ -1671,19 +1744,54 @@ mod tests {
         assert_eq!(label(scanning(Some(2), 12)), "3/12+, 40% searched");
         assert_eq!(label(scanning(None, 0)), "40% searched");
         assert_eq!(scanning(None, 12).brief_label(), "12+, 40%");
+        assert_eq!(scanning(None, 12).progress_label(), "12+, 40%");
+        assert_eq!(scanning(Some(2), 12).progress_label(), "3/12+, 40%");
+        assert_eq!(scanning(None, 0).progress_label(), "40% searched");
+        assert_eq!(QuickSearchStatus::NoMatches.progress_label(), "No matches");
     }
 
     #[test]
     fn a_label_that_names_files_needs_a_wider_bar() {
         let scale = UiScale::from_percent(100);
         let wide = QuickSearchFeatures {
-            wide_label: true,
+            label: MatchLabelSlot::Files,
             ..ALL
         };
         assert!(
             tier_width(QuickSearchTier::Full, wide, MIN_INPUT_PX, scale)
                 > tier_width(QuickSearchTier::Full, ALL, MIN_INPUT_PX, scale)
         );
+    }
+
+    #[test]
+    fn a_progress_label_is_cut_short_before_the_arrows_go() {
+        let scale = UiScale::from_percent(100);
+        let history = QuickSearchFeatures {
+            host_toggle: true,
+            label: MatchLabelSlot::Progress,
+            ..ALL
+        };
+        let files = QuickSearchFeatures {
+            label: MatchLabelSlot::Files,
+            ..history
+        };
+        let full = needed(QuickSearchTier::Full, history, scale);
+        let short = needed(QuickSearchTier::ShortProgress, history, scale);
+        let tier = |width: Pixels, features| {
+            quick_search_tier_for_width(width, features, QuickSearchTier::Full, scale)
+        };
+        assert_eq!(tier(full, history), QuickSearchTier::Full);
+        assert_eq!(
+            tier(full - px(1.0), history),
+            QuickSearchTier::ShortProgress
+        );
+        assert_eq!(tier(short, history), QuickSearchTier::ShortProgress);
+        assert_eq!(
+            tier(short - px(1.0), history),
+            QuickSearchTier::NoNavigation
+        );
+        assert!(QuickSearchTier::ShortProgress.shows_navigation());
+        assert_eq!(tier(full - px(1.0), files), QuickSearchTier::NoNavigation);
     }
 
     #[test]
@@ -1699,7 +1807,7 @@ mod tests {
         host_toggle: false,
         newline: false,
         navigation: true,
-        wide_label: false,
+        label: MatchLabelSlot::Count,
     };
 
     fn needed(tier: QuickSearchTier, features: QuickSearchFeatures, scale: UiScale) -> Pixels {

@@ -306,6 +306,16 @@ fn text_is_decoded_as_a_diff_decodes_it() {
     let utf8 = "Un caf\u{e9} cr\u{e8}me, s'il vous pla\u{ee}t, needle\n";
     repo.change("latin", utf8, "to utf-8");
     assert_eq!(repo.found("needle"), ["utf-16", "windows-1252", "to utf-8"]);
+
+    // A byte order mark is not part of the first line, and the NUL bytes of
+    // UTF-16 without a mark do not make it binary.
+    repo.change("marked", "\u{feff}using System;\n", "utf-8 with a mark");
+    let unmarked = utf16("using Unmarked;\nmore\nlines\n").split_off(2);
+    repo.change("unmarked", unmarked, "utf-16 without a mark");
+    assert_eq!(
+        repo.found_with("^using", REGEX),
+        ["utf-8 with a mark", "utf-16 without a mark"]
+    );
 }
 
 /// Lines are the same when their bytes are, however they are shown.

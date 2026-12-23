@@ -1659,7 +1659,11 @@ impl DiffRenderer {
             &self.diff_search_bar,
             stream_search.unwrap_or_else(|| self.diff_search_status()),
         )
-        .wide_label(stream_search.is_some())
+        .label_slot(if stream_search.is_some() {
+            components::MatchLabelSlot::Files
+        } else {
+            components::MatchLabelSlot::Count
+        })
         .floating()
         .input(
             div()
