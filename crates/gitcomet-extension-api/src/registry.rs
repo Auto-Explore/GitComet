@@ -622,97 +622,8 @@ impl Registry {
             registry.absorb(registrar);
         }
 
-        fn duplicates<'a>(
-            ids: impl Iterator<Item = &'a ContributionId>,
-        ) -> Vec<&'a ContributionId> {
-            let mut seen = BTreeSet::new();
-            ids.filter(|id| !seen.insert(*id)).collect()
-        }
-        for (kind, dupes) in [
-            (
-                "window gate",
-                duplicates(registry.window_gates.iter().map(|(id, _)| id)),
-            ),
-            (
-                "repository view",
-                duplicates(registry.repository_views.iter().map(|(id, _)| id)),
-            ),
-            (
-                "bottom panel",
-                duplicates(registry.bottom_panels.iter().map(|(id, _)| id)),
-            ),
-            (
-                "canvas overlay",
-                duplicates(registry.canvas_overlays.iter().map(|(id, _)| id)),
-            ),
-            (
-                "details tab",
-                duplicates(registry.details_tabs.iter().map(|(id, _)| id)),
-            ),
-            (
-                "sidebar tab",
-                duplicates(registry.sidebar_tabs.iter().map(|(id, _)| id)),
-            ),
-            (
-                "history annotator",
-                duplicates(registry.history_annotators.iter().map(|(id, _)| id)),
-            ),
-            (
-                "history visit handler",
-                duplicates(registry.history_visit_handlers.iter().map(|(id, _)| id)),
-            ),
-            (
-                "sidebar provider",
-                duplicates(registry.sidebar_providers.iter().map(|(id, _)| id)),
-            ),
-            (
-                "sidebar decorator",
-                duplicates(registry.sidebar_decorators.iter().map(|(id, _)| id)),
-            ),
-            (
-                "repository tab decorator",
-                duplicates(registry.repository_tab_decorators.iter().map(|(id, _)| id)),
-            ),
-            (
-                "status item",
-                duplicates(registry.status_items.iter().map(|(id, _)| id)),
-            ),
-            (
-                "commit box item",
-                duplicates(registry.commit_box_items.iter().map(|(id, _)| id)),
-            ),
-            (
-                "settings page",
-                duplicates(registry.settings_pages.iter().map(|(id, _)| id)),
-            ),
-            (
-                "command",
-                duplicates(registry.commands.iter().map(|(id, _)| id)),
-            ),
-            (
-                "ref menu item",
-                duplicates(registry.ref_menu_items.iter().map(|(id, _)| id)),
-            ),
-            (
-                "entry gate",
-                duplicates(registry.entry_gates.iter().map(|(id, _)| id)),
-            ),
-            (
-                "startup workflow",
-                duplicates(registry.startup_workflows.iter().map(|(id, _)| id)),
-            ),
-            (
-                "close guard",
-                duplicates(registry.close_guards.iter().map(|(id, _)| id)),
-            ),
-            (
-                "abort hook",
-                duplicates(registry.abort_hooks.iter().map(|(id, _)| id)),
-            ),
-        ] {
-            for id in dupes {
-                error(id.extension(), format!("{kind} {id} is declared twice"));
-            }
+        for (kind, id) in registry.duplicate_contributions() {
+            error(id.extension(), format!("{kind} {id} is declared twice"));
         }
         let mut asset_paths = BTreeSet::new();
         for (path, _) in &registry.assets {
@@ -780,6 +691,101 @@ impl Registry {
         } else {
             Err(errors)
         }
+    }
+
+    /// Each contribution id declared more than once, with its kind.
+    fn duplicate_contributions(&self) -> Vec<(&'static str, &ContributionId)> {
+        fn duplicates<'a>(
+            ids: impl Iterator<Item = &'a ContributionId>,
+        ) -> Vec<&'a ContributionId> {
+            let mut seen = BTreeSet::new();
+            ids.filter(|id| !seen.insert(*id)).collect()
+        }
+        [
+            (
+                "window gate",
+                duplicates(self.window_gates.iter().map(|(id, _)| id)),
+            ),
+            (
+                "repository view",
+                duplicates(self.repository_views.iter().map(|(id, _)| id)),
+            ),
+            (
+                "bottom panel",
+                duplicates(self.bottom_panels.iter().map(|(id, _)| id)),
+            ),
+            (
+                "canvas overlay",
+                duplicates(self.canvas_overlays.iter().map(|(id, _)| id)),
+            ),
+            (
+                "details tab",
+                duplicates(self.details_tabs.iter().map(|(id, _)| id)),
+            ),
+            (
+                "sidebar tab",
+                duplicates(self.sidebar_tabs.iter().map(|(id, _)| id)),
+            ),
+            (
+                "history annotator",
+                duplicates(self.history_annotators.iter().map(|(id, _)| id)),
+            ),
+            (
+                "history visit handler",
+                duplicates(self.history_visit_handlers.iter().map(|(id, _)| id)),
+            ),
+            (
+                "sidebar provider",
+                duplicates(self.sidebar_providers.iter().map(|(id, _)| id)),
+            ),
+            (
+                "sidebar decorator",
+                duplicates(self.sidebar_decorators.iter().map(|(id, _)| id)),
+            ),
+            (
+                "repository tab decorator",
+                duplicates(self.repository_tab_decorators.iter().map(|(id, _)| id)),
+            ),
+            (
+                "status item",
+                duplicates(self.status_items.iter().map(|(id, _)| id)),
+            ),
+            (
+                "commit box item",
+                duplicates(self.commit_box_items.iter().map(|(id, _)| id)),
+            ),
+            (
+                "settings page",
+                duplicates(self.settings_pages.iter().map(|(id, _)| id)),
+            ),
+            (
+                "command",
+                duplicates(self.commands.iter().map(|(id, _)| id)),
+            ),
+            (
+                "ref menu item",
+                duplicates(self.ref_menu_items.iter().map(|(id, _)| id)),
+            ),
+            (
+                "entry gate",
+                duplicates(self.entry_gates.iter().map(|(id, _)| id)),
+            ),
+            (
+                "startup workflow",
+                duplicates(self.startup_workflows.iter().map(|(id, _)| id)),
+            ),
+            (
+                "close guard",
+                duplicates(self.close_guards.iter().map(|(id, _)| id)),
+            ),
+            (
+                "abort hook",
+                duplicates(self.abort_hooks.iter().map(|(id, _)| id)),
+            ),
+        ]
+        .into_iter()
+        .flat_map(|(kind, dupes)| dupes.into_iter().map(move |id| (kind, id)))
+        .collect()
     }
 
     /// Appends one extension's contributions after those registered before it.
