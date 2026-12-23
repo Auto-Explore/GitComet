@@ -479,6 +479,7 @@ where
 /// The window is unmapped (parked) because macOS keeps the app running and a
 /// Dock click reopens the workspace from there.
 pub(crate) fn mark_window_closing(cx: &mut App, window_id: gpui::WindowId) {
+    crate::view::close_deletes::window_closed(window_id, cx);
     let last_window = cx.windows().len() == 1;
     let normal_windows = live_normal_windows(cx);
     let last_main_window =
@@ -659,6 +660,7 @@ pub(crate) fn finish_quit_or_restart(cx: &mut App) {
         .cloned()
         .unwrap_or_default();
     gitcomet_ui_kit::globals::set(cx, PendingRestart::None);
+    crate::view::close_deletes::quit_finished(cx);
     mark_clean_shutdown(cx);
     match restart {
         PendingRestart::None => cx.quit(),
@@ -671,6 +673,43 @@ pub(crate) fn finish_quit_or_restart(cx: &mut App) {
     }
 }
 
+/// The first quit guard: deletes still running in any window are asked about
+/// in one dialog, in the active window. Returns whether it took the quit over.
+fn quit_deletes_take_over(cx: &mut App, entries: &[GitCometWindowEntry]) -> bool {
+    use crate::view::close_deletes;
+    let running = entries
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .view
+                .read_with(cx, |view, _| view.running_delete_rows())
+                .ok()
+        })
+        .flatten()
+        .collect();
+    let active_window_id = cx.active_window().map(|window| window.window_id());
+    let Some(prompt_entry) = entries
+        .iter()
+        .find(|entry| Some(entry.handle.window_id()) == active_window_id)
+        .or_else(|| entries.first())
+    else {
+        return false;
+    };
+    let Some(shown_by) = close_deletes::request(
+        close_deletes::CloseDeletesAction::QuitApp,
+        running,
+        prompt_entry.view.clone(),
+        cx,
+    ) else {
+        return false;
+    };
+    // An attempt already asking keeps the window it first asked in.
+    if let Some(entry) = entries.iter().find(|entry| entry.view == shown_by) {
+        activate_gitcomet_window(cx, entry.handle);
+    }
+    true
+}
+
 pub(crate) fn quit_app_or_warn(cx: &mut App) {
     if crate::view::settings_window::repository::guard_quit(cx) {
         return;
@@ -681,6 +720,9 @@ pub(crate) fn quit_app_or_warn(cx: &mut App) {
             return;
         }
         finish_quit_or_restart(cx);
+        return;
+    }
+    if quit_deletes_take_over(cx, &entries) {
         return;
     }
 

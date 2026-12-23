@@ -1241,6 +1241,16 @@ impl PopoverHost {
             .is_some_and(popover_is_close_confirmation)
     }
 
+    /// Whether the delete-in-progress dialog is the popover on screen.
+    pub(in crate::view) fn showing_close_deletes(&self) -> bool {
+        matches!(self.popover, Some(PopoverKind::CloseDeletesConfirm))
+    }
+
+    /// Whether `root` is the window root this host draws for.
+    pub(in crate::view) fn belongs_to(&self, root: &WeakEntity<GitCometView>) -> bool {
+        self.root_view == *root
+    }
+
     /// The last repository tab closed: nothing a popover acts on is left,
     /// except for a close confirmation, whose question still stands.
     pub(in crate::view) fn close_popover_without_repositories(
@@ -1425,10 +1435,17 @@ impl PopoverHost {
             Some(PopoverKind::CloseGuardConfirm(prompt)) => {
                 matches!(prompt.action, TerminalShutdownAction::QuitApp)
             }
+            Some(PopoverKind::CloseDeletesConfirm) => {
+                crate::view::close_deletes::closes_application(cx)
+            }
             _ => false,
         };
         if !resolved && application_close {
             crate::app::cancel_pending_restart(cx);
+        }
+        // A close prompt dismissed unanswered ends its attempt's approval.
+        if !resolved && let Some(kind) = self.popover.as_ref() {
+            crate::view::close_deletes::close_prompt_dismissed(kind, &self.root_view, cx);
         }
         let dismissing_unsaved_prompt = self.showing_unsaved_file_edits_prompt();
         let dismissed_filesystem_prompt = self.open_filesystem_prompt_id();
@@ -2033,7 +2050,7 @@ impl PopoverHost {
         } else {
             match &kind {
                 PopoverKind::KeyboardShortcuts => keyboard_shortcuts::open(self, window, cx),
-                PopoverKind::CloseRepoGroupConfirm(_) => {
+                PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm => {
                     self.picker_prompt_scroll.set_offset(Default::default());
                     window.focus(self.tab_scope.container(), cx);
                 }

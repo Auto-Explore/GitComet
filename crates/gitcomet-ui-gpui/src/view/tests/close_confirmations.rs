@@ -64,7 +64,7 @@ fn terminal_prompt() -> TerminalShutdownPrompt {
 }
 
 /// Each close confirmation, as the popover the host shows for it.
-fn confirmations(cx: &mut gpui::VisualTestContext) -> [PopoverKind; 3] {
+fn confirmations(cx: &mut gpui::VisualTestContext) -> [PopoverKind; 4] {
     let window_id = cx.update(|window, _| window.window_handle().window_id());
     [
         PopoverKind::UnsavedFileEditsConfirm(UnsavedFileEditsPrompt {
@@ -77,7 +77,20 @@ fn confirmations(cx: &mut gpui::VisualTestContext) -> [PopoverKind; 3] {
             action: TerminalShutdownAction::CloseWindow,
             reasons: vec!["A task is still running.".into()],
         }),
+        PopoverKind::CloseDeletesConfirm,
     ]
+}
+
+/// A close attempt asking about one running delete, shown by `view`.
+fn ask_about_a_running_delete(view: &GitCometView, cx: &mut gpui::Context<GitCometView>) {
+    use crate::view::close_deletes::{self, CloseDeletesAction, DeleteRow};
+    use gitcomet_core::filesystem::{Operation, Request};
+    let running = DeleteRow::for_request(&Request::new(Operation::Trash {
+        sources: vec!["/parent/a.txt".into()],
+    }));
+    let action = CloseDeletesAction::CloseWindow(view.window_handle.window_id());
+    let shown_by = close_deletes::request(action, running, cx.weak_entity(), cx);
+    assert!(shown_by.is_some());
 }
 
 /// Queues the confirmation where the close path does; the next render opens it.
@@ -94,6 +107,7 @@ fn queue(view: &Entity<GitCometView>, kind: &PopoverKind, cx: &mut gpui::VisualT
                 PopoverKind::CloseGuardConfirm(prompt) => {
                     view.pending_close_guard_prompt = Some(prompt)
                 }
+                PopoverKind::CloseDeletesConfirm => ask_about_a_running_delete(view, cx),
                 other => panic!("{other:?} is not a close confirmation"),
             }
             cx.notify();
@@ -195,7 +209,7 @@ fn a_close_confirmation_covers_the_toasts(cx: &mut gpui::TestAppContext) {
 
     // Centered, as a dialog a later change may open: it is no anchored
     // overlay, and still has to paint above the toasts.
-    let [_, _, guard] = confirmations(cx);
+    let [_, _, guard, _] = confirmations(cx);
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.open_popover_centered(guard.clone(), window, cx)
@@ -228,7 +242,7 @@ fn a_close_confirmation_covers_the_toasts(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_prompt_arriving_under_a_close_confirmation_opens_after_it(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_window(cx);
-    let [_, terminal, _] = confirmations(cx);
+    let [_, terminal, _, _] = confirmations(cx);
     queue(&view, &terminal, cx);
     assert_eq!(open_kind(&view, cx).as_ref(), Some(&terminal));
 
@@ -263,7 +277,7 @@ fn a_queued_close_confirmation_holds_back_a_prompt_of_the_same_render(
     cx: &mut gpui::TestAppContext,
 ) {
     let (view, cx) = open_window(cx);
-    let [_, _, guard] = confirmations(cx);
+    let [_, _, guard, _] = confirmations(cx);
     let prompt = unpushed_prompt();
     // Both arrive before one render: neither order may put the prompt on top.
     cx.update(|_, app| {
@@ -343,7 +357,7 @@ fn a_chord_opened_popover_does_not_replace_a_close_confirmation(cx: &mut gpui::T
 #[gpui::test]
 fn a_close_confirmation_replaces_another(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_window(cx);
-    let [unsaved, terminal, guard] = confirmations(cx);
+    let [unsaved, terminal, guard, _] = confirmations(cx);
     // The close path asks its questions one after another.
     for kind in [&unsaved, &guard, &terminal, &unsaved] {
         queue(&view, kind, cx);

@@ -285,6 +285,7 @@ mod caches;
 mod changed_file_list;
 pub(crate) mod chrome;
 pub(crate) mod clone_progress;
+pub(crate) mod close_deletes;
 mod close_guards;
 mod color;
 mod command_palette;

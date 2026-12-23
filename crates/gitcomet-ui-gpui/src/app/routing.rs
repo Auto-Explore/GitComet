@@ -199,6 +199,7 @@ pub(crate) fn finish_workspace_delete(
     window_id: gpui::WindowId,
     workspace_id: session::WorkspaceId,
 ) {
+    crate::view::close_deletes::window_closed(window_id, cx);
     let live = live_normal_windows(cx);
     let last_window = live.len() == 1;
     let Some(owner) = live.into_iter().find(|entry| {

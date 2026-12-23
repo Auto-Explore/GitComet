@@ -101,7 +101,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/conflict_r
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/file_list_folder.rs::model 165 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/status_file.rs::model 318 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/error_details.rs::detail 159 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/fingerprint.rs::hash_repo_for_popover 200 one arm per submodule sync prompt; the commit prompt reads who the commit will be from
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/fingerprint.rs::hash_repo_for_popover 201 one arm per submodule sync prompt; the commit prompt reads who the commit will be from; one pattern for the delete-in-progress close dialog
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::history_row 170 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::operation_detail 400 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::panel 260 -

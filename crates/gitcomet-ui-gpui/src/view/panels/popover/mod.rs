@@ -18,6 +18,7 @@ mod branch_picker;
 mod checkout_remote_branch_prompt;
 mod cherry_pick_commit_confirm;
 mod clone_repo;
+mod close_deletes_confirm;
 mod close_guard_confirm;
 mod close_repo_group;
 mod commit_mainline;
@@ -858,6 +859,7 @@ pub(in crate::view) fn popover_is_close_confirmation(kind: &PopoverKind) -> bool
         PopoverKind::UnsavedFileEditsConfirm(_)
             | PopoverKind::TerminalShutdownConfirm(_)
             | PopoverKind::CloseGuardConfirm(_)
+            | PopoverKind::CloseDeletesConfirm
     )
 }
 
@@ -1340,6 +1342,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::UnsavedFileEditsConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
+        | PopoverKind::CloseDeletesConfirm
         | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)

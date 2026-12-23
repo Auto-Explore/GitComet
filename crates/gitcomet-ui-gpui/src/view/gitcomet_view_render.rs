@@ -791,6 +791,7 @@ impl GitCometView {
             self.last_window_size.width / 2.0,
             self.last_window_size.height / 2.0,
         );
+        self.open_pending_close_deletes(anchor, window, cx);
         if let Some(prompt) = self.pending_unsaved_file_edits_prompt.take() {
             self.open_popover_at(
                 PopoverKind::UnsavedFileEditsConfirm(prompt),

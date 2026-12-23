@@ -98,6 +98,12 @@ impl FileOperationsUi {
             || !self.pending_unsaved.is_empty()
     }
 
+    /// Submitted requests whose result has not arrived, cancelled ones
+    /// included: they run until it does.
+    pub(super) fn running_requests(&self) -> impl Iterator<Item = &Request> {
+        self.requests.values().map(|(request, _)| request)
+    }
+
     fn allocate_prompt_id(&mut self) -> u64 {
         self.next_prompt_id = self.next_prompt_id.wrapping_add(1);
         self.next_prompt_id
@@ -420,6 +426,7 @@ impl GitCometView {
                 continue;
             };
             self.bottom_status_bar.update(cx, |_, cx| cx.notify());
+            super::close_deletes::settle_filesystem(&result, cx);
             crate::app::finish_filesystem_editors(
                 result.id,
                 &result.changes,

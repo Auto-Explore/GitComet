@@ -436,6 +436,8 @@ pub(crate) enum PopoverKind {
     FilesystemUnsavedEditsConfirm(FilesystemUnsavedEditsPrompt),
     /// Running Git operations or an extension asked before a close.
     CloseGuardConfirm(CloseGuardPrompt),
+    /// Deletes were still running at a close; `close_deletes` holds the rows.
+    CloseDeletesConfirm,
     TerminalMenu {
         repo_id: RepoId,
         session_seq: u64,

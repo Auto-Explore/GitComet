@@ -748,6 +748,7 @@ impl PopoverHost {
                 filesystem_unsaved_edits_confirm::panel(self, prompt, cx)
             }
             PopoverKind::CloseGuardConfirm(prompt) => close_guard_confirm::panel(self, prompt, cx),
+            PopoverKind::CloseDeletesConfirm => close_deletes_confirm::panel(self, cx),
             PopoverKind::CloseRepoGroupConfirm(prompt) => close_repo_group::panel(self, prompt, cx),
         };
 

@@ -1,0 +1,500 @@
+//! The first close guard: deletes still running when a window closes, its
+//! workspace is deleted, or the app quits.
+//!
+//! One record lives per close attempt, in an app global, so a result
+//! arriving in any window reaches the dialog. While the record is asking or
+//! stopping, every close of its action is taken over and the dialog stays
+//! up; only the dialog's button approves it, and only an approved record is
+//! compared with what is running now.
+
+use super::close_guards::retry_close_action;
+use super::file_operations::service_identity;
+use super::{GitCometView, PopoverKind, TerminalShutdownAction, UnsavedFileEditsAction};
+use gitcomet_core::filesystem::{
+    Cancellation, ItemOutcome, Operation, OperationId, OperationResult, Request,
+};
+use gitcomet_state::session::WorkspaceId;
+use gpui::prelude::*;
+use gpui::{App, Entity, Pixels, Point, SharedString, WeakEntity, Window};
+use std::path::{Path, PathBuf};
+
+/// The closes this guard asks about.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum CloseDeletesAction {
+    QuitApp,
+    CloseWindow(gpui::WindowId),
+    DeleteWorkspace {
+        window_id: gpui::WindowId,
+        workspace_id: WorkspaceId,
+    },
+}
+
+impl CloseDeletesAction {
+    /// The same close as the later guards' prompts name it.
+    fn shutdown_action(&self) -> TerminalShutdownAction {
+        match self {
+            Self::QuitApp => TerminalShutdownAction::QuitApp,
+            Self::CloseWindow(_) => TerminalShutdownAction::CloseWindow,
+            Self::DeleteWorkspace { workspace_id, .. } => TerminalShutdownAction::DeleteWorkspace {
+                workspace_id: *workspace_id,
+            },
+        }
+    }
+
+    fn window(&self) -> Option<gpui::WindowId> {
+        match self {
+            Self::QuitApp => None,
+            Self::CloseWindow(window_id) | Self::DeleteWorkspace { window_id, .. } => {
+                Some(*window_id)
+            }
+        }
+    }
+}
+
+impl From<CloseDeletesAction> for UnsavedFileEditsAction {
+    fn from(action: CloseDeletesAction) -> Self {
+        match action {
+            CloseDeletesAction::QuitApp => Self::QuitApp,
+            CloseDeletesAction::CloseWindow(window_id) => Self::CloseWindow(window_id),
+            CloseDeletesAction::DeleteWorkspace {
+                window_id,
+                workspace_id,
+            } => Self::DeleteWorkspace {
+                window_id,
+                workspace_id,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum ClosePhase {
+    /// The dialog waits for an answer.
+    Asking,
+    /// Confirmed; cancelled file deletes are still running.
+    Stopping,
+    /// The close goes on past the deletes in `rows`.
+    Approved,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) enum DeleteKey {
+    /// One source path of a filesystem request.
+    Filesystem { id: OperationId, path: PathBuf },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum DeleteStatus {
+    Running,
+    Finished,
+    Failed,
+    Stopped,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DeleteRow {
+    pub(in crate::view) key: DeleteKey,
+    pub(in crate::view) label: SharedString,
+    pub(in crate::view) status: DeleteStatus,
+    /// Stops the row's request; a delete that cannot be stopped has none.
+    cancellation: Option<Cancellation>,
+}
+
+impl DeleteRow {
+    /// One row per source path of a running delete request; none for a
+    /// request that deletes nothing.
+    pub(in crate::view) fn for_request(request: &Request) -> Vec<Self> {
+        let trash = match request.operation {
+            Operation::Trash { .. } | Operation::TrashWorktreeFiles { .. } => true,
+            Operation::DeletePermanently { .. } => false,
+            Operation::CompleteOutbound { .. }
+            | Operation::Save { .. }
+            | Operation::ResolveConflict { .. }
+            | Operation::CreateFile { .. }
+            | Operation::CreateDirectory { .. }
+            | Operation::Transfer { .. }
+            | Operation::Duplicate { .. }
+            | Operation::Rename { .. }
+            | Operation::Undo
+            | Operation::Redo => return Vec::new(),
+        };
+        let mut rows: Vec<Self> = Vec::new();
+        for path in request.operation.sources() {
+            let key = DeleteKey::Filesystem {
+                id: request.id,
+                path: path.clone(),
+            };
+            // A path selected twice is one delete.
+            if rows.iter().any(|row| row.key == key) {
+                continue;
+            }
+            let label = if trash {
+                format!("Moving {} to Trash", path.display())
+            } else {
+                format!("Deleting {}", path.display())
+            };
+            rows.push(Self {
+                key,
+                label: label.into(),
+                status: DeleteStatus::Running,
+                cancellation: Some(request.cancellation.clone()),
+            });
+        }
+        rows
+    }
+
+    /// A running delete the close waits for once it is cancelled.
+    fn holds_the_close(&self) -> bool {
+        self.status == DeleteStatus::Running && self.cancellation.is_some()
+    }
+}
+
+/// One close attempt and the deletes it was asked about.
+pub(in crate::view) struct CloseDeletes {
+    pub(in crate::view) action: CloseDeletesAction,
+    pub(in crate::view) rows: Vec<DeleteRow>,
+    pub(in crate::view) phase: ClosePhase,
+}
+
+impl CloseDeletes {
+    pub(in crate::view) fn any_running(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.status == DeleteStatus::Running)
+    }
+
+    /// The confirm button's label: what the close does, "anyway" while a
+    /// delete still runs.
+    pub(in crate::view) fn confirm_label(&self) -> &'static str {
+        if self.phase == ClosePhase::Stopping {
+            return "Stopping…";
+        }
+        match (&self.action, self.any_running()) {
+            (CloseDeletesAction::QuitApp, true) => "Quit anyway",
+            (CloseDeletesAction::QuitApp, false) => "Quit",
+            (CloseDeletesAction::CloseWindow(_), true) => "Close anyway",
+            (CloseDeletesAction::CloseWindow(_), false) => "Close window",
+            (CloseDeletesAction::DeleteWorkspace { .. }, true) => "Delete anyway",
+            (CloseDeletesAction::DeleteWorkspace { .. }, false) => "Delete workspace",
+        }
+    }
+
+    /// A close of this record's action arrived with `running` deletes.
+    /// Returns whether the record takes it over.
+    fn meet(&mut self, running: Vec<DeleteRow>, cx: &mut gpui::Context<Self>) -> bool {
+        match self.phase {
+            // The open dialog is the answer to wait for, whatever runs now.
+            ClosePhase::Asking | ClosePhase::Stopping => true,
+            ClosePhase::Approved => {
+                let unasked: Vec<DeleteRow> = running
+                    .into_iter()
+                    .filter(|row| !self.rows.iter().any(|asked| asked.key == row.key))
+                    .collect();
+                if unasked.is_empty() {
+                    return false;
+                }
+                self.rows.extend(unasked);
+                self.phase = ClosePhase::Asking;
+                cx.notify();
+                true
+            }
+        }
+    }
+}
+
+/// The current attempt, and the window root that shows its dialog.
+#[derive(Default)]
+struct CloseDeletesSlot(Option<Attempt>);
+gitcomet_ui_kit::global_state!(CloseDeletesSlot);
+
+struct Attempt {
+    record: Entity<CloseDeletes>,
+    shown_by: WeakEntity<GitCometView>,
+    _observer: gpui::Subscription,
+}
+
+fn attempt(cx: &App) -> Option<(Entity<CloseDeletes>, WeakEntity<GitCometView>)> {
+    let attempt = cx.try_read_global::<CloseDeletesSlot>()?.0.as_ref()?;
+    // A record whose window is gone can show no dialog: it is over.
+    attempt.shown_by.upgrade()?;
+    Some((attempt.record.clone(), attempt.shown_by.clone()))
+}
+
+/// The record the dialog renders from.
+pub(in crate::view) fn record(cx: &App) -> Option<Entity<CloseDeletes>> {
+    attempt(cx).map(|(record, _)| record)
+}
+
+/// Whether dismissing the dialog cancels an application quit.
+pub(in crate::view) fn closes_application(cx: &App) -> bool {
+    record(cx).is_some_and(|record| record.read(cx).action == CloseDeletesAction::QuitApp)
+}
+
+/// The delete stage of a close. `running` is every delete the close would
+/// cut short; `show_in` shows the dialog of a new attempt. Returns the root
+/// showing the dialog when the close is taken over.
+pub(crate) fn request(
+    action: CloseDeletesAction,
+    running: Vec<DeleteRow>,
+    show_in: WeakEntity<GitCometView>,
+    cx: &mut App,
+) -> Option<WeakEntity<GitCometView>> {
+    if let Some((record, shown_by)) = attempt(cx) {
+        if record.read(cx).action == action {
+            return record
+                .update(cx, |record, cx| record.meet(running, cx))
+                .then_some(shown_by);
+        }
+        // Another close replaces the attempt, and a restart that rode on it.
+        if record.read(cx).action == CloseDeletesAction::QuitApp {
+            crate::app::cancel_pending_restart(cx);
+        }
+        end_attempt(cx);
+    }
+    if running.is_empty() {
+        return None;
+    }
+    let record = cx.new(|_| CloseDeletes {
+        action,
+        rows: running,
+        phase: ClosePhase::Asking,
+    });
+    let observer = cx.observe(&record, {
+        let show_in = show_in.clone();
+        move |_, cx| {
+            let _ = show_in.update(cx, |root, cx| root.close_deletes_changed(cx));
+        }
+    });
+    gitcomet_ui_kit::globals::set(
+        cx,
+        CloseDeletesSlot(Some(Attempt {
+            record: record.clone(),
+            shown_by: show_in.clone(),
+            _observer: observer,
+        })),
+    );
+    // The showing root opens the dialog on its next render.
+    record.update(cx, |_, cx| cx.notify());
+    Some(show_in)
+}
+
+/// Drops the record; its dialog closes once the caller's update has ended.
+fn end_attempt(cx: &mut App) {
+    let Some(shown_by) = cx
+        .try_read_global::<CloseDeletesSlot>()
+        .and_then(|slot| slot.0.as_ref())
+        .map(|attempt| attempt.shown_by.clone())
+    else {
+        return;
+    };
+    gitcomet_ui_kit::globals::set(cx, CloseDeletesSlot(None));
+    cx.defer(move |cx| {
+        let _ = shown_by.update(cx, |root, cx| root.close_stale_close_deletes_dialog(cx));
+    });
+}
+
+/// The window closed or its workspace was deleted: its attempt is complete.
+pub(crate) fn window_closed(window_id: gpui::WindowId, cx: &mut App) {
+    if record(cx).is_some_and(|record| record.read(cx).action.window() == Some(window_id)) {
+        end_attempt(cx);
+    }
+}
+
+/// The app quits: whatever attempt there was is complete.
+pub(crate) fn quit_finished(cx: &mut App) {
+    end_attempt(cx);
+}
+
+/// A close prompt was dismissed unanswered. That ends the attempt it
+/// belongs to, whichever guard asked; `root` is the window it was in.
+pub(in crate::view) fn close_prompt_dismissed(
+    kind: &PopoverKind,
+    root: &WeakEntity<GitCometView>,
+    cx: &mut App,
+) {
+    let Some((record, shown_by)) = attempt(cx) else {
+        return;
+    };
+    let action = record.read(cx).action.clone();
+    // A window's own close is asked in that window; a quit in any.
+    let in_its_window = action == CloseDeletesAction::QuitApp || shown_by == *root;
+    let of_this_attempt = match kind {
+        PopoverKind::CloseDeletesConfirm => true,
+        PopoverKind::UnsavedFileEditsConfirm(prompt) => {
+            prompt.action == UnsavedFileEditsAction::from(action)
+        }
+        PopoverKind::TerminalShutdownConfirm(prompt) => {
+            in_its_window && prompt.action == action.shutdown_action()
+        }
+        PopoverKind::CloseGuardConfirm(prompt) => {
+            in_its_window && prompt.action == action.shutdown_action()
+        }
+        _ => false,
+    };
+    if of_this_attempt {
+        end_attempt(cx);
+    }
+}
+
+/// The dialog's confirm button: stop what can be stopped, then go on.
+pub(in crate::view) fn confirm(cx: &mut App) {
+    let Some(record) = record(cx) else {
+        return;
+    };
+    record.update(cx, |record, cx| {
+        if record.phase != ClosePhase::Asking {
+            return;
+        }
+        for row in &record.rows {
+            if let Some(cancellation) = row.cancellation.as_ref().filter(|_| row.holds_the_close())
+            {
+                cancellation.cancel();
+            }
+        }
+        record.phase = ClosePhase::Stopping;
+        cx.notify();
+    });
+    advance(cx);
+}
+
+/// Approves a stopping attempt once no cancelled delete is still running:
+/// the dialog closes as answered and the close runs again.
+fn advance(cx: &mut App) {
+    let Some((record, shown_by)) = attempt(cx) else {
+        return;
+    };
+    let approved = record.update(cx, |record, cx| {
+        if record.phase != ClosePhase::Stopping
+            || record.rows.iter().any(DeleteRow::holds_the_close)
+        {
+            return None;
+        }
+        record.phase = ClosePhase::Approved;
+        cx.notify();
+        Some(record.action.clone())
+    });
+    let Some(action) = approved else {
+        return;
+    };
+    cx.defer(move |cx| {
+        let _ = shown_by.update(cx, |root, cx| root.close_stale_close_deletes_dialog(cx));
+        // Behind the dialog's own close, so its cleanup cannot undo a prompt
+        // the re-run queues.
+        cx.defer(move |cx| retry_close_action(action.into(), cx));
+    });
+}
+
+/// A filesystem result arrived in some window: every row of that request
+/// leaves Running.
+pub(in crate::view) fn settle_filesystem(result: &OperationResult, cx: &mut App) {
+    let Some(record) = record(cx) else {
+        return;
+    };
+    record.update(cx, |record, cx| {
+        let mut settled = false;
+        for row in &mut record.rows {
+            let DeleteKey::Filesystem { id, path } = &row.key;
+            if *id == result.id && row.status == DeleteStatus::Running {
+                row.status = filesystem_outcome(path, result);
+                settled = true;
+            }
+        }
+        if settled {
+            cx.notify();
+        }
+    });
+    advance(cx);
+}
+
+/// How the delete of `path` ended. The engine reports one item per job, not
+/// per source: a path takes its own item, else the item of the folder that
+/// covered it, else the request's result as a whole.
+fn filesystem_outcome(path: &Path, result: &OperationResult) -> DeleteStatus {
+    let identity = service_identity(path);
+    let own = |source: &Path| source == path || source == identity;
+    // A request that could not be planned reports one item with no path.
+    let covers = |source: &Path| {
+        !source.as_os_str().is_empty() && (path.starts_with(source) || identity.starts_with(source))
+    };
+    let item = result
+        .items
+        .iter()
+        .find(|item| own(&item.source))
+        .or_else(|| result.items.iter().find(|item| covers(&item.source)));
+    match item.map(|item| &item.outcome) {
+        Some(ItemOutcome::Completed | ItemOutcome::Skipped) => DeleteStatus::Finished,
+        Some(ItemOutcome::Cancelled) => DeleteStatus::Stopped,
+        Some(ItemOutcome::Failed(_) | ItemOutcome::Conflict(_)) => DeleteStatus::Failed,
+        None if result.succeeded() => DeleteStatus::Finished,
+        None if result
+            .items
+            .iter()
+            .any(|item| matches!(item.outcome, ItemOutcome::Cancelled)) =>
+        {
+            DeleteStatus::Stopped
+        }
+        None => DeleteStatus::Failed,
+    }
+}
+
+impl GitCometView {
+    /// Every delete this window is running, as rows for the dialog.
+    pub(crate) fn running_delete_rows(&self) -> Vec<DeleteRow> {
+        self.file_operations
+            .running_requests()
+            .flat_map(DeleteRow::for_request)
+            .collect()
+    }
+
+    /// The delete stage for a close of this window. Returns whether it took
+    /// the close over.
+    pub(in crate::view) fn request_close_deletes(
+        &mut self,
+        action: CloseDeletesAction,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let running = self.running_delete_rows();
+        request(action, running, cx.weak_entity(), cx).is_some()
+    }
+
+    /// Whether this window shows the dialog of an unanswered attempt, on
+    /// screen or from its next render.
+    pub(in crate::view) fn close_deletes_asking(&self, cx: &App) -> bool {
+        attempt(cx).is_some_and(|(record, shown_by)| {
+            self.popover_host.read(cx).belongs_to(&shown_by)
+                && record.read(cx).phase != ClosePhase::Approved
+        })
+    }
+
+    /// Opens the dialog of an unanswered attempt. Another close confirmation
+    /// on screen keeps its place; the dialog follows it.
+    pub(in crate::view) fn open_pending_close_deletes(
+        &mut self,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.close_deletes_asking(cx) && !self.popover_host.read(cx).showing_close_confirmation()
+        {
+            self.open_popover_at(PopoverKind::CloseDeletesConfirm, anchor, window, cx);
+        }
+    }
+
+    /// The record changed: repaint its dialog, or open it.
+    fn close_deletes_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        self.popover_host.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    /// Closes the dialog once its attempt is approved or over.
+    fn close_stale_close_deletes_dialog(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.close_deletes_asking(cx) {
+            return;
+        }
+        self.popover_host.update(cx, |host, cx| {
+            if host.showing_close_deletes() {
+                host.close_resolved_popover(cx);
+            }
+        });
+    }
+}

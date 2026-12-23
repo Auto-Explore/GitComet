@@ -200,6 +200,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::InteractiveRebaseAutosquashMenu
         | PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
+        | PopoverKind::CloseDeletesConfirm
         | PopoverKind::UnsavedFileEditsConfirm(_)
         | PopoverKind::ConflictResolverInputRowMenu { .. }
         | PopoverKind::ConflictResolverChunkMenu { .. }
@@ -511,6 +512,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::AddRepoMenu
         | PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
+        | PopoverKind::CloseDeletesConfirm
         | PopoverKind::UnsavedFileEditsConfirm(_)
         | PopoverKind::RepoTabGroupMenu(_)
         | PopoverKind::CloseRepoGroupConfirm(_)

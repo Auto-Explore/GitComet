@@ -120,6 +120,7 @@ impl PopoverKind {
             | Self::DeletePermanentlyConfirm(_)
             | Self::FilesystemUnsavedEditsConfirm(_)
             | Self::CloseGuardConfirm(_)
+            | Self::CloseDeletesConfirm
             | Self::TerminalMenu { .. }
             | Self::DiffMenu
             | Self::MergetoolSettingsMenu

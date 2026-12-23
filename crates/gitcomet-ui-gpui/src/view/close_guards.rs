@@ -1,9 +1,12 @@
-//! The close guards, in the order a close meets them: unsaved editor
-//! buffers, running terminal commands, running Git operations, then
-//! extension guards. Each stage either lets the close through or takes it
-//! over with a prompt; resolving a prompt resumes at the next stage, so no
-//! guard asks twice and none is skipped.
+//! The close guards, in the order a close meets them: running deletes
+//! (`close_deletes`), unsaved editor buffers, running terminal commands,
+//! running Git operations, then extension guards. Each stage either lets the
+//! close through or takes it over with a prompt; resolving a prompt resumes
+//! at the next stage, so no guard asks twice and none is skipped. The delete
+//! guard's answer is kept until the close completes or a later prompt is
+//! dismissed, because resolving a prompt re-runs the close from the top.
 
+use super::close_deletes::CloseDeletesAction;
 use super::*;
 
 /// How long a save-and-close waits for the dispatched writes to land. A timeout
@@ -11,8 +14,8 @@ use super::*;
 const UNSAVED_FILE_EDITS_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const UNSAVED_FILE_EDITS_FLUSH_POLL: std::time::Duration = std::time::Duration::from_millis(25);
 
-/// Re-run whatever the unsaved-edits prompt interrupted.
-fn retry_close_action(action: UnsavedFileEditsAction, cx: &mut gpui::App) {
+/// Re-run whatever the unsaved-edits or delete prompt interrupted.
+pub(super) fn retry_close_action(action: UnsavedFileEditsAction, cx: &mut gpui::App) {
     match action {
         UnsavedFileEditsAction::CloseWindow(window_id) => {
             crate::app::close_window_by_id_or_warn(cx, window_id)
@@ -43,8 +46,11 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         self.flush_workspace_environment(cx);
-        if self
-            .request_unsaved_file_edits_prompt(UnsavedFileEditsAction::CloseWindow(window_id), cx)
+        if self.request_close_deletes(CloseDeletesAction::CloseWindow(window_id), cx)
+            || self.request_unsaved_file_edits_prompt(
+                UnsavedFileEditsAction::CloseWindow(window_id),
+                cx,
+            )
         {
             return true;
         }
@@ -60,13 +66,19 @@ impl GitCometView {
         workspace_id: gitcomet_state::session::WorkspaceId,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.request_unsaved_file_edits_prompt(
-            UnsavedFileEditsAction::DeleteWorkspace {
-                window_id,
-                workspace_id,
-            },
-            cx,
-        ) {
+        let deletes = CloseDeletesAction::DeleteWorkspace {
+            window_id,
+            workspace_id,
+        };
+        if self.request_close_deletes(deletes, cx)
+            || self.request_unsaved_file_edits_prompt(
+                UnsavedFileEditsAction::DeleteWorkspace {
+                    window_id,
+                    workspace_id,
+                },
+                cx,
+            )
+        {
             return true;
         }
         let action = TerminalShutdownAction::DeleteWorkspace { workspace_id };
@@ -194,6 +206,7 @@ impl GitCometView {
         self.pending_unsaved_file_edits_prompt.is_some()
             || self.pending_close_guard_prompt.is_some()
             || self.pending_terminal_shutdown_prompt.is_some()
+            || self.close_deletes_asking(cx)
             || self.popover_host.read(cx).showing_close_confirmation()
     }
 
