@@ -192,6 +192,49 @@ fn tracking_broadcast_includes_linked_tabs_in_the_initiating_store() {
 }
 
 #[test]
+fn tracking_broadcast_includes_tabs_whose_git_directory_is_not_known_yet() {
+    use std::sync::Mutex;
+
+    let coordinator = AutoFetchCoordinator::new();
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let backend: Arc<dyn GitBackend> = Arc::new(Backend);
+    let sink = Arc::clone(&received);
+    coordinator.sync(
+        1,
+        [
+            (1, "/repo", Some("/repo/.git")),
+            (2, "/unread", None),
+            (3, "/other", Some("/other/.git")),
+        ]
+        .into_iter()
+        .map(|(id, workdir, common)| Registration {
+            repo_id: RepoId(id),
+            lifetime: RepoLifetime::allocate(),
+            workdir: PathBuf::from(workdir),
+            common_dir: common.map(PathBuf::from),
+            repository: None,
+            active: false,
+            needs_refresh: true,
+        })
+        .collect(),
+        RemoteSettings::default(),
+        &backend,
+        Arc::new(move |event| {
+            if let Event::Refresh { repo_id, .. } = event {
+                sink.lock().unwrap().push(repo_id.0);
+            }
+        }),
+    );
+    coordinator.refresh_other_subscribers(
+        1,
+        RepoId(1),
+        Path::new("/repo"),
+        Path::new("/repo/.git"),
+    );
+    assert_eq!(*received.lock().unwrap(), vec![2]);
+}
+
+#[test]
 fn tracking_manual_fetch_failure_stays_stale_after_cached_reference_reads() {
     let (temp, source, clone, _) = remote_fixture();
     let _session = crate::session::push_test_session_file_path_override(Some(
