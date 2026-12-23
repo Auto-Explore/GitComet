@@ -351,7 +351,7 @@ pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKi
             remote,
             refspecs,
         }),
-        RepoCommandKind::CleanUpBranches { choice, .. } => Msg::CleanUpBranches { repo_id, choice },
+        RepoCommandKind::CleanUpBranches { .. } => return None,
         RepoCommandKind::PruneLocalTags => Msg::PruneLocalTags { repo_id },
         RepoCommandKind::RunMaintenance => Msg::StartRepoMaintenance { repo_id },
         RepoCommandKind::Pull { mode } => Msg::Pull { repo_id, mode },

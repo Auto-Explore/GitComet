@@ -33,11 +33,16 @@ fn tab(id: u64, workdir: &str) -> RepoState {
 }
 
 #[test]
-fn it_needs_the_worktrees_to_itself_only_when_it_removes_one() {
-    assert!(command(Vec::new()).requires_exclusive_worktree_access());
-    let without_worktree =
-        RepoCommandKind::clean_up_branches(chosen_branches(&[target("a", None)]));
-    assert!(!without_worktree.requires_exclusive_worktree_access());
+fn cleanup_excludes_other_writers_and_automatic_fetches_even_without_a_worktree() {
+    for command in [
+        command(Vec::new()),
+        RepoCommandKind::clean_up_branches(chosen_branches(&[target("a", None)])),
+    ] {
+        assert!(command.holds_mutation_gate());
+        assert!(command.requires_exclusive_worktree_access());
+        assert!(command.blocks_auto_fetch());
+        assert!(!command.fetches_objects());
+    }
 }
 
 /// The clean-up failed as a whole, yet the folder of the open tab is gone.
@@ -62,7 +67,7 @@ fn a_partly_failed_clean_up_closes_the_tabs_of_the_worktrees_it_removed() {
         outcome("b", None, Some("cancelled")),
     ]);
 
-    reduce(
+    let effects = reduce(
         &mut repos,
         &AtomicU64::new(1),
         &mut state,
@@ -76,6 +81,11 @@ fn a_partly_failed_clean_up_closes_the_tabs_of_the_worktrees_it_removed() {
     let open: Vec<_> = state.repos.iter().map(|repo| repo.id).collect();
     assert_eq!(open, [RepoId(1), RepoId(3)]);
     assert_eq!(state.active_repo, Some(RepoId(1)));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadWorktrees { repo_id: RepoId(1) }))
+    );
 }
 
 #[test]
@@ -241,4 +251,99 @@ fn fetch_and_prune_prunes_whatever_the_setting_says() {
     let repo_id = RepoId(1);
     assert!(pruned(Msg::Fetch(FetchMsg::AllAndPrune { repo_id })));
     assert!(!pruned(Msg::Fetch(FetchMsg::All { repo_id })));
+}
+
+#[test]
+fn cleanup_refreshes_already_loaded_worktrees() {
+    let mut repos = RepositoryRuntimes::default();
+    let mut state = AppState::test_default();
+    let mut repo = tab(1, "/tmp/repo");
+    repo.open = Loadable::Ready(());
+    repo.sidebar_data_request.worktrees = true;
+    repo.set_worktrees(Loadable::Ready(vec![gitcomet_core::domain::Worktree {
+        path: WORKTREE.into(),
+        bare: false,
+        head: Some(target("a", None).tip),
+        branch: Some("a".to_owned()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    state.repos.push(repo);
+    state.active_repo = Some(RepoId(1));
+    let command = command(
+        ["a", "b"]
+            .map(|name| BranchCleanupOutcome {
+                name: name.into(),
+                tip: target(name, None).tip,
+                removed_worktree: (name == "a").then(|| PathBuf::from(WORKTREE)),
+                result: BranchCleanupResult::Deleted,
+            })
+            .to_vec(),
+    );
+    let effects = reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(InternalMsg::RepoCommandFinished {
+            repo_id: RepoId(1),
+            command,
+            result: Ok(CommandOutput::empty_success("Clean up branches")),
+        }),
+    );
+    let refresh = effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::LoadWorktrees { repo_id: RepoId(1) }
+                | Effect::LoadWorktreeDirty {
+                    repo_id: RepoId(1),
+                    scope: crate::model::WorktreeDirtyScope::All,
+                    ..
+                }
+        )
+    });
+    let stale = matches!(&state.repos[0].worktrees, Loadable::Ready(items)
+        if items.iter().any(|item| item.path == std::path::Path::new(WORKTREE)));
+    assert!(
+        refresh || !stale,
+        "still showing a deleted worktree, emitted {effects:?}"
+    );
+}
+
+#[test]
+fn a_local_cleanup_failure_must_not_ask_for_a_passphrase() {
+    use gitcomet_core::branch_cleanup::{outcome_details, outcome_summary};
+    let mut repos = RepositoryRuntimes::default();
+    let mut state = AppState::test_default();
+    state.repos.push(tab(1, "/tmp/repo"));
+    let item = target("fix/read_passphrase", None);
+    let outcomes = vec![BranchCleanupOutcome {
+        name: item.name.clone(),
+        tip: item.tip.clone(),
+        removed_worktree: None,
+        result: BranchCleanupResult::Kept("it changed since the list was read".into()),
+    }];
+    let reason = format!(
+        "{}\n\n{}",
+        outcome_summary(&outcomes),
+        outcome_details(&outcomes)
+    );
+    let command = RepoCommandKind::CleanUpBranches {
+        choice: chosen_branches(&[item]),
+        outcomes,
+    };
+
+    reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(InternalMsg::RepoCommandFinished {
+            repo_id: RepoId(1),
+            command,
+            result: Err(Error::new(ErrorKind::Backend(reason))),
+        }),
+    );
+
+    assert!(state.auth_prompt.is_none());
+    assert!(state.repos[0].feedback.last_error.is_some());
 }
