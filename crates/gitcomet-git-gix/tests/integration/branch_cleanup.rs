@@ -875,7 +875,8 @@ fn a_worktree_that_is_removed_in_part_is_reported_as_such() {
         tree.display()
     );
     assert!(problem(&outcomes[0]).starts_with(&expected), "{outcomes:?}");
-    assert!(tree.join("stuck/file").exists() && !tree.join("base").exists());
+    assert!(tree.join("stuck/file").exists());
+    assert!(open(work).branch_worktree("topic").unwrap().is_none());
     assert!(exists(work, "topic"));
 }
 
@@ -904,10 +905,8 @@ fn a_deleted_branch_whose_settings_are_left_names_its_commit() {
 fn a_deleted_branch_whose_settings_cannot_be_written_is_not_called_kept() {
     let fixture = fixture();
     let work = &fixture.work;
-    branch(work, "topic");
-    publish(&fixture, "topic");
-    delete_on_server(&fixture, "topic");
-    run_git(work, &["fetch", "-q", "--prune"]);
+    run_git(work, &["branch", "topic"]);
+    run_git(work, &["config", "branch.topic.description", "old branch"]);
     let row = row(&list(work), "topic");
     // Git follows the link, so the lock file goes where nothing can be made.
     let elsewhere = work.parent().unwrap().join("config");
@@ -943,3 +942,7 @@ fn a_branch_that_shares_its_name_with_a_tag_goes_and_the_tag_stays() {
     assert!(!exists(work, "topic"));
     run_git(work, &["rev-parse", "--verify", "-q", "refs/tags/topic"]);
 }
+
+mod settings;
+
+mod retention;

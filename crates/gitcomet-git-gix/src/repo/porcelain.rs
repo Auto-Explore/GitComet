@@ -231,7 +231,7 @@ fn delete_local_branch_ref_and_config(
     let ref_name = local_branch_ref_name(name);
     let deleted = match expected {
         None => crate::refs::delete_named(repo, &ref_name)?,
-        Some(tip) => match crate::refs::find(repo, &ref_name)? {
+        Some(tip) => match crate::refs::find_exact(repo, &ref_name)? {
             None => false,
             Some(reference) => {
                 let at = reference.target().try_id().map(|id| id.to_string());
@@ -251,11 +251,20 @@ fn delete_local_branch_ref_and_config(
             "error: branch '{name}' not found"
         )));
     }
-    Ok(delete_local_branch_config_section(repo, name))
+    let policy = if expected.is_some() {
+        LocalConfigEditPolicy::Required
+    } else {
+        LocalConfigEditPolicy::BestEffortCleanup
+    };
+    Ok(delete_local_branch_config_section(repo, name, policy))
 }
 
-fn delete_local_branch_config_section(repo: &gix::Repository, branch: &str) -> Result<()> {
-    edit_local_config(repo, |config| {
+fn delete_local_branch_config_section(
+    repo: &gix::Repository,
+    branch: &str,
+    policy: LocalConfigEditPolicy,
+) -> Result<()> {
+    edit_local_config_with_policy(repo, policy, |config| {
         let mut removed = false;
         while config
             .remove_section("branch", Some(branch.into()))
@@ -263,7 +272,7 @@ fn delete_local_branch_config_section(repo: &gix::Repository, branch: &str) -> R
         {
             removed = true;
         }
-        removed
+        Ok(removed)
     })
 }
 

@@ -813,6 +813,30 @@ impl GixRepo {
         let branch = upstream.local_branch.as_bytes().as_bstr();
         let repo = self.reopen_repo()?;
         edit_local_config_strict(&repo, |config| {
+            let snapshot = repo.config_snapshot();
+            let merge = format!("refs/heads/{}", upstream.remote_branch);
+            for (key, expected) in [
+                ("remote", upstream.remote.as_str()),
+                ("merge", merge.as_str()),
+            ] {
+                let effective = snapshot
+                    .plumbing()
+                    .raw_values_with_sections_by("branch", Some(branch), key)
+                    .unwrap_or_default();
+                let local = config
+                    .raw_values_by("branch", Some(branch), key)
+                    .unwrap_or_default();
+                if !matches!(effective.as_slice(), [(value, section)]
+                    if value.as_slice() == expected.as_bytes()
+                        && section.meta().source == gix::config::Source::Local
+                        && section.meta().level == 0)
+                    || !matches!(local.as_slice(), [value] if value.as_slice() == expected.as_bytes())
+                {
+                    return Err(Error::new(ErrorKind::Backend(format!(
+                        "branch {key} has changed or is not a single local setting"
+                    ))));
+                }
+            }
             for key in ["remote", "merge", PENDING_UPSTREAM_CONFIG_KEY] {
                 if let Ok(mut values) = config.raw_values_mut_by("branch", Some(branch), key) {
                     values.delete_all();
