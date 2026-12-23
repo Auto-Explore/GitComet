@@ -1202,7 +1202,7 @@ fn diff_search_input_slot_caps_tall_multiline_query(cx: &mut gpui::TestAppContex
     let tall_slot = cx
         .debug_bounds("diff_search_input_slot")
         .expect("expected diff search input slot for a tall multiline query");
-    let max_height = px(super::super::super::COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX);
+    let max_height = px(crate::view::commit_message_text::COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX);
     assert!(
         tall_slot.size.height <= max_height + px(1.0),
         "expected tall diff search slot to cap at {max_height:?}; got {tall_slot:?}"

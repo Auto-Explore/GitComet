@@ -449,7 +449,7 @@ impl DetailsPaneView {
             CommitMessageEditor::new(
                 components::TextInputChrome::None,
                 commit_message_scroll.clone(),
-                crate::view::panels::COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX,
+                crate::view::commit_message_text::COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX,
                 staging.commit_message_limits,
                 staging.commit_message_auto_wrap,
                 cx,
@@ -475,7 +475,7 @@ impl DetailsPaneView {
             CommitMessageEditor::new(
                 components::TextInputChrome::Field,
                 commit_reword_scroll.clone(),
-                crate::view::panels::COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX,
+                crate::view::commit_message_text::COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX,
                 staging.commit_message_limits,
                 staging.commit_message_auto_wrap,
                 cx,

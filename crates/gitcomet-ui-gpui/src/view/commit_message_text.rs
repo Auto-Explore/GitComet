@@ -4,6 +4,9 @@ use super::*;
 use crate::text_selection::{MessageLinkKind, MessageLinkRange, commit_message_link_ranges};
 use palette::IntoColor;
 
+pub(in crate::view) const COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX: f32 = 240.0;
+pub(in crate::view) const COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX: f32 = 200.0;
+
 pub(in crate::view) type TextHighlight = (std::ops::Range<usize>, gpui::HighlightStyle);
 pub(in crate::view) type TextHighlights = Vec<TextHighlight>;
 

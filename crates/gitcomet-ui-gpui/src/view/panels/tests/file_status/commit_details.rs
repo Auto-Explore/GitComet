@@ -367,7 +367,10 @@ fn selecting_a_commit_shapes_only_the_visible_part_of_a_long_message(
     let bounds = cx
         .debug_bounds("commit_details_message_scroll_surface")
         .expect("expected commit details message bounds");
-    assert!(bounds.size.height <= px(COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX + 1.0));
+    assert!(
+        bounds.size.height
+            <= px(crate::view::commit_message_text::COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX + 1.0)
+    );
     assert!(
         (1..=60).contains(&shaped),
         "a 402-line message in a {:?} tall container shaped {shaped} lines",

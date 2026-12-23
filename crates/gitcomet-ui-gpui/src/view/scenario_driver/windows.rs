@@ -26,7 +26,7 @@ impl Driver {
                 });
             })
             .map_err(|e| e.to_string())?;
-        let deadline = Instant::now() + DEFAULT_WITNESS_TIMEOUT;
+        let deadline = Deadline::after(DEFAULT_WITNESS_TIMEOUT);
         let window = loop {
             let opened = cx.update(|cx| {
                 main_windows(cx)
@@ -36,7 +36,7 @@ impl Driver {
             if let Some(window) = opened {
                 break window;
             }
-            if Instant::now() >= deadline {
+            if deadline.passed() {
                 return Err(format!("new window {name:?} never opened"));
             }
             self.sleep(WITNESS_POLL, cx).await;
@@ -73,12 +73,12 @@ impl Driver {
         window
             .update(cx, |_, window, _| window.activate())
             .map_err(|e| e.to_string())?;
-        let deadline = Instant::now() + DEFAULT_WITNESS_TIMEOUT;
+        let deadline = Deadline::after(DEFAULT_WITNESS_TIMEOUT);
         while !window
             .update(cx, |_, window, _| window.is_window_active())
             .map_err(|e| e.to_string())?
         {
-            if Instant::now() >= deadline {
+            if deadline.passed() {
                 return Err(format!("window {name:?} did not receive native focus"));
             }
             self.sleep(WITNESS_POLL, cx).await;
@@ -108,9 +108,9 @@ impl Driver {
                 crate::app::close_window_or_warn(window, cx);
             })
             .map_err(|e| e.to_string())?;
-        let deadline = Instant::now() + DEFAULT_WITNESS_TIMEOUT;
+        let deadline = Deadline::after(DEFAULT_WITNESS_TIMEOUT);
         while cx.update(|cx| main_windows(cx).contains(&window)) {
-            if Instant::now() >= deadline {
+            if deadline.passed() {
                 return Err(format!("window {name:?} did not close; check close guards"));
             }
             self.sleep(WITNESS_POLL, cx).await;

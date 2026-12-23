@@ -2,7 +2,9 @@
 //! linkified message.
 
 use super::*;
-use crate::view::commit_message_text::commit_message_summary_highlights;
+use crate::view::commit_message_text::{
+    COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX, commit_message_summary_highlights,
+};
 use crate::view::panes::history::find::{
     CommitDetailsFindHighlights, history_find_detail_highlights,
 };

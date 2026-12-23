@@ -181,6 +181,7 @@ pub(super) fn wait_for_diff_text_click_position_for_offset_range(
 }
 
 const _: () = {
+    use crate::view::commit_message_text::COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX;
     assert!(COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX > 0.0);
     assert!(COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX <= 400.0);
 };

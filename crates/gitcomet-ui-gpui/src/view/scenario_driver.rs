@@ -45,6 +45,24 @@ const DEFAULT_WITNESS_TIMEOUT: Duration = Duration::from_secs(15);
 /// worker restarting, say); this bounds the witness-time error.
 const WITNESS_POLL: Duration = Duration::from_millis(4);
 
+/// When a polling wait gives up.
+#[derive(Clone, Copy)]
+struct Deadline(Instant);
+
+impl Deadline {
+    fn after(wait: Duration) -> Self {
+        Self(Instant::now() + wait)
+    }
+
+    fn passed(self) -> bool {
+        Instant::now() >= self.0
+    }
+
+    fn remaining(self) -> Option<Duration> {
+        self.0.checked_duration_since(Instant::now())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Scenario {
     steps: Vec<Step>,
@@ -447,7 +465,7 @@ fn record(event: &'static str, detail: Value) {
 
 impl Driver {
     async fn attach(cx: &mut AsyncApp) -> Result<Self, String> {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Deadline::after(Duration::from_secs(60));
         let (window, view) = loop {
             let found = cx.update(|cx| {
                 cx.windows().into_iter().find_map(|window| {
@@ -458,7 +476,7 @@ impl Driver {
             if let Some(found) = found {
                 break found;
             }
-            if Instant::now() > deadline {
+            if deadline.passed() {
                 return Err("no main window within 60 s".into());
             }
             cx.background_executor()
@@ -640,13 +658,13 @@ impl Driver {
                 });
                 // Native clipboard ownership is asynchronous (Wayland needs
                 // a compositor offer). Finish setup before timing the shortcut.
-                let deadline = Instant::now() + Duration::from_secs(5);
+                let deadline = Deadline::after(Duration::from_secs(5));
                 while !cx.update(|cx| {
                     self.view.update(cx, |_, cx| {
                         crate::clipboard::read_text(cx).as_ref() == Some(text)
                     })
                 }) {
-                    if Instant::now() >= deadline {
+                    if deadline.passed() {
                         return Err("clipboard did not accept scenario text; check native input focus/ownership".into());
                     }
                     self.sleep(Duration::from_millis(10), cx).await;
@@ -1070,7 +1088,7 @@ impl Driver {
         indexed: bool,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        let deadline = Deadline::after(Duration::from_millis(timeout_ms));
         loop {
             let ready = cx.update(|cx| {
                 let view = self.view.read(cx);
@@ -1105,7 +1123,7 @@ impl Driver {
                 record("scenario_ready", geometry);
                 return Ok(());
             }
-            if Instant::now() > deadline {
+            if deadline.passed() {
                 return Err(format!(
                     "repository not ready within {timeout_ms} ms (require indexed rows: {indexed})"
                 ));
@@ -1381,24 +1399,22 @@ impl Driver {
                 });
             }
         }
-        let deadline = Instant::now() + DEFAULT_WITNESS_TIMEOUT;
+        let deadline = Deadline::after(DEFAULT_WITNESS_TIMEOUT);
         while !pending.is_empty() {
             let _ = self.operation_status(cx);
             self.resolve(&mut pending, cx);
             if pending.is_empty() {
                 break;
             }
-            let now = Instant::now();
-            if now > deadline {
+            let Some(left) = deadline.remaining() else {
                 return Err(format!(
                     "{} input(s) never reached their witness ({}); state: {}",
                     pending.len(),
                     pending[0].kind.name(),
                     self.describe(&pending[0].kind, cx)
                 ));
-            }
-            self.wait_for_change((deadline - now).min(WITNESS_POLL), cx)
-                .await;
+            };
+            self.wait_for_change(left.min(WITNESS_POLL), cx).await;
         }
         Ok(())
     }
@@ -1608,7 +1624,7 @@ impl Driver {
         timeout: Duration,
         cx: &mut AsyncApp,
     ) -> bool {
-        let deadline = Instant::now() + timeout;
+        let deadline = Deadline::after(timeout);
         loop {
             // The lane the status list renders, not the combined status.
             let reflected = cx.update(|cx| {
@@ -1626,12 +1642,10 @@ impl Driver {
             if reflected {
                 return true;
             }
-            let now = Instant::now();
-            if now > deadline {
+            let Some(left) = deadline.remaining() else {
                 return false;
-            }
-            self.wait_for_change((deadline - now).min(WITNESS_POLL), cx)
-                .await;
+            };
+            self.wait_for_change(left.min(WITNESS_POLL), cx).await;
         }
     }
 }
