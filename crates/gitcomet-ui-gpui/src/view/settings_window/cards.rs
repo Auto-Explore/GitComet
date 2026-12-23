@@ -832,74 +832,104 @@ impl SettingsWindowView {
             ));
         }
         change_tracking_card
-            .child(
-                self.toggle_row(
-                    "settings_window_open_next_file_after_last_change",
-                    "Automatically open the next file when the current one has no changes left",
-                    self.open_next_file_after_last_change,
-                    theme,
+            .children(self.open_next_file_rows(no_separator, theme, cx))
+            .children(self.commit_message_rows(no_separator, theme, cx))
+            .children(self.follow_submodule_pointers_rows(no_separator, theme, cx))
+    }
+
+    /// The setting that opens the next file once the open one has no changes
+    /// left, and its help.
+    fn open_next_file_rows(
+        &self,
+        no_separator: gpui::Rgba,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> [AnyElement; 2] {
+        [
+            self.toggle_row(
+                "settings_window_open_next_file_after_last_change",
+                "Automatically open the next file when the current one has no changes left",
+                self.open_next_file_after_last_change,
+                theme,
+            )
+            .border_color(no_separator)
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_open_next_file_after_last_change(
+                        !this.open_next_file_after_last_change,
+                        cx,
+                    );
+                }),
+            )
+            .into_any_element(),
+            div()
+                .debug_selector(|| {
+                    "settings_window_open_next_file_after_last_change_help".to_string()
+                })
+                .px_2()
+                .pb_2()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(
+                    "When S, U, the gutter buttons, a diff menu or Discard leaves the open file with no changes in its list, the diff opens the next file in that list, or the previous one at the end. When off, the diff stays on the file, or closes if you discarded the whole file. Space and the Stage/Unstage button move to the next file either way.",
                 )
-                .border_color(no_separator)
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                        this.set_open_next_file_after_last_change(
-                            !this.open_next_file_after_last_change,
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .child(
-                div()
-                    .debug_selector(|| {
-                        "settings_window_open_next_file_after_last_change_help".to_string()
-                    })
-                    .px_2()
-                    .pb_2()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child(
-                        "When S, U, the gutter buttons, a diff menu or Discard leaves the open file with no changes in its list, the diff opens the next file in that list, or the previous one at the end. When off, the diff stays on the file, or closes if you discarded the whole file. Space and the Stage/Unstage button move to the next file either way.",
-                    ),
-            )
-            .child(self.info_row(
+                .into_any_element(),
+        ]
+    }
+
+    /// The commit message's column limits, their error, and wrapping.
+    fn commit_message_rows(
+        &self,
+        no_separator: gpui::Rgba,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = vec![
+            self.info_row(
                 "settings_window_commit_summary_warning",
                 "Commit summary warning (columns)",
                 div()
                     .w(ui_scale::design_px(NUMBER_INPUT_WIDTH_PX, cx))
                     .child(self.commit_summary_warning_input.clone()),
                 theme,
-            ))
-            .child(self.info_row(
+            )
+            .into_any_element(),
+            self.info_row(
                 "settings_window_commit_line_limit",
                 "Commit message line limit (columns)",
                 div()
                     .w(ui_scale::design_px(NUMBER_INPUT_WIDTH_PX, cx))
                     .child(self.commit_line_limit_input.clone()),
                 theme,
-            ))
-            .when_some(self.commit_limit_error, |card, error| {
-                card.child(self.field_error("settings_window_commit_limit_error", error, theme))
-            })
-            .child(
-                self.toggle_row(
-                    "settings_window_commit_message_auto_wrap",
-                    "Wrap commit descriptions as you type",
-                    self.commit_message_auto_wrap,
-                    theme,
-                )
-                .border_color(no_separator)
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                        this.set_commit_message_auto_wrap(!this.commit_message_auto_wrap, cx);
-                    }),
-                ),
             )
-            .children(self.follow_submodule_pointers_rows(no_separator, theme, cx))
+            .into_any_element(),
+        ];
+        if let Some(error) = self.commit_limit_error {
+            rows.push(
+                self.field_error("settings_window_commit_limit_error", error, theme)
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            self.toggle_row(
+                "settings_window_commit_message_auto_wrap",
+                "Wrap commit descriptions as you type",
+                self.commit_message_auto_wrap,
+                theme,
+            )
+            .border_color(no_separator)
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_commit_message_auto_wrap(!this.commit_message_auto_wrap, cx);
+                }),
+            )
+            .into_any_element(),
+        );
+        rows
     }
 
     /// The setting that moves submodules after a checkout, and its help.
