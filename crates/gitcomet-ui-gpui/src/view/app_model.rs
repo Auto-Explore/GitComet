@@ -34,6 +34,7 @@ pub(super) struct AppUiModel {
     pub(super) preferences: UiPreferences,
     pub(super) documents: documents::buffers::DocumentOwner,
     pub(super) branch_lane_colors: lane_colors::BranchLaneColorsCache,
+    pub(super) issue_linkers: issue_linkers::IssueLinkers,
     pub(super) selected_lanes: Entity<lane_colors::SelectedLaneColors>,
 }
 
@@ -62,6 +63,7 @@ impl AppUiModel {
             preferences,
             documents: documents::buffers::DocumentOwner::new(store, cx),
             branch_lane_colors: Default::default(),
+            issue_linkers: Default::default(),
             selected_lanes: cx.new(|_| Default::default()),
         }
     }
@@ -100,6 +102,7 @@ impl AppUiModel {
         {
             let open = state.repos.iter().map(|repo| repo.id).collect();
             self.branch_lane_colors.retain_open(&open);
+            self.issue_linkers.retain_open(&open);
             self.selected_lanes
                 .update(cx, |colors, _| colors.retain_open(&open));
         }
