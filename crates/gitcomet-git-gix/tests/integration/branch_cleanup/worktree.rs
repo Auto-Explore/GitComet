@@ -275,3 +275,57 @@ fn a_single_ignored_file_in_a_tracked_subfolder_blocks_listing_and_deletion() {
         "local settings"
     );
 }
+
+#[test]
+fn a_private_worktree_ref_must_survive_cleanup_for_each_ref_format() {
+    for reftable in [false, true] {
+        if reftable && !crate::formats::reftable_available() {
+            continue;
+        }
+        let f = fixture();
+        let w = &f.work;
+        if reftable {
+            run_git(w, &["refs", "migrate", "--ref-format=reftable"]);
+        }
+        run_git(w, &["branch", "topic"]);
+        let tree = worktree(&f, "topic");
+        let selected = targets(&list(w));
+        let commit = git_stdout(&tree, &["commit-tree", "HEAD^{tree}", "-m", "private"]);
+        let reference = "refs/worktree/only-copy";
+        run_git(&tree, &["update-ref", reference, &commit]);
+        assert!(
+            !git_output(w, &["show-ref", "--verify", reference])
+                .status
+                .success()
+        );
+        assert!(git_stdout(&tree, &["status", "--porcelain"]).is_empty());
+
+        let rows = list(w);
+        let outcomes = clean_up(w, &selected);
+
+        assert!(exists(w, "topic") && tree.is_dir(), "{outcomes:?}");
+        assert!(!row(&rows, "topic").can_delete(), "{rows:?}");
+        assert_eq!(git_stdout(&tree, &["rev-parse", reference]), commit);
+    }
+}
+
+#[test]
+fn private_worktree_configuration_is_preserved() {
+    let f = fixture();
+    let w = &f.work;
+    run_git(w, &["branch", "topic"]);
+    let tree = worktree(&f, "topic");
+    let selected = targets(&list(w));
+    run_git(w, &["config", "extensions.worktreeConfig", "true"]);
+    run_git(&tree, &["config", "--worktree", "user.name", "Local user"]);
+
+    let rows = list(w);
+    let outcomes = clean_up(w, &selected);
+
+    assert!(exists(w, "topic") && tree.is_dir(), "{outcomes:?}");
+    assert!(!row(&rows, "topic").can_delete(), "{rows:?}");
+    assert_eq!(
+        git_stdout(&tree, &["config", "--worktree", "user.name"]),
+        "Local user"
+    );
+}
