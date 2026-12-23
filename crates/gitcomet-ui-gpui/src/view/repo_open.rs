@@ -10,12 +10,63 @@ pub(super) fn submodule_can_open(status: gitcomet_core::domain::SubmoduleStatus)
     )
 }
 
+/// What waits for a repository that is still being opened.
+#[derive(Default)]
+pub(super) struct AfterOpening {
+    pub(super) submodule: Option<PendingSubmoduleNavigation>,
+    pub(super) template_offer: Option<AwaitedRepository>,
+}
+
+/// A repository that was asked to open.
+pub(super) struct AwaitedRepository {
+    workdir: std::path::PathBuf,
+    failure_revision: u64,
+}
+
+pub(super) enum Awaited {
+    Opening,
+    Open(RepoId),
+    /// It failed to open, or the user went to another one.
+    Gone,
+}
+
+impl AwaitedRepository {
+    pub(super) fn new(workdir: std::path::PathBuf, store: &AppStore) -> Self {
+        Self {
+            workdir,
+            failure_revision: store.snapshot().repo_open_failure_revision,
+        }
+    }
+
+    pub(super) fn progress(&self, state: &AppState, switched: bool) -> Awaited {
+        let active = state
+            .repos
+            .iter()
+            .find(|repo| Some(repo.id) == state.active_repo && repo.spec.workdir == self.workdir);
+        let Some(repo) = active else {
+            let failed = state
+                .repo_open_failures
+                .get(&self.workdir)
+                .is_some_and(|revision| *revision > self.failure_revision);
+            return if switched || failed {
+                Awaited::Gone
+            } else {
+                Awaited::Opening
+            };
+        };
+        match repo.open {
+            Loadable::NotLoaded | Loadable::Loading => Awaited::Opening,
+            Loadable::Ready(()) => Awaited::Open(repo.id),
+            Loadable::Error(_) => Awaited::Gone,
+        }
+    }
+}
+
 /// A submodule can have only one pending destination. Both entry paths
 /// yield to a newer navigation while the repository opens.
 pub(super) struct PendingSubmoduleNavigation {
-    path: std::path::PathBuf,
+    repository: AwaitedRepository,
     destination: SubmoduleDestination,
-    failure_revision: u64,
     navigation_epoch: u64,
 }
 
@@ -67,57 +118,48 @@ impl GitCometView {
             self.show_repository_entry_denial(reason, cx);
             return;
         }
-        let failure_revision = self.store.snapshot().repo_open_failure_revision;
-        self.activate_or_open_repo_path(path.clone(), cx);
-        self.pending_submodule = Some(PendingSubmoduleNavigation {
-            path,
+        let repository = AwaitedRepository::new(path.clone(), &self.store);
+        self.activate_or_open_repo_path(path, cx);
+        self.after_opening.submodule = Some(PendingSubmoduleNavigation {
+            repository,
             destination,
-            failure_revision,
             navigation_epoch: self.store.navigation_input_epoch(),
         });
         // An already active child won't produce another tab-change event.
         self.reveal_submodule_when_ready(false, cx);
     }
 
-    pub(super) fn reveal_submodule_when_ready(
+    pub(super) fn follow_opening_repository(
         &mut self,
         switched: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(target) = self.pending_submodule.take() else {
+        self.reveal_submodule_when_ready(switched, cx);
+        self.sync_template_offer(switched, cx);
+    }
+
+    fn reveal_submodule_when_ready(&mut self, switched: bool, cx: &mut gpui::Context<Self>) {
+        let Some(target) = self.after_opening.submodule.take() else {
             return;
         };
         if self.store.navigation_input_epoch() != target.navigation_epoch {
             return;
         }
-        let Some(repo) = self
-            .active_repo()
-            .filter(|repo| repo.spec.workdir == target.path)
-        else {
-            if !switched
-                && self
-                    .state
-                    .repo_open_failures
-                    .get(&target.path)
-                    .is_none_or(|rev| *rev <= target.failure_revision)
-            {
-                self.pending_submodule = Some(target);
-            }
-            return;
-        };
-        let repo_id = repo.id;
-        match &repo.open {
-            Loadable::Loading | Loadable::NotLoaded => {
-                self.pending_submodule = Some(target);
+        let repo_id = match target.repository.progress(&self.state, switched) {
+            Awaited::Open(repo_id) => repo_id,
+            Awaited::Opening => {
+                self.after_opening.submodule = Some(target);
                 return;
             }
-            Loadable::Error(_) => return,
-            Loadable::Ready(()) => {}
-        }
+            Awaited::Gone => return,
+        };
         let (commit, focus) = match target.destination {
             SubmoduleDestination::Diff(diff) => {
-                let target = normalize_bootstrap_diff_target(&target.path, diff);
-                if repo.diff_state.diff_target.as_ref() != Some(&target) {
+                let target = normalize_bootstrap_diff_target(&target.repository.workdir, diff);
+                let shown = self
+                    .active_repo()
+                    .and_then(|repo| repo.diff_state.diff_target.as_ref());
+                if shown != Some(&target) {
                     self.store.dispatch(Msg::SelectDiff { repo_id, target });
                 }
                 return;
@@ -832,6 +874,7 @@ impl GitCometView {
                             format!("Initialized repository at {}", path.display()),
                             cx,
                         );
+                        this.offer_templates_when_open(&path);
                         this.open_repo_path(path, cx);
                     }
                     Err(message) => {

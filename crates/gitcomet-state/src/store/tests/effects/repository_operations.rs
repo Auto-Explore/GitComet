@@ -3574,3 +3574,60 @@ fn pull_releases_the_object_store_before_its_refresh() {
     // through a fresh store.
     assert_eq!(*calls.lock().unwrap(), vec!["pull", "release"]);
 }
+
+#[test]
+fn chosen_templates_are_written_for_git_and_told_in_one_message() {
+    use gitcomet_core::repository_templates::{Template, TemplateFile};
+    let dir = tempfile::tempdir().unwrap();
+    let workdir = dir.path();
+    run_git(workdir, &["init", "-q"]);
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let repo = backend.open(workdir).unwrap();
+    let repo_id = RepoId(9542);
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(repo_id, repo.clone());
+    let mut state = AppState::test_default();
+    let repo_state = RepoState::new_opening(repo_id, repo.spec().clone());
+    state.repos.push(repo_state);
+    state.active_repo = Some(repo_id);
+    let template = |file, name: &str, contents: &str| {
+        Arc::new(Template::new(file, name.to_owned(), contents.as_bytes().to_vec()).unwrap())
+    };
+    let effects = reduce(
+        &mut repos,
+        &AtomicU64::new(9543),
+        &mut state,
+        Msg::AddRepositoryTemplates {
+            repo_id,
+            templates: Arc::from([
+                template(TemplateFile::Gitattributes, "Unity", "*.png -text\n"),
+                template(TemplateFile::Gitignore, "Rust", "target/\n"),
+            ]),
+        },
+    );
+    assert_eq!(state.repos[0].local_actions_in_flight, 1);
+    let executor = super::super::executor::TaskExecutor::new(1);
+    let effect = effects.into_iter().next().unwrap();
+    apply_effect_with_state_for_test(&executor, &backend, &mut repos, &mut state, effect);
+
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    let entry = state.repos[0].feedback.command_log.last().unwrap();
+    assert!(entry.ok);
+    assert_eq!(
+        entry.summary,
+        "Added Rust to .gitignore. Added Unity to .gitattributes."
+    );
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(workdir)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(git(&["check-ignore", "target/a.o"]), "target/a.o\n");
+    assert_eq!(
+        git(&["check-attr", "text", "a.png"]),
+        "a.png: text: unset\n"
+    );
+}

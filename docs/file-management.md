@@ -30,7 +30,7 @@ selection.
 The context menu provides New File, New Folder, Cut, Copy, Paste, Duplicate,
 Rename, Add to .gitignore, Trash, and Delete permanently. Creation and rename use
 inline entry with Enter to accept and Escape to cancel. Root menus provide
-creation and paste. Tracked files cannot be added to .gitignore through this menu;
+creation, paste and [ignore and attributes templates](ignore-templates.md). Tracked files cannot be added to .gitignore through this menu;
 directory rules cover untracked contents and future files without changing the
 index.
 

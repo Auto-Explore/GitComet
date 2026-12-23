@@ -585,6 +585,15 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::AddRepositoryTemplates.id(),
+        label: "Add Ignore or Attributes Template",
+        shortcut: Shortcut::None,
+        category: "Repository",
+        keywords: "gitignore gitattributes new repository",
+        requires_repo: true,
+        needs: Needs::WorkingTree,
+    },
+    CommandEntry {
         id: Command::CloseRepoTab.id(),
         label: "Close Repository Tab",
         shortcut: Shortcut::Secondary("W"),

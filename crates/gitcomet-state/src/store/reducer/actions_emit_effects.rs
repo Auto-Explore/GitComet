@@ -851,6 +851,9 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
     match command {
         RepoCommandKind::GitFlow(command) => command.changes_head(),
         RepoCommandKind::BranchOp(_) => false,
+        RepoCommandKind::AppendGitattributesRule { .. } | RepoCommandKind::AddRepositoryTemplates { .. } => {
+            command.writes_root_attributes()
+        }
         RepoCommandKind::LargeFile { command } => {
             use gitcomet_core::large_files::LargeFileCommand as C;
             match command {
@@ -889,7 +892,6 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::ApplyPatch { .. }
         | RepoCommandKind::ApplyFileChange { .. }
         | RepoCommandKind::SaveWorktreeFile { .. }
-        | RepoCommandKind::AppendGitattributesRule { .. }
         // Annex repositories are listed under their remote names.
         | RepoCommandKind::AddRemote { .. }
         | RepoCommandKind::RemoveRemote { .. }
@@ -969,6 +971,7 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::SaveWorktreeFile { .. }
         | RepoCommandKind::AppendGitignorePatterns { .. }
         | RepoCommandKind::AppendGitattributesRule { .. }
+        | RepoCommandKind::AddRepositoryTemplates { .. }
         | RepoCommandKind::LargeFile { .. }
         | RepoCommandKind::ExportPatch { .. }
         | RepoCommandKind::ApplyPatch { .. }
@@ -1400,7 +1403,7 @@ pub(super) fn repo_command_finished(
         &command,
         command_succeeded,
     ));
-    if command_succeeded && matches!(command, RepoCommandKind::AppendGitattributesRule { .. }) {
+    if command_succeeded && command.writes_root_attributes() {
         // A root rule can be shadowed by deeper attributes or info/attributes.
         // Keep the user's choice for this open file; Auto-detect or selecting
         // another file ends it. The refreshed attributes decide any reload.

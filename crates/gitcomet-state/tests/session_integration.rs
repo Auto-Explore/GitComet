@@ -80,6 +80,10 @@ fn profile_paths_work_when_an_application_runs_from_a_deps_directory() {
             session::user_themes_dir(),
             Some(profile.join("data").join(name).join("themes"))
         );
+        assert_eq!(
+            session::user_templates_dir(),
+            Some(profile.join("data").join(name).join("templates"))
+        );
         session::persist_ui_settings(UiSettings {
             theme_mode: Some("dark".into()),
             ..Default::default()

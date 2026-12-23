@@ -482,7 +482,8 @@ fn repo_popover_needs_working_tree(kind: &RepoPopoverKind) -> bool {
             | SubmodulePopoverKind::OpenPicker
             | SubmodulePopoverKind::RemovePicker
             | SubmodulePopoverKind::RemoveConfirm { .. },
-        ) => true,
+        )
+        | RepoPopoverKind::RepositoryTemplates => true,
         RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
         | RepoPopoverKind::GitFlow(_) => true,
         RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop { paths })) => {

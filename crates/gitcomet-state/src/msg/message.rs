@@ -12,6 +12,7 @@ use gitcomet_core::error::Error;
 use gitcomet_core::git_operation::{GitOperationEvent, GitOperationId};
 use gitcomet_core::process::GitRuntimeState;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
+use gitcomet_core::repository_templates::Template;
 use gitcomet_core::services::GitRepository;
 use gitcomet_core::services::{
     CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, ConflictSide, ForcePushLease,
@@ -1139,6 +1140,12 @@ pub enum Msg {
     AppendGitattributesRule {
         repo_id: RepoId,
         rule: String,
+    },
+    /// Add the user's templates to `.gitignore` and `.gitattributes` in the
+    /// repository's root; one that is there already is left out.
+    AddRepositoryTemplates {
+        repo_id: RepoId,
+        templates: Arc<[Arc<Template>]>,
     },
     Commit {
         repo_id: RepoId,

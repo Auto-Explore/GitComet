@@ -417,6 +417,7 @@ impl ToastHost {
             body: ToastBody::Error(std::rc::Rc::new(ErrorNotice::new(report))),
             actions: Vec::new(),
             dismiss_behavior: ToastDismissBehavior::Remove,
+            offered_for: None,
             leaving: false,
         });
         cx.notify();
@@ -438,12 +439,39 @@ impl ToastHost {
         self.retain_errors(|_| false, cx);
     }
 
-    pub(super) fn retain_errors_of_open_repos(
+    pub(super) fn retain_toasts_of_open_repos(
         &mut self,
         is_open: impl Fn(RepoId) -> bool,
         cx: &mut gpui::Context<Self>,
     ) {
         self.retain_errors(|notice| notice.repo_id.is_none_or(&is_open), cx);
+        let shown = self.toasts.len();
+        self.toasts
+            .retain(|toast| toast.offered_for.is_none_or(&is_open));
+        if self.toasts.len() != shown {
+            cx.notify();
+        }
+    }
+
+    /// Stays until it is used or closed, or its repository is closed.
+    pub(super) fn push_offer(
+        &mut self,
+        repo_id: RepoId,
+        message: String,
+        action: ToastAction,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = self.push_toast_inner(
+            components::ToastKind::Success,
+            message,
+            vec![action],
+            ToastDismissBehavior::Remove,
+            None,
+            cx,
+        );
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.offered_for = Some(repo_id);
+        }
     }
 
     pub(super) fn retain_errors(
@@ -695,6 +723,7 @@ impl ToastHost {
             },
             actions,
             dismiss_behavior,
+            offered_for: None,
             leaving: false,
         });
         cx.notify();
@@ -894,6 +923,10 @@ impl ToastHost {
             }
             ToastAction::UndoGitFlowFinish { repo_id } => {
                 let popover = PopoverKind::git_flow(repo_id, GitFlowPopoverKind::UndoConfirm);
+                self.open_centered_from_toast(id, popover, window, cx);
+            }
+            ToastAction::AddRepositoryTemplates { repo_id } => {
+                let popover = PopoverKind::repository_templates(repo_id);
                 self.open_centered_from_toast(id, popover, window, cx);
             }
         }

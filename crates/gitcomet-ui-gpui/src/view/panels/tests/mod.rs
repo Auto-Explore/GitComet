@@ -4,7 +4,9 @@ pub(super) use super::main::{next_conflict_diff_split_ratio, show_external_merge
 pub(super) use super::*;
 pub(super) use crate::view::panes::diff::helpers::state::PreparedSyntaxViewMode;
 pub(super) use crate::view::show_diff_file_navigation;
-pub(super) use crate::view::test_support::{TestBackend, diff_renderer};
+pub(super) use crate::view::test_support::{
+    TestBackend, app_state_with_repo, diff_renderer, opening_repo_state,
+};
 pub(super) use gitcomet_state::store::AppStore;
 pub(super) use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, point, px};
 pub(super) use std::path::Path;
@@ -1171,29 +1173,6 @@ pub(super) fn assert_markdown_file_preview_toggle_visible(
     );
 
     std::fs::remove_dir_all(&workdir).expect("cleanup markdown preview fixture");
-}
-
-pub(super) fn app_state_with_repo(
-    repo: gitcomet_state::model::RepoState,
-    repo_id: gitcomet_state::model::RepoId,
-) -> Arc<AppState> {
-    Arc::new(AppState {
-        repos: vec![repo],
-        active_repo: Some(repo_id),
-        ..AppState::test_default()
-    })
-}
-
-pub(super) fn opening_repo_state(
-    repo_id: gitcomet_state::model::RepoId,
-    workdir: &Path,
-) -> gitcomet_state::model::RepoState {
-    gitcomet_state::model::RepoState::new_opening(
-        repo_id,
-        gitcomet_core::domain::RepoSpec {
-            workdir: workdir.to_path_buf(),
-        },
-    )
 }
 
 /// Loads the unstaged lane's counts as a finished scan does: the map and a

@@ -66,6 +66,8 @@ pub(in crate::view) fn spawn_launch<V, E>(
 pub(crate) enum Launch {
     Url(String),
     Path(std::path::PathBuf),
+    /// A folder for the user's own files, made when it is missing.
+    UserFolder(std::path::PathBuf),
 }
 
 impl Launch {
@@ -73,10 +75,10 @@ impl Launch {
     fn validate(&self) -> io::Result<()> {
         match self {
             Self::Url(url) => validate_external_url(url).map(|_| ()),
-            Self::Path(path) if path.as_os_str().is_empty() => {
+            Self::Path(path) | Self::UserFolder(path) if path.as_os_str().is_empty() => {
                 Err(io::Error::new(io::ErrorKind::InvalidInput, "Path is empty"))
             }
-            Self::Path(_) => Ok(()),
+            Self::Path(_) | Self::UserFolder(_) => Ok(()),
         }
     }
 
@@ -84,6 +86,10 @@ impl Launch {
         match self {
             Self::Url(url) => open_url_blocking(&url),
             Self::Path(path) => open_path_blocking(&path),
+            Self::UserFolder(path) => {
+                std::fs::create_dir_all(&path)?;
+                open_path_blocking(&path)
+            }
         }
     }
 }

@@ -1436,6 +1436,7 @@ fn failure_label(
         RepoCommandKind::LargeFile { command } => command.label(),
         RepoCommandKind::GitFlow(command) => command.label(),
         RepoCommandKind::AppendGitattributesRule { .. } => "Update .gitattributes",
+        RepoCommandKind::AddRepositoryTemplates { .. } => "Add templates",
         RepoCommandKind::ExportPatch { .. } | RepoCommandKind::ApplyPatch { .. } => "Patch",
         RepoCommandKind::AddWorktree { .. }
         | RepoCommandKind::RemoveWorktree { .. }
@@ -1646,6 +1647,8 @@ fn summarize_command(
                 format!("Added {rule} to .gitattributes")
             }
         }
+        // The worker writes the message, since only it knows what was there.
+        RepoCommandKind::AddRepositoryTemplates { .. } => output.stdout.clone(),
         RepoCommandKind::AppendGitignorePatterns { patterns } => {
             if output.stdout.trim() == gitcomet_core::gitignore::NOTHING_TO_ADD {
                 "Already in .gitignore; nothing added".to_string()

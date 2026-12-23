@@ -457,6 +457,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::LoadAnnexWhereis { .. } => PLAIN,
         Msg::LoadAnnexUnused { .. } => PLAIN,
         Msg::AppendGitattributesRule { .. } => GIT,
+        Msg::AddRepositoryTemplates { .. } => GIT,
         Msg::Commit { .. }
         | Msg::CommitShelvingSubmodules { .. }
         | Msg::CommitLinked { .. }

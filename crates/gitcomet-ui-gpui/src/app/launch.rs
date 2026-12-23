@@ -3,6 +3,7 @@
 use super::readiness::{ReadyCallback, StartupReadiness};
 use super::*;
 use crate::launch_guard::FatalPanicObserver;
+use crate::view::repository_templates::TemplatesFolder;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FocusedMergetoolConfig {
@@ -626,6 +627,7 @@ pub(super) fn run_windowed_app(
         crate::ui_probe::start_if_enabled(cx);
         crate::environment::initialize(cx);
         gitcomet_ui_kit::globals::set(cx, GitCometBackendGlobal(Arc::clone(&backend)));
+        gitcomet_ui_kit::globals::set(cx, TemplatesFolder(session::user_templates_dir()));
         configure_filesystem_journal_storage();
         cx.on_app_quit(|_| {
             AppStore::shutdown_background_fetches();

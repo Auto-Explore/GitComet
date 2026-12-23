@@ -1307,7 +1307,7 @@ impl GitCometView {
             pre_palette_focus: None,
             focused_diff_pane,
             focused_mergetool_bootstrap,
-            pending_submodule: None,
+            after_opening: Default::default(),
             deferred_repo_bootstrap,
             startup_repo_runtime_adoption,
             pending_repo_open_reservations,

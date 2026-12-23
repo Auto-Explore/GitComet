@@ -1776,6 +1776,12 @@ fn reduce_inner(
                 RepoCommandEffect::AppendGitattributesRule { repo_id, rule },
             )]
         }
+        Msg::AddRepositoryTemplates { repo_id, templates } => {
+            begin_local_action(state, repo_id);
+            vec![Effect::RepoCommand(
+                RepoCommandEffect::AddRepositoryTemplates { repo_id, templates },
+            )]
+        }
         Msg::Commit { repo_id, request } => auth::commit(state, repo_id, request, None),
         Msg::CommitShelvingSubmodules {
             repo_id,

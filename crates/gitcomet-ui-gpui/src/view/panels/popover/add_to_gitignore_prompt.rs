@@ -141,17 +141,10 @@ pub(super) fn panel(
         );
 
     if editor_holds_gitignore {
-        dialog = dialog.section(
-            div()
-                .px_2()
-                .pb_1()
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.status.danger.foreground)
-                .child(format!(
-                    "{} has unsaved edits open in the editor. Saving them will overwrite this change.",
-                    gitcomet_core::gitignore::FILE_NAME
-                )),
-        );
+        dialog = dialog.section(unsaved_edits_warning(
+            theme,
+            gitcomet_core::gitignore::FILE_NAME,
+        ));
     }
 
     dialog.render(

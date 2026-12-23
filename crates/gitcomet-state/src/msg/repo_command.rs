@@ -3,12 +3,14 @@ use crate::model::{RepoId, SubmoduleTrustPromptOperation};
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
+use gitcomet_core::repository_templates::Template;
 use gitcomet_core::services::{
     ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward,
     PullFetchScope, PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitContext,
     SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorktreeRemoval {
@@ -62,6 +64,10 @@ pub enum RepoCommandEffect {
     AppendGitattributesRule {
         repo_id: RepoId,
         rule: String,
+    },
+    AddRepositoryTemplates {
+        repo_id: RepoId,
+        templates: Arc<[Arc<Template>]>,
     },
     CherryPickCommit {
         repo_id: RepoId,
@@ -440,6 +446,7 @@ macro_rules! match_git_auth {
             RepoCommandEffect::SaveWorktreeFile { .. }
             | RepoCommandEffect::AppendGitignorePatterns { .. }
             | RepoCommandEffect::AppendGitattributesRule { .. }
+            | RepoCommandEffect::AddRepositoryTemplates { .. }
             | RepoCommandEffect::ExportPatch { .. }
             | RepoCommandEffect::ApplyPatch { .. }
             | RepoCommandEffect::AddWorktree { .. }
@@ -600,6 +607,9 @@ impl RepoCommandEffect {
             } => Some(RepoCommandKind::LargeFile { command }.finished(repo_id, Err(error))),
             RepoCommandEffect::AppendGitattributesRule { repo_id, rule } => Some(
                 RepoCommandKind::AppendGitattributesRule { rule }.finished(repo_id, Err(error)),
+            ),
+            RepoCommandEffect::AddRepositoryTemplates { repo_id, templates } => Some(
+                RepoCommandKind::add_repository_templates(&templates).finished(repo_id, Err(error)),
             ),
             RepoCommandEffect::CherryPickCommit {
                 repo_id,

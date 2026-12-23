@@ -128,6 +128,16 @@ impl GitCometView {
         }
     }
 
+    fn open_repository_templates(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let (Some(window), Some(repo_id)) = (window, self.active_repo_id()) {
+            self.open_popover_centered(PopoverKind::repository_templates(repo_id), window, cx);
+        }
+    }
+
     fn open_git_flow(
         &mut self,
         kind: GitFlowPopoverKind,
@@ -453,6 +463,7 @@ impl GitCometView {
                     self.open_remote_in_browser(window, cx);
                 }
             }
+            Command::AddRepositoryTemplates => self.open_repository_templates(window, cx),
             Command::SetUpGitFlow => self.git_flow(GitFlowCommand::SetUp, window, cx),
             Command::GitFlowSettings => self.git_flow(GitFlowCommand::Settings, window, cx),
             Command::StartGitFlowBranch => self.git_flow(GitFlowCommand::Start, window, cx),

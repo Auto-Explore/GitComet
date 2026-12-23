@@ -37,6 +37,11 @@ pub fn user_themes_dir() -> Option<PathBuf> {
     user_path(dirs::data_dir, "themes")
 }
 
+/// Where the user keeps templates for `.gitignore` and `.gitattributes`.
+pub fn user_templates_dir() -> Option<PathBuf> {
+    user_path(dirs::data_dir, "templates")
+}
+
 fn user_path(directory: fn() -> Option<PathBuf>, name: &str) -> Option<PathBuf> {
     #[cfg(any(test, feature = "test-support"))]
     if cfg!(test) || gitcomet_core::platform::test_harness::named_like_test_binary() {

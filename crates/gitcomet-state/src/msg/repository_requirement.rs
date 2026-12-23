@@ -31,6 +31,7 @@ impl Msg {
             Self::AcceptConflictDeletion { repo_id, .. }
             | Self::AddSubmodule { repo_id, .. }
             | Self::AddSubmoduleTrusted { repo_id, .. }
+            | Self::AddRepositoryTemplates { repo_id, .. }
             | Self::AppendGitattributesRule { repo_id, .. }
             | Self::AppendGitignorePatterns { repo_id, .. }
             | Self::ApplyFileChange { repo_id, .. }

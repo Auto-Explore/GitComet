@@ -1088,7 +1088,7 @@ fn a_pending_submodule_diff_cannot_switch_back_after_the_user_leaves(
     sync_submodule_open(&store, &view, cx);
     sync_submodule_open(&store, &view, cx);
     assert_eq!(store.snapshot().active_repo, Some(RepoId(81)));
-    cx.update(|_, app| assert!(view.read(app).pending_submodule.is_none()));
+    cx.update(|_, app| assert!(view.read(app).after_opening.submodule.is_none()));
 }
 
 #[gpui::test]
@@ -1119,7 +1119,7 @@ fn a_submodule_diff_opens_once_in_the_child_and_keeps_its_relative_path(
             DiffArea::Unstaged
         ))
     );
-    cx.update(|_, app| assert!(view.read(app).pending_submodule.is_none()));
+    cx.update(|_, app| assert!(view.read(app).after_opening.submodule.is_none()));
 }
 
 #[gpui::test]
@@ -1213,7 +1213,7 @@ fn a_delayed_submodule_open_respects_new_focus_and_a_change_of_tab(cx: &mut gpui
         press(cx, "enter");
         barrier(cx);
         assert_eq!(store.snapshot().active_repo, Some(RepoId(82)));
-        cx.update(|_, app| assert!(view.read(app).pending_submodule.is_some()));
+        cx.update(|_, app| assert!(view.read(app).after_opening.submodule.is_some()));
         let mut next = (*store.snapshot()).clone();
         if cancel {
             next.active_repo = Some(RepoId(81));
@@ -1239,7 +1239,7 @@ fn a_delayed_submodule_open_respects_new_focus_and_a_change_of_tab(cx: &mut gpui
         barrier(cx);
         barrier(cx);
         cx.update(|window, app| {
-            assert!(view.read(app).pending_submodule.is_none());
+            assert!(view.read(app).after_opening.submodule.is_none());
             assert_eq!(view.read(app).main_slot(), MainSlot::History);
             match action {
                 Search => assert!(other_focus.is_focused(window)),
@@ -1332,7 +1332,7 @@ fn a_new_submodule_tab_reserves_the_child_and_drops_the_jump_if_open_fails(
                 .pending_repo_open_reservations
                 .contains_key(&path)
         );
-        assert!(view.read(app).pending_submodule.is_some());
+        assert!(view.read(app).after_opening.submodule.is_some());
     });
     store
         .barrier_for_test()
@@ -1347,7 +1347,7 @@ fn a_new_submodule_tab_reserves_the_child_and_drops_the_jump_if_open_fails(
     store.replace_snapshot_for_test(Arc::new(state));
     sync_submodule_open(&store, &view, cx);
     cx.update(|_, app| {
-        assert!(view.read(app).pending_submodule.is_none());
+        assert!(view.read(app).after_opening.submodule.is_none());
         assert!(
             !view
                 .read(app)
@@ -1372,7 +1372,7 @@ fn submodule_enter_observes_the_repository_entry_gate(cx: &mut gpui::TestAppCont
     press(cx, "enter");
     cx.update(|_, app| {
         let view = view.read(app);
-        assert!(view.pending_submodule.is_none());
+        assert!(view.after_opening.submodule.is_none());
         assert!(view.pending_repo_open_reservations.is_empty());
         assert!(
             view.toast_host

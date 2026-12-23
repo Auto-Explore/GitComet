@@ -63,6 +63,7 @@ mod remote_remove_confirm;
 mod rename_branch_prompt;
 mod repo_picker;
 mod repository_requirements;
+mod repository_templates;
 mod reset_prompt;
 mod revert_commit_confirm;
 pub(in crate::view) mod rows_cache;
@@ -432,6 +433,7 @@ pub(in super::super) struct PopoverHost {
     checkout_remote_branch_focus: DialogFocus,
     stash_message_input: Entity<components::TextInput>,
     stash_prompt: Option<Box<stash_prompt::StashPromptState>>,
+    repository_templates: Option<Box<repository_templates::RepositoryTemplates>>,
     stash_focus: DialogFocus,
     stash_picker_prompt_selected_index: Option<usize>,
     file_history_file_picker_selected_index: Option<usize>,
@@ -790,7 +792,8 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
         kind,
         PopoverKind::StashDropConfirm { .. }
             | PopoverKind::Repo {
-                kind: RepoPopoverKind::DisableBareModeConfirm,
+                kind: RepoPopoverKind::DisableBareModeConfirm
+                    | RepoPopoverKind::RepositoryTemplates,
                 ..
             }
             | PopoverKind::ErrorDetails { .. }
@@ -910,6 +913,20 @@ pub(super) fn dialog_cancel_button(
     cancel_button(id, hint_debug_selector, theme).on_click(theme, cx, |this, _e, window, cx| {
         this.close_popover_and_restore_focus(window, cx);
     })
+}
+
+/// The editor writes whole files, so saving it later drops what a dialog adds
+/// to `file_name` now.
+fn unsaved_edits_warning(theme: AppTheme, file_name: &'static str) -> gpui::Div {
+    div()
+        .debug_selector(move || format!("unsaved_edits_{file_name}"))
+        .px_2()
+        .pb_1()
+        .text_size(theme.ui_text(12.0))
+        .text_color(theme.colors.status.danger.foreground)
+        .child(format!(
+            "{file_name} has unsaved edits open in the editor. Saving them will overwrite this change."
+        ))
 }
 
 /// Shared scaffolding for confirm-style dialogs: title, divider, body
@@ -1241,6 +1258,7 @@ fn repo_popover_width(kind: &RepoPopoverKind) -> PopoverWidthSpec {
         | RepoPopoverKind::Annex(
             AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
         ) => DEFAULT_CONTEXT_MENU_WIDTH,
+        RepoPopoverKind::RepositoryTemplates => DIALOG_540_WIDTH,
         RepoPopoverKind::DisableBareModeConfirm
         | RepoPopoverKind::GitFlow(
             GitFlowPopoverKind::Start { .. }

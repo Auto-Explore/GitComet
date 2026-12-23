@@ -676,6 +676,7 @@ pub(crate) enum PopoverKind {
 pub(crate) enum RepoPopoverKind {
     RepositoryModeMenu,
     DisableBareModeConfirm,
+    RepositoryTemplates,
     Remote(RemotePopoverKind),
     Worktree(WorktreePopoverKind),
     Submodule(SubmodulePopoverKind),
@@ -868,6 +869,13 @@ impl PopoverKind {
         Self::Repo {
             repo_id,
             kind: RepoPopoverKind::Annex(kind),
+        }
+    }
+
+    pub(crate) fn repository_templates(repo_id: RepoId) -> Self {
+        Self::Repo {
+            repo_id,
+            kind: RepoPopoverKind::RepositoryTemplates,
         }
     }
 

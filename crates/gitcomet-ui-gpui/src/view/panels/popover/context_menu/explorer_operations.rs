@@ -105,6 +105,15 @@ impl<'a> ExplorerOps<'a> {
 
     pub(super) fn push_rename_ignore(&self, items: &mut Vec<ContextMenuItem>) {
         if self.root {
+            items.push(ContextMenuItem::Entry {
+                label: "Add ignore or attributes template".into(),
+                icon: Some("icons/eye_off.svg".into()),
+                shortcut: None,
+                disabled_reason: None,
+                action: Box::new(ContextMenuAction::OpenPopover {
+                    kind: PopoverKind::repository_templates(self.repo_id),
+                }),
+            });
             return;
         }
         let multi_selection = self

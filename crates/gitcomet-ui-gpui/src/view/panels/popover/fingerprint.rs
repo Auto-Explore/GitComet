@@ -594,8 +594,9 @@ fn hash_repo_popover_kind<H: Hasher>(repo: &RepoState, kind: &RepoPopoverKind, h
             repo.branches_rev.hash(hasher);
             repo.remote_branches_rev.hash(hasher);
         }
-        // A menu repaints when its model changes, whatever state that read.
-        RepoPopoverKind::RepositoryModeMenu => {}
+        // A menu repaints when its model changes, whatever state that read, and
+        // the templates are not the repository's.
+        RepoPopoverKind::RepositoryModeMenu | RepoPopoverKind::RepositoryTemplates => {}
         RepoPopoverKind::DisableBareModeConfirm => match &repo.bare_mode_conversion {
             BareModeConversionState::AwaitingConfirmation(preview) => {
                 Arc::as_ptr(preview).hash(hasher)

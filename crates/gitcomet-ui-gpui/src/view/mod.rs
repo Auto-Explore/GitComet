@@ -341,6 +341,7 @@ mod lane_colors;
 mod large_file_card;
 #[cfg(any(test, target_os = "linux", target_os = "freebsd"))]
 mod linux_desktop_integration;
+pub(crate) mod repository_templates;
 use gitcomet_markdown as markdown_preview;
 mod hosted_progress;
 mod markdown_disclosures;

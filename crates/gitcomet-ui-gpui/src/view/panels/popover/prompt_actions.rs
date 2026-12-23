@@ -192,6 +192,11 @@ impl PopoverHost {
                     cx,
                 ),
                 RepoPopoverKind::DisableBareModeConfirm => bare_mode::panel(self, repo_id, cx),
+                RepoPopoverKind::RepositoryTemplates => {
+                    let top = if is_centered { top_offset } else { px(0.0) };
+                    let room = surface.size.height - top - scaled_px(28.0);
+                    repository_templates::panel(self, cx).max_h(room.max(px(0.0)))
+                }
                 RepoPopoverKind::Remote(remote_kind) => match remote_kind {
                     RemotePopoverKind::AddPrompt => remote_add_prompt::panel(self, repo_id, cx),
                     RemotePopoverKind::EditUrlPrompt { name, kind } => {

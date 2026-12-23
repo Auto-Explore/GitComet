@@ -624,7 +624,8 @@ pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKi
         // command after an auth prompt. Retaining `patterns` would make a replay
         // possible; there is just nothing here that an auth prompt could fix.
         RepoCommandKind::AppendGitignorePatterns { .. }
-        | RepoCommandKind::AppendGitattributesRule { .. } => return None,
+        | RepoCommandKind::AppendGitattributesRule { .. }
+        | RepoCommandKind::AddRepositoryTemplates { .. } => return None,
         RepoCommandKind::GitFlow(command) => return command.retry_msg(repo_id),
         // Network LFS/annex commands fail for want of credentials like fetch.
         RepoCommandKind::LargeFile { command } => Msg::RunLargeFileCommand { repo_id, command },

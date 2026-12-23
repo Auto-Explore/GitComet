@@ -75,6 +75,7 @@ commands! {
     FetchRef => "fetch-ref",
     FetchAll => "fetch-all",
     ApplyPatch => "apply-patch",
+    AddRepositoryTemplates => "add-repository-templates",
     OpenInCodeEditor => "open-in-code-editor",
     OpenExternalTerminal => "open-external-terminal",
     ToggleSidebar => "toggle-sidebar",
@@ -164,6 +165,7 @@ impl Command {
             | Self::StashApply
             | Self::StashDrop
             | Self::ApplyPatch
+            | Self::AddRepositoryTemplates
             | Self::AddSubmodule
             | Self::UpdateSubmodules
             | Self::LfsDownloadAll

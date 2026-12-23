@@ -33,6 +33,29 @@ impl GitCometView {
     }
 }
 
+pub(in crate::view) fn app_state_with_repo(
+    repo: gitcomet_state::model::RepoState,
+    repo_id: gitcomet_state::model::RepoId,
+) -> Arc<AppState> {
+    Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(repo_id),
+        ..AppState::test_default()
+    })
+}
+
+pub(in crate::view) fn opening_repo_state(
+    repo_id: gitcomet_state::model::RepoId,
+    workdir: &std::path::Path,
+) -> gitcomet_state::model::RepoState {
+    gitcomet_state::model::RepoState::new_opening(
+        repo_id,
+        gitcomet_core::domain::RepoSpec {
+            workdir: workdir.to_path_buf(),
+        },
+    )
+}
+
 pub(in crate::view) fn stash_target(
     index: usize,
     id: &str,

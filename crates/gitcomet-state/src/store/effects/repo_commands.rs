@@ -6,6 +6,7 @@ use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::{DiffTarget, SubmodulePointer};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
+use gitcomet_core::repository_templates::Template;
 use gitcomet_core::services::{
     CommandOutput, ConflictSide, ForcePushLease, GitBackend, GitHooks, GitRepository,
     InteractiveRebaseEntry, MergeFastForward, MergeOptions, PullFetchScope, PullMode,
@@ -27,6 +28,12 @@ use super::util::{
     run_with_git_auth, send_or_log, short_commit_id, single_line_context, spawn_with_repo,
     spawn_with_repo_or_else,
 };
+use root_files::{
+    add_templates_in_workdir, append_gitattributes_rule_in_workdir,
+    append_gitignore_patterns_in_workdir,
+};
+
+mod root_files;
 
 const GITIGNORE_FILE_NAME: &str = gitcomet_core::gitignore::FILE_NAME;
 
@@ -248,6 +255,10 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
         RepoCommandKind::LargeFile { command } => large_file_command_context(command),
         RepoCommandKind::GitFlow(command) => command.context(),
         RepoCommandKind::AppendGitattributesRule { rule } => rule.clone(),
+        RepoCommandKind::AddRepositoryTemplates {
+            gitignore,
+            gitattributes,
+        } => crate::name_summary::elide_names(&[&gitignore[..], gitattributes].concat(), ", "),
         RepoCommandKind::AppendGitignorePatterns { patterns } => match patterns.as_slice() {
             [] => GITIGNORE_FILE_NAME.to_string(),
             [pattern] => pattern.clone(),
@@ -718,12 +729,6 @@ fn guarded_worktree_save(
     Ok(())
 }
 
-/// Append patterns to the repository-root `.gitignore`.
-///
-/// The read and the write happen in the same worker closure on purpose. Doing
-/// the read in the UI would mean holding the file's contents across a
-/// user-visible dialog and then writing the whole thing back, clobbering any
-/// competing edit from the file editor, an external editor, or another window.
 fn schedule_append_gitignore_patterns(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -753,103 +758,33 @@ fn schedule_append_gitattributes_rule(
     rule: String,
 ) {
     let command_rule = rule.clone();
+    let engine = msg_tx.filesystem;
     schedule_repo_command(
         executor,
         repos,
         msg_tx,
         repo_id,
         RepoCommandKind::AppendGitattributesRule { rule: command_rule },
-        move |repo| append_gitattributes_rule_in_workdir(&repo.spec().workdir, &rule),
+        move |repo| append_gitattributes_rule_in_workdir(engine, &repo.spec().workdir, &rule),
     );
 }
 
-/// Read and write in the worker, byte for byte: the file may be in any
-/// encoding and may be edited elsewhere at the same time.
-fn append_gitattributes_rule_in_workdir(
-    workdir: &Path,
-    rule: &str,
-) -> Result<CommandOutput, Error> {
-    use gitcomet_core::gitattributes::{GITATTRIBUTES_FILE_NAME, NOTHING_TO_ADD, append_rule};
-    let (_, full) = resolve_worktree_save_target(workdir, Path::new(GITATTRIBUTES_FILE_NAME))?;
-    let existing = match std::fs::read(&full) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => {
-            return Err(Error::from(error).with_context("read .gitattributes", Some(&full)));
-        }
-    };
-    let stdout = match append_rule(&existing, rule) {
-        Some(updated) => {
-            std::fs::write(&full, updated).map_err(|error| {
-                Error::from(error).with_context("write .gitattributes", Some(&full))
-            })?;
-            String::new()
-        }
-        None => NOTHING_TO_ADD.to_string(),
-    };
-    Ok(CommandOutput {
-        command: format!("Update {GITATTRIBUTES_FILE_NAME}"),
-        stdout,
-        stderr: String::new(),
-        exit_code: Some(0),
-    })
-}
-
-fn append_gitignore_patterns_in_workdir(
-    engine: &std::sync::Mutex<gitcomet_core::filesystem::Filesystem>,
-    workdir: &Path,
-    patterns: &[String],
-) -> Result<CommandOutput, Error> {
-    let mut filesystem = engine.lock().unwrap_or_else(|e| e.into_inner());
-    let (_, full) = resolve_worktree_save_target(workdir, Path::new(GITIGNORE_FILE_NAME))?;
-    let version = match gitcomet_core::filesystem::DiskVersion::read(&full) {
-        Ok(version) => Some(version),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(Error::from(error).with_context("read .gitignore version", Some(&full)));
-        }
-    };
-
-    // Read bytes and convert explicitly: `read_to_string` would report a
-    // Latin-1 `.gitignore` as a bare `InvalidData` I/O error, which tells
-    // the user nothing about what to do next. Never rewrite it lossily.
-    let existing = match std::fs::read(&full) {
-        Ok(bytes) => String::from_utf8(bytes).map_err(|error| {
-            Error::new(ErrorKind::Backend(format!(
-                "{GITIGNORE_FILE_NAME} is not valid UTF-8; edit it manually"
-            )))
-            .with_source(error.utf8_error())
-            .with_context("decode .gitignore", Some(&full))
-        })?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => {
-            return Err(Error::from(error).with_context("read .gitignore", Some(&full)));
-        }
-    };
-
-    let Some(updated) = gitcomet_core::gitignore::append_patterns(&existing, patterns) else {
-        return Ok(CommandOutput {
-            command: format!("Update {GITIGNORE_FILE_NAME}"),
-            stdout: gitcomet_core::gitignore::NOTHING_TO_ADD.to_string(),
-            stderr: String::new(),
-            exit_code: Some(0),
-        });
-    };
-
-    filesystem
-        .save(&full, updated.as_bytes(), version.as_ref(), false)
-        .map_err(|error| {
-            Error::new(ErrorKind::Backend(error.to_string()))
-                .with_source(error)
-                .with_context("save .gitignore", Some(&full))
-        })?;
-
-    Ok(CommandOutput {
-        command: format!("Update {GITIGNORE_FILE_NAME}"),
-        stdout: String::new(),
-        stderr: String::new(),
-        exit_code: Some(0),
-    })
+fn schedule_add_templates(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    templates: Arc<[Arc<Template>]>,
+) {
+    let engine = msg_tx.filesystem;
+    schedule_repo_command(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        RepoCommandKind::add_repository_templates(&templates),
+        move |repo| add_templates_in_workdir(engine, &repo.spec().workdir, &templates),
+    );
 }
 
 fn schedule_export_patch(
@@ -2757,6 +2692,9 @@ pub(super) fn schedule(
         } => schedule_large_file_command(executor, repos, msg_tx, repo_id, command, auth),
         RepoCommandEffect::AppendGitattributesRule { repo_id, rule } => {
             schedule_append_gitattributes_rule(filesystem_executor, repos, msg_tx, repo_id, rule)
+        }
+        RepoCommandEffect::AddRepositoryTemplates { repo_id, templates } => {
+            schedule_add_templates(filesystem_executor, repos, msg_tx, repo_id, templates)
         }
         RepoCommandEffect::CherryPickCommit {
             repo_id,

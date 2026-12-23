@@ -1727,12 +1727,10 @@ fn file_browser_folder_menu_groups_working_tree_actions_in_order(cx: &mut gpui::
     );
 }
 
-/// The root (empty space below the rows) can only receive new items and
-/// pastes; its tree toggles and relative path would do nothing.
+/// The root (empty space below the rows) can only receive new items, pastes
+/// and templates; its tree toggles and relative path would do nothing.
 #[gpui::test]
-fn file_browser_root_menu_offers_create_paste_locations_and_history_only(
-    cx: &mut gpui::TestAppContext,
-) {
+fn file_browser_root_menu_offers_only_what_acts_on_a_root(cx: &mut gpui::TestAppContext) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
     crate::external_editor::set_configured_setting_override(None);
     let model = file_browser_menu_model(cx, "", true, |_state| {});
@@ -1744,6 +1742,8 @@ fn file_browser_root_menu_offers_create_paste_locations_and_history_only(
             "New folder",
             "—",
             "Paste",
+            "—",
+            "Add ignore or attributes template",
             "—",
             "Open folder location",
             "Copy absolute path",

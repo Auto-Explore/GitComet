@@ -41,6 +41,7 @@ pub mod path_utils;
 pub mod permalink;
 pub mod process;
 pub mod remote_url;
+pub mod repository_templates;
 pub mod services;
 pub mod signing_tools;
 pub mod squash;

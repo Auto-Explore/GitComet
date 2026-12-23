@@ -1,10 +1,12 @@
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::git_flow::plan::WorktreeCleanup;
+use gitcomet_core::repository_templates::{Template, TemplateFile};
 use gitcomet_core::services::{
     ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode,
     RemoteUrlKind, ResetMode, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MergetoolRequest {
@@ -268,6 +270,11 @@ pub enum RepoCommandKind {
     AppendGitattributesRule {
         rule: String,
     },
+    /// Names only; what the command did is in its output.
+    AddRepositoryTemplates {
+        gitignore: Vec<String>,
+        gitattributes: Vec<String>,
+    },
     ExportPatch {
         commit_ids: std::sync::Arc<[CommitId]>,
         dest: PathBuf,
@@ -324,6 +331,27 @@ pub enum RepoCommandKind {
 }
 
 impl RepoCommandKind {
+    pub(crate) fn add_repository_templates(templates: &[Arc<Template>]) -> Self {
+        let names = |file| {
+            let chosen = templates.iter().filter(|template| template.file() == file);
+            chosen.map(|template| template.name().to_owned()).collect()
+        };
+        Self::AddRepositoryTemplates {
+            gitignore: names(TemplateFile::Gitignore),
+            gitattributes: names(TemplateFile::Gitattributes),
+        }
+    }
+
+    /// Whether it writes `.gitattributes` in the repository's root, which
+    /// decides how files are read and whether large-file tools are in use.
+    pub(crate) fn writes_root_attributes(&self) -> bool {
+        match self {
+            Self::AppendGitattributesRule { .. } => true,
+            Self::AddRepositoryTemplates { gitattributes, .. } => !gitattributes.is_empty(),
+            _ => false,
+        }
+    }
+
     /// Whether the push runs the unpushed-submodule check first, and where.
     pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck {
         use super::GitFlowCommandKind as Flow;
@@ -395,6 +423,7 @@ impl RepoCommandKind {
             | Self::SaveWorktreeFile { .. }
             | Self::AppendGitignorePatterns { .. }
             | Self::AppendGitattributesRule { .. }
+            | Self::AddRepositoryTemplates { .. }
             | Self::ExportPatch { .. }
             | Self::ApplyPatch { .. }
             | Self::AddWorktree { .. }
@@ -520,6 +549,7 @@ impl RepoCommandKind {
             | Self::SaveWorktreeFile { .. }
             | Self::AppendGitignorePatterns { .. }
             | Self::AppendGitattributesRule { .. }
+            | Self::AddRepositoryTemplates { .. }
             | Self::ApplyPatch { .. }
             | Self::AddSubmodule { .. }
             | Self::UpdateSubmodules { .. }
@@ -573,6 +603,7 @@ impl RepoCommandKind {
             | Self::LaunchMergetool { .. }
             | Self::AppendGitignorePatterns { .. }
             | Self::AppendGitattributesRule { .. }
+            | Self::AddRepositoryTemplates { .. }
             | Self::ExportPatch { .. }
             | Self::ApplyPatch { .. }
             | Self::AddSubmodule { .. }
@@ -721,6 +752,7 @@ impl RepoCommandKind {
             | Self::LaunchMergetool { .. }
             | Self::AppendGitignorePatterns { .. }
             | Self::AppendGitattributesRule { .. }
+            | Self::AddRepositoryTemplates { .. }
             | Self::ExportPatch { .. }
             | Self::ApplyPatch { .. }
             | Self::AddSubmodule { .. }
@@ -805,6 +837,7 @@ impl RepoCommandKind {
             Self::SaveWorktreeFile { .. } => "Save file",
             Self::AppendGitignorePatterns { .. } => "Update .gitignore",
             Self::AppendGitattributesRule { .. } => "Update .gitattributes",
+            Self::AddRepositoryTemplates { .. } => "Add templates",
             Self::ExportPatch { .. } => "Export patch",
             Self::ApplyPatch { .. } => "Apply patch",
             Self::AddWorktree { .. } => "Add worktree",

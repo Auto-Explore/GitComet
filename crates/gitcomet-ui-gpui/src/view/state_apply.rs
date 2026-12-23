@@ -835,9 +835,9 @@ impl GitCometView {
             self.finish_document_routing(cx);
         }
         if repos_closed {
-            // A closed repo's errors name what no longer exists.
+            // What a closed repo's toasts name or offer no longer exists.
             self.toast_host.update(cx, |host, cx| {
-                host.retain_errors_of_open_repos(|repo_id| open_ids.contains(&repo_id), cx)
+                host.retain_toasts_of_open_repos(|repo_id| open_ids.contains(&repo_id), cx)
             });
         }
         if self.state.git_log_settings.verify_commit_signatures
@@ -920,7 +920,7 @@ impl GitCometView {
         self.refresh_collapsed_rail(cx);
         self.sync_title_bar_repo_tab_actions(cx);
         self.drive_focused_mergetool_bootstrap();
-        self.reveal_submodule_when_ready(previous.active_repo != self.state.active_repo, cx);
+        self.follow_opening_repository(previous.active_repo != self.state.active_repo, cx);
 
         if workspace_membership_changed {
             self.startup_work

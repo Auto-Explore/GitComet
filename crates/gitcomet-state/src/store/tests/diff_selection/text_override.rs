@@ -218,15 +218,26 @@ fn attributes_loaded(
 }
 
 fn gitattributes_rule_written(repos: &mut RepositoryRuntimes, state: &mut AppState) -> Vec<Effect> {
+    let rule = "/a.txt encoding=koi8-r".to_string();
+    command_finished(
+        repos,
+        state,
+        crate::msg::RepoCommandKind::AppendGitattributesRule { rule },
+    )
+}
+
+fn command_finished(
+    repos: &mut RepositoryRuntimes,
+    state: &mut AppState,
+    command: crate::msg::RepoCommandKind,
+) -> Vec<Effect> {
     reduce(
         repos,
         &AtomicU64::new(50),
         state,
         Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
             repo_id: RepoId(1),
-            command: crate::msg::RepoCommandKind::AppendGitattributesRule {
-                rule: "/a.txt encoding=koi8-r".to_string(),
-            },
+            command,
             result: Ok(CommandOutput::empty_success("update .gitattributes")),
         }),
     )
@@ -315,6 +326,44 @@ fn a_written_gitattributes_rule_refreshes_attributes_and_keeps_the_choice() {
             ..
         }
     )));
+}
+
+/// A template may name encodings, line endings and Git LFS patterns.
+#[test]
+fn only_attributes_templates_refresh_attributes_and_large_file_support() {
+    for file in gitcomet_core::repository_templates::TemplateFile::ALL {
+        let (mut repos, mut state) = selected("a.txt");
+        attributes_loaded(&mut repos, &mut state, "a.txt", TextAttributes::default());
+        let template = gitcomet_core::repository_templates::Template::new(
+            file,
+            "Rust".to_owned(),
+            b"* -text\n".to_vec(),
+        );
+        let command =
+            crate::msg::RepoCommandKind::add_repository_templates(&[std::sync::Arc::new(
+                template.unwrap(),
+            )]);
+        let effects = command_finished(&mut repos, &mut state, command);
+        let attributes = file == gitcomet_core::repository_templates::TemplateFile::Gitattributes;
+        let rereads = |found: fn(&Effect) -> bool| effects.iter().any(found);
+        assert_eq!(
+            rereads(|effect| matches!(
+                effect,
+                Effect::LoadSelectedDiff {
+                    load_patch_diff: false,
+                    load_file_text: false,
+                    ..
+                }
+            )),
+            attributes,
+            "{file:?}"
+        );
+        assert_eq!(
+            rereads(|effect| matches!(effect, Effect::LoadLargeFileSupport { .. })),
+            attributes,
+            "{file:?}"
+        );
+    }
 }
 
 #[test]
