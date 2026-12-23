@@ -110,9 +110,7 @@ pub enum CommandLogKind {
     GitFlowPushFailed,
     /// A Git Flow finish that Undo can reverse.
     GitFlowUndoableFinish,
-    /// A clean-up that deleted commits no other branch has. Its message is the
-    /// only place that names them.
-    CommitsLost,
+    BranchCleanup,
     Other,
 }
 

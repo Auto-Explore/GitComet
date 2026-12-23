@@ -1477,9 +1477,10 @@ fn refresh_worktrees_after_command(
         RepoCommandKind::AddWorktree { .. }
         | RepoCommandKind::RemoveWorktree { .. }
         | RepoCommandKind::ForceRemoveWorktree { .. } => succeeded,
-        RepoCommandKind::CleanUpBranches { choice, .. } => {
-            choice.targets.iter().any(|target| target.worktree.is_some())
-        }
+        RepoCommandKind::CleanUpBranches { choice, .. } => choice
+            .targets
+            .iter()
+            .any(|target| target.worktree.is_some()),
         _ => false,
     };
     let linked = command.fast_forward_worktree();

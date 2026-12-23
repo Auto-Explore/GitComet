@@ -3,7 +3,8 @@ use super::{GixRepo, oid_to_arc_str};
 use crate::util::{
     bytes_to_text_preserving_utf8, describe_path_list, run_git_with_output, validate_ref_like_arg,
 };
-use gitcomet_core::domain::{CommitId, Remote, RemoteBranch, Upstream};
+use gitcomet_core::branch_cleanup::CleanupReason;
+use gitcomet_core::domain::{Branch, CommitId, Remote, RemoteBranch, Upstream};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::remote_url::{RemoteUrlPolicy, validate_remote_url_with_policy};
 use gitcomet_core::services::{
@@ -12,13 +13,11 @@ use gitcomet_core::services::{
 use gitcomet_core::tag_push::{PushDestinations, RemoteListing};
 use gitcomet_core::text_utils::redact_url_userinfo;
 use gix::bstr::ByteSlice as _;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::process::Command;
 use std::str;
 
 const PENDING_UPSTREAM_CONFIG_KEY: &str = "gitcometPendingUpstream";
-/// The tracking ref of an upstream GitComet unlinked because the remote branch
-/// is gone. Unlinking leaves no other trace of it.
 const DELETED_UPSTREAM_CONFIG_KEY: &str = "gitcometDeletedUpstream";
 
 /// Whether the remote has the branch an upstream names yet.
@@ -143,16 +142,12 @@ fn remote_set_url_label(name: &str, url: &str, kind: RemoteUrlKind) -> String {
     }
 }
 
-/// The branch `refs/remotes/<remote>/HEAD` points at, as `git remote set-head`
-/// records it. An unreadable HEAD reads as none: only presentation depends on
-/// it (the Add-worktree dialog's preselection and the commit card's badge
-/// order), never the remote itself.
 fn remote_default_branch(refs: &crate::refs::RefsView<'_>, remote: &str) -> Option<String> {
     let head = refs
-        .find(format!("refs/remotes/{remote}/HEAD"))
+        .find_exact(format!("refs/remotes/{remote}/HEAD"))
         .ok()
         .flatten()?;
-    let gix::refs::TargetRef::Symbolic(target) = head.target() else {
+    let gix::refs::Target::Symbolic(target) = head.target else {
         return None;
     };
     let prefix = format!("refs/remotes/{remote}/");
@@ -160,7 +155,7 @@ fn remote_default_branch(refs: &crate::refs::RefsView<'_>, remote: &str) -> Opti
         .as_bstr()
         .strip_prefix(prefix.as_bytes())
         .filter(|branch| !branch.is_empty())
-        .map(|branch| branch.to_str_lossy().into_owned())
+        .and_then(|branch| str::from_utf8(branch).ok().map(str::to_owned))
 }
 
 /// Forward-map an exact remote branch through that remote's fetch refspecs.
@@ -539,6 +534,42 @@ fn configured_remote_upstream_of(
     })
 }
 
+fn deletion_still_applies(
+    repo: &gix::Repository,
+    refs: &crate::refs::RefsView<'_>,
+    branch: &Branch,
+    value: &[u8],
+) -> Result<bool> {
+    let Some(value) = str::from_utf8(value).ok() else {
+        return Ok(false);
+    };
+    let mut fields = value.split(' ');
+    let (Some(tip), Some(local), Some(remote), Some(source), Some(tracking), None) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return Ok(false);
+    };
+    if local != branch.name
+        || tip != branch.target.as_ref()
+        || !tracking.starts_with("refs/remotes/")
+    {
+        return Ok(false);
+    }
+    let upstream = Upstream {
+        remote: remote.to_owned(),
+        branch: source.to_owned(),
+    };
+    Ok(
+        tracking_refs_for_remote_branch(repo, &upstream).is_ok_and(|refs| refs == [tracking])
+            && refs.find_exact(tracking)?.is_none(),
+    )
+}
+
 fn local_branch_name(head: String) -> Option<String> {
     match head.trim() {
         "" | "HEAD" => None,
@@ -728,7 +759,7 @@ impl GixRepo {
                 continue;
             };
             let tracking_exists = refs
-                .find(tracking_ref)
+                .find_exact(tracking_ref)
                 .map_err(|e| {
                     Error::new(ErrorKind::Backend(format!(
                         "gix try_find upstream reference: {e}"
@@ -837,57 +868,105 @@ impl GixRepo {
                     ))));
                 }
             }
-            for key in ["remote", "merge", PENDING_UPSTREAM_CONFIG_KEY] {
+            for key in [
+                "remote",
+                "merge",
+                PENDING_UPSTREAM_CONFIG_KEY,
+                DELETED_UPSTREAM_CONFIG_KEY,
+            ] {
                 if let Ok(mut values) = config.raw_values_mut_by("branch", Some(branch), key) {
                     values.delete_all();
                 }
             }
-            let Some(tracking_ref) = &upstream.tracking_ref else {
+            let Some(tracking_ref) = upstream.tracking_ref.as_deref() else {
                 return Ok(true);
             };
+            let local = &upstream.local_branch;
+            let refs = crate::refs::view(&repo)?;
+            let Some(gix::refs::Target::Object(tip)) = refs
+                .find_exact(format!("refs/heads/{local}"))?
+                .map(|record| record.target)
+            else {
+                return Err(Error::new(ErrorKind::Backend(
+                    "The local branch changed.".into(),
+                )));
+            };
+            if refs.find_exact(tracking_ref)?.is_some() {
+                return Err(Error::new(ErrorKind::Backend(
+                    "The upstream is present again.".into(),
+                )));
+            }
+            let marker = format!(
+                "{tip} {local} {} {} {tracking_ref}",
+                upstream.remote, upstream.remote_branch
+            );
             config
                 .section_mut_or_create_new("branch", Some(branch))
                 .map_err(|e| Error::new(ErrorKind::Backend(e.to_string())))?
-                .set(DELETED_UPSTREAM_CONFIG_KEY, tracking_ref.as_str())
+                .set(DELETED_UPSTREAM_CONFIG_KEY, marker.as_str())
                 .map_err(|e| Error::new(ErrorKind::Backend(e.to_string())))?;
             Ok(true)
         })
     }
 
-    /// Local branches whose remote branch was deleted, by the last fetch.
-    pub(super) fn branches_with_deleted_upstream(&self) -> Result<FxHashSet<String>> {
+    pub(super) fn cleanup_upstreams(
+        &self,
+        repo: &gix::Repository,
+        branches: &[Branch],
+    ) -> Result<FxHashMap<String, CleanupReason>> {
         let missing = self.missing_configured_remote_upstreams(UpstreamCleanupScope::All)?;
-        let mut names: FxHashSet<String> = missing
+        let mut reasons: FxHashMap<_, _> = missing
             .into_iter()
-            .map(|upstream| upstream.local_branch)
+            .map(|upstream| (upstream.local_branch, CleanupReason::UpstreamMissing))
             .collect();
-        let repo = self.reopen_repo()?;
-        let refs = crate::refs::view(&repo)?;
+        let refs = crate::refs::view(repo)?;
         let config = repo.config_snapshot();
-        let Some(sections) = config.plumbing().sections_by_name("branch") else {
-            return Ok(names);
-        };
-        for section in sections {
-            let Some(name) = section.header().subsection_name() else {
+        let mut expired = Vec::new();
+        for branch in branches {
+            let name = branch.name.as_bytes().as_bstr();
+            let values = config
+                .plumbing()
+                .raw_values_with_sections_by("branch", Some(name), DELETED_UPSTREAM_CONFIG_KEY)
+                .unwrap_or_default();
+            let [(value, section)] = values.as_slice() else {
                 continue;
             };
-            let value = |key: &str| {
+            if section.meta().source != gix::config::Source::Local || section.meta().level != 0 {
+                continue;
+            }
+            let has_upstream = ["remote", "merge"].iter().any(|key| {
                 config
                     .plumbing()
                     .raw_value_by("branch", Some(name), key)
-                    .ok()
-            };
-            // An upstream set since, or a tracking ref that came back, ends
-            // the record even when it happened outside GitComet.
-            if let Some(tracking_ref) = value(DELETED_UPSTREAM_CONFIG_KEY)
-                && value("remote").is_none()
-                && value("merge").is_none()
-                && refs.find(tracking_ref.to_str_lossy().as_ref())?.is_none()
-            {
-                names.insert(name.to_str_lossy().into_owned());
+                    .is_ok()
+            });
+            if !has_upstream && deletion_still_applies(repo, &refs, branch, value)? {
+                reasons.insert(branch.name.clone(), CleanupReason::RemoteDeleted);
+            } else {
+                expired.push((name, value.clone()));
             }
         }
-        Ok(names)
+        if !expired.is_empty() {
+            edit_local_config_strict(repo, |config| {
+                let mut changed = false;
+                for (name, marker) in expired {
+                    let values =
+                        config.raw_values_by("branch", Some(name), DELETED_UPSTREAM_CONFIG_KEY);
+                    if values.is_ok_and(|values| values == [marker])
+                        && let Ok(mut values) = config.raw_values_mut_by(
+                            "branch",
+                            Some(name),
+                            DELETED_UPSTREAM_CONFIG_KEY,
+                        )
+                    {
+                        values.delete_all();
+                        changed = true;
+                    }
+                }
+                Ok(changed)
+            })?;
+        }
+        Ok(reasons)
     }
 
     fn unlink_missing_remote_upstreams(

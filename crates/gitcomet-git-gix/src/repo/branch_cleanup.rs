@@ -26,7 +26,7 @@ impl GixRepo {
                 merged_into.entry(name).or_insert(kept);
             }
         }
-        let remote_deleted = self.branches_with_deleted_upstream()?;
+        let upstreams = self.cleanup_upstreams(&repo, &branches)?;
         cancellation.check_cancelled()?;
         let held = self.held_branches(&repo)?;
 
@@ -44,8 +44,8 @@ impl GixRepo {
                 || matches!(held.get(&branch.name), Some(HeldBranch::Here))
             {
                 None
-            } else if remote_deleted.contains(&branch.name) {
-                Some(CleanupReason::RemoteDeleted)
+            } else if let Some(reason) = upstreams.get(&branch.name) {
+                Some(reason.clone())
             } else if let Some(kept) = merged_into.get(&branch.name) {
                 Some(CleanupReason::MergedInto((*kept).to_owned()))
             } else {

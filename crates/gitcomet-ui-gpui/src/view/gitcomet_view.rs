@@ -2251,7 +2251,7 @@ impl GitCometView {
     ) {
         let actions = ToastAction::for_success(repo_id, entry);
         let summary = entry.summary.clone();
-        let until_closed = entry.kind == gitcomet_state::model::CommandLogKind::CommitsLost;
+        let until_closed = entry.kind == gitcomet_state::model::CommandLogKind::BranchCleanup;
         self.toast_host.update(cx, |host, cx| {
             host.push_success_toast(summary, actions, until_closed, cx)
         });

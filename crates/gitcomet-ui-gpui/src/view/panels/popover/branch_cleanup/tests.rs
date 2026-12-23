@@ -25,16 +25,6 @@ fn branch(reason: CleanupReason, lost_commits: LostCommits) -> CleanupBranch {
     }
 }
 
-fn checked_row(lost_commits: LostCommits) -> Row {
-    Row {
-        checked: true,
-        ..Row::new(
-            branch(CleanupReason::Inactive, lost_commits),
-            SystemTime::now(),
-        )
-    }
-}
-
 #[test]
 fn only_a_deleted_remote_branch_that_loses_nothing_starts_checked() {
     let worktree = |blocked| {
@@ -91,33 +81,17 @@ fn only_a_deleted_remote_branch_that_loses_nothing_starts_checked() {
 }
 
 #[test]
-fn the_warning_counts_only_checked_rows() {
-    use LostCommits::{Counted, Unknown};
-    for (lost, expected) in [
-        (&[Counted(0)][..], None),
-        (
-            &[Counted(3), Counted(0)],
-            Some("1 checked branch has commits that are only here."),
-        ),
-        (
-            &[Counted(3), Counted(1), Unknown],
-            Some("2 checked branches have commits that are only here, 1 could not be counted."),
-        ),
-        (
-            &[Unknown],
-            Some("1 checked branch has commits that could not be counted."),
-        ),
-        (
-            &[Unknown, Unknown],
-            Some("2 checked branches have commits that could not be counted."),
-        ),
+fn a_checked_row_still_needs_verified_commits_and_a_confirmed_reason() {
+    for branch in [
+        branch(CleanupReason::Inactive, LostCommits::Counted(1)),
+        branch(CleanupReason::RemoteDeleted, LostCommits::Unknown),
+        branch(CleanupReason::UpstreamMissing, LostCommits::Counted(0)),
     ] {
-        let mut rows: Vec<Row> = lost.iter().copied().map(checked_row).collect();
-        rows.push(Row {
-            checked: false,
-            ..checked_row(Counted(9))
-        });
-        assert_eq!(loss_warning(&rows).as_deref(), expected, "{lost:?}");
+        let row = Row {
+            checked: true,
+            ..Row::new(branch, SystemTime::now())
+        };
+        assert!(!row.selected());
     }
 }
 
@@ -159,6 +133,8 @@ impl Fixture {
             &work,
             &["push", "-q", "origin", "--delete", "gone", "gone-ahead"],
         );
+        git(&work, &["remote", "set-head", "origin", "main"]);
+        GixBackend.open(&work).unwrap().fetch_all(true).unwrap();
         git(&work, &["worktree", "add", "-q", "../tree", "tree"]);
         std::fs::write(dir.path().join("tree/notes.txt"), "mine").unwrap();
 
@@ -289,14 +265,17 @@ fn clicking_rows_chooses_what_is_deleted(cx: &mut gpui::TestAppContext) {
     fixture.click(cx, "branch_cleanup_row_0");
     fixture.click(cx, "branch_cleanup_row_1");
     fixture.click(cx, "branch_cleanup_row_2");
-    assert_eq!(fixture.checked(cx), ["done", "gone-ahead"]);
-    assert!(cx.debug_bounds("branch_cleanup_warning").is_some());
-    assert_eq!(top_of(cx), before, "the warning must not move the buttons");
+    assert_eq!(fixture.checked(cx), ["done"]);
+    assert_eq!(
+        top_of(cx),
+        before,
+        "checking a row must not move the buttons"
+    );
 
     fixture.click(cx, "branch_cleanup_go");
     assert!(!fixture.host(cx).read_with(cx, |host, _| host.is_open()));
     wait_until("the checked branches to go", || {
-        fixture.branches() == ["gone", "main", "tree"]
+        fixture.branches() == ["gone", "gone-ahead", "main", "tree"]
     });
 }
 
@@ -318,12 +297,12 @@ fn the_keyboard_checks_rows_and_enter_deletes_nothing(cx: &mut gpui::TestAppCont
     cx.simulate_keystrokes("space");
     assert_eq!(fixture.checked(cx), Vec::<String>::new());
     cx.simulate_keystrokes("down down space");
-    assert_eq!(fixture.checked(cx), ["gone-ahead"]);
+    assert!(fixture.checked(cx).is_empty());
     // The last row is blocked.
     cx.simulate_keystrokes("end space up up space");
-    assert_eq!(fixture.checked(cx), ["done", "gone-ahead"]);
+    assert_eq!(fixture.checked(cx), ["done"]);
     cx.simulate_keystrokes("enter");
-    assert_eq!(fixture.checked(cx), ["done", "gone-ahead"]);
+    assert_eq!(fixture.checked(cx), ["done"]);
     assert_eq!(fixture.branches().len(), 5);
 }
 

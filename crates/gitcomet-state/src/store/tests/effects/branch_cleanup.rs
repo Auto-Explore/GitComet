@@ -5,7 +5,7 @@ use crate::model::CommandLogKind;
 use crate::msg::{FetchMsg, InternalMsg, RepoCommandEffect, RepoCommandKind};
 use crate::store::reducer::repo_command_replay_msg_for_test;
 use gitcomet_core::branch_cleanup::{
-    BranchCleanupOutcome, BranchCleanupResult, BranchCleanupTarget, LostCommits,
+    BranchCleanupOutcome, BranchCleanupResult, BranchCleanupTarget, CleanupReason, LostCommits,
 };
 use gitcomet_core::test_support::git_fixture::git_command;
 
@@ -15,6 +15,7 @@ fn target(name: &str, worktree: Option<&str>) -> BranchCleanupTarget {
     BranchCleanupTarget {
         name: name.into(),
         tip: CommitId("a".repeat(40).into()),
+        reason: CleanupReason::MergedInto("main".into()),
         lost_commits: LostCommits::Counted(0),
         worktree: worktree.map(PathBuf::from),
     }
@@ -123,7 +124,6 @@ fn a_partial_result_names_what_was_deleted_and_what_stayed() {
     state.active_repo = Some(RepoId(1));
     let targets = ["goes", "never-was"].map(|name| BranchCleanupTarget {
         tip: tip.clone(),
-        lost_commits: LostCommits::Counted(1),
         ..target(name, None)
     });
 
@@ -158,7 +158,7 @@ fn a_partial_result_names_what_was_deleted_and_what_stayed() {
     assert_eq!(state.repos[0].pull_in_flight, 0);
     let entry = state.repos[0].feedback.command_log.last().unwrap();
     assert!(!entry.ok);
-    assert_eq!(entry.kind, CommandLogKind::Other);
+    assert_eq!(entry.kind, CommandLogKind::BranchCleanup);
     // The message is all the user sees, so it also says how to get "goes" back.
     let said: Vec<&str> = entry
         .summary
@@ -176,49 +176,39 @@ fn a_partial_result_names_what_was_deleted_and_what_stayed() {
     assert_eq!(git(&["branch", "--format=%(refname:short)"]), "main");
 }
 
-/// The branch is gone with its reflog, so only the message knows its commit.
 #[test]
 fn a_full_success_names_the_commit_of_each_deleted_branch() {
     let tip = CommitId("a".repeat(40).into());
-    for (lost, kind) in [
-        (LostCommits::Counted(0), CommandLogKind::Other),
-        (LostCommits::Counted(2), CommandLogKind::CommitsLost),
-        (LostCommits::Unknown, CommandLogKind::CommitsLost),
-    ] {
-        let mut repos: RepositoryRuntimes = Default::default();
-        let mut state = AppState::test_default();
-        state.repos.push(tab(1, "/tmp/repo"));
-        let gone = BranchCleanupTarget {
-            lost_commits: lost,
-            ..target("gone", None)
-        };
-        let command = RepoCommandKind::CleanUpBranches {
-            choice: chosen_branches(&[gone]),
-            outcomes: vec![BranchCleanupOutcome {
-                name: "gone".into(),
-                tip: tip.clone(),
-                removed_worktree: None,
-                result: BranchCleanupResult::Deleted,
-            }],
-        };
-        reduce(
-            &mut repos,
-            &AtomicU64::new(1),
-            &mut state,
-            Msg::Internal(InternalMsg::RepoCommandFinished {
-                repo_id: RepoId(1),
-                command,
-                result: Ok(CommandOutput::empty_success("Clean up branches")),
-            }),
-        );
-        let entry = state.repos[0].feedback.command_log.last().unwrap();
-        assert_eq!(
-            entry.summary,
-            format!("Deleted 1 branch\nDeleted gone (was {tip})")
-        );
-        assert_eq!(entry.kind, kind, "{lost:?}");
-        assert!(entry.announce_success);
-    }
+    let mut repos: RepositoryRuntimes = Default::default();
+    let mut state = AppState::test_default();
+    state.repos.push(tab(1, "/tmp/repo"));
+    let gone = target("gone", None);
+    let command = RepoCommandKind::CleanUpBranches {
+        choice: chosen_branches(&[gone]),
+        outcomes: vec![BranchCleanupOutcome {
+            name: "gone".into(),
+            tip: tip.clone(),
+            removed_worktree: None,
+            result: BranchCleanupResult::Deleted,
+        }],
+    };
+    reduce(
+        &mut repos,
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::Internal(InternalMsg::RepoCommandFinished {
+            repo_id: RepoId(1),
+            command,
+            result: Ok(CommandOutput::empty_success("Clean up branches")),
+        }),
+    );
+    let entry = state.repos[0].feedback.command_log.last().unwrap();
+    assert_eq!(
+        entry.summary,
+        format!("Deleted 1 branch\nDeleted gone (was {tip})")
+    );
+    assert_eq!(entry.kind, CommandLogKind::BranchCleanup);
+    assert!(entry.announce_success);
 }
 
 #[test]

@@ -1118,9 +1118,7 @@ pub(super) fn push_command_log(
                 CommandLogKind::GitFlowUndoableFinish
             }
             RepoCommandKind::GitFlow(command) if command.changes_head() => CommandLogKind::GitFlow,
-            RepoCommandKind::CleanUpBranches { choice, .. } if ok && choice.loses_commits() => {
-                CommandLogKind::CommitsLost
-            }
+            RepoCommandKind::CleanUpBranches { .. } => CommandLogKind::BranchCleanup,
             _ => CommandLogKind::Other,
         },
         command: command_text,
