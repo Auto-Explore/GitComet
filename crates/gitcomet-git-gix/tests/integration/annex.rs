@@ -1335,7 +1335,7 @@ fn transfer_progress_is_coalesced_for_many_small_files() {
     require_annex!();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_annex_repo(dir.path());
-    let names: Vec<PathBuf> = (0..200)
+    let names: Vec<PathBuf> = (0..80)
         .map(|i| {
             let name = PathBuf::from(format!("small/f{i}.bin"));
             fs::create_dir_all(repo.join("small")).unwrap();

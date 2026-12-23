@@ -761,21 +761,17 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
             tags: false,
         },
     });
-
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let disappeared = loop {
-        sync_view_for_tests(cx, &view);
-        if find_debug_index(cx, "branch_worktree_badge", 64).is_none() {
-            break true;
-        }
-        if Instant::now() >= deadline {
-            break false;
-        }
-        cx.run_until_parked();
-        std::thread::yield_now();
-    };
+    // The worker has reduced the request once its barrier answers, so the
+    // next frame shows the outcome without a quiet period.
+    crate::view::test_support::drain_store_worker(&view, cx);
     assert!(
-        !disappeared,
+        !store_for_test.snapshot().repos[0]
+            .sidebar_data_request
+            .worktrees
+    );
+    sync_view_for_tests(cx, &view);
+    assert!(
+        find_debug_index(cx, "branch_worktree_badge", 64).is_some(),
         "workspace badge should NOT disappear when EnsureSidebarData sets worktrees:false while data is ready"
     );
 

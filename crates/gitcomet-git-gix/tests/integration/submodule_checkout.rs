@@ -2,7 +2,9 @@
 //! drift and inner-change facts, guarded discards and updates, and following
 //! moved pointers.
 
-use super::submodules::{add_submodule_raw, init_repo_with_seed, setup_submodule_test};
+use super::submodules::{
+    add_submodule_raw, in_isolated_submodule_config_of, init_repo_with_seed, setup_submodule_test,
+};
 use crate::git_cli::{git_stdout, run_git};
 use gitcomet_core::domain::{SubmoduleChanges, SubmoduleDrift, SubmoduleStatus, SubmoduleSync};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -483,6 +485,12 @@ fn the_plain_discard_fails_when_a_submodule_checkout_fails() {
 
 #[test]
 fn discarding_an_unloaded_submodules_pointer_restores_only_the_pointer() {
+    if !in_isolated_submodule_config_of(
+        module_path!(),
+        "discarding_an_unloaded_submodules_pointer_restores_only_the_pointer",
+    ) {
+        return;
+    }
     let _guard = setup_submodule_test();
     let fixture = fixture();
     let parent = fixture.open_parent();

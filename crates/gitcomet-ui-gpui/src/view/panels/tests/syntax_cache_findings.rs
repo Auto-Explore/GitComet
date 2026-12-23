@@ -200,7 +200,9 @@ fn long_sessions_keep_both_file_diff_sides_coloured(cx: &mut gpui::TestAppContex
         let workdir = directory.path().to_path_buf();
         let (view, cx) = new_view(cx);
         let repo_id = RepoId(7101);
-        for i in 0..768 {
+        // Two documents a view, so stale ones would overflow the cache halfway.
+        for i in 0..crate::view::panes::diff::diff_cache::PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENTRIES
+        {
             let old = workdir.join(format!("old_{i}.rs"));
             let new = workdir.join(format!("new_{i}.rs"));
             std::fs::write(&old, fixture_text(i)).unwrap();
@@ -213,7 +215,7 @@ fn long_sessions_keep_both_file_diff_sides_coloured(cx: &mut gpui::TestAppContex
                 &file_diff_state(repo_id, &workdir, &path, rev, &old, &new, i, i + 1),
             );
             // `show` already drew this state, so drain its work before
-            // drawing again: a frame costs most of each of the 768 views.
+            // drawing again: a frame costs most of each view.
             cx.run_until_parked();
             let pane = crate::view::test_support::diff_renderer(cx, &view);
             let settled =

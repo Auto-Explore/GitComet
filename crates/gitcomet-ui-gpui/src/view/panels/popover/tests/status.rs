@@ -607,9 +607,7 @@ fn status_file_menu_offers_permalink_for_pushed_branch(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
-fn status_file_menu_open_from_details_pane_does_not_double_lease_panic(
-    cx: &mut gpui::TestAppContext,
-) {
+fn status_file_menu_opens_while_the_details_pane_is_updating(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(6);
@@ -664,6 +662,10 @@ fn status_file_menu_open_from_details_pane_does_not_double_lease_panic(
             );
         });
     });
+    // The host was called from inside the pane's update, which must neither
+    // panic on a second lease nor drop the request.
+    cx.run_until_parked();
+    cx.update(|_window, app| assert!(view.read(app).popover_host.read(app).is_open()));
 }
 
 /// Seed a repo whose unstaged lane holds `entries`, optionally with `selection`

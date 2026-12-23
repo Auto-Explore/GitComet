@@ -1038,62 +1038,69 @@ fn assert_release_finished(fixture: &Fixture, main: &str, develop: &str, tip: &s
 }
 
 #[test]
-fn a_finish_cut_off_after_any_step_completes_on_continue() {
-    for method in [MergeMethod::MergeCommit, MergeMethod::Squash] {
-        let options = |options: &mut FinishOptions| {
-            options.push = true;
-            options.method = method;
+fn a_merged_finish_cut_off_after_any_step_completes_on_continue() {
+    finish_cut_off_after_any_step_completes(MergeMethod::MergeCommit);
+}
+
+#[test]
+fn a_squashed_finish_cut_off_after_any_step_completes_on_continue() {
+    finish_cut_off_after_any_step_completes(MergeMethod::Squash);
+}
+
+fn finish_cut_off_after_any_step_completes(method: MergeMethod) {
+    let options = |options: &mut FinishOptions| {
+        options.push = true;
+        options.method = method;
+    };
+    // One save before the first step, and at most two in each: one
+    // before its change, one after it.
+    let mut most_saves = None;
+    let mut last_outcome = String::new();
+    for saves in 1.. {
+        let fixture = fixture();
+        let repo = &fixture.repo;
+        topic(repo, "release/1.4", "develop", &[("r.txt", "1.4\n")]);
+        let most = *most_saves.get_or_insert_with(|| {
+            let plan = preview(open(repo).as_ref(), "release/1.4", options).1;
+            plan.expect("the plan has no blockers").steps.len() * 2 + 1
+        });
+        assert!(
+            saves <= most,
+            "{method:?} never finished within {most} saves; last outcome: {last_outcome}"
+        );
+        let [main, develop, tip] = revisions(repo, ["main", "develop", "release/1.4"]);
+        let cut = CutOff {
+            inner: open(repo),
+            saves: AtomicUsize::new(saves),
+            during_pre_hook: None,
+            cancel_after_post_hook: None,
         };
-        // One save before the first step, and at most two in each: one
-        // before its change, one after it.
-        let mut most_saves = None;
-        let mut last_outcome = String::new();
-        for saves in 1.. {
-            let fixture = fixture();
-            let repo = &fixture.repo;
-            topic(repo, "release/1.4", "develop", &[("r.txt", "1.4\n")]);
-            let most = *most_saves.get_or_insert_with(|| {
-                let plan = preview(open(repo).as_ref(), "release/1.4", options).1;
-                plan.expect("the plan has no blockers").steps.len() * 2 + 1
-            });
+        let outcome = finish_with(&cut, "release/1.4", options);
+        last_outcome = format!("{outcome:?}");
+        let finished = matches!(outcome, Ok(FlowOutcome::Completed { .. }));
+        if !finished {
             assert!(
-                saves <= most,
-                "{method:?} never finished within {most} saves; last outcome: {last_outcome}"
+                outcome.is_err(),
+                "{method:?} after {saves} saves: {outcome:?}"
             );
-            let [main, develop, tip] = revisions(repo, ["main", "develop", "release/1.4"]);
-            let cut = CutOff {
-                inner: open(repo),
-                saves: AtomicUsize::new(saves),
-                during_pre_hook: None,
-                cancel_after_post_hook: None,
-            };
-            let outcome = finish_with(&cut, "release/1.4", options);
-            last_outcome = format!("{outcome:?}");
-            let finished = matches!(outcome, Ok(FlowOutcome::Completed { .. }));
-            if !finished {
-                assert!(
-                    outcome.is_err(),
-                    "{method:?} after {saves} saves: {outcome:?}"
-                );
-                continued(repo);
-            }
-            if method == MergeMethod::MergeCommit {
-                assert_release_finished(&fixture, &main, &develop, &tip);
-            } else {
-                assert_eq!(
-                    parents(repo, "main"),
-                    std::slice::from_ref(&main),
-                    "after {saves} saves"
-                );
-                let [tagged_commit, main_tip, develop_tip] =
-                    revisions(repo, ["v1.4^{commit}", "main", "develop"]);
-                assert_eq!(tagged_commit, main_tip);
-                assert_eq!(rev(&fixture.remote, "develop"), develop_tip);
-            }
-            if finished {
-                assert!(saves > 6, "{method:?} cut off at only {saves} points");
-                break;
-            }
+            continued(repo);
+        }
+        if method == MergeMethod::MergeCommit {
+            assert_release_finished(&fixture, &main, &develop, &tip);
+        } else {
+            assert_eq!(
+                parents(repo, "main"),
+                std::slice::from_ref(&main),
+                "after {saves} saves"
+            );
+            let [tagged_commit, main_tip, develop_tip] =
+                revisions(repo, ["v1.4^{commit}", "main", "develop"]);
+            assert_eq!(tagged_commit, main_tip);
+            assert_eq!(rev(&fixture.remote, "develop"), develop_tip);
+        }
+        if finished {
+            assert!(saves > 6, "{method:?} cut off at only {saves} points");
+            break;
         }
     }
 }

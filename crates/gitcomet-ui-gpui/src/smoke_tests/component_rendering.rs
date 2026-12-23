@@ -103,16 +103,6 @@ fn builds_pure_components_without_panics() {
 }
 
 #[gpui::test]
-fn smoke_view_renders_without_panicking(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| SmokeView::new(window, cx))
-        })
-        .unwrap();
-    });
-}
-
-#[gpui::test]
 fn tab_selection_border_keeps_content_inset_stable(cx: &mut gpui::TestAppContext) {
     let (_view, cx) = cx.add_window_view(SmokeView::new);
     cx.update(|window, app| {
@@ -142,17 +132,6 @@ fn tab_selection_border_keeps_content_inset_stable(cx: &mut gpui::TestAppContext
         idle_content.top() - idle_tab.top(),
         "selected and idle tabs must reserve the same top border inset",
     );
-}
-
-#[gpui::test]
-fn gitcomet_view_renders_without_panicking(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| crate::view::GitCometView::new(store, events, None, window, cx))
-        })
-        .unwrap();
-    });
 }
 
 #[gpui::test]

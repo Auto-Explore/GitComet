@@ -16,10 +16,10 @@ const WIDTHS: [f32; 7] = [200.0, 220.0, 250.0, 280.0, 340.0, 420.0, 560.0];
 /// mismatch" in the test text system's wide glyphs, is drawn whole.
 const NARROWEST_WHOLE_STATE_PX: f32 = 280.0;
 
-/// Every pane width from the narrowest the window allows to wide, four
-/// pixels apart.
+/// Every pane width from the narrowest the window allows to wide, eight
+/// pixels apart: less than one glyph of the test text system.
 fn sweep() -> impl Iterator<Item = f32> {
-    (50..=175).map(|step| step as f32 * 4.0)
+    (25..=88).map(|step| step as f32 * 8.0)
 }
 
 /// Long names in every section: a missing worktree with changes of three
