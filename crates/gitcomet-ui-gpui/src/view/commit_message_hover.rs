@@ -74,7 +74,7 @@ struct CommitMessageHoverBody {
     /// opens on the subject line alone and swaps to the body once loaded, and
     /// that is the only content transition it has.
     loaded: bool,
-    /// Changes when the repository's remotes do.
+    /// Changes when the repository's remotes or the user's links do.
     issues: Arc<IssueLinker>,
     message: SharedString,
     highlights: crate::view::commit_message_text::TextHighlights,
