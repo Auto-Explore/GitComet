@@ -128,7 +128,9 @@ impl BranchCleanup {
             }
             (_, Loadable::Error(error)) => format!("The branches could not be read. {error}"),
             (_, Loadable::Ready(rows)) if rows.is_empty() => "No branches to clean up.".into(),
-            (_, Loadable::Ready(_)) => "Choose the local branches to delete.".into(),
+            (_, Loadable::Ready(_)) => {
+                "Choose local branches to delete. Remote defaults come from local records.".into()
+            }
         }
     }
 
@@ -578,7 +580,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                 .py_1()
                 .text_size(theme.ui_text(12.0))
                 .text_color(theme.colors.foreground.secondary)
-                .child("Only branches with another local copy of their commits can go. Ignored files keep a worktree."),
+                .child("A local branch or tag must keep every commit. Ignored files block worktree removal."),
         );
     }
     dialog.render(

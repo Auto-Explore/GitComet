@@ -17,11 +17,14 @@ GitComet could verify that the branch and its worktree are safe to remove.
 | No commits for 6 months | The most recent commit is older than 183 days. |
 
 GitComet protects the branches checked out here and in the main worktree,
-Git Flow base branches, and each remote's default branch and local branches
-tracking it. The dialog uses the local remote HEAD records and does not
-contact the server when opened. If a default is unknown, cleanup stops.
+local branches that other branches track, and Git Flow bases in local and
+shared settings. Finish any paused Git Flow operation before cleanup.
+
+Each remote's default branch and local branches tracking it stay protected.
+Opening the dialog reads local remote HEAD records without contacting the
+server. If a record is missing or points to a missing branch, cleanup stops.
 Fetch that remote and run `git remote set-head <remote> --auto` to refresh
-its local record.
+its local record. Refresh it also if the default changed on the server.
 
 **Fetch and prune** fetches the configured remotes eligible for Fetch All,
 prunes stale remote-tracking refs even if automatic pruning is off, and
@@ -49,7 +52,10 @@ the row. Both stay if the worktree has any of the following.
 - Staged or unstaged changes, untracked files, or **ignored files** such as
   `.env` and build output.
 - A loaded submodule, a lock, or a Git operation in progress.
+- Private refs or a `config.worktree` file with worktree-specific settings.
 - A missing, unreadable, overlapping or ambiguous checkout.
+- A directory that cannot be removed safely, such as a mount point.
+- A tracked file that cannot be recovered from Git's object database.
 
 GitComet checks the registered folder and its branch, compares the index
 with the committed tree, and checks file contents directly. A clean Git
@@ -59,12 +65,13 @@ the committed version. Those files keep the worktree.
 
 ## While cleanup runs
 
-GitComet rechecks each selection before acting and locks the branch and the
-ref preserving its commits. It asks Git to remove a verified worktree without
-force. It then checks the branch again before deleting it. A changed tip,
-reason, checkout or loss of the other copy keeps the branch. Avoid editing a
-selected folder while Git removes it. Git's ref locks cannot prevent writes
-by other programs to files in the folder.
+GitComet locks the branch and the ref preserving its commits, then rechecks
+the selection. It asks Git to remove a verified worktree without force and
+with filesystem monitoring disabled for that command. It then checks the
+branch again before deleting it. A change to the tip, reason or checkout
+keeps the branch, as does losing the other copy. Avoid editing a selected
+folder while Git removes it. Git's ref locks cannot prevent writes by other
+programs to files in the folder.
 
 **Stop** lets the current removal finish and keeps the remaining branches.
 A failed worktree removal can leave part of the folder behind. A worktree
