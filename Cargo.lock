@@ -360,7 +360,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "zbus 6.7.0",
+ "zbus 6.8.0",
 ]
 
 [[package]]
@@ -598,7 +598,7 @@ dependencies = [
  "num-traits",
  "pastey",
  "rayon",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "v_frame",
  "y4m",
 ]
@@ -1047,9 +1047,9 @@ dependencies = [
 
 [[package]]
 name = "cipher"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
  "block-buffer",
  "crypto-common",
@@ -1563,7 +1563,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
 ]
 
 [[package]]
@@ -1992,7 +1992,7 @@ dependencies = [
  "document-features",
  "image",
  "num-traits",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
 ]
 
 [[package]]
@@ -2031,9 +2031,9 @@ dependencies = [
 
 [[package]]
 name = "fearless_simd"
-version = "1.3.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
 
 [[package]]
 name = "filedescriptor"
@@ -2462,7 +2462,7 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
 name = "gitcomet"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "embed-resource",
  "gitcomet-app",
@@ -2483,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-app"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "clap",
  "gitcomet-app",
@@ -2514,7 +2514,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-base"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "gitcomet-base",
  "rustix",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-conflict-resolver"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "gitcomet-core",
  "gitcomet-text",
@@ -2540,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-core"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -2566,13 +2566,13 @@ dependencies = [
  "smallvec",
  "strsim",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "uuid",
 ]
 
 [[package]]
 name = "gitcomet-diagrams"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "criterion",
  "gitcomet-base",
@@ -2587,17 +2587,17 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-difftastic"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "difftastic",
  "gitcomet-core",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
 ]
 
 [[package]]
 name = "gitcomet-extension-api"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "gitcomet-core",
  "gitcomet-state",
@@ -2642,11 +2642,11 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-fonts"
-version = "0.3.6"
+version = "0.4.0"
 
 [[package]]
 name = "gitcomet-fs-watch"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "dispatch2",
  "libc",
@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-git-gix"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "crc32fast",
  "filetime",
@@ -2687,7 +2687,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-http"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-markdown"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "gitcomet-core",
  "gitcomet-diagrams",
@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-perf"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2723,7 +2723,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-state"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "gitcomet-base",
  "gitcomet-core",
@@ -2745,7 +2745,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-syntax"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "dekobon-tree-sitter-groovy",
  "gitcomet-base",
@@ -2855,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-text"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "gpui_ce_shared_string",
  "gpui_ce_sum_tree",
@@ -2868,7 +2868,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-tree-sitter-alloc"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "ctor",
  "rustfs-mimalloc-sys",
@@ -2878,7 +2878,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-ui-gpui"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2933,7 +2933,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-ui-kit"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "fontdb",
  "gitcomet-base",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-ui-media"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "fast_image_resize",
  "gitcomet-base",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "gitcomet-ui-terminal"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "gitcomet-base",
@@ -3917,7 +3917,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "windows 0.62.2",
 ]
 
@@ -3986,7 +3986,7 @@ dependencies = [
  "strum 0.28.0",
  "svgtypes",
  "taffy",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "tracing",
  "unicode-bidi",
  "unicode-segmentation",
@@ -4216,7 +4216,7 @@ dependencies = [
  "skrifa",
  "smallvec",
  "swash",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "wgsl-rs",
  "windows-core 0.101.0",
  "windows-link 0.101.0",
@@ -4350,7 +4350,7 @@ dependencies = [
  "raw-window-handle",
  "slotmap",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "uuid",
  "wgsl-rs",
  "windows-core 0.101.0",
@@ -5056,7 +5056,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "windows-link 0.100.0",
 ]
 
@@ -5195,9 +5195,9 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libfuzzer-sys"
@@ -5502,7 +5502,7 @@ dependencies = [
  "serde",
  "serde_json",
  "skrifa",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "usvg",
 ]
 
@@ -5629,7 +5629,7 @@ dependencies = [
  "rustc-hash 1.1.0",
  "strum 0.26.3",
  "termcolor",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "unicode-xid",
 ]
 
@@ -5655,7 +5655,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "unicode-ident",
 ]
 
@@ -5668,7 +5668,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "indexmap",
  "rustc-hash 1.1.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
 ]
 
 [[package]]
@@ -5760,16 +5760,16 @@ dependencies = [
 
 [[package]]
 name = "notify-rust"
-version = "4.19.0"
+version = "4.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57da5b5d3b7809bf71858da5a2818c3404ca4688c02c8abecdda0fcdec235df3"
+checksum = "218ebf2ec539038fbd9ffbc292e78a186586efcf1e39e51a2df102d0b9b4ef46"
 dependencies = [
  "futures-lite",
  "log",
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 6.7.0",
+ "zbus 6.8.0",
 ]
 
 [[package]]
@@ -6216,7 +6216,7 @@ dependencies = [
  "serde_bytes",
  "sha2",
  "subtle",
- "zbus 6.7.0",
+ "zbus 6.8.0",
  "zeroize",
  "zgvariant",
 ]
@@ -6260,9 +6260,9 @@ dependencies = [
 
 [[package]]
 name = "ordered-stream"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
+checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
 dependencies = [
  "futures-core",
  "pin-project-lite",
@@ -6843,9 +6843,9 @@ checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "pxfm"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
 name = "qoi"
@@ -6891,7 +6891,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "rustls",
  "socket2",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "tokio",
  "tracing",
  "web-time",
@@ -6914,7 +6914,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "tinyvec",
  "tracing",
  "web-time",
@@ -7061,7 +7061,7 @@ dependencies = [
  "rand 0.9.5",
  "rand_chacha",
  "simd_helpers",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "v_frame",
  "wasm-bindgen",
 ]
@@ -7158,7 +7158,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
 ]
 
 [[package]]
@@ -7352,15 +7352,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -8176,7 +8176,7 @@ version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "windows 0.62.2",
  "windows-version 0.1.7",
 ]
@@ -8214,11 +8214,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "9db61b622b9f55b89547fe01fd3aa62b9a706d134861ddb1756ee1ddab6749e2"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.23",
 ]
 
 [[package]]
@@ -8234,9 +8234,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "647b465dac7ed29b9fc76840e98499e8923b0a8f4c559590c8a5aead4a78422b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8340,9 +8340,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
@@ -8351,7 +8351,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -9559,15 +9559,25 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
+version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "serde_core",
  "sha1_smol",
+ "uuid-rng-internal",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uuid-rng-internal"
+version = "1.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d90d96a7f8195eef73b28dbfe2934da0b4c8b605407bf8c6abd58d7e00ed68cb"
+dependencies = [
+ "getrandom 0.4.4",
 ]
 
 [[package]]
@@ -9956,7 +9966,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-wasm",
@@ -10047,7 +10057,7 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -10775,9 +10785,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.7.0"
+version = "6.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a8c461d636f331358562cc0c05910b6d63ab7303b60924a0700519c8897b12e"
+checksum = "9aefdaeb64fd23280fd64bb0a13426ee68489806517c05b2702156b0c7199882"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -10792,12 +10802,13 @@ dependencies = [
  "tracing",
  "uds_windows",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winnow",
- "zbus_macros 6.7.0",
+ "zbus_macros 6.8.0",
  "zbus_utils",
  "zcheapstr",
  "zocket",
+ "zoter",
  "zruntime",
 ]
 
@@ -10842,9 +10853,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.7.0"
+version = "6.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6bc57be3bd8340a795ebb65f39c3ba2af7d154fdebb1956b3f45df9343f1810"
+checksum = "1dfa059ddc1df07102fa4990cce0fa04b784ed11da0633e4ef77b0fdf088b9e8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -11046,6 +11057,17 @@ checksum = "5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "zoter"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b"
+dependencies = [
+ "libc",
+ "tracing",
+ "zocket",
 ]
 
 [[package]]
