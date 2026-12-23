@@ -1,5 +1,7 @@
 use super::Msg;
 use crate::model::{RepoId, RepoLifetime, RepoTabMode};
+use gitcomet_core::error::Error;
+use gitcomet_core::services::RepositoryTabSnapshot;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,6 +12,22 @@ pub struct RepoTabLocation {
     pub superprojects: Option<Arc<[PathBuf]>>,
     pub common_dir: Option<Arc<Path>>,
     pub branch: Option<Arc<str>>,
+}
+
+/// A tab for the sweep to read, with what identifies its answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepoTabRead {
+    pub lifetime: RepoLifetime,
+    pub workdir: PathBuf,
+    /// The tab's `upstream_divergence_rev` when the read was handed out. A
+    /// tab that loaded its own tracking since has the newer answer.
+    pub tracking_rev: u64,
+}
+
+#[derive(Debug)]
+pub struct RepoTabTracking {
+    pub read: RepoTabRead,
+    pub snapshot: Result<RepositoryTabSnapshot, Error>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +58,9 @@ impl RepoTabSource {
 pub enum RepoTabsMsg {
     SetMode(RepoTabMode),
     Locations(Vec<RepoTabLocation>),
+    /// The window is in use again: nothing watches the tabs that do not
+    /// read their own tracking, so read each one's folder and branch again.
+    Recheck,
     Reorder {
         source: RepoTabSource,
         insert_before: Option<RepoId>,
@@ -49,7 +70,7 @@ pub enum RepoTabsMsg {
 impl RepoTabsMsg {
     pub(crate) fn repo_id(&self) -> Option<RepoId> {
         match self {
-            Self::SetMode(_) | Self::Locations(_) => None,
+            Self::SetMode(_) | Self::Locations(_) | Self::Recheck => None,
             Self::Reorder { source, .. } => Some(source.repo_id()),
         }
     }

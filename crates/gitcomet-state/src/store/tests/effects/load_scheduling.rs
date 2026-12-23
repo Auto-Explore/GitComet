@@ -1427,6 +1427,9 @@ fn open_repo_effects_are_bounded_by_repo_load_executor() {
         worktree_scan_executor: &std::sync::LazyLock::new(|| {
             super::super::executor::TaskExecutor::new(1)
         }),
+        tab_read_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
         session_persist_executor: &executor,
         metadata_executor: &metadata_executor,
         signature_executor: &metadata_executor,
@@ -1811,6 +1814,9 @@ fn slow_large_file_and_remote_tag_loads_do_not_block_other_repo_metadata() {
             repo_load_executor: &repo_load_executor,
             interactive_executor: &crate::store::executor::interactive_queue(),
             worktree_scan_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
+            tab_read_executor: &std::sync::LazyLock::new(|| {
                 super::super::executor::TaskExecutor::new(1)
             }),
             session_persist_executor: &executor,
@@ -2623,6 +2629,9 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         worktree_scan_executor: &std::sync::LazyLock::new(|| {
             super::super::executor::TaskExecutor::new(1)
         }),
+        tab_read_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
         session_persist_executor: &executor,
         metadata_executor: &metadata_executor,
         signature_executor: &metadata_executor,
@@ -2738,6 +2747,9 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
         repo_load_executor: &foreground,
         interactive_executor: &crate::store::executor::interactive_queue(),
         worktree_scan_executor: &scans,
+        tab_read_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
         session_persist_executor: &other,
         metadata_executor: &other,
         signature_executor: &other,

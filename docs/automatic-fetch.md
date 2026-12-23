@@ -15,8 +15,8 @@ The setting applies to every open workspace window. Enabling it queues a fetch
 for repositories already open. Opening or restoring a repository also queues a
 fetch, including tabs that have not been selected, unless Git fetched it within
 the interval, including from the command line. Such a tab shows its last known
-incoming count instead. Repositories restored when GitComet starts wait a minute
-before their first automatic fetch. Fetches continue while the app is minimized.
+pull and push mark instead. Repositories restored when GitComet starts wait a
+minute before their first automatic fetch. Fetches continue while the app is minimized.
 Saved workspaces whose windows are closed do not participate.
 
 ## Fetch behavior
@@ -56,23 +56,17 @@ GitComet exits.
 
 ## Status and authentication
 
-Repository tabs show **↓N** in place of the repository initials when their
-current branch is behind its configured remote upstream, including inactive and
-restored tabs that have not been selected. Counts above 99 show as **↓99+**.
-Hover the tab to see the branch, upstream and exact incoming commit count. While
-a tab shows its loading spinner or missing-folder warning, that takes the place
-of the count. Selecting a tab keeps the indicator; it clears when the branch has
-no incoming commits. Changes on unrelated remote branches do not add an
-indicator.
+Each repository tab marks the commits its current branch has to pull and to
+push, whether automatic fetching is on or off. [Pull and push marks on
+tabs](appearance-and-push.md#pull-and-push-marks-on-tabs) describes the marks.
+A fetch updates them, and changes on unrelated remote branches do not add one.
 
-A grey count is last-known tracking information that may be out of date, for
+A grey mark is last-known tracking information that may be out of date, for
 example after a failed check. The next successful check makes it current again,
-even when it finds nothing new. A count stays grey while automatic fetch skips
+even when it finds nothing new. A mark stays grey while automatic fetch skips
 its remote, because the remote is paused or its server is waiting out a failure.
-A fetch in progress leaves the last count as it
-is. The tab tooltip explains its freshness. Unknown counts, detached HEAD and
-branches without a remote upstream have no incoming indicator. These indicators
-also reflect manual fetches and refreshes when automatic fetching is off.
+A fetch in progress leaves the last mark as it is. The tab tooltip explains its
+freshness.
 
 Open the **Pull** dropdown to see the automatic-fetch result and the last
 successful fetch time. A failure includes its reason in the menu; hover a

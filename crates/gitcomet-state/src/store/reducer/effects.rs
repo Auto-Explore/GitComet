@@ -2779,30 +2779,55 @@ pub(super) fn head_tracking_loaded(
         return vec![effect];
     }
     match result {
-        Ok(tracking) => {
-            let divergence = tracking.divergence();
-            let snapshot = crate::model::RepoIncomingSnapshot {
-                tracking,
-                checked_at: inputs.now(),
-            };
-            repo.incoming = if matches!(
-                repo.auto_fetch.status,
-                crate::model::AutoFetchStatus::Running
-                    | crate::model::AutoFetchStatus::Failed { .. }
-            ) || super::auto_fetch::skipped_upstream(repo, &snapshot.tracking)
-            {
-                crate::model::RepoIncomingState::Stale(snapshot)
-            } else {
-                crate::model::RepoIncomingState::Current(snapshot)
-            };
-            repo.set_upstream_divergence(Loadable::Ready(divergence));
-        }
+        Ok(tracking) => set_head_tracking(repo, tracking, inputs.now(), TrackingSource::Handle),
         Err(error) => {
-            repo.incoming.mark_stale();
+            repo.tracking.mark_stale();
             apply_upstream_divergence_result(inputs, repo, background, Err(error));
         }
     }
     Vec::new()
+}
+
+pub(super) enum TrackingSource {
+    Handle,
+    Sweep,
+}
+
+/// A read counts as last-known while the fetch that would confirm it runs,
+/// failed, or left out the remote it follows.
+pub(super) fn set_head_tracking(
+    repo: &mut crate::model::RepoState,
+    tracking: gitcomet_core::domain::HeadTracking,
+    checked_at: std::time::SystemTime,
+    source: TrackingSource,
+) {
+    use crate::model::{RepoTrackingSnapshot, RepoTrackingState};
+    repo.set_missing_on_disk(false);
+    let divergence = tracking.divergence();
+    let snapshot = RepoTrackingSnapshot {
+        tracking,
+        checked_at,
+    };
+    let next = if matches!(
+        repo.auto_fetch.status,
+        crate::model::AutoFetchStatus::Running | crate::model::AutoFetchStatus::Failed { .. }
+    ) || super::auto_fetch::skipped_upstream(repo, &snapshot.tracking)
+    {
+        RepoTrackingState::Stale(snapshot)
+    } else {
+        RepoTrackingState::Current(snapshot)
+    };
+    // Handle reads always invalidate an outstanding sweep, even at the
+    // same count. A sweep that only refreshed the timestamp need not.
+    let unchanged = matches!(source, TrackingSource::Sweep)
+        && matches!((&repo.tracking, &next),
+            (RepoTrackingState::Current(old), RepoTrackingState::Current(new))
+                if old.tracking == new.tracking)
+        && repo.upstream_divergence == Loadable::Ready(divergence);
+    repo.tracking = next;
+    if !unchanged {
+        repo.set_upstream_divergence(Loadable::Ready(divergence));
+    }
 }
 
 pub(super) fn upstream_divergence_loaded(
@@ -2820,7 +2845,7 @@ pub(super) fn upstream_divergence_loaded(
     if let Some(effect) = finish_upstream_refresh(repo, repo_id) {
         return vec![effect];
     }
-    repo.incoming = crate::model::RepoIncomingState::Unknown;
+    repo.tracking = crate::model::RepoTrackingState::Unknown;
     apply_upstream_divergence_result(inputs, repo, background, result);
     Vec::new()
 }
@@ -2829,7 +2854,7 @@ fn finish_upstream_refresh(repo: &mut crate::model::RepoState, repo_id: RepoId) 
     repo.loads_in_flight
         .finish(LoadKind::UpstreamDivergence)
         .then(|| {
-            repo.incoming.mark_stale();
+            repo.tracking.mark_stale();
             Effect::References(ReferenceEffect::LoadUpstreamDivergence { repo_id })
         })
 }

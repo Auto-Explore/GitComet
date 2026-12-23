@@ -1,4 +1,5 @@
 use super::path_display;
+use gitcomet_core::services::RepositoryLocation;
 use gitcomet_state::model::{
     AppState, RepoId, RepoLifetime, RepoState, RepoTabMode, RepositoryKey,
 };
@@ -263,6 +264,7 @@ struct Lookup {
     path: PathBuf,
     tabs: SmallVec<[(Weak<AppStore>, RepoLifetime); 1]>,
     kind: LookupKind,
+    location: Option<RepositoryLocation>,
 }
 
 struct LookupResult {
@@ -285,6 +287,9 @@ impl Pending {
     fn push(&mut self, request: Lookup) {
         if let Some(queued) = self.requested.get_mut(&request.path) {
             queued.kind = queued.kind.max(request.kind);
+            if request.location.is_some() {
+                queued.location = request.location;
+            }
             for (store, lifetime) in request.tabs {
                 if !queued.tabs.iter().any(|(_, id)| *id == lifetime) {
                     queued.tabs.push((store, lifetime));
@@ -332,6 +337,7 @@ pub(crate) fn refresh_names<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &m
                 path: path.clone(),
                 tabs: SmallVec::new(),
                 kind: name_lookup(path, pending),
+                location: None,
             })
             .collect::<Vec<_>>()
     });
@@ -377,6 +383,10 @@ pub(super) fn lookup_tabs(
             old.spec.workdir != repo.spec.workdir
                 || old.can_identify_checkout() != repo.can_identify_checkout()
                 || old.open_rev != repo.open_rev
+                || old.awaiting_tab_location() != repo.awaiting_tab_location()
+                || (repo.has_tracked_tab_location()
+                    && (old.tab_common_dir() != repo.tab_common_dir()
+                        || old.is_linked_worktree != repo.is_linked_worktree))
         })
     };
     let changed_parents: FxHashSet<_> = state
@@ -410,6 +420,9 @@ pub(super) fn lookup_tabs(
             let lifetime = repo.lifetime_id();
             let path = &repo.spec.workdir;
             let restore = restored.get(&lifetime);
+            if restore.is_some() && repo.awaiting_tab_location() {
+                continue;
+            }
             if !changed(repo)
                 && !path
                     .ancestors()
@@ -433,6 +446,10 @@ pub(super) fn lookup_tabs(
                 path: path.clone(),
                 tabs: smallvec![(Arc::downgrade(store), lifetime)],
                 kind,
+                location: repo.has_tracked_tab_location().then(|| RepositoryLocation {
+                    common_dir: repo.tab_common_dir().map(Path::to_owned),
+                    linked: repo.is_linked_worktree,
+                }),
             });
         }
     });
@@ -450,6 +467,7 @@ pub(crate) fn request<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App
             path: path.clone(),
             tabs: SmallVec::new(),
             kind: LookupKind::Settings,
+            location: None,
         }),
         cx,
     );
@@ -485,11 +503,18 @@ fn enqueue(requests: impl Iterator<Item = Lookup>, cx: &mut App) {
             let (reader, rows) = crate::ui_runtime::background_compute(move || {
                 let rows = paths
                     .into_iter()
-                    .map(|request| {
-                        let (target, branch) = match request.kind {
-                            LookupKind::Branch => lookup.resolve_tab(&request.path).ok().unzip(),
-                            LookupKind::Settings => (lookup.resolve(&request.path).ok(), None),
-                            LookupKind::Superprojects => (None, None),
+                    .map(|mut request| {
+                        let (target, branch) = match (request.kind, request.location.take()) {
+                            (LookupKind::Superprojects, _) => (None, None),
+                            (_, Some(location)) => {
+                                (Some(lookup.target(&request.path, location)), None)
+                            }
+                            (LookupKind::Branch, None) => {
+                                lookup.resolve_tab(&request.path).ok().unzip()
+                            }
+                            (LookupKind::Settings, None) => {
+                                (lookup.resolve(&request.path).ok(), None)
+                            }
                         };
                         let superprojects = lookup.superprojects(&request.path).ok().map(Arc::from);
                         LookupResult {
@@ -529,7 +554,9 @@ fn finish_batch(before: RepositoryNames, rows: Vec<LookupResult>, cx: &mut App) 
                 pending.push(request);
                 continue;
             }
-            let Lookup { path, tabs, kind } = request;
+            let Lookup {
+                path, tabs, kind, ..
+            } = request;
             if let Some(parents) = &superprojects
                 && names.superprojects(&path) != parents.as_ref()
             {

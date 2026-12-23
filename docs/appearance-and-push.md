@@ -83,8 +83,9 @@ or detached HEAD details.
 The group header uses the repository name by default. Each worktree tab shows its
 current branch, or the folder name when HEAD is detached or the branch
 is unknown. Hover over a tab to see the checkout path. If you switch
-branches outside GitComet, an inactive tab can keep its previous label
-until you select it, just like its worktree row in the sidebar.
+branches outside GitComet, the next successful tracking check updates
+an inactive tab's label to match its pull or push mark. Without current
+tracking information, the previous label can remain until you select the tab.
 
 To name a group in one workspace, right-click the header or press Shift+F10
 and choose **Rename group**. This opens the name field in **Global Settings
@@ -127,6 +128,39 @@ Turn the switch off to return to a flat strip in every window. Submodules
 keep their hexagons and you can drag any tab freely. Grouping leaves
 the saved tab order intact. If you drag tabs to rearrange them, the
 new order becomes the saved order.
+
+### Pull and push marks on tabs
+
+A tab shows a mark in place of the repository initials when its current
+branch and its upstream differ.
+
+| Mark | Meaning |
+| --- | --- |
+| **↓N**, amber | N commits to pull. |
+| **↑N**, green | N commits to push. |
+| **↓↑** | Commits wait on both sides. |
+
+Counts above 99 show as **99+**. Hover the tab to see the branch, its
+upstream and the counts in each direction. GitComet stops counting at
+100,000 commits per direction and shows that count as a lower bound.
+A branch that is up to date, a detached HEAD and a branch without an
+upstream keep the initials. While a tab shows its loading spinner or its
+missing-folder warning, that takes the mark's place.
+
+Every tab is marked, selected or not. The selected tab is open and keeps
+its own mark current. GitComet reads each other restored tab once when the
+window opens, without opening its repository. It reads them again when the
+window becomes active, at most every five seconds, and when you click
+**Refresh**. A commit made in a terminal or by another tool then shows up.
+
+These reads use the branches already on disk and never contact a remote.
+New commits on the remote appear after a fetch, or on their own with
+[automatic fetch](automatic-fetch.md). A grey mark is last-known
+information that [may be out of date](automatic-fetch.md#status-and-authentication).
+
+A tab whose folder is no longer on disk shows a warning triangle, also
+before you select it. Hover the tab to see the path. The same rereads clear
+the warning once the folder is back, and a selected tab then opens.
 
 ## Font fallbacks
 

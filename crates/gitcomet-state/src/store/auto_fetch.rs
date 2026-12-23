@@ -38,7 +38,7 @@ pub(super) struct Registration {
     pub(super) repository: Option<Arc<dyn GitRepository>>,
     /// The tab is the selected one in its window; its repository fetches first.
     pub(super) active: bool,
-    /// The tab has no current incoming count and is not loading one.
+    /// The tab has no current tracking and is not loading it.
     pub(super) needs_refresh: bool,
 }
 
@@ -52,7 +52,7 @@ struct Subscriber {
     backend: Arc<dyn GitBackend>,
     repository: Option<Arc<dyn GitRepository>>,
     sink: EventSink,
-    /// The tab's incoming count is unknown or greyed, so the next fetch
+    /// The tab's tracking is unknown or greyed, so the next fetch
     /// reloads it even when it moves nothing. Each sync takes the store's
     /// word; a sent refresh or a failed fetch updates it in between.
     needs_refresh: bool,
@@ -70,7 +70,7 @@ impl Subscriber {
         });
     }
 
-    /// Reloads the tab's incoming count from the refs on disk.
+    /// Reloads the tab's tracking from the refs on disk.
     fn refresh(&mut self) {
         self.needs_refresh = false;
         (self.sink)(Event::Refresh {

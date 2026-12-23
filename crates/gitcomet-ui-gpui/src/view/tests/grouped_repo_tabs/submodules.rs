@@ -584,8 +584,8 @@ fn restored_parent_marks_follow_the_worktree_palette_when_only_a_child_is_active
     state.repos[2].worktrees_rev += 1;
     check(&state, &colors);
     state.repos[2].restored_tab_branch = Some("old".into());
-    state.repos[2].incoming = gitcomet_state::model::RepoIncomingState::Current(
-        gitcomet_state::model::RepoIncomingSnapshot {
+    state.repos[2].tracking = gitcomet_state::model::RepoTrackingState::Current(
+        gitcomet_state::model::RepoTrackingSnapshot {
             tracking: gitcomet_core::domain::HeadTracking::Untracked {
                 branch: "feature".into(),
             },

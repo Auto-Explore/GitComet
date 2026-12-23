@@ -33,10 +33,11 @@ pub enum Work {
     /// An index made from an existing one and the commits added on top.
     HistoryIndexExtend,
     RepositoryReopen,
+    DivergenceWalk,
 }
 
 impl Work {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::IndexObjectRead,
         Self::RangeObjectRead,
         Self::GraphTransition,
@@ -60,6 +61,7 @@ impl Work {
         Self::HistoryIndexBuild,
         Self::HistoryIndexExtend,
         Self::RepositoryReopen,
+        Self::DivergenceWalk,
     ];
 
     pub fn name(self) -> &'static str {
@@ -87,6 +89,7 @@ impl Work {
             Self::HistoryIndexBuild => "history_index_build",
             Self::HistoryIndexExtend => "history_index_extend",
             Self::RepositoryReopen => "repository_reopen",
+            Self::DivergenceWalk => "divergence_walk",
         }
     }
 }

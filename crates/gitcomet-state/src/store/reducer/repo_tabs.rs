@@ -1,6 +1,8 @@
+use super::prepared::ReducerInputs;
 use super::repo_management::persist_session_effect;
-use crate::model::{AppState, RepoId, RepoState, RepoTabMode};
-use crate::msg::{Effect, RepoTabSource, RepoTabsMsg};
+use crate::model::{AppState, Loadable, RepoId, RepoState, RepoTabMode, TabRead, TabSweep};
+use crate::msg::{Effect, RepoTabRead, RepoTabSource, RepoTabTracking, RepoTabsMsg};
+use gitcomet_core::error::ErrorKind;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
@@ -39,6 +41,161 @@ pub(super) fn attach_listed_submodule(repo: &mut RepoState, open: &[RepoState]) 
     }
 }
 
+// Keep small batches for ordinary windows. Each reply scans the tab list
+// and can copy a shared snapshot, so bound the number of replies per pass.
+const MIN_BATCH_SIZE: usize = 16;
+const MAX_BATCHES_PER_PASS: usize = 16;
+
+/// Starts reading the queued tabs unless a batch is out; its reply goes on.
+pub(super) fn start_sweep(state: &mut AppState) -> Option<Effect> {
+    if state.tab_sweep != TabSweep::Idle {
+        return None;
+    }
+    next_batch(state)
+}
+
+fn queue_recheck(state: &mut AppState) {
+    let request = if state.tab_sweep == TabSweep::Idle {
+        TabRead::Queued
+    } else {
+        state.tab_sweep = TabSweep::RunningThenAgain;
+        TabRead::NextPass
+    };
+    for repo in &mut state.repos {
+        if repo.tab_read != TabRead::Queued && !reads_own_tracking(repo, state.active_repo) {
+            repo.tab_read = request;
+        }
+    }
+}
+
+fn next_batch(state: &mut AppState) -> Option<Effect> {
+    let mut batch = take_batch(state);
+    if batch.is_empty() && state.tab_sweep == TabSweep::RunningThenAgain {
+        state.tab_sweep = TabSweep::Running;
+        for repo in &mut state.repos {
+            if repo.tab_read == TabRead::NextPass {
+                repo.tab_read = TabRead::Queued;
+            }
+        }
+        batch = take_batch(state);
+    }
+    if batch.is_empty() {
+        state.tab_sweep = TabSweep::Idle;
+        return None;
+    }
+    if state.tab_sweep == TabSweep::Idle {
+        state.tab_sweep = TabSweep::Running;
+    }
+    Some(Effect::ReadRepoTabs(batch))
+}
+
+/// The selected tab reads its tracking through its handle once it is open,
+/// and its open reads it too. One whose open failed has only the sweep.
+pub(super) fn reads_own_tracking(repo: &RepoState, active: Option<RepoId>) -> bool {
+    Some(repo.id) == active
+        && !repo.backend_parked
+        && matches!(repo.open, Loadable::Ready(()) | Loadable::Loading)
+}
+
+fn take_batch(state: &mut AppState) -> Vec<RepoTabRead> {
+    let active = state.active_repo;
+    let limit = state
+        .repos
+        .len()
+        .div_ceil(MAX_BATCHES_PER_PASS)
+        .max(MIN_BATCH_SIZE);
+    let mut batch = Vec::new();
+    for repo in &mut state.repos {
+        if repo.tab_read != TabRead::Queued {
+            continue;
+        }
+        if reads_own_tracking(repo, active) || repo.is_provisional_external_drop_open() {
+            repo.tab_read = TabRead::Idle;
+            continue;
+        }
+        if batch.len() == limit {
+            break;
+        }
+        repo.tab_read = TabRead::Reading;
+        batch.push(RepoTabRead {
+            lifetime: repo.lifetime_id(),
+            workdir: repo.spec.workdir.clone(),
+            tracking_rev: repo.upstream_divergence_rev,
+        });
+    }
+    batch
+}
+
+/// Applies one batch of reads and hands out the next.
+pub(super) fn tracked(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    batch: Vec<RepoTabTracking>,
+) -> Vec<Effect> {
+    let active = state.active_repo;
+    let mut effects = Vec::new();
+    let mut batch: FxHashMap<_, _> = batch
+        .into_iter()
+        .map(|tracked| (tracked.read.lifetime, tracked))
+        .collect();
+    for repo in &mut state.repos {
+        // Only this batch was out, so a tab still marked is one whose read
+        // was lost; a later request reads it again.
+        match repo.tab_read {
+            TabRead::Reading => repo.tab_read = TabRead::Idle,
+            TabRead::NextPass => {}
+            TabRead::Idle | TabRead::Queued => continue,
+        }
+        let Some(tracked) = batch.remove(&repo.lifetime_id()) else {
+            continue;
+        };
+        if reads_own_tracking(repo, active)
+            || tracked.read.workdir != repo.spec.workdir
+            || tracked.read.tracking_rev != repo.upstream_divergence_rev
+        {
+            continue;
+        }
+        match tracked.snapshot {
+            Ok(snapshot) => {
+                let returned = repo.feedback.missing_on_disk;
+                repo.refresh_read_failed = false;
+                if repo.accepts_restored_tab_location() {
+                    if repo.restored_tab_common_dir.as_deref()
+                        != snapshot.location.common_dir.as_deref()
+                    {
+                        repo.restored_tab_common_dir = snapshot.location.common_dir.map(Into::into);
+                    }
+                    repo.is_linked_worktree = snapshot.location.linked;
+                }
+                super::effects::set_head_tracking(
+                    repo,
+                    snapshot.tracking,
+                    inputs.now(),
+                    super::effects::TrackingSource::Sweep,
+                );
+                // The selected tab's folder is back: open it as selecting it would.
+                if returned && Some(repo.id) == active {
+                    super::repo_management::append_open_repo_effect_if_not_loaded(
+                        repo,
+                        &mut effects,
+                    );
+                }
+            }
+            Err(error) if matches!(error.kind(), ErrorKind::Unsupported(_)) => {}
+            Err(error) => {
+                repo.tracking.mark_stale();
+                if super::repo_management::is_missing_repo_error(&error) {
+                    repo.set_missing_on_disk(true);
+                } else {
+                    repo.refresh_read_failed = true;
+                }
+            }
+        }
+    }
+    effects.extend(next_batch(state));
+    effects
+}
+
 pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> RepoTabEffects {
     let mut effects = RepoTabEffects::new();
     match message {
@@ -57,12 +214,16 @@ pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> Re
                     {
                         repo.superprojects = parents;
                     }
-                    if repo.accepts_restored_tab_location() {
+                    if repo.accepts_restored_tab_location() && !repo.has_tracked_tab_location() {
                         repo.restored_tab_common_dir = location.common_dir;
                         repo.restored_tab_branch = location.branch;
                     }
                 }
             }
+        }
+        RepoTabsMsg::Recheck => {
+            queue_recheck(state);
+            effects.extend(start_sweep(state));
         }
         RepoTabsMsg::Reorder {
             source,

@@ -2039,7 +2039,7 @@ pub trait GitRepository: Send + Sync {
             "listing the remotes a fetch contacts is not implemented for this backend",
         )))
     }
-    /// Hash of what decides this worktree's incoming count, without counting:
+    /// Hash of what decides this worktree's ahead and behind counts, without counting:
     /// HEAD, its branch's upstream configuration and every reference.
     fn tracking_stamp(&self, cancellation: &CancellationToken) -> Result<u64> {
         cancellation.check_cancelled()?;
@@ -3000,9 +3000,16 @@ fn unsupported_repository_options() -> Error {
     ))
 }
 
+#[derive(Debug)]
 pub struct RepositoryLocation {
     pub common_dir: Option<PathBuf>,
     pub linked: bool,
+}
+
+#[derive(Debug)]
+pub struct RepositoryTabSnapshot {
+    pub location: RepositoryLocation,
+    pub tracking: HeadTracking,
 }
 
 pub trait GitBackend: Send + Sync {
@@ -3021,6 +3028,20 @@ pub trait GitBackend: Send + Sync {
         workdir: &Path,
     ) -> Result<(RepositoryLocation, Option<String>)> {
         Ok((self.repository_location(workdir)?, None))
+    }
+
+    /// Read tracking and the location used to group restored tabs in one
+    /// discovery, without opening a repository handle. A missing folder is
+    /// `ErrorKind::Io(NotFound)`.
+    fn repository_tab_tracking(
+        &self,
+        _workdir: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<RepositoryTabSnapshot> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "tab tracking is not implemented for this backend",
+        )))
     }
 
     fn repository_superprojects(&self, _workdir: &Path) -> Result<Vec<PathBuf>> {
@@ -3115,6 +3136,14 @@ impl GitBackend for ConfiguredBackend {
         workdir: &Path,
     ) -> Result<(RepositoryLocation, Option<String>)> {
         self.inner.repository_tab_location(workdir)
+    }
+
+    fn repository_tab_tracking(
+        &self,
+        workdir: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<RepositoryTabSnapshot> {
+        self.inner.repository_tab_tracking(workdir, cancellation)
     }
 
     fn repository_superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {

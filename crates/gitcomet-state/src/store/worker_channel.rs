@@ -96,6 +96,7 @@ pub(super) struct StoreWorkerSender {
     pub(super) auto_fetch_allowed: Arc<AtomicBool>,
     pub(super) filesystem: &'static std::sync::Mutex<gitcomet_core::filesystem::Filesystem>,
     alive: Arc<AtomicBool>,
+    pub(super) tab_read_cancellation: CancellationToken,
     store_id: StoreInstanceId,
     repo_load_guard: Option<RepoLoadGuard>,
     cancellation: Option<CancellationToken>,
@@ -256,6 +257,7 @@ impl StoreWorkerSender {
             filesystem,
             inner: StoreWorkerSenderInner::Command(tx),
             alive,
+            tab_read_cancellation: CancellationToken::new(),
             store_id,
             repo_load_guard: None,
             cancellation: None,
@@ -275,6 +277,7 @@ impl StoreWorkerSender {
             auto_fetch_allowed: Arc::new(AtomicBool::new(true)),
             filesystem: super::isolated_filesystem(),
             alive: Arc::new(AtomicBool::new(true)),
+            tab_read_cancellation: CancellationToken::new(),
             store_id: StoreInstanceId(0),
             repo_load_guard: None,
             cancellation: None,
@@ -529,6 +532,7 @@ impl StoreWorkerSender {
         if !self.alive.swap(false, Ordering::AcqRel) {
             return;
         }
+        self.tab_read_cancellation.cancel();
         self.preferences.unsubscribe(self.store_id.get());
         self.auto_fetch.unsubscribe(self.store_id.get());
 

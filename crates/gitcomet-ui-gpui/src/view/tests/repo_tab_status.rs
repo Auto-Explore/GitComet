@@ -201,15 +201,15 @@ fn an_extension_status_takes_its_tabs_status_slot_without_moving_the_tab(
 }
 
 #[gpui::test]
-fn the_busy_spinner_keeps_the_slot_and_a_status_outranks_the_incoming_count(
+fn the_busy_spinner_keeps_the_slot_and_a_status_outranks_the_tracking_mark(
     cx: &mut gpui::TestAppContext,
 ) {
     let decorators = Decorators::default();
     let (view, cx) = open(&decorators, cx);
     let mut state = tab_state();
     state.repos[0].open = Loadable::Loading;
-    state.repos[1].incoming = gitcomet_state::model::RepoIncomingState::Current(
-        gitcomet_state::model::RepoIncomingSnapshot {
+    state.repos[1].tracking = gitcomet_state::model::RepoTrackingState::Current(
+        gitcomet_state::model::RepoTrackingSnapshot {
             tracking: gitcomet_core::domain::HeadTracking::Tracking {
                 branch: "main".into(),
                 upstream: Upstream {
@@ -226,7 +226,7 @@ fn the_busy_spinner_keeps_the_slot_and_a_status_outranks_the_incoming_count(
     );
     publish(&view, state.clone(), cx);
     assert!(cx.debug_bounds("repo_tab_busy_spinner_1").is_some());
-    assert!(cx.debug_bounds("repo_tab_incoming_2").is_some());
+    assert!(cx.debug_bounds("repo_tab_tracking_2").is_some());
 
     for repo in [RepoId(1), RepoId(2)] {
         decorators
@@ -246,8 +246,8 @@ fn the_busy_spinner_keeps_the_slot_and_a_status_outranks_the_incoming_count(
     );
     assert!(
         cx.debug_bounds("repo_tab_status_2").is_some()
-            && cx.debug_bounds("repo_tab_incoming_2").is_none(),
-        "the status stands in place of the incoming count"
+            && cx.debug_bounds("repo_tab_tracking_2").is_none(),
+        "the status stands in place of the tracking mark"
     );
 
     state.repos[0].open = Loadable::Ready(());

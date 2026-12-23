@@ -1393,14 +1393,15 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(cache.compiled_copies("macos15-x64-workspace-ci-test"), 2)
         self.assertLessEqual(budgets * 1024**2 + 64 * 1024**2, cache.CACHE_ALLOWANCE_BYTES)
 
-    def test_lanes_with_a_compiled_bundle_have_time_to_build_it_cold(self):
+    def test_native_lanes_have_time_for_cold_builds_and_gui_tests(self):
         # A miss costs these lanes a cold compile and, on the default branch, the pack as well. windows-arm64
         # had the short limit: it passed every test in an hour and was cancelled while uploading its reports.
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
         long_lanes = re.search(r"^    timeout-minutes: \$\{\{ inputs\.execution-samples > 1 && 180 \|\| \((.+)\) && 90 \|\| 60 \}\}$",
                                workflow, re.MULTILINE)
-        self.assertLessEqual({context.removesuffix("-workspace-ci-test") for context in cache.COMPILED_BUDGETS_MIB},
-                             set(re.findall(r"matrix\.name == '([\w-]+)'", long_lanes[1])))
+        expected = {context.removesuffix("-workspace-ci-test") for context in cache.COMPILED_BUDGETS_MIB}
+        expected.add("macos26-arm64")
+        self.assertLessEqual(expected, set(re.findall(r"matrix\.name == '([\w-]+)'", long_lanes[1])))
 
     def test_budget_changes_keep_every_cache_key(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(cache, "ROOT", Path(directory)), \

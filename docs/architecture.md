@@ -92,7 +92,7 @@ An extension says what it has going on in a repository on that repository's tab,
 
 - **Register:** `Registrar::repository_tab_decorator(id, RepositoryTabDecorator::new(signal, status))` marks the tab's leading edge, and `.trailing()` its trailing edge. The host asks `status` for every open repository; `None` leaves that edge as it is.
 - **Draw:** a `RepositoryTabStatus` is an icon in a `SidebarTone`, which the tab reads from the window's theme. `pulsing()` fades it in and out, and its tooltip is a line ahead of the tab's own.
-- **Leading edge:** the status takes the slot ahead of the name, in place of the incoming count and the badge. A tab keeps its busy spinner there while that shows.
+- **Leading edge:** the status takes the slot ahead of the name, in place of the pull and push mark and the badge. A tab keeps its busy spinner there while that shows.
 - **Trailing edge:** the status follows the name and the tab's terminal glyph. The tab's content grows by the icon, so the name shortens where the strip is full. A hovered tab's close button covers it.
 - **Update:** the host asks again only when the decorator's `SlotSignal` revision or the open repositories change. After the answer moves, bump the signal and invalidate `Slot::RepositoryTabs` in each window.
 
@@ -146,7 +146,7 @@ The [message classification](../crates/gitcomet-state/src/msg/class.rs) holds on
 
 The [worker queue](../crates/gitcomet-state/src/store/worker_queue.rs) classifies each arrival once. A control can pass waiting completions up to the first ordering barrier. Writes, publication barriers and activation follow-ups preserve their position. The operation trace records the number of deferred commands with each received message. This count excludes unread channel entries. The queue retains control priority during sustained arrivals.
 
-The public [`msg`](../crates/gitcomet-state/src/msg.rs) facade exposes typed effect families for persistence, control, status, references, and repository commands. Their [schedulers](../crates/gitcomet-state/src/store/effects.rs) select the existing executor pools. Background worktree scans, history searches, persistence, and foreground loads retain separate scheduling needs; file-management mutations use the shared filesystem executor.
+The public [`msg`](../crates/gitcomet-state/src/msg.rs) facade exposes typed effect families for persistence, control, status, references, and repository commands. Their [schedulers](../crates/gitcomet-state/src/store/effects.rs) select the existing executor pools. Background worktree scans, tab reads, history searches, persistence, and foreground loads retain separate scheduling needs; file-management mutations use the shared filesystem executor.
 
 File-history and conflict loading have private feature owners on both sides of the effect boundary. Their [history reducer](../crates/gitcomet-state/src/store/reducer/file_history.rs) and [conflict reducer](../crates/gitcomet-state/src/store/reducer/conflict_load.rs) own feature transitions and completion handling. The matching [history scheduler](../crates/gitcomet-state/src/store/effects/file_history.rs) and [conflict scheduler](../crates/gitcomet-state/src/store/effects/conflict_load.rs) own executor payloads and reads. The central reducer and scheduler dispatch to these modules; request admission remains in the model owners described below.
 
@@ -182,7 +182,17 @@ The private [`AutoFetchCoordinator`](../crates/gitcomet-state/src/store/auto_fet
 
 GitComet shares one index snapshot when collecting staged, unstaged, conflicted and gitlink rows in a [status refresh](../crates/gitcomet-git-gix/src/repo/status.rs). Gitoxide may read the index separately to resolve rename attributes. A missing index gives an empty snapshot. A matching nonzero trailer permits reuse of the shared index. An unreadable or checksumless index forces a fresh read and bypasses cached results, even if its length and timestamp match. If the file changes between probing the trailer and parsing, the result stays out of the reusable cache.
 
-The reference scheduler reads a current-branch tracking snapshot for repository-tab indicators and the action bar. For unopened restored tabs it uses a temporary backend handle while leaving normal history and worktree data unloaded. Repository state retains previously known tracking data as stale when revalidation fails or is cancelled. Pending replacement reads and repository load epochs prevent older completions from replacing a newer snapshot.
+The reference scheduler reads a current-branch tracking snapshot for the selected tab's action bar and tab mark. Repository state retains previously known tracking data as stale when revalidation fails or is cancelled. Pending replacement reads and repository load epochs prevent older completions from replacing a newer snapshot.
+
+Every other tab gets its tracking from the window's tab sweep in [`repo_tabs`](../crates/gitcomet-state/src/store/reducer/repo_tabs.rs). That covers unselected tabs and a selected tab whose open failed. Tabs are queued when a session is restored, the window becomes active, automatic fetch refreshes a tab, or a tab opens in the background. Leaving a tab before its own tracking read finished queues it too.
+
+The sweep sends one batch at a time to a dedicated worker. Batches normally contain 16 tabs. Larger windows increase the batch size to keep a full pass within 16 replies, since each reply can copy the window's state. An unchanged current result updates the check time without advancing the divergence revision. A recheck during a pass leaves queued tabs in place. Tabs already dispatched get one more read after the queued tabs finish. Closing the window cancels the current walk and skips the rest of the batch.
+
+Each read goes by path through `GitBackend::repository_tab_tracking` and holds the repository's discovery lock during tracking. It opens no repository handle. Grouped tabs reuse the location and branch from the initial sweep to resolve names and group linked worktrees. If the read fails or the backend lacks tracking support, the name lookup discovers the location independently.
+
+Counts are reused while both tips, the shallow boundary and the effective Git replacement refs match. Deepening a clone or replacing a commit can change which commits are reachable without moving either tip.
+
+One reply answers a batch. The store discards results for tabs that closed, loaded their own tracking or queued a replacement after a fetch. A missing folder sets the tab's warning. Other read failures mark the tracking stale. A successful read through either the sweep or an open handle clears the warning. If the selected tab failed to open because its folder was missing, the store retries the open.
 
 Linked-worktree scans report dirty rows and paths whose status is unknown. A failed open or status read keeps the last known row, selected files and diff visible. The reducer retries a newly unavailable selection once and guards removal while that row is stale. Cancellation keeps the previous observation. A successful scan can dismiss a selection only when it covers that checkout and confirms a clean status or removal from Git's worktree list.
 
