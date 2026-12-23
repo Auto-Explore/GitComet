@@ -2,8 +2,9 @@
 
 use crate::domain::{Branch, CommitId, Remote, SubmoduleStatus};
 use crate::error::{Error, ErrorKind, WorktreeRemovalBlocker};
-use crate::git_flow::config::FlowConfig;
+use crate::git_flow::config::FlowProblem;
 use crate::git_flow::facts::{open_sibling, read_branch_worktree};
+use crate::git_flow::snapshot::GitFlowSnapshot;
 use crate::git_operation::{self, GitOperationContext, GitOperationEvent};
 use crate::git_progress::GitProgressMeter;
 use crate::services::{CancellationToken, GitRepository, Result};
@@ -233,8 +234,6 @@ fn candidates(
     repo.cleanup_candidates(&request, cancellation)
 }
 
-/// The default branch of each remote, what this and the main worktree have
-/// checked out, and the Git Flow base branches.
 fn kept_branches(
     repo: &dyn GitRepository,
     branches: &[Branch],
@@ -246,8 +245,8 @@ fn kept_branches(
         .find(|remote| remote.default_branch.is_none())
     {
         return Err(refusal(format!(
-            "Cannot verify the default branch of {}. Fetch it and run git remote set-head {} --auto before cleanup.",
-            remote.name, remote.name
+            "Cannot verify the default branch of {}. Fetch it and run git remote set-head <remote> --auto before cleanup.",
+            remote.name
         )));
     }
     let is_default = |remote: &Remote, name: &str| remote.default_branch.as_deref() == Some(name);
@@ -266,11 +265,29 @@ fn kept_branches(
         .map(|branch| branch.name.clone());
     let current = repo.current_branch(cancellation)?;
     let main_worktree = repo.list_worktrees(cancellation)?.into_iter().next();
-    let bases = FlowConfig::parse(&repo.git_flow_inputs(cancellation)?.config)
+    let flow = GitFlowSnapshot::from_inputs(&repo.git_flow_inputs(cancellation)?);
+    if flow.paused.is_some() {
+        return Err(refusal(
+            "Finish the paused Git Flow operation before cleanup.".into(),
+        ));
+    }
+    if flow.problems.iter().any(|problem| {
+        matches!(
+            problem,
+            FlowProblem::SharedFileUnreadable { .. } | FlowProblem::StateFileUnreadable { .. }
+        )
+    }) {
+        return Err(refusal(
+            "Cannot verify the Git Flow settings or operation state.".into(),
+        ));
+    }
+    let bases = flow
         .config
         .into_iter()
+        .chain(flow.shared.and_then(|shared| shared.config))
         .flat_map(|config| config.bases)
-        .map(|base| base.name);
+        .map(|base| base.name)
+        .chain(flow.branch_bases.into_values());
 
     let mut available: FxHashSet<_> = branches.iter().map(|branch| branch.name.as_str()).collect();
     let mut kept = Vec::new();

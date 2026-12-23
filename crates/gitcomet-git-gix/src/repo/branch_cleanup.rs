@@ -26,7 +26,8 @@ impl GixRepo {
         worktree::check_registrations(&repo)?;
         let refs = crate::refs::view(&repo)?;
         let branches = &request.branches;
-        let kept_names: FxHashSet<_> = request.kept.iter().collect();
+        let mut kept_names = local_upstreams(&repo)?;
+        kept_names.extend(request.kept.iter().cloned());
         let mut direct = FxHashMap::default();
         for reference in refs.local_branches()? {
             let reference = reference?;
@@ -144,6 +145,33 @@ impl GixRepo {
         let kept: Vec<gix::ObjectId> = kept.into_iter().collect();
         Ok(count_unpushed(&with_object_cache(repo), tips, &kept).ok())
     }
+}
+
+fn local_upstreams(repo: &gix::Repository) -> Result<FxHashSet<String>> {
+    let config = repo.config_snapshot();
+    let file = config.plumbing();
+    let mut names = FxHashSet::default();
+    for section in file.sections_by_name("branch").into_iter().flatten() {
+        let Some(branch) = section.header().subsection_name() else {
+            continue;
+        };
+        if !file
+            .raw_value_by("branch", Some(branch), "remote")
+            .is_ok_and(|remote| remote.as_slice() == b".")
+        {
+            continue;
+        }
+        for value in section.values("merge") {
+            if let Some(name) = value.strip_prefix(b"refs/heads/") {
+                names.insert(
+                    std::str::from_utf8(name)
+                        .map_err(crate::refs::failure)?
+                        .to_owned(),
+                );
+            }
+        }
+    }
+    Ok(names)
 }
 
 fn worktree_of(held: &HeldBranch) -> Option<CleanupWorktree> {
