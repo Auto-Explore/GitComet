@@ -212,11 +212,11 @@ The [stash actions](../crates/gitcomet-ui-gpui/src/view/panels/popover/stash_act
 
 ### Worktree removals and force offers
 
-A worktree removal is a record in `AppState.worktree_removals`, kept by the app and not by its repository tab. [Removal records](../crates/gitcomet-state/src/model/worktree_removal.rs) are Running, Finished or Failed. The window reads a settled record once and acknowledges it, which drops it. Removals run one at a time on `WORKTREE_REMOVAL_QUEUE`, a thread every store shares, so a batch does not hold the primary pool's workers.
+A worktree removal has a record in `AppState.worktree_removals` that survives closing the repository tab. [Removal records](../crates/gitcomet-state/src/model/worktree_removal.rs) are Running, Finished or Failed. The window reads a settled record once and acknowledges it, which drops it. Removals run one at a time on `WORKTREE_REMOVAL_QUEUE`, a thread every store shares. Each store accepts only one outstanding removal for a given worktree path.
 
 A removal still settles after its repository tab has closed. With the tab closed, the [removal reducer](../crates/gitcomet-state/src/store/reducer/worktree_removal.rs) reports a failed removal as an error notice and a branch left undeleted as a warning.
 
-When Git refuses a branch delete as not fully merged, or a worktree removal that `--force` would carry out, the reducer records a [force offer](../crates/gitcomet-state/src/store/reducer/force_offers.rs). `AppState` holds one offer per branch or worktree. A repeated refusal replaces it, a new request for the same target clears it, and closing the repository drops its offers.
+When Git refuses to delete an unmerged branch or refuses a worktree removal that `--force` would carry out, the reducer records a [force offer](../crates/gitcomet-state/src/store/reducer/force_offers.rs). `AppState` holds one offer per branch or worktree. A new request for the same target clears the offer, including requests from a linked tab. Closing a tab drops its offers. A repeated refusal gets a new generation. The reducer checks the whole offer, including its generation, before accepting either button.
 
 The window draws each offer as an error [prompt toast](../crates/gitcomet-ui-gpui/src/view/toast_host/prompts.rs) that stays until answered. The toast names the branch or worktree, its repository and the Git command. Several offers can be open at once and scroll above the other prompt toasts.
 
@@ -230,11 +230,13 @@ A close of a window, a workspace or the app passes the [close guards](../crates/
 4. Running Git operations
 5. Extension guards
 
-Each guard lets the close through or takes it over with a confirmation. Answering the delete or unsaved-edits confirmation re-runs the close from the first guard. Answering a later one goes on to the guards after it.
+Each guard lets the close through or takes it over with a confirmation. Answering the delete or unsaved-edits confirmation re-runs the close from the first guard. Answering a later one goes on to the guards after it. Before shutting down terminals, the app checks again for deletes that started while another confirmation was open.
 
 The [delete guard](../crates/gitcomet-ui-gpui/src/view/close_deletes.rs) keeps one record per close attempt in an app global, so a result arriving in any window reaches its dialog. A row is one source path of a Trash or permanent-delete request, or one running worktree removal. A quit gathers the rows of every window into one dialog in the active window. [File management](file-management.md#closing-during-a-delete) owns what the user sees.
 
-Confirming cancels the file requests and approves the close once none of them is still running. Worktree removals have no cancellation and do not hold the close. An approved record lets the re-run close through and asks again only for a delete it has not listed. Dismissing any confirmation of the same close ends the attempt.
+The guard reads the store's latest snapshot. If the worker has yet to process a removal request, the guard retries after the worker publishes or rejects it. A closing window hands its store events to the app until the last removal settles. This lets a subsequent quit show removals still running for a closed window.
+
+Confirming cancels the file requests and approves the close when they have all stopped. Worktree removals cannot be cancelled and do not hold the close. The guard asks again if a new delete has started or if closing the window would now quit the app and drop queued removals. Dismissing any confirmation of the same close ends the attempt.
 
 Close confirmations are modal. `popover_is_close_confirmation` names them, and `PopoverHost::refuses_popover` lets only another close confirmation replace one. They dim the window, paint above the toasts and take every pointer event behind them. Other prompts stay queued and open on the render after the confirmation closes.
 

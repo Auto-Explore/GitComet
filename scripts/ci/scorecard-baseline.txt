@@ -41,8 +41,8 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 638 
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 553 one arm per submodule sync message or effect; one arm for the tab sweep read
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 387 -
-fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1495 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
-fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 255 one arm per submodule sync message or effect
+fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1493 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
+fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 249 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 295 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 329 -
 fn-lines crates/gitcomet-state/src/store/reducer/external_and_history.rs::repo_externally_changed 167 -
@@ -67,9 +67,9 @@ fn-lines crates/gitcomet-ui-gpui/src/view/branch_sidebar.rs::build_pinned_branch
 fn-lines crates/gitcomet-ui-gpui/src/view/chrome.rs::render 334 -
 fn-lines crates/gitcomet-ui-gpui/src/view/command_palette.rs::render_rows 158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_header 192 -
-fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 749 -
+fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 744 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 529 -
-fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 453 -
+fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 347 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_graph_walk.rs::styled_transition 177 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_refs_hover.rs::render 178 -
 fn-lines crates/gitcomet-ui-gpui/src/view/home.rs::home_screen 188 -
@@ -101,14 +101,14 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/conflict_r
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/file_list_folder.rs::model 165 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/status_file.rs::model 318 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/error_details.rs::detail 159 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/fingerprint.rs::hash_repo_for_popover 201 one arm per submodule sync prompt; the commit prompt reads who the commit will be from; one pattern for the delete-in-progress close dialog
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/fingerprint.rs::hash_repo_for_popover 201 one arm per submodule sync prompt; the commit prompt reads who the commit will be from
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::history_row 170 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::operation_detail 400 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::panel 260 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::new 602 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::open_popover 640 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::open_popover 627 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/keyboard_shortcuts.rs::panel 152 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popover_view 805 one arm per submodule sync prompt
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popover_view 801 one arm per submodule sync prompt
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/push_set_upstream_prompt.rs::panel 191 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repo_picker.rs::panel 172 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::bare_action_reason 178 -
@@ -193,7 +193,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::open_source
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 197 -
 fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 212 -
 fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_header 225 -
-fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 150 -
 fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 187 -
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 259 -
 fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 352 -

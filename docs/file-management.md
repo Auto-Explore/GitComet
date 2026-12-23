@@ -88,7 +88,8 @@ offer Keep Both, Replace, Skip, or Cancel; directory collisions also offer Merge
 Closing a window, deleting its workspace or quitting while a delete is running
 opens a dialog instead. It lists each file or folder being moved to Trash or
 deleted permanently, and each worktree being removed. Closing a window lists
-that window's deletes; quitting lists every window's.
+that window's deletes. Quitting also lists deletes in other windows and
+worktree removals still running after their windows closed.
 
 | Row shows | Meaning |
 | --- | --- |
@@ -105,12 +106,13 @@ While a delete is running, the red button reads **Close anyway**, **Quit
 anyway** or **Delete anyway**. It stops the running file deletes, reads
 **Stopping…** until they have stopped, and then closes. The worktree removal
 Git is running cannot be stopped, so the close does not wait for it. Removals
-run one at a time: when the close ends the app (a quit, or closing its last
-window where that quits), the removals that have not started are dropped.
+run one at a time. When the app quits, it drops removals that have not
+started. This also applies if closing the last window quits the app.
 
 Once nothing is running, the button reads **Close window**, **Quit** or
 **Delete workspace**. The close then goes on to its other checks, such as
-unsaved edits.
+unsaved edits. If another delete starts during those checks, the app asks
+about it before closing.
 
 ## Documents
 
