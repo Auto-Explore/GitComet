@@ -1372,6 +1372,7 @@ impl GitRepository for GixRepo {
         query: &gitcomet_core::history_find::HistoryFindQuery,
         cancellation: &CancellationToken,
     ) -> Result<Box<dyn gitcomet_core::services::ChangedLineSearch + 'repo>> {
+        let _operation = self.operation_lease()?;
         Ok(self.changed_line_search_impl(query, cancellation))
     }
 
