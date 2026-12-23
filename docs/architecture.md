@@ -200,6 +200,34 @@ Tag previews and [tag pushes](appearance-and-push.md#push-with-tags) belong to a
 
 The [stash actions](../crates/gitcomet-ui-gpui/src/view/panels/popover/stash_actions.rs) resolve menu, sidebar and keyboard requests against the current listing. A confirmation carries the selected entry and repository lifetime. The [stash reducer](../crates/gitcomet-state/src/store/reducer/stash.rs) checks the active repository and its readiness before dispatch. The backend checks the selected stash again at the operation boundary.
 
+### Worktree removals and force offers
+
+A worktree removal is a record in `AppState.worktree_removals`, kept by the app and not by its repository tab. [Removal records](../crates/gitcomet-state/src/model/worktree_removal.rs) are Running, Finished or Failed. The window reads a settled record once and acknowledges it, which drops it. Removals run one at a time on `WORKTREE_REMOVAL_QUEUE`, a thread every store shares, so a batch does not hold the primary pool's workers.
+
+A removal still settles after its repository tab has closed. With the tab closed, the [removal reducer](../crates/gitcomet-state/src/store/reducer/worktree_removal.rs) reports a failed removal as an error notice and a branch left undeleted as a warning.
+
+When Git refuses a branch delete as not fully merged, or a worktree removal that `--force` would carry out, the reducer records a [force offer](../crates/gitcomet-state/src/store/reducer/force_offers.rs). `AppState` holds one offer per branch or worktree. A repeated refusal replaces it, a new request for the same target clears it, and closing the repository drops its offers.
+
+The window draws each offer as an error [prompt toast](../crates/gitcomet-ui-gpui/src/view/toast_host/prompts.rs) that stays until answered. The toast names the branch or worktree, its repository and the Git command. Several offers can be open at once and scroll above the other prompt toasts.
+
+### Close guards
+
+A close of a window, a workspace or the app passes the [close guards](../crates/gitcomet-ui-gpui/src/view/close_guards.rs) in this order:
+
+1. Running deletes
+2. Unsaved editor buffers
+3. Running terminal commands
+4. Running Git operations
+5. Extension guards
+
+Each guard lets the close through or takes it over with a confirmation. Answering the delete or unsaved-edits confirmation re-runs the close from the first guard. Answering a later one goes on to the guards after it.
+
+The [delete guard](../crates/gitcomet-ui-gpui/src/view/close_deletes.rs) keeps one record per close attempt in an app global, so a result arriving in any window reaches its dialog. A row is one source path of a Trash or permanent-delete request, or one running worktree removal. A quit gathers the rows of every window into one dialog in the active window. [File management](file-management.md#closing-during-a-delete) owns what the user sees.
+
+Confirming cancels the file requests and approves the close once none of them is still running. Worktree removals have no cancellation and do not hold the close. An approved record lets the re-run close through and asks again only for a delete it has not listed. Dismissing any confirmation of the same close ends the attempt.
+
+Close confirmations are modal. `popover_is_close_confirmation` names them, and `PopoverHost::refuses_popover` lets only another close confirmation replace one. They dim the window, paint above the toasts and take every pointer event behind them. Other prompts stay queued and open on the render after the confirmation closes.
+
 ## Reusable UI components
 
 Create a field with `cx.new(|cx| TextInput::new(options, cx))`. For a one-line field that only needs a placeholder, call `TextInput::single_line(placeholder, cx)`, which returns the entity. Extensions updating from the previous kit should drop the window argument from `TextInput::new` and replace `TextInput::new_inert` with the same two-argument constructor. The input attaches its focus listeners when it first renders. Pass the window to operations that use it, such as focusing a field or observing a window event. The [example extension](../crates/gitcomet-extension-example/src/changes.rs) creates the reply field for a discussion this way. For a labelled, copyable value, pair a label with a field built using `TextInputOptions::selectable()`. This replaces the gallery-only `selectable_field` wrapper.
