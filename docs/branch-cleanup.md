@@ -53,7 +53,9 @@ starts checked. Review the list before choosing **Delete branches**.
 ## Linked worktrees
 
 Checking a branch with a linked worktree also selects the folder shown in
-the row. Both stay if the worktree has any of the following.
+the row. The delete button counts both branches and worktrees. Stop edits
+and builds in those folders first. Both the branch and its worktree stay
+if the worktree has any of the following.
 
 - Staged or unstaged changes, untracked files, or **ignored files** such as
   `.env` and build output.

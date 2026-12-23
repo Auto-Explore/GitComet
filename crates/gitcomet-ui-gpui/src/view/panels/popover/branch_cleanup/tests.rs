@@ -96,6 +96,49 @@ fn a_checked_row_still_needs_verified_commits_and_a_confirmed_reason() {
     }
 }
 
+#[test]
+fn the_delete_button_names_each_kind_of_selected_item() {
+    let label = |branches, worktrees| {
+        SelectionCounts {
+            branches,
+            worktrees,
+        }
+        .label()
+    };
+    assert_eq!(label(0, 0), "Delete branches");
+    assert_eq!(label(1, 0), "Delete 1 branch");
+    assert_eq!(label(1, 1), "Delete 1 branch and 1 worktree");
+    assert_eq!(label(3, 2), "Delete 3 branches and 2 worktrees");
+}
+
+#[test]
+fn only_eligible_checked_worktrees_count_toward_removal() {
+    let linked = |checked, blocked| {
+        let mut branch = branch(CleanupReason::Inactive, LostCommits::Counted(0));
+        branch.worktree = Some(CleanupWorktree {
+            path: PathBuf::from("linked"),
+            blocked,
+        });
+        Row {
+            checked,
+            ..Row::new(branch, SystemTime::now())
+        }
+    };
+    let rows = [
+        Row::new(
+            branch(CleanupReason::RemoteDeleted, LostCommits::Counted(0)),
+            SystemTime::now(),
+        ),
+        linked(true, None),
+        linked(false, None),
+        linked(true, Some(CleanupBlocker::ExtraFiles)),
+    ];
+    assert_eq!(
+        SelectionCounts::from_rows(&rows).label(),
+        "Delete 2 branches and 1 worktree"
+    );
+}
+
 struct Fixture {
     dir: tempfile::TempDir,
     view: gpui::Entity<GitCometView>,
