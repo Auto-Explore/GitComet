@@ -14,7 +14,7 @@ use gitcomet_core::{
 };
 use std::{
     collections::BTreeSet,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
@@ -93,15 +93,17 @@ pub(super) struct RefTransaction {
     // Git acknowledges commit/abort on stdout. Keep the reader alive until
     // the child exits so its acknowledgement cannot hit a closed pipe.
     stdout: Option<BufReader<ChildStdout>>,
+    stderr: std::fs::File,
 }
 
 impl RefTransaction {
     pub(super) fn prepare(mut command: Command, input: &str) -> Result<Self> {
+        let stderr = tempfile::tempfile()?;
         command
             .args(["update-ref", "--no-deref", "--stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(stderr.try_clone()?);
         let child = command.spawn().map_err(|e| {
             failed(e.to_string()).with_source(e).with_context(
                 "start Git reference transaction",
@@ -112,6 +114,7 @@ impl RefTransaction {
             child: Some(child),
             stdin: None,
             stdout: None,
+            stderr,
         };
         let child = transaction
             .child
@@ -154,20 +157,29 @@ impl RefTransaction {
                 })?;
             if line.trim() != expected {
                 transaction.stdin.take();
-                let output = transaction
+                transaction
                     .child
                     .take()
                     .expect("transaction owns its child")
-                    .wait_with_output()
+                    .wait()
                     .map_err(|e| {
                         failed(e.to_string())
                             .with_source(e)
                             .with_context("wait for rejected Git reference transaction", None)
                     })?;
-                return Err(failed(String::from_utf8_lossy(&output.stderr)));
+                return Err(failed(transaction.diagnostic()?));
             }
         }
         Ok(transaction)
+    }
+
+    fn diagnostic(&mut self) -> Result<String> {
+        const LIMIT: u64 = 64 * 1024;
+        let start = self.stderr.metadata()?.len().saturating_sub(LIMIT);
+        self.stderr.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        Read::take(&mut self.stderr, LIMIT).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     pub(super) fn commit(mut self) -> Result<()> {
@@ -181,20 +193,20 @@ impl RefTransaction {
                     .with_context("write Git reference transaction commit", None)
             })?;
         self.stdin.take();
-        let output = self
+        let status = self
             .child
             .take()
             .expect("transaction owns its child")
-            .wait_with_output()
+            .wait()
             .map_err(|e| {
                 failed(e.to_string())
                     .with_source(e)
                     .with_context("wait for Git reference transaction commit", None)
             })?;
-        if !output.status.success() {
+        if !status.success() {
             return Err(failed(format!(
                 "Ref transaction needs recovery: {}",
-                String::from_utf8_lossy(&output.stderr)
+                self.diagnostic()?
             )));
         }
         Ok(())
