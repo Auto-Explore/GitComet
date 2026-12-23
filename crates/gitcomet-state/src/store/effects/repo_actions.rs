@@ -212,10 +212,11 @@ fn send_refresh_branches_on_success(
     }
 }
 
-fn dedup_paths(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    paths.sort();
-    paths.dedup();
-    paths
+fn sorted_unique_paths(paths: &[PathBuf]) -> Vec<&Path> {
+    let mut unique = paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+    unique.sort();
+    unique.dedup();
+    unique
 }
 
 /// Where an action on a branch runs: here, or in the other worktree that has
@@ -900,11 +901,7 @@ pub(super) fn schedule_stage(
             }
             match selection {
                 StageSelection::Path(path) => repo.stage(&[&path]),
-                StageSelection::Paths(paths) => {
-                    let unique = dedup_paths(paths.as_slice().to_vec());
-                    let refs = unique.iter().map(|path| path.as_path()).collect::<Vec<_>>();
-                    repo.stage(&refs)
-                }
+                StageSelection::Paths(paths) => repo.stage(&sorted_unique_paths(paths.as_slice())),
             }
         },
         |_msg_tx, _repo_id, _result| {},
@@ -963,11 +960,7 @@ pub(super) fn schedule_unstage_paths(
         repo_id,
         RepoActionKind::UnstagePaths,
         context,
-        move |repo, _cancellation| {
-            let unique = dedup_paths(paths.as_slice().to_vec());
-            let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
-            repo.unstage(&refs)
-        },
+        move |repo, _cancellation| repo.unstage(&sorted_unique_paths(paths.as_slice())),
         |_msg_tx, _repo_id, _result| {},
         move |repo_id, result| InternalMsg::RepoPathsActionFinished {
             repo_id,
@@ -1006,9 +999,11 @@ pub(super) fn schedule_discard_worktree_changes(
         context,
         paths.clone(),
         move |repo| {
-            let unique = dedup_paths(paths);
-            let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
-            repo.discard_worktree_changes_with_submodules(&refs, policy, target)
+            repo.discard_worktree_changes_with_submodules(
+                &sorted_unique_paths(&paths),
+                policy,
+                target,
+            )
         },
     );
 }
@@ -1578,6 +1573,25 @@ impl StashAction {
                 result
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod sorted_unique_paths_tests {
+    use super::sorted_unique_paths;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn paths_are_sorted_and_duplicates_keep_the_first_spelling() {
+        let paths =
+            ["b/z.rs", "a.rs", "b//a.rs", "a.rs", "b", "b/a.rs", "B/a.rs"].map(PathBuf::from);
+        let unique = sorted_unique_paths(&paths);
+        assert_eq!(
+            unique,
+            ["B/a.rs", "a.rs", "b", "b/a.rs", "b/z.rs"].map(Path::new)
+        );
+        assert_eq!(unique[3].as_os_str(), "b//a.rs");
+        assert!(sorted_unique_paths(&[]).is_empty());
     }
 }
 
