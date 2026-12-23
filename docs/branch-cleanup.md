@@ -29,6 +29,9 @@ a branch without a row, a remote branch, a tag or a worktree with a detached HEA
 has it too. Two listed branches that share commits both count them, since you may
 delete both. A squash-merged branch keeps its count: the merge made a new commit.
 
+Removing a worktree deletes its folder, and with it the files that Git ignores
+there, such as `.env` or build output. Nothing brings these back.
+
 Only a branch whose remote branch was deleted, that loses no commit and has no
 worktree starts checked. These come first in the list.
 
@@ -46,8 +49,9 @@ checkbox covers both. The row has no checkbox and says why when the worktree
 
 Every branch is checked again right before it is deleted. One that got new
 commits, moved to another worktree or would now lose more than the dialog showed
-is kept, and the others go on. A message says what was deleted and what stayed,
-and names the last commit of each deleted branch, so
-`git branch <name> <commit>` brings it back. It stays until you close it when a
-deleted branch had commits of its own. When something stayed, the commits are
-under **Show**.
+is kept, and the others go on. **Stop** keeps every branch whose deletion has
+not begun; a worktree removal that has started runs to its end. A message says
+what was deleted and what stayed, and names the last commit of each deleted
+branch, so `git branch <name> <commit>` brings it back. It stays until you close
+it when a deleted branch had commits of its own. When something stayed, the
+commits are under **Show**.

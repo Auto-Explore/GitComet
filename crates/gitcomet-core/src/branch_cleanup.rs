@@ -5,6 +5,8 @@ use crate::error::{Error, ErrorKind, WorktreeRemovalBlocker};
 use crate::git_flow::branch_keys::clear_branch_keys;
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::facts::{open_sibling, read_branch_worktree};
+use crate::git_operation::{self, GitOperationContext, GitOperationEvent};
+use crate::git_progress::GitProgressMeter;
 use crate::services::{CancellationToken, GitRepository, Result};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -297,11 +299,24 @@ pub fn clean_up_branches(
     choice: &BranchCleanupChoice,
     cancellation: &CancellationToken,
 ) -> Result<Vec<BranchCleanupOutcome>> {
+    let operation = git_operation::current();
+    // What the commands list to decide says nothing to the user.
+    let silent = operation.as_ref().map(GitOperationContext::silent);
+    let _scope = silent.as_ref().map(git_operation::attach);
     let rows = candidates(repo, choice.listed_at, cancellation)?;
     Ok(choice
         .targets
         .iter()
-        .map(|target| {
+        .enumerate()
+        .map(|(done, target)| {
+            if let Some(operation) = &operation
+                && !cancellation.is_cancelled()
+            {
+                operation.emit(GitOperationEvent::Progress(GitProgressMeter::estimated(
+                    format!("Deleting {}", target.name),
+                    (done * 100 / choice.targets.len()) as u8,
+                )));
+            }
             let row = rows.iter().find(|row| row.name == target.name);
             clean_up(repo, target, row, cancellation)
         })
@@ -317,7 +332,8 @@ fn clean_up(
     let mut removed_worktree = None;
     let deleted = may_go(repo, target, row, cancellation).and_then(|()| {
         if let Some(path) = &target.worktree {
-            repo.remove_worktree_with_output(path)?;
+            repo.remove_worktree_with_output(path)
+                .map_err(|error| removal_error(repo, &target.name, path, error))?;
             removed_worktree = Some(path.clone());
         }
         repo.delete_branch_at(&target.name, &target.tip)
@@ -329,10 +345,13 @@ fn clean_up(
     let result = match deleted {
         Err(error) => BranchCleanupResult::Kept(reason(error)),
         // The branch is gone, so its keys go even when the rest is cancelled.
-        Ok(()) => match clear_branch_keys(repo, &[&target.name], &CancellationToken::new()) {
-            Ok(()) => BranchCleanupResult::Deleted,
-            Err(error) => BranchCleanupResult::SettingsLeft(reason(error)),
-        },
+        Ok(settings) => {
+            let keys = clear_branch_keys(repo, &[&target.name], &CancellationToken::new());
+            match settings.and(keys) {
+                Ok(()) => BranchCleanupResult::Deleted,
+                Err(error) => BranchCleanupResult::SettingsLeft(reason(error)),
+            }
+        }
     };
     BranchCleanupOutcome {
         name: target.name.clone(),
@@ -340,6 +359,21 @@ fn clean_up(
         removed_worktree,
         result,
     }
+}
+
+/// Git goes on after a file it cannot delete, and forgets the worktree.
+fn removal_error(repo: &dyn GitRepository, branch: &str, path: &Path, error: Error) -> Error {
+    let whole = path.join(".git").exists()
+        && repo
+            .branch_worktree(branch)
+            .is_ok_and(|worktree| worktree.as_deref() == Some(path));
+    if whole {
+        return error;
+    }
+    refusal(format!(
+        "only part of its worktree at {} could be removed: {error}",
+        path.display()
+    ))
 }
 
 fn may_go(
@@ -356,8 +390,15 @@ fn may_go(
     }
     // Read now rather than with the rows: removing the worktrees before this
     // one took time, and other programs work in the rest meanwhile.
-    if repo.branch_worktree(&target.name)? != target.worktree {
-        return Err(refusal("another worktree has it checked out now".into()));
+    match (repo.branch_worktree(&target.name)?, &target.worktree) {
+        (now, shown) if now == *shown => {}
+        (None, Some(path)) => {
+            return Err(refusal(format!(
+                "its worktree at {} no longer has it checked out",
+                path.display()
+            )));
+        }
+        _ => return Err(refusal("another worktree has it checked out now".into())),
     }
     let Some(path) = &target.worktree else {
         return Ok(());

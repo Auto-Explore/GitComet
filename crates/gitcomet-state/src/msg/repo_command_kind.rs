@@ -782,9 +782,11 @@ impl RepoCommandKind {
         ) || matches!(self, Self::BranchOp(op) if op.fetches())
     }
 
-    /// Commands long enough to deserve a progress card with git's meters.
+    /// Commands long enough to deserve a progress card, with git's meters
+    /// where it has any, and a way to stop them.
     pub(crate) fn shows_progress(&self) -> bool {
-        self.fetches_objects() || matches!(self, Self::RunMaintenance)
+        self.fetches_objects()
+            || matches!(self, Self::RunMaintenance | Self::CleanUpBranches { .. })
     }
 
     pub(crate) fn hook_activity_label(&self) -> &'static str {
