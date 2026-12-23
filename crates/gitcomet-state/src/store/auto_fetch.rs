@@ -595,7 +595,11 @@ impl AutoFetchCoordinator {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         for (key, entry) in &state.entries {
-            if key != &workdir && entry.common_dir.as_deref() != Some(common_dir) {
+            let in_another_repository = entry
+                .common_dir
+                .as_deref()
+                .is_some_and(|known| known != common_dir);
+            if key != &workdir && in_another_repository {
                 continue;
             }
             for subscriber in entry.subscribers.values() {

@@ -118,11 +118,14 @@ impl RepoState {
         {
             Some(RepositoryKey::CommonDir(path)) => Some(path),
             Some(RepositoryKey::Worktree(_)) => None,
-            None => self
-                .common_dir
-                .as_deref()
-                .or(self.restored_tab_common_dir.as_deref()),
+            None => self.opened_or_swept_common_dir(),
         }
+    }
+
+    pub(crate) fn opened_or_swept_common_dir(&self) -> Option<&Path> {
+        self.common_dir
+            .as_deref()
+            .or(self.restored_tab_common_dir.as_deref())
     }
 }
 
