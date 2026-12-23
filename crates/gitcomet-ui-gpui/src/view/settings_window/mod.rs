@@ -1385,35 +1385,7 @@ impl SettingsWindowView {
         let search_input = layout::search_input(cx);
         let search_input_subscription = cx.observe(&search_input, |this, input, cx| {
             let next = input.read(cx).text().to_string();
-            if this.search_query == next {
-                return;
-            }
-            this.search_query = next;
-            if let Some((index, _)) = &this.extension_page
-                && !extension_pages::page_matches_query(
-                    &this.extension_pages[*index].1,
-                    &this.search_query,
-                )
-            {
-                this.extension_page = None;
-            }
-            // Keep the visible page in the filtered set: if the current
-            // category no longer matches, jump to the first one that does.
-            if this.extension_page.is_none()
-                && !this.selected_category.matches_query(&this.search_query)
-                && let Some(first) = SettingsCategory::ALL
-                    .iter()
-                    .copied()
-                    .find(|category| category.matches_query(&this.search_query))
-            {
-                this.selected_category = first;
-                this.load_workspace_repositories(cx);
-                this.expanded_section = None;
-                if first == SettingsCategory::Environment {
-                    crate::environment::request_refresh(cx);
-                }
-            }
-            cx.notify();
+            this.set_search_query(next, cx);
         });
 
         let external_editor_custom_arguments_input_subscription = cx.observe(
@@ -1454,32 +1426,8 @@ impl SettingsWindowView {
             })
             .collect();
 
-        let [commit_summary_warning_input, commit_line_limit_input] = [
-            commit_message_limits.summary_warning,
-            commit_message_limits.line_limit,
-        ]
-        .map(|value| {
-            let input = components::TextInput::single_line("", cx);
-            input.update(cx, |input, cx| input.set_text(value.to_string(), cx));
-            input
-        });
-        let mut commit_limit_subscriptions = Vec::new();
-        for input in [&commit_summary_warning_input, &commit_line_limit_input] {
-            let focus = input.read(cx).focus_handle();
-            commit_limit_subscriptions.push(cx.observe(input, |this, input, cx| {
-                let (enter, escape) = input.update(cx, |input, _| {
-                    (input.take_enter_pressed(), input.take_escape_pressed())
-                });
-                if enter {
-                    this.apply_commit_limits(cx);
-                } else if escape {
-                    this.reset_commit_limit_inputs(cx);
-                }
-            }));
-            commit_limit_subscriptions.push(cx.on_blur(&focus, window, |_, window, cx| {
-                cx.defer_in(window, |this, _, cx| this.apply_commit_limits(cx));
-            }));
-        }
+        let ([commit_summary_warning_input, commit_line_limit_input], commit_limit_subscriptions) =
+            Self::commit_limit_inputs(commit_message_limits, window, cx);
 
         let auto_fetch_interval_input = cx.new(|cx| {
             let mut input = components::TextInput::new(components::TextInputOptions::default(), cx);
@@ -1701,6 +1649,72 @@ impl SettingsWindowView {
             #[cfg(test)]
             external_editor_browse_notify_count: 0,
         }
+    }
+
+    fn set_search_query(&mut self, next: String, cx: &mut gpui::Context<Self>) {
+        if self.search_query == next {
+            return;
+        }
+        self.search_query = next;
+        if let Some((index, _)) = &self.extension_page
+            && !extension_pages::page_matches_query(
+                &self.extension_pages[*index].1,
+                &self.search_query,
+            )
+        {
+            self.extension_page = None;
+        }
+        // Keep the visible page in the filtered set: if the current
+        // category no longer matches, jump to the first one that does.
+        if self.extension_page.is_none()
+            && !self.selected_category.matches_query(&self.search_query)
+            && let Some(first) = SettingsCategory::ALL
+                .iter()
+                .copied()
+                .find(|category| category.matches_query(&self.search_query))
+        {
+            self.selected_category = first;
+            self.load_workspace_repositories(cx);
+            self.expanded_section = None;
+            if first == SettingsCategory::Environment {
+                crate::environment::request_refresh(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn commit_limit_inputs(
+        commit_message_limits: CommitMessageLimits,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> ([Entity<components::TextInput>; 2], Vec<gpui::Subscription>) {
+        let inputs = [
+            commit_message_limits.summary_warning,
+            commit_message_limits.line_limit,
+        ]
+        .map(|value| {
+            let input = components::TextInput::single_line("", cx);
+            input.update(cx, |input, cx| input.set_text(value.to_string(), cx));
+            input
+        });
+        let mut subscriptions = Vec::new();
+        for input in &inputs {
+            let focus = input.read(cx).focus_handle();
+            subscriptions.push(cx.observe(input, |this, input, cx| {
+                let (enter, escape) = input.update(cx, |input, _| {
+                    (input.take_enter_pressed(), input.take_escape_pressed())
+                });
+                if enter {
+                    this.apply_commit_limits(cx);
+                } else if escape {
+                    this.reset_commit_limit_inputs(cx);
+                }
+            }));
+            subscriptions.push(cx.on_blur(&focus, window, |_, window, cx| {
+                cx.defer_in(window, |this, _, cx| this.apply_commit_limits(cx));
+            }));
+        }
+        (inputs, subscriptions)
     }
 
     fn observe_workspaces(cx: &mut gpui::Context<Self>) -> gpui::Subscription {
