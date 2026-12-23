@@ -1229,6 +1229,34 @@ fn force_offer_toasts_name_their_target_and_repository(cx: &mut gpui::TestAppCon
     assert!(cx.debug_bounds("force_remove_worktree_toast_7").is_some());
 }
 
+#[test]
+fn force_offer_commands_keep_each_target_in_one_argument() {
+    use crate::view::toast_host::{ForceDeleteBranchToast, ForceRemoveWorktreeToast};
+    let path = "/work/John's project/checkout ";
+    let removal = ForceRemoveWorktreeToast {
+        prompt: force_removal_prompt(1, RepoId(1), path),
+        repository: "project".into(),
+        status_is_stale: false,
+    };
+    assert_eq!(
+        shlex::split(&removal.command()).unwrap(),
+        ["git", "worktree", "remove", "--force", path]
+    );
+    let name = "topic/it's-good";
+    let branch = ForceDeleteBranchToast {
+        prompt: gitcomet_state::model::ForceDeleteBranchPrompt {
+            generation: 1,
+            repo_id: RepoId(1),
+            name: name.into(),
+        },
+        repository: "project".into(),
+    };
+    assert_eq!(
+        shlex::split(&branch.command()).unwrap(),
+        ["git", "branch", "-D", name]
+    );
+}
+
 /// Each refusal says what Git refused, why, and what forcing it loses, under
 /// a title and a button that name the same action.
 #[test]

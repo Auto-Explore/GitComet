@@ -112,11 +112,16 @@ pub(in crate::view) struct StartupCrashReportToast {
     pub(in crate::view) can_report: bool,
 }
 
+/// Display one argument even when the target contains shell metacharacters.
+fn quoted_target(target: &str) -> std::borrow::Cow<'_, str> {
+    shlex::try_quote(target).unwrap_or_else(|_| target.into())
+}
+
 /// Git refused to delete a branch that is not fully merged.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) struct ForceDeleteBranchToast {
     pub(in crate::view) prompt: ForceDeleteBranchPrompt,
-    /// The repository's folder name: the toast shows over any tab.
+    /// Folder name, or a path when open repositories share a name.
     pub(in crate::view) repository: SharedString,
 }
 
@@ -131,7 +136,7 @@ impl ForceDeleteBranchToast {
     }
 
     pub(in crate::view) fn command(&self) -> String {
-        format!("git branch -D {}", self.prompt.name)
+        format!("git branch -D {}", quoted_target(&self.prompt.name))
     }
 }
 
@@ -139,7 +144,7 @@ impl ForceDeleteBranchToast {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) struct ForceRemoveWorktreeToast {
     pub(in crate::view) prompt: ForceRemoveWorktreePrompt,
-    /// The repository's folder name: the toast shows over any tab.
+    /// Folder name, or a path when open repositories share a name.
     pub(in crate::view) repository: SharedString,
     /// Removal waits for a fresh status scan of the worktree.
     pub(in crate::view) status_is_stale: bool,
@@ -183,7 +188,10 @@ impl ForceRemoveWorktreeToast {
     }
 
     pub(in crate::view) fn command(&self) -> String {
-        format!("git worktree remove --force {}", self.prompt.path.display())
+        format!(
+            "git worktree remove --force {}",
+            quoted_target(&self.prompt.path.to_string_lossy())
+        )
     }
 }
 

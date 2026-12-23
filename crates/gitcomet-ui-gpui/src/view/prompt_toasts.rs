@@ -7,7 +7,10 @@ use super::toast_host::{
     AnnexRemoteCheckToast, AuthPromptToast, ForceDeleteBranchToast, ForceRemoveWorktreeToast,
     PromptToast, PromptToastAction, StartupCrashReportToast,
 };
-use super::*;
+use super::{GitCometView, GitCometViewMode, path_display, worktree_checkouts};
+use gitcomet_state::model::{AppState, AuthPromptKind, AuthPromptStatus, Loadable, RepoId};
+use gitcomet_state::msg::Msg;
+use gpui::{App, Window};
 
 impl GitCometView {
     /// Hands the toast host the questions that are open now.
