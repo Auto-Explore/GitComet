@@ -84,6 +84,7 @@ fn only_a_deleted_remote_branch_that_loses_nothing_starts_checked() {
 fn a_checked_row_still_needs_verified_commits_and_a_confirmed_reason() {
     for branch in [
         branch(CleanupReason::Inactive, LostCommits::Counted(1)),
+        branch(CleanupReason::RemoteDeleted, LostCommits::UnverifiedReflog),
         branch(CleanupReason::RemoteDeleted, LostCommits::Unknown),
         branch(CleanupReason::UpstreamMissing, LostCommits::Counted(0)),
     ] {

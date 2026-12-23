@@ -93,6 +93,9 @@ impl Row {
             LostCommits::Counted(count) => Some(format!(
                 "Kept because {count} commits have no other verified local copy"
             )),
+            LostCommits::UnverifiedReflog => {
+                Some("Kept because earlier commits in its reflog may be lost".into())
+            }
             LostCommits::Unknown => Some("Kept because commit safety could not be verified".into()),
         }
     }

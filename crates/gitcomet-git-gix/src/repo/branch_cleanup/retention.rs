@@ -9,6 +9,7 @@ use gitcomet_core::branch_cleanup::CleanupSelection;
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
+use rustc_hash::FxHashSet;
 use std::process::Command;
 
 fn refused(reason: impl Into<String>) -> Error {
@@ -18,6 +19,44 @@ fn refused(reason: impl Into<String>) -> Error {
 enum Step {
     RemoveWorktree,
     DeleteBranch,
+}
+
+pub(super) fn reflog_retained(
+    repo: &gix::Repository,
+    refs: &crate::refs::RefsView<'_>,
+    name: &str,
+    tip: gix::ObjectId,
+) -> Result<bool> {
+    const LIMIT: usize = 10_000;
+    let lines = refs.reflog(name, Some(LIMIT + 1))?;
+    if lines.len() > LIMIT {
+        return Ok(false);
+    }
+    let mut earlier: FxHashSet<_> = lines
+        .into_iter()
+        .flat_map(|line| [line.previous_oid, line.new_oid])
+        .filter(|id| !id.is_null() && *id != tip)
+        .collect();
+    if name == "HEAD"
+        && let Some(original) = refs.find_exact("ORIG_HEAD")?
+    {
+        let gix::refs::Target::Object(id) = original.target else {
+            return Ok(false);
+        };
+        if id != tip {
+            earlier.insert(id);
+        }
+    }
+    if earlier.is_empty() {
+        return Ok(true);
+    }
+    let mut outside = repo
+        .rev_walk(earlier)
+        .use_commit_graph(false)
+        .with_hidden([tip])
+        .all()
+        .map_err(crate::refs::failure)?;
+    Ok(outside.next().is_none())
 }
 
 impl GixRepo {
