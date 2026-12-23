@@ -107,7 +107,7 @@ fn clean_up_branches_entry(
     disabled_reason: Option<&'static str>,
 ) -> ContextMenuItem {
     ContextMenuItem::Entry {
-        label: "Clean up branches…".into(),
+        label: "Clean up branches".into(),
         icon: Some("icons/broom.svg".into()),
         shortcut: None,
         disabled_reason: disabled_reason.map(Into::into),

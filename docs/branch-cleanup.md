@@ -1,6 +1,6 @@
 # Clean up branches
 
-**Clean up branches…** lists the local branches that you may no longer need and
+**Clean up branches** lists the local branches that you may no longer need and
 deletes the ones you check, with their worktrees. It is in the menus of the
 Local and Remote sections, a remote, a remote branch and the Pull button, and in
 the command palette, which also finds it by "prune".
