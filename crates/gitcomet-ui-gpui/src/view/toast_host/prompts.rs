@@ -121,9 +121,11 @@ pub(in crate::view) struct ForceDeleteBranchToast {
 }
 
 impl ForceDeleteBranchToast {
-    pub(in crate::view) fn target(&self) -> String {
+    /// What Git refused, why, and what forcing it loses.
+    pub(in crate::view) fn lead(&self) -> String {
         format!(
-            "Branch \u{201c}{}\u{201d} in {}",
+            "Git did not delete \u{201c}{}\u{201d} in {}: it is not fully merged. \
+             Deleting it anyway can lose its commits.",
             self.prompt.name, self.repository
         )
     }
@@ -144,7 +146,7 @@ pub(in crate::view) struct ForceRemoveWorktreeToast {
 }
 
 impl ForceRemoveWorktreeToast {
-    fn title(&self) -> &'static str {
+    pub(in crate::view) fn title(&self) -> &'static str {
         if self.prompt.delete_branch.is_some() {
             "Delete worktree and branch anyway?"
         } else {
@@ -152,30 +154,32 @@ impl ForceRemoveWorktreeToast {
         }
     }
 
-    fn reason(&self) -> String {
-        let reason = match self.prompt.blocker {
-            WorktreeRemovalBlocker::Changes => "This worktree has modified or untracked files.",
+    /// What Git refused, why, and what forcing it loses.
+    pub(in crate::view) fn lead(&self) -> String {
+        let why = match self.prompt.blocker {
+            WorktreeRemovalBlocker::Changes => {
+                "it has modified or untracked files, which are lost if you delete it anyway."
+            }
             WorktreeRemovalBlocker::Submodules => {
-                "This worktree has initialized submodules, so Git removes it only when forced. \
-                 Uncommitted changes and any submodule commits that exist only in this worktree \
-                 are lost."
+                "it has initialized submodules. Deleting it anyway loses its uncommitted \
+                 changes and any submodule commits that exist only in it."
             }
         };
+        let lead = format!(
+            "Git did not remove this worktree of {}: {why}",
+            self.repository
+        );
         match self.prompt.delete_branch.as_ref() {
-            Some(branch) => format!(
-                "{reason} {} will force-remove it, then delete the local branch '{branch}'.",
-                crate::view::product_name()
-            ),
-            None => reason.to_string(),
+            Some(branch) => {
+                format!("{lead} Its local branch \u{201c}{branch}\u{201d} is then deleted too.")
+            }
+            None => lead,
         }
     }
 
-    pub(in crate::view) fn target(&self) -> String {
-        format!(
-            "Worktree {} of {}",
-            self.prompt.path.display(),
-            self.repository
-        )
+    /// The worktree's folder as people read it.
+    pub(in crate::view) fn shown_path(&self) -> SharedString {
+        path_display::home_relative_display(&self.prompt.path)
     }
 
     pub(in crate::view) fn command(&self) -> String {
@@ -184,6 +188,9 @@ impl ForceRemoveWorktreeToast {
 }
 
 impl PromptToast {
+    /// Every force offer's title asks "Delete … anyway?".
+    pub(in crate::view) const FORCE_CONFIRM_LABEL: &'static str = "Delete anyway";
+
     /// Stable while the same question is up, so its entrance plays once.
     fn animation_key(&self) -> (&'static str, u64) {
         match self {
@@ -236,21 +243,91 @@ impl PromptToast {
     }
 }
 
+/// The open questions, and what drawing them keeps between frames.
+#[derive(Default)]
+pub(super) struct PromptStack {
+    toasts: Vec<PromptToast>,
+    offer_scroll: ScrollHandle,
+    /// The offer, by its place among the offers, to bring into view.
+    reveal_offer: std::cell::Cell<Option<usize>>,
+}
+
+impl PromptStack {
+    pub(super) fn is_empty(&self) -> bool {
+        self.toasts.is_empty()
+    }
+}
+
 impl ToastHost {
     pub(in crate::view) fn sync_prompts(
         &mut self,
         next: Vec<PromptToast>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.prompts != next {
-            self.prompts = next;
-            cx.notify();
+        if self.prompts.toasts == next {
+            return;
         }
+        let shown = &self.prompts.toasts;
+        let added = next
+            .iter()
+            .filter(|prompt| prompt.is_force_offer())
+            .enumerate()
+            .filter(|(_, offer)| {
+                !shown
+                    .iter()
+                    .any(|old| old.animation_key() == offer.animation_key())
+            })
+            .last();
+        // A new offer may land outside the part of the stack in view.
+        if let Some((ix, _)) = added {
+            self.prompts.reveal_offer.set(Some(ix));
+        }
+        self.prompts.toasts = next;
+        cx.notify();
     }
 
     #[cfg(test)]
     pub(in crate::view) fn prompts_for_tests(&self) -> &[PromptToast] {
-        &self.prompts
+        &self.prompts.toasts
+    }
+
+    #[cfg(test)]
+    pub(in crate::view) fn offer_scroll_for_tests(&self) -> &ScrollHandle {
+        &self.prompts.offer_scroll
+    }
+
+    /// One line of an offer, cut to the card's width. Hovering a cut line
+    /// shows all of it.
+    fn offer_line(
+        &self,
+        selector: String,
+        line: components::TruncatedText,
+        cx: &gpui::Context<Self>,
+    ) -> gpui::Div {
+        let line = line.id(SharedString::from(selector.clone()));
+        let line = match self.tooltip_host.clone() {
+            Some(tooltip_host) => line.full_text_tooltip(tooltip_host),
+            None => line,
+        };
+        div()
+            .debug_selector(move || selector.clone())
+            .flex()
+            .min_w_0()
+            .child(line.render(cx))
+    }
+
+    /// The Git command that carries an offer out.
+    fn offer_command(
+        &self,
+        selector: String,
+        command: String,
+        theme: AppTheme,
+        cx: &gpui::Context<Self>,
+    ) -> gpui::Div {
+        let line = components::TruncatedText::new(command, theme.ui_text(12.0))
+            .font_family(UI_MONOSPACE_FONT_FAMILY)
+            .text_color(theme.colors.foreground.secondary);
+        self.offer_line(selector, line, cx)
     }
 
     fn prompt_button(
@@ -291,8 +368,9 @@ impl ToastHost {
             })
     }
 
-    /// Every open question, no taller than the window. The force offers
-    /// scroll above the other prompts, which always stay in view.
+    /// Every open question, kept below the main window's title and action
+    /// bars. The force offers scroll above the other prompts, which always
+    /// stay in view.
     pub(super) fn render_prompt_toasts(
         &self,
         max_width: Pixels,
@@ -302,9 +380,16 @@ impl ToastHost {
         if self.prompts.is_empty() {
             return None;
         }
+        let bars = if self.root_view.is_some() {
+            crate::kit::window_chrome::TITLE_BAR_HEIGHT + action_bar_height(cx)
+        } else {
+            px(0.0)
+        };
+        let max_height = (max_height - bars).max(px(0.0));
         let gap = crate::ui_scale::scaler(crate::ui_scale::current(cx).percent)(12.0);
         let (offers, others): (Vec<_>, Vec<_>) = self
             .prompts
+            .toasts
             .clone()
             .into_iter()
             .partition(PromptToast::is_force_offer);
@@ -325,17 +410,50 @@ impl ToastHost {
                 .items_start()
                 .gap(gap)
         };
+        let scroll = self.prompts.offer_scroll.clone();
+        if let Some(ix) = self.prompts.reveal_offer.get() {
+            scroll.scroll_to_item(ix);
+            // gpui drops the request in the scroll area's first frame, so it
+            // is made again until a frame has laid the offer out.
+            if scroll.children_count() > ix {
+                self.prompts.reveal_offer.set(None);
+            }
+        }
+        let offers = (!offers.is_empty()).then(|| {
+            let list = restrict_scroll_to_vertical_axis(
+                column("force_offer_toasts")
+                    .min_h_0()
+                    .pr(components::Scrollbar::visible_gutter(
+                        &scroll,
+                        components::ScrollbarAxis::Vertical,
+                    ))
+                    .track_scroll(&scroll)
+                    .overflow_y_scroll(),
+            )
+            .children(offers);
+            let scrollbar = components::Scrollbar::new("force_offer_scrollbar", scroll)
+                .render(AppTheme::current(cx));
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .child(list)
+                .child(scrollbar)
+        });
         Some(
             column("prompt_toasts")
                 .max_h(max_height)
-                .when(!offers.is_empty(), |this| {
-                    this.child(
-                        restrict_scroll_to_vertical_axis(
-                            column("force_offer_toasts").min_h_0().overflow_y_scroll(),
-                        )
-                        .children(offers),
-                    )
-                })
+                // The stack occludes the root's pointer tracking, so the
+                // tooltip host would open a cut line's tooltip wherever the
+                // pointer last was outside the stack.
+                .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _window, cx| {
+                    if let Some(tooltip_host) = this.tooltip_host.as_ref() {
+                        let _ =
+                            tooltip_host.update(cx, |host, cx| host.on_mouse_moved(e.position, cx));
+                    }
+                }))
+                .children(offers)
                 .children(others)
                 .into_any_element(),
         )
@@ -611,7 +729,7 @@ impl ToastHost {
         let generation = offer.prompt.generation;
         let delete = self.prompt_button(
             format!("force_delete_branch_go_{generation}"),
-            "Delete anyway",
+            PromptToast::FORCE_CONFIRM_LABEL,
             components::ButtonStyle::Danger,
             PromptToastAction::ForceDeleteBranch(offer.prompt.clone()),
             theme,
@@ -625,13 +743,14 @@ impl ToastHost {
             theme,
             cx,
         );
-        prompt_form(
-            theme,
-            "Delete branch anyway?",
-            "This will permanently delete the local branch, even if it is not fully merged.",
-        )
-        .child(prompt_target(theme, offer.target(), offer.command()))
-        .child(prompt_buttons(ui_scale_percent, [delete, cancel]))
+        prompt_form(theme, "Delete branch anyway?", offer.lead())
+            .child(self.offer_command(
+                format!("force_delete_branch_command_{generation}"),
+                offer.command(),
+                theme,
+                cx,
+            ))
+            .child(prompt_buttons(ui_scale_percent, [delete, cancel]))
     }
 
     fn render_force_remove_worktree(
@@ -644,7 +763,7 @@ impl ToastHost {
         let generation = offer.prompt.generation;
         let remove = self.prompt_button_disabled(
             format!("force_remove_worktree_go_{generation}"),
-            "Remove anyway",
+            PromptToast::FORCE_CONFIRM_LABEL,
             components::ButtonStyle::Danger,
             offer.status_is_stale.then_some(STALE_WORKTREE_STATUS),
             PromptToastAction::ForceRemoveWorktree(offer.prompt.clone()),
@@ -659,8 +778,16 @@ impl ToastHost {
             theme,
             cx,
         );
-        prompt_form(theme, offer.title(), offer.reason())
-            .child(prompt_target(theme, offer.target(), offer.command()))
+        let path = components::TruncatedText::path(offer.shown_path(), theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.primary);
+        prompt_form(theme, offer.title(), offer.lead())
+            .child(self.offer_line(format!("force_remove_worktree_path_{generation}"), path, cx))
+            .child(self.offer_command(
+                format!("force_remove_worktree_command_{generation}"),
+                offer.command(),
+                theme,
+                cx,
+            ))
             .when(offer.status_is_stale, |this| {
                 this.child(
                     div()
@@ -711,22 +838,6 @@ fn prompt_details(
             .text_color(theme.colors.foreground.secondary)
             .child(text.into()),
     )
-}
-
-/// What an offer acts on, and the command that carries it out.
-fn prompt_target(theme: AppTheme, target: String, command: String) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .text_size(theme.ui_text(12.0))
-        .child(target)
-        .child(
-            div()
-                .font_family(UI_MONOSPACE_FONT_FAMILY)
-                .text_color(theme.colors.foreground.secondary)
-                .child(command),
-        )
 }
 
 fn prompt_buttons(

@@ -787,29 +787,15 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let anchor = point(
-            self.last_window_size.width / 2.0,
-            self.last_window_size.height / 2.0,
-        );
-        self.open_pending_close_deletes(anchor, window, cx);
+        self.open_pending_close_deletes(window, cx);
         if let Some(prompt) = self.pending_unsaved_file_edits_prompt.take() {
-            self.open_popover_at(
-                PopoverKind::UnsavedFileEditsConfirm(prompt),
-                anchor,
-                window,
-                cx,
-            );
+            self.open_popover_centered(PopoverKind::UnsavedFileEditsConfirm(prompt), window, cx);
         }
         if let Some(prompt) = self.pending_close_guard_prompt.take() {
-            self.open_popover_at(PopoverKind::CloseGuardConfirm(prompt), anchor, window, cx);
+            self.open_popover_centered(PopoverKind::CloseGuardConfirm(prompt), window, cx);
         }
         if let Some(prompt) = self.pending_terminal_shutdown_prompt.take() {
-            self.open_popover_at(
-                PopoverKind::TerminalShutdownConfirm(prompt),
-                anchor,
-                window,
-                cx,
-            );
+            self.open_popover_centered(PopoverKind::TerminalShutdownConfirm(prompt), window, cx);
         }
     }
 

@@ -1177,11 +1177,17 @@ fn force_offer_toasts_name_their_target_and_repository(cx: &mut gpui::TestAppCon
         panic!("one toast per offer: {prompts:?}");
     };
     assert_eq!(
-        branch.target(),
-        "Branch \u{201c}feat/unmerged\u{201d} in main"
+        branch.lead(),
+        "Git did not delete \u{201c}feat/unmerged\u{201d} in main: it is not fully merged. \
+         Deleting it anyway can lose its commits."
     );
     assert_eq!(branch.command(), "git branch -D feat/unmerged");
-    assert_eq!(removal.target(), format!("Worktree {FEATURE} of main"));
+    assert_eq!(
+        removal.lead(),
+        "Git did not remove this worktree of main: it has modified or untracked files, \
+         which are lost if you delete it anyway."
+    );
+    assert_eq!(removal.shown_path(), FEATURE);
     assert_eq!(
         removal.command(),
         format!("git worktree remove --force {FEATURE}")
@@ -1190,11 +1196,257 @@ fn force_offer_toasts_name_their_target_and_repository(cx: &mut gpui::TestAppCon
     assert!(cx.debug_bounds("force_remove_worktree_toast_7").is_some());
 }
 
+/// Each refusal says what Git refused, why, and what forcing it loses, under
+/// a title and a button that name the same action.
+#[test]
+fn force_removal_toast_words_every_refusal() {
+    use crate::view::toast_host::{ForceRemoveWorktreeToast, PromptToast};
+    use gitcomet_core::error::WorktreeRemovalBlocker;
+    let toast = |blocker, delete_branch: Option<&str>| ForceRemoveWorktreeToast {
+        prompt: gitcomet_state::model::ForceRemoveWorktreePrompt {
+            delete_branch: delete_branch.map(str::to_string),
+            blocker,
+            ..force_removal_prompt(1, RepoId(1), FEATURE)
+        },
+        repository: "main".into(),
+        status_is_stale: false,
+    };
+    assert_eq!(PromptToast::FORCE_CONFIRM_LABEL, "Delete anyway");
+
+    let changes = toast(WorktreeRemovalBlocker::Changes, None);
+    assert_eq!(changes.title(), "Delete worktree anyway?");
+    assert_eq!(
+        changes.lead(),
+        "Git did not remove this worktree of main: it has modified or untracked files, \
+         which are lost if you delete it anyway."
+    );
+
+    let submodules = toast(WorktreeRemovalBlocker::Submodules, None);
+    assert_eq!(submodules.title(), "Delete worktree anyway?");
+    assert_eq!(
+        submodules.lead(),
+        "Git did not remove this worktree of main: it has initialized submodules. \
+         Deleting it anyway loses its uncommitted changes and any submodule commits \
+         that exist only in it."
+    );
+
+    let with_branch = toast(WorktreeRemovalBlocker::Changes, Some("feat/x"));
+    assert_eq!(with_branch.title(), "Delete worktree and branch anyway?");
+    assert_eq!(
+        with_branch.lead(),
+        "Git did not remove this worktree of main: it has modified or untracked files, \
+         which are lost if you delete it anyway. Its local branch \u{201c}feat/x\u{201d} \
+         is then deleted too."
+    );
+}
+
+const LONG_WORKTREE: &str = "/tmp/ws/a-rather-long-directory-name-for-linked-worktrees/\
+                             customer-portal-redesign-2026-q4/checkout";
+
+/// A deep worktree path made the card three lines taller: the path and the
+/// command each wrapped. Both are one cut line now, with the whole text a
+/// hover away.
+#[gpui::test]
+fn force_removal_toast_cuts_its_path_and_command_to_one_line(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    let prompt = force_removal_prompt(1, repo_id, LONG_WORKTREE);
+    show_force_removals(&view, cx, repo_with_feature_worktree(repo_id), vec![prompt]);
+
+    let card = force_removal_bounds(cx, "toast", 1);
+    let path = force_removal_bounds(cx, "path", 1);
+    let command = force_removal_bounds(cx, "command", 1);
+    for (name, line) in [("path", path), ("command", command)] {
+        assert!(
+            card.left() <= line.left() && line.right() <= card.right(),
+            "the {name} stays within the card: {line:?} in {card:?}"
+        );
+    }
+    assert_eq!(
+        path.size.height, command.size.height,
+        "the path and the command are one line each"
+    );
+    for (line, full) in [
+        (path, LONG_WORKTREE.to_string()),
+        (
+            command,
+            format!("git worktree remove --force {LONG_WORKTREE}"),
+        ),
+    ] {
+        cx.simulate_mouse_move(line.center(), None, gpui::Modifiers::default());
+        assert_eq!(
+            crate::view::test_support::tooltip_text(cx, &view).as_deref(),
+            Some(full.as_str()),
+            "hovering a cut line shows all of it"
+        );
+    }
+}
+
+/// The toast stack occludes the root's pointer tracking, so a cut line's
+/// tooltip opened wherever the pointer had last been outside the stack: the
+/// window's top-left corner in a fresh window.
+#[gpui::test]
+fn force_offer_tooltip_opens_at_the_hovered_line(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    let prompt = force_removal_prompt(1, repo_id, LONG_WORKTREE);
+    show_force_removals(&view, cx, repo_with_feature_worktree(repo_id), vec![prompt]);
+    let tooltip_host = cx.update(|_window, app| view.read(app).tooltip_host_for_test());
+    cx.update(|_window, app| {
+        tooltip_host.update(app, |host, cx| {
+            host.on_mouse_moved(gpui::point(px(4.0), px(4.0)), cx);
+        });
+    });
+
+    let line = force_removal_bounds(cx, "command", 1).center();
+    cx.simulate_mouse_move(line, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    redraw(cx);
+    let (anchor, text) = cx.update(|_window, app| {
+        let host = tooltip_host.read(app);
+        (host.anchor_for_test(), host.tooltip_text_for_test())
+    });
+    assert_eq!(
+        text.as_deref(),
+        Some(format!("git worktree remove --force {LONG_WORKTREE}").as_str())
+    );
+    assert_eq!(anchor, line, "the tooltip opens at the pointer");
+}
+
+/// Five refused removals in a window too short for them.
+fn show_overflowing_force_removals(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+    Bounds<Pixels>,
+) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    cx.simulate_resize(gpui::size(px(900.0), px(520.0)));
+    redraw(cx);
+    let prompts = (1..=5)
+        .map(|n| force_removal_prompt(n, repo_id, &format!("/tmp/ws/linked-{n}")))
+        .collect();
+    show_force_removals(&view, cx, repo_with_feature_worktree(repo_id), prompts);
+    // The gutter follows the overflow the first frame measured.
+    redraw(cx);
+    let viewport = cx
+        .debug_bounds("force_offer_toasts")
+        .expect("the force offers are drawn");
+    let overflow = cx.update(|_window, app| {
+        let host = view.read(app).toast_host.read(app);
+        host.offer_scroll_for_tests().max_offset().y
+    });
+    assert!(
+        overflow > px(0.0),
+        "five toasts must not fit, or nothing is proven"
+    );
+    (view, cx, viewport)
+}
+
+fn force_offer_buttons_in_view(
+    cx: &mut gpui::VisualTestContext,
+    kind: &str,
+    generation: u64,
+) -> bool {
+    let viewport = cx
+        .debug_bounds("force_offer_toasts")
+        .expect("the force offers are drawn");
+    ["go", "cancel"].iter().all(|button| {
+        let selector = format!("force_{kind}_{button}_{generation}");
+        let bounds = cx
+            .debug_bounds(selector.clone().leak())
+            .unwrap_or_else(|| panic!("{selector} must be drawn"));
+        viewport.top() <= bounds.top() && bounds.bottom() <= viewport.bottom()
+    })
+}
+
+/// The stack used to grow to the window's top edge, over the title bar, the
+/// repository tabs and the action bar.
+#[gpui::test]
+fn overflowing_force_offers_stay_below_the_title_and_action_bars(cx: &mut gpui::TestAppContext) {
+    let (_view, cx, viewport) = show_overflowing_force_removals(cx);
+    let action_bar = cx
+        .debug_bounds("action_bar")
+        .expect("the action bar is drawn");
+    assert!(
+        action_bar.bottom() > px(0.0)
+            && action_bar.bottom() <= viewport.top()
+            && viewport.bottom() <= px(520.0),
+        "the offers scroll between the action bar and the window's bottom edge: \
+         {viewport:?} under {action_bar:?}"
+    );
+}
+
+/// Nothing showed that the stack scrolls, or where in it the view is.
+#[gpui::test]
+fn overflowing_force_offers_show_a_scrollbar_beside_the_cards(cx: &mut gpui::TestAppContext) {
+    let (view, cx, viewport) = show_overflowing_force_removals(cx);
+    let scrollbar = cx
+        .debug_bounds("force_offer_scrollbar")
+        .expect("the scrollbar is drawn");
+    assert_eq!(
+        (scrollbar.top(), scrollbar.bottom(), scrollbar.right()),
+        (viewport.top(), viewport.bottom(), viewport.right()),
+        "the scrollbar runs down the scroll area's right edge"
+    );
+    let card = force_removal_bounds(cx, "toast", 5);
+    assert!(
+        card.right() <= scrollbar.left(),
+        "the cards leave the scrollbar its gutter: {card:?} {scrollbar:?}"
+    );
+    let has_thumb = cx.update(|_window, app| {
+        let host = view.read(app).toast_host.read(app);
+        components::Scrollbar::thumb_visible_for_test(
+            host.offer_scroll_for_tests(),
+            viewport.size.height,
+        )
+    });
+    assert!(has_thumb, "an overflowing stack has a thumb to drag");
+}
+
+/// A refusal that arrived below or above the part in view went unseen.
+#[gpui::test]
+fn a_new_force_offer_scrolls_into_view(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _viewport) = show_overflowing_force_removals(cx);
+    assert!(
+        force_offer_buttons_in_view(cx, "remove_worktree", 5),
+        "the last offer added is in view"
+    );
+    assert!(
+        !force_offer_buttons_in_view(cx, "remove_worktree", 1),
+        "the first is scrolled out, or nothing is proven"
+    );
+
+    // A refused branch delete joins the stack at its top.
+    let repo_id = RepoId(1);
+    let state = Arc::new(gitcomet_state::model::AppState {
+        active_repo: Some(repo_id),
+        repos: vec![repo_with_feature_worktree(repo_id)],
+        force_delete_branch_prompts: vec![gitcomet_state::model::ForceDeleteBranchPrompt {
+            generation: 9,
+            repo_id,
+            name: "feat/unmerged".to_string(),
+        }],
+        force_remove_worktree_prompts: (1..=5)
+            .map(|n| force_removal_prompt(n, repo_id, &format!("/tmp/ws/linked-{n}")))
+            .collect(),
+        ..gitcomet_state::model::AppState::test_default()
+    });
+    cx.update(|_window, app| view.update(app, |this, cx| push_test_state(this, state, cx)));
+    redraw(cx);
+    assert!(
+        force_offer_buttons_in_view(cx, "delete_branch", 9),
+        "the new offer is in view"
+    );
+}
+
 /// The scan that would say what a forced removal destroys has not landed.
 /// The view is shown a stale scan while the store keeps the real offer, so a
 /// click that got through would force the removal there.
 #[gpui::test]
-fn a_stale_worktree_status_disables_remove_anyway(cx: &mut gpui::TestAppContext) {
+fn a_stale_worktree_status_disables_delete_anyway(cx: &mut gpui::TestAppContext) {
     let (view, cx, store, repo, repo_id, workdir) =
         open_store_view(cx, "worktree-force-remove-stale");
     repo.block_worktree_removal(gitcomet_core::error::WorktreeRemovalBlocker::Changes);
@@ -1689,7 +1941,14 @@ fn force_removal_toast_shows_over_another_repository_tab(cx: &mut gpui::TestAppC
             panic!("one toast while {active:?} is active: {toasts:?}");
         };
         assert_eq!(toast.prompt, prompt);
-        assert_eq!(toast.target(), format!("Worktree {FEATURE} of main"));
+        assert!(
+            toast
+                .lead()
+                .starts_with("Git did not remove this worktree of main: "),
+            "{}",
+            toast.lead()
+        );
+        assert_eq!(toast.shown_path(), FEATURE);
         force_removal_bounds(cx, "toast", 1);
     }
 }

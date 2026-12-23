@@ -1551,7 +1551,7 @@ impl SettingsWindowView {
             }
         });
         Self {
-            toast_host: cx.new(|cx| ToastHost::for_window(None, window, cx)),
+            toast_host: cx.new(|cx| ToastHost::for_window(window, cx)),
             extension_window: extension_host::SettingsExtensions::new(window, theme, cx),
             window_gates: super::window_gates::WindowGates::new(cx),
             extension_dialog: None,

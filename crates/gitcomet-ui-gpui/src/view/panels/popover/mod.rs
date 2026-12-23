@@ -940,16 +940,40 @@ impl ConfirmDialog {
 
     /// Muted body paragraph.
     pub(super) fn text(mut self, theme: AppTheme, text: impl Into<SharedString>) -> Self {
+        self.sections
+            .push(Self::body(theme).child(text.into()).into_any_element());
+        self
+    }
+
+    /// A body paragraph at least `lines` tall, so a text that changes length
+    /// while the dialog is open does not move what is below it.
+    pub(super) fn text_of_lines(
+        mut self,
+        theme: AppTheme,
+        text: impl Into<SharedString>,
+        lines: usize,
+    ) -> Self {
+        let strut = div()
+            .flex_none()
+            .w_0()
+            .children((0..lines).map(|_| div().child("\u{a0}")));
         self.sections.push(
-            div()
-                .px_2()
-                .py_1()
-                .text_size(theme.ui_text(14.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child(text.into())
+            Self::body(theme)
+                .debug_selector(|| "confirm_dialog_body".into())
+                .flex()
+                .child(strut)
+                .child(div().flex_1().min_w_0().child(text.into()))
                 .into_any_element(),
         );
         self
+    }
+
+    fn body(theme: AppTheme) -> gpui::Div {
+        div()
+            .px_2()
+            .py_1()
+            .text_size(theme.ui_text(14.0))
+            .text_color(theme.colors.foreground.secondary)
     }
 
     /// Smaller muted footnote.

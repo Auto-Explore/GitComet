@@ -74,6 +74,8 @@ struct HookProgressToast {
 
 pub(super) struct ToastHost {
     root_view: Option<WeakEntity<GitCometView>>,
+    /// The main window's. Other windows have none and show no prompts.
+    tooltip_host: Option<WeakEntity<TooltipHost>>,
 
     toasts: Vec<ToastState>,
     /// Monotonic, so an id is never reused. Deriving the next id from
@@ -95,7 +97,7 @@ pub(super) struct ToastHost {
     /// Questions waiting for an answer, such as a passphrase git needs. Like
     /// the maintenance recommendations they never expire and are never
     /// pushed out of view.
-    prompts: Vec<PromptToast>,
+    prompts: prompts::PromptStack,
     /// Repaints elapsed times while an operation's or an extension's card is
     /// up, and takes away a card whose handle was dropped.
     progress_ticker: Option<gpui::Task<()>>,
@@ -292,7 +294,25 @@ fn submodule_add_progress_url_label(url: &str) -> String {
 const DETAIL_TEXT_SIZE: f32 = 13.0;
 
 impl ToastHost {
-    pub(super) fn for_window(
+    /// The main window's host: its toasts can ask the root view for things,
+    /// and cut text shows in full through the window's tooltip host.
+    pub(super) fn for_root(
+        root_view: &WeakEntity<GitCometView>,
+        tooltip_host: &Entity<TooltipHost>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        let mut host = Self::for_window_of(Some(root_view.clone()), window, cx);
+        host.tooltip_host = Some(tooltip_host.downgrade());
+        host
+    }
+
+    /// A host for a window without the root view.
+    pub(super) fn for_window(window: &Window, cx: &mut gpui::Context<Self>) -> Self {
+        Self::for_window_of(None, window, cx)
+    }
+
+    fn for_window_of(
         root_view: Option<WeakEntity<GitCometView>>,
         window: &Window,
         cx: &mut gpui::Context<Self>,
@@ -337,6 +357,7 @@ impl ToastHost {
     fn new(root_view: Option<WeakEntity<GitCometView>>) -> Self {
         Self {
             root_view,
+            tooltip_host: None,
             toasts: Vec::new(),
             next_toast_id: 1,
             clone_progress: None,
@@ -347,7 +368,7 @@ impl ToastHost {
             operation_progress: Vec::new(),
             hosted_progress: Vec::new(),
             maintenance_recommendations: Vec::new(),
-            prompts: Vec::new(),
+            prompts: prompts::PromptStack::default(),
             progress_ticker: None,
             hook_activity_dialog_repo: None,
             #[cfg(any(test, feature = "benchmarks"))]

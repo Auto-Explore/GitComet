@@ -125,6 +125,8 @@ pub use tab_bar::{TabBar, TabBarScroll};
 pub use text_fade::{FadingText, trailing_fade};
 pub use toast::{TOAST_BADGE_PX, TOAST_WIDTH_PX, ToastKind, toast};
 pub use tokens::*;
+#[cfg(any(test, feature = "test-support"))]
+pub use truncated_text::shaped_families;
 pub use truncated_text::{
     PathTruncationAlignmentGroup, TruncatedText, TruncatedTextFlex, TruncatedTextTooltipMode,
 };

@@ -364,3 +364,19 @@ fn a_close_confirmation_replaces_another(cx: &mut gpui::TestAppContext) {
         assert_eq!(open_kind(&view, cx).as_ref(), Some(kind));
     }
 }
+
+#[gpui::test]
+fn a_close_confirmation_opens_in_the_middle_of_the_window(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_window(cx);
+    let viewport = cx.update(|window, _| window.viewport_size());
+    for kind in confirmations(cx) {
+        queue(&view, &kind, cx);
+        assert_eq!(open_kind(&view, cx).as_ref(), Some(&kind));
+        let dialog = bounds(cx, "app_popover");
+        assert!(
+            (dialog.center().x - viewport.width / 2.0).abs() <= px(1.0),
+            "{kind:?} is centred: {dialog:?} in {viewport:?}"
+        );
+        close_popover(&view, cx);
+    }
+}

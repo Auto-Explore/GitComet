@@ -218,7 +218,7 @@ pub(in crate::view) fn open_window(
         let popped = window.window_handle();
         let content = content(window, cx);
         let view = cx.new(|cx| PopOutView {
-            toast_host: cx.new(|cx| ToastHost::for_window(None, window, cx)),
+            toast_host: cx.new(|cx| ToastHost::for_window(window, cx)),
             window: popped.window_id(),
             title,
             content,

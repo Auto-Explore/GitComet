@@ -16,8 +16,11 @@ use gitcomet_core::filesystem::{
 use gitcomet_state::model::{WorktreeRemovalRecord, WorktreeRemovalStatus, WorktreeRemovals};
 use gitcomet_state::session::WorkspaceId;
 use gpui::prelude::*;
-use gpui::{App, Entity, Pixels, Point, SharedString, WeakEntity, Window};
+use gpui::{App, Entity, WeakEntity, Window};
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+mod tests;
 
 /// The closes this guard asks about.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,7 +84,11 @@ pub(in crate::view) enum ClosePhase {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum DeleteKey {
     /// One source path of a filesystem request.
-    Filesystem { id: OperationId, path: PathBuf },
+    Filesystem {
+        id: OperationId,
+        path: PathBuf,
+        form: FileDelete,
+    },
     /// A worktree-removal record. Record ids are per store, so the window
     /// whose store holds it is part of the key.
     Worktree { window: gpui::WindowId, id: u64 },
@@ -95,10 +102,37 @@ pub(in crate::view) enum DeleteStatus {
     Stopped,
 }
 
+/// How a filesystem request deletes its sources.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum FileDelete {
+    Trash,
+    Permanent,
+}
+
+impl DeleteKey {
+    /// What a row says its delete is doing, or did once it finished. A
+    /// failed or stopped row keeps the running form beside its note.
+    pub(in crate::view) fn label(&self, status: DeleteStatus) -> &'static str {
+        let (doing, done) = match self {
+            Self::Filesystem { form, .. } => match form {
+                FileDelete::Trash => ("Moving to Trash", "Moved to Trash"),
+                FileDelete::Permanent => ("Deleting", "Deleted"),
+            },
+            Self::Worktree { .. } => ("Removing worktree", "Removed worktree"),
+        };
+        if status == DeleteStatus::Finished {
+            done
+        } else {
+            doing
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct DeleteRow {
     pub(in crate::view) key: DeleteKey,
-    pub(in crate::view) label: SharedString,
+    /// What is being deleted.
+    pub(in crate::view) path: PathBuf,
     pub(in crate::view) status: DeleteStatus,
     /// Stops the row's request; a delete that cannot be stopped has none.
     cancellation: Option<Cancellation>,
@@ -108,9 +142,9 @@ impl DeleteRow {
     /// One row per source path of a running delete request; none for a
     /// request that deletes nothing.
     pub(in crate::view) fn for_request(request: &Request) -> Vec<Self> {
-        let trash = match request.operation {
-            Operation::Trash { .. } | Operation::TrashWorktreeFiles { .. } => true,
-            Operation::DeletePermanently { .. } => false,
+        let form = match request.operation {
+            Operation::Trash { .. } | Operation::TrashWorktreeFiles { .. } => FileDelete::Trash,
+            Operation::DeletePermanently { .. } => FileDelete::Permanent,
             Operation::CompleteOutbound { .. }
             | Operation::Save { .. }
             | Operation::ResolveConflict { .. }
@@ -127,19 +161,15 @@ impl DeleteRow {
             let key = DeleteKey::Filesystem {
                 id: request.id,
                 path: path.clone(),
+                form,
             };
             // A path selected twice is one delete.
             if rows.iter().any(|row| row.key == key) {
                 continue;
             }
-            let label = if trash {
-                format!("Moving {} to Trash", path.display())
-            } else {
-                format!("Deleting {}", path.display())
-            };
             rows.push(Self {
                 key,
-                label: label.into(),
+                path: path.clone(),
                 status: DeleteStatus::Running,
                 cancellation: Some(request.cancellation.clone()),
             });
@@ -155,7 +185,7 @@ impl DeleteRow {
                 window,
                 id: removal.id,
             },
-            label: format!("Removing worktree {}", removal.path.display()).into(),
+            path: removal.path.clone(),
             status: DeleteStatus::Running,
             cancellation: None,
         }
@@ -194,6 +224,68 @@ impl CloseDeletes {
             (CloseDeletesAction::CloseWindow(_), false) => "Close window",
             (CloseDeletesAction::DeleteWorkspace { .. }, true) => "Delete anyway",
             (CloseDeletesAction::DeleteWorkspace { .. }, false) => "Delete workspace",
+        }
+    }
+
+    /// The dialog's body: what the confirm button does to the deletes still
+    /// running, or how the deletes ended once none runs.
+    pub(in crate::view) fn body(&self) -> String {
+        let count = |wanted: fn(&DeleteRow) -> bool| self.rows.iter().filter(|r| wanted(r)).count();
+        let files = count(|row| row.holds_the_close());
+        let removals = count(|row| row.status == DeleteStatus::Running) - files;
+        if self.phase == ClosePhase::Stopping {
+            let (deletes, they) = match files {
+                1 => ("file delete", "it has"),
+                _ => ("file deletes", "they have"),
+            };
+            let then = match self.action {
+                CloseDeletesAction::QuitApp => "The app quits",
+                CloseDeletesAction::CloseWindow(_) => "The window closes",
+                CloseDeletesAction::DeleteWorkspace { .. } => "The workspace is deleted",
+            };
+            return format!("Stopping the {deletes}. {then} once {they} stopped.");
+        }
+        if files + removals > 0 {
+            let closing = match self.action {
+                CloseDeletesAction::QuitApp => "Quitting",
+                CloseDeletesAction::CloseWindow(_) => "Closing the window",
+                CloseDeletesAction::DeleteWorkspace { .. } => "Deleting the workspace",
+            };
+            let stops = match files {
+                0 => None,
+                1 => Some(format!(
+                    "{closing} stops the file delete that is still running."
+                )),
+                _ => Some(format!(
+                    "{closing} stops the file deletes that are still running."
+                )),
+            };
+            let cannot = match removals {
+                0 => None,
+                1 => Some("The worktree removal cannot be stopped.".to_string()),
+                _ => Some("Worktree removals cannot be stopped.".to_string()),
+            };
+            return stops
+                .into_iter()
+                .chain(cannot)
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        let failed = count(|row| row.status == DeleteStatus::Failed);
+        let stopped = count(|row| row.status == DeleteStatus::Stopped);
+        let deletes = |n: usize| if n == 1 { "delete" } else { "deletes" };
+        let was = |n: usize| if n == 1 { "was" } else { "were" };
+        match (failed, stopped) {
+            (0, 0) => "Deleting has finished.".to_string(),
+            (failed, 0) => format!("{failed} {} failed.", deletes(failed)),
+            (0, stopped) => {
+                format!("{stopped} {} {} stopped.", deletes(stopped), was(stopped))
+            }
+            (failed, stopped) => format!(
+                "{failed} {} failed and {stopped} {} stopped.",
+                deletes(failed),
+                was(stopped)
+            ),
         }
     }
 
@@ -411,7 +503,7 @@ pub(in crate::view) fn settle_filesystem(result: &OperationResult, cx: &mut App)
     record.update(cx, |record, cx| {
         let mut settled = false;
         for row in &mut record.rows {
-            let DeleteKey::Filesystem { id, path } = &row.key else {
+            let DeleteKey::Filesystem { id, path, .. } = &row.key else {
                 continue;
             };
             if *id == result.id && row.status == DeleteStatus::Running {
@@ -533,13 +625,12 @@ impl GitCometView {
     /// on screen keeps its place; the dialog follows it.
     pub(in crate::view) fn open_pending_close_deletes(
         &mut self,
-        anchor: Point<Pixels>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.close_deletes_asking(cx) && !self.popover_host.read(cx).showing_close_confirmation()
         {
-            self.open_popover_at(PopoverKind::CloseDeletesConfirm, anchor, window, cx);
+            self.open_popover_centered(PopoverKind::CloseDeletesConfirm, window, cx);
         }
     }
 

@@ -106,6 +106,7 @@ fn action(cx: &mut gpui::VisualTestContext) -> Option<CloseDeletesAction> {
         .update(|app| close_deletes::record(app).map(|record| record.read(app).action.clone()))
 }
 
+/// Each row as its operation label and path, with its status.
 fn rows(cx: &mut gpui::VisualTestContext) -> Vec<(String, DeleteStatus)> {
     cx.cx.update(|app| {
         close_deletes::record(app)
@@ -114,7 +115,10 @@ fn rows(cx: &mut gpui::VisualTestContext) -> Vec<(String, DeleteStatus)> {
                     .read(app)
                     .rows
                     .iter()
-                    .map(|row| (row.label.to_string(), row.status))
+                    .map(|row| {
+                        let label = row.key.label(row.status);
+                        (format!("{label} {}", row.path.display()), row.status)
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -176,11 +180,11 @@ fn closing_a_window_during_a_delete_lists_each_path_and_asks(cx: &mut gpui::Test
         rows(cx),
         vec![
             (
-                "Moving /work/a.txt to Trash".to_string(),
+                "Moving to Trash /work/a.txt".to_string(),
                 DeleteStatus::Running
             ),
             (
-                "Moving /work/dir to Trash".to_string(),
+                "Moving to Trash /work/dir".to_string(),
                 DeleteStatus::Running
             ),
             ("Deleting /work/gone.txt".to_string(), DeleteStatus::Running),
@@ -685,7 +689,7 @@ fn a_quit_lists_the_deletes_of_every_window(cx: &mut gpui::TestAppContext) {
         listed,
         vec![
             (
-                "Moving /first/a.txt to Trash".to_string(),
+                "Moving to Trash /first/a.txt".to_string(),
                 DeleteStatus::Running
             ),
             (
@@ -714,7 +718,7 @@ fn a_quit_lists_the_deletes_of_every_window(cx: &mut gpui::TestAppContext) {
         listed[1..],
         [
             (
-                "Removing worktree /first/wt".to_string(),
+                "Removed worktree /first/wt".to_string(),
                 DeleteStatus::Finished
             ),
             (
@@ -817,4 +821,210 @@ fn quitting_again_after_a_later_guard_was_cancelled_asks_again(cx: &mut gpui::Te
         "the removal still runs and the earlier answer went with the cancelled quit"
     );
     assert_eq!(phase(cx), Some(ClosePhase::Asking));
+}
+
+fn bounds(cx: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+    draw(cx);
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} must be drawn"))
+}
+
+#[gpui::test]
+fn a_long_path_stays_inside_the_dialog_and_shows_whole_in_its_tooltip(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (root, cx) = open_window(cx);
+    let long = format!(
+        "/work/{}/final-name.txt",
+        ["a-rather-long-folder-name"; 8].join("/")
+    );
+    let request = hold(&root, cx, trash(&[long.as_str()]));
+    close_window(cx);
+    // A failed row has the most beside its path: the label and the note.
+    deliver(
+        &root,
+        cx,
+        result(
+            request.id,
+            &[(long.as_str(), ItemOutcome::Failed("denied".into()))],
+        ),
+    );
+
+    let dialog = bounds(cx, "app_popover");
+    let row = bounds(cx, "close_deletes_row_0_failed");
+    let path = bounds(cx, "close_deletes_path_0");
+    let note = bounds(cx, "close_deletes_note_0");
+    assert!(row.left() >= dialog.left() && row.right() <= dialog.right());
+    assert!(
+        path.size.width > gpui::px(40.0),
+        "the path keeps room: {path:?}"
+    );
+    assert!(
+        path.right() <= note.left(),
+        "the path gives way to the note"
+    );
+
+    cx.simulate_mouse_move(path.center(), None, Modifiers::default());
+    crate::view::test_support::wait_for_native_tooltip(cx);
+    assert_eq!(
+        crate::view::test_support::tooltip_text(cx, &root).map(|text| text.to_string()),
+        Some(long),
+        "the cut path is readable in full"
+    );
+}
+
+#[gpui::test]
+fn a_short_list_ends_on_the_buttons_right_edge(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    let request = hold(&root, cx, trash(&["/work/a.txt", "/work/b.txt"]));
+    close_window(cx);
+    deliver(
+        &root,
+        cx,
+        result(
+            request.id,
+            &[
+                ("/work/a.txt", ItemOutcome::Failed("denied".into())),
+                ("/work/b.txt", ItemOutcome::Completed),
+            ],
+        ),
+    );
+
+    let button = bounds(cx, "close_deletes_confirm");
+    let cancel = bounds(cx, "close_deletes_cancel");
+    let note = bounds(cx, "close_deletes_note_0");
+    let icon_row = bounds(cx, "close_deletes_row_0_failed");
+    let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() < gpui::px(0.5);
+    assert!(
+        near(note.right(), button.right()),
+        "the note ends where the button does: {note:?} {button:?}"
+    );
+    // The row's own box spans the dialog; its padding insets the content on
+    // both sides alike.
+    let inset = cancel.left() - icon_row.left();
+    assert!(inset > gpui::px(0.0));
+    assert!(near(icon_row.right() - button.right(), inset));
+}
+
+#[gpui::test]
+fn the_keyboard_scrolls_a_long_list(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    let paths: Vec<String> = (0..15).map(|ix| format!("/work/file-{ix}.txt")).collect();
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    hold(&root, cx, trash(&paths));
+    close_window(cx);
+
+    let list = bounds(cx, "close_deletes_rows");
+    let first = |cx: &mut gpui::VisualTestContext| bounds(cx, "close_deletes_row_0_running");
+    let last = |cx: &mut gpui::VisualTestContext| bounds(cx, "close_deletes_row_14_running");
+    let top = first(cx).top();
+    assert!(last(cx).top() > list.bottom(), "the list is cut");
+
+    cx.simulate_keystrokes("pagedown");
+    cx.run_until_parked();
+    let paged = first(cx).top();
+    assert!(paged < top - gpui::px(1.0), "Page Down scrolls");
+
+    cx.simulate_keystrokes("home");
+    cx.run_until_parked();
+    assert_eq!(first(cx).top(), top);
+
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    assert!(first(cx).top() < top - gpui::px(1.0));
+    assert!(
+        last(cx).bottom() <= list.bottom() + gpui::px(0.5),
+        "End shows the last row"
+    );
+
+    cx.simulate_keystrokes("pageup");
+    cx.run_until_parked();
+    assert!(last(cx).bottom() > list.bottom());
+
+    cx.simulate_keystrokes("home");
+    cx.run_until_parked();
+    assert_eq!(first(cx).top(), top);
+    assert!(dialog_open(&root, cx), "the keys only scroll");
+}
+
+#[gpui::test]
+fn a_path_is_drawn_in_the_typeface_of_its_row(cx: &mut gpui::TestAppContext) {
+    let (root, cx) = open_window(cx);
+    hold(&root, cx, trash(&["/work/typeface.txt"]));
+    close_window(cx);
+    assert!(drawn(cx, "close_deletes_path_0"));
+
+    // The label and note beside the path inherit the window's UI font.
+    let ui_family = cx
+        .cx
+        .update(|app| crate::font_preferences::current_ui_font(app).family);
+    assert_eq!(
+        gitcomet_ui_kit::components::shaped_families::of("/work/typeface.txt"),
+        Some(ui_family)
+    );
+}
+
+#[gpui::test]
+fn the_buttons_stay_put_as_the_body_changes(cx: &mut gpui::TestAppContext) {
+    // Real shaping: the two-sentence body has to wrap for its height to matter.
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (root, cx) = open_window(cx);
+    let removing = |id| {
+        with_removals(
+            AppState::test_default(),
+            vec![removal(id, "/work/wt", WorktreeRemovalStatus::Running)],
+        )
+    };
+    let body_lines = |cx: &mut gpui::VisualTestContext| {
+        let body = bounds(cx, "confirm_dialog_body").size.height;
+        let row = bounds(cx, "close_deletes_row_0_running").size.height;
+        (body / row).round()
+    };
+
+    // Asking about a file delete and a removal: two sentences, two lines.
+    report(&root, cx, removing(1));
+    let request = hold(&root, cx, trash(&["/work/a.txt"]));
+    close_window(cx);
+    let asking = bounds(cx, "close_deletes_anyway").top();
+    assert_eq!(
+        cx.cx
+            .update(|app| close_deletes::record(app).unwrap().read(app).body()),
+        "Closing the window stops the file delete that is still running. \
+         The worktree removal cannot be stopped."
+    );
+    assert!(body_lines(cx) >= 2.0, "the fixture's body wraps");
+
+    // Settled: one short sentence.
+    report(
+        &root,
+        cx,
+        with_removals(
+            AppState::test_default(),
+            vec![removal(1, "/work/wt", WorktreeRemovalStatus::Finished)],
+        ),
+    );
+    deliver(
+        &root,
+        cx,
+        result(
+            request.id,
+            &[("/work/a.txt", ItemOutcome::Failed("denied".into()))],
+        ),
+    );
+    assert_eq!(
+        cx.cx
+            .update(|app| close_deletes::record(app).unwrap().read(app).body()),
+        "1 delete failed."
+    );
+    assert_eq!(bounds(cx, "close_deletes_confirm").top(), asking);
+
+    // A new attempt, stopped: the body is one sentence again.
+    click(cx, "close_deletes_cancel");
+    report(&root, cx, removing(2));
+    hold(&root, cx, trash(&["/work/b.txt"]));
+    close_window(cx);
+    assert_eq!(bounds(cx, "close_deletes_anyway").top(), asking);
+    click(cx, "close_deletes_anyway");
+    assert_eq!(phase(cx), Some(ClosePhase::Stopping));
+    assert_eq!(bounds(cx, "close_deletes_stopping").top(), asking);
 }

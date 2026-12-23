@@ -72,7 +72,10 @@ impl PopoverHost {
 
     fn prompt_scope(&self, panel: AnyElement, cx: &gpui::Context<Self>) -> AnyElement {
         let scope = self.tab_scope.wrap(panel);
-        if matches!(self.popover, Some(PopoverKind::CloseRepoGroupConfirm(_))) {
+        if matches!(
+            self.popover,
+            Some(PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm)
+        ) {
             scope
                 .on_key_down(cx.listener(close_repo_group::scroll_list))
                 .into_any_element()

@@ -240,7 +240,7 @@ impl RepositoryWindow {
         })
         .detach();
         Self {
-            toast_host: cx.new(|cx| super::ToastHost::for_window(None, window, cx)),
+            toast_host: cx.new(|cx| super::ToastHost::for_window(window, cx)),
             title_bar: TitleBarState::default(),
             title,
             theme,
