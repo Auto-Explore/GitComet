@@ -493,14 +493,13 @@ debug-assertions = true
 overflow-checks = true
 
 # Overrides the inherited dev dependency debug info.
+# A crate that build scripts or proc macros share with the program compiles once
+# only if both copies have the same settings, and the profile's codegen units do
+# not reach build dependencies. Those keep Cargo's default of 16 this way: split
+# into 256, they take longer to compile.
 [profile.ci-test.package."*"]
 debug = 0
-
-# A crate that build scripts or proc macros share with the program compiles once
-# only if both copies have the same settings. The profile's codegen units do not
-# reach build dependencies, which compiled about 150 crates a second time.
-[profile.ci-test.build-override]
-codegen-units = 256
+codegen-units = 16
 
 [profile.ci-test.package.gitcomet-ui-gpui]
 opt-level = 0
@@ -528,8 +527,8 @@ lto = "off"
 codegen-units = 256
 incremental = false
 
-[profile.ci-bench.build-override]
-codegen-units = 256
+[profile.ci-bench.package."*"]
+codegen-units = 16
 
 [profile.release]
 lto = "fat"
