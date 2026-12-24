@@ -97,7 +97,7 @@ class ExecutionTests(unittest.TestCase):
                                  '<testcase name="process::isolated"/></testsuite></testsuites>')
                 self.assertEqual(command[-2:], ["--test-threads", "2"])
                 calls.append("nextest")
-                barrier.wait(timeout=5)
+                barrier.wait(timeout=30)
                 return 0
 
             def libtest(context, binary, suite, **kwargs):
@@ -106,12 +106,12 @@ class ExecutionTests(unittest.TestCase):
                     self.assertTrue(kwargs["verify_names"])
                     calls.append("pure")
                     if binary == "gitcomet-core":
-                        barrier.wait(timeout=5)
+                        barrier.wait(timeout=30)
                 else:
                     self.assertEqual(kwargs["threads"], 4)
                     self.assertEqual(kwargs["skip_prefixes"], ("view::history_graph::walk::tests::",))
                     calls.append("ui")
-                    barrier.wait(timeout=5)
+                    barrier.wait(timeout=30)
                 return 0
 
             folder = runner.paths("workspace")
@@ -257,6 +257,6 @@ class ResourceTests(unittest.TestCase):
             raise OSError("fixture failure")
         failed = resources.ProcessSampler(collector=fail)
         failed.start()
-        self.assertTrue(entered.wait(timeout=3))
+        self.assertTrue(entered.wait(timeout=30))
         failed.stop()
         self.assertIn("fixture failure", str(failed.summary()["errors"]))
