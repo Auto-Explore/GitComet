@@ -147,6 +147,7 @@ impl PreferenceChange {
 pub(in crate::view) enum MergeSetting {
     AutoAdvance(bool),
     ShowLineNumbers(bool),
+    ShowBase(bool),
 }
 
 impl MergeSetting {
@@ -155,6 +156,7 @@ impl MergeSetting {
         match self {
             Self::AutoAdvance(v) => patch.mergetool_auto_advance = Some(v),
             Self::ShowLineNumbers(v) => patch.mergetool_show_line_numbers = Some(v),
+            Self::ShowBase(v) => patch.mergetool_show_base = Some(v),
         }
         patch
     }

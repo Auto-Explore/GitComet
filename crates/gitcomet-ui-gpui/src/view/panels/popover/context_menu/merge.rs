@@ -5,7 +5,7 @@ use super::*;
 use crate::kit::components::secondary_shortcut;
 use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeInput, MergeSide};
 use crate::view::panels::MergeMenuAction;
-use crate::view::panes::diff::merge::{MergeView, Pane};
+use crate::view::panes::diff::merge::{MergeView, NO_BASE, Pane};
 
 pub(super) fn model(
     host: &PopoverHost,
@@ -14,10 +14,12 @@ pub(super) fn model(
     cx: &gpui::App,
 ) -> Option<ContextMenuModel> {
     let view = host.diff_renderer.read(cx).merge_view()?.read(cx);
-    let mut items = change
-        .and_then(|change| decisions(view.document()?, change))
-        .unwrap_or_default();
-    if !items.is_empty() {
+    let mut items = Vec::new();
+    if let Some(change) = change
+        && let Some(decisions) = decisions(view.document()?, change)
+    {
+        items.extend(decisions);
+        items.push(base_card_entry(view, change, cx));
         items.push(ContextMenuItem::Separator);
     }
     items.extend(clipboard(pane, view.selected_text(pane, cx)));
@@ -79,7 +81,7 @@ fn decisions(document: &MergeDocument, index: usize) -> Option<Vec<ContextMenuIt
             "icons/box.svg",
             Some("A / Ctrl+1"),
             &[],
-            (!has_base).then_some("This conflict has no base version."),
+            (!has_base).then_some(NO_BASE),
             MergeAction::TakeBase,
         ),
         entry(
@@ -131,6 +133,20 @@ fn decisions(document: &MergeDocument, index: usize) -> Option<Vec<ContextMenuIt
         },
     ]);
     Some(items)
+}
+
+/// Opens the card with the base of a change, or closes it.
+fn base_card_entry(view: &MergeView, change: usize, cx: &gpui::App) -> ContextMenuItem {
+    let is_open = view.shows_base_of(change);
+    ContextMenuItem::Entry {
+        label: if is_open { "Hide base" } else { "Show base" }.into(),
+        icon: Some("icons/layers.svg".into()),
+        shortcut: None,
+        disabled_reason: view.base_unavailable(change, cx).map(Into::into),
+        action: Box::new(ContextMenuAction::Merge(MergeMenuAction::ToggleBase {
+            change,
+        })),
+    }
 }
 
 fn clipboard(pane: Pane, selected: Option<String>) -> Vec<ContextMenuItem> {
@@ -193,6 +209,9 @@ pub(super) fn activate(
         MergeMenuAction::Restart => renderer.update(cx, |pane, cx| pane.restart_merge(cx)),
         MergeMenuAction::Reload => {
             renderer.update(cx, |pane, cx| pane.prompt_reload_resolution(window, cx));
+        }
+        MergeMenuAction::ToggleBase { change } => {
+            update_merge(host, cx, |merge, cx| merge.toggle_base_of(change, cx));
         }
         MergeMenuAction::Set(setting) => {
             renderer.update(cx, |pane, cx| pane.change_merge_setting(setting, cx));

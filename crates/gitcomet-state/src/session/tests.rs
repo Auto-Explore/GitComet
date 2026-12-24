@@ -2715,6 +2715,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
             diff_word_wrap: Some(true),
             diff_show_line_numbers: Some(false),
             mergetool_show_line_numbers: Some(false),
+            mergetool_show_base: Some(true),
             ..UiSettings::default()
         },
         &path,
@@ -2726,6 +2727,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
     assert_eq!(loaded.diff_word_wrap, Some(true));
     assert_eq!(loaded.diff_show_line_numbers, Some(false));
     assert_eq!(loaded.mergetool_show_line_numbers, Some(false));
+    assert_eq!(loaded.mergetool_show_base, Some(true));
 }
 
 #[test]

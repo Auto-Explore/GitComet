@@ -4,7 +4,8 @@
 use super::super::*;
 use crate::theme::StatusColorSet;
 use crate::view::conflict_resolver::document::MergeDocument;
-use crate::view::panes::diff::merge::MergeStep;
+use crate::view::panes::diff::merge::{MergeStep, NO_BASE};
+use crate::view::preferences::patch::MergeSetting;
 
 /// "1 conflict left", "5 conflicts left".
 fn counted(count: usize, one: &str, many: &str) -> SharedString {
@@ -43,8 +44,46 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
         let counts = self.merge_counts(theme, scale, cx);
+        let base = self.merge_base_toggle(theme, scale, cx);
         let preview = self.conflict_preview_toggle(theme, cx);
-        controls.children(counts).children(preview)
+        controls.children(counts).children(base).children(preview)
+    }
+
+    /// Shows the base in a pane of its own, and hides it.
+    fn merge_base_toggle(
+        &self,
+        theme: AppTheme,
+        scale: crate::ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        self.merge_view()?;
+        if self.is_conflict_rendered_preview_active() {
+            return None;
+        }
+        let has_base = self.merge_has_base(cx);
+        let is_shown = has_base && self.merge_tool.show_base;
+        let color = if is_shown {
+            theme.colors.accent.foreground
+        } else {
+            theme.colors.foreground.secondary
+        };
+        let tooltip = if is_shown {
+            "Hide the version both sides started from"
+        } else {
+            "Show the version both sides started from"
+        };
+        let toggle = components::Button::new("merge_show_base", "Base")
+            .style(components::ButtonStyle::Transparent)
+            .start_slot(svg_icon("icons/layers.svg", color, scale.px(14.0)))
+            .selected(is_shown)
+            .selected_bg(theme.colors.interaction.selected_background)
+            .disabled_when(!has_base, NO_BASE)
+            .no_focus()
+            .tooltip(tooltip)
+            .on_click(theme, cx, move |this, _, _, cx| {
+                this.change_merge_setting(MergeSetting::ShowBase(!is_shown), cx);
+            });
+        Some(toggle)
     }
 
     /// How many conflicts are left, and how many changes need no decision.

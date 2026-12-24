@@ -6,11 +6,14 @@
 //! saving the file, drafts and menus stay with the
 //! [`DiffRenderer`](super::DiffRenderer) that shows it.
 
+mod base;
 #[cfg(feature = "benchmarks")]
 mod benchmarks;
 mod buttons;
 mod changes;
 mod clipboard;
+mod excerpt;
+mod layout;
 mod map;
 mod navigation;
 mod paint;
@@ -33,11 +36,14 @@ use crate::view::conflict_resolver::document::{
     MarkerStyle, MergeDocument, MergeSide, MergeState, has_conflict_markers,
 };
 use crate::view::rows::DiffSyntaxLanguage;
+use base::BaseCard;
+pub(in crate::view) use base::NO_BASE;
 #[cfg(feature = "benchmarks")]
 pub use benchmarks::{MergeToolFixture, MergeToolMetrics};
 use gitcomet_core::text_utils::common_affix_len;
 use gpui::{
-    AnyWindowHandle, App, Context, Entity, EventEmitter, Pixels, Point, SharedString, Subscription,
+    AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, SharedString,
+    Subscription,
 };
 use map::ChangeMarks;
 pub(in crate::view) use navigation::MergeStep;
@@ -65,6 +71,8 @@ pub(in crate::view) enum MergeEvent {
         position: Point<Pixels>,
         window: AnyWindowHandle,
     },
+    /// The button that closes the pane of the base was pressed.
+    HideBasePane,
 }
 
 /// What the result says and what was decided, to tell one moment from another.
@@ -113,6 +121,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) tab_size: usize,
     /// Go on to the next conflict once one is decided.
     pub(in crate::view) auto_advance: bool,
+    /// Show the base in a pane of its own, if there is one.
+    pub(in crate::view) base_pane: bool,
 }
 
 pub(in crate::view) struct MergeView {
@@ -127,10 +137,16 @@ pub(in crate::view) struct MergeView {
     display: Option<MergeDisplay>,
     /// The change that keys and the toolbar act on.
     selected: Option<usize>,
+    /// The change under the pointer.
+    hovered: Option<usize>,
+    base_card: Option<BaseCard>,
+    /// The keyboard was in a card that is closed now, if it is still there.
+    left_focus: Option<FocusHandle>,
     scrolling: Scrolling,
     search: search::ShownSearch,
     placement: Placement,
-    placed_line_height: Option<Pixels>,
+    /// The height of a line and of the card, as the lines are placed for.
+    placed_heights: Option<(Pixels, Option<Pixels>)>,
     map: Rc<MarkerMap<Self>>,
     marks: ChangeMarks,
     /// The pane `marks` measures.
@@ -162,10 +178,13 @@ impl MergeView {
             theme,
             display: None,
             selected: None,
+            hovered: None,
+            base_card: None,
+            left_focus: None,
             scrolling: Scrolling::default(),
             search: Default::default(),
             placement: Placement::default(),
-            placed_line_height: None,
+            placed_heights: None,
             map: Rc::new(MarkerMap::new(cx.weak_entity(), ())),
             marks: ChangeMarks::default(),
             marked_pane: Pane::Result,
@@ -339,6 +358,9 @@ impl MergeView {
                 input.set_caret(0, cx);
             });
         }
+        // They are about the changes of the merge before.
+        self.hovered = None;
+        self.drop_base_card(cx);
         self.document = Some(document);
         self.language = language;
         self.record_state(cx);
@@ -362,27 +384,39 @@ impl MergeView {
             return;
         }
         if previous.is_none_or(|previous| previous.tab_size != display.tab_size) {
-            for pane in &self.panes {
-                pane.input
-                    .update(cx, |input, cx| input.set_tab_size(display.tab_size, cx));
-            }
+            self.dress_editors(cx);
         }
         if self.theme != display.theme {
             self.theme = display.theme;
             self.recolour(cx);
         }
+        if previous.is_some_and(|previous| previous.base_pane != display.base_pane) {
+            self.base_pane_toggled(cx);
+        }
         cx.notify();
     }
 
-    /// Give the editors the height of a line, which follows the font size.
-    fn set_line_height(&mut self, cx: &mut Context<Self>) {
+    /// Give every editor the height of a line and the width of a tab.
+    fn dress_editors(&self, cx: &mut Context<Self>) {
         let line_height = self.line_height(cx);
-        if self.placed_line_height != Some(line_height) {
-            self.placed_line_height = Some(line_height);
-            for pane in &self.panes {
-                pane.input
-                    .update(cx, |input, cx| input.set_line_height(Some(line_height), cx));
-            }
+        let tab_size = self.display.map(|display| display.tab_size);
+        let card = self.base_card.as_ref().and_then(BaseCard::input);
+        for input in self.panes.iter().map(|pane| &pane.input).chain(card) {
+            input.update(cx, |input, cx| {
+                input.set_line_height(Some(line_height), cx);
+                if let Some(tab_size) = tab_size {
+                    input.set_tab_size(tab_size, cx);
+                }
+            });
+        }
+    }
+
+    /// Follow the font size and the density, which the heights depend on.
+    fn follow_heights(&mut self, cx: &mut Context<Self>) {
+        let heights = (self.line_height(cx), self.base_card_height(cx));
+        if self.placed_heights != Some(heights) {
+            self.placed_heights = Some(heights);
+            self.dress_editors(cx);
             self.lines_moved(cx);
         }
     }

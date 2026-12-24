@@ -2,7 +2,7 @@
 
 use super::{MergeEvent, MergeView, Pane};
 use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeSide};
-use gpui::{Context, MouseButton, MouseDownEvent, Window, px};
+use gpui::{App, Context, MouseButton, MouseDownEvent, Pixels, Point, Window, px};
 
 /// Where to go from the selected change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -162,6 +162,31 @@ impl MergeView {
         });
     }
 
+    /// The change at a place in the window, which `pane` has to be at.
+    fn change_under(&self, pane: Pane, position: Point<Pixels>, cx: &App) -> Option<usize> {
+        let scroll = &self.panes[pane.index()].scroll;
+        let y = position.y - scroll.bounds().top() - scroll.offset().y;
+        let reach = self.line_height(cx) / 2.0;
+        self.placement.change_at(pane, y.max(px(0.0)), reach)
+    }
+
+    /// The pointer moved over a pane.
+    pub(super) fn pane_hovered(
+        &mut self,
+        pane: Pane,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.hover(self.change_under(pane, position, cx), cx);
+    }
+
+    pub(super) fn hover(&mut self, change: Option<usize>, cx: &mut Context<Self>) {
+        if self.hovered != change {
+            self.hovered = change;
+            cx.notify();
+        }
+    }
+
     /// Select the change under the pointer. A right click asks for its menu.
     pub(super) fn pane_pressed(
         &mut self,
@@ -170,17 +195,11 @@ impl MergeView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let scroll = &self.panes[pane.index()].scroll;
-        // Every press in the window comes by here.
-        let bounds = scroll.bounds();
-        if !(bounds.top()..bounds.bottom()).contains(&event.position.y)
-            || !(bounds.left()..bounds.right()).contains(&event.position.x)
-        {
+        // The strip below the text has the scrollbar.
+        if event.position.y >= self.panes[pane.index()].scroll.bounds().bottom() {
             return;
         }
-        let y = event.position.y - bounds.top() - scroll.offset().y;
-        let reach = self.line_height(cx) / 2.0;
-        let pressed = self.placement.change_at(pane, y.max(px(0.0)), reach);
+        let pressed = self.change_under(pane, event.position, cx);
         // A press beside every change leaves the selection to the keys.
         if pressed.is_some() && self.selected != pressed {
             self.selected = pressed;

@@ -6,6 +6,7 @@ use gpui::{
 };
 use rustc_hash::FxHashMap;
 
+mod base;
 mod deciding;
 mod highlighting;
 mod reopening;
@@ -74,6 +75,7 @@ impl<'a> Merging<'a> {
                     line_numbers: true,
                     tab_size: 4,
                     auto_advance: true,
+                    base_pane: false,
                 },
                 cx,
             );

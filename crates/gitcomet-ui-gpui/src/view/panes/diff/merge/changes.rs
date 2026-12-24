@@ -1,7 +1,7 @@
 //! Deciding changes, and keeping the decisions with what is typed and undone
 //! in the result.
 
-use super::pane::PaneGap;
+use super::pane::{GapKind, PaneGap};
 use super::syntax::TextEdit;
 use super::{MergeEvent, MergeView, Pane};
 use crate::kit::{RowGap, TextInput, UndoCompanion};
@@ -136,19 +136,29 @@ impl MergeView {
     /// Place everything anew that stands beside or between the lines.
     pub(super) fn lines_moved(&mut self, cx: &mut Context<Self>) {
         self.revision = self.revision.wrapping_add(1);
+        self.drop_needless_base_card(cx);
         let input = self.input(Pane::Result).clone();
         let result = input.read(cx).text_snapshot().rope();
         let line_height = self.line_height(cx);
-        let mut gaps = Vec::new();
-        let mut owners = Vec::new();
+        let mut placed = Vec::new();
         if let Some(document) = &self.document {
             for change in document.open_conflicts_without_text() {
                 if let Some(lines) = document.result_lines(change, &result) {
-                    gaps.push(RowGap::space(lines.start, line_height));
-                    owners.push(PaneGap::EmptyConflict { change });
+                    let kind = GapKind::EmptyConflict;
+                    let gap = RowGap::space(lines.start, line_height);
+                    placed.push((PaneGap { change, kind }, gap));
                 }
             }
+            if let Some((change, height)) = self.base_card_place(cx)
+                && let Some(lines) = document.result_lines(change, &result)
+            {
+                let kind = GapKind::BaseCard;
+                let owner = PaneGap { change, kind };
+                let at = placed.partition_point(|(other, _)| *other < owner);
+                placed.insert(at, (owner, RowGap::space(lines.end, height)));
+            }
         }
+        let (owners, gaps): (Vec<_>, Vec<_>) = placed.into_iter().unzip();
         input.update(cx, |input, cx| input.set_row_gaps(gaps, cx));
         self.panes[Pane::Result.index()].gaps = owners;
     }

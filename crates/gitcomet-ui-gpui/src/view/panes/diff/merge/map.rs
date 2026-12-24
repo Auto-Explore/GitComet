@@ -49,10 +49,9 @@ impl MergeView {
             return;
         };
         for index in 0..document.changes().len() {
-            let (Some(tone), Some(lines)) = (
-                Tone::of(document, index),
-                self.placement.change(pane, index),
-            ) else {
+            let (Some(tone), Some(lines)) =
+                (Tone::of(document, index), self.placement.rows(pane, index))
+            else {
                 continue;
             };
             if tone == Tone::Conflict {

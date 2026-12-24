@@ -84,6 +84,9 @@ impl MergeView {
         edit: Option<TextEdit>,
         cx: &mut Context<Self>,
     ) {
+        if !self.is_read(pane) {
+            return;
+        }
         let (text, revision) = self.text_and_revision(pane, cx);
         let language = self
             .language
@@ -121,6 +124,17 @@ impl MergeView {
         }
         self.parse_in_background(pane, language, text, cx);
         self.bind_highlights(pane, cx);
+    }
+
+    /// Whether anything of a pane's text can be on screen. The base is not
+    /// parsed before somebody wants to see it.
+    fn is_read(&self, pane: Pane) -> bool {
+        pane != Pane::Base
+            || self.shows_base_pane()
+            || self
+                .base_card
+                .as_ref()
+                .is_some_and(|card| card.text.is_some())
     }
 
     fn text_and_revision(&self, pane: Pane, cx: &gpui::App) -> (Rope, TextRevision) {
@@ -195,6 +209,9 @@ impl MergeView {
 
     /// Give the editor of `pane` its colours as they are now.
     pub(super) fn bind_highlights(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        if !self.is_read(pane) {
+            return;
+        }
         let theme = self.theme;
         let (text, _) = self.text_and_revision(pane, cx);
         let length = text.len();
@@ -228,8 +245,13 @@ impl MergeView {
             || 0,
             || false,
         );
+        let key = next_id();
+        let card = self.base_card.as_ref().filter(|_| pane == Pane::Base);
+        if let Some(text) = card.and_then(|card| card.text.as_ref()) {
+            text.colour(key, provider.clone(), cx);
+        }
         self.panes[pane.index()].input.update(cx, |input, cx| {
-            input.set_highlight_provider_with_key(next_id(), provider, length, cx);
+            input.set_highlight_provider_with_key(key, provider, length, cx);
         });
     }
 }

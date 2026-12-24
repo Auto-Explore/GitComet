@@ -66,6 +66,10 @@ pub(in crate::view) enum MergeMenuAction {
     /// Ask whether to drop the merge for what the file says.
     Reload,
     Set(crate::view::preferences::patch::MergeSetting),
+    /// Open or close the card with the base of a change.
+    ToggleBase {
+        change: usize,
+    },
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]

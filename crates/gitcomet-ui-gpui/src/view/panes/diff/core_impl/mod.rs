@@ -1021,6 +1021,7 @@ impl DiffRenderer {
         match setting {
             MergeSetting::AutoAdvance(on) => next.auto_advance = on,
             MergeSetting::ShowLineNumbers(on) => next.show_line_numbers = on,
+            MergeSetting::ShowBase(on) => next.show_base = on,
         }
         if std::mem::replace(&mut self.merge_tool, next) == next {
             return;

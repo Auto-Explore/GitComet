@@ -10,9 +10,8 @@ use super::searching::MergeSearch;
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
 use crate::view::conflict_resolver::ConflictStageSafetyCheck;
-use crate::view::conflict_resolver::document::{
-    MarkerStyle, MergeAction, MergeDocument, MergeInput,
-};
+use crate::view::conflict_resolver::document::{MarkerStyle, MergeAction, MergeDocument};
+use crate::view::preferences::patch::MergeSetting;
 use crate::view::{PopoverKind, rows};
 use gitcomet_core::conflict_session::ConflictSession;
 use gitcomet_state::model::{ConflictFile, Loadable};
@@ -130,6 +129,9 @@ impl DiffRenderer {
         }
         match *event {
             MergeEvent::Changed => self.merge_changed(cx),
+            MergeEvent::HideBasePane => {
+                self.change_merge_setting(MergeSetting::ShowBase(false), cx);
+            }
             MergeEvent::Menu {
                 pane,
                 change,
@@ -172,6 +174,7 @@ impl DiffRenderer {
             line_numbers: self.merge_tool.show_line_numbers,
             tab_size: self.display_tab_width,
             auto_advance: self.merge_tool.auto_advance,
+            base_pane: self.merge_tool.show_base,
         };
         let names = self.merge_side_names();
         let handles: Vec<FocusHandle> = view.update(cx, |view, cx| {
@@ -250,8 +253,8 @@ impl DiffRenderer {
     /// Whether the open merge knows what the file said before both sides
     /// changed it.
     pub(in crate::view) fn merge_has_base(&self, cx: &App) -> bool {
-        let document = self.merge_view().and_then(|view| view.read(cx).document());
-        document.is_some_and(|document| document.inputs().text(MergeInput::Base).is_some())
+        self.merge_view()
+            .is_some_and(|view| view.read(cx).has_base())
     }
 
     pub(in crate::view) fn merge_step(&mut self, step: MergeStep, cx: &mut Context<Self>) {

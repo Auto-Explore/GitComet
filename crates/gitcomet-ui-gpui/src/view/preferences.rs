@@ -259,13 +259,15 @@ impl Default for SecurityPreferences {
     }
 }
 
-/// What the cog menu of the merge tool switches.
+/// What the merge tool remembers about how it is shown.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct MergeToolPreferences {
     /// Go on to the next open conflict once one is decided.
     pub(super) auto_advance: bool,
     /// Show line numbers beside every text.
     pub(super) show_line_numbers: bool,
+    /// Show the base in a pane of its own.
+    pub(super) show_base: bool,
 }
 
 impl Default for MergeToolPreferences {
@@ -273,6 +275,7 @@ impl Default for MergeToolPreferences {
         Self {
             auto_advance: true,
             show_line_numbers: true,
+            show_base: false,
         }
     }
 }
@@ -612,6 +615,7 @@ impl UiPreferences {
             merge_tool: MergeToolPreferences {
                 auto_advance: session.mergetool_auto_advance.unwrap_or(true),
                 show_line_numbers: session.mergetool_show_line_numbers.unwrap_or(true),
+                show_base: session.mergetool_show_base.unwrap_or(false),
             },
             history: HistoryPreferences {
                 branch_names: session

@@ -21,6 +21,9 @@ pub(super) struct Anchor {
 pub(super) struct Scrolling {
     /// The change to bring into view with the next frame.
     pub(super) reveal: Option<usize>,
+    /// Bring the card below it into view, also when the change is too high to
+    /// be seen with it.
+    pub(super) reveal_card: bool,
     /// The change to keep where it was, while everything is placed anew.
     pub(super) anchor: Option<Anchor>,
     /// The match that a search goes to.
@@ -61,11 +64,6 @@ impl Scrolling {
 }
 
 impl MergeView {
-    /// Which panes are on screen.
-    pub(super) fn shown_panes(&self) -> [bool; PANES] {
-        Pane::ALL.map(|pane| pane != Pane::Base)
-    }
-
     fn scroll_offsets(&self) -> [Point<Pixels>; PANES] {
         Pane::ALL.map(|pane| self.panes[pane.index()].scroll.offset())
     }
@@ -84,13 +82,7 @@ impl MergeView {
         }
         self.map.clone().autoscroll(self, window, cx);
         self.scroll_to_anchor();
-        let heights = shown.map(|shown| {
-            if shown {
-                self.pane_height(body)
-            } else {
-                px(0.0)
-            }
-        });
+        let heights = Pane::ALL.map(|pane| self.pane_height(pane, body, cx));
         self.scroll_to_sought(&heights, window, cx);
         let viewport: PerPane = heights.map(f64::from);
 
@@ -102,15 +94,20 @@ impl MergeView {
         let leader = self.scrolling.leader.unwrap_or(Pane::Result);
         let top_of = |pane: Pane| -f64::from(offsets[pane.index()].y);
 
-        let reveal = self
-            .scrolling
-            .reveal
-            .take()
-            .filter(|&change| !self.is_in_view(change, &viewport));
+        let to_card = std::mem::take(&mut self.scrolling.reveal_card);
+        let reveal = self.scrolling.reveal.take().filter(|&change| {
+            !(self.is_in_view(change, &viewport)
+                || to_card && self.is_card_in_view(change, &viewport))
+        });
         let margin = MARGIN_LINES * self.line_height(cx);
         let target = reveal.and_then(|change| {
             let start = self.placement.map().change_top(change)?;
-            let span = self.placement.change(Pane::Result, change)?;
+            let mut span = self.placement.change(Pane::Result, change)?;
+            if to_card {
+                // The end of the change will do when there is no room for all.
+                let room = heights[Pane::Result.index()] - 2.0 * margin;
+                span.start = span.start.max(span.end - room);
+            }
             Some((start, f64::from(span.start)..f64::from(span.end)))
         });
 
@@ -207,6 +204,17 @@ impl MergeView {
             (span.start - margin).max(px(0.0)) >= top
                 && (span.end + margin).min(lines.height()) <= bottom
         })
+    }
+
+    /// Whether the card below a change can be seen as a whole.
+    fn is_card_in_view(&self, change: usize, viewport: &PerPane) -> bool {
+        let pane = Pane::Result;
+        let top = -self.panes[pane.index()].scroll.offset().y;
+        let bottom = top + px(viewport[pane.index()] as f32);
+        let span = self.placement.change(pane, change);
+        let rows = self.placement.rows(pane, change);
+        span.zip(rows)
+            .is_some_and(|(span, rows)| rows.end >= top && span.end <= bottom)
     }
 
     /// Scroll the result with a wheel that turns beside the panes.

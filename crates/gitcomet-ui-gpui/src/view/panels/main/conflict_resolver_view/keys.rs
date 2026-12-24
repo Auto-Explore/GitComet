@@ -41,6 +41,16 @@ impl DiffRenderer {
         self.merge_view().filter(|_| !is_hidden)
     }
 
+    /// Close the card with the base of a change. Returns whether one was open.
+    pub(in crate::view::panels::main) fn close_merge_base_card(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.merge_on_screen()
+            .cloned()
+            .is_some_and(|view| view.update(cx, |view, cx| view.close_base_card(cx)))
+    }
+
     /// Whether the keyboard writes into the result of the merge on screen.
     pub(in crate::view::panels::main) fn is_typing_in_merge(
         &self,
@@ -64,6 +74,9 @@ impl DiffRenderer {
             return false;
         }
         let (key, mods) = (keystroke.key.as_str(), keystroke.modifiers);
+        if key == "escape" && !mods.modified() {
+            return self.close_merge_base_card(cx);
+        }
         if is_command(mods) {
             if let Some(action) = action_for_digit(key) {
                 if self.merge_on_screen().is_none() {

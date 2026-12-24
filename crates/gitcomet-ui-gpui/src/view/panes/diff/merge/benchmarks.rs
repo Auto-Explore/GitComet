@@ -51,6 +51,7 @@ impl MergeToolFixture {
                 line_numbers: true,
                 tab_size: 4,
                 auto_advance: true,
+                base_pane: false,
             };
             view.show_as(display, cx);
             view

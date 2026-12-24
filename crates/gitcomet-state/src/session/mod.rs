@@ -83,6 +83,7 @@ macro_rules! settings_struct {
             pub mergetool_auto_advance: Option<bool>,
             pub mergetool_collapse_unchanged: Option<bool>,
             pub mergetool_show_line_numbers: Option<bool>,
+            pub mergetool_show_base: Option<bool>,
             pub change_tracking_height: Option<u32>,
             pub untracked_height: Option<u32>,
             pub history_branch_names: Option<String>,
@@ -356,6 +357,8 @@ pub(crate) struct UiSessionFile {
     mergetool_collapse_unchanged: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     mergetool_show_line_numbers: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    mergetool_show_base: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     change_tracking_height: Option<u32>,
     #[serde(default, deserialize_with = "lenient")]
@@ -671,6 +674,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         mergetool_auto_advance: file.mergetool_auto_advance,
         mergetool_collapse_unchanged: file.mergetool_collapse_unchanged,
         mergetool_show_line_numbers: file.mergetool_show_line_numbers,
+        mergetool_show_base: file.mergetool_show_base,
         change_tracking_height: layout
             .change_tracking_height
             .or(file.change_tracking_height),

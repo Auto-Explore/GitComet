@@ -1,10 +1,13 @@
 //! What is drawn behind the texts: the rows of every change, the line numbers,
 //! and the connectors between the panes.
 
+use super::layout::PaneRow;
 use super::tones::Tone;
 use super::{MergeView, Pane};
+use crate::kit::LineGeometry;
 use crate::theme::AppTheme;
-use crate::view::conflict_resolver::document::{MergeSide, SideState};
+use crate::view::components::Scrollbar;
+use crate::view::conflict_resolver::document::{InputText, MergeSide, SideState};
 use gpui::{
     App, Bounds, ContentMask, PaintQuad, PathBuilder, Pixels, Point, Rgba, ShapedLine,
     SharedString, TextAlign, TextRun, Window, checkerboard, point, px, size,
@@ -57,17 +60,82 @@ impl Band {
 #[derive(Clone)]
 pub(super) struct Numbers {
     pub(super) width: Pixels,
-    pub(super) font_family: SharedString,
+    /// The space between a number and its text.
+    padding: Pixels,
+    font_family: SharedString,
+    color: Rgba,
 }
 
-/// Everything behind the texts, in window coordinates.
+/// A line number, and where it goes.
+type PlacedNumber = (Point<Pixels>, ShapedLine);
+
+impl Numbers {
+    pub(super) fn font_family(&self) -> SharedString {
+        self.font_family.clone()
+    }
+
+    /// The numbers of the first `count` lines of a text that are in `view`.
+    /// `origin` is where the column and the text start in the window, and
+    /// `first` how many lines the file has above them.
+    pub(super) fn shape(
+        &self,
+        lines: &LineGeometry,
+        count: usize,
+        first: usize,
+        view: &Range<Pixels>,
+        origin: Point<Pixels>,
+        window: &mut Window,
+        cx: &App,
+    ) -> Vec<PlacedNumber> {
+        if self.width <= px(0.0) {
+            return Vec::new();
+        }
+        let font = gpui::font(self.font_family.clone());
+        let font_size = crate::appearance::editor_size(window, cx);
+        let mut above = None;
+        let mut shaped = Vec::new();
+        for line in lines.line_at(view.start)..count.min(lines.line_at(view.end) + 1) {
+            let top = lines.line_top(line);
+            // The lines of a fold are all where the fold is.
+            if above == Some(top) || lines.line_bottom(line) == top {
+                continue;
+            }
+            above = Some(top);
+            let text: SharedString = (first + line + 1).to_string().into();
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: self.color.into_color(),
+                ..Default::default()
+            };
+            let number = window.text_system().shape_line(text, font_size, &[run]);
+            let left = origin.x + self.width - self.padding - number.width;
+            shaped.push((point(left, origin.y + top), number));
+        }
+        shaped
+    }
+}
+
+pub(super) fn paint_numbers(
+    numbers: Vec<PlacedNumber>,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    for (origin, number) in numbers {
+        let _ = number.paint(origin, line_height, TextAlign::Left, None, window, cx);
+    }
+}
+
+/// Everything behind the texts of one row of panes, in window coordinates.
 #[derive(Default)]
 struct Backdrop {
+    frame: Bounds<Pixels>,
     /// The pane that can be typed in.
-    editable: Bounds<Pixels>,
+    editable: Option<Bounds<Pixels>>,
     bands: Vec<Band>,
     selection: Vec<Bounds<Pixels>>,
-    numbers: Vec<(Point<Pixels>, ShapedLine)>,
+    numbers: Vec<PlacedNumber>,
 }
 
 impl Backdrop {
@@ -106,8 +174,7 @@ impl MergeView {
                 };
                 origin.includes(side).then(|| mark(is_open(side)))
             }
-            Pane::Result => Some(mark(!decision.is_resolved())),
-            Pane::Base => Some(Mark::Decided),
+            Pane::Result | Pane::Base => Some(mark(!decision.is_resolved())),
         }
     }
 
@@ -125,33 +192,54 @@ impl MergeView {
     }
 
     fn change_rows(&self, pane: Pane, change: usize) -> Option<(Pixels, Pixels)> {
-        let span = self.placement.change(pane, change)?;
+        let span = self.placement.rows(pane, change)?;
         Some((
             self.window_y(pane, span.start),
             self.window_y(pane, span.end),
         ))
     }
 
+    pub(super) fn numbers(&self, cx: &mut App) -> Numbers {
+        let scale = crate::ui_scale::UiScale::current(cx);
+        let is_shown = self.display.is_none_or(|display| display.line_numbers);
+        let lines = Pane::ALL
+            .into_iter()
+            .map(|pane| self.input(pane).read(cx).text_snapshot().line_count())
+            .max();
+        Numbers {
+            width: crate::view::documents::editor::gutter_width(
+                lines.unwrap_or(1),
+                is_shown,
+                scale,
+            ),
+            padding: scale.px(8.0),
+            font_family: crate::font_preferences::current_editor_font_family(cx).into(),
+            color: self.theme.colors.editor.line_number,
+        }
+    }
+
     fn backdrop(
         &self,
-        body: Bounds<Pixels>,
+        row: &PaneRow,
         numbers: &Numbers,
         window: &mut Window,
         cx: &App,
     ) -> Backdrop {
-        let mut backdrop = Backdrop::default();
+        let mut backdrop = Backdrop {
+            frame: self.row_frame(row, numbers),
+            ..Default::default()
+        };
         let Some(document) = &self.document else {
             return backdrop;
         };
-        for pane in Pane::ALL {
-            if !self.placement.is_shown(pane) {
-                continue;
-            }
+        for &pane in row.panes {
             let bounds = self.panes[pane.index()].scroll.bounds();
             let (left, right) = (bounds.left() - numbers.width, bounds.right());
             if pane == Pane::Result {
-                backdrop.editable =
-                    Bounds::from_corners(point(left, body.top()), point(right, body.bottom()));
+                backdrop.editable = Some(Bounds::from_corners(
+                    point(left, backdrop.frame.top()),
+                    point(right, backdrop.frame.bottom()),
+                ));
             }
             let first = backdrop.bands.len();
             for change in self.placement.changes_in(pane, &self.text_in_view(pane)) {
@@ -183,10 +271,21 @@ impl MergeView {
                         .push(Bounds::new(point(left, top), size(SELECTION_WIDTH, height)));
                 }
             }
-            self.shape_numbers(pane, left, numbers, &mut backdrop, window, cx);
+            if let Some(lines) = self.placement.lines(pane) {
+                // Nobody can type below the final newline of a side.
+                let text = pane.input().map(|input| document.inputs().text(input));
+                let count = match text {
+                    Some(text) => text.map_or(0, InputText::line_count),
+                    None => lines.line_count(),
+                };
+                let origin = point(left, self.window_y(pane, px(0.0)));
+                let view = self.text_in_view(pane);
+                let shaped = numbers.shape(lines, count, 0, &view, origin, window, cx);
+                backdrop.numbers.extend(shaped);
+            }
         }
-        for (left, right) in [(Pane::Local, Pane::Result), (Pane::Result, Pane::Remote)] {
-            self.join(left, right, numbers.width, &mut backdrop);
+        for beside in row.panes.windows(2) {
+            self.join(beside[0], beside[1], numbers.width, &mut backdrop);
         }
         backdrop
     }
@@ -232,78 +331,41 @@ impl MergeView {
         }
     }
 
-    fn shape_numbers(
-        &self,
-        pane: Pane,
-        left: Pixels,
-        numbers: &Numbers,
-        backdrop: &mut Backdrop,
-        window: &mut Window,
-        cx: &App,
-    ) {
-        let width = numbers.width;
-        let Some(lines) = self.placement.lines(pane).filter(|_| width > px(0.0)) else {
-            return;
-        };
-        let color = self.theme.colors.editor.line_number;
-        let font = gpui::font(numbers.font_family.clone());
-        let font_size = crate::appearance::editor_size(window, cx);
-        let view = self.text_in_view(pane);
-        let padding = self.number_padding(cx);
-        let input = pane.input().zip(self.document.as_ref());
-        // Nobody can type below the final newline of a side.
-        let count = input.map_or(lines.line_count(), |(input, document)| {
-            let text = document.inputs().text(input);
-            text.map_or(0, |text| text.line_count())
-        });
-        let mut above = None;
-        for line in lines.line_at(view.start)..count.min(lines.line_at(view.end) + 1) {
-            let top = lines.line_top(line);
-            // The lines of a fold are all where the fold is.
-            if above == Some(top) || lines.line_bottom(line) == top {
-                continue;
-            }
-            above = Some(top);
-            let text: SharedString = (line + 1).to_string().into();
-            let run = TextRun {
-                len: text.len(),
-                font: font.clone(),
-                color: color.into_color(),
-                ..Default::default()
-            };
-            let number = window.text_system().shape_line(text, font_size, &[run]);
-            let origin = point(
-                left + width - padding - number.width,
-                self.window_y(pane, top),
-            );
-            backdrop.numbers.push((origin, number));
-        }
-    }
-
     /// Draw everything that belongs behind the texts.
     pub(super) fn paint_backdrop(
         &self,
-        body: Bounds<Pixels>,
         numbers: &Numbers,
         window: &mut Window,
         cx: &App,
     ) -> impl FnOnce(&mut Window, &mut App) + use<> {
-        let backdrop = self.backdrop(body, numbers, window, cx);
+        let backdrops: Vec<_> = self
+            .pane_rows()
+            .iter()
+            .map(|row| self.backdrop(row, numbers, window, cx))
+            .collect();
         let theme = self.theme;
         let line_height = self.line_height(cx);
         move |window, cx| {
-            window.with_content_mask(Some(clip_to(body)), |window| {
-                paint_editable(backdrop.editable, theme, window);
-                for band in &backdrop.bands {
-                    paint_band(band, theme, window);
-                }
-                for bounds in backdrop.selection {
-                    window.paint_quad(PaintQuad::new(bounds).background(theme.colors.accent.solid));
-                }
-                for (origin, number) in backdrop.numbers {
-                    let _ = number.paint(origin, line_height, TextAlign::Left, None, window, cx);
-                }
-            });
+            for backdrop in backdrops {
+                window.with_content_mask(Some(clip_to(backdrop.frame)), |window| {
+                    if let Some(bounds) = backdrop.editable {
+                        paint_editable(bounds, theme, window);
+                    }
+                    for band in &backdrop.bands {
+                        paint_band(band, theme, window);
+                    }
+                    for bounds in backdrop.selection {
+                        let color = theme.colors.accent.solid;
+                        window.paint_quad(PaintQuad::new(bounds).background(color));
+                    }
+                });
+                // They end where the texts do, above the scrollbars.
+                let mut texts = backdrop.frame;
+                texts.size.height -= Scrollbar::gutter();
+                window.with_content_mask(Some(clip_to(texts)), |window| {
+                    paint_numbers(backdrop.numbers, line_height, window, cx);
+                });
+            }
         }
     }
 }

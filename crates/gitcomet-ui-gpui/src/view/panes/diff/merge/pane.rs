@@ -62,19 +62,20 @@ impl Pane {
     }
 }
 
-/// What a pane keeps space for between two of its lines.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PaneGap {
-    /// The row that stands for an undecided conflict without text.
-    EmptyConflict { change: usize },
+/// What a pane keeps space for between two of its lines, in the order of the
+/// changes.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct PaneGap {
+    pub(super) change: usize,
+    pub(super) kind: GapKind,
 }
 
-impl PaneGap {
-    pub(super) fn change(self) -> usize {
-        match self {
-            Self::EmptyConflict { change } => change,
-        }
-    }
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum GapKind {
+    /// The row that stands for an undecided conflict without text.
+    EmptyConflict,
+    /// The card below a change that shows its base.
+    BaseCard,
 }
 
 pub(super) struct MergePane {
@@ -86,38 +87,45 @@ pub(super) struct MergePane {
 }
 
 impl MergePane {
-    /// The row gap that stands for a change without text.
-    pub(super) fn row_of(&self, change: usize) -> Option<usize> {
-        self.gaps
-            .binary_search_by_key(&change, |gap| gap.change())
-            .ok()
-    }
-
     pub(super) fn new(pane: Pane, cx: &mut Context<MergeView>) -> Self {
         let scroll = ScrollHandle::new();
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new(
-                TextInputOptions {
-                    multiline: true,
-                    read_only: pane != Pane::Result,
-                    chrome: TextInputChrome::None,
-                    tab: TextInputTab::Insert,
-                    ..Default::default()
-                },
-                cx,
-            );
-            // The panes have menus of their own.
-            input.set_suppress_right_click(true);
-            input.set_content_width_layout(true);
-            input.set_vertical_scroll_handle(Some(scroll.clone()));
-            input.set_editor_font(cx);
-            input
-        });
         Self {
-            input,
+            input: editor(pane != Pane::Result, &scroll, cx),
             scroll,
             syntax: PaneSyntax::default(),
             gaps: Vec::new(),
         }
     }
+
+    /// The row gap of a change, if the editor has one of this kind there.
+    pub(super) fn gap(&self, change: usize, kind: GapKind) -> Option<usize> {
+        self.gaps.binary_search(&PaneGap { change, kind }).ok()
+    }
+}
+
+/// An editor that shows a text as wide and as high as it is, for a place that
+/// scrolls it with `scroll`.
+pub(super) fn editor(
+    read_only: bool,
+    scroll: &ScrollHandle,
+    cx: &mut Context<MergeView>,
+) -> Entity<TextInput> {
+    cx.new(|cx| {
+        let mut input = TextInput::new(
+            TextInputOptions {
+                multiline: true,
+                read_only,
+                chrome: TextInputChrome::None,
+                tab: TextInputTab::Insert,
+                ..Default::default()
+            },
+            cx,
+        );
+        // The panes have menus of their own.
+        input.set_suppress_right_click(true);
+        input.set_content_width_layout(true);
+        input.set_vertical_scroll_handle(Some(scroll.clone()));
+        input.set_editor_font(cx);
+        input
+    })
 }

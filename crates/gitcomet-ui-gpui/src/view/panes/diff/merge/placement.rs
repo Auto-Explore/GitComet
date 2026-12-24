@@ -1,5 +1,6 @@
 //! Where the lines and the changes are in every pane.
 
+use super::pane::GapKind;
 use super::scroll_map::{ChangeSpan, PANES, PerPane, ScrollMap, ScrollPositions};
 use super::{MergeView, Pane};
 use crate::kit::LineGeometry;
@@ -22,6 +23,9 @@ pub(super) struct Placement {
     key: Option<PlacementKey>,
     lines: [Option<LineGeometry>; PANES],
     changes: Vec<ChangeSpan>,
+    /// The change of the result that has a card below it, and how high that is
+    /// with the space around it.
+    card: Option<(usize, Pixels)>,
     map: ScrollMap,
     viewport: PerPane,
     positions: ScrollPositions,
@@ -50,11 +54,21 @@ impl Placement {
         &self.positions
     }
 
-    /// Where a change is in a pane.
+    /// Where a change is in a pane, with the card below it.
     pub(super) fn change(&self, pane: Pane, index: usize) -> Option<Range<Pixels>> {
         let span = self.changes.get(index)?;
         let pane = pane.index();
         Some(px(span.top[pane] as f32)..px(span.bottom[pane] as f32))
+    }
+
+    /// Where the rows of a change are in a pane.
+    pub(super) fn rows(&self, pane: Pane, index: usize) -> Option<Range<Pixels>> {
+        let span = self.change(pane, index)?;
+        let card = self
+            .card
+            .filter(|(change, _)| *change == index && pane == Pane::Result)
+            .map_or(px(0.0), |(_, height)| height);
+        Some(span.start..span.end - card)
     }
 
     /// The changes with a part inside `view` of a pane, or on its edge.
@@ -149,10 +163,17 @@ impl MergeView {
             }
         }
         let map = ScrollMap::new(&changes, end, shown, f64::from(line_height));
+        let result = &self.panes[Pane::Result.index()];
+        let card = self.base_card.as_ref().and_then(|card| {
+            let gap = result.gap(card.change, GapKind::BaseCard)?;
+            let span = lines[Pane::Result.index()].as_ref()?.gap_span(gap)?;
+            Some((card.change, span.end - span.start))
+        });
         self.placement = Placement {
             key: Some(key),
             lines,
             changes,
+            card,
             map,
             ..Placement::default()
         };
@@ -160,7 +181,7 @@ impl MergeView {
     }
 
     /// The height a change takes in a pane: its lines, or the row that stands
-    /// for them.
+    /// for them, and the card below.
     fn change_span(
         &self,
         pane: Pane,
@@ -168,12 +189,24 @@ impl MergeView {
         own: &Range<usize>,
         lines: &LineGeometry,
     ) -> Range<Pixels> {
+        let gap = |kind| {
+            let gap = self.panes[pane.index()].gap(index, kind)?;
+            lines.gap_span(gap)
+        };
+        let mut span = lines.lines_span(own);
         if own.is_empty()
-            && let Some(row) = self.panes[pane.index()].row_of(index)
-            && let Some(span) = lines.gap_span(row)
+            && let Some(row) = gap(GapKind::EmptyConflict)
         {
-            return span;
+            span = row;
         }
-        lines.lines_span(own)
+        if let Some(card) = gap(GapKind::BaseCard) {
+            let start = if span.is_empty() {
+                card.start
+            } else {
+                span.start
+            };
+            span = start..card.end;
+        }
+        span
     }
 }

@@ -110,6 +110,7 @@ mod tests {
             let preferences = MergeToolPreferences {
                 auto_advance: on,
                 show_line_numbers: on,
+                ..Default::default()
             };
             let model = model_for_mergetool_settings(preferences, on, on);
             let (is_checked, action) = entry(&model, "Auto-advance to next unresolved after pick");

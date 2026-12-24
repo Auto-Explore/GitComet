@@ -9,6 +9,7 @@ use gitcomet_state::model::{ConflictFileLoadMode, RepoId, RepoState};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use std::path::{Path, PathBuf};
 
+mod base;
 mod loading;
 mod marker_map;
 mod previews;
