@@ -3,13 +3,24 @@ use gitcomet_tree_sitter_alloc::{
     install_tracking_allocator as install_tree_sitter_tracking_allocator_impl,
     measure_allocations as measure_tree_sitter_allocations,
 };
+#[cfg(not(test))]
 use rustfs_mimalloc::MiMalloc;
 use serde_json::{Map, Value, json};
 use stats_alloc::{Region, Stats, StatsAlloc};
 
+#[cfg(not(test))]
 pub type PerfTrackingAllocator = StatsAlloc<MiMalloc>;
 
+#[cfg(not(test))]
 pub static TRACKING_MIMALLOC: PerfTrackingAllocator = StatsAlloc::new(MiMalloc);
+
+/// Test builds compile mimalloc without optimisation, which makes it slower
+/// than the system allocator.
+#[cfg(test)]
+pub type PerfTrackingAllocator = StatsAlloc<std::alloc::System>;
+
+#[cfg(test)]
+pub static TRACKING_MIMALLOC: PerfTrackingAllocator = StatsAlloc::new(std::alloc::System);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PerfAllocMetrics {

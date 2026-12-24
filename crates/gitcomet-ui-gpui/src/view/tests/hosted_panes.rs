@@ -288,12 +288,10 @@ fn publish(
                 .update(cx, |model, cx| model.set_state(state, cx))
         });
     });
-    for _ in 0..3 {
-        cx.update(|window, app| {
-            let _ = window.draw(app);
-        });
-        cx.run_until_parked();
-    }
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    cx.run_until_parked();
 }
 
 /// Hands the store's state to the window until `ready` holds for it.
