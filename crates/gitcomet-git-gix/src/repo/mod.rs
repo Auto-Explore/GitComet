@@ -1174,8 +1174,9 @@ impl GitRepository for GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::UncommittedLineStats> {
+        let operation = self.operation_lease()?;
+        self.require_leased_working_tree(&operation)?;
         cancellation.check_cancelled()?;
-        let _operation = self.working_tree_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
         if let Some(stats) = self.agent_stats(None, cancellation)? {
             return Ok(stats);
@@ -1188,8 +1189,9 @@ impl GitRepository for GixRepo {
         status: &RepoStatus,
         cancellation: &CancellationToken,
     ) -> Result<gitcomet_core::domain::UncommittedLineStats> {
+        let operation = self.operation_lease()?;
+        self.require_leased_working_tree(&operation)?;
         cancellation.check_cancelled()?;
-        let _operation = self.working_tree_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
         if let Some(stats) = self.agent_stats(Some(status), cancellation)? {
             return Ok(stats);
@@ -2310,13 +2312,16 @@ impl GitRepository for GixRepo {
     }
 
     fn blame_file(&self, path: &Path, rev: Option<&str>) -> Result<Vec<BlameLine>> {
+        let _operation = self.operation_lease()?;
         let source = gitcomet_core::domain::BlameSource::Revision(rev.map(str::to_owned));
-        self.blame_cancellable(path, &source, &CancellationToken::new())
+        self.blame_source_impl(path, &source, &CancellationToken::new())
     }
 
     fn blame_worktree_file(&self, path: &Path, area: DiffArea) -> Result<Vec<BlameLine>> {
+        let operation = self.operation_lease()?;
+        self.require_leased_working_tree(&operation)?;
         let source = gitcomet_core::domain::BlameSource::WorkingTree(area);
-        self.blame_cancellable(path, &source, &CancellationToken::new())
+        self.blame_source_impl(path, &source, &CancellationToken::new())
     }
 
     fn blame_cancellable(
@@ -2325,29 +2330,11 @@ impl GitRepository for GixRepo {
         source: &gitcomet_core::domain::BlameSource,
         cancellation: &CancellationToken,
     ) -> Result<Vec<BlameLine>> {
-        use gitcomet_core::domain::BlameSource;
-        let combined;
-        let cancel = if let Some(op) = gitcomet_core::git_operation::current() {
-            combined = op.cancellation().clone().with_parent(cancellation.clone());
-            &combined
-        } else {
-            cancellation
-        };
-        cancel.check_cancelled()?;
-        let _operation = match source {
-            BlameSource::Revision(_) => self.operation_lease()?,
-            BlameSource::WorkingTree(_) => self.working_tree_lease()?,
-        };
-        let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
-        if let Some(lines) = self.agent_blame(path, source, cancel)? {
-            return Ok(lines);
+        let operation = self.operation_lease()?;
+        if matches!(source, gitcomet_core::domain::BlameSource::WorkingTree(_)) {
+            self.require_leased_working_tree(&operation)?;
         }
-        let result = match source {
-            BlameSource::Revision(rev) => self.blame_file_impl(path, rev.as_deref()),
-            BlameSource::WorkingTree(area) => self.blame_worktree_file_impl(path, *area),
-        };
-        cancel.check_cancelled()?;
-        result
+        self.blame_source_impl(path, source, cancellation)
     }
 
     fn resolve_file_path_at_commit(
