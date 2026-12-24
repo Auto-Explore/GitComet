@@ -10,6 +10,7 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use std::path::{Path, PathBuf};
 
 mod base;
+mod conflict_list;
 mod loading;
 mod marker_map;
 mod previews;

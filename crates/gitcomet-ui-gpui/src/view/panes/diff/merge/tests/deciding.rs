@@ -161,6 +161,58 @@ fn a_press_on_a_change_selects_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_caret_and_the_selected_change_go_together(cx: &mut TestAppContext) {
+    let text = |name: &str| numbered(30, |at| (at % 10 == 5).then(|| format!("{name} {at}\n")));
+    let mut merging = Merging::open(cx, &text("base"), &text("local"), &text("remote"));
+    let caret_line = |merging: &mut Merging<'_>| {
+        merging.read(|view, cx| {
+            let input = view.input(Pane::Result).read(cx);
+            input.text()[..input.cursor_offset()].matches('\n').count()
+        })
+    };
+    let selected = |merging: &mut Merging<'_>| merging.read(|view, _| view.selected());
+    assert_eq!(caret_line(&mut merging), 5);
+
+    // Whoever types goes on at the change that a key or a button went to.
+    let at = merging.line(Pane::Result, 0);
+    merging.cx.simulate_click(at, Modifiers::default());
+    assert_eq!(caret_line(&mut merging), 0);
+    merging.update(|view, cx| view.step(MergeStep::NextConflict, cx));
+    assert_eq!(caret_line(&mut merging), 15);
+
+    // The keys decide the change that the caret was moved to.
+    merging.keys(&["down"; 9].join(" "));
+    assert_eq!(selected(&mut merging), Some(1), "none is there yet");
+    merging.keys("down end");
+    assert_eq!(selected(&mut merging), Some(2));
+    merging.keys("down");
+    assert_eq!(selected(&mut merging), Some(2), "none is there");
+    merging.keys(&["up"; 11].join(" "));
+    assert_eq!(selected(&mut merging), Some(1));
+
+    // A decision above the caret moves its text, not the caret.
+    merging.update(|view, cx| {
+        let display = view.display.unwrap();
+        let auto_advance = false;
+        view.show_as(
+            MergeDisplay {
+                auto_advance,
+                ..display
+            },
+            cx,
+        );
+    });
+    merging.click("merge_take_local_0");
+    merging.click("merge_take_remote_0");
+    assert_eq!(caret_line(&mut merging), 16);
+    assert_eq!(selected(&mut merging), Some(0));
+
+    // And the keyboard is still there.
+    merging.typing("x");
+    assert!(merging.result().contains("base 15x\n"));
+}
+
+#[gpui::test]
 fn a_change_of_one_side_can_be_taken_back(cx: &mut TestAppContext) {
     let mut merging = Merging::open(cx, "a\nb\nc\n", "a\nB\nc\n", "a\nb\nc\n");
     assert_eq!(merging.result(), "a\nB\nc\n");

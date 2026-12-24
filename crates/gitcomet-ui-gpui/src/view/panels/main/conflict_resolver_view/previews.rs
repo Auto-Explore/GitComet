@@ -5,6 +5,38 @@ use super::super::*;
 use super::scaled_panel_header_height;
 
 impl DiffRenderer {
+    /// Show the texts of the conflict, or how people read them.
+    pub(super) fn show_conflict_as(
+        &mut self,
+        mode: ConflictResolverPreviewMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.conflict_resolver.resolver_preview_mode = mode;
+        if mode == ConflictResolverPreviewMode::Preview {
+            // It needs the sides, not only what is on disk.
+            let _ = self
+                .request_conflict_file_load_mode(gitcomet_state::model::ConflictFileLoadMode::Full);
+        }
+        // The rendered rows are other rows than those of the texts.
+        self.diff_search_recompute_matches();
+        cx.notify();
+    }
+
+    /// Go to a change of the merge, also from the preview of its file.
+    pub(in crate::view) fn show_merge_change(
+        &mut self,
+        change: usize,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(merge) = self.merge_view().cloned() else {
+            return;
+        };
+        if self.is_conflict_rendered_preview_active() {
+            self.show_conflict_as(ConflictResolverPreviewMode::Text, cx);
+        }
+        merge.update(cx, |merge, cx| merge.show_change(change, cx));
+    }
+
     pub(super) fn render_conflict_resolver_svg_preview(
         &mut self,
         theme: AppTheme,

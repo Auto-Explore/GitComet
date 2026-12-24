@@ -202,7 +202,8 @@ fn repo_for_popover<'a>(
         | PopoverKind::CloseGuardConfirm(_)
         | PopoverKind::CloseDeletesConfirm
         | PopoverKind::UnsavedFileEditsConfirm(_)
-        | PopoverKind::MergeMenu { .. } => {
+        | PopoverKind::MergeMenu { .. }
+        | PopoverKind::MergeConflicts => {
             binding.map(|binding| binding.repo_id).or(state.active_repo)
         }
 
@@ -348,6 +349,14 @@ fn hash_file_picker(
     diff.diff_target_rev.hash(hasher);
 }
 
+fn hash_folder_changes(repo: &RepoState, hasher: &mut impl Hasher) {
+    history_rewrite_disabled_reason(repo).hash(hasher);
+    repo.history_state.commit_details_rev.hash(hasher);
+    repo.history_state.range_files_rev.hash(hasher);
+    repo.worktree_status_cache_rev().hash(hasher);
+    repo.staged_status_cache_rev().hash(hasher);
+}
+
 fn hash_worktree_status(repo: &RepoState, hasher: &mut impl Hasher) {
     // Both the worktree list and the last status scan determine whether removal is safe.
     repo.worktrees_rev.hash(hasher);
@@ -389,13 +398,7 @@ fn hash_repo_for_popover<H: Hasher>(
 
         // File counts come from the lists' files, and Apply follows the busy
         // state. Collapse state is view-local and only changes by closing it.
-        PopoverKind::DiscardFolderChangesConfirm { .. } => {
-            history_rewrite_disabled_reason(repo).hash(hasher);
-            repo.history_state.commit_details_rev.hash(hasher);
-            repo.history_state.range_files_rev.hash(hasher);
-            repo.worktree_status_cache_rev().hash(hasher);
-            repo.staged_status_cache_rev().hash(hasher);
-        }
+        PopoverKind::DiscardFolderChangesConfirm { .. } => hash_folder_changes(repo, hasher),
 
         PopoverKind::Repo { kind, .. } => hash_repo_popover_kind(repo, kind, hasher),
 
@@ -504,6 +507,8 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
         | PopoverKind::MergeMenu { .. }
+        // It lists what the merge view holds, not what the store does.
+        | PopoverKind::MergeConflicts
         | PopoverKind::AppMenu
         | PopoverKind::AddRepoMenu
         | PopoverKind::TerminalShutdownConfirm(_)

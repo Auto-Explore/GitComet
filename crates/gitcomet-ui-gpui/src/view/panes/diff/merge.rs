@@ -16,6 +16,7 @@ mod excerpt;
 mod layout;
 mod map;
 mod navigation;
+mod outline;
 mod paint;
 mod pane;
 mod placement;
@@ -45,8 +46,9 @@ use gpui::{
     AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, SharedString,
     Subscription,
 };
-use map::ChangeMarks;
+use map::{ChangeMarks, PointedMark};
 pub(in crate::view) use navigation::MergeStep;
+pub(in crate::view) use outline::{ListedConflict, change_name};
 use pane::MergePane;
 pub(crate) use pane::Pane;
 use placement::Placement;
@@ -137,8 +139,12 @@ pub(in crate::view) struct MergeView {
     display: Option<MergeDisplay>,
     /// The change that keys and the toolbar act on.
     selected: Option<usize>,
+    /// Where the caret of the result is, to tell when somebody moves it.
+    caret: usize,
     /// The change under the pointer.
     hovered: Option<usize>,
+    /// The mark on the map that the pointer is at.
+    pointed_mark: Option<PointedMark>,
     base_card: Option<BaseCard>,
     /// The keyboard was in a card that is closed now, if it is still there.
     left_focus: Option<FocusHandle>,
@@ -178,7 +184,9 @@ impl MergeView {
             theme,
             display: None,
             selected: None,
+            caret: 0,
             hovered: None,
+            pointed_mark: None,
             base_card: None,
             left_focus: None,
             scrolling: Scrolling::default(),
@@ -358,11 +366,13 @@ impl MergeView {
                 input.set_caret(0, cx);
             });
         }
+        self.caret = 0;
         // They are about the changes of the merge before.
         self.hovered = None;
         self.drop_base_card(cx);
         self.document = Some(document);
         self.language = language;
+        self.put_caret_at_selected(cx);
         self.record_state(cx);
         self.lines_moved(cx);
         self.recolour(cx);

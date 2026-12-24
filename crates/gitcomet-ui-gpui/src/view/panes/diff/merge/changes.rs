@@ -74,6 +74,7 @@ impl MergeView {
             _ => false,
         };
         if kept.as_ref().is_some_and(known) {
+            self.follow_caret(cx);
             return;
         }
         let (edited, result) = input.update(cx, |input, _| {
@@ -119,6 +120,8 @@ impl MergeView {
     }
 
     pub(super) fn result_changed(&mut self, edited: Option<TextEdit>, cx: &mut Context<Self>) {
+        // The text around it moved the caret, or something was typed there.
+        self.caret = self.input(Pane::Result).read(cx).cursor_offset();
         self.lines_moved(cx);
         if edited.is_some() {
             self.sync_syntax(Pane::Result, edited, cx);
@@ -136,6 +139,7 @@ impl MergeView {
     /// Place everything anew that stands beside or between the lines.
     pub(super) fn lines_moved(&mut self, cx: &mut Context<Self>) {
         self.revision = self.revision.wrapping_add(1);
+        self.pointed_mark = None;
         self.drop_needless_base_card(cx);
         let input = self.input(Pane::Result).clone();
         let result = input.read(cx).text_snapshot().rope();

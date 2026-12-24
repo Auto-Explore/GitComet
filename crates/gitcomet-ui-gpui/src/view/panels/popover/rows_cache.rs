@@ -47,6 +47,7 @@ pub(in crate::view) enum RowsCacheOwner {
     Submodule,
     Worktree,
     AuthorFilter,
+    MergeConflicts,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -79,7 +79,47 @@ impl MergeView {
     pub(in crate::view) fn show_change(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = Some(index);
         self.scrolling.reveal = Some(index);
+        // Whoever types goes on there.
+        self.put_caret_at_selected(cx);
         cx.notify();
+    }
+
+    /// Put the caret of the result where the selected change starts.
+    pub(super) fn put_caret_at_selected(&mut self, cx: &mut Context<Self>) {
+        let document = self.document.as_ref().zip(self.selected);
+        let Some(range) = document.and_then(|(document, index)| document.result_range(index))
+        else {
+            return;
+        };
+        self.caret = range.start;
+        self.input(Pane::Result).update(cx, |input, cx| {
+            input.set_caret(range.start, cx);
+        });
+    }
+
+    /// Select the change that the caret of the result was moved to.
+    pub(super) fn follow_caret(&mut self, cx: &mut Context<Self>) {
+        let input = self.input(Pane::Result).read(cx);
+        let caret = input.cursor_offset();
+        if std::mem::replace(&mut self.caret, caret) == caret {
+            return;
+        }
+        let (Some(document), result) = (&self.document, input.text_snapshot().rope()) else {
+            return;
+        };
+        let row = result.offset_to_point(caret).row;
+        let line = result.line_range(row);
+        let is_there = |index: &usize| {
+            document
+                .result_lines(*index, &result)
+                .is_some_and(|lines| lines.contains(&(row as usize)))
+        };
+        let change = document.changes_in_result(line).find(is_there);
+        // Beside every change the last one stays with the keys.
+        if change.is_some() && self.selected != change {
+            self.selected = change;
+            cx.notify();
+        }
     }
 
     /// Do what a button or a key asks for, and go on to the next conflict when
@@ -149,17 +189,9 @@ impl MergeView {
         let text = document.inputs().line_ending().to_string();
         self.selected = Some(index);
         self.decide(index, MergeAction::Write { text, rule: None }, cx);
-        let start = self
-            .document
-            .as_ref()
-            .and_then(|document| document.result_range(index))
-            .map(|range| range.start);
-        self.input(Pane::Result).clone().update(cx, |input, cx| {
-            if let Some(start) = start {
-                input.set_caret(start, cx);
-            }
-            window.focus(&input.focus_handle(), cx);
-        });
+        self.put_caret_at_selected(cx);
+        let focus = self.input(Pane::Result).read(cx).focus_handle();
+        window.focus(&focus, cx);
     }
 
     /// The change at a place in the window, which `pane` has to be at.

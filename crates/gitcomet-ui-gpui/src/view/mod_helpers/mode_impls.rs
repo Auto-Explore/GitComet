@@ -468,6 +468,8 @@ pub(crate) enum PopoverKind {
         pane: panes::diff::merge::Pane,
         change: Option<usize>,
     },
+    /// The conflicts of the merge on screen, to find one and go there.
+    MergeConflicts,
     CommitMenu {
         repo_id: RepoId,
         commit_id: CommitId,

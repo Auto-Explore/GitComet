@@ -5,7 +5,7 @@ use super::*;
 use crate::kit::components::secondary_shortcut;
 use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeInput, MergeSide};
 use crate::view::panels::MergeMenuAction;
-use crate::view::panes::diff::merge::{MergeView, NO_BASE, Pane};
+use crate::view::panes::diff::merge::{MergeView, NO_BASE, Pane, change_name};
 
 pub(super) fn model(
     host: &PopoverHost,
@@ -29,12 +29,7 @@ pub(super) fn model(
 /// What can be decided about a change, with a check on what was.
 fn decisions(document: &MergeDocument, index: usize) -> Option<Vec<ContextMenuItem>> {
     let (change, decision) = (document.change(index)?, document.decision(index)?);
-    let title = if change.is_conflict() {
-        let position = document.conflicts_before(index) + 1;
-        format!("Conflict {position} of {}", document.conflict_count())
-    } else {
-        format!("Change {} of {}", index + 1, document.changes().len())
-    };
+    let title = change_name(document, index)?;
     // A text that was typed is none of these.
     let used = (decision.is_resolved() && !decision.edited)
         .then(|| decision.applied().collect::<Vec<_>>());

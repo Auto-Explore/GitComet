@@ -131,6 +131,7 @@ impl PopoverKind {
             | Self::DiffStructuralMenu { .. }
             | Self::DiffEditorMenu { .. }
             | Self::MergeMenu { .. }
+            | Self::MergeConflicts
             | Self::CommitMenu { .. }
             | Self::StatusFileMenu { .. }
             | Self::StatusConflictMenu { .. }

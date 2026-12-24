@@ -362,9 +362,7 @@ impl PopoverHost {
                 },
                 cx,
             ),
-            PopoverKind::MergetoolSettingsMenu => {
-                self.context_menu_view(PopoverKind::MergetoolSettingsMenu, cx)
-            }
+            kind @ PopoverKind::MergetoolSettingsMenu => self.context_menu_view(kind, cx),
             PopoverKind::TerminalMenu {
                 repo_id,
                 session_seq,
@@ -381,6 +379,7 @@ impl PopoverHost {
                 self.context_menu_view(PopoverKind::HistoryBranchFilter { repo_id }, cx)
             }
             PopoverKind::HistoryAuthorFilter { repo_id } => author_filter::panel(self, repo_id, cx),
+            PopoverKind::MergeConflicts => merge_conflicts::panel(self, cx),
             PopoverKind::TextFormatMenu { section } => {
                 self.context_menu_view(PopoverKind::TextFormatMenu { section }, cx)
             }

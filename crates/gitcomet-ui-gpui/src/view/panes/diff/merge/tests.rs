@@ -9,6 +9,7 @@ use rustc_hash::FxHashMap;
 mod base;
 mod deciding;
 mod highlighting;
+mod outline;
 mod reopening;
 mod scrolling;
 mod searching;

@@ -342,15 +342,32 @@ impl MergeView {
                     .child(self.map_strip(cx)),
             )
             .child(overlay)
+            .children(self.mark_label(cx))
     }
 
     /// The marker map, or a plain scrollbar when it is turned off.
-    fn map_strip(&self, cx: &App) -> Div {
+    fn map_strip(&self, cx: &mut Context<Self>) -> Div {
         let pane = self.marked_pane;
         let scroll = self.panes[pane.index()].scroll.clone();
         let mut bar = Scrollbar::new("merge_scrollbar", scroll);
+        // The bar keeps the pointer from everything behind it.
+        let mut pointer = None;
         if crate::session_ui::show_marker_map(cx) {
             bar = bar.minimap_instead_of_track(map_width(cx), self.map.clone());
+            pointer = Some(
+                div()
+                    .id("merge_map_pointer")
+                    .absolute()
+                    .inset_0()
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                        this.point_at_mark(Some(event.position), cx);
+                    }))
+                    .on_hover(cx.listener(|this, is_hovered: &bool, _, cx| {
+                        if !is_hovered {
+                            this.point_at_mark(None, cx);
+                        }
+                    })),
+            );
         }
         div()
             .debug_selector(|| "merge_map".into())
@@ -359,6 +376,35 @@ impl MergeView {
             .w(map_width(cx))
             .h_full()
             .child(bar.render(self.theme))
+            .children(pointer)
+    }
+
+    /// What the mark on the map is that the pointer is at, beside the map.
+    fn mark_label(&self, cx: &App) -> Option<Div> {
+        let mark = self.pointed_mark?;
+        let label = self.change_label(mark.change, cx)?;
+        let (theme, scale) = (self.theme, UiScale::current(cx));
+        let height = scale.px(26.0);
+        let last_top = (mark.map_height - height).max(px(0.0));
+        Some(
+            div()
+                .debug_selector(|| "merge_mark_label".into())
+                .absolute()
+                .right(map_width(cx) + scale.px(4.0))
+                .top((mark.y - height / 2.0).clamp(px(0.0), last_top))
+                .h(height)
+                .flex()
+                .items_center()
+                .px_2()
+                .rounded(px(theme.radii.row))
+                .border_1()
+                .border_color(theme.colors.stroke.default)
+                .bg(theme.colors.tooltip.background)
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.tooltip.foreground)
+                .whitespace_nowrap()
+                .child(label),
+        )
     }
 }
 
@@ -397,7 +443,17 @@ impl Render for MergeView {
             .min_h(px(0.0))
             .flex()
             .flex_col()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // A press that no editor took leaves the keyboard with the result.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    let result = this.input(Pane::Result).read(cx).focus_handle();
+                    if result.is_focused(window) {
+                        crate::text_selection_owner::preserve(cx);
+                    }
+                    cx.stop_propagation();
+                }),
+            )
             .children(
                 self.pane_rows()
                     .first()

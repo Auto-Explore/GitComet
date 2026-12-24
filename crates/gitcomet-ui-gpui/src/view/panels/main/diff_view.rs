@@ -1990,6 +1990,25 @@ impl DiffRenderer {
         self.diff_file_header(title, controls, change_navigation, modes, scale)
     }
 
+    /// Give the keyboard to the pane, unless what is in it has it.
+    fn pane_pressed(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        // Whoever types in a merge goes on there after a press on the header,
+        // as after one beside a change.
+        if self.is_typing_in_merge(window, cx) {
+            crate::text_selection_owner::preserve(cx);
+            window.prevent_default();
+            return;
+        }
+        // A stream section the press landed in keeps the focus it just took,
+        // for its own keys.
+        let in_section = self.stream_body().is_some()
+            && self.diff_panel_focus_handle.contains_focused(window, cx)
+            && !self.diff_panel_focus_handle.is_focused(window);
+        if !in_section {
+            window.focus(&self.diff_panel_focus_handle, cx);
+        }
+    }
+
     pub(in crate::view) fn diff_view(
         &mut self,
         window: &mut gpui::Window,
@@ -2556,16 +2575,7 @@ impl DiffRenderer {
             ))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _e: &MouseDownEvent, window, cx| {
-                    // A stream section the press landed in keeps the focus
-                    // it just took, for its own keys.
-                    let in_section = this.stream_body().is_some()
-                        && this.diff_panel_focus_handle.contains_focused(window, cx)
-                        && !this.diff_panel_focus_handle.is_focused(window);
-                    if !in_section {
-                        window.focus(&this.diff_panel_focus_handle, cx);
-                    }
-                }),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| this.pane_pressed(window, cx)),
             )
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 if this.handle_diff_shortcut(&e.keystroke, window, cx) {

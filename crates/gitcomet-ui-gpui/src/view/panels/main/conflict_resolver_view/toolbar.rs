@@ -2,10 +2,18 @@
 //! there.
 
 use super::super::*;
-use crate::theme::StatusColorSet;
+use crate::kit::interaction::{
+    ControlActivation, ControlInteractionExt as _, InteractionState, InteractionStyle,
+};
+use crate::theme::{StatusColorSet, layer_over, with_alpha};
 use crate::view::conflict_resolver::document::MergeDocument;
 use crate::view::panes::diff::merge::{MergeStep, NO_BASE};
 use crate::view::preferences::patch::MergeSetting;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// The count of the conflicts left, and what the list below it is opened by.
+const CONFLICTS_LEFT: &str = "merge_conflicts_left";
 
 /// "1 conflict left", "5 conflicts left".
 fn counted(count: usize, one: &str, many: &str) -> SharedString {
@@ -32,6 +40,28 @@ fn conflict_count_tooltip(document: &MergeDocument) -> SharedString {
         1 => format!("{decided}. In one of those left only whitespace differs.").into(),
         count => format!("{decided}. In {count} of those left only whitespace differs.").into(),
     }
+}
+
+/// A count in the header.
+fn pill(
+    id: &'static str,
+    colors: StatusColorSet,
+    theme: AppTheme,
+    scale: crate::ui_scale::UiScale,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .flex_none()
+        .px(scale.px(8.0))
+        .py(scale.px(1.0))
+        .rounded(px(theme.radii.pill))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.background)
+        .text_size(theme.ui_text(12.0))
+        .text_color(colors.foreground)
+        .whitespace_nowrap()
 }
 
 impl DiffRenderer {
@@ -91,38 +121,11 @@ impl DiffRenderer {
         &self,
         theme: AppTheme,
         scale: crate::ui_scale::UiScale,
-        cx: &App,
+        cx: &gpui::Context<Self>,
     ) -> Option<gpui::Div> {
         let document = self.merge_view()?.read(cx).document()?;
-        let pill = |id: &'static str, label: SharedString, colors: StatusColorSet| {
-            div()
-                .id(id)
-                .debug_selector(move || id.to_string())
-                .flex_none()
-                .px(scale.px(8.0))
-                .py(scale.px(1.0))
-                .rounded(px(theme.radii.pill))
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.background)
-                .text_size(theme.ui_text(12.0))
-                .text_color(colors.foreground)
-                .whitespace_nowrap()
-                .child(label)
-        };
-        let status = &theme.colors.status;
-        let open = document.open_conflict_count();
-        let conflicts = (document.conflict_count() > 0).then(|| {
-            let (label, colors) = match open {
-                0 => ("No conflicts left".into(), status.success),
-                open => (
-                    counted(open, "conflict left", "conflicts left"),
-                    status.danger,
-                ),
-            };
-            pill("merge_conflicts_left", label, colors)
-                .gitcomet_tooltip(theme, conflict_count_tooltip(document))
-        });
+        let conflicts = (document.conflict_count() > 0)
+            .then(|| self.merge_conflict_count(document, theme, scale, cx));
         let applied = document.applied_change_count();
         // A narrow pane needs the room for what is left to do.
         let has_room = self.main_pane_content_width() >= scale.px(560.0);
@@ -132,15 +135,12 @@ impl DiffRenderer {
                 background: theme.colors.surface.canvas,
                 border: theme.colors.stroke.default,
             };
-            pill(
-                "merge_changes_applied",
-                counted(applied, "change applied", "changes applied"),
-                plain,
-            )
-            .gitcomet_tooltip(
-                theme,
-                "Changes that did not need a decision. Each can be undone beside it.".into(),
-            )
+            pill("merge_changes_applied", plain, theme, scale)
+                .child(counted(applied, "change applied", "changes applied"))
+                .gitcomet_tooltip(
+                    theme,
+                    "Changes that did not need a decision. Each can be undone beside it.".into(),
+                )
         });
         Some(
             div()
@@ -151,6 +151,66 @@ impl DiffRenderer {
                 .children(conflicts)
                 .children(applied),
         )
+    }
+
+    /// The count of the conflicts left, which opens the list of them.
+    fn merge_conflict_count(
+        &self,
+        document: &MergeDocument,
+        theme: AppTheme,
+        scale: crate::ui_scale::UiScale,
+        cx: &gpui::Context<Self>,
+    ) -> gpui::Div {
+        let status = &theme.colors.status;
+        let (label, colors) = match document.open_conflict_count() {
+            0 => ("No conflicts left".into(), status.success),
+            open => (
+                counted(open, "conflict left", "conflicts left"),
+                status.danger,
+            ),
+        };
+        let tint = |strength| {
+            let tint = with_alpha(colors.foreground, strength);
+            layer_over(colors.background, tint)
+        };
+        let fill = |strength| gpui::StyleRefinement::default().bg(tint(strength));
+        let style = InteractionStyle::new(theme)
+            .hover(fill(0.12))
+            .pressed(fill(0.2))
+            .persistent_background(tint(0.2));
+        let is_open = self.active_context_menu_invoker.as_deref() == Some(CONFLICTS_LEFT);
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let painted = Rc::clone(&bounds);
+        let chevron = svg_icon("icons/chevron_down.svg", colors.foreground, scale.px(10.0));
+        let count = pill(CONFLICTS_LEFT, colors, theme, scale)
+            .flex()
+            .items_center()
+            .gap(scale.px(4.0))
+            .child(label)
+            .child(chevron)
+            .control_interaction(style, InteractionState::default().open(is_open))
+            .gitcomet_tooltip(theme, conflict_count_tooltip(document))
+            .on_activate(
+                false,
+                ControlActivation::PreserveFocus,
+                cx.listener(move |this, _, window, cx| {
+                    // Whoever types in the result goes on there.
+                    let focus = window.focused(cx);
+                    let focus = focus.unwrap_or_else(|| this.diff_panel_focus_handle.clone());
+                    let list = PopoverKind::MergeConflicts
+                        .invoked_by(CONFLICTS_LEFT.into())
+                        .returning_focus_to(focus);
+                    this.open_popover_for_bounds(list, bounds.get(), window, cx);
+                }),
+            );
+        div()
+            .flex_none()
+            .on_children_prepainted(move |children, _, _| {
+                if let Some(count) = children.first() {
+                    painted.set(*count);
+                }
+            })
+            .child(count)
     }
 
     /// The arrows to the previous and the next conflict.
@@ -173,6 +233,7 @@ impl DiffRenderer {
                      cx: &mut gpui::Context<Self>| {
             let disabled_reason = (!self.merge_can_step(step, cx)).then_some(disabled_reason);
             components::nav_arrow_button(id, icon, theme, scale, disabled_reason)
+                .no_focus()
                 .tooltip_keyed(label, keys)
                 .on_click(theme, cx, move |this, _, _, cx| this.merge_step(step, cx))
         };
@@ -227,19 +288,11 @@ impl DiffRenderer {
             theme,
             cx,
             |this, mode, _, cx| {
-                this.conflict_resolver.resolver_preview_mode = match mode {
+                let mode = match mode {
                     RenderedPreviewMode::Source => ConflictResolverPreviewMode::Text,
                     RenderedPreviewMode::Rendered => ConflictResolverPreviewMode::Preview,
                 };
-                if mode == RenderedPreviewMode::Rendered {
-                    // It needs the sides, not only what is on disk.
-                    let _ = this.request_conflict_file_load_mode(
-                        gitcomet_state::model::ConflictFileLoadMode::Full,
-                    );
-                }
-                // The rendered rows are other rows than those of the texts.
-                this.diff_search_recompute_matches();
-                cx.notify();
+                this.show_conflict_as(mode, cx);
             },
         ))
     }

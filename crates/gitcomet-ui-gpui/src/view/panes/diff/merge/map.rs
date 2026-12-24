@@ -5,7 +5,7 @@ use super::super::marker_map::{EditSpan, MapView, Section};
 use super::tones::Tone;
 use super::{MergeView, Pane};
 use crate::theme::AppTheme;
-use gpui::{Context, Pixels, ScrollHandle, px};
+use gpui::{Context, Pixels, Point, ScrollHandle, px};
 
 /// The changes as the map shows them, with their heights in one pane.
 #[derive(Default)]
@@ -15,6 +15,15 @@ pub(super) struct ChangeMarks {
     pub(super) conflicts: Vec<usize>,
     /// Raised with every new list, so a press on an old one leads nowhere.
     revision: u64,
+}
+
+/// The mark on the map that the pointer is at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PointedMark {
+    pub(super) change: usize,
+    /// How far down the map the pointer came to it.
+    pub(super) y: Pixels,
+    pub(super) map_height: Pixels,
 }
 
 impl MergeView {
@@ -36,6 +45,24 @@ impl MergeView {
             .into_iter()
             .find(|pane| height(pane) > px(0.0))
             .unwrap_or(Pane::Result)
+    }
+
+    /// The pointer moved over the map, or left it.
+    pub(super) fn point_at_mark(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let pointed = at.and_then(|at| {
+            let (edit, map) = self.map.edit_at(self, at)?;
+            Some(PointedMark {
+                change: edit.first,
+                y: at.y - map.top(),
+                map_height: map.size.height,
+            })
+        });
+        let change = |mark: &Option<PointedMark>| mark.map(|mark| mark.change);
+        // What it says stays in its place while the pointer is at one mark.
+        if change(&self.pointed_mark) != change(&pointed) {
+            self.pointed_mark = pointed;
+            cx.notify();
+        }
     }
 
     /// List the changes for the map, after they moved or were decided.
@@ -91,6 +118,7 @@ impl MapView for MergeView {
 
     fn map_pressed(&mut self) {
         self.scrolling.reveal = None;
+        self.pointed_mark = None;
     }
 
     fn map_jump(&mut self, _: usize, edit: EditSpan, cx: &mut Context<Self>) {

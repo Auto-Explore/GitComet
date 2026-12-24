@@ -387,6 +387,31 @@ impl<V: MapView> MarkerMap<V> {
         self.press.set(Some(press));
     }
 
+    /// The map as it was painted last, and what is at a place on it.
+    fn hit(&self, view: &V, at: Point<Pixels>) -> Option<(Projection, Hit)> {
+        let projection = self.projection.get()?;
+        let handle = view.map_handle(self.lane);
+        let total = handle.max_offset().y + projection.viewport;
+        let guide = Guide::new(view, projection, -handle.offset().y, total);
+        Some((projection, guide.hit(at)))
+    }
+
+    /// The edit that a click at this place goes to, and where the map is. None
+    /// while the map is pressed.
+    pub(super) fn edit_at(
+        &self,
+        view: &V,
+        at: Point<Pixels>,
+    ) -> Option<(EditSpan, Bounds<Pixels>)> {
+        if self.press.get().is_some() || view.map_len() == 0 {
+            return None;
+        }
+        match self.hit(view, at)? {
+            (projection, Hit::Edit { edit, .. }) => Some((edit, projection.bounds)),
+            (_, Hit::Location(_) | Hit::Inert) => None,
+        }
+    }
+
     fn gesture(&self, view: &mut V, event: MinimapEvent, cx: &mut Context<V>) {
         if view.map_len() == 0 || !crate::session_ui::show_marker_map(cx) {
             self.reset();
@@ -394,13 +419,10 @@ impl<V: MapView> MarkerMap<V> {
         }
         match event {
             MinimapEvent::Press(at) => {
-                let Some(projection) = self.projection.get() else {
+                let Some((projection, click)) = self.hit(view, at) else {
                     return;
                 };
-                let handle = view.map_handle(self.lane);
-                let top = -handle.offset().y;
-                let total = handle.max_offset().y + projection.viewport;
-                let click = Guide::new(view, projection, top, total).hit(at);
+                let top = -view.map_handle(self.lane).offset().y;
                 let grabbed = projection.frame(top).contains(&at);
                 if grabbed || click != Hit::Inert {
                     view.map_pressed();

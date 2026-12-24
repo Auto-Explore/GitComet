@@ -50,6 +50,7 @@ mod linked_push_confirm;
 mod menu_layer;
 mod merge_abort_confirm;
 mod merge_commit_confirm;
+mod merge_conflicts;
 pub(in crate::view) mod picker_nav;
 mod picker_row_menu;
 mod pull_reconcile_prompt;
@@ -150,6 +151,8 @@ const MERGETOOL_SETTINGS_MENU_WIDTH: PopoverWidthSpec =
     PopoverWidthSpec::range(320.0, 280.0, 420.0);
 const DIFF_EDITOR_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(260.0, 200.0, 340.0);
 const MERGE_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(280.0, 220.0, 340.0);
+/// Its rows are lines of code.
+const MERGE_CONFLICTS_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(480.0, 320.0, 640.0);
 const STASH_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(220.0, 180.0, 360.0);
 /// Wider than the sibling column menus: it carries a search box, and author
 /// names run long — "Firstname Middlename Lastname" truncates at the menu
@@ -346,6 +349,7 @@ pub(in super::super) struct PopoverHost {
     pending_worktree_add_prefill: Option<WorktreeAddPrefill>,
     submodule_picker_selected_index: Option<usize>,
     history_author_filter_selected_index: Option<usize>,
+    merge_conflicts: merge_conflicts::ConflictList,
     /// Collected author names survive frames and active author filters.
     history_author_suggestions: Option<author_filter::SuggestionCache>,
     /// Row models for the pickers that build one row per repository, ref or
@@ -1418,6 +1422,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
             Some(DIFF_EDITOR_MENU_WIDTH)
         }
         PopoverKind::MergeMenu { .. } => Some(MERGE_MENU_WIDTH),
+        PopoverKind::MergeConflicts => Some(MERGE_CONFLICTS_WIDTH),
         PopoverKind::StashMenu { .. } => Some(STASH_MENU_WIDTH),
         // A hosted menu is a context menu; a hosted dialog frames its content.
         PopoverKind::Hosted { menu: true, .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
