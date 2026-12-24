@@ -350,25 +350,35 @@ impl Filesystem {
             .map_err(|error| io::Error::new(error.kind(), error.to_string()))
             .and_then(|paths| check(paths));
         if let Err(error) = result {
-            return OperationResult {
-                saved_version: None,
-                moved_versions: BTreeMap::new(),
-                id: request.id,
-                items: vec![ItemResult {
-                    source: paths
-                        .ok()
-                        .and_then(|paths| paths.into_iter().next())
-                        .unwrap_or_default(),
-                    destination: None,
-                    outcome: ItemOutcome::Failed(error.to_string()),
-                }],
-                changes: Vec::new(),
-                journal: None,
-                undo_available: !self.undo.is_empty(),
-                redo_available: !self.redo.is_empty(),
-            };
+            let source = paths
+                .ok()
+                .and_then(|paths| paths.into_iter().next())
+                .unwrap_or_default();
+            return self.rejected_request(request.id, source, error);
         }
-        self.execute(request, progress)
+        self.execute_operation(request, progress)
+    }
+
+    fn rejected_request(
+        &self,
+        id: OperationId,
+        source: PathBuf,
+        error: io::Error,
+    ) -> OperationResult {
+        OperationResult {
+            saved_version: None,
+            moved_versions: BTreeMap::new(),
+            id,
+            items: vec![ItemResult {
+                source,
+                destination: None,
+                outcome: ItemOutcome::Failed(error.to_string()),
+            }],
+            changes: Vec::new(),
+            journal: None,
+            undo_available: !self.undo.is_empty(),
+            redo_available: !self.redo.is_empty(),
+        }
     }
 
     pub fn changes_since(&self, revision: u64) -> Vec<PathChange> {
@@ -398,7 +408,7 @@ impl Filesystem {
         expected: Option<&DiskVersion>,
         overwrite: bool,
     ) -> io::Result<DiskVersion> {
-        self.save_with_identity(path, bytes, expected, SavePolicy::editor(overwrite))
+        self.save_with_identity(path, None, bytes, expected, SavePolicy::editor(overwrite))
             .map(|(_, version)| version)
     }
 
@@ -408,19 +418,42 @@ impl Filesystem {
         bytes: &[u8],
         expected: Option<&DiskVersion>,
     ) -> io::Result<DiskVersion> {
-        self.save_with_identity(path, bytes, expected, SavePolicy::Merge)
+        self.save_with_identity(path, None, bytes, expected, SavePolicy::Merge)
             .map(|(_, version)| version)
+    }
+
+    pub fn save_worktree(
+        &mut self,
+        root: &Path,
+        relative: &Path,
+        bytes: &[u8],
+        expected: Option<&DiskVersion>,
+        overwrite: bool,
+    ) -> io::Result<DiskVersion> {
+        let root = resolve_save_worktree(root, overwrite)?;
+        let relative = crate::path_utils::validated_repo_relative_path(relative)?;
+        let target = crate::path_utils::symlink_free_write_target(&root, &relative)?;
+        self.save_with_identity(
+            &target,
+            Some(&root),
+            bytes,
+            expected,
+            SavePolicy::editor(overwrite),
+        )
+        .map(|(_, version)| version)
     }
 
     fn save_with_identity(
         &mut self,
         path: &Path,
+        worktree: Option<&Path>,
         bytes: &[u8],
         expected: Option<&DiskVersion>,
         policy: SavePolicy,
     ) -> io::Result<(PathBuf, DiskVersion)> {
         self.save_file_with(
             path,
+            worktree,
             expected,
             policy,
             |file| file.write_all(bytes),
@@ -431,6 +464,7 @@ impl Filesystem {
     fn save_file_with(
         &mut self,
         path: &Path,
+        worktree: Option<&Path>,
         expected: Option<&DiskVersion>,
         policy: SavePolicy,
         stage: impl FnOnce(&mut File) -> io::Result<()>,
@@ -442,7 +476,12 @@ impl Filesystem {
                 "Filesystem service is shutting down",
             ));
         }
-        let path = save_identity(path, policy.create_parents(expected))?;
+        let requested = path;
+        let path = save_identity(requested, policy.create_parents(expected))?;
+        if let Some(root) = worktree {
+            checked_relative_path(root, &path)?;
+            checked_target(root, requested)?;
+        }
         protect(&path, false, &Cancellation::default())?;
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => Some(metadata),
@@ -552,6 +591,7 @@ impl Filesystem {
                 };
                 self.save_with_identity(
                     &target,
+                    worktree.as_deref(),
                     contents,
                     expected.as_ref(),
                     SavePolicy::editor(*overwrite),
@@ -567,7 +607,13 @@ impl Filesystem {
                 let target = checked_conflict_target(worktree, path)?;
                 match output {
                     MergeOutput::Write(bytes) => self
-                        .save_with_identity(&target, bytes, expected.as_ref(), SavePolicy::Merge)
+                        .save_with_identity(
+                            &target,
+                            None,
+                            bytes,
+                            expected.as_ref(),
+                            SavePolicy::Merge,
+                        )
                         .map(|(path, version)| (path, Some(version))),
                     MergeOutput::Delete => {
                         self.delete_conflict(&target, expected.as_ref(), &request.cancellation)?;
@@ -632,7 +678,22 @@ impl Filesystem {
         }
     }
 
-    pub fn execute(
+    pub fn execute(&mut self, request: Request, progress: impl FnMut(Progress)) -> OperationResult {
+        if let Operation::Save {
+            path,
+            worktree: Some(root),
+            ..
+        } = &request.operation
+        {
+            if let Err(error) = validate_direct_save_worktree(root) {
+                return self.rejected_request(request.id, path.clone(), error);
+            }
+            return self.execute_checked(request, |_| Ok(()), progress);
+        }
+        self.execute_operation(request, progress)
+    }
+
+    fn execute_operation(
         &mut self,
         request: Request,
         mut progress: impl FnMut(Progress),
@@ -1204,6 +1265,18 @@ fn checked_conflict_target(worktree: &Path, path: &Path) -> io::Result<PathBuf> 
         return Err(invalid("The conflict worktree changed while saving"));
     }
     checked_target(worktree, path)
+}
+
+fn validate_direct_save_worktree(root: &Path) -> io::Result<()> {
+    let entry: PathBuf = root.components().collect();
+    match fs::symlink_metadata(entry) {
+        Ok(metadata) if crate::path_utils::is_path_redirect(&metadata) => {
+            Err(invalid("A save worktree cannot be a filesystem redirect"))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn normalize_operation_paths(operation: &mut Operation) -> io::Result<()> {
