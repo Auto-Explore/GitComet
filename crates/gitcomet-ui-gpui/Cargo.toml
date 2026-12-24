@@ -81,6 +81,7 @@ rustix = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_wgpu = { workspace = true }
+notify-rust = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 metal = { workspace = true }

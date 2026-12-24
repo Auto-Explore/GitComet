@@ -2,6 +2,8 @@
 //! detection, and the product's per-user directories.
 
 pub mod dirs;
+#[cfg(target_os = "linux")]
+pub mod nix;
 pub mod resource_limits;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_harness;

@@ -72,6 +72,16 @@ impl fmt::Display for UiLaunchError {
 
 impl std::error::Error for UiLaunchError {}
 
+struct AbandonedLaunch(String);
+
+/// Ends the launch with an error from code that cannot return one. Unlike a
+/// panic, it is no crash: it reaches neither the panic hook nor a crash report.
+/// Call it only within [`run_with_panic_guard`].
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn abandon_launch(message: String) -> ! {
+    std::panic::resume_unwind(Box::new(AbandonedLaunch(message)))
+}
+
 pub(crate) fn run_with_panic_guard<F>(
     context: &'static str,
     fatal_panic: Option<FatalPanicObserver>,
@@ -81,6 +91,10 @@ where
     F: FnOnce() -> Result<(), UiLaunchError>,
 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(launch)).map_err(|payload| {
+        let payload = match payload.downcast::<AbandonedLaunch>() {
+            Ok(launch) => return UiLaunchError::from_launch_failure(context, launch.0),
+            Err(payload) => payload,
+        };
         if let Some(observer) = fatal_panic {
             observer(context, payload.as_ref());
         }
@@ -111,6 +125,18 @@ mod tests {
         let err = run_with_panic_guard("main window", None, || std::panic::panic_any(42_u8))
             .expect_err("launch should fail");
         assert_eq!(err.panic_message(), "unknown panic payload");
+    }
+
+    #[test]
+    fn an_abandoned_launch_fails_without_reporting_a_crash() {
+        let err = run_with_panic_guard(
+            "main window",
+            Some(|_, _| panic!("reported as a crash")),
+            || abandon_launch("no graphics driver".into()),
+        )
+        .expect_err("launch should fail");
+        assert!(!err.is_panic());
+        assert_eq!(err.to_string(), "main window failed: no graphics driver");
     }
 
     #[test]
