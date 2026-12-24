@@ -748,9 +748,7 @@ impl<'a> Flattener<'a> {
     }
 
     fn html(&mut self, html: &str, range: Range<usize>, block: bool) -> Option<()> {
-        if self.table.is_none()
-            && !self.html_containers_inert()
-            && is_html_open_tag(&html.to_ascii_lowercase(), "table")
+        if self.table.is_none() && !self.html_containers_inert() && is_html_open_tag(html, "table")
         {
             let mut buffer = HtmlBlockBuffer::default();
             buffer.push(html, range);
@@ -1007,7 +1005,7 @@ impl<'a> Flattener<'a> {
                 pieces.push(HtmlPiece::Pre(range.start..at));
                 continue;
             }
-            let handling = classify_html_tag(&block.text[range.clone()]);
+            let handling = classify_html_tag(&block.text[range.clone()], &lower);
             if handling != HtmlHandling::AppendLiteral {
                 pieces.push(HtmlPiece::Tag(handling, range));
                 continue;

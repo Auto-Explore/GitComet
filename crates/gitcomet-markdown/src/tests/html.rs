@@ -1159,3 +1159,31 @@ fn rows_split_by_html_leave_no_edge_spaces() {
     let doc = parse("Some text <p>x</p> more\n");
     assert_eq!(row_texts(&doc), vec!["Some text", "x", "more"]);
 }
+
+/// A fragment of several tags is a summary or a picture when that tag occurs
+/// anywhere in it, in either case of letters.
+#[test]
+fn a_fragment_is_classified_by_a_summary_or_image_tag_in_either_case() {
+    for summary in ["<summary>More</summary>", "<SUMMARY>More</SUMMARY>"] {
+        assert_eq!(
+            classify_supported_html(summary),
+            HtmlHandling::DetailsSummary("More".to_string()),
+            "{summary}"
+        );
+    }
+    for linked in [
+        "<a href=\"https://example.com\"><img src=\"badge.svg\" alt=\"build\"></a>",
+        "<A HREF=\"https://example.com\"><IMG SRC=\"badge.svg\" ALT=\"build\"></A>",
+    ] {
+        let HtmlHandling::Images(images) = classify_supported_html(linked) else {
+            panic!("{linked} holds a picture");
+        };
+        assert_eq!(images.len(), 1, "{linked}");
+        assert_eq!(images[0].alt, "build", "{linked}");
+    }
+    // Neither tag: the link is read as a link.
+    assert!(matches!(
+        classify_supported_html("<a href=\"https://example.com\"><b>bold</b>"),
+        HtmlHandling::StartLink(_)
+    ));
+}
