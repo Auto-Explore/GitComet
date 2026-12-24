@@ -871,7 +871,7 @@ impl GixRepo {
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
                 let repo_path = to_repo_path(path, &self.spec.workdir)?;
-                if worktree_path_is_directory(&self.spec.workdir, &repo_path)? {
+                if worktree_path_is_directory(&self.spec.workdir, &repo_path) {
                     return Ok(None);
                 }
 
@@ -1038,7 +1038,7 @@ impl GixRepo {
                 },
                 DiffPreviewTextSide::New,
             ) => {
-                if worktree_path_is_directory(&self.spec.workdir, &path)? {
+                if worktree_path_is_directory(&self.spec.workdir, &path) {
                     return Ok(None);
                 }
                 (
@@ -1171,7 +1171,7 @@ impl GixRepo {
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
                 let repo_path = to_repo_path(path, &self.spec.workdir)?;
-                if worktree_path_is_directory(&self.spec.workdir, &repo_path)? {
+                if worktree_path_is_directory(&self.spec.workdir, &repo_path) {
                     return Ok(None);
                 }
 
@@ -1300,7 +1300,7 @@ impl GixRepo {
         path: &Path,
     ) -> Result<Option<ConflictFileStages>> {
         let repo_path = to_repo_path(path, &self.spec.workdir)?;
-        if worktree_path_is_directory(&self.spec.workdir, &repo_path)? {
+        if worktree_path_is_directory(&self.spec.workdir, &repo_path) {
             return Ok(None);
         }
 
@@ -2069,10 +2069,12 @@ fn worktree_entry_optional(workdir: &Path, path: &Path) -> Option<WorktreeEntry>
     metadata.is_file().then_some(WorktreeEntry::Regular(full))
 }
 
-fn worktree_path_is_directory(workdir: &Path, path: &Path) -> Result<bool> {
-    Ok(
-        gitcomet_core::path_utils::worktree_entry_metadata(workdir, path)?
-            .is_some_and(|(_, metadata)| metadata.is_dir()),
+/// Whether the worktree holds a folder at `path`. Below a folder that became a
+/// link it holds nothing: Git reports the files it tracks there as deleted.
+fn worktree_path_is_directory(workdir: &Path, path: &Path) -> bool {
+    matches!(
+        gitcomet_core::path_utils::worktree_entry_metadata(workdir, path),
+        Ok(Some((_, metadata))) if metadata.is_dir()
     )
 }
 
