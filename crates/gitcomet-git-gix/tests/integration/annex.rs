@@ -1458,10 +1458,15 @@ fn shim_calls(shim: &Path, repo: &Path) -> Vec<String> {
         .collect()
 }
 
+/// A new scratch root, shared by the parent and its child. git-annex protects
+/// its objects from removal, so a name an earlier run also used can still hold
+/// part of that run's repository.
 #[cfg(unix)]
-/// The test's fixed scratch root, shared by the parent and its child.
-fn child_root(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("gitcomet-{name}-{}", std::process::id()))
+fn child_root(name: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("gitcomet-{name}-"))
+        .tempdir()
+        .unwrap()
 }
 
 /// Ubuntu 22.04 and Debian 11 ship git-annex 8.x, which has `sync` but not
@@ -1475,16 +1480,14 @@ fn annex_pull_and_push_fall_back_to_one_way_sync_on_older_git_annex() {
         Some(root) => PathBuf::from(root),
         None => {
             let root = child_root("old-annex");
-            fs::create_dir_all(&root).unwrap();
-            let shim = old_git_annex_shim(&root).expect("git-annex on PATH");
+            let shim = old_git_annex_shim(root.path()).expect("git-annex on PATH");
             let passed = in_child(
                 NAME,
                 &[
                     ("PATH", path_with(&shim)),
-                    ("GITCOMET_ANNEX_TEST_ROOT", root.clone().into()),
+                    ("GITCOMET_ANNEX_TEST_ROOT", root.path().into()),
                 ],
             );
-            let _ = fs::remove_dir_all(&root);
             if !passed {
                 return;
             }
@@ -1521,16 +1524,14 @@ fn status_rows_never_run_git_annex() {
         Some(root) => PathBuf::from(root),
         None => {
             let root = child_root("status-no-annex");
-            fs::create_dir_all(&root).unwrap();
-            let shim = old_git_annex_shim(&root).expect("git-annex on PATH");
+            let shim = old_git_annex_shim(root.path()).expect("git-annex on PATH");
             let passed = in_child(
                 NAME,
                 &[
                     ("PATH", path_with(&shim)),
-                    ("GITCOMET_ANNEX_TEST_ROOT", root.clone().into()),
+                    ("GITCOMET_ANNEX_TEST_ROOT", root.path().into()),
                 ],
             );
-            let _ = fs::remove_dir_all(&root);
             if !passed {
                 return;
             }
@@ -1607,7 +1608,7 @@ fn a_silent_content_transfer_outlives_the_silence_deadline() {
         Some(root) => PathBuf::from(root),
         None => {
             let root = child_root("silent-transfer");
-            let bin = root.join("bin");
+            let bin = root.path().join("bin");
             fs::create_dir_all(&bin).unwrap();
             gitcomet_core::test_support::script::write_executable(
                 &bin.join("git-annex-remote-slowtest"),
@@ -1618,10 +1619,9 @@ fn a_silent_content_transfer_outlives_the_silence_deadline() {
                 &[
                     ("PATH", path_with(&bin)),
                     ("GITCOMET_GIT_COMMAND_TIMEOUT_SECS", "1".into()),
-                    ("GITCOMET_ANNEX_TEST_ROOT", root.clone().into()),
+                    ("GITCOMET_ANNEX_TEST_ROOT", root.path().into()),
                 ],
             );
-            let _ = fs::remove_dir_all(&root);
             if !passed {
                 return;
             }
