@@ -71,6 +71,7 @@ mod discard;
 mod file_browser;
 mod git_flow;
 mod git_flow_preflight;
+mod git_history;
 mod git_ops;
 mod history;
 mod history_rebase;
@@ -2081,8 +2082,12 @@ impl GitRepository for GixRepo {
         message: &str,
     ) -> Result<RewordCommitOutcome> {
         let _operation = self.operation_lease()?;
-        self.require_working_tree()?;
+        self.require_bare_head_available()?;
         self.reword_commit_with_output_impl(commit_id, message)
+    }
+
+    fn can_reword_in_place(&self) -> bool {
+        self.can_reword_in_place_impl()
     }
 
     fn continue_reword_commit_with_output(

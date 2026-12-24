@@ -77,6 +77,17 @@ impl GitVersion {
         major: 2,
         minor: 53,
     };
+    /// First git with `git history reword`.
+    pub const HISTORY_REWORD: Self = Self {
+        major: 2,
+        minor: 54,
+    };
+    /// First git with `git history squash`, and whose `git history` signs
+    /// what it rewrites when `commit.gpgSign` is on.
+    pub const HISTORY_SQUASH: Self = Self {
+        major: 2,
+        minor: 98,
+    };
 
     /// The first version token of `git --version` output, e.g.
     /// `git version 2.45.1.windows.1`.

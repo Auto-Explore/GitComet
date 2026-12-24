@@ -38,6 +38,24 @@ pub struct LoadedRemotes {
     pub ssh_config: Arc<gitcomet_core::ssh_config::SshConfig>,
 }
 
+/// A commit's details, read with what decides how its message can be edited.
+#[derive(Clone, Debug)]
+pub struct LoadedCommitDetails {
+    pub details: CommitDetails,
+    /// `GitRepository::can_reword_in_place`.
+    pub reword_in_place: bool,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl From<CommitDetails> for LoadedCommitDetails {
+    fn from(details: CommitDetails) -> Self {
+        Self {
+            details,
+            reword_in_place: false,
+        }
+    }
+}
+
 /// Orders worktree lists read by the explicit loader and the dirty scanner.
 /// Construct immediately before reading, inside the worker, so queue delays
 /// do not give an older snapshot precedence over a newer one.
@@ -1822,7 +1840,7 @@ pub enum InternalMsg {
     CommitDetailsLoaded {
         repo_id: RepoId,
         commit_id: CommitId,
-        result: Result<CommitDetails, Error>,
+        result: Result<LoadedCommitDetails, Error>,
     },
     CommitSignaturesVerified {
         repo_id: RepoId,
@@ -1834,7 +1852,7 @@ pub enum InternalMsg {
     CommitRevealResolved {
         repo_id: RepoId,
         reference: CommitId,
-        result: Result<CommitDetails, Error>,
+        result: Result<LoadedCommitDetails, Error>,
     },
     /// A [`Msg::ResolveCommitLookup`] reference resolved (or failed to).
     CommitLookupResolved {

@@ -46,6 +46,29 @@ pub(super) fn is_hook_program(path: &Path) -> bool {
     path.exists() || path.with_extension("exe").exists()
 }
 
+/// Whether Git runs a hook here for any of `events`: one configured for the
+/// event, or an executable by that name in the hooks directory. Disabled
+/// configured hooks count too, and so does a hooks directory that can't be
+/// read: callers only take the slower way then.
+pub(super) fn runs_any_hook(repo: &gix::Repository, events: &[&str]) -> bool {
+    let config = repo.config_snapshot();
+    let configured = config
+        .plumbing()
+        .sections_by_name("hook")
+        .into_iter()
+        .flatten()
+        .any(|section| {
+            section
+                .values("event")
+                .iter()
+                .any(|event| events.iter().any(|name| event == name))
+        });
+    let Some(hooks) = hooks_dir(repo, None) else {
+        return true;
+    };
+    configured || events.iter().any(|name| is_hook_program(&hooks.join(name)))
+}
+
 /// A name that joins onto the hooks directory as one entry inside it.
 fn is_one_file_name(name: &str) -> bool {
     let mut components = Path::new(name).components();

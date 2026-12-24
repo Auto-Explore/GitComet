@@ -2,12 +2,12 @@
 //! log/status refreshes, superseded selections have no result the UI can use.
 use super::util::send_or_log;
 use crate::model::{AppState, RepoId};
-use crate::msg::{InternalMsg, Msg};
+use crate::msg::{InternalMsg, LoadedCommitDetails, Msg};
 use crate::store::executor::{LatestTaskSlot, TaskExecutor};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use crate::store::{repo_load_trace, worker_channel::StoreWorkerSender};
-use gitcomet_core::domain::{CommitDetails, CommitId};
-use gitcomet_core::services::Result;
+use gitcomet_core::domain::CommitId;
+use gitcomet_core::services::{GitRepository, Result};
 use std::sync::{Arc, RwLock};
 
 pub(super) fn schedule(
@@ -24,8 +24,15 @@ pub(super) fn schedule(
     };
     let id = commit_id.clone();
     queue(executor, slot, state, tx, repo_id, commit_id, move || {
-        repo.commit_details(&id)
+        load(repo.as_ref(), &id)
     });
+}
+
+pub(super) fn load(repo: &dyn GitRepository, commit: &CommitId) -> Result<LoadedCommitDetails> {
+    Ok(LoadedCommitDetails {
+        details: repo.commit_details(commit)?,
+        reword_in_place: repo.can_reword_in_place(),
+    })
 }
 
 fn queue(
@@ -35,7 +42,7 @@ fn queue(
     tx: StoreWorkerSender,
     repo_id: RepoId,
     commit_id: CommitId,
-    load: impl FnOnce() -> Result<CommitDetails> + Send + 'static,
+    load: impl FnOnce() -> Result<LoadedCommitDetails> + Send + 'static,
 ) {
     let selected_id = commit_id.clone();
     let selection = move || {
@@ -108,7 +115,7 @@ mod tests {
             .set_selected_commit(commit);
     }
 
-    fn result() -> Result<CommitDetails> {
+    fn result() -> Result<LoadedCommitDetails> {
         Err(Error::new(ErrorKind::Unsupported("recording detail load")))
     }
 

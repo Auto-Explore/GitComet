@@ -141,6 +141,118 @@ fn bare_worktree_commands_refuse_without_mutating_operation_counters() {
 }
 
 #[test]
+fn bare_message_edit_is_left_to_the_backend_and_a_paused_one_refused() {
+    let (mut repos, ids, mut state, repo_id) = fixture(RepositoryMode::Bare);
+    let request_id = crate::model::RewordRequestId::new();
+    let effects = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::ContinueRewordCommit {
+            repo_id,
+            request_id,
+        },
+    );
+    assert!(effects.is_empty());
+    assert_eq!(
+        state.repos[0].feedback.last_error.as_deref(),
+        Some("Requires a working tree; this repository is bare.")
+    );
+    let effects = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::RewordCommit {
+            repo_id,
+            request_id,
+            commit_id: CommitId("head".into()),
+            message: "New message".into(),
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::RepoCommand(RepoCommandEffect::RewordCommit {
+            resume: false,
+            ..
+        })]
+    ));
+}
+
+/// Each edit needs what the store has read from the repository: that it can
+/// go without a rebase, and the HEAD the previous edit left behind.
+#[test]
+fn bare_repository_rewords_older_commits_one_after_another() {
+    use super::worktree_redirect::{git_output, open_repo_and_wait, wait_until};
+    use gitcomet_core::process::GitVersion;
+    use gitcomet_core::squash::FirstParentPosition;
+    let git = gitcomet_core::process::refresh_git_runtime().version();
+    if git.is_none_or(|version| version < GitVersion::HISTORY_REWORD) {
+        eprintln!("skipping: git older than {}", GitVersion::HISTORY_REWORD);
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("work");
+    fs::create_dir(&root).unwrap();
+    run_git(&root, &["init", "-q", "-b", "main"]);
+    for (name, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.com"),
+        ("commit.gpgsign", "false"),
+        ("core.bare", "true"),
+    ] {
+        run_git(&root, &["config", name, value]);
+    }
+    let empty_tree = git_output(&root, &["mktree"]);
+    let mut head = String::new();
+    for subject in ["First", "Second", "Third"] {
+        let mut commit = vec!["commit-tree", &empty_tree, "-m", subject];
+        if !head.is_empty() {
+            commit.extend(["-p", &head]);
+        }
+        head = git_output(&root, &commit);
+    }
+    run_git(&root, &["update-ref", "refs/heads/main", &head]);
+
+    let (store, _events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+    store.disable_repo_monitors_for_test();
+    let repo_id = open_repo_and_wait(&store, &root);
+    assert!(store.snapshot().repos[0].is_bare());
+    for (distance, message) in [(1, "Second, edited"), (2, "First, edited")] {
+        let commit_id =
+            CommitId(git_output(&root, &["rev-parse", &format!("HEAD~{distance}")]).into());
+        store.dispatch(Msg::SelectCommit {
+            request_id: None,
+            repo_id,
+            commit_id: commit_id.clone(),
+        });
+        wait_until("commit to be editable", || {
+            let state = store.snapshot();
+            let repo = &state.repos[0];
+            repo.reword.in_place
+                && repo.first_parent_position_from_head(&commit_id)
+                    == FirstParentPosition::Linear { distance }
+        });
+        let request_id = crate::model::RewordRequestId::new();
+        store.dispatch(Msg::RewordCommit {
+            repo_id,
+            request_id,
+            commit_id,
+            message: message.into(),
+        });
+        wait_until("message edit to finish", || {
+            let state = store.snapshot();
+            let request = state.repos[0].reword.requests.get(&request_id);
+            request.is_some_and(|request| !request.status.is_pending())
+        });
+    }
+    assert_eq!(
+        git_output(&root, &["log", "--format=%s"]),
+        "Third\nSecond, edited\nFirst, edited"
+    );
+    store.shutdown_for_test().recv().unwrap();
+}
+
+#[test]
 fn bare_large_file_admission_preserves_paths_and_force_choice() {
     for (command, allowed) in [
         (

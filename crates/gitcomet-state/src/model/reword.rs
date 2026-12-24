@@ -65,6 +65,10 @@ pub struct RewordState {
     /// Retained even after an authentication prompt is dismissed, so manual
     /// Continue still completes the original edit.
     pub(crate) continuation: Option<RewordRequestId>,
+    /// Whether an older commit's message can change without a rebase, so that
+    /// its limits don't apply: `GitRepository::can_reword_in_place`, read with
+    /// the shown commit's details.
+    pub in_place: bool,
 }
 
 impl RewordState {

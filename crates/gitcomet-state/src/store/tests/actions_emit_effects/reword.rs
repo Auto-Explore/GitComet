@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::{AuthRetryOperation, RewordRequestId, RewordStatus};
-use crate::msg::InternalMsg;
+use crate::msg::{InternalMsg, LoadedCommitDetails};
 use gitcomet_core::auth::{AuthChallenge, AuthOutcome, GitAuthKind};
 use gitcomet_core::error::{GitFailure, GitFailureId};
 
@@ -13,6 +13,20 @@ fn target() -> CommitId {
 
 fn rewritten() -> CommitId {
     CommitId("5555555555555555555555555555555555555555".into())
+}
+
+fn details(id: CommitId) -> CommitDetails {
+    CommitDetails {
+        id,
+        message: MESSAGE.into(),
+        author_name: "Author".into(),
+        author_email: "author@example.test".into(),
+        authored_at_unix: 0,
+        committed_at: String::new(),
+        committed_at_unix: 0,
+        parent_ids: vec![],
+        files: vec![],
+    }
 }
 
 fn signing_error(rejected: bool) -> Error {
@@ -180,6 +194,38 @@ fn assert_reword_effect(effects: &[Effect], request_id: RewordRequestId, resume:
         ),
         "{effects:?}"
     );
+}
+
+#[test]
+fn reword_in_place_is_learned_with_the_shown_commits_details() {
+    let mut fixture = Fixture::new();
+    for (commit_id, reword_in_place, expected) in [
+        (rewritten(), true, false),
+        (target(), true, true),
+        (rewritten(), false, true),
+        (target(), false, false),
+    ] {
+        fixture.send(Msg::Internal(InternalMsg::CommitDetailsLoaded {
+            repo_id: REPO,
+            commit_id: commit_id.clone(),
+            result: Ok(LoadedCommitDetails {
+                details: details(commit_id),
+                reword_in_place,
+            }),
+        }));
+        assert_eq!(fixture.state.repos[0].reword.in_place, expected);
+    }
+
+    fixture.state.repos[0].set_reveal_target(Some(rewritten()));
+    fixture.send(Msg::Internal(InternalMsg::CommitRevealResolved {
+        repo_id: REPO,
+        reference: rewritten(),
+        result: Ok(LoadedCommitDetails {
+            details: details(rewritten()),
+            reword_in_place: true,
+        }),
+    }));
+    assert!(fixture.state.repos[0].reword.in_place);
 }
 
 #[test]
@@ -570,17 +616,7 @@ fn reword_success_supersedes_a_paused_rebase_log_refresh_before_reselection() {
     fixture.send(Msg::Internal(InternalMsg::CommitDetailsLoaded {
         repo_id: REPO,
         commit_id: rewritten(),
-        result: Ok(gitcomet_core::domain::CommitDetails {
-            id: rewritten(),
-            message: MESSAGE.into(),
-            author_name: "Author".into(),
-            author_email: "author@example.test".into(),
-            authored_at_unix: 0,
-            committed_at: String::new(),
-            committed_at_unix: 0,
-            parent_ids: vec![],
-            files: vec![],
-        }),
+        result: Ok(details(rewritten()).into()),
     }));
     assert_eq!(
         fixture.state.repos[0].history_state.selected_commit,

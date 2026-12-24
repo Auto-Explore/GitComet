@@ -1818,7 +1818,8 @@ pub trait GitRepository: Send + Sync {
     /// Replaces the message of `commit_id`, which must be HEAD or a commit on
     /// HEAD's linear first-parent history. Trees are unchanged: HEAD is
     /// amended without its staged changes, and an older commit is reworded
-    /// by replaying its descendants on top of it.
+    /// by replaying its descendants on top of it, in a rebase unless
+    /// [`Self::can_reword_in_place`].
     fn reword_commit_with_output(
         &self,
         _commit_id: &CommitId,
@@ -1827,6 +1828,12 @@ pub trait GitRepository: Send + Sync {
         Err(Error::new(ErrorKind::Unsupported(
             "rewording a commit is not implemented for this backend",
         )))
+    }
+    /// Whether [`Self::reword_commit_with_output`] can do without a rebase and
+    /// its checkout, so that uncommitted changes, a bare repository, or an
+    /// older commit being a merge or the root are no obstacle.
+    fn can_reword_in_place(&self) -> bool {
+        false
     }
     /// Continue a paused message edit only when its persisted rebase belongs
     /// to this target and message. This retains the rewritten target's identity

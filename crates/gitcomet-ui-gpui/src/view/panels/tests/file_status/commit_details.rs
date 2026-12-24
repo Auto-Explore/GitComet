@@ -1979,6 +1979,7 @@ fn commit_reword_blocker_explains_ineligible_commits() {
     // Amending and rebasing both need a working tree.
     let mut bare = rewordable_repo(repo_id, REWORD_HEAD_SHA, "c", false);
     bare.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+    bare.head_commit = Some(reword_commit_id(REWORD_HEAD_SHA));
     assert_eq!(
         blocker(&bare),
         Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE)
@@ -2067,6 +2068,30 @@ fn commit_reword_blocker_explains_ineligible_commits() {
     let mut head_unknown = rewordable_repo(repo_id, REWORD_HEAD_SHA, "c", false);
     head_unknown.status = Loadable::NotLoaded;
     assert_eq!(blocker(&head_unknown), None);
+
+    // Without a rebase, only running operations and the way down from HEAD
+    // still matter.
+    let in_place = |mut repo: gitcomet_state::model::RepoState| {
+        repo.reword.in_place = true;
+        repo
+    };
+    for repo in [
+        rewordable_repo(repo_id, REWORD_OLDER_SHA, "b", true),
+        rewordable_repo(repo_id, REWORD_ROOT_SHA, "a", false),
+        with_extra_parent(rewordable_repo(repo_id, REWORD_OLDER_SHA, "b", false)),
+        unknown,
+        bare,
+    ] {
+        assert_eq!(blocker(&in_place(repo)), None);
+    }
+    assert_eq!(
+        blocker(&in_place(busy)),
+        Some("Finish the running Git operation to edit this commit's message")
+    );
+    assert_eq!(
+        blocker(&in_place(elsewhere)),
+        Some("Only commits in the current branch's loaded history can be edited")
+    );
 }
 
 /// `rewordable_repo` on branch `main`, tracking `origin/main` with `ahead`

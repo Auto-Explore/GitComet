@@ -207,34 +207,20 @@ fn reword_stop_resumes_after_auth(error: &Error) -> bool {
     )
 }
 
-/// The number of first-parent steps from `head` down to `target`, and
-/// `target`'s parent. Rewording replays that range with a flattening
-/// `git rebase -i`, so every commit on it must have exactly one parent,
-/// `target` included.
+/// The number of first-parent steps from `head` down to `target`. Rewording
+/// replays the commits in between, which must not include a merge.
 fn reword_first_parent_distance(
     repo: &gix::Repository,
     head: gix::ObjectId,
     target: gix::ObjectId,
     short: &str,
-) -> Result<(usize, gix::ObjectId)> {
+) -> Result<usize> {
     let mut current = head;
     let mut distance = 0;
-    loop {
+    while current != target {
         let commit = peel_commit(repo, &current.to_string())?;
         let mut parents = commit.parent_ids().map(|id| id.detach());
-        let (first, second) = (parents.next(), parents.next());
-        if current == target {
-            return match (first, second) {
-                (Some(parent), None) => Ok((distance, parent)),
-                (None, _) => Err(reword_error(&format!(
-                    "{short} is the root commit; only HEAD can be reworded there"
-                ))),
-                (Some(_), Some(_)) => Err(reword_error(&format!(
-                    "{short} is a merge commit; rewording it would flatten the merge"
-                ))),
-            };
-        }
-        match (first, second) {
+        match (parents.next(), parents.next()) {
             (Some(parent), None) => current = parent,
             (None, _) => {
                 return Err(reword_error(&format!(
@@ -250,6 +236,7 @@ fn reword_first_parent_distance(
         }
         distance += 1;
     }
+    Ok(distance)
 }
 
 impl GixRepo {
@@ -420,6 +407,9 @@ impl GixRepo {
         entries: &[InteractiveRebaseEntry],
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(base, "interactive rebase base")?;
+        if let Some(output) = self.squash_in_place(base, entries) {
+            return Ok(output);
+        }
 
         // The plan was made from a possibly stale snapshot. Re-list the live
         // range before spawning git: the installed todo replaces git's own,
@@ -473,7 +463,8 @@ impl GixRepo {
                 "{operation} is in progress; finish or abort it first"
             )));
         }
-        if target == head {
+        let working_tree = self.require_working_tree();
+        if target == head && working_tree.is_ok() {
             return self.reword_head_commit(message, &identity);
         }
 
@@ -497,11 +488,30 @@ impl GixRepo {
             }
             _ => return Err(git_command_failed_error(label, output)),
         }
-        let (distance, parent) = reword_first_parent_distance(&repo, head, target, short)?;
+        let distance = reword_first_parent_distance(&repo, head, target, short)?;
+        if let Some(output) = self.reword_in_place(&repo, &target_commit, message)? {
+            return Ok(RewordCommitOutcome {
+                output,
+                rewritten_id: self.reworded_commit_id(distance, &identity, message),
+            });
+        }
+        working_tree?;
+        let base = match identity.parents.as_slice() {
+            [parent] => parent.to_string(),
+            [] => {
+                return Err(reword_error(&format!(
+                    "{short} is the root commit; only HEAD can be reworded there"
+                )));
+            }
+            _ => {
+                return Err(reword_error(&format!(
+                    "{short} is a merge commit; rewording it would flatten the merge"
+                )));
+            }
+        };
 
         // The rebase replays the whole listed range, so the plan must cover
         // it exactly: a pick for every descendant, a reword for the target.
-        let base = parent.to_string();
         let mut entries = self.list_commits_for_interactive_rebase_impl(&base)?;
         if entries.len() != distance + 1 {
             return Err(reword_error(&format!(
@@ -742,14 +752,7 @@ impl GixRepo {
     ) -> Result<RewordCommitOutcome> {
         self.refuse_amending_annex_adjustment()?;
         let label = "git commit --amend --only";
-        let comment_char = comment_char_override(
-            &configured_comment_prefixes(&self.repo()),
-            &[message.as_bytes().to_vec()],
-        )?;
-        let mut cmd = self.git_workdir_cmd();
-        if let Some(comment_char) = comment_char {
-            cmd.arg("-c").arg(comment_char_config(comment_char));
-        }
+        let mut cmd = self.git_message_cmd(message)?;
         cmd.args(["commit", "--amend", "--only", "--allow-empty", "-m"])
             .arg(message);
         let output = run_git_with_output(cmd, label)?;
@@ -758,6 +761,20 @@ impl GixRepo {
             output,
             rewritten_id,
         })
+    }
+
+    /// A Git command that keeps every line of `message`, whichever comment
+    /// character is configured.
+    pub(super) fn git_message_cmd(&self, message: &str) -> Result<Command> {
+        let comment_char = comment_char_override(
+            &configured_comment_prefixes(&self.repo()),
+            &[message.as_bytes().to_vec()],
+        )?;
+        let mut cmd = self.git_workdir_cmd();
+        if let Some(comment_char) = comment_char {
+            cmd.arg("-c").arg(comment_char_config(comment_char));
+        }
+        Ok(cmd)
     }
 
     /// Runs `git rebase -i <upstream>` with the planned todo installed via

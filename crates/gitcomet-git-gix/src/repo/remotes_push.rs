@@ -17,10 +17,11 @@ use rustc_hash::FxHashSet;
 use std::str;
 
 /// Whether `--no-verify` skips an LFS upload: Git would run a `pre-push`
-/// hook, and the pushed commits add pointers LFS's hook uploads. Config and
-/// attributes can lie about the latter, so the commits decide.
+/// hook, all that option skips on a push, and the pushed commits add pointers
+/// LFS's hook uploads. Config and attributes can lie about the latter, so the
+/// commits decide.
 fn skips_lfs_upload(repo: &gix::Repository, target: &SafePushAfterCommitTarget) -> Result<bool> {
-    if !runs_pre_push_hook(repo) {
+    if !super::hooks::runs_any_hook(repo, &["pre-push"]) {
         return Ok(false);
     }
     let head = super::object_id_from_commit_id(&target.local_head, repo.object_hash()).ok_or_else(
@@ -76,28 +77,6 @@ fn commits_the_remote_has(
     }
     commits.retain(|id| repo.has_object(*id));
     Ok(commits)
-}
-
-/// Whether Git runs a `pre-push` hook here, all that `--no-verify` skips on a
-/// push: one configured for the event, or an executable `pre-push` in the
-/// hooks directory. Disabled configured hooks count too; that only scans more.
-fn runs_pre_push_hook(repo: &gix::Repository) -> bool {
-    let config = repo.config_snapshot();
-    let configured = config
-        .plumbing()
-        .sections_by_name("hook")
-        .into_iter()
-        .flatten()
-        .any(|section| {
-            section
-                .values("event")
-                .iter()
-                .any(|event| event == "pre-push")
-        });
-    let Some(hooks) = super::hooks::hooks_dir(repo, None) else {
-        return true;
-    };
-    configured || super::hooks::is_hook_program(&hooks.join("pre-push"))
 }
 
 fn safe_push_ref_display(remote: &str, branch: &str) -> String {
