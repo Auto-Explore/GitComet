@@ -917,16 +917,16 @@ impl SidebarPaneView {
                             )
                         });
 
+                    let path = Arc::clone(&entry.path);
+                    let menu_path = Arc::clone(&entry.path);
                     if is_directory {
-                        let path = (*entry.path).clone();
-                        let menu_path = path.clone();
                         row_div = row_div
                             .on_activate(
                                 false,
                                 controls::ControlActivation::Composite,
                                 cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                                     this.explorer_folder_click(
-                                        path.clone(),
+                                        (*path).clone(),
                                         e.modifiers(),
                                         window,
                                         cx,
@@ -938,7 +938,7 @@ impl SidebarPaneView {
                                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                                     cx.stop_propagation();
                                     this.explorer_select(
-                                        menu_path.clone(),
+                                        (*menu_path).clone(),
                                         e.modifiers,
                                         true,
                                         window,
@@ -947,7 +947,7 @@ impl SidebarPaneView {
                                     this.open_popover_at(
                                         (PopoverKind::FileBrowserFolderMenu {
                                             repo_id,
-                                            path: menu_path.clone(),
+                                            path: (*menu_path).clone(),
                                             is_expanded,
                                         })
                                         .invoked_by(menu_invoker.clone()),
@@ -958,8 +958,6 @@ impl SidebarPaneView {
                                 }),
                             );
                     } else {
-                        let path = (*entry.path).clone();
-                        let menu_path = path.clone();
                         let source = repo
                             .map(|r| r.file_browser.source.clone())
                             .unwrap_or(gitcomet_core::domain::FileSource::WorkingDirectory);
@@ -969,7 +967,7 @@ impl SidebarPaneView {
                                 controls::ControlActivation::Composite,
                                 cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                                     this.explorer_select(
-                                        path.clone(),
+                                        (*path).clone(),
                                         e.modifiers(),
                                         false,
                                         window,
@@ -987,13 +985,13 @@ impl SidebarPaneView {
                                     if has_unsaved_edits {
                                         store.dispatch(Msg::OpenFileEditor {
                                             repo_id,
-                                            path: path.clone(),
+                                            path: (*path).clone(),
                                         });
                                     } else {
                                         store.dispatch(Msg::OpenFileContent {
                                             repo_id,
                                             source: source.clone(),
-                                            path: path.clone(),
+                                            path: (*path).clone(),
                                         });
                                     }
                                 }),
@@ -1003,7 +1001,7 @@ impl SidebarPaneView {
                                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                                     cx.stop_propagation();
                                     this.explorer_select(
-                                        menu_path.clone(),
+                                        (*menu_path).clone(),
                                         e.modifiers,
                                         true,
                                         window,
@@ -1012,7 +1010,7 @@ impl SidebarPaneView {
                                     this.open_popover_at(
                                         (PopoverKind::FileBrowserFileMenu {
                                             repo_id,
-                                            path: menu_path.clone(),
+                                            path: (*menu_path).clone(),
                                         })
                                         .invoked_by(menu_invoker.clone()),
                                         e.position,
@@ -1025,11 +1023,11 @@ impl SidebarPaneView {
 
                     row_div
                         .child({
-                            let path = (*entry.path).clone();
                             chevron_slot(is_directory, is_expanded)
                                 .id(("explorer_chevron", ix))
                                 .debug_selector(move || format!("explorer_chevron_{ix}"))
                                 .when(is_directory, |d| {
+                                    let path = Arc::clone(&entry.path);
                                     // The innermost click target owns the click,
                                     // so the row's own activation does not also run.
                                     d.on_activate(
@@ -1038,7 +1036,7 @@ impl SidebarPaneView {
                                         cx.listener(
                                             move |this, _: &gpui::ClickEvent, window, cx| {
                                                 this.explorer_chevron_click(
-                                                    path.clone(),
+                                                    (*path).clone(),
                                                     window,
                                                     cx,
                                                 );

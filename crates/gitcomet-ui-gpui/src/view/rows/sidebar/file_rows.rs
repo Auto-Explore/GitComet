@@ -415,31 +415,22 @@ impl DetailsPaneView {
             .as_ref()
             .filter(|inline| inline.submodule_repo_path == summary.path)
             .map(|inline| inline.selected_ix);
-        let visible_signature = this.worktree_files_visible_signature(
-            repo_id,
-            worktree_dirty_rev,
-            &summary.path,
-            &range,
-            files.len(),
-        );
         let path_alignment_group = (!is_tree).then(|| {
+            let visible_signature = this.worktree_files_visible_signature(
+                repo_id,
+                worktree_dirty_rev,
+                &summary.path,
+                &range,
+                files.len(),
+            );
             this.worktree_files_path_alignment_group
                 .visible_rows(visible_signature)
         });
-        // Shared by every row's handlers; a row copies the path only when its
-        // menu opens.
         let worktree_path: Arc<Path> = Arc::from(summary.path.as_path());
 
-        let rows: Vec<(usize, crate::view::rows::FileListRow)> = range
-            .filter_map(|row_ix| {
-                plan.row_at(crate::view::rows::RowIx(row_ix))
-                    .map(|row| (row_ix, row))
-            })
-            .collect();
-
-        rows.into_iter()
-            .filter_map(|(ix, row)| {
-                let (ordinal, depth) = match row {
+        range
+            .filter_map(|ix| {
+                let (ordinal, depth) = match plan.row_at(crate::view::rows::RowIx(ix))? {
                     crate::view::rows::FileListRow::File { ordinal, depth } => (ordinal, depth),
                     directory => {
                         return Self::changed_file_directory_row(
