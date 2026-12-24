@@ -618,6 +618,44 @@ fn worktree_diff_does_not_read_through_a_linked_directory() {
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_whose_folder_became_a_link_diffs_as_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let path = Path::new("docs/note.txt");
+    std::fs::create_dir(root.join("docs")).unwrap();
+    stage_blob(root, "docs/note.txt", b"committed\n");
+    git_success(root, &["commit", "-m", "note"]);
+    stage_blob(root, "docs/note.txt", b"staged\n");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("note.txt"), b"outside\n").unwrap();
+    std::fs::remove_dir_all(root.join("docs")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("docs")).unwrap();
+
+    let repo = open_repo(root);
+    let sides = |area| {
+        let target = DiffTarget::working_tree(path.into(), area);
+        let text = repo.diff_file_text_impl(&target).unwrap().unwrap();
+        [text.old_source, text.new_source]
+            .map(|side| side.map(|side| std::fs::read_to_string(side.path).unwrap()))
+    };
+    assert_eq!(sides(DiffArea::Unstaged), [Some("staged\n".into()), None]);
+    assert_eq!(
+        sides(DiffArea::Staged),
+        [Some("committed\n".into()), Some("staged\n".into())]
+    );
+    let new_side = repo
+        .diff_preview_text_file_impl_cancellable(
+            &DiffTarget::working_tree(path.into(), DiffArea::Unstaged),
+            DiffPreviewTextSide::New,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert!(new_side.is_none());
+}
+
 #[test]
 fn prefetch_checks_both_blob_sizes_before_extracting_either_side_and_skips_pointers() {
     let temp = tempfile::tempdir().unwrap();
