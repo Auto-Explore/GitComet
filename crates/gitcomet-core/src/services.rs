@@ -1829,10 +1829,11 @@ pub trait GitRepository: Send + Sync {
             "rewording a commit is not implemented for this backend",
         )))
     }
-    /// Whether [`Self::reword_commit_with_output`] can do without a rebase and
-    /// its checkout, so that uncommitted changes, a bare repository, or an
-    /// older commit being a merge or the root are no obstacle.
-    fn can_reword_in_place(&self) -> bool {
+    /// Whether [`Self::reword_commit_with_output`] changes this commit's
+    /// message without a rebase and its checkout, so that uncommitted changes,
+    /// a bare repository, or an older commit being a merge or the root are no
+    /// obstacle.
+    fn can_reword_in_place(&self, _commit_id: &CommitId) -> bool {
         false
     }
     /// Continue a paused message edit only when its persisted rebase belongs

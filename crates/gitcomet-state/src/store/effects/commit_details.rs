@@ -29,9 +29,11 @@ pub(super) fn schedule(
 }
 
 pub(super) fn load(repo: &dyn GitRepository, commit: &CommitId) -> Result<LoadedCommitDetails> {
+    let details = repo.commit_details(commit)?;
+    let reword_in_place = repo.can_reword_in_place(&details.id);
     Ok(LoadedCommitDetails {
-        details: repo.commit_details(commit)?,
-        reword_in_place: repo.can_reword_in_place(),
+        details,
+        reword_in_place,
     })
 }
 

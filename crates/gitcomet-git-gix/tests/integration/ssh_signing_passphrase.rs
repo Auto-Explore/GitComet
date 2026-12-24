@@ -813,7 +813,7 @@ fn reword_in_place_starts_over_with_the_signing_passphrase() {
     fs::write(repo.join("file.txt"), "unstaged\n").unwrap();
 
     let backend = open(&repo);
-    assert!(backend.can_reword_in_place());
+    assert!(backend.can_reword_in_place(&target));
     let error = backend
         .reword_commit_with_output(&target, "Signed target")
         .unwrap_err();

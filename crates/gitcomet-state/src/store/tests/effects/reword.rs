@@ -62,8 +62,8 @@ impl GitRepository for RecordingRewordRepo {
         self.record("owned pause", commit_id, message);
         Ok(self.owned_pause)
     }
-    fn can_reword_in_place(&self) -> bool {
-        true
+    fn can_reword_in_place(&self, commit_id: &CommitId) -> bool {
+        commit_id.as_ref().starts_with('3')
     }
     fn log_head_page(
         &self,
@@ -296,7 +296,7 @@ fn reword_failure_checks_ownership_with_the_original_target_and_message() {
 }
 
 #[test]
-fn commit_details_say_whether_the_repository_rewords_in_place() {
+fn commit_details_say_whether_their_commit_is_reworded_in_place() {
     let repo_id = RepoId(1);
     let commit_id = CommitId("3333333333333333333333333333333333333333".into());
     let spec = RepoSpec {

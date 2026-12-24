@@ -2086,8 +2086,11 @@ impl GitRepository for GixRepo {
         self.reword_commit_with_output_impl(commit_id, message)
     }
 
-    fn can_reword_in_place(&self) -> bool {
-        self.can_reword_in_place_impl()
+    fn can_reword_in_place(&self, commit_id: &CommitId) -> bool {
+        let Ok(_operation) = self.operation_lease() else {
+            return false;
+        };
+        self.can_reword_in_place_impl(commit_id)
     }
 
     fn continue_reword_commit_with_output(

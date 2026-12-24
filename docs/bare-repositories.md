@@ -20,7 +20,7 @@ Commands that need working files remain discoverable but disabled with **Require
 
 Soft reset, HEAD squash and message edits refuse to change a symbolic HEAD branch checked out in another worktree. A detached bare HEAD can still be changed. Documents outside the repository remain editable.
 
-Message edits also need a repository that runs no commit or rebase hooks and, before Git 2.98, signs no commits. Otherwise they take a rebase, which requires a working tree.
+Message edits also need a repository that runs no commit or rebase hooks, sets neither `notes.rewriteRef` nor `commit.cleanup=verbatim` and, before Git 2.98, signs no commits. The commit itself must not be in a legacy encoding or be the oldest commit of a shallow clone. Otherwise the edit takes a rebase, which requires a working tree.
 
 ## Disable bare mode
 

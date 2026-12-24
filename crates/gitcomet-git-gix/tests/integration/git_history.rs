@@ -53,7 +53,7 @@ fn rewording_an_older_commit_leaves_uncommitted_changes_and_other_refs_alone() {
     let changes = make_dirty(&repo);
 
     let backend = open_backend(&repo);
-    assert!(backend.can_reword_in_place());
+    assert!(backend.can_reword_in_place(&commit_id(&b)));
     let new_message = "It's B's message\n\n# not a comment";
     let outcome = backend
         .reword_commit_with_output(&commit_id(&b), new_message)
@@ -230,6 +230,7 @@ fn rewording_stays_a_rebase_where_git_history_would_do_less() {
     let repo = dir.path().join("repo");
     let (_root, _a, b, _c, _d) = linear_repo(&repo);
     let backend = open_backend(&repo);
+    let target = commit_id(&b);
     let signs = git_is_at_least(GitVersion::HISTORY_SQUASH);
     for (key, value, in_place) in [
         ("commit.gpgsign", "true", signs),
@@ -242,17 +243,19 @@ fn rewording_stays_a_rebase_where_git_history_would_do_less() {
     ] {
         let config = fs::read(repo.join(".git/config")).unwrap();
         append_config(&repo, &[(key, value)]);
-        assert_eq!(backend.can_reword_in_place(), in_place, "{key}={value}");
+        assert_eq!(
+            backend.can_reword_in_place(&target),
+            in_place,
+            "{key}={value}"
+        );
         fs::write(repo.join(".git/config"), config).unwrap();
     }
     write_reword_hook(&repo, "post-commit", "#!/bin/sh\n");
-    assert!(backend.can_reword_in_place());
+    assert!(backend.can_reword_in_place(&target));
     write_reword_hook(&repo, "pre-rebase", "#!/bin/sh\n");
-    assert!(!backend.can_reword_in_place());
+    assert!(!backend.can_reword_in_place(&target));
 
-    let outcome = backend
-        .reword_commit_with_output(&commit_id(&b), "New B")
-        .unwrap();
+    let outcome = backend.reword_commit_with_output(&target, "New B").unwrap();
     assert!(
         outcome.output.command.starts_with("git rebase"),
         "{}",
@@ -298,7 +301,8 @@ fn rewording_a_commit_in_a_legacy_encoding_keeps_its_author() {
     assert!(before.contains("Šimon"), "{before}");
 
     let backend = open_backend(&repo);
-    assert!(backend.can_reword_in_place());
+    assert!(backend.can_reword_in_place(&commit_id(&d)));
+    assert!(!backend.can_reword_in_place(&commit_id(&target)));
     backend
         .reword_commit_with_output(&commit_id(&target), "À bientôt")
         .unwrap();
@@ -327,10 +331,12 @@ fn rewording_the_oldest_commit_of_a_shallow_clone_changes_nothing() {
     );
     configure_test_commits(&repo);
     let head = rev_parse(&repo, "HEAD");
+    let oldest = commit_id(&rev_parse(&repo, "HEAD^"));
     let backend = open_backend(&repo);
-    assert!(backend.can_reword_in_place());
+    assert!(backend.can_reword_in_place(&commit_id(&head)));
+    assert!(!backend.can_reword_in_place(&oldest));
     backend
-        .reword_commit_with_output(&commit_id(&rev_parse(&repo, "HEAD^")), "Nope")
+        .reword_commit_with_output(&oldest, "Nope")
         .unwrap_err();
     assert_eq!(rev_parse(&repo, "HEAD"), head);
     assert_eq!(status(&repo), "");

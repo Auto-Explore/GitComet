@@ -7,7 +7,7 @@
 use super::GixRepo;
 use super::history::{gix_head_id_or_none, peel_commit};
 use crate::util::{command_output, git_command_failed_error, run_git_raw_output};
-use gitcomet_core::domain::short_commit_id;
+use gitcomet_core::domain::{CommitId, short_commit_id};
 use gitcomet_core::process::{GitVersion, current_git_runtime};
 use gitcomet_core::services::{
     CommandOutput, InteractiveRebaseAction, InteractiveRebaseEntry, Result,
@@ -32,8 +32,17 @@ const REBASE_HOOKS: [&str; 5] = [
 const USAGE_ERROR: i32 = 129;
 
 impl GixRepo {
-    pub(super) fn can_reword_in_place_impl(&self) -> bool {
+    pub(super) fn can_reword_in_place_impl(&self, commit_id: &CommitId) -> bool {
+        let repo = self.repo();
+        super::object_id_from_commit_id(commit_id, repo.object_hash())
+            .and_then(|id| repo.find_commit(id).ok())
+            .is_some_and(|commit| self.rewords_in_place(&repo, &commit))
+    }
+
+    /// Whether `git history` gives `commit` a new message as a rebase would.
+    fn rewords_in_place(&self, repo: &gix::Repository, commit: &gix::Commit<'_>) -> bool {
         self.git_history_replaces_rebase(GitVersion::HISTORY_REWORD)
+            && keeps_author_and_parents(repo, commit)
     }
 
     /// Whether `git history`, which Git has the needed part of since `since`,
@@ -69,7 +78,7 @@ impl GixRepo {
         commit: &gix::Commit<'_>,
         message: &str,
     ) -> Result<Option<CommandOutput>> {
-        if !self.can_reword_in_place_impl() || !keeps_author_and_parents(repo, commit) {
+        if !self.rewords_in_place(repo, commit) {
             return Ok(None);
         }
         let id = commit.id.to_string();
@@ -80,7 +89,9 @@ impl GixRepo {
     /// Carries out a rebase plan that only squashes neighbouring commits. `None`
     /// leaves the plan to a rebase, also after a failure: nothing has changed
     /// then, and the rebase takes commits `git history` refuses and pauses for
-    /// a signing passphrase, where the prompt's retry continues.
+    /// a signing passphrase, where the prompt's retry continues. That rebase
+    /// does not start beside uncommitted changes, so a squash that has to ask
+    /// for the passphrase still needs a clean working tree.
     pub(super) fn squash_in_place(
         &self,
         base: &str,
