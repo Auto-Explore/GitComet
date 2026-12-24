@@ -1573,6 +1573,7 @@ impl RepoState {
         self.load_epoch = self.load_epoch.next();
         self.history_state.indexed.cancel();
         self.history_state.authors.cancellation.cancel();
+        self.history_state.containing_refs.interrupt();
         self.history_state.find.interrupt();
         previous
     }

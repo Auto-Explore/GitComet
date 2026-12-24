@@ -65,6 +65,7 @@ mod commit_authors;
 mod comparison;
 mod config;
 mod conflict_stages;
+mod containing_refs;
 mod diff;
 mod difftool;
 mod discard;
@@ -930,6 +931,14 @@ impl GitRepository for GixRepo {
     ) -> Result<Arc<[Arc<str>]>> {
         let _operation = self.operation_lease()?;
         self.with_store_retry(|| self.history_authors_impl(walk, focus, cancellation))
+    }
+    fn tips_containing(
+        &self,
+        commit_id: &CommitId,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<rustc_hash::FxHashSet<CommitId>>> {
+        let _operation = self.operation_lease()?;
+        self.with_store_retry(|| self.tips_containing_impl(commit_id, cancellation))
     }
     fn spec(&self) -> &RepoSpec {
         &self.spec

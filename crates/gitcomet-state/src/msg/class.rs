@@ -292,6 +292,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::IndexedHistory(message) => indexed_history(message),
         Msg::DiffSession(message) => diff_session(message),
         Msg::HistoryAuthors(..) => PLAIN,
+        Msg::ContainingRefs(..) => PLAIN,
         Msg::HistoryFind(..) => PLAIN,
         Msg::OpenRepo(..) => GIT.control().prepares(PATHS_AND_QUERIES),
         Msg::OpenRepoFromExternalDrop(..) => GIT.control().prepares(PATHS_AND_QUERIES),

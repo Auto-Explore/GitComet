@@ -1,10 +1,10 @@
 use super::*;
 use gitcomet_core::domain::{Branch, RemoteBranch};
 
-const ON: &str = "1111111111111111111111111111111111111111";
-const ELSEWHERE: &str = "2222222222222222222222222222222222222222";
+pub(super) const ON: &str = "1111111111111111111111111111111111111111";
+pub(super) const ELSEWHERE: &str = "2222222222222222222222222222222222222222";
 
-fn local(name: &str, upstream: Option<&str>, target: &str) -> Branch {
+pub(super) fn local(name: &str, upstream: Option<&str>, target: &str) -> Branch {
     Branch {
         name: name.into(),
         target: CommitId(target.into()),
@@ -18,7 +18,7 @@ fn local(name: &str, upstream: Option<&str>, target: &str) -> Branch {
     }
 }
 
-fn remote(name: &str, target: &str) -> RemoteBranch {
+pub(super) fn remote(name: &str, target: &str) -> RemoteBranch {
     RemoteBranch {
         remote: "origin".into(),
         name: name.into(),
@@ -27,7 +27,7 @@ fn remote(name: &str, target: &str) -> RemoteBranch {
 }
 
 /// A repository on `head` whose `origin` names `default` its default branch.
-fn repo(
+pub(super) fn repo(
     head: &str,
     branches: Vec<Branch>,
     remote_branches: Vec<RemoteBranch>,
@@ -50,11 +50,11 @@ fn repo(
     repo
 }
 
-fn local_ref(name: &str) -> CardRef {
+pub(super) fn local_ref(name: &str) -> CardRef {
     CardRef::Branch(BranchMenuTarget::local(name))
 }
 
-fn remote_ref(name: &str) -> CardRef {
+pub(super) fn remote_ref(name: &str) -> CardRef {
     CardRef::Branch(BranchMenuTarget::remote("origin", name))
 }
 

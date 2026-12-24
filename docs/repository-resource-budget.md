@@ -33,7 +33,7 @@ failing it on a missing handle.
 ## What parking releases
 
 - History pages, index topology, history find, commit signatures, file
-  history, commit details and blame.
+  history, commit details, the refs that contain a commit and blame.
 - Diff and image payloads. An inline submodule view keeps its selection.
 - A comparison's file list. The comparison keeps its endpoints.
 - The file listing, status, reference lists, stashes, reflog, reference

@@ -780,6 +780,19 @@ pub trait GitRepository: Send + Sync {
     /// packs written since become visible; later reads reopen the store.
     fn release_object_store(&self) {}
 
+    /// The commits that branches, remote branches and tags point at, for those
+    /// that contain `commit_id`. Called on demand: without a commit-graph file
+    /// it can walk the whole history.
+    fn tips_containing(
+        &self,
+        _commit_id: &CommitId,
+        _cancellation: &CancellationToken,
+    ) -> Result<Arc<rustc_hash::FxHashSet<CommitId>>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "listing the refs that contain a commit is not implemented",
+        )))
+    }
+
     /// Distinct author names across the walk's complete history, without an
     /// author filter. Called on demand, independently of the visible commit
     /// metadata cache.

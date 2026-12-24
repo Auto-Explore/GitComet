@@ -60,6 +60,7 @@ pub enum Effect {
     IndexedHistory(crate::indexed_history::IndexedHistoryEffect),
     DiffSession(crate::diff_session::DiffSessionEffect),
     HistoryAuthors(crate::history_authors::HistoryAuthorsEffect),
+    ContainingRefs(crate::containing_refs::ContainingRefsEffect),
     HistoryFind(crate::history_find::HistoryFindEffect),
 
     OpenRepo {
@@ -427,6 +428,7 @@ impl Effect {
             | Self::IndexedHistory(_)
             | Self::DiffSession(_)
             | Self::HistoryAuthors(_)
+            | Self::ContainingRefs(_)
             | Self::HistoryFind(_)
             | Self::OpenRepo { .. }
             | Self::LoadLog { .. }
