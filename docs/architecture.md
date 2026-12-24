@@ -122,6 +122,8 @@ Register History visit handlers with `register_history_visit_handler` before cal
 
 The gix backend owns its repository handles and private [history cache](../crates/gitcomet-git-gix/src/repo/log/cache.rs). Cache keys, retention limits, canonical repository identity, and shared history data remain backend concerns.
 
+[Blame](../crates/gitcomet-git-gix/src/repo/blame.rs) runs `git blame`, for a revision as for a file in the working tree. gix answers for a revision only where Git fails or where `diff.renames=copies` asks to follow copied files, which Git's blame cannot do. In a partial clone Git fetches the versions it lacks.
+
 Repository mode comes from native Git's effective `--is-bare-repository` result. A shared bare configuration does not make a linked checkout bare. `RepositoryRequirement` expresses whether an operation needs a repository or a working tree, independently of its mutation classification. UI availability, state admission, queued execution and backend methods enforce the same distinction. Large-file requirements also depend on paths, diff targets and explicit force flags.
 
 Bare conversion uses a read-only preview bound to the observed repository identity. Existing checkout repair updates local configuration; genuine conversion stages a native checkout beside the original root, then installs it under a durable recovery journal and cross-process operation lock. State quiesces affected repository work, retires old handles and reopens the main and linked repositories. Old backend handles fail with `RepositoryChanged`. [Bare repositories](bare-repositories.md) owns the user-facing behavior and supported layouts.
