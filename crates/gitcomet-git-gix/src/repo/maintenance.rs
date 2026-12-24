@@ -1,6 +1,7 @@
 //! `git maintenance`: whether git recommends it, and running it with an
 //! estimated progress meter.
 use super::GixRepo;
+use super::log::changed_paths::{CommitGraph, filter_versions};
 use crate::util::{command_output, run_git_raw_output, run_git_with_output_and_timeout};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_operation::{self, GitOperationEvent};
@@ -60,13 +61,29 @@ impl GixRepo {
         if !commit_graph_is_behind(&repo, COMMIT_GRAPH_STALE_COMMITS) {
             return Ok(None);
         }
+        let written = self.write_commit_graph(&["--split"])?;
+        if keeps_changed_path_filters(&repo) && CommitGraph::of(&repo).lacks_filters() {
+            // Several times the work of the graph itself, which is of use
+            // already if the user stops this or another Git holds the lock.
+            let filters = ["--split=replace", "--changed-paths", "--progress"];
+            if let Err(error) = self.write_commit_graph(&filters)
+                && was_killed(error.kind())
+            {
+                return Err(error);
+            }
+        }
+        Ok(Some(written))
+    }
+
+    fn write_commit_graph(&self, args: &[&str]) -> Result<CommandOutput> {
         let lock = self
             .common_dir_impl()
             .join("objects")
             .join(COMMIT_GRAPH_CHAIN_LOCK);
         let held_before = lock.exists();
         let mut cmd = self.git_workdir_cmd();
-        cmd.args(["commit-graph", "write", "--reachable", "--split"]);
+        cmd.args(["commit-graph", "write", "--reachable"])
+            .args(args);
         let result =
             run_git_with_output_and_timeout(cmd, "git commit-graph write", MAINTENANCE_TIMEOUT);
         if let Err(error) = &result
@@ -76,7 +93,7 @@ impl GixRepo {
             // Every later write would fail on the lock a killed one leaves.
             let _ = std::fs::remove_file(lock);
         }
-        result.map(Some)
+        result
     }
 
     /// `git maintenance is-needed --auto`: exit 0 when needed, 1 when not.
@@ -129,6 +146,14 @@ impl GixRepo {
         }
         result
     }
+}
+
+/// Whether the commit-graph should say which paths each commit changed. That
+/// spares a file's history and blame the trees of the other commits. Git adds
+/// them to every later graph once they are there.
+fn keeps_changed_path_filters(repo: &gix::Repository) -> bool {
+    repo.config_snapshot().boolean("commitGraph.changedPaths") != Some(false)
+        && !filter_versions(repo).is_empty()
 }
 
 /// Whether at least `threshold` commits reachable from HEAD are outside the
