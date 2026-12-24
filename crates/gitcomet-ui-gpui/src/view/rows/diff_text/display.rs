@@ -31,7 +31,6 @@ struct PlainDisplay {
     // cannot be recycled while the cache still contains the key.
     source: SharedString,
     text: SharedString,
-    text_hash: OnceLock<u64>,
 }
 
 enum CachedDisplay {
@@ -128,11 +127,8 @@ pub(in crate::view) fn line_display_text(text: &str) -> Cow<'_, str> {
     crate::text_runs::single_line_display_text(text, true)
 }
 
-fn line_display_styled_text(styled: &CachedDiffStyledText) -> CachedDiffStyledText {
-    display_styled_slice(styled, 0..styled.text.len(), true)
-}
-
-fn with_plain_display<T>(text: SharedString, consume: impl FnOnce(&PlainDisplay) -> T) -> T {
+/// Selectable fallback rows do not need a content hash at all.
+pub(in crate::view) fn display_plain_text(text: SharedString) -> SharedString {
     let owner = text.clone();
     // Clones share heap/static storage, but small inline strings move. Detect
     // that without assuming a particular SharedString inline capacity. Inline
@@ -148,7 +144,7 @@ fn with_plain_display<T>(text: SharedString, consume: impl FnOnce(&PlainDisplay)
     let key = DisplayCacheKey::Plain(source_key);
     DISPLAY_SLICE_CACHE.with_borrow_mut(|cache| {
         if let Some(CachedDisplay::Plain(hit)) = cache.entries.get(&key) {
-            return consume(hit);
+            return hit.text.clone();
         }
         let display = prepare_display(&text, true);
         let output = match display {
@@ -158,36 +154,11 @@ fn with_plain_display<T>(text: SharedString, consume: impl FnOnce(&PlainDisplay)
         };
         let plain = PlainDisplay {
             source: owner,
-            text: output,
-            text_hash: OnceLock::new(),
+            text: output.clone(),
         };
-        let result = consume(&plain);
         cache.insert(key, CachedDisplay::Plain(plain));
-        result
+        output
     })
-}
-
-/// Selectable fallback rows do not need a content hash at all.
-pub(in crate::view) fn display_plain_text(text: SharedString) -> SharedString {
-    with_plain_display(text, |plain| plain.text.clone())
-}
-
-/// Canvases need a layout hash; compute it once, and only when requested.
-pub(in crate::view) fn display_diff_text(
-    styled: Option<&CachedDiffStyledText>,
-    text: SharedString,
-) -> CachedDiffStyledText {
-    match styled {
-        Some(styled) => line_display_styled_text(styled),
-        None => with_plain_display(text, |plain| CachedDiffStyledText {
-            text: plain.text.clone(),
-            text_hash: *plain
-                .text_hash
-                .get_or_init(|| display_content_hash(&plain.text)),
-            highlights: super::super::canvas_text::empty_highlights(),
-            highlights_hash: 0,
-        }),
-    }
 }
 
 /// Ranges address the source. An interior slice-ending CR is a blank source
@@ -263,6 +234,10 @@ mod tests {
     use super::*;
     use crate::view::rows::canvas_text::empty_highlights;
 
+    fn full_line(styled: &CachedDiffStyledText) -> CachedDiffStyledText {
+        display_styled_slice(styled, 0..styled.text.len(), true)
+    }
+
     #[test]
     fn cr_display_slices_preserve_offsets_and_share_the_cache() {
         // Exceed SharedString's inline capacity so pointer identity actually
@@ -270,16 +245,15 @@ mod tests {
         let prefix = "abcdefghijklmnopqrstuvwxyz012345";
         let raw: SharedString = format!("{prefix}\rdelta\r").into();
         let source = build_cached_diff_styled_text_from_relative_highlights(4, &raw, &[]);
-        let full = line_display_styled_text(&source);
+        let full = full_line(&source);
         assert_eq!(full.text.as_ref(), format!("{prefix} delta"));
-        let plain = display_diff_text(None, raw.clone());
+        let plain = display_plain_text(raw.clone());
         assert_eq!(
-            plain.text.as_ptr(),
-            display_diff_text(None, raw.clone()).text.as_ptr(),
+            plain.as_ptr(),
+            display_plain_text(raw.clone()).as_ptr(),
             "plain rows reuse their allocation without hashing the source"
         );
-        assert_eq!(plain.text, full.text);
-        assert_eq!(plain.text_hash, full.text_hash);
+        assert_eq!(plain, full.text);
         let first = display_styled_slice(&source, 0..33, false);
         assert_eq!(
             first.text.as_ref(),
@@ -299,7 +273,7 @@ mod tests {
             "source remains available for copying and markers"
         );
         for text in ["a\rb", "a\rb\rc\r", "a\rb\r"] {
-            assert!(!display_diff_text(None, text.into()).text.contains('\r'));
+            assert!(!display_plain_text(text.into()).contains('\r'));
         }
     }
 
@@ -331,9 +305,8 @@ mod tests {
             0,
             "plain selectable rows never need a layout hash, even cold"
         );
-        for (text, styled) in rows.iter().zip(&styled) {
-            display_diff_text(None, text.clone());
-            line_display_styled_text(styled);
+        for styled in &styled {
+            full_line(styled);
             display_styled_slice(styled, 0..128, false);
         }
         let preparations = DISPLAY_PREPARATIONS.with(|count| count.get());
@@ -341,14 +314,13 @@ mod tests {
         for _ in 0..100 {
             for (text, styled) in rows.iter().zip(&styled) {
                 display_plain_text(text.clone());
-                display_diff_text(None, text.clone());
-                line_display_styled_text(styled);
+                full_line(styled);
                 display_styled_slice(styled, 0..128, false);
             }
         }
         assert_eq!(DISPLAY_PREPARATIONS.with(|count| count.get()), preparations);
         assert_eq!(DISPLAY_CONTENT_HASHES.with(|count| count.get()), hashes);
-        let lf = line_display_styled_text(&styled[0]);
+        let lf = full_line(&styled[0]);
         assert_eq!(lf.text.as_ptr(), styled[0].text.as_ptr());
         assert!(Arc::ptr_eq(&lf.highlights, &styled[0].highlights));
     }
@@ -359,7 +331,7 @@ mod tests {
         for ix in 0..300 {
             let raw = format!("{ix:08}{}\r", "x".repeat(40 * 1024 - 8));
             let styled = build_cached_diff_styled_text_from_relative_highlights(4, &raw, &[]);
-            line_display_styled_text(&styled);
+            full_line(&styled);
             DISPLAY_SLICE_CACHE
                 .with_borrow(|cache| assert!(cache.retained_bytes <= DISPLAY_CACHE_MAX_BYTES));
         }

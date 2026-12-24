@@ -1,6 +1,7 @@
 //! Context-menu shortcuts and the history author filter.
 
 use super::*;
+use crate::view::panels::MergeMenuAction;
 use gitcomet_state::history_filter::HistoryFilterMsg;
 
 fn copied_path_ends_with(text: &str, suffix: &std::path::Path) -> bool {
@@ -268,41 +269,71 @@ fn branches_only_ref_menu_entries_stay_out_of_commit_menus(cx: &mut gpui::TestAp
     }
 }
 
+/// The merge of two conflicts, with one word of its result selected.
+fn open_merge_with_selection(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    selected: &str,
+) -> gpui::Entity<crate::kit::TextInput> {
+    let workdir = std::env::temp_dir();
+    let path = std::path::Path::new("src/merged.rs");
+    let repo = simple_conflict_repo(RepoId(70546), &workdir, &CommitId("0a0b".into()), path);
+    apply_state(cx, view, app_state_with_active_repo(repo));
+    wait_for_merge(cx, view, 2);
+    let merge = merge_view(cx, view);
+    let result = cx.update(|_, app| {
+        let result = merge
+            .read(app)
+            .input(crate::view::panes::diff::merge::Pane::Result);
+        result.clone()
+    });
+    select_in_result(cx, &result, selected);
+    result
+}
+
+fn select_in_result(
+    cx: &mut gpui::VisualTestContext,
+    result: &gpui::Entity<crate::kit::TextInput>,
+    selected: &str,
+) {
+    cx.update(|window, app| {
+        result.update(app, |input, cx| {
+            let start = input.text().find(selected).expect("the text is there");
+            input.set_selected_range(start..start + selected.len(), true, window, cx);
+        });
+    });
+}
+
 #[gpui::test]
-fn conflict_cut_only_removes_the_copied_selection_when_editable(cx: &mut gpui::TestAppContext) {
+fn cutting_from_a_merge_only_removes_what_was_copied(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    let renderer = diff_renderer(cx, &view);
-    for (current, protected, expected) in [
-        ("chosen", false, ""),
-        ("chosen", true, "chosen"),
-        ("other", false, "other"),
-    ] {
+    let result = open_merge_with_selection(cx, &view, "middle");
+    for (selected, expected) in [("context\nbase two", false), ("middle", true)] {
+        select_in_result(cx, &result, selected);
+        let before = merge_result(cx, &view);
         cx.update(|window, app| {
-            let input = renderer.read(app).conflict_resolver_input.clone();
-            input.update(app, |input, cx| {
-                input.set_text(current, cx);
-                input.select_all_text(window, cx);
-                if protected {
-                    input.set_protected_ranges(std::iter::once(0..current.len()).collect());
-                }
-            });
             view.read(app).popover_host.clone().update(app, |host, cx| {
                 host.context_menu_activate_action(
-                    ContextMenuAction::ConflictResolverOutputCut {
-                        text: "chosen".to_owned(),
-                    },
+                    ContextMenuAction::Merge(MergeMenuAction::Cut {
+                        text: "middle".to_owned(),
+                    }),
                     window,
                     cx,
                 );
-                assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("chosen"));
+                assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("middle"));
             });
-            assert_eq!(input.read(app).text(), expected);
         });
+        let after = if expected {
+            before.replacen("middle", "", 1)
+        } else {
+            before
+        };
+        assert_eq!(merge_result(cx, &view), after, "{selected:?} was selected");
     }
     cx.update(|_, app| {
         let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
-        let expected = ["cut", "copied", "copied"].map(|verb| {
+        let expected = ["copied", "cut"].map(|verb| {
             (
                 components::ToastKind::Success,
                 format!("Selected text {verb} to clipboard"),
@@ -1686,35 +1717,37 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         } if *rid == repo_id && !patch.is_empty() && *reverse
     );
 
-    let conflict_output_model = cx.update(|_window, app| {
-        context_menu_model_for(
-            &view,
-            app,
-            PopoverKind::ConflictResolverOutputMenu {
-                cursor_line: 12,
-                selected_text: Some("chosen text".into()),
-                has_source_a: true,
-                has_source_b: true,
-                has_source_c: true,
-                is_three_way: true,
-            },
-        )
-    });
-    assert_declared_shortcuts(&conflict_output_model, &[&sec("C"), &sec("X"), &sec("V")]);
-    assert_shortcut_action!(
-        conflict_output_model,
+    open_merge_with_selection(cx, &view, "middle context");
+    let merge_menu = PopoverKind::MergeMenu {
+        pane: crate::view::panes::diff::merge::Pane::Result,
+        change: Some(0),
+    };
+    let merge_model = cx.update(|_window, app| context_menu_model_for(&view, app, merge_menu));
+    let keys = [
+        "A / Ctrl+1",
+        "B / Ctrl+2",
+        "C / Ctrl+3",
+        "D",
+        "U",
         &sec("C"),
-        ContextMenuAction::CopyText { subject: "Selected text", text } if text == "chosen text"
-    );
-    assert_shortcut_action!(
-        conflict_output_model,
         &sec("X"),
-        ContextMenuAction::ConflictResolverOutputCut { text } if text == "chosen text"
+        &sec("V"),
+    ];
+    assert_declared_shortcuts(&merge_model, &keys);
+    assert_shortcut_action!(
+        merge_model,
+        &sec("C"),
+        ContextMenuAction::CopyText { subject: "Selected text", text } if text == "middle context"
     );
     assert_shortcut_action!(
-        conflict_output_model,
+        merge_model,
+        &sec("X"),
+        ContextMenuAction::Merge(MergeMenuAction::Cut { text }) if text == "middle context"
+    );
+    assert_shortcut_action!(
+        merge_model,
         &sec("V"),
-        ContextMenuAction::ConflictResolverOutputPaste
+        ContextMenuAction::Merge(MergeMenuAction::Paste)
     );
 }
 

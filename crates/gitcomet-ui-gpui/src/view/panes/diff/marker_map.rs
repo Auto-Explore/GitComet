@@ -1,6 +1,5 @@
 mod geometry;
 mod index;
-mod merge_index;
 mod paint;
 mod pane;
 pub(super) use index::{EditIndex, Layout};
@@ -9,12 +8,11 @@ pub(super) use pane::PaneMaps;
 mod tests;
 
 use super::helpers::state::{DiffChangeSide, DiffChangeSides};
+use super::merge::Tone;
 use crate::kit::{MinimapEvent, ScrollbarMinimap};
 use crate::theme::AppTheme;
-use crate::view::conflict_resolver::{MergeMarker, MergeMarkerKind, MergeMarkerTarget};
 use geometry::Projection;
 use gpui::{App, Bounds, Context, Pixels, Point, ScrollHandle, WeakEntity, Window, point, px};
-use merge_index::MergeIndex;
 use std::cell::Cell;
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -29,58 +27,52 @@ pub(in crate::view) struct EditSpan {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum EditTarget {
-    Source { end: usize, sides: DiffChangeSides },
-    Navigation(usize, MergeMarkerKind),
-    Display(usize, MergeMarkerKind),
-    Change(MergeMarkerKind),
+    Source {
+        end: usize,
+        sides: DiffChangeSides,
+    },
+    /// The change of a merge that `first` names.
+    Merge(Tone),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Tick {
     Source(DiffChangeSides),
-    Merge(MergeMarkerKind),
+    Merge(Tone),
 }
 
 impl Tick {
     fn combine(self, other: Self) -> Self {
         match (self, other) {
             (Self::Source(a), Self::Source(b)) => Self::Source(a.union(b)),
-            (Self::Merge(a), Self::Merge(b)) => Self::Merge(a.combine(b)),
+            (Self::Merge(a), Self::Merge(b)) if a == b => self,
+            (Self::Merge(Tone::Conflict), Self::Merge(_)) => self,
+            (Self::Merge(_), Self::Merge(Tone::Conflict)) => other,
+            (Self::Merge(_), Self::Merge(_)) => Self::Merge(Tone::Modified),
             _ => unreachable!("one comparison type per map"),
         }
     }
 
     fn priority(self) -> u8 {
-        match self {
-            Self::Merge(MergeMarkerKind::Unresolved) => 2,
-            Self::Merge(MergeMarkerKind::Resolved) => 1,
-            _ => 0,
-        }
+        u8::from(self == Self::Merge(Tone::Conflict))
     }
 }
 
 impl EditSpan {
-    fn merge(marker: MergeMarker, pitch: Pixels) -> Self {
-        let kind = marker.kind;
-        let target = match marker.target {
-            MergeMarkerTarget::Navigation(i) => EditTarget::Navigation(i, kind),
-            MergeMarkerTarget::Display(i) => EditTarget::Display(i, kind),
-            MergeMarkerTarget::Change => EditTarget::Change(kind),
-        };
+    /// A change of a merge. One without lines is a thin line on the map too.
+    pub(super) fn merge(change: usize, lines: Range<Pixels>, tone: Tone) -> Self {
         Self {
-            top: pitch * marker.visible.start as f32,
-            bottom: pitch * marker.visible.end as f32,
-            first: marker.visible.start,
-            target,
+            top: lines.start,
+            bottom: lines.end.max(lines.start + px(1.)),
+            first: change,
+            target: EditTarget::Merge(tone),
         }
     }
 
     fn tick(self) -> Tick {
         match self.target {
             EditTarget::Source { sides, .. } => Tick::Source(sides),
-            EditTarget::Navigation(_, kind)
-            | EditTarget::Display(_, kind)
-            | EditTarget::Change(kind) => Tick::Merge(kind),
+            EditTarget::Merge(tone) => Tick::Merge(tone),
         }
     }
 
@@ -98,7 +90,22 @@ pub(super) struct Section<'a> {
     pub boundary: Option<Pixels>,
     pub block: Option<DiffChangeSide>,
     pub edits: &'a [EditSpan],
-    pub merge: Option<&'a MergeIndex>,
+    /// Which of the edits are conflicts nobody decided yet.
+    pub conflicts: &'a [usize],
+}
+
+impl Section<'_> {
+    fn visible(&self, start: Pixels, end: Pixels) -> impl Iterator<Item = (usize, EditSpan, Tick)> {
+        let first = self
+            .edits
+            .partition_point(|edit| edit.bottom <= start - self.body);
+        let end = end - self.body;
+        self.edits[first..]
+            .iter()
+            .take_while(move |edit| edit.top < end)
+            .zip(first..)
+            .map(|(edit, index)| (index, *edit, edit.tick()))
+    }
 }
 
 pub(super) trait MapView: Sized + 'static {
@@ -240,17 +247,17 @@ impl<'a, V: MapView> Guide<'a, V> {
         let section = self.view.map_section(self.current);
         let edits = section.edits;
         let body = section.body;
-        let unresolved = section.unresolved();
+        let conflicts = section.conflicts;
         let index = if below {
             let end = self.projection.end() - body;
             let after = edits.partition_point(|edit| edit.top < end);
-            let next = unresolved.partition_point(|&i| i < after);
-            unresolved.get(next).copied().unwrap_or(after)
+            let next = conflicts.partition_point(|&i| i < after);
+            conflicts.get(next).copied().unwrap_or(after)
         } else {
             let start = self.projection.start - body;
             let before = edits.partition_point(|edit| edit.bottom <= start);
-            let previous = unresolved.partition_point(|&i| i < before);
-            unresolved[..previous]
+            let previous = conflicts.partition_point(|&i| i < before);
+            conflicts[..previous]
                 .last()
                 .copied()
                 .or_else(|| before.checked_sub(1))?

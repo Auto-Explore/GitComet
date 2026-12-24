@@ -1,6 +1,6 @@
 #![allow(clippy::type_complexity)]
 
-pub(super) use super::main::{next_conflict_diff_split_ratio, show_external_mergetool_actions};
+pub(super) use super::main::show_external_mergetool_actions;
 pub(super) use super::*;
 pub(super) use crate::view::panes::diff::helpers::state::PreparedSyntaxViewMode;
 pub(super) use crate::view::show_diff_file_navigation;
@@ -10,6 +10,11 @@ pub(super) use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixe
 pub(super) use std::path::Path;
 pub(super) use std::sync::Arc;
 pub(super) use std::sync::atomic::{AtomicUsize, Ordering};
+
+use merging::{
+    MergeProgress, merge_progress, merge_result, merge_view, pick_conflict, result_input,
+    result_text, selected_conflict, take_local, type_at_end, wait_for_merge,
+};
 
 /// Holds a test store's filesystem engine, so that store's editor saves queued
 /// meanwhile stay in flight until [`HeldEditorSaves::release`]. The UI thread
@@ -203,84 +208,52 @@ fn shows_diff_file_navigation_only_in_normal_mode() {
 }
 
 #[test]
-fn next_conflict_diff_split_ratio_returns_none_when_main_width_is_not_positive() {
-    let state = ConflictDiffSplitResizeState {
-        start_x: px(10.0),
-        start_ratio: 0.5,
-    };
-    let ratio = next_conflict_diff_split_ratio(state, px(20.0), [px(-4.0), px(-4.0)]);
-    assert!(ratio.is_none());
-}
-
-#[test]
-fn next_conflict_diff_split_ratio_applies_drag_delta() {
-    let state = ConflictDiffSplitResizeState {
-        start_x: px(100.0),
-        start_ratio: 0.5,
-    };
-    let ratio = next_conflict_diff_split_ratio(state, px(160.0), [px(300.0), px(300.0)]).unwrap();
-
-    let expected = (0.5 + (60.0 / (300.0 + 300.0 + super::PANE_RESIZE_HANDLE_PX))).clamp(0.1, 0.9);
-    assert!((ratio - expected).abs() < 0.0001);
-}
-
-#[test]
-fn next_conflict_diff_split_ratio_clamps_to_expected_bounds() {
-    let state = ConflictDiffSplitResizeState {
-        start_x: px(100.0),
-        start_ratio: 0.5,
-    };
-    let min_ratio =
-        next_conflict_diff_split_ratio(state, px(-10_000.0), [px(240.0), px(240.0)]).unwrap();
-    let max_ratio =
-        next_conflict_diff_split_ratio(state, px(10_000.0), [px(240.0), px(240.0)]).unwrap();
-    assert_eq!(min_ratio, 0.1);
-    assert_eq!(max_ratio, 0.9);
-}
-
-#[test]
 fn conflict_resolver_strategy_maps_conflict_kinds() {
     use gitcomet_core::conflict_session::ConflictResolverStrategy as S;
     use gitcomet_core::domain::FileConflictKind as K;
 
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::BothModified), false),
-        Some(S::FullTextResolver),
+        S::FullTextResolver,
     );
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::BothAdded), false),
-        Some(S::FullTextResolver),
+        S::FullTextResolver,
     );
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::AddedByUs), false),
-        Some(S::TwoWayKeepDelete),
+        S::TwoWayKeepDelete,
     );
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::AddedByThem), false),
-        Some(S::TwoWayKeepDelete),
+        S::TwoWayKeepDelete,
     );
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::DeletedByUs), false),
-        Some(S::TwoWayKeepDelete),
+        S::TwoWayKeepDelete,
     );
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::DeletedByThem), false),
-        Some(S::TwoWayKeepDelete),
+        S::TwoWayKeepDelete,
     );
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::BothDeleted), false),
-        Some(S::DecisionOnly),
+        S::DecisionOnly,
     );
-    assert_eq!(DiffRenderer::conflict_resolver_strategy(None, false), None);
+    // A conflict Git did not name is merged as text.
+    assert_eq!(
+        DiffRenderer::conflict_resolver_strategy(None, false),
+        S::FullTextResolver,
+    );
 
     // Binary flag overrides any conflict kind to BinarySidePick.
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::BothModified), true),
-        Some(S::BinarySidePick),
+        S::BinarySidePick,
     );
     assert_eq!(
         DiffRenderer::conflict_resolver_strategy(Some(K::DeletedByUs), true),
-        Some(S::BinarySidePick),
+        S::BinarySidePick,
     );
 }
 
@@ -553,58 +526,6 @@ pub(super) fn file_diff_inline_cached_debug(
     file_diff_inline_cached_styled(pane, kind, text).map(styled_debug_info)
 }
 
-pub(super) fn conflict_split_row_ix(
-    pane: &DiffRenderer,
-    side: crate::view::conflict_resolver::ConflictPickSide,
-    text: &str,
-) -> Option<usize> {
-    (0..pane.conflict_resolver.two_way_split_visible_len()).find_map(|visible_ix| {
-        let crate::view::conflict_resolver::TwoWaySplitVisibleRow {
-            source_row_ix: source_ix,
-            row,
-            conflict_ix: _conflict_ix,
-        } = pane
-            .conflict_resolver
-            .two_way_split_visible_row(visible_ix)?;
-        match side {
-            crate::view::conflict_resolver::ConflictPickSide::Ours => {
-                (row.old.as_deref() == Some(text)).then_some(source_ix)
-            }
-            crate::view::conflict_resolver::ConflictPickSide::Theirs => {
-                (row.new.as_deref() == Some(text)).then_some(source_ix)
-            }
-        }
-    })
-}
-
-pub(super) fn conflict_split_cached_styled<'a>(
-    pane: &'a DiffRenderer,
-    side: crate::view::conflict_resolver::ConflictPickSide,
-    text: &str,
-) -> Option<&'a super::CachedDiffStyledText> {
-    let row_ix = conflict_split_row_ix(pane, side, text)?;
-    pane.conflict_diff_segments_cache_split.get(&(row_ix, side))
-}
-
-pub(super) fn styled_has_leading_color_highlight(
-    styled: &super::CachedDiffStyledText,
-    comment_prefix_end: usize,
-    color: gpui::Hsla,
-) -> bool {
-    let has_muted_prefix_start = styled
-        .highlights
-        .iter()
-        .any(|(range, style)| range.start == 0 && style.color == Some(color));
-    let max_muted_end = styled
-        .highlights
-        .iter()
-        .filter(|(range, style)| range.start < comment_prefix_end && style.color == Some(color))
-        .map(|(range, _)| range.end)
-        .max()
-        .unwrap_or(0);
-    has_muted_prefix_start && max_muted_end >= comment_prefix_end
-}
-
 pub(super) fn seed_file_diff_state(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
@@ -842,10 +763,6 @@ pub(super) fn reset_uniform_list_offsets(handles: &[&gpui::UniformListScrollHand
     for handle in handles {
         set_uniform_list_offset(handle, point(px(0.0), px(0.0)));
     }
-}
-
-pub(super) fn scroll_handle_offset(handle: &gpui::ScrollHandle) -> gpui::Point<Pixels> {
-    handle.offset()
 }
 
 pub(super) fn scroll_handle_max_offset(handle: &gpui::ScrollHandle) -> gpui::Size<Pixels> {
@@ -1227,11 +1144,9 @@ pub(super) fn load_unstaged_line_stats(
 /// UI model.
 ///
 /// The model alone is not enough. `poller.rs` feeds the model *from*
-/// `store.snapshot()`, so in the running app the two always agree — and code
-/// that reads the store directly (`with_conflict_resolver_session`, and every
-/// plan-block pick behind it) depends on that. Setting only the model leaves the
-/// store empty, and those paths then no-op silently: a pick on a plan-backed
-/// conflict looks like it worked and resolves nothing.
+/// `store.snapshot()`, so in the running app the two always agree, and code
+/// that reads the store directly depends on that. Setting only the model leaves
+/// the store empty, and such code then does nothing without saying so.
 pub(super) fn push_test_state(
     this: &super::super::GitCometView,
     state: Arc<AppState>,
@@ -1576,6 +1491,7 @@ mod file_status;
 mod folder_menus;
 mod large_file_diff;
 mod markdown;
+mod merging;
 mod shortcuts;
 mod status_footer;
 mod status_staging;

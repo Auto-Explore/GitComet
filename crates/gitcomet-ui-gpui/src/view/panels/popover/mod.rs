@@ -149,9 +149,7 @@ const DIFF_ACTION_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(240.0, 
 const MERGETOOL_SETTINGS_MENU_WIDTH: PopoverWidthSpec =
     PopoverWidthSpec::range(320.0, 280.0, 420.0);
 const DIFF_EDITOR_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(260.0, 200.0, 340.0);
-const CONFLICT_INPUT_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(220.0, 180.0, 280.0);
-const CONFLICT_CHUNK_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(320.0, 220.0, 360.0);
-const CONFLICT_OUTPUT_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(240.0, 200.0, 300.0);
+const MERGE_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(280.0, 220.0, 340.0);
 const STASH_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(220.0, 180.0, 360.0);
 /// Wider than the sibling column menus: it carries a search box, and author
 /// names run long — "Firstname Middlename Lastname" truncates at the menu
@@ -728,9 +726,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::DiffHunkMenu { .. }
             | PopoverKind::DiffStructuralMenu { .. }
             | PopoverKind::DiffEditorMenu { .. }
-            | PopoverKind::ConflictResolverInputRowMenu { .. }
-            | PopoverKind::ConflictResolverChunkMenu { .. }
-            | PopoverKind::ConflictResolverOutputMenu { .. }
+            | PopoverKind::MergeMenu { .. }
             | PopoverKind::CommitMenu { .. }
             | PopoverKind::ReflogEntryMenu { .. }
             | PopoverKind::FileHistoryCommitMenu { .. }
@@ -1421,9 +1417,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
             Some(DIFF_EDITOR_MENU_WIDTH)
         }
-        PopoverKind::ConflictResolverInputRowMenu { .. } => Some(CONFLICT_INPUT_MENU_WIDTH),
-        PopoverKind::ConflictResolverChunkMenu { .. } => Some(CONFLICT_CHUNK_MENU_WIDTH),
-        PopoverKind::ConflictResolverOutputMenu { .. } => Some(CONFLICT_OUTPUT_MENU_WIDTH),
+        PopoverKind::MergeMenu { .. } => Some(MERGE_MENU_WIDTH),
         PopoverKind::StashMenu { .. } => Some(STASH_MENU_WIDTH),
         // A hosted menu is a context menu; a hosted dialog frames its content.
         PopoverKind::Hosted { menu: true, .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),

@@ -53,10 +53,22 @@ impl InputText {
             .unwrap_or(self.text.len())
     }
 
+    /// Where `lines` are in the text, each with its ending.
+    pub fn bytes(&self, lines: &Range<usize>) -> Range<usize> {
+        let start = self.line_start(lines.start);
+        start..self.line_start(lines.end).max(start)
+    }
+
+    /// The line that holds the byte at `offset`, or the last one.
+    pub fn line_at(&self, offset: usize) -> usize {
+        self.line_starts
+            .partition_point(|&start| start <= offset)
+            .saturating_sub(1)
+    }
+
     /// `lines` exactly as the input has them.
     pub fn slice(&self, lines: &Range<usize>) -> &str {
-        let start = self.line_start(lines.start);
-        &self.text[start..self.line_start(lines.end).max(start)]
+        &self.text[self.bytes(lines)]
     }
 
     /// Append `lines`, each ending in `line_ending`.
@@ -86,6 +98,16 @@ pub struct MergeInputs {
     local: InputText,
     remote: InputText,
     line_ending: &'static str,
+}
+
+impl PartialEq for MergeInputs {
+    fn eq(&self, other: &Self) -> bool {
+        let text = |input: &InputText| Arc::clone(input.text());
+        self.line_ending == other.line_ending
+            && self.base.as_ref().map(text) == other.base.as_ref().map(text)
+            && self.local.text() == other.local.text()
+            && self.remote.text() == other.remote.text()
+    }
 }
 
 impl MergeInputs {

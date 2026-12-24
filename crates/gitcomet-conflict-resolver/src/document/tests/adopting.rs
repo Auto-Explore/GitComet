@@ -160,6 +160,30 @@ fn conflicts_that_another_tool_marked_as_one_open_undecided() {
 }
 
 #[test]
+fn lines_marked_together_with_a_conflict_are_applied() {
+    let fresh = Editing::new(
+        "top\ndelay 1000\nretries 3\nprogress off\nend\n",
+        "top\ndelay 1500\nretries 3\nprogress on\nend\n",
+        "top\ndelay 2000\nretries 5\nprogress off\nend\n",
+    );
+    // Git takes neighbouring lines for one conflict.
+    let written = "top\n<<<<<<< ours\ndelay 1500\nretries 3\nprogress on\n=======\n\
+                   delay 2000\nretries 5\nprogress off\n>>>>>>> theirs\nend\n";
+    let adopted = fresh.adopt(written);
+    assert_eq!(adopted.text(), fresh.text());
+    assert_eq!(states(&adopted), states(&fresh));
+    assert_eq!(adopted.sides(0), (Open, Open));
+
+    let saved = adopted.with_markers();
+    assert_eq!(
+        saved,
+        "top\n<<<<<<< ours\ndelay 1500\n||||||| base\ndelay 1000\n=======\ndelay 2000\n\
+         >>>>>>> theirs\nretries 5\nprogress on\nend\n"
+    );
+    assert_eq!(states(&fresh.adopt(&saved)), states(&fresh));
+}
+
+#[test]
 fn a_text_typed_into_conflicts_marked_as_one_is_kept_once() {
     let typed = MARKED_AS_ONE.replacen("l2\n", "l2 typed\n", 1);
     let adopted = close_together().adopt(&typed);

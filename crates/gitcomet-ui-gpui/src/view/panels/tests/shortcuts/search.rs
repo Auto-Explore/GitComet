@@ -1653,103 +1653,19 @@ fn conflict_diff_search_input_change_navigation_preserves_focus(cx: &mut gpui::T
 
     let repo = simple_conflict_repo(repo_id, &workdir, &commit_id, path.as_path());
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "conflict resolver state for text-input navigation",
-        |pane| {
-            pane.conflict_resolver.path.as_deref() == Some(path.as_path())
-                && pane
-                    .conflict_resolver
-                    .resolved_outline
-                    .markers
-                    .iter()
-                    .flatten()
-                    .map(|marker| marker.conflict_ix)
-                    .max()
-                    .is_some_and(|ix| ix >= 1)
-        },
-        |pane| {
-            format!(
-                "path={:?} markers={} active_conflict={:?}",
-                pane.conflict_resolver.path.clone(),
-                pane.conflict_resolver.resolved_outline.markers.len(),
-                pane.conflict_resolver.active_conflict,
-            )
-        },
-    );
-    cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                pane.conflict_resolver_set_view_mode(ConflictResolverViewMode::TwoWayDiff, cx);
-            });
-        });
-        let _ = window.draw(app);
-    });
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "two-way conflict navigation entries for text-input navigation",
-        |pane| {
-            pane.conflict_resolver.view_mode == ConflictResolverViewMode::TwoWayDiff
-                && pane.conflict_nav_entries().len() >= 2
-        },
-        |pane| {
-            format!(
-                "view_mode={:?} nav_entries={:?}",
-                pane.conflict_resolver.view_mode,
-                pane.conflict_nav_entries(),
-            )
-        },
-    );
+    assert_eq!(wait_for_merge(cx, &view, 2).selected, Some(0));
     focus_diff_search_input(cx, &view);
-
     assert!(
         diff_search_input_is_focused(cx, &view),
         "expected diff search input to hold focus before conflict navigation"
     );
-    assert_eq!(
-        active_conflict_ix(cx, &view),
-        0,
-        "expected the first conflict to be active before navigation"
-    );
 
-    cx.simulate_keystrokes("f7");
-    draw_and_drain_test_window(cx);
-    let first_anchor = conflict_navigation_anchor(cx, &view)
-        .expect("expected F7 from diff search input to set a navigation anchor");
-    assert_eq!(
-        active_conflict_ix(cx, &view),
-        1,
-        "expected one F7 from the fresh first-conflict anchor to advance"
-    );
-
-    cx.simulate_keystrokes("f7");
-    draw_and_drain_test_window(cx);
-    let second_anchor = conflict_navigation_anchor(cx, &view)
-        .expect("expected the second F7 to keep a conflict navigation anchor");
-    assert_eq!(
-        second_anchor, first_anchor,
-        "explicit conflict navigation does not wrap past the last target"
-    );
-    assert_eq!(
-        active_conflict_ix(cx, &view),
-        1,
-        "expected repeated F7 at the end to keep the second conflict active"
-    );
-
-    cx.simulate_keystrokes("shift-f7");
-    draw_and_drain_test_window(cx);
-
-    assert_eq!(
-        active_conflict_ix(cx, &view),
-        0,
-        "expected Shift-F7 from diff search input to return to the previous conflict"
-    );
-    assert!(
-        conflict_navigation_anchor(cx, &view).is_some_and(|anchor| anchor < second_anchor),
-        "expected Shift-F7 from diff search input to move the navigation anchor backward"
-    );
+    // Nothing wraps around at the last conflict or at the first one.
+    for (keys, expected) in [("f7", 1), ("f7", 1), ("shift-f7", 0), ("shift-f7", 0)] {
+        cx.simulate_keystrokes(keys);
+        draw_and_drain_test_window(cx);
+        assert_eq!(selected_conflict(cx, &view), Some(expected), "{keys}");
+    }
     assert!(
         diff_search_input_is_focused(cx, &view),
         "expected diff search input to keep focus after conflict navigation shortcuts"

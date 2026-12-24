@@ -634,7 +634,7 @@ impl FilePreviewTextSearchFixture {
         let mut matches_found = 0u64;
 
         for line_ix in 0..self.total_lines {
-            let line = super::diff_text::resolved_output_line_text(
+            let line = line_text(
                 self.source_text.as_ref(),
                 self.line_starts.as_ref(),
                 line_ix,

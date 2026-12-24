@@ -114,3 +114,59 @@ fn a_session_without_a_plan_has_no_document() {
     );
     assert!(MergeDocument::from_session(&session, Some(MARKED)).is_none());
 }
+
+#[test]
+fn a_merge_starts_over_with_the_line_endings_of_its_file() {
+    let session = session("a\nb\nc\nd\n", "a\nlocal\nc\nd\n", "a\nremote\nc\nz\n");
+    let mut editing = Editing::from(
+        MergeDocument::from_session(&session, Some("a\r\nmine\r\nc\r\nd\r\n")).unwrap(),
+    );
+    assert!(editing.document.decision(0).unwrap().edited);
+    editing.type_after("a", "!");
+    let (document, text) = editing.document.restarted(&session).unwrap();
+    assert_eq!(text, "a\r\nb\r\nc\r\nz\r\n");
+    assert_eq!(document.open_conflict_count(), 1);
+    assert_eq!(document.inputs(), editing.document.inputs());
+}
+
+#[test]
+fn the_markers_of_a_file_keep_their_style() {
+    let style = |text: &str| MarkerStyle::of(text).unwrap();
+    assert_eq!(MarkerStyle::of("a\nb\n"), None);
+    assert_eq!(style(MARKED), with_base());
+    let marked = "top\n<<<<<<<<< HEAD\nlocal\n=========\nremote\n>>>>>>>>> feature/x (1)\n";
+    let found = style(marked);
+    assert_eq!(
+        found,
+        MarkerStyle {
+            local: "HEAD".to_string(),
+            remote: "feature/x (1)".to_string(),
+            base: None,
+            size: 9,
+        }
+    );
+    assert_eq!(
+        style("<<<<<<<\nlocal\n|||||||\n=======\n>>>>>>>\n"),
+        with_base()
+    );
+
+    let session = session("top\nbase\n", "top\nlocal\n", "top\nremote\n");
+    let (document, text) = MergeDocument::from_session(&session, Some(marked)).unwrap();
+    let saved = document.text_with_markers(&Rope::from_text(&text), &found);
+    assert_eq!(saved, marked);
+}
+
+#[test]
+fn markers_in_the_text_itself_are_found_wherever_it_is_cut() {
+    let conflict = "<<<<<<< a\nlocal\n=======\nremote\n>>>>>>> b\n";
+    // The rope keeps its text in pieces, and a marker may start in any of them.
+    for before in 0..300 {
+        let above = format!("{}\n", "x".repeat(before));
+        let has_markers = |text: String| has_conflict_markers(&Rope::from(text.as_str()));
+        assert!(has_markers(format!("{above}{conflict}z\n")), "{before}");
+        assert!(!has_markers(format!("{above} {conflict}")), "{before}");
+        // A heading in Markdown looks like the marker in the middle.
+        assert!(!has_markers(format!("{above}<<<<<<< a\ntitle\n=======\n")));
+    }
+    assert!(!has_conflict_markers(&Rope::from("")));
+}

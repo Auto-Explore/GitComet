@@ -1,0 +1,192 @@
+use super::*;
+use crate::view::conflict_resolver::document::MergeAction;
+use gitcomet_core::merge::{MergeOptions, build_merge_plan_with_optional_base};
+use gpui::{
+    Bounds, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px, size,
+};
+use rustc_hash::FxHashMap;
+
+mod deciding;
+mod highlighting;
+mod reopening;
+mod scrolling;
+mod searching;
+
+const LOCAL: MergeSide = MergeSide::Local;
+const REMOTE: MergeSide = MergeSide::Remote;
+
+/// A merge on screen.
+struct Merging<'a> {
+    view: Entity<MergeView>,
+    cx: &'a mut VisualTestContext,
+}
+
+fn merge(base: Option<&str>, local: &str, remote: &str) -> (MergeDocument, String) {
+    let options = MergeOptions::default();
+    let plan = build_merge_plan_with_optional_base(base, local, remote, &options);
+    MergeDocument::from_plan(&plan, &FxHashMap::default(), plan.line_ending)
+}
+
+/// `count` lines that all differ, with `line` in place of some of them.
+fn numbered(count: usize, line: impl Fn(usize) -> Option<String>) -> String {
+    (0..count)
+        .map(|at| line(at).unwrap_or_else(|| format!("line {at}\n")))
+        .collect()
+}
+
+impl<'a> Merging<'a> {
+    fn open(cx: &'a mut TestAppContext, base: &str, local: &str, remote: &str) -> Self {
+        Self::open_document(cx, merge(Some(base), local, remote))
+    }
+
+    fn open_document(cx: &'a mut TestAppContext, merge: (MergeDocument, String)) -> Self {
+        Self::open_in(cx, merge, DiffSyntaxLanguage::Rust)
+    }
+
+    fn open_in(
+        cx: &'a mut TestAppContext,
+        merge: (MergeDocument, String),
+        language: DiffSyntaxLanguage,
+    ) -> Self {
+        Self::open_as(cx, merge, language, true)
+    }
+
+    /// Open a merge whose colours have to be ready within a frame.
+    fn open_with_budget(cx: &'a mut TestAppContext, merge: (MergeDocument, String)) -> Self {
+        Self::open_as(cx, merge, DiffSyntaxLanguage::Rust, false)
+    }
+
+    fn open_as(
+        cx: &'a mut TestAppContext,
+        (document, result): (MergeDocument, String),
+        language: DiffSyntaxLanguage,
+        parse_without_budget: bool,
+    ) -> Self {
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            window.activate();
+            let theme = AppTheme::current(cx);
+            let mut view = MergeView::new(theme, cx);
+            view.parse_without_budget = parse_without_budget;
+            view.show_as(
+                MergeDisplay {
+                    theme,
+                    width: px(1200.0),
+                    line_numbers: true,
+                    tab_size: 4,
+                    auto_advance: true,
+                },
+                cx,
+            );
+            view
+        });
+        cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
+        cx.simulate_resize(size(px(1200.0), px(760.0)));
+        cx.run_until_parked();
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.open(document, result, Some(language), cx);
+            });
+        });
+        let mut merging = Self { view, cx };
+        merging.draw();
+        merging
+    }
+
+    fn draw(&mut self) {
+        // An editor that scrolls to its caret asks for another frame.
+        for _ in 0..2 {
+            self.cx.run_until_parked();
+            self.cx.update(|window, app| {
+                window.refresh();
+                let _ = window.draw(app);
+            });
+        }
+    }
+
+    fn update<R>(&mut self, f: impl FnOnce(&mut MergeView, &mut Context<MergeView>) -> R) -> R {
+        let result = self
+            .cx
+            .update(|_, app| self.view.update(app, |view, cx| f(view, cx)));
+        self.draw();
+        result
+    }
+
+    fn read<R>(&mut self, f: impl FnOnce(&MergeView, &gpui::App) -> R) -> R {
+        self.cx.update(|_, app| f(self.view.read(app), app))
+    }
+
+    fn text(&mut self, pane: Pane) -> String {
+        self.read(|view, cx| view.input(pane).read(cx).text().to_string())
+    }
+
+    fn result(&mut self) -> String {
+        self.text(Pane::Result)
+    }
+
+    fn open_conflicts(&mut self) -> usize {
+        self.read(|view, _| view.document().unwrap().open_conflict_count())
+    }
+
+    fn bounds(&mut self, selector: &str) -> Option<Bounds<Pixels>> {
+        self.cx.debug_bounds(selector.to_string().leak())
+    }
+
+    /// Where a button, a tag or a pane is. Fails when it is not drawn.
+    fn find(&mut self, selector: &str) -> Bounds<Pixels> {
+        self.bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not on screen"))
+    }
+
+    fn click(&mut self, selector: &str) {
+        self.click_with(selector, Modifiers::default());
+    }
+
+    fn click_with(&mut self, selector: &str, modifiers: Modifiers) {
+        let at = self.find(selector).center();
+        self.cx.simulate_click(at, modifiers);
+        self.draw();
+    }
+
+    fn keys(&mut self, keys: &str) {
+        self.cx.simulate_keystrokes(keys);
+        self.draw();
+    }
+
+    fn typing(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        self.draw();
+    }
+
+    /// The middle of a line in a pane, near the start of its text.
+    fn line(&mut self, pane: Pane, line: usize) -> Point<Pixels> {
+        self.read(|view, _| {
+            let lines = view.placement.lines(pane).unwrap();
+            let y = (lines.line_top(line) + lines.line_bottom(line)) / 2.0;
+            let left = view.panes[pane.index()].scroll.bounds().left();
+            point(left + px(4.0), view.window_y(pane, y))
+        })
+    }
+
+    fn wheel(&mut self, at: Point<Pixels>, lines: f32) {
+        self.cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-20.0 * lines))),
+            ..Default::default()
+        });
+        self.draw();
+    }
+
+    /// Scroll every pane to the top.
+    fn to_the_top(&mut self) {
+        self.update(|view, cx| {
+            for pane in &view.panes {
+                pane.scroll.set_offset(Point::default());
+            }
+            cx.notify();
+        });
+    }
+
+    fn scroll_top(&mut self, pane: Pane) -> f32 {
+        self.read(|view, _| f32::from(-view.panes[pane.index()].scroll.offset().y))
+    }
+}

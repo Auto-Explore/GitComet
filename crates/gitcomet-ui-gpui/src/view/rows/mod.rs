@@ -8,38 +8,6 @@ use std::hash::{Hash, Hasher};
 pub(in crate::view) const MAX_LINES_FOR_SYNTAX_HIGHLIGHTING: usize = 4_000;
 const MAX_CACHED_LINE_NUMBER: usize = 16_384;
 
-/// Design width of a conflict diff-column line-number cell, shared by the div
-/// path (`conflict_diff_line_number_cell`, `conflict_input_row_min_width`) and
-/// the canvas path (`conflict_line_no_width`) so the gutter stays aligned.
-///
-/// Design units, not device pixels: read it through [`conflict_line_no_width`].
-pub(in crate::view) const CONFLICT_DIFF_LINE_NO_WIDTH_PX: f32 = 38.0;
-
-/// Design width of the accent/marker bar a conflict row paints at its left edge
-/// to flag the active conflict. Mirrors `diff_canvas::DIFF_CHANGE_BAR_WIDTH_PX`.
-pub(in crate::view) const CONFLICT_ROW_ACCENT_BAR_WIDTH_PX: f32 = 3.0;
-
-/// Horizontal row padding, `px_2` on each side. The div path spends it through
-/// `.px_2()` and the canvas path through `conflict_canvas::px_2`, both of which are
-/// rem-derived and so already UI-scaled; this constant exists for the width sums
-/// that have to account for it without laying it out.
-pub(in crate::view) const CONFLICT_ROW_PADDING_X_PX: f32 = 8.0;
-
-#[inline]
-pub(in crate::view) fn conflict_scaled_px(value: f32, ui_scale_percent: u32) -> Pixels {
-    crate::ui_scale::design_px_from_percent(value, ui_scale_percent)
-}
-
-#[inline]
-pub(in crate::view) fn conflict_line_no_width(scale: impl Into<ui_scale::UiScale>) -> Pixels {
-    let scale = scale.into();
-    let ui_scale_percent = scale.percent();
-    conflict_scaled_px(
-        CONFLICT_DIFF_LINE_NO_WIDTH_PX * scale.appearance.editor_font_size_px as f32 / 13.0,
-        ui_scale_percent,
-    )
-}
-
 /// The outline a focused list draws over its cursor row.
 pub(in crate::view) fn row_focus_outline(selector: &'static str, theme: AppTheme) -> gpui::Div {
     div()
@@ -1203,8 +1171,6 @@ mod canvas;
 #[cfg(test)]
 mod canvas_tests;
 mod canvas_text;
-mod conflict_canvas;
-mod conflict_resolver;
 mod diff;
 pub(in crate::view) use diff::blame_presentation::BlameLabelCache;
 pub(in crate::view) use diff::whole_file_bar_color;
@@ -1298,9 +1264,6 @@ pub(in crate::view) use status::apply_file_list_selection_click;
 #[cfg(feature = "benchmarks")]
 pub(crate) mod benchmarks;
 
-pub(in crate::view) use self::conflict_resolver::{
-    resolved_output_gutter_width, resolved_output_line_no_width,
-};
 pub(in crate::view) use self::diff::blame_presentation::{BlameRenderCtx, build_row_blame_paint};
 pub(in crate::view) use self::diff_canvas::blame_gutter_row_canvas;
 #[cfg(test)]
@@ -1358,8 +1321,7 @@ pub(in crate::view) use diff_text::{
     prepared_diff_syntax_occurrences_at_display_offset,
     prepared_diff_syntax_pair_at_display_offset, prepared_diff_syntax_reparse_seed,
     query_highlight_style, request_syntax_highlights_for_prepared_document_byte_range,
-    resolved_output_line_text, shared_byte_affix_bounds, syntax_highlights_for_line,
-    whitespace_visible_line_text,
+    shared_byte_affix_bounds, syntax_highlights_for_line, whitespace_visible_line_text,
 };
 #[cfg(test)]
 pub(in crate::view) use diff_text::{OCCURRENCE_MAX_TEXT_BYTES, SyntaxPairKind};

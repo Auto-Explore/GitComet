@@ -303,7 +303,7 @@ impl DiffRenderer {
         if self.diff_surface().file_editor {
             actions.extend(self.file_editor_bar_actions(theme, scale, window, cx));
         } else {
-            actions.extend(self.conflict_save_bar_actions(theme, scale, cx));
+            actions.extend(self.conflict_save_bar_actions(theme, scale, window, cx));
         }
         if nav.is_none()
             && viewer_nav.is_none()

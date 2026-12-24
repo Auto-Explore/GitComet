@@ -259,23 +259,20 @@ impl Default for SecurityPreferences {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// What the cog menu of the merge tool switches.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct MergeToolPreferences {
+    /// Go on to the next open conflict once one is decided.
     pub(super) auto_advance: bool,
-    pub(super) collapse_unchanged: bool,
-    pub(super) output_scroll_sync: bool,
+    /// Show line numbers beside every text.
     pub(super) show_line_numbers: bool,
-    pub(super) view_three_way: bool,
 }
 
 impl Default for MergeToolPreferences {
     fn default() -> Self {
         Self {
             auto_advance: true,
-            collapse_unchanged: false,
-            output_scroll_sync: true,
             show_line_numbers: true,
-            view_three_way: true,
         }
     }
 }
@@ -614,10 +611,7 @@ impl UiPreferences {
             },
             merge_tool: MergeToolPreferences {
                 auto_advance: session.mergetool_auto_advance.unwrap_or(true),
-                collapse_unchanged: session.mergetool_collapse_unchanged.unwrap_or(false),
-                output_scroll_sync: session.mergetool_output_scroll_sync.unwrap_or(true),
                 show_line_numbers: session.mergetool_show_line_numbers.unwrap_or(true),
-                view_three_way: session.mergetool_view_three_way.unwrap_or(true),
             },
             history: HistoryPreferences {
                 branch_names: session
@@ -771,7 +765,7 @@ mod tests {
             preferences.history.files_follow_selected_commit,
             gitcomet_state::model::FileBrowserSettings::default().follow_selected_commit
         );
-        assert!(preferences.merge_tool.view_three_way);
+        assert!(preferences.merge_tool.auto_advance);
         assert!(preferences.remotes.prune_deleted_remote_branches_on_fetch);
         assert!(!preferences.remotes.auto_fetch.enabled);
         assert_eq!(preferences.remotes.auto_fetch.interval.minutes(), 30);

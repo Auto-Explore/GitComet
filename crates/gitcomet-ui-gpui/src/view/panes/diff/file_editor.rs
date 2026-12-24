@@ -953,7 +953,7 @@ impl DiffRenderer {
         let (snapshot, deltas) = self.file_editor_input.update(cx, |input, _| {
             (input.text_snapshot(), input.drain_recent_utf8_edit_deltas())
         });
-        let edit = coalesce_resolved_output_edit_deltas(&deltas);
+        let edit = coalesce_edit_deltas(&deltas);
         let text_moved = !deltas.is_empty();
         // Ahead of the `text_moved` early return, and gated on the buffer's
         // revision rather than on the deltas: a wholesale `set_text` (a reload
@@ -1869,12 +1869,7 @@ impl DiffRenderer {
                     highlights: apply_file_editor_search_highlights(
                         language
                             .map(|language| {
-                                resolved_output_heuristic_highlights_for_range(
-                                    theme,
-                                    &rope,
-                                    language,
-                                    byte_range.clone(),
-                                )
+                                line_highlights_in_range(theme, &rope, language, byte_range.clone())
                             })
                             .unwrap_or_default(),
                         &search_overlay,

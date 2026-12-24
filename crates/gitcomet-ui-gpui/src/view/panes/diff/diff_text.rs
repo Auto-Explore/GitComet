@@ -270,7 +270,7 @@ impl DiffRenderer {
         let Some((visible_ix, attempts_left)) = self.diff_search_horizontal_reveal else {
             return;
         };
-        if self.diff_text_hitboxes.is_empty() && self.conflict_text_hitboxes.is_empty() {
+        if self.diff_text_hitboxes.is_empty() {
             // Nothing painted at all — the pane has not drawn since the jump.
             // Keep the request without spending an attempt on it, and ask for
             // the frame it is waiting on: neither `set_offset` nor
@@ -286,28 +286,23 @@ impl DiffRenderer {
             return;
         }
 
-        let revealed = if self.conflict_text_hitboxes.is_empty() {
-            // Every region, not the first that matches: the split columns are
-            // separate scrollables and a hit can be in both.
-            let mut painted = false;
-            let mut revealed = true;
-            for region in [
-                DiffTextRegion::Inline,
-                DiffTextRegion::SplitLeft,
-                DiffTextRegion::SplitRight,
-            ] {
-                if self.diff_text_hitboxes.contains_key(&(visible_ix, region)) {
-                    painted = true;
-                    // Evaluate every painted column even if an earlier one
-                    // needs another layout. No column may cancel its retry.
-                    revealed &=
-                        self.reveal_diff_search_match_in_region(visible_ix, region, &matcher);
-                }
+        // Every region, not the first that matches: the split columns are
+        // separate scrollables and a hit can be in both.
+        let mut painted = false;
+        let mut settled = true;
+        for region in [
+            DiffTextRegion::Inline,
+            DiffTextRegion::SplitLeft,
+            DiffTextRegion::SplitRight,
+        ] {
+            if self.diff_text_hitboxes.contains_key(&(visible_ix, region)) {
+                painted = true;
+                // Evaluate every painted column even if an earlier one
+                // needs another layout. No column may cancel its retry.
+                settled &= self.reveal_diff_search_match_in_region(visible_ix, region, &matcher);
             }
-            painted && revealed
-        } else {
-            self.reveal_conflict_search_match_horizontally(visible_ix, &matcher)
-        };
+        }
+        let revealed = painted && settled;
 
         // Retry until the row is painted with usable scroll geometry in every
         // column. A settled split column cannot cancel another column's retry.
@@ -2607,10 +2602,6 @@ impl DiffRenderer {
             return DiffTextAutoscrollTarget::WorktreePreview;
         }
 
-        if self.is_conflict_resolver_active() {
-            return DiffTextAutoscrollTarget::ConflictResolvedPreview;
-        }
-
         if self.diff_view == DiffViewMode::Split {
             let right_bounds = self.diff_split_right_scroll.0.borrow().base_handle.bounds();
             if right_bounds.contains(&position) {
@@ -2635,12 +2626,6 @@ impl DiffRenderer {
             DiffTextAutoscrollTarget::WorktreePreview => {
                 self.worktree_preview_scroll.0.borrow().base_handle.clone()
             }
-            DiffTextAutoscrollTarget::ConflictResolvedPreview => self
-                .conflict_resolved_preview_scroll
-                .0
-                .borrow()
-                .base_handle
-                .clone(),
         }
     }
 }

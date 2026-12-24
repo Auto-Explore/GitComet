@@ -2,240 +2,146 @@
 
 use super::*;
 
-#[gpui::test]
-fn semantic_conflict_navigation_handles_automatic_deltas_and_projection_rebuilds(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
-
-    let repo_id = RepoId(70544);
+/// Two conflicts with a change of one side before each of them.
+fn conflicts_among_changes_repo(repo_id: RepoId) -> RepoState {
     let commit_id = CommitId("1122334455667722".into());
     let workdir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_semantic_conflict_nav",
+        "gitcomet_ui_test_{}_conflicts_among_changes",
         std::process::id()
     ));
-    let path = std::path::PathBuf::from("src/semantic-conflict.rs");
-    let base = "start\nold-a\nsep-1\nold-conflict-1\nsep-2\nold-b\nsep-3\nold-conflict-2\nend\n";
-    let ours = "start\nnew-a\nsep-1\nours-conflict-1\nsep-2\nold-b\nsep-3\nours-conflict-2\nend\n";
-    let theirs =
-        "start\nold-a\nsep-1\ntheirs-conflict-1\nsep-2\nnew-b\nsep-3\ntheirs-conflict-2\nend\n";
+    let path = std::path::PathBuf::from("src/changes.rs");
     let session = ConflictSession::from_stage_inputs(
         path.clone(),
         gitcomet_core::domain::FileConflictKind::BothModified,
-        ConflictPayload::Text(base.into()),
-        ConflictPayload::Text(ours.into()),
-        ConflictPayload::Text(theirs.into()),
+        ConflictPayload::Text(AMONG_CHANGES_BASE.into()),
+        ConflictPayload::Text(AMONG_CHANGES_LOCAL.into()),
+        ConflictPayload::Text(AMONG_CHANGES_REMOTE.into()),
     );
     let current = session
         .marker_projection_text()
-        .expect("plan-backed session marker projection")
+        .expect("the merge as Git writes it")
         .to_string();
-
     let mut repo = shortcut_fixture_repo(repo_id, &workdir, &commit_id);
     set_test_conflict_status(&mut repo, path.clone(), DiffArea::Unstaged);
-    set_test_conflict_file(&mut repo, path.clone(), base, ours, theirs, current);
+    set_test_conflict_file(
+        &mut repo,
+        path,
+        AMONG_CHANGES_BASE,
+        AMONG_CHANGES_LOCAL,
+        AMONG_CHANGES_REMOTE,
+        current,
+    );
     repo.conflict_state.conflict_file_load_mode = gitcomet_state::model::ConflictFileLoadMode::Full;
     repo.conflict_state.conflict_session = Some(session);
     repo.conflict_state.conflict_rev = 1;
+    repo
+}
 
+const AMONG_CHANGES_BASE: &str = "start\nold a\nfirst\nold 1\nsecond\nold b\nthird\nold 2\nend\n";
+const AMONG_CHANGES_LOCAL: &str =
+    "start\nnew a\nfirst\nlocal 1\nsecond\nold b\nthird\nlocal 2\nend\n";
+const AMONG_CHANGES_REMOTE: &str =
+    "start\nold a\nfirst\nremote 1\nsecond\nnew b\nthird\nremote 2\nend\n";
+
+#[gpui::test]
+fn keys_step_over_conflicts_and_decide_every_change(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let repo = conflicts_among_changes_repo(RepoId(70544));
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "semantic conflict targets",
-        |pane| {
-            pane.conflict_resolver.path.as_deref() == Some(path.as_path())
-                && pane.conflict_resolver.nav_targets.len() == 4
-                && pane.conflict_resolver.active_conflict == Some(0)
-                && pane
-                    .conflict_resolver
-                    .nav_anchor
-                    .is_some_and(|anchor| anchor.order_hint == 1)
-        },
-        |pane| {
-            format!(
-                "path={:?} targets={:?} anchor={:?} active={:?}",
-                pane.conflict_resolver.path,
-                pane.conflict_resolver.nav_targets,
-                pane.conflict_resolver.nav_anchor,
-                pane.conflict_resolver.active_conflict,
-            )
-        },
+    let opened = wait_for_merge(cx, &view, 2);
+    assert_eq!(opened.selected, Some(0));
+    assert_eq!(
+        opened.result, "start\nnew a\nfirst\nold 1\nsecond\nnew b\nthird\nold 2\nend\n",
+        "the changes of one side are in, and a conflict says what the base did"
     );
-
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                assert!(pane.conflict_has_prev_delta());
-                assert!(pane.conflict_has_next_delta());
-                pane.conflict_jump_first(cx);
-            });
-        });
-    });
-    let (anchor, active, can_prev_conflict, can_next_conflict, can_first) =
-        cx.update(|_window, app| {
-            let pane = view.read(app).diff_renderer.read(app);
-            (
-                pane.conflict_resolver.nav_anchor,
-                pane.conflict_resolver.active_conflict,
-                pane.conflict_has_prev(),
-                pane.conflict_has_next(),
-                pane.conflict_has_prev_delta(),
-            )
-        });
-    assert_eq!(anchor.unwrap().order_hint, 0);
-    assert_eq!(active, None, "automatic deltas have no marker block");
-    cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
-        let (has_base, selected) = pane
-            .conflict_resolver_active_pick_state()
-            .expect("the semantic automatic delta remains actionable");
-        assert!(has_base);
-        assert!(selected.contains(&crate::view::conflict_resolver::ConflictChoice::Ours));
-    });
-
-    // Ctrl+3 reaches the semantic plan block even though navigation left no
-    // displayed marker selected. KDiff3-style source picks toggle, so the
-    // automatic local selection becomes an ordered Local+Remote selection.
     bind_app_keys_and_global_diff_fallback_for_test(cx);
-    focus_detached_window_focus(cx);
-    cx.simulate_keystrokes("ctrl-3");
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "automatic delta Ctrl+3 override",
-        |pane| {
-            pane.conflict_resolver_active_pick_state()
-                .is_some_and(|(_, selected)| {
-                    selected.contains(&crate::view::conflict_resolver::ConflictChoice::Ours)
-                        && selected
-                            .contains(&crate::view::conflict_resolver::ConflictChoice::Theirs)
-                })
-        },
-        |pane| {
-            format!(
-                "active pick state={:?}",
-                pane.conflict_resolver_active_pick_state()
-            )
-        },
-    );
-    assert!(!can_prev_conflict);
-    assert!(can_next_conflict);
-    assert!(!can_first);
-
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                pane.conflict_jump_next(cx);
-            });
-        });
-    });
-    assert_eq!(active_conflict_ix(cx, &view), 0);
-    assert_eq!(conflict_navigation_anchor(cx, &view), Some(1));
-
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                pane.conflict_jump_last(cx);
-            });
-        });
-    });
-    assert_eq!(active_conflict_ix(cx, &view), 1);
-    assert_eq!(conflict_navigation_anchor(cx, &view), Some(3));
-    cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
-        assert!(pane.conflict_has_prev_delta());
-        assert!(!pane.conflict_has_next_delta());
-    });
-
-    // A block click resets the semantic anchor before subsequent F2/F3/F7
-    // traversal, even when another target was selected previously.
-    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
-    cx.update(|_window, app| {
-        diff_renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_select_conflict(0, cx);
-            pane.conflict_resolver_toggle_collapse_context(cx);
-            pane.conflict_resolver_toggle_hide_resolved(cx);
-            let next_mode = match pane.conflict_resolver.view_mode {
-                ConflictResolverViewMode::ThreeWay => ConflictResolverViewMode::TwoWayDiff,
-                ConflictResolverViewMode::TwoWayDiff => ConflictResolverViewMode::ThreeWay,
-            };
-            pane.conflict_resolver_set_view_mode(next_mode, cx);
-        });
-    });
-    assert_eq!(active_conflict_ix(cx, &view), 0);
-    assert_eq!(
-        conflict_navigation_anchor(cx, &view),
-        Some(1),
-        "view mode, context folding, and hide-resolved rebuilds preserve the anchor"
-    );
-
-    bind_app_keys_and_global_diff_fallback_for_test(cx);
-    focus_detached_window_focus(cx);
-    cx.simulate_keystrokes("f7");
-    draw_and_drain_test_window(cx);
-    assert_eq!(
-        active_conflict_ix(cx, &view),
-        1,
-        "detached-focus navigation continues from the clicked semantic target"
-    );
-    assert_eq!(conflict_navigation_anchor(cx, &view), Some(3));
-
-    // Resolving the last conflict keeps the existing wrap-around auto-advance
-    // behavior, but the destination is selected through the semantic target
-    // list (and therefore skips both automatic deltas).
-    cx.update(|_window, app| {
-        diff_renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_pick_active_conflict(
-                crate::view::conflict_resolver::ConflictChoice::Ours,
-                cx,
-            );
-        });
-    });
-    assert_eq!(
-        active_conflict_ix(cx, &view),
-        0,
-        "auto-advance wraps from the last resolved conflict to the first unresolved conflict"
-    );
-    assert_eq!(conflict_navigation_anchor(cx, &view), Some(1));
-
-    // Ctrl+Shift+3 is Choose C Everywhere, not "all unresolved conflicts".
-    // It must replace both original conflicts and both automatic deltas.
-    cx.update(|_window, app| {
-        diff_renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_set_view_mode(ConflictResolverViewMode::ThreeWay, cx);
-        });
-    });
-    cx.simulate_keystrokes("ctrl-shift-3");
-    // The bulk choice lands in the store, and this harness seeds the view's
-    // state directly rather than wiring the store through to it, so assert
-    // where the reducer actually writes.
-    let delta_selections = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| {
-            let snapshot = view.read(app).store.snapshot();
-            snapshot
-                .repos
-                .iter()
-                .find_map(|repo| repo.conflict_state.conflict_session.as_ref())
-                .and_then(|session| session.merge_plan.as_ref())
-                .map(|plan| {
-                    plan.blocks
-                        .iter()
-                        .filter(|block| block.is_delta)
-                        .map(|block| block.selection.as_slice().to_vec())
-                        .collect::<Vec<_>>()
-                })
-        })
+    focus_diff_panel(cx, &view);
+    let press = |cx: &mut gpui::VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        draw_and_drain_test_window(cx);
     };
-    wait_until(cx, "Choose C Everywhere", |cx| {
-        delta_selections(cx).is_some_and(|blocks| {
-            !blocks.is_empty()
-                && blocks
-                    .iter()
-                    .all(|selection| selection.as_slice() == [gitcomet_core::merge::MergeSource::C])
-        })
-    });
+
+    // The first change needs no decision, and can be made all the same.
+    press(cx, "ctrl-home");
+    assert_eq!(selected_conflict(cx, &view), None);
+    press(cx, "ctrl-3");
+    assert!(
+        merge_result(cx, &view).starts_with("start\nold a\n"),
+        "Remote kept the line that Local changed"
+    );
+    press(cx, "ctrl-2");
+    assert!(merge_result(cx, &view).starts_with("start\nnew a\n"));
+
+    // The keys for conflicts step over the changes of one side.
+    for (keys, expected) in [
+        ("f3", 0),
+        ("f7", 1),
+        ("f2", 0),
+        ("shift-f3", 1),
+        ("ctrl-end", 1),
+        ("shift-f2", 0),
+    ] {
+        press(cx, keys);
+        assert_eq!(selected_conflict(cx, &view), Some(expected), "{keys}");
+    }
+
+    // Deciding the last conflict goes on to the first that is left.
+    press(cx, "ctrl-end");
+    press(cx, "b");
+    let decided = merge_progress(cx, &view).unwrap();
+    assert!(decided.result.ends_with("third\nlocal 2\nend\n"));
+    assert_eq!((decided.open, decided.selected), (vec![0], Some(0)));
+
+    // With Shift the choice goes for the whole file, also for what was decided
+    // and for the changes that need no decision. It is one step to undo.
+    press(cx, "ctrl-shift-3");
+    let remote = merge_progress(cx, &view).unwrap();
+    assert_eq!(remote.result, AMONG_CHANGES_REMOTE);
+    assert!(remote.open.is_empty());
+    press(cx, "ctrl-z");
+    let undone = merge_progress(cx, &view).unwrap();
+    assert!(undone.result.ends_with("third\nlocal 2\nend\n"));
+    assert_eq!(undone.open, [0]);
+    press(cx, "ctrl-shift-z");
+    assert_eq!(merge_result(cx, &view), AMONG_CHANGES_REMOTE);
+}
+
+#[gpui::test]
+fn keys_decide_a_conflict_every_way_and_open_it_again(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let repo = conflicts_among_changes_repo(RepoId(70545));
+    apply_state(cx, &view, app_state_with_active_repo(repo));
+    wait_for_merge(cx, &view, 2);
+    bind_app_keys_and_global_diff_fallback_for_test(cx);
+    focus_diff_panel(cx, &view);
+    for (keys, lines) in [
+        ("a", "old 1\n"),
+        ("b", "local 1\n"),
+        ("c", "remote 1\n"),
+        ("d", "local 1\nremote 1\n"),
+        ("ctrl-1", "old 1\n"),
+        ("ctrl-2", "local 1\n"),
+        ("ctrl-3", "remote 1\n"),
+    ] {
+        cx.simulate_keystrokes("ctrl-home f3");
+        assert_eq!(selected_conflict(cx, &view), Some(0));
+        cx.simulate_keystrokes(keys);
+        draw_and_drain_test_window(cx);
+        let decided = merge_progress(cx, &view).unwrap();
+        assert!(
+            decided.result.contains(&format!("first\n{lines}second\n")),
+            "{keys}: {}",
+            decided.result
+        );
+        assert_eq!(decided.open, [1], "{keys}");
+    }
+    cx.simulate_keystrokes("ctrl-home f3 u");
+    draw_and_drain_test_window(cx);
+    let reopened = merge_progress(cx, &view).unwrap();
+    assert!(reopened.result.contains("first\nold 1\nsecond\n"));
+    assert_eq!(reopened.open, [0, 1]);
 }
 
 #[gpui::test]
@@ -740,39 +646,19 @@ fn detached_window_focus_conflict_quick_pick_uses_global_diff_shortcut_fallback(
 
     apply_state(cx, &view, app_state_with_active_repo(repo));
     bind_app_keys_and_global_diff_fallback_for_test(cx);
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "conflict resolver state for detached-focus quick pick",
-        |pane| {
-            pane.conflict_resolver.path.as_deref() == Some(path.as_path())
-                && pane
-                    .conflict_resolver
-                    .resolved_outline
-                    .markers
-                    .iter()
-                    .flatten()
-                    .map(|marker| marker.conflict_ix)
-                    .max()
-                    .is_some_and(|ix| ix >= 1)
-        },
-        |pane| {
-            format!(
-                "path={:?} markers={} active_conflict={:?}",
-                pane.conflict_resolver.path.clone(),
-                pane.conflict_resolver.resolved_outline.markers.len(),
-                pane.conflict_resolver.active_conflict,
-            )
-        },
-    );
+    wait_for_merge(cx, &view, 2);
 
     focus_detached_window_focus(cx);
     cx.simulate_keystrokes("b");
     draw_and_drain_test_window(cx);
-
+    let decided = merge_progress(cx, &view).unwrap();
     assert_eq!(
-        active_conflict_ix(cx, &view),
-        1,
+        decided.result,
+        "context before\nours one\nmiddle context\nbase two\n"
+    );
+    assert_eq!(
+        (decided.open, decided.selected),
+        (vec![1], Some(1)),
         "expected conflict quick-pick key from detached focus to pick the first conflict and advance"
     );
 }
@@ -1034,16 +920,7 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
     std::fs::write(workdir.path().join(&path), file.current.as_deref().unwrap()).unwrap();
     file.capture_disk_version(workdir.path());
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "conflict resolver for the mergetool bar",
-        |pane| {
-            pane.conflict_resolver.path.as_deref() == Some(path.as_path())
-                && pane.conflict_resolver_conflict_count() == 2
-        },
-        |pane| format!("path={:?}", pane.conflict_resolver.path),
-    );
+    wait_for_merge(cx, &view, 2);
     let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(-1));
     let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_window, app| {
@@ -1065,18 +942,7 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
     assert!(cx.debug_bounds("conflict_save").is_none());
     assert!(cx.debug_bounds("conflict_save_stage").is_none());
 
-    cx.update(|_window, app| {
-        diff_renderer.update(app, |pane, cx| {
-            for ix in 0..2 {
-                pane.conflict_resolver_pick_at(
-                    ix,
-                    crate::view::conflict_resolver::ConflictChoice::Ours,
-                    cx,
-                );
-            }
-        });
-    });
-    draw_and_drain_test_window(cx);
+    take_local(cx, &view);
     let close = cx
         .debug_bounds("conflict_save_close")
         .expect("Save & close");
@@ -1118,29 +984,16 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
     std::fs::write(&target, file.current.as_deref().unwrap()).unwrap();
     file.capture_disk_version(workdir.path());
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "loaded conflict",
-        |pane| pane.conflict_resolver_conflict_count() == 2,
-        |pane| format!("path={:?}", pane.conflict_resolver.path),
-    );
+    wait_for_merge(cx, &view, 2);
     let exit_code = Arc::new(AtomicI32::new(-1));
     let renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_, app| {
-        renderer.update(app, |pane, cx| {
+        renderer.update(app, |pane, _| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
             pane.focused_mergetool_exit_code = Some(exit_code.clone());
-            for ix in 0..2 {
-                pane.conflict_resolver_pick_at(
-                    ix,
-                    crate::view::conflict_resolver::ConflictChoice::Ours,
-                    cx,
-                );
-            }
         })
     });
-    draw_and_drain_test_window(cx);
+    take_local(cx, &view);
     std::fs::rename(&target, &parked).unwrap();
     std::fs::create_dir(&target).unwrap();
     cx.update(|_, app| {
@@ -1373,29 +1226,9 @@ fn markers_left_in_the_output_disable_the_bar_saves(cx: &mut gpui::TestAppContex
     let path = std::path::PathBuf::from("src/conflicted.rs");
     let repo = simple_conflict_repo(repo_id, &workdir, &commit_id, path.as_path());
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "conflict resolver with both conflicts",
-        |pane| {
-            pane.conflict_resolver.path.as_deref() == Some(path.as_path())
-                && pane.conflict_resolver_conflict_count() == 2
-        },
-        |pane| format!("path={:?}", pane.conflict_resolver.path),
-    );
+    wait_for_merge(cx, &view, 2);
     let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
-    cx.update(|_window, app| {
-        diff_renderer.update(app, |pane, cx| {
-            for ix in 0..2 {
-                pane.conflict_resolver_pick_at(
-                    ix,
-                    crate::view::conflict_resolver::ConflictChoice::Ours,
-                    cx,
-                );
-            }
-        });
-    });
-    draw_and_drain_test_window(cx);
+    take_local(cx, &view);
     let raised = cx.update(|_window, app| diff_renderer.read(app).theme.colors.surface.raised);
     let disabled = cx.update(|_window, app| diff_renderer.read(app).theme.disabled_color(raised));
     let fills = |cx: &mut gpui::VisualTestContext| {
@@ -1412,18 +1245,8 @@ fn markers_left_in_the_output_disable_the_bar_saves(cx: &mut gpui::TestAppContex
         "every conflict picked: {resolved:?}"
     );
 
-    cx.update(|_window, app| {
-        diff_renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_input.update(cx, |input, cx| {
-                let end = input.text().len();
-                input.replace_utf8_range(
-                    end..end,
-                    "<<<<<<< ours\nmine\n=======\nyours\n>>>>>>> theirs\n",
-                    cx,
-                );
-            });
-        });
-    });
+    let markers = "<<<<<<< ours\nmine\n=======\nyours\n>>>>>>> theirs\n";
+    cx.update(|_, app| diff_renderer.update(app, |pane, cx| type_at_end(pane, markers, cx)));
     draw_and_drain_test_window(cx);
     let with_markers = fills(cx);
     assert!(has(&with_markers, disabled), "{with_markers:?}");
@@ -1457,7 +1280,7 @@ fn a_read_only_view_of_a_conflicted_file_has_no_resolver_header(cx: &mut gpui::T
         |pane| format!("path={:?}", pane.conflict_resolver.path),
     );
     draw_and_drain_test_window(cx);
-    assert!(cx.debug_bounds("conflict_last").is_some());
+    assert!(cx.debug_bounds("conflict_next").is_some());
     assert!(cx.debug_bounds("mergetool_settings_menu").is_some());
 
     for (content_preview, edit_mode) in [(true, false), (true, true)] {
@@ -1470,7 +1293,7 @@ fn a_read_only_view_of_a_conflicted_file_has_no_resolver_header(cx: &mut gpui::T
             draw_and_drain_test_window(cx);
         }
         assert!(
-            cx.debug_bounds("conflict_last").is_none(),
+            cx.debug_bounds("conflict_next").is_none(),
             "editing: {edit_mode}"
         );
         assert!(
@@ -1512,16 +1335,7 @@ fn keys_on_a_read_only_view_of_a_conflicted_file_act_on_that_view(cx: &mut gpui:
     };
 
     apply_state(cx, &view, app_state_with_active_repo(repo(false)));
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "conflict resolver with its conflicts",
-        |pane| {
-            pane.conflict_resolver.path.as_deref() == Some(path.as_path())
-                && !pane.conflict_resolver.nav_targets.is_empty()
-        },
-        |pane| format!("path={:?}", pane.conflict_resolver.path),
-    );
+    wait_for_merge(cx, &view, 2);
     assert!(!press(cx, "alt-e"), "the merge tool keeps the editor off");
     assert!(press(cx, "shift-f3"), "the merge tool steps its conflicts");
 

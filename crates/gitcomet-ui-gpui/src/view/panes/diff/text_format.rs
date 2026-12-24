@@ -363,10 +363,9 @@ impl DiffRenderer {
     /// rendered with another. Called before rows are built each frame.
     pub(in crate::view) fn sync_display_tab_width(&mut self, cx: &mut gpui::Context<Self>) {
         let (size, _) = self.effective_tab_size();
-        // The editors keep tabs as characters and widen them when shaping.
-        for input in [&self.file_editor_input, &self.conflict_resolver_input] {
-            input.update(cx, |input, cx| input.set_tab_size(usize::from(size), cx));
-        }
+        // The editor keeps tabs as characters and widens them when shaping.
+        self.file_editor_input
+            .update(cx, |input, cx| input.set_tab_size(usize::from(size), cx));
         let width = usize::from(size);
         if self.display_tab_width == width {
             return;
@@ -374,10 +373,6 @@ impl DiffRenderer {
         self.display_tab_width = width;
         self.clear_diff_text_style_caches();
         self.clear_diff_text_projected_highlights();
-        self.clear_conflict_diff_style_caches();
-        self.clear_conflict_diff_query_overlay_caches();
-        self.conflict_three_way_segments_cache.clear();
-        self.conflict_three_way_query_segments_cache.clear();
         self.clear_worktree_preview_segments_cache();
         self.worktree_preview_style_cache_epoch =
             self.worktree_preview_style_cache_epoch.wrapping_add(1);

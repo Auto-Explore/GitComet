@@ -17,9 +17,6 @@ mod commit;
 mod commit_file;
 pub(super) mod commit_file_sort;
 mod commit_sha_link;
-mod conflict_resolver_chunk;
-mod conflict_resolver_input_row;
-mod conflict_resolver_output;
 pub(super) mod diff_actions;
 mod diff_editor;
 mod diff_hunk;
@@ -38,6 +35,7 @@ mod history_branch_filter;
 mod history_refs;
 mod large_file;
 mod local_file_link;
+mod merge;
 mod mergetool_settings;
 mod navigation;
 mod previous_commit_messages;
@@ -392,8 +390,7 @@ fn menu_entry_annotation(
     shortcut: Option<&SharedString>,
 ) -> Option<SharedString> {
     match action {
-        ContextMenuAction::BrowseRepositoryAtCommit { .. }
-        | ContextMenuAction::ConflictResolverSplitSelection => shortcut.cloned(),
+        ContextMenuAction::BrowseRepositoryAtCommit { .. } => shortcut.cloned(),
         _ => None,
     }
 }
@@ -1040,57 +1037,7 @@ impl PopoverHost {
             PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
                 diff_editor::model(self, kind, cx)
             }
-            PopoverKind::ConflictResolverInputRowMenu {
-                line_label,
-                line_target,
-                chunk_label,
-                chunk_target,
-            } => Some(conflict_resolver_input_row::model(
-                line_label,
-                line_target,
-                chunk_label,
-                chunk_target,
-            )),
-            PopoverKind::ConflictResolverChunkMenu {
-                conflict_ix,
-                has_base,
-                is_three_way,
-                selected_choices,
-                output_line_ix,
-                split_selection_rows,
-                join_previous_region,
-                join_next_region,
-                alignment_marked_columns,
-                has_manual_alignments,
-                output_is_protected,
-            } => Some(conflict_resolver_chunk::model(
-                *conflict_ix,
-                *has_base,
-                *is_three_way,
-                selected_choices,
-                *output_line_ix,
-                *split_selection_rows,
-                join_previous_region.clone(),
-                join_next_region.clone(),
-                *alignment_marked_columns,
-                *has_manual_alignments,
-                *output_is_protected,
-            )),
-            PopoverKind::ConflictResolverOutputMenu {
-                cursor_line,
-                selected_text,
-                has_source_a,
-                has_source_b,
-                has_source_c,
-                is_three_way,
-            } => Some(conflict_resolver_output::model(
-                *cursor_line,
-                selected_text,
-                *has_source_a,
-                *has_source_b,
-                *has_source_c,
-                *is_three_way,
-            )),
+            PopoverKind::MergeMenu { pane, change } => merge::model(self, *pane, *change, cx),
             PopoverKind::HistoryBranchFilter { repo_id } => {
                 Some(history_branch_filter::model(self, *repo_id))
             }

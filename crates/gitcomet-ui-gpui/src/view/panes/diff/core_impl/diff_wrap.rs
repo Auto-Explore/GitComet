@@ -1,9 +1,5 @@
 use super::*;
 
-pub(super) fn line_ranges_intersect(a: &Range<usize>, b: &Range<usize>) -> bool {
-    a.start < b.end && b.start < a.end
-}
-
 impl DiffRenderer {
     pub(in crate::view) fn line_number_cells(&self, region: DiffTextRegion) -> LineNumberCells {
         if self.diff_show_line_numbers
@@ -158,20 +154,6 @@ pub(super) fn diff_wrap_byte_range_at(
     wrap_ix: usize,
 ) -> rows::DiffWrapByteRange {
     ranges.get(wrap_ix).copied().unwrap_or_default()
-}
-
-pub(super) fn shift_resolved_output_marker(
-    marker: ResolvedOutputConflictMarker,
-    line_delta: isize,
-) -> ResolvedOutputConflictMarker {
-    ResolvedOutputConflictMarker {
-        conflict_ix: marker.conflict_ix,
-        range_start: shifted_line_index(marker.range_start, line_delta),
-        range_end: shifted_line_index(marker.range_end, line_delta),
-        is_start: marker.is_start,
-        is_end: marker.is_end,
-        unresolved: marker.unresolved,
-    }
 }
 
 impl DiffRenderer {

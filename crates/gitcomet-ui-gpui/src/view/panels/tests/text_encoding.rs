@@ -456,16 +456,14 @@ fn changing_encoding_preserves_unsaved_conflict_output(cx: &mut gpui::TestAppCon
                     Some(Path::new(FILE))
                 );
                 assert!(!pane.conflict_resolved_output_is_modified());
-                pane.conflict_resolver_input.update(cx, |input, cx| {
-                    input.replace_utf8_range(0..0, "my resolution\n", cx);
-                });
+                type_at_end(pane, "my resolution\n", cx);
             });
     });
     cx.run_until_parked();
     let edited = cx.update(|_, app| {
         let pane = view.read(app).diff_renderer.read(app);
         assert!(pane.conflict_resolved_output_is_modified());
-        pane.conflict_resolver_input.read(app).text().to_string()
+        result_text(pane, app)
     });
     // Picking an encoding for a modified resolution sets what Save writes;
     // the sources are not reread and the edits stay.
@@ -480,7 +478,7 @@ fn changing_encoding_preserves_unsaved_conflict_output(cx: &mut gpui::TestAppCon
     cx.update(|_, app| {
         let root = view.read(app);
         let pane = root.diff_renderer.read(app);
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), edited);
+        assert_eq!(result_text(pane, app), edited);
         assert_eq!(
             pane.conflict_output_text_format()
                 .map(|format| format.format.encoding),
@@ -513,7 +511,7 @@ fn changing_encoding_preserves_unsaved_conflict_output(cx: &mut gpui::TestAppCon
     cx.update(|_, app| {
         let root = view.read(app);
         let pane = root.diff_renderer.read(app);
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), edited);
+        assert_eq!(result_text(pane, app), edited);
         assert!(pane.conflict_resolved_output_is_modified());
         let state = root.store.snapshot();
         let repo = state.repos.iter().find(|repo| repo.id == repo_id).unwrap();

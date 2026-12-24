@@ -202,9 +202,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::CloseGuardConfirm(_)
         | PopoverKind::CloseDeletesConfirm
         | PopoverKind::UnsavedFileEditsConfirm(_)
-        | PopoverKind::ConflictResolverInputRowMenu { .. }
-        | PopoverKind::ConflictResolverChunkMenu { .. }
-        | PopoverKind::ConflictResolverOutputMenu { .. } => {
+        | PopoverKind::MergeMenu { .. } => {
             binding.map(|binding| binding.repo_id).or(state.active_repo)
         }
 
@@ -505,9 +503,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
-        | PopoverKind::ConflictResolverInputRowMenu { .. }
-        | PopoverKind::ConflictResolverChunkMenu { .. }
-        | PopoverKind::ConflictResolverOutputMenu { .. }
+        | PopoverKind::MergeMenu { .. }
         | PopoverKind::AppMenu
         | PopoverKind::AddRepoMenu
         | PopoverKind::TerminalShutdownConfirm(_)

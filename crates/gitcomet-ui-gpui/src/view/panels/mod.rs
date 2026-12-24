@@ -50,6 +50,24 @@ pub(in crate::view) enum AddRepoMenuAction {
     Initialize,
 }
 
+/// What the menus of the merge tool do with the merge on screen.
+#[derive(Clone, PartialEq)]
+pub(in crate::view) enum MergeMenuAction {
+    Decide {
+        change: usize,
+        action: conflict_resolver::document::MergeAction,
+    },
+    Cut {
+        text: String,
+    },
+    Paste,
+    /// Open every conflict again.
+    Restart,
+    /// Ask whether to drop the merge for what the file says.
+    Reload,
+    Set(crate::view::preferences::patch::MergeSetting),
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
 pub(in crate::view) enum HistoryMenuRef {
     Branch(BranchMenuTarget),
@@ -676,37 +694,7 @@ pub(in crate::view) enum ContextMenuAction {
     SetInteractiveRebaseAutosquashMode {
         mode: AutosquashMode,
     },
-    ConflictResolverPick {
-        target: ResolverPickTarget,
-    },
-    ConflictResolverUnresolve {
-        conflict_ix: usize,
-    },
-    ConflictResolverSplitSelection,
-    /// kdiff3 manual diff help: pin the marked lines onto one another.
-    ConflictResolverAlignManually,
-    /// kdiff3 manual diff help: drop every pin and replan automatically.
-    ConflictResolverClearManualAlignments,
-    ConflictResolverJoinRegions {
-        target: ConflictResolverJoinTarget,
-    },
-    SetMergetoolAutoAdvance {
-        enabled: bool,
-    },
-    ToggleMergetoolCollapseUnchanged,
-    SetMergetoolOutputScrollSync {
-        enabled: bool,
-    },
-    SetMergetoolShowLineNumbers {
-        enabled: bool,
-    },
-    SetMergetoolThreeWayView {
-        enabled: bool,
-    },
-    ConflictResolverOutputCut {
-        text: String,
-    },
-    ConflictResolverOutputPaste,
+    Merge(MergeMenuAction),
     CopyText {
         subject: &'static str,
         text: String,

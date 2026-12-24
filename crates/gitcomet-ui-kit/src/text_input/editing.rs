@@ -606,8 +606,10 @@ impl TextInput {
         self.insert_line_break(window, cx);
     }
 
-    pub(super) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
+            // It may be meant for an editor beside this one.
+            cx.propagate();
             return;
         }
         let Some(snapshot) = self.selection.undo_stack.pop() else {
@@ -617,8 +619,9 @@ impl TextInput {
         self.restore_undo_snapshot(snapshot, window, cx);
     }
 
-    pub(super) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
+            cx.propagate();
             return;
         }
         let Some(snapshot) = self.selection.redo_stack.pop() else {

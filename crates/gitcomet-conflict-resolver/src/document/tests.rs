@@ -1,5 +1,4 @@
 use super::*;
-use gitcomet_core::conflict_output::ConflictMarkerLabels;
 use gitcomet_core::merge::{
     ConflictStyle, MergeOptions, build_merge_plan_with_optional_base, render_merge_plan,
 };
@@ -8,6 +7,7 @@ use rustc_hash::FxHashMap;
 
 mod adopting;
 mod deciding;
+mod inputs;
 mod opening;
 mod random;
 mod typing;
@@ -15,11 +15,13 @@ mod typing;
 const LOCAL: MergeSide = MergeSide::Local;
 const REMOTE: MergeSide = MergeSide::Remote;
 
-const LABELS: ConflictMarkerLabels<'static> = ConflictMarkerLabels {
-    local: "ours",
-    remote: "theirs",
-    base: "base",
-};
+/// Markers with the base between the sides.
+fn with_base() -> MarkerStyle {
+    MarkerStyle {
+        base: Some("base".to_string()),
+        ..MarkerStyle::default()
+    }
+}
 
 /// A document together with the text of its result.
 struct Editing {
@@ -97,7 +99,7 @@ impl Editing {
     }
 
     fn with_markers(&self) -> String {
-        self.document.text_with_markers(&self.result, LABELS, 7)
+        self.document.text_with_markers(&self.result, &with_base())
     }
 
     fn adopt(&self, text: &str) -> Self {
@@ -110,10 +112,13 @@ impl Editing {
     fn check(&self) {
         let document = &self.document;
         assert_eq!(document.result_len(), self.result.len());
+        let lines = document.all_result_lines(&self.result);
+        assert_eq!(lines.len(), document.changes().len());
         let mut end = 0;
-        for index in 0..document.changes().len() {
+        for (index, lines) in lines.into_iter().enumerate() {
             let range = document.result_range(index).unwrap();
             assert!(range.start >= end && range.end <= self.result.len());
+            assert_eq!(document.result_lines(index, &self.result), Some(lines));
             end = range.end;
             let decision = document.decision(index).unwrap();
             if decision.edited {
@@ -130,8 +135,12 @@ impl Editing {
                 self.text(),
             );
         }
-        let open = (0..document.changes().len()).filter(|&index| document.is_open_conflict(index));
-        assert_eq!(open.count(), document.open_conflict_count());
+        let mut open: Vec<_> = (0..document.changes().len())
+            .filter(|&index| document.is_open_conflict(index))
+            .collect();
+        assert_eq!(open.len(), document.open_conflict_count());
+        open.retain(|&index| document.result_range(index).unwrap().is_empty());
+        assert!(open.into_iter().eq(document.open_conflicts_without_text()));
     }
 }
 

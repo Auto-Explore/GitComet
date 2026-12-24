@@ -1315,9 +1315,7 @@ impl PopoverHost {
                         | PopoverKind::DiffStructuralMenu { .. }
                         | PopoverKind::DiffEditorMenu { .. }
                         | PopoverKind::TextFormatMenu { .. }
-                        | PopoverKind::ConflictResolverChunkMenu { .. }
-                        | PopoverKind::ConflictResolverInputRowMenu { .. }
-                        | PopoverKind::ConflictResolverOutputMenu { .. }
+                        | PopoverKind::MergeMenu { .. }
                 )
             )
         {

@@ -9,13 +9,7 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ViewPerfSpan {
-    RenderThreeWayRows,
-    RenderResolverDiffRows,
-    RenderResolvedPreviewRows,
     RenderConflictResolverPane,
-    ResolvedOutputEditObserve,
-    RecomputeResolvedOutline,
-    StyledTextBuild,
     SyntaxHighlighting,
     WordQueryHighlighting,
     MarkdownPreviewParse,
@@ -23,7 +17,6 @@ pub(crate) enum ViewPerfSpan {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ViewPerfRenderLane {
-    ResolvedPreview,
     MarkdownPreview,
 }
 
@@ -45,15 +38,8 @@ pub(crate) struct RowBatchStats {
 #[cfg(any(test, feature = "benchmarks"))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ViewPerfSnapshot {
-    pub render_resolved_preview_rows_batch: RowBatchStats,
     pub markdown_preview_rows_batch: RowBatchStats,
-    pub render_three_way_rows: SpanStats,
-    pub render_resolver_diff_rows: SpanStats,
-    pub render_resolved_preview_rows: SpanStats,
     pub render_conflict_resolver_pane: SpanStats,
-    pub resolved_output_edit_observe: SpanStats,
-    pub recompute_resolved_outline: SpanStats,
-    pub styled_text_build: SpanStats,
     pub syntax_highlighting: SpanStats,
     pub word_query_highlighting: SpanStats,
     pub markdown_preview_parse: SpanStats,
@@ -114,15 +100,8 @@ pub(crate) fn record_row_batch(
 #[inline]
 pub(crate) fn snapshot() -> ViewPerfSnapshot {
     ViewPerfSnapshot {
-        render_resolved_preview_rows_batch: RENDER_RESOLVED_PREVIEW_ROWS_BATCH.snapshot(),
         markdown_preview_rows_batch: MARKDOWN_PREVIEW_ROWS_BATCH.snapshot(),
-        render_three_way_rows: RENDER_THREE_WAY_ROWS_SPAN.snapshot(),
-        render_resolver_diff_rows: RENDER_RESOLVER_DIFF_ROWS_SPAN.snapshot(),
-        render_resolved_preview_rows: RENDER_RESOLVED_PREVIEW_ROWS_SPAN.snapshot(),
         render_conflict_resolver_pane: RENDER_CONFLICT_RESOLVER_PANE_SPAN.snapshot(),
-        resolved_output_edit_observe: RESOLVED_OUTPUT_EDIT_OBSERVE_SPAN.snapshot(),
-        recompute_resolved_outline: RECOMPUTE_RESOLVED_OUTLINE_SPAN.snapshot(),
-        styled_text_build: STYLED_TEXT_BUILD_SPAN.snapshot(),
         syntax_highlighting: SYNTAX_HIGHLIGHTING_SPAN.snapshot(),
         word_query_highlighting: WORD_QUERY_HIGHLIGHTING_SPAN.snapshot(),
         markdown_preview_parse: MARKDOWN_PREVIEW_PARSE_SPAN.snapshot(),
@@ -132,16 +111,9 @@ pub(crate) fn snapshot() -> ViewPerfSnapshot {
 #[cfg(any(test, feature = "benchmarks"))]
 #[inline]
 pub(crate) fn reset() {
-    RENDER_RESOLVED_PREVIEW_ROWS_BATCH.reset();
     MARKDOWN_PREVIEW_ROWS_BATCH.reset();
 
-    RENDER_THREE_WAY_ROWS_SPAN.reset();
-    RENDER_RESOLVER_DIFF_ROWS_SPAN.reset();
-    RENDER_RESOLVED_PREVIEW_ROWS_SPAN.reset();
     RENDER_CONFLICT_RESOLVER_PANE_SPAN.reset();
-    RESOLVED_OUTPUT_EDIT_OBSERVE_SPAN.reset();
-    RECOMPUTE_RESOLVED_OUTLINE_SPAN.reset();
-    STYLED_TEXT_BUILD_SPAN.reset();
     SYNTAX_HIGHLIGHTING_SPAN.reset();
     WORD_QUERY_HIGHLIGHTING_SPAN.reset();
     MARKDOWN_PREVIEW_PARSE_SPAN.reset();
@@ -234,19 +206,7 @@ impl AtomicRowBatchStats {
 }
 
 #[cfg(any(test, feature = "benchmarks"))]
-static RENDER_THREE_WAY_ROWS_SPAN: AtomicSpanStats = AtomicSpanStats::new();
-#[cfg(any(test, feature = "benchmarks"))]
-static RENDER_RESOLVER_DIFF_ROWS_SPAN: AtomicSpanStats = AtomicSpanStats::new();
-#[cfg(any(test, feature = "benchmarks"))]
-static RENDER_RESOLVED_PREVIEW_ROWS_SPAN: AtomicSpanStats = AtomicSpanStats::new();
-#[cfg(any(test, feature = "benchmarks"))]
 static RENDER_CONFLICT_RESOLVER_PANE_SPAN: AtomicSpanStats = AtomicSpanStats::new();
-#[cfg(any(test, feature = "benchmarks"))]
-static RESOLVED_OUTPUT_EDIT_OBSERVE_SPAN: AtomicSpanStats = AtomicSpanStats::new();
-#[cfg(any(test, feature = "benchmarks"))]
-static RECOMPUTE_RESOLVED_OUTLINE_SPAN: AtomicSpanStats = AtomicSpanStats::new();
-#[cfg(any(test, feature = "benchmarks"))]
-static STYLED_TEXT_BUILD_SPAN: AtomicSpanStats = AtomicSpanStats::new();
 #[cfg(any(test, feature = "benchmarks"))]
 static SYNTAX_HIGHLIGHTING_SPAN: AtomicSpanStats = AtomicSpanStats::new();
 #[cfg(any(test, feature = "benchmarks"))]
@@ -254,21 +214,13 @@ static WORD_QUERY_HIGHLIGHTING_SPAN: AtomicSpanStats = AtomicSpanStats::new();
 #[cfg(any(test, feature = "benchmarks"))]
 static MARKDOWN_PREVIEW_PARSE_SPAN: AtomicSpanStats = AtomicSpanStats::new();
 #[cfg(any(test, feature = "benchmarks"))]
-static RENDER_RESOLVED_PREVIEW_ROWS_BATCH: AtomicRowBatchStats = AtomicRowBatchStats::new();
-#[cfg(any(test, feature = "benchmarks"))]
 static MARKDOWN_PREVIEW_ROWS_BATCH: AtomicRowBatchStats = AtomicRowBatchStats::new();
 
 #[inline]
 #[cfg(any(test, feature = "benchmarks"))]
 fn span_stats(span: ViewPerfSpan) -> &'static AtomicSpanStats {
     match span {
-        ViewPerfSpan::RenderThreeWayRows => &RENDER_THREE_WAY_ROWS_SPAN,
-        ViewPerfSpan::RenderResolverDiffRows => &RENDER_RESOLVER_DIFF_ROWS_SPAN,
-        ViewPerfSpan::RenderResolvedPreviewRows => &RENDER_RESOLVED_PREVIEW_ROWS_SPAN,
         ViewPerfSpan::RenderConflictResolverPane => &RENDER_CONFLICT_RESOLVER_PANE_SPAN,
-        ViewPerfSpan::ResolvedOutputEditObserve => &RESOLVED_OUTPUT_EDIT_OBSERVE_SPAN,
-        ViewPerfSpan::RecomputeResolvedOutline => &RECOMPUTE_RESOLVED_OUTLINE_SPAN,
-        ViewPerfSpan::StyledTextBuild => &STYLED_TEXT_BUILD_SPAN,
         ViewPerfSpan::SyntaxHighlighting => &SYNTAX_HIGHLIGHTING_SPAN,
         ViewPerfSpan::WordQueryHighlighting => &WORD_QUERY_HIGHLIGHTING_SPAN,
         ViewPerfSpan::MarkdownPreviewParse => &MARKDOWN_PREVIEW_PARSE_SPAN,
@@ -279,7 +231,6 @@ fn span_stats(span: ViewPerfSpan) -> &'static AtomicSpanStats {
 #[cfg(any(test, feature = "benchmarks"))]
 fn row_stats(lane: ViewPerfRenderLane) -> &'static AtomicRowBatchStats {
     match lane {
-        ViewPerfRenderLane::ResolvedPreview => &RENDER_RESOLVED_PREVIEW_ROWS_BATCH,
         ViewPerfRenderLane::MarkdownPreview => &MARKDOWN_PREVIEW_ROWS_BATCH,
     }
 }

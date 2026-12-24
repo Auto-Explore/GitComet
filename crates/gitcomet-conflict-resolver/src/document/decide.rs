@@ -26,6 +26,8 @@ pub enum MergeAction {
     /// Take back what was decided about a side. A typed text goes back to the
     /// base text as a whole, since no side says which part of it is its own.
     Undo(MergeSide),
+    /// Take back everything that was decided.
+    Reopen,
     /// Use a text that is not made of the sides: one that `rule` merged from
     /// both, or a typed one.
     Write {
@@ -168,7 +170,7 @@ impl ChangeDecision {
                 next.set_side(*side, SideState::Open);
                 next
             }
-            MergeAction::Undo(_) => Self::open(origin),
+            MergeAction::Reopen | MergeAction::Undo(_) => Self::open(origin),
             MergeAction::Write {
                 text: written,
                 rule,

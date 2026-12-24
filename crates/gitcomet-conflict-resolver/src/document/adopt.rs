@@ -179,6 +179,12 @@ struct FreshLines {
     all: Range<usize>,
 }
 
+impl FreshLines {
+    fn has_anchors(&self) -> bool {
+        self.all != self.text
+    }
+}
+
 /// The lines of the text a document starts with.
 struct FreshText<'a> {
     lines: Vec<&'a str>,
@@ -344,8 +350,12 @@ impl MergeDocument {
                 .into_iter();
             let free = groups.last().map_or(0, |group| group.changes.end);
             let exact = covered.clone().find(|&index| {
-                let first_line = fresh.lines.get(fresh.changes[index].all.start);
-                index >= free && first_line.is_some_and(|line| *line == marked.anchors.0[0])
+                let lines = &fresh.changes[index];
+                let first_line = fresh.lines.get(lines.all.start);
+                index >= free
+                    // A change without lines can be right above an undecided one.
+                    && lines.has_anchors()
+                    && first_line.is_some_and(|line| *line == marked.anchors.0[0])
             });
             if let Some(index) = exact {
                 groups.push(MarkedChanges {

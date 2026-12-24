@@ -143,12 +143,10 @@ impl PreferenceChange {
 
 /// The resolver has its own controls, including when a focused merge
 /// has no settings window. A hosted diff cannot change these defaults.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum MergeSetting {
     AutoAdvance(bool),
-    CollapseUnchanged(bool),
-    OutputScrollSync(bool),
     ShowLineNumbers(bool),
-    ThreeWay(bool),
 }
 
 impl MergeSetting {
@@ -156,10 +154,7 @@ impl MergeSetting {
         let mut patch = UiSettings::default();
         match self {
             Self::AutoAdvance(v) => patch.mergetool_auto_advance = Some(v),
-            Self::CollapseUnchanged(v) => patch.mergetool_collapse_unchanged = Some(v),
-            Self::OutputScrollSync(v) => patch.mergetool_output_scroll_sync = Some(v),
             Self::ShowLineNumbers(v) => patch.mergetool_show_line_numbers = Some(v),
-            Self::ThreeWay(v) => patch.mergetool_view_three_way = Some(v),
         }
         patch
     }

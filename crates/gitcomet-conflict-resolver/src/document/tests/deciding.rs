@@ -91,6 +91,11 @@ fn one_step_takes_a_side_both_sides_or_the_base() {
         assert_eq!(editing.sides(0), sides);
         assert_eq!(editing.document.open_conflict_count(), 0);
     }
+
+    editing.act(0, MergeAction::TakeOnly(REMOTE));
+    editing.act(0, MergeAction::Reopen);
+    assert_eq!(editing.change_text(0), "base\n");
+    assert_eq!(editing.sides(0), (Open, Open));
 }
 
 #[test]
@@ -100,6 +105,7 @@ fn an_action_that_changes_nothing_makes_no_edit() {
         assert_eq!(editing.document.decide(0, action, &editing.result), None);
     };
     nothing(&mut editing, MergeAction::Undo(LOCAL));
+    nothing(&mut editing, MergeAction::Reopen);
     editing.act(0, MergeAction::Take(LOCAL));
     nothing(&mut editing, MergeAction::Take(LOCAL));
     editing.act(0, MergeAction::TakeBase);
@@ -136,18 +142,59 @@ fn a_change_of_one_side_is_applied_and_can_be_undone() {
 
 #[test]
 fn taking_a_side_of_a_conflict_leaves_nothing_of_the_other() {
-    // The planner decides the line only one side changed on its own.
+    // The planner decides the lines only one side has on its own.
     let mut editing = Editing::new(
         "a\nx\ny\nz\n",
-        "a\nlocal x\nlocal y\nz\n",
-        "a\nremote x\ny\nz\n",
+        "a\nlocal\nz\n",
+        "a\nremote 1\nremote 2\nremote 3\nz\n",
     );
     assert_eq!(editing.origins(), [ChangeOrigin::Conflict]);
     assert_eq!(editing.text(), "a\nx\ny\nz\n");
-    editing.act(0, MergeAction::TakeOnly(REMOTE));
-    assert_eq!(editing.text(), "a\nremote x\ny\nz\n");
     editing.act(0, MergeAction::TakeOnly(LOCAL));
-    assert_eq!(editing.text(), "a\nlocal x\nlocal y\nz\n");
+    assert_eq!(editing.text(), "a\nlocal\nz\n");
+    editing.act(0, MergeAction::TakeOnly(REMOTE));
+    assert_eq!(editing.text(), "a\nremote 1\nremote 2\nremote 3\nz\n");
+}
+
+#[test]
+fn a_line_only_one_side_changed_is_applied_right_below_a_conflict() {
+    let mut editing = Editing::new(
+        "a\ndelay 1000\nretries 3\nprogress off\nz\n",
+        "a\ndelay 1500\nretries 3\nprogress on\nz\n",
+        "a\ndelay 2000\nretries 5\nprogress off\nz\n",
+    );
+    assert_eq!(
+        editing.origins(),
+        [
+            ChangeOrigin::Conflict,
+            ChangeOrigin::Remote,
+            ChangeOrigin::Local
+        ]
+    );
+    assert_eq!(editing.text(), "a\ndelay 1000\nretries 5\nprogress on\nz\n");
+    editing.act(0, MergeAction::TakeOnly(LOCAL));
+    editing.act(1, MergeAction::Undo(REMOTE));
+    assert_eq!(editing.text(), "a\ndelay 1500\nretries 3\nprogress on\nz\n");
+}
+
+#[test]
+fn a_line_removed_right_below_paired_ones_is_a_change_of_its_own() {
+    let mut editing = Editing::new(
+        "a\nx\ny\nw\nz\n",
+        "a\nlocal x\ny\nz\n",
+        "a\nremote x\nremote y\nw\nz\n",
+    );
+    assert_eq!(
+        editing.origins(),
+        [
+            ChangeOrigin::Conflict,
+            ChangeOrigin::Remote,
+            ChangeOrigin::Local
+        ]
+    );
+    assert_eq!(editing.text(), "a\nx\nremote y\nz\n");
+    editing.act(2, MergeAction::Undo(LOCAL));
+    assert_eq!(editing.text(), "a\nx\nremote y\nw\nz\n");
 }
 
 #[test]
@@ -310,6 +357,9 @@ fn undecided_conflicts_are_counted_in_order() {
     // Decided conflicts can still be visited.
     assert_eq!(decided.next_conflict(Some(0)), Some(2));
     assert_eq!(decided.previous_conflict(2), Some(0));
+    assert_eq!(decided.conflicts_before(2), 1);
+    assert_eq!(decided.conflict(1), Some(2));
+    assert_eq!(decided.conflict(3), None);
 }
 
 #[test]

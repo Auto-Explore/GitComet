@@ -82,9 +82,7 @@ macro_rules! settings_struct {
             pub commit_line_limit: Option<usize>,
             pub mergetool_auto_advance: Option<bool>,
             pub mergetool_collapse_unchanged: Option<bool>,
-            pub mergetool_output_scroll_sync: Option<bool>,
             pub mergetool_show_line_numbers: Option<bool>,
-            pub mergetool_view_three_way: Option<bool>,
             pub change_tracking_height: Option<u32>,
             pub untracked_height: Option<u32>,
             pub history_branch_names: Option<String>,
@@ -357,11 +355,7 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     mergetool_collapse_unchanged: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
-    mergetool_output_scroll_sync: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
     mergetool_show_line_numbers: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    mergetool_view_three_way: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     change_tracking_height: Option<u32>,
     #[serde(default, deserialize_with = "lenient")]
@@ -676,9 +670,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         commit_line_limit: file.commit_line_limit,
         mergetool_auto_advance: file.mergetool_auto_advance,
         mergetool_collapse_unchanged: file.mergetool_collapse_unchanged,
-        mergetool_output_scroll_sync: file.mergetool_output_scroll_sync,
         mergetool_show_line_numbers: file.mergetool_show_line_numbers,
-        mergetool_view_three_way: file.mergetool_view_three_way,
         change_tracking_height: layout
             .change_tracking_height
             .or(file.change_tracking_height),

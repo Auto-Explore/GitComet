@@ -1,0 +1,207 @@
+//! The menu of a right click in the merge tool: what to do with the change
+//! there, and with the selected text.
+
+use super::*;
+use crate::kit::components::secondary_shortcut;
+use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeInput, MergeSide};
+use crate::view::panels::MergeMenuAction;
+use crate::view::panes::diff::merge::{MergeView, Pane};
+
+pub(super) fn model(
+    host: &PopoverHost,
+    pane: Pane,
+    change: Option<usize>,
+    cx: &gpui::App,
+) -> Option<ContextMenuModel> {
+    let view = host.diff_renderer.read(cx).merge_view()?.read(cx);
+    let mut items = change
+        .and_then(|change| decisions(view.document()?, change))
+        .unwrap_or_default();
+    if !items.is_empty() {
+        items.push(ContextMenuItem::Separator);
+    }
+    items.extend(clipboard(pane, view.selected_text(pane, cx)));
+    Some(ContextMenuModel::new(items))
+}
+
+/// What can be decided about a change, with a check on what was.
+fn decisions(document: &MergeDocument, index: usize) -> Option<Vec<ContextMenuItem>> {
+    let (change, decision) = (document.change(index)?, document.decision(index)?);
+    let title = if change.is_conflict() {
+        let position = document.conflicts_before(index) + 1;
+        format!("Conflict {position} of {}", document.conflict_count())
+    } else {
+        format!("Change {} of {}", index + 1, document.changes().len())
+    };
+    // A text that was typed is none of these.
+    let used = (decision.is_resolved() && !decision.edited)
+        .then(|| decision.applied().collect::<Vec<_>>());
+    let is_used = |sides: &[MergeSide]| match &used {
+        None => false,
+        Some(used) if change.is_conflict() => used == sides,
+        // The side without a change says what the base says.
+        Some(used) => {
+            let changes_text = sides.iter().any(|&side| change.origin.includes(side));
+            changes_text != used.is_empty()
+        }
+    };
+    let decide = |action| {
+        Box::new(ContextMenuAction::Merge(MergeMenuAction::Decide {
+            change: index,
+            action,
+        }))
+    };
+    let entry = |label: &'static str,
+                 icon: &'static str,
+                 shortcut: Option<&'static str>,
+                 sides: &[MergeSide],
+                 disabled_reason: Option<&'static str>,
+                 action: MergeAction| {
+        let icon = if is_used(sides) {
+            "icons/check.svg"
+        } else {
+            icon
+        };
+        ContextMenuItem::Entry {
+            label: label.into(),
+            icon: Some(icon.into()),
+            shortcut: shortcut.map(Into::into),
+            disabled_reason: disabled_reason.map(Into::into),
+            action: decide(action),
+        }
+    };
+    use MergeSide::{Local, Remote};
+    let has_base = document.inputs().text(MergeInput::Base).is_some();
+    let mut items = vec![
+        ContextMenuItem::Header(title.into()),
+        entry(
+            "Use Base",
+            "icons/box.svg",
+            Some("A / Ctrl+1"),
+            &[],
+            (!has_base).then_some("This conflict has no base version."),
+            MergeAction::TakeBase,
+        ),
+        entry(
+            "Use Local",
+            "icons/computer.svg",
+            Some("B / Ctrl+2"),
+            &[Local],
+            None,
+            MergeAction::TakeOnly(Local),
+        ),
+        entry(
+            "Use Remote",
+            "icons/cloud.svg",
+            Some("C / Ctrl+3"),
+            &[Remote],
+            None,
+            MergeAction::TakeOnly(Remote),
+        ),
+    ];
+    if change.is_conflict() {
+        items.extend([
+            entry(
+                "Use both, Local first",
+                "icons/copy.svg",
+                Some("D"),
+                &[Local, Remote],
+                None,
+                MergeAction::TakeBoth { first: Local },
+            ),
+            entry(
+                "Use both, Remote first",
+                "icons/copy.svg",
+                None,
+                &[Remote, Local],
+                None,
+                MergeAction::TakeBoth { first: Remote },
+            ),
+        ]);
+    }
+    let is_undecided = document.is_undecided(index);
+    items.extend([
+        ContextMenuItem::Separator,
+        ContextMenuItem::Entry {
+            label: "Unresolve".into(),
+            icon: Some("icons/undo.svg".into()),
+            shortcut: Some("U".into()),
+            disabled_reason: is_undecided.then_some("Nothing is decided here yet.".into()),
+            action: decide(MergeAction::Reopen),
+        },
+    ]);
+    Some(items)
+}
+
+fn clipboard(pane: Pane, selected: Option<String>) -> Vec<ContextMenuItem> {
+    let nothing = selected.is_none().then_some(match pane {
+        Pane::Result => "Select text in the result first.",
+        Pane::Local | Pane::Remote | Pane::Base => "Select text first.",
+    });
+    let selected = selected.unwrap_or_default();
+    let entry =
+        |label: &'static str, key, reason: Option<&'static str>, action| ContextMenuItem::Entry {
+            label: label.into(),
+            icon: None,
+            shortcut: Some(secondary_shortcut(key).into()),
+            disabled_reason: reason.map(Into::into),
+            action: Box::new(action),
+        };
+    let copy = ContextMenuAction::copy_text("Selected text", selected.clone());
+    let mut items = vec![entry("Copy", "C", nothing, copy)];
+    if pane == Pane::Result {
+        let cut = MergeMenuAction::Cut { text: selected };
+        items.push(entry("Cut", "X", nothing, ContextMenuAction::Merge(cut)));
+        let paste = ContextMenuAction::Merge(MergeMenuAction::Paste);
+        items.push(entry("Paste", "V", None, paste));
+    }
+    items
+}
+
+fn update_merge(
+    host: &PopoverHost,
+    cx: &mut gpui::App,
+    change: impl FnOnce(&mut MergeView, &mut gpui::Context<MergeView>),
+) {
+    if let Some(merge) = host.diff_renderer.read(cx).merge_view().cloned() {
+        merge.update(cx, change);
+    }
+}
+
+/// Do what an entry says. Returns whether the menu closes: it stays open to
+/// change more than one setting.
+pub(super) fn activate(
+    host: &mut PopoverHost,
+    action: MergeMenuAction,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> bool {
+    let window_id = host.window_id;
+    let renderer = host.diff_renderer.clone();
+    match action {
+        MergeMenuAction::Decide { change, action } => update_merge(host, cx, |merge, cx| {
+            merge.pick(change, action, cx);
+        }),
+        MergeMenuAction::Cut { text } => {
+            update_merge(host, cx, |merge, cx| merge.cut(text, window_id, cx));
+        }
+        MergeMenuAction::Paste => {
+            if let Some(text) = crate::clipboard::read_text(cx) {
+                update_merge(host, cx, |merge, cx| merge.paste(&text, cx));
+            }
+        }
+        MergeMenuAction::Restart => renderer.update(cx, |pane, cx| pane.restart_merge(cx)),
+        MergeMenuAction::Reload => {
+            renderer.update(cx, |pane, cx| pane.prompt_reload_resolution(window, cx));
+        }
+        MergeMenuAction::Set(setting) => {
+            renderer.update(cx, |pane, cx| pane.change_merge_setting(setting, cx));
+            cx.notify();
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests;

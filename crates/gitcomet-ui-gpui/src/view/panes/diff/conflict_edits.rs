@@ -1,12 +1,9 @@
-use super::helpers::{
-    build_focused_mergetool_save_payload, checked_out_conflict_side,
-    focused_mergetool_save_exit_code,
-};
+use super::helpers::checked_out_conflict_side;
+use super::merge::MergeVersion;
 use super::{
     DiffCommand, DiffRenderer, FOCUSED_MERGETOOL_EXIT_ERROR, FOCUSED_MERGETOOL_EXIT_SUCCESS,
 };
-use crate::kit::text_model::TextModelSnapshot;
-use crate::view::{RepoId, ThreeWayColumn, components, conflict_resolver};
+use crate::view::{RepoId, ThreeWayColumn, components};
 use gitcomet_core::conflict_session::ConflictPayload;
 use gitcomet_core::filesystem::{
     DiskVersion, ItemOutcome, MergeOutput, Operation, OperationId, OperationResult, Request,
@@ -16,7 +13,6 @@ use gitcomet_state::msg::{ContentBytes, Msg};
 use gpui::Context;
 use std::path::{Path, PathBuf};
 
-mod output;
 mod reload;
 mod worktree;
 
@@ -32,12 +28,10 @@ pub(super) async fn save_receipt(
 
 #[derive(Default)]
 pub(super) struct ConflictEditSession {
-    pub(super) preview: output::OutputPreview,
-    /// Byte ownership for displayed conflict blocks in the live output.
-    pub(super) blocks: conflict_resolver::ResolvedOutputBlockMap,
-    pub(super) saved_snapshot: Option<TextModelSnapshot>,
+    /// The merge as the file on disk has it.
+    pub(super) saved: Option<MergeVersion>,
     pub(super) modified: bool,
-    /// Reselecting a file can create a store session with no choices yet.
+    /// Unsaved work is on screen again, and the store has yet to read its file.
     pub(super) rejoining: bool,
     /// Format supplied by this conflict's session, before any pending conversion.
     pub(super) source_format: Option<gitcomet_core::text_format::SideTextFormat>,
@@ -74,13 +68,39 @@ enum FocusedSave {
     Pending {
         submission: Submission,
         id: OperationId,
-        snapshot: TextModelSnapshot,
+        version: Option<MergeVersion>,
         format: Option<gitcomet_core::text_format::TextFormat>,
         exporting: bool,
     },
 }
 
+impl ConflictEditSession {
+    /// Take out everything about the merge on screen. The drafts stay.
+    fn take_active(&mut self) -> Self {
+        let mut active = std::mem::take(self);
+        self.drafts = std::mem::take(&mut active.drafts);
+        active
+    }
+}
+
 impl DiffRenderer {
+    /// Whether the merge on screen differs from its file on disk, in its text
+    /// or in how that is written.
+    pub(in crate::view) fn conflict_resolved_output_is_modified(&self) -> bool {
+        self.conflict_edits.modified || self.conflict_resolver.output_save_format.is_some()
+    }
+
+    /// Take what is on screen for what the file on disk says.
+    #[cfg(test)]
+    pub(in crate::view) fn mark_conflict_resolved_output_saved(&mut self, cx: &mut Context<Self>) {
+        if self.conflict_resolver.output_save_format.is_some() {
+            self.conflict_resolver.output_saved_format = self.conflict_output_text_format();
+            self.conflict_resolver.output_save_format = None;
+        }
+        self.conflict_edits.saved = self.merge_version(cx);
+        self.conflict_edits.modified = false;
+    }
+
     pub(super) fn holds_resolver_output(&self) -> bool {
         if self.holds_worktree_output() {
             return true;
@@ -234,34 +254,12 @@ impl DiffRenderer {
         path: &Path,
         cx: &mut Context<Self>,
     ) -> Option<gitcomet_state::msg::ContentBytes> {
-        use gitcomet_core::conflict_output::ConflictMarkerLabels;
-        let labels = self.focused_mergetool_labels_or_default();
-        let materialized_output = (!self.conflict_resolved_output_is_streamed()).then(|| {
-            self.conflict_resolver_input
-                .read_with(cx, |input, _| input.text().to_string())
-        });
-        let save_payload = build_focused_mergetool_save_payload(
-            &self.conflict_resolver.marker_segments,
-            &self.conflict_resolver.conflict_region_indices,
-            &self.conflict_edits.blocks,
-            materialized_output.as_deref(),
-            ConflictMarkerLabels {
-                local: labels.local.as_str(),
-                remote: labels.remote.as_str(),
-                base: labels.base.as_str(),
-            },
-        );
-        if focused_mergetool_save_exit_code(
-            save_payload.total_conflicts,
-            save_payload.resolved_conflicts,
-        ) != FOCUSED_MERGETOOL_EXIT_SUCCESS
-            || conflict_resolver::text_contains_conflict_markers(&save_payload.output)
-        {
+        if self.conflict_save_check(cx).blocks_save() {
             cx.notify();
             return None;
         }
-
-        let output = self.conflict_output_text_for_save(repo_id, path, save_payload.output);
+        let output = self.merge_text_for_save(cx)?;
+        let output = self.conflict_output_text_for_save(repo_id, path, output);
         self.conflict_output_bytes_for_save(output, cx)
     }
 
@@ -331,7 +329,7 @@ impl DiffRenderer {
         self.conflict_edits.focused = FocusedSave::Pending {
             submission: submission.clone(),
             id,
-            snapshot: self.conflict_resolver_input.read(cx).text_snapshot(),
+            version: self.merge_version(cx),
             format: self.conflict_resolver.output_save_format,
             exporting: export.is_some(),
         };
@@ -379,7 +377,7 @@ impl DiffRenderer {
         let FocusedSave::Pending {
             submission,
             id,
-            snapshot,
+            version,
             format,
             exporting,
         } = &self.conflict_edits.focused
@@ -396,7 +394,7 @@ impl DiffRenderer {
             return true;
         }
         let submission = submission.clone();
-        let changed = *snapshot != self.conflict_resolver_input.read(cx).text_snapshot()
+        let changed = *version != self.merge_version(cx)
             || *format != self.conflict_resolver.output_save_format;
         if !matches!(result.items.as_slice(), [item] if matches!(item.outcome, ItemOutcome::Completed))
             || (submission.action != Action::Delete && result.saved_version.is_none())

@@ -24,6 +24,7 @@ pub(in crate::view) mod input;
 mod markdown_state;
 mod marker_map;
 mod media;
+pub(in crate::view) mod merge;
 mod preview;
 mod review_navigation;
 mod row_selection;
@@ -69,8 +70,6 @@ use services::{DiffCommand, DiffCommands, DiffPopoverAnchor, DiffPreference, Dif
 pub(in crate::view) use surface::take_file_preview_active_checks_for_tests;
 pub(in crate::view) use surface::{DiffBody, DiffSurfaceMemo};
 
-#[cfg(not(test))]
-const CONFLICT_RESOLVED_OUTLINE_DEBOUNCE_MS: u64 = 140;
 const FOCUSED_MERGETOOL_EXIT_SUCCESS: i32 = 0;
 const FOCUSED_MERGETOOL_EXIT_CANCELED: i32 = 1;
 const FOCUSED_MERGETOOL_EXIT_ERROR: i32 = 2;

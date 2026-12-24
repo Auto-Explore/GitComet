@@ -1,39 +1,6 @@
 use super::*;
 use gitcomet_ui_terminal::TerminalViewportView;
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) enum ResolverPickTarget {
-    /// Append a specific line from the 3-way resolver pane.
-    ThreeWayLine {
-        line_ix: usize,
-        choice: conflict_resolver::ConflictChoice,
-    },
-    /// Append a specific line from the 2-way split resolver pane.
-    TwoWaySplitLine {
-        row_ix: usize,
-        side: conflict_resolver::ConflictPickSide,
-    },
-    /// Pick a full conflict chunk for the requested side.
-    Chunk {
-        conflict_ix: usize,
-        choice: conflict_resolver::ConflictChoice,
-        /// Optional resolved-output line that initiated this pick.
-        /// When present, chunk pick scopes to the marker chunk at this line.
-        output_line_ix: Option<usize>,
-    },
-}
-
-/// Identity captured when a conflict-region Join entry is built. The action
-/// is accepted only while this exact resolver revision remains current, so an
-/// open menu cannot join a different pair after region indices shift.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct ConflictResolverJoinTarget {
-    pub(crate) repo_id: RepoId,
-    pub(crate) path: gitcomet_state::msg::RepoPath,
-    pub(crate) conflict_rev: u64,
-    pub(crate) first_region_index: usize,
-}
-
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct TerminalMenuContext {
     pub(crate) has_session: bool,
@@ -496,45 +463,10 @@ pub(crate) enum PopoverKind {
         copy_text: Option<String>,
         copy_target: Option<(usize, DiffTextRegion)>,
     },
-    ConflictResolverInputRowMenu {
-        line_label: SharedString,
-        line_target: ResolverPickTarget,
-        chunk_label: SharedString,
-        chunk_target: ResolverPickTarget,
-    },
-    ConflictResolverChunkMenu {
-        conflict_ix: usize,
-        has_base: bool,
-        is_three_way: bool,
-        selected_choices: Vec<conflict_resolver::ConflictChoice>,
-        output_line_ix: Option<usize>,
-        /// Split: row count of a valid split selection in this block, or
-        /// `None` when there is no splittable selection (hides the entry).
-        split_selection_rows: Option<usize>,
-        /// Revision-bound target for joining this chunk with its previous
-        /// neighbour, when one exists.
-        join_previous_region: Option<ConflictResolverJoinTarget>,
-        /// Revision-bound target for joining this chunk with its next
-        /// neighbour, when one exists.
-        join_next_region: Option<ConflictResolverJoinTarget>,
-        /// kdiff3 manual diff help: how many source columns carry a pending
-        /// alignment mark. Zero hides the "align" entry.
-        alignment_marked_columns: usize,
-        /// Whether this file already has pinned alignments to clear.
-        has_manual_alignments: bool,
-        /// Whether the merged output is the untouched worktree payload rather
-        /// than our projection. Every resolution action refuses to run in that
-        /// state, so the entries grey out instead of silently doing nothing —
-        /// the toolbar already gates the same picks this way.
-        output_is_protected: bool,
-    },
-    ConflictResolverOutputMenu {
-        cursor_line: usize,
-        selected_text: Option<String>,
-        has_source_a: bool,
-        has_source_b: bool,
-        has_source_c: bool,
-        is_three_way: bool,
+    /// A right click in the merge tool, on a change or beside them.
+    MergeMenu {
+        pane: panes::diff::merge::Pane,
+        change: Option<usize>,
     },
     CommitMenu {
         repo_id: RepoId,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::conflict_resolver::document::{MergeAction, MergeSide};
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource};
 use gitcomet_core::services::GitBackend;
 use std::path::PathBuf;
@@ -1214,22 +1215,32 @@ fn conflicted_merge_with_autocrlf(dir: &Path, autocrlf: bool) {
 }
 
 fn conflicted_merge_files(dir: &Path, autocrlf: bool, files: &[&str]) {
+    conflicted_merge_texts(dir, autocrlf, files, ["base\n", "ours\n", "theirs\n"]);
+}
+
+/// Merge `theirs` into `ours`, both made from `base`, in each of `files`.
+fn conflicted_merge_texts(
+    dir: &Path,
+    autocrlf: bool,
+    files: &[&str],
+    [base, ours, theirs]: [&str; 3],
+) {
     git(dir, &["init", "-q", "-b", "main"]);
     let autocrlf = if autocrlf { "true" } else { "false" };
     git(dir, &["config", "core.autocrlf", autocrlf]);
     for path in ["a.txt", "b.txt"] {
-        std::fs::write(dir.join(path), "base\n").unwrap();
+        std::fs::write(dir.join(path), base).unwrap();
     }
     git(dir, &["add", "."]);
     commit(dir, "base");
     git(dir, &["checkout", "-qb", "theirs"]);
     for file in files {
-        std::fs::write(dir.join(file), "theirs\n").unwrap();
+        std::fs::write(dir.join(file), theirs).unwrap();
     }
     commit(dir, "theirs");
     git(dir, &["checkout", "-q", "main"]);
     for file in files {
-        std::fs::write(dir.join(file), "ours\n").unwrap();
+        std::fs::write(dir.join(file), ours).unwrap();
     }
     commit(dir, "ours");
     let merge = gitcomet_core::test_support::git_fixture::git_command()
@@ -1388,40 +1399,14 @@ fn wait_for_full_conflict(
     })
 }
 
-fn wait_for_full_ours_choice(
-    cx: &mut gpui::VisualTestContext,
-    view: &View,
-    store: &AppStore,
-) -> Arc<AppState> {
-    use gitcomet_core::conflict_session::ConflictRegionResolution;
-    use gitcomet_core::merge::MergeSource;
-
-    wait_for(
-        cx,
-        view,
-        store,
-        "the full conflict with the Ours choice",
-        |repo| {
-            repo.conflict_state.conflict_file_load_mode
-                == gitcomet_state::model::ConflictFileLoadMode::Full
-                && matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
-                && repo
-                    .conflict_state
-                    .conflict_session
-                    .as_ref()
-                    .is_some_and(|session| {
-                        session.regions.first().is_some_and(|region| {
-                            region.resolution
-                                == ConflictRegionResolution::Sources(MergeSource::B.into())
-                        })
-                    })
-        },
-    )
+/// Use Local for the first conflict.
+fn pick_ours(pane: &DiffRenderer, cx: &mut gpui::App) {
+    pick_conflict(pane, 0, MergeAction::TakeOnly(MergeSide::Local), cx);
 }
 
 /// The text resolver saves from the bottom bar's right end, Save & stage
-/// rightmost, and keeps both whole in a narrow pane. Both stay off while a
-/// conflict is open; once it is picked, Save & stage writes and stages it.
+/// rightmost, and keeps both whole in a narrow pane. Save & stage stays off
+/// while a conflict is open; once it is picked, it writes and stages the file.
 #[gpui::test]
 fn the_resolver_saves_and_stages_from_the_bottom_bar(cx: &mut gpui::TestAppContext) {
     let (dir, store, view, diff_renderer, cx) = open_text_resolver(cx);
@@ -1472,25 +1457,33 @@ fn the_resolver_saves_and_stages_from_the_bottom_bar(cx: &mut gpui::TestAppConte
         "the file's place shortens instead of running under the saves: {position:?} {slot:?}"
     );
 
-    for button in ["conflict_save", "conflict_save_stage"] {
+    for (button, tooltip) in [
+        (
+            "conflict_save",
+            "Save the file with conflict markers around the conflicts that are left",
+        ),
+        (
+            "conflict_save_stage",
+            "Resolve the remaining conflict first.",
+        ),
+    ] {
         assert_eq!(
             crate::kit::test_support::hover_tooltip(cx, button).as_deref(),
-            Some("Resolve the remaining conflict before saving.")
+            Some(tooltip)
         );
     }
     let conflicted = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
     let ops_before = store.snapshot().repos[0].ops_rev;
     click(cx, "conflict_save_stage");
-    click(cx, "conflict_save");
     crate::view::test_support::drain_store_worker(&view, cx);
     let repo = &store.snapshot().repos[0];
     assert_eq!(
         repo.ops_rev, ops_before,
-        "disabled saves do not dispatch an action"
+        "a disabled save does not dispatch an action"
     );
     assert_eq!(
         repo.local_actions_in_flight, 0,
-        "nothing saves while a conflict is open"
+        "nothing is staged while a conflict is open"
     );
     assert_eq!(
         std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
@@ -1499,11 +1492,7 @@ fn the_resolver_saves_and_stages_from_the_bottom_bar(cx: &mut gpui::TestAppConte
 
     cx.update(|_, app| {
         diff_renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_pick_at(
-                0,
-                crate::view::conflict_resolver::ConflictChoice::Ours,
-                cx,
-            );
+            pick_ours(pane, cx);
         });
     });
     draw_and_drain_test_window(cx);
@@ -1589,17 +1578,10 @@ fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext
         renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
             pane.focused_mergetool_exit_code = Some(exit.clone());
-            pane.conflict_resolver_pick_at(
-                0,
-                crate::view::conflict_resolver::ConflictChoice::Ours,
-                cx,
-            );
+            pick_ours(pane, cx);
             pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
             assert!(pane.conflict_save_pending());
-            pane.conflict_resolver_input.update(cx, |input, cx| {
-                let end = input.text().len();
-                input.replace_utf8_range(end..end, "later\n", cx);
-            });
+            type_at_end(pane, "later\n", cx);
             pane.focused_mergetool_delete_and_exit(REPO, Path::new("a.txt"), cx);
         });
     });
@@ -1608,10 +1590,7 @@ fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext
     assert_eq!(exit.load(Ordering::SeqCst), 2);
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            assert_eq!(
-                pane.conflict_resolver_input.read(cx).text(),
-                "ours\nlater\n"
-            );
+            assert_eq!(result_text(pane, cx), "ours\nlater\n");
             pane.retry_focused_save(cx);
         });
     });
@@ -1634,11 +1613,7 @@ fn save_under_autocrlf(cx: &mut gpui::TestAppContext, close: bool) {
     wait_for_full_conflict(cx, &view, &store);
     cx.update(|_, app| {
         diff_renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_pick_at(
-                0,
-                crate::view::conflict_resolver::ConflictChoice::Ours,
-                cx,
-            );
+            pick_ours(pane, cx);
         });
     });
     draw_and_drain_test_window(cx);
@@ -1681,11 +1656,7 @@ fn the_resolver_bar_save_writes_without_staging(cx: &mut gpui::TestAppContext) {
     let (dir, store, view, diff_renderer, cx) = open_text_resolver(cx);
     cx.update(|_, app| {
         diff_renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_pick_at(
-                0,
-                crate::view::conflict_resolver::ConflictChoice::Ours,
-                cx,
-            );
+            pick_ours(pane, cx);
         });
     });
     draw_and_drain_test_window(cx);
@@ -1713,6 +1684,64 @@ fn the_resolver_bar_save_writes_without_staging(cx: &mut gpui::TestAppContext) {
     crate::view::test_support::drain_store_worker(&view, cx);
 }
 
+/// Ctrl+S keeps what was done so far. It stages the file only once no conflict
+/// is left in it.
+#[gpui::test]
+fn the_save_shortcut_stages_only_a_finished_merge(cx: &mut gpui::TestAppContext) {
+    let texts = [
+        "1\nmiddle\n2\n",
+        "ours 1\nmiddle\nours 2\n",
+        "theirs 1\nmiddle\ntheirs 2\n",
+    ];
+    let (dir, store, view, diff_renderer, cx) = open_resolver_on(cx, |dir| {
+        conflicted_merge_texts(dir, false, &["a.txt"], texts)
+    });
+    // Git joins two conflicts with so little between them. They are apart once
+    // the sides are loaded.
+    wait_for_full_conflict(cx, &view, &store);
+    wait_for_merge(cx, &view, 2);
+    cx.update(|window, app| {
+        app.clear_key_bindings();
+        crate::app::bind_app_keys_for_test(app);
+        crate::app::install_global_diff_shortcut_fallback_for_test(app);
+        let input = result_input(diff_renderer.read(app), app);
+        input.read(app).focus_handle().focus(window, app);
+    });
+
+    cx.update(|_, app| diff_renderer.update(app, |pane, cx| pick_ours(pane, cx)));
+    draw_and_drain_test_window(cx);
+    cx.simulate_keystrokes("ctrl-s");
+    let kept = "ours 1\nmiddle\n<<<<<<< HEAD\nours 2\n=======\ntheirs 2\n>>>>>>> theirs\n";
+    let on_disk = || std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    wait_for(
+        cx,
+        &view,
+        &store,
+        "save the conflict that is left",
+        |repo| repo.local_actions_in_flight == 0 && on_disk() == kept,
+    );
+    assert!(
+        !git_output(dir.path(), &["ls-files", "--unmerged"]).is_empty(),
+        "the file still has a conflict"
+    );
+
+    cx.update(|_, app| {
+        diff_renderer.update(app, |pane, cx| {
+            pick_conflict(pane, 1, MergeAction::TakeOnly(MergeSide::Local), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    cx.simulate_keystrokes("ctrl-s");
+    wait_for(cx, &view, &store, "save and stage the merge", |repo| {
+        repo.local_actions_in_flight == 0
+            && matches!(&repo.status, Loadable::Ready(status) if status.unstaged.is_empty())
+    });
+    assert_eq!(on_disk(), texts[1]);
+    assert!(git_output(dir.path(), &["ls-files", "--unmerged"]).is_empty());
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
 fn save_cached_resolver_during_reload(
     cx: &mut gpui::TestAppContext,
     external_contents: Option<&str>,
@@ -1721,15 +1750,10 @@ fn save_cached_resolver_during_reload(
     wait_for_full_conflict(cx, &view, &store);
     cx.update(|_, app| {
         diff_renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_pick_at(
-                0,
-                crate::view::conflict_resolver::ConflictChoice::Ours,
-                cx,
-            );
+            pick_ours(pane, cx);
         });
     });
-    let picked = wait_for_full_ours_choice(cx, &view, &store);
-    let mut loading_state = picked.as_ref().clone();
+    let mut loading_state = store.snapshot().as_ref().clone();
     let conflict = &mut loading_state.repos[0].conflict_state;
     conflict.conflict_file = Loadable::Loading;
     conflict.session_pending_restore = conflict.conflict_session.take();
@@ -1737,14 +1761,7 @@ fn save_cached_resolver_during_reload(
     super::shortcuts::apply_state(cx, &view, Arc::new(loading_state));
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {
-        assert_eq!(
-            diff_renderer
-                .read(app)
-                .conflict_resolver_input
-                .read(app)
-                .text(),
-            "ours\n"
-        );
+        assert_eq!(result_text(diff_renderer.read(app), app), "ours\n");
     });
     let unmerged_before = git_output(dir.path(), &["ls-files", "--unmerged"]);
     assert!(!unmerged_before.is_empty());
@@ -1800,42 +1817,30 @@ enum MixedChoiceRefresh {
 fn save_mixed_choices_after_refresh(cx: &mut gpui::TestAppContext, refresh: MixedChoiceRefresh) {
     let (dir, store, view, renderer, cx) = open_text_resolver(cx);
     wait_for_full_conflict(cx, &view, &store);
+    let is_unresolved = matches!(refresh, MixedChoiceRefresh::Unresolved);
+    let expected_output = if is_unresolved {
+        "ours\n"
+    } else {
+        "ours\ntheirs\n"
+    };
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_pick_at(0, conflict_resolver::ConflictChoice::Ours, cx);
+            // The arrow of one side leaves the other one to decide.
+            pick_conflict(pane, 0, MergeAction::Take(MergeSide::Local), cx);
+            if !is_unresolved {
+                pick_conflict(pane, 0, MergeAction::Take(MergeSide::Remote), cx);
+            }
+            assert_eq!(result_text(pane, cx), expected_output);
+            let open = pane.conflict_save_check(cx).unresolved_blocks;
+            assert_eq!(open, usize::from(is_unresolved));
         });
     });
-    let picked = wait_for_full_ours_choice(cx, &view, &store);
-    let expected_output = cx.update(|_, app| {
-        renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_apply_pick_target(
-                ResolverPickTarget::Chunk {
-                    conflict_ix: 0,
-                    choice: conflict_resolver::ConflictChoice::Theirs,
-                    output_line_ix: Some(0),
-                },
-                cx,
-            );
-            assert_eq!(pane.conflict_resolver.conflict_region_indices, vec![0, 0]);
-            if matches!(refresh, MixedChoiceRefresh::Unresolved) {
-                pane.conflict_resolver_pick_at(1, conflict_resolver::ConflictChoice::empty(), cx);
-            }
-            pane.current_conflict_resolved_output_text(cx)
-        })
-    });
     cx.update(|_, app| {
-        let pane = renderer.read(app);
-        assert!(pane.conflict_resolved_output_is_modified());
-        if matches!(refresh, MixedChoiceRefresh::Unresolved) {
-            assert!(expected_output.contains("<Merge Conflict>"));
-            assert!(
-                pane.conflict_resolver_resolved_count() < pane.conflict_resolver_conflict_count()
-            );
-        }
+        assert!(renderer.read(app).conflict_resolved_output_is_modified());
     });
     let original = std::fs::read(dir.path().join("a.txt")).unwrap();
     let external = b"external edit\n";
-    let mut reloaded = picked.as_ref().clone();
+    let mut reloaded = store.snapshot().as_ref().clone();
     let conflict = &mut reloaded.repos[0].conflict_state;
     let Loadable::Ready(Some(file)) = &mut conflict.conflict_file else {
         panic!("loaded fixture");
@@ -1849,32 +1854,37 @@ fn save_mixed_choices_after_refresh(cx: &mut gpui::TestAppContext, refresh: Mixe
     super::shortcuts::apply_state(cx, &view, Arc::new(reloaded));
     cx.update(|_, app| {
         let pane = renderer.read(app);
-        assert_eq!(
-            pane.conflict_resolver_input.read(app).text(),
-            expected_output
-        );
+        assert_eq!(result_text(pane, app), expected_output);
         assert!(pane.conflict_resolved_output_is_modified());
-        assert_eq!(pane.conflict_resolver.conflict_region_indices, vec![0, 0]);
+        let open = pane.conflict_save_check(app).unresolved_blocks;
+        assert_eq!(open, usize::from(is_unresolved));
     });
     let unmerged = git_output(dir.path(), &["ls-files", "--unmerged"]);
     assert!(!unmerged.is_empty());
     let ops_before = store.snapshot().repos[0].ops_rev;
     let conflict_rev_before = store.snapshot().repos[0].conflict_state.conflict_rev;
-    click(cx, "conflict_save");
-    if matches!(refresh, MixedChoiceRefresh::Unresolved) {
+    if is_unresolved {
         click(cx, "conflict_save_stage");
         crate::view::test_support::drain_store_worker(&view, cx);
         assert_eq!(store.snapshot().repos[0].ops_rev, ops_before);
         assert_eq!(store.snapshot().repos[0].local_actions_in_flight, 0);
         assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), original);
-    } else {
-        wait_for(
-            cx,
-            &view,
-            &store,
-            "the mixed choice save completion",
-            |repo| repo.ops_rev >= ops_before + 2 && repo.local_actions_in_flight == 0,
+    }
+    click(cx, "conflict_save");
+    wait_for(
+        cx,
+        &view,
+        &store,
+        "the mixed choice save completion",
+        |repo| repo.ops_rev >= ops_before + 2 && repo.local_actions_in_flight == 0,
+    );
+    if is_unresolved {
+        assert_eq!(
+            std::fs::read(dir.path().join("a.txt")).unwrap(),
+            original,
+            "the side that is left stays in the markers"
         );
+    } else {
         let snapshot = store.snapshot();
         if matches!(refresh, MixedChoiceRefresh::ExternalEdit) {
             assert!(
@@ -1906,10 +1916,7 @@ fn save_mixed_choices_after_refresh(cx: &mut gpui::TestAppContext, refresh: Mixe
                 },
             );
             cx.update(|_, app| {
-                assert_eq!(
-                    renderer.read(app).conflict_resolver_input.read(app).text(),
-                    expected_output
-                );
+                assert_eq!(result_text(renderer.read(app), app), expected_output);
             });
             let second_ops_before = store.snapshot().repos[0].ops_rev;
             click(cx, "conflict_save");
@@ -1951,17 +1958,14 @@ fn save_mixed_choices_after_refresh(cx: &mut gpui::TestAppContext, refresh: Mixe
                         &repo.conflict_state.conflict_file,
                         Loadable::Ready(Some(file))
                             if file.path.as_path() == Path::new("a.txt")
-                                && file.current.as_deref() == Some(expected_output.as_str())
+                                && file.current.as_deref() == Some(expected_output)
                     )
             },
         );
         cx.update(|_, app| {
             renderer.update(app, |pane, cx| {
-                assert_eq!(
-                    pane.conflict_resolver_input.read(cx).text(),
-                    expected_output
-                );
-                pane.conflict_resolver_input.update(cx, |input, cx| {
+                assert_eq!(result_text(pane, cx), expected_output);
+                result_input(pane, cx).update(cx, |input, cx| {
                     input.replace_utf8_range(0..0, "second edit\n", cx);
                 });
             });
@@ -1971,7 +1975,7 @@ fn save_mixed_choices_after_refresh(cx: &mut gpui::TestAppContext, refresh: Mixe
         cx.update(|_, app| {
             let pane = renderer.read(app);
             assert!(pane.conflict_resolved_output_is_modified());
-            assert_eq!(pane.conflict_resolver_input.read(app).text(), edited_output);
+            assert_eq!(result_text(pane, app), edited_output);
         });
         let second_ops_before = store.snapshot().repos[0].ops_rev;
         click(cx, "conflict_save");
@@ -2010,9 +2014,7 @@ fn the_resolver_bar_preserves_external_bytes_under_retained_mixed_choices(
 }
 
 #[gpui::test]
-fn the_resolver_bar_refuses_retained_unresolved_chunks_after_refresh(
-    cx: &mut gpui::TestAppContext,
-) {
+fn the_resolver_bar_keeps_the_side_that_is_left_in_markers(cx: &mut gpui::TestAppContext) {
     save_mixed_choices_after_refresh(cx, MixedChoiceRefresh::Unresolved);
 }
 

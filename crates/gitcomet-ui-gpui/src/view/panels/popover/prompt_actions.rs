@@ -447,67 +447,8 @@ impl PopoverHost {
             ),
             kind @ (PopoverKind::DiffHunkMenu { .. }
             | PopoverKind::DiffStructuralMenu { .. }
-            | PopoverKind::DiffEditorMenu { .. }) => self.context_menu_view(kind, cx),
-            PopoverKind::ConflictResolverInputRowMenu {
-                line_label,
-                line_target,
-                chunk_label,
-                chunk_target,
-            } => self.context_menu_view(
-                PopoverKind::ConflictResolverInputRowMenu {
-                    line_label,
-                    line_target,
-                    chunk_label,
-                    chunk_target,
-                },
-                cx,
-            ),
-            PopoverKind::ConflictResolverChunkMenu {
-                conflict_ix,
-                has_base,
-                is_three_way,
-                selected_choices,
-                output_line_ix,
-                split_selection_rows,
-                join_previous_region,
-                join_next_region,
-                alignment_marked_columns,
-                has_manual_alignments,
-                output_is_protected,
-            } => self.context_menu_view(
-                PopoverKind::ConflictResolverChunkMenu {
-                    conflict_ix,
-                    has_base,
-                    is_three_way,
-                    selected_choices,
-                    output_line_ix,
-                    split_selection_rows,
-                    join_previous_region,
-                    join_next_region,
-                    alignment_marked_columns,
-                    has_manual_alignments,
-                    output_is_protected,
-                },
-                cx,
-            ),
-            PopoverKind::ConflictResolverOutputMenu {
-                cursor_line,
-                selected_text,
-                has_source_a,
-                has_source_b,
-                has_source_c,
-                is_three_way,
-            } => self.context_menu_view(
-                PopoverKind::ConflictResolverOutputMenu {
-                    cursor_line,
-                    selected_text,
-                    has_source_a,
-                    has_source_b,
-                    has_source_c,
-                    is_three_way,
-                },
-                cx,
-            ),
+            | PopoverKind::DiffEditorMenu { .. }
+            | PopoverKind::MergeMenu { .. }) => self.context_menu_view(kind, cx),
             PopoverKind::StatusFileMenu {
                 repo_id,
                 area,

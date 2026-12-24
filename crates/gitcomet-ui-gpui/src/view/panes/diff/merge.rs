@@ -1,0 +1,393 @@
+//! The merge tool: Local, an editable Result and Remote, each with its own
+//! text, joined by the changes between them.
+//!
+//! [`MergeView`] shows a [`MergeDocument`] and owns how it looks: the panes,
+//! where they are scrolled to, and which change is selected. Loading and
+//! saving the file, drafts and menus stay with the
+//! [`DiffRenderer`](super::DiffRenderer) that shows it.
+
+#[cfg(feature = "benchmarks")]
+mod benchmarks;
+mod buttons;
+mod changes;
+mod clipboard;
+mod map;
+mod navigation;
+mod paint;
+mod pane;
+mod placement;
+mod render;
+mod scroll_map;
+mod scrolling;
+mod search;
+mod syntax;
+#[cfg(test)]
+mod tests;
+mod tints;
+mod tones;
+
+use super::marker_map::MarkerMap;
+use crate::kit::text_model::TextModelSnapshot;
+use crate::theme::AppTheme;
+use crate::view::conflict_resolver::document::{
+    MarkerStyle, MergeDocument, MergeSide, MergeState, has_conflict_markers,
+};
+use crate::view::rows::DiffSyntaxLanguage;
+#[cfg(feature = "benchmarks")]
+pub use benchmarks::{MergeToolFixture, MergeToolMetrics};
+use gitcomet_core::text_utils::common_affix_len;
+use gpui::{
+    AnyWindowHandle, App, Context, Entity, EventEmitter, Pixels, Point, SharedString, Subscription,
+};
+use map::ChangeMarks;
+pub(in crate::view) use navigation::MergeStep;
+use pane::MergePane;
+pub(crate) use pane::Pane;
+use placement::Placement;
+use scroll_map::PANES;
+use scrolling::Scrolling;
+pub(in crate::view) use search::{MergeMatch, MergeTexts};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+pub(super) use tones::Tone;
+
+/// What the view tells the pane that shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::view) enum MergeEvent {
+    /// The result or a decision is another one now.
+    Changed,
+    /// A right click in a pane asks for a menu at this place in the window. It
+    /// selected the change there, if there is one.
+    Menu {
+        pane: Pane,
+        change: Option<usize>,
+        position: Point<Pixels>,
+        window: AnyWindowHandle,
+    },
+}
+
+/// What the result says and what was decided, to tell one moment from another.
+#[derive(Clone, Debug)]
+pub(in crate::view) struct MergeVersion {
+    text: TextModelSnapshot,
+    decisions: Option<Arc<MergeState>>,
+}
+
+impl Eq for MergeVersion {}
+
+impl PartialEq for MergeVersion {
+    fn eq(&self, other: &Self) -> bool {
+        let same_decisions = match (&self.decisions, &other.decisions) {
+            (Some(own), Some(other)) => Arc::ptr_eq(own, other),
+            (own, other) => own.is_none() && other.is_none(),
+        };
+        same_decisions && self.text == other.text
+    }
+}
+
+/// How a side is called in its title: by the branch or commit it comes from
+/// when that is known, with its role beside it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) struct SideNames {
+    pub(in crate::view) local: Option<SharedString>,
+    pub(in crate::view) remote: Option<SharedString>,
+}
+
+impl SideNames {
+    fn of(&self, side: MergeSide) -> Option<&SharedString> {
+        match side {
+            MergeSide::Local => self.local.as_ref(),
+            MergeSide::Remote => self.remote.as_ref(),
+        }
+    }
+}
+
+/// How the merge is shown. The pane that shows it follows the settings and
+/// the window, and passes them on before every frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::view) struct MergeDisplay {
+    pub(in crate::view) theme: AppTheme,
+    pub(in crate::view) width: Pixels,
+    pub(in crate::view) line_numbers: bool,
+    pub(in crate::view) tab_size: usize,
+    /// Go on to the next conflict once one is decided.
+    pub(in crate::view) auto_advance: bool,
+}
+
+pub(in crate::view) struct MergeView {
+    document: Option<MergeDocument>,
+    /// The decisions kept with the result's text, to tell an undo in the
+    /// editor from something typed.
+    recorded: Option<Arc<MergeState>>,
+    panes: [MergePane; PANES],
+    language: Option<DiffSyntaxLanguage>,
+    names: SideNames,
+    theme: AppTheme,
+    display: Option<MergeDisplay>,
+    /// The change that keys and the toolbar act on.
+    selected: Option<usize>,
+    scrolling: Scrolling,
+    search: search::ShownSearch,
+    placement: Placement,
+    placed_line_height: Option<Pixels>,
+    map: Rc<MarkerMap<Self>>,
+    marks: ChangeMarks,
+    /// The pane `marks` measures.
+    marked_pane: Pane,
+    /// Raised with everything that can move a line or a change.
+    revision: u64,
+    /// Whether a text of the result says conflict markers itself.
+    says_markers: RefCell<Option<(TextModelSnapshot, bool)>>,
+    #[cfg(test)]
+    parse_without_budget: bool,
+    _result_changes: Subscription,
+}
+
+impl EventEmitter<MergeEvent> for MergeView {}
+
+impl MergeView {
+    pub(in crate::view) fn new(theme: AppTheme, cx: &mut Context<Self>) -> Self {
+        let panes = Pane::ALL.map(|pane| MergePane::new(pane, cx));
+        let result_changes = cx.observe(
+            &panes[Pane::Result.index()].input,
+            Self::result_input_notified,
+        );
+        Self {
+            document: None,
+            recorded: None,
+            panes,
+            language: None,
+            names: SideNames::default(),
+            theme,
+            display: None,
+            selected: None,
+            scrolling: Scrolling::default(),
+            search: Default::default(),
+            placement: Placement::default(),
+            placed_line_height: None,
+            map: Rc::new(MarkerMap::new(cx.weak_entity(), ())),
+            marks: ChangeMarks::default(),
+            marked_pane: Pane::Result,
+            revision: 0,
+            says_markers: RefCell::default(),
+            #[cfg(test)]
+            parse_without_budget: false,
+            _result_changes: result_changes,
+        }
+    }
+
+    pub(in crate::view) fn document(&self) -> Option<&MergeDocument> {
+        self.document.as_ref()
+    }
+
+    /// The editor of a pane.
+    pub(in crate::view) fn input(&self, pane: Pane) -> &Entity<crate::kit::TextInput> {
+        &self.panes[pane.index()].input
+    }
+
+    /// The result as it is now, and everything that was decided.
+    pub(in crate::view) fn version(&self, cx: &App) -> MergeVersion {
+        MergeVersion {
+            text: self.input(Pane::Result).read(cx).text_snapshot(),
+            decisions: self.recorded.clone(),
+        }
+    }
+
+    /// The result as it is saved, with markers around the open conflicts.
+    pub(in crate::view) fn text_with_markers(&self, style: &MarkerStyle, cx: &App) -> String {
+        let result = self.input(Pane::Result).read(cx).text_snapshot().rope();
+        match &self.document {
+            Some(document) => document.text_with_markers(&result, style),
+            None => result.text_for_range(0..result.len()),
+        }
+    }
+
+    /// Whether the result holds conflict markers of its own, beside those that
+    /// stand for the open conflicts. Reads the whole text once after an edit.
+    pub(in crate::view) fn says_markers(&self, cx: &App) -> bool {
+        let text = self.input(Pane::Result).read(cx).text_snapshot();
+        let mut known = self.says_markers.borrow_mut();
+        match &*known {
+            Some((own, says)) if *own == text => *says,
+            _ => {
+                let says = has_conflict_markers(&text.rope());
+                *known = Some((text, says));
+                says
+            }
+        }
+    }
+
+    /// Show the merge `document`, whose result reads `result`.
+    pub(in crate::view) fn open(
+        &mut self,
+        document: MergeDocument,
+        result: String,
+        language: Option<DiffSyntaxLanguage>,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected = document.next_open_conflict(None);
+        self.scrolling = Scrolling::default();
+        self.search = Default::default();
+        self.scrolling.reveal = self.selected;
+        for pane in &self.panes {
+            pane.scroll.set_offset(Point::default());
+        }
+        self.show(document, result, language, cx);
+    }
+
+    /// Show the open merge made anew: once all of its texts are loaded, or
+    /// when its file changed. The selected conflict and the place in the file
+    /// stay.
+    pub(in crate::view) fn replace(
+        &mut self,
+        document: MergeDocument,
+        result: String,
+        language: Option<DiffSyntaxLanguage>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(previous) = &self.document else {
+            return self.open(document, result, language, cx);
+        };
+        let conflict = self
+            .selected
+            .filter(|&selected| previous.change(selected).is_some_and(|c| c.is_conflict()))
+            .and_then(|selected| document.conflict(previous.conflicts_before(selected)));
+        let selected = conflict.or_else(|| document.next_open_conflict(None));
+        let anchor = self.anchor().zip(selected).map(|(anchor, change)| {
+            // It is still about the same conflict.
+            scrolling::Anchor { change, ..anchor }
+        });
+        self.scrolling.anchor = anchor.filter(|_| conflict.is_some());
+        // The first one is not on screen yet when the texts are quick to load.
+        self.scrolling.reveal = self.scrolling.reveal.and(selected);
+        self.selected = selected;
+        self.show(document, result, language, cx);
+    }
+
+    /// Go back to how the merge started, as one step to undo.
+    pub(in crate::view) fn start_over(
+        &mut self,
+        document: MergeDocument,
+        result: String,
+        cx: &mut Context<Self>,
+    ) {
+        let is_same_merge = self
+            .document
+            .as_ref()
+            .is_some_and(|own| own.inputs() == document.inputs());
+        if !is_same_merge {
+            // The undo steps are about other texts.
+            return self.replace(document, result, self.language, cx);
+        }
+        self.document = Some(document);
+        let edited = self.input(Pane::Result).clone().update(cx, |input, cx| {
+            let text = input.text().to_string();
+            let (mut prefix, mut suffix) = common_affix_len(text.as_bytes(), result.as_bytes());
+            while !text.is_char_boundary(prefix) {
+                prefix -= 1;
+            }
+            while !text.is_char_boundary(text.len() - suffix) {
+                suffix -= 1;
+            }
+            let replaced = prefix..text.len() - suffix;
+            let inserted = &result[prefix..result.len() - suffix];
+            if replaced.is_empty() && inserted.is_empty() {
+                input.record_undo_step();
+            } else {
+                input.replace_utf8_range_preserving_view(replaced, inserted, cx);
+            }
+            changes::folded_edits(input)
+        });
+        self.record_state(cx);
+        self.result_changed(edited, cx);
+        let first = self
+            .document
+            .as_ref()
+            .and_then(|document| document.next_open_conflict(None));
+        if let Some(first) = first {
+            self.show_change(first, cx);
+        }
+    }
+
+    fn show(
+        &mut self,
+        document: MergeDocument,
+        result: String,
+        language: Option<DiffSyntaxLanguage>,
+        cx: &mut Context<Self>,
+    ) {
+        let line_ending = document.inputs().line_ending();
+        for pane in Pane::ALL {
+            let text = match pane.input() {
+                Some(input) => document
+                    .inputs()
+                    .text(input)
+                    .map(|text| SharedString::from(Arc::clone(text.text())))
+                    .unwrap_or_default(),
+                None => SharedString::from(&result),
+            };
+            self.panes[pane.index()].input.update(cx, |input, cx| {
+                if pane == Pane::Result {
+                    // The same text again would keep the undo steps of the
+                    // merge before this one.
+                    input.set_text("", cx);
+                    input.set_line_ending(line_ending);
+                }
+                input.set_text(text, cx);
+                input.drain_recent_utf8_edit_deltas();
+                input.set_caret(0, cx);
+            });
+        }
+        self.document = Some(document);
+        self.language = language;
+        self.record_state(cx);
+        self.lines_moved(cx);
+        self.recolour(cx);
+        cx.emit(MergeEvent::Changed);
+        cx.notify();
+    }
+
+    pub(in crate::view) fn set_names(&mut self, names: SideNames, cx: &mut Context<Self>) {
+        if self.names != names {
+            self.names = names;
+            cx.notify();
+        }
+    }
+
+    /// Follow the settings and the size of the window.
+    pub(in crate::view) fn show_as(&mut self, display: MergeDisplay, cx: &mut Context<Self>) {
+        let previous = self.display.replace(display);
+        if previous == Some(display) {
+            return;
+        }
+        if previous.is_none_or(|previous| previous.tab_size != display.tab_size) {
+            for pane in &self.panes {
+                pane.input
+                    .update(cx, |input, cx| input.set_tab_size(display.tab_size, cx));
+            }
+        }
+        if self.theme != display.theme {
+            self.theme = display.theme;
+            self.recolour(cx);
+        }
+        cx.notify();
+    }
+
+    /// Give the editors the height of a line, which follows the font size.
+    fn set_line_height(&mut self, cx: &mut Context<Self>) {
+        let line_height = self.line_height(cx);
+        if self.placed_line_height != Some(line_height) {
+            self.placed_line_height = Some(line_height);
+            for pane in &self.panes {
+                pane.input
+                    .update(cx, |input, cx| input.set_line_height(Some(line_height), cx));
+            }
+            self.lines_moved(cx);
+        }
+    }
+
+    fn advances(&self) -> bool {
+        self.display.is_none_or(|display| display.auto_advance)
+    }
+}

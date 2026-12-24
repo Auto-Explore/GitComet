@@ -17,6 +17,7 @@ mod output;
 
 pub use decide::{MergeAction, MergeEdit};
 pub use inputs::{InputText, MergeInputs};
+pub use output::{MarkerStyle, has_conflict_markers};
 
 use gitcomet_core::conflict_session::AutosolveRule;
 use gitcomet_text::rope::{Point, Rope};
@@ -144,6 +145,18 @@ impl MergeChange {
 /// How much two ranges have in common.
 fn overlap(a: &Range<usize>, b: &Range<usize>) -> usize {
     a.end.min(b.end).saturating_sub(a.start.max(b.start))
+}
+
+/// The lines `range` of the result has text in. None, above the line it stands
+/// before, for an empty one.
+fn lines_of(range: Range<usize>, result: &Rope) -> Range<usize> {
+    let start = result.offset_to_point(range.start);
+    // Only the end of a text without a final newline is inside a line.
+    let row = |point: Point| point.row as usize + usize::from(point.column > 0);
+    if range.is_empty() {
+        return row(start)..row(start);
+    }
+    start.row as usize..row(result.offset_to_point(range.end))
 }
 
 /// The newline `text` ends with, or nothing.
@@ -398,6 +411,12 @@ impl MergeDocument {
         self.state.record(index).map(|(_, record)| record.decision)
     }
 
+    /// Whether nothing was decided about a change, not even about one side.
+    pub fn is_undecided(&self, index: usize) -> bool {
+        let decided = self.change(index).zip(self.decision(index));
+        decided.is_some_and(|(change, decision)| decision == ChangeDecision::open(change.origin))
+    }
+
     pub fn is_open_conflict(&self, index: usize) -> bool {
         self.state
             .record(index)
@@ -419,14 +438,21 @@ impl MergeDocument {
     /// The lines of a change in the result. Empty, above the line it stands
     /// before, for a change without text.
     pub fn result_lines(&self, index: usize, result: &Rope) -> Option<Range<usize>> {
-        let range = self.result_range(index)?;
-        let start = result.offset_to_point(range.start);
-        // Only the end of a text without a final newline is inside a line.
-        let row = |point: Point| point.row as usize + usize::from(point.column > 0);
-        if range.is_empty() {
-            return Some(row(start)..row(start));
-        }
-        Some(start.row as usize..row(result.offset_to_point(range.end)))
+        Some(lines_of(self.result_range(index)?, result))
+    }
+
+    /// The lines of every change in the result, in order.
+    pub fn all_result_lines(&self, result: &Rope) -> Vec<Range<usize>> {
+        let mut end = 0;
+        self.state
+            .records
+            .iter()
+            .map(|record| {
+                let start = end + record.gap;
+                end = start + record.len;
+                lines_of(start..end, result)
+            })
+            .collect()
     }
 
     /// The changes with text in `range` of the result, or without any text but
@@ -481,8 +507,32 @@ impl MergeDocument {
             .count()
     }
 
+    /// How many conflicts are above a change, decided or not.
+    pub fn conflicts_before(&self, index: usize) -> usize {
+        let changes = self.state.changes.iter().take(index);
+        changes.filter(|change| change.is_conflict()).count()
+    }
+
+    /// The conflict with `position` others above it, decided or not.
+    pub fn conflict(&self, position: usize) -> Option<usize> {
+        let changes = self.state.changes.iter().enumerate();
+        let mut conflicts = changes.filter(|(_, change)| change.is_conflict());
+        conflicts.nth(position).map(|(index, _)| index)
+    }
+
     pub fn open_conflict_count(&self) -> usize {
         self.state.records.summary().open_conflicts
+    }
+
+    /// The undecided conflicts that have no text in the result, since the base
+    /// has none there.
+    pub fn open_conflicts_without_text(&self) -> impl Iterator<Item = usize> + '_ {
+        self.state
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| record.is_open_conflict() && record.len == 0)
+            .map(|(index, _)| index)
     }
 
     /// Changes only one side made, or both in the same way, that are in the

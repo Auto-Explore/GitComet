@@ -12,6 +12,7 @@ use std::fmt;
 
 mod minimap;
 mod plan;
+mod words;
 
 pub use minimap::{MinimapRowKind, minimap_row_kind, minimap_rows};
 pub(crate) use plan::normalized_without_whitespace;
@@ -23,6 +24,7 @@ pub use plan::{
     try_build_interactive_merge_plan_with_alignments,
     try_build_interactive_merge_plan_with_optional_base,
 };
+pub use words::{differing_word_ranges, merge_words};
 
 /// Default conflict marker width (matches git's default).
 pub const DEFAULT_MARKER_SIZE: usize = 7;

@@ -115,14 +115,17 @@ impl DiffRenderer {
         }
 
         if self.is_conflict_resolver_active() {
-            if self.is_conflict_rendered_preview_active() {
+            if self.is_conflict_rendered_preview_active() || self.merge_view().is_none() {
                 return false;
             }
-            if previous {
-                self.conflict_jump_prev(cx);
-            } else {
-                self.conflict_jump_next(cx);
-            }
+            self.merge_step(
+                if previous {
+                    super::merge::MergeStep::PreviousConflict
+                } else {
+                    super::merge::MergeStep::NextConflict
+                },
+                cx,
+            );
             return true;
         }
 

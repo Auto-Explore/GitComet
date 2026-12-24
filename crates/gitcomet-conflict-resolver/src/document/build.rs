@@ -87,15 +87,22 @@ struct Part<'plan> {
     decision: ChangeDecision,
     /// The text of an edited part.
     text: Option<Cow<'plan, str>>,
+    /// Whether nothing tells its lines from those of the part above.
+    is_tied: bool,
 }
 
-impl Part<'_> {
-    fn open_conflict(change: MergeChange) -> Self {
+impl<'plan> Part<'plan> {
+    fn new(change: MergeChange, decision: ChangeDecision, text: Option<Cow<'plan, str>>) -> Self {
         Self {
             change,
-            decision: ChangeDecision::default(),
-            text: None,
+            decision,
+            text,
+            is_tied: false,
         }
+    }
+
+    fn open_conflict(change: MergeChange) -> Self {
+        Self::new(change, ChangeDecision::default(), None)
     }
 
     /// Lines the merge took without asking.
@@ -105,21 +112,24 @@ impl Part<'_> {
             ChangeOrigin::Remote => AutosolveRule::OnlyTheirsChanged,
             ChangeOrigin::Both | ChangeOrigin::Conflict => AutosolveRule::IdenticalSides,
         };
-        Self {
-            decision: ChangeDecision::for_sides(change.origin, |_| true, Some(rule)),
-            change,
-            text: None,
-        }
+        let decision = ChangeDecision::for_sides(change.origin, |_| true, Some(rule));
+        Self::new(change, decision, None)
     }
 
     fn is_open_conflict(&self) -> bool {
         !self.decision.is_resolved()
     }
 
-    /// Whether this part joins a conflict it touches, so that taking one side
-    /// never leaves lines of the other behind. Lines both sides agree on, and a
-    /// conflict that is decided already, stay apart.
-    fn joins_conflicts(&self) -> bool {
+    /// Whether this part joins the part above when one of them is an undecided
+    /// conflict, so that taking a side never leaves some of the other's lines
+    /// behind.
+    fn joins(&self, above: &Self) -> bool {
+        self.is_tied && self.can_join() && above.can_join()
+    }
+
+    /// Lines both sides agree on, and a conflict that is decided already, stay
+    /// apart from others.
+    fn can_join(&self) -> bool {
         match self.change.origin {
             ChangeOrigin::Conflict => self.is_open_conflict(),
             ChangeOrigin::Both => self.change.kind() == ChangeKind::Removed,
@@ -164,7 +174,7 @@ impl<'a> Builder<'a> {
 
     /// Add parts with no unchanged line between them.
     fn push_adjacent(&mut self, parts: &[Part<'_>]) {
-        for run in parts.chunk_by(|a, b| a.joins_conflicts() && b.joins_conflicts()) {
+        for run in parts.chunk_by(|above, part| part.joins(above)) {
             let (Some(first), Some(last)) = (run.first(), run.last()) else {
                 continue;
             };
@@ -224,6 +234,27 @@ impl MergeDocument {
     /// The result has the line endings of `text`: Git stores LF in the stages
     /// of a file that it checks out with CRLF.
     pub fn from_session(session: &ConflictSession, text: Option<&str>) -> Option<(Self, String)> {
+        let line_ending = text
+            .and_then(|text| LineEndingStats::from_bytes(text.as_bytes()).uniform())
+            .filter(|ending| *ending != LineEnding::Cr)
+            .map(LineEnding::as_str);
+        let (document, fresh) = Self::from_planned(session, line_ending)?;
+        Some(match text {
+            Some(text) => document.adopt(&fresh, text),
+            None => (document, fresh),
+        })
+    }
+
+    /// The merge as `session` starts it, without what was decided and typed
+    /// here, and its text.
+    pub fn restarted(&self, session: &ConflictSession) -> Option<(Self, String)> {
+        Self::from_planned(session, Some(self.inputs.line_ending()))
+    }
+
+    fn from_planned(
+        session: &ConflictSession,
+        line_ending: Option<&'static str>,
+    ) -> Option<(Self, String)> {
         let plan = session.merge_plan.as_ref()?;
         let rules = session
             .region_plan_blocks
@@ -234,15 +265,8 @@ impl MergeDocument {
                 _ => None,
             })
             .collect();
-        let line_ending = text
-            .and_then(|text| LineEndingStats::from_bytes(text.as_bytes()).uniform())
-            .filter(|ending| *ending != LineEnding::Cr)
-            .map_or(plan.line_ending, LineEnding::as_str);
-        let (document, fresh) = Self::from_plan(plan, &rules, line_ending);
-        Some(match text {
-            Some(text) => document.adopt(&fresh, text),
-            None => (document, fresh),
-        })
+        let line_ending = line_ending.unwrap_or(plan.line_ending);
+        Some(Self::from_plan(plan, &rules, line_ending))
     }
 
     /// The document of a plan without any decision by a person, and the text
@@ -261,34 +285,20 @@ impl MergeDocument {
         );
         let mut builder = Builder::new(&inputs, plan.local.len().max(plan.remote.len()));
         let mut lines = InputLines::default();
-        let mut parts = Vec::new();
-        for (index, block) in plan.blocks.iter().enumerate() {
-            let rows = &plan.rows[block.rows.clone()];
-            if !block.is_delta {
-                builder.push_adjacent(&parts);
-                parts.clear();
-                lines = lines.following_rows(rows, plan.has_base());
-                builder.push_unchanged(&lines);
-                continue;
-            }
-            let is_automatic = !block.original_conflict
-                && block.manual_content.is_none()
-                && block.selection == block.automatic_selection;
-            if !is_automatic {
-                lines = lines.following_rows(rows, plan.has_base());
-                let rule = rules.get(&index).copied();
-                parts.push(decided_part(plan, index, &inputs, &lines, rule));
-                continue;
-            }
-            // Lines only remote changed and lines both changed alike share a
-            // block, because both come from the remote file. They are two
-            // changes to somebody who wants to undo one.
-            for rows in rows.chunk_by(|a, b| row_origin(a) == row_origin(b)) {
-                lines = lines.following_rows(rows, plan.has_base());
-                parts.push(Part::automatic(lines.change(row_origin(&rows[0]), false)));
+        let mut index = 0;
+        for run in plan.blocks.chunk_by(|a, b| a.is_delta == b.is_delta) {
+            let blocks = index..index + run.len();
+            index = blocks.end;
+            if run.iter().any(|block| block.is_delta) {
+                builder.push_adjacent(&parts_of(plan, blocks, &inputs, &mut lines, rules));
+            } else {
+                for block in run {
+                    let rows = &plan.rows[block.rows.clone()];
+                    lines = lines.following_rows(rows, plan.has_base());
+                    builder.push_unchanged(&lines);
+                }
             }
         }
-        builder.push_adjacent(&parts);
         let last_is_given = plan
             .blocks
             .last()
@@ -350,6 +360,90 @@ impl MergeDocument {
     }
 }
 
+/// The parts of `blocks`, which have no unchanged line between them. `lines`
+/// are those above.
+fn parts_of<'plan>(
+    plan: &'plan MergePlan,
+    blocks: Range<usize>,
+    inputs: &MergeInputs,
+    lines: &mut InputLines,
+    rules: &FxHashMap<usize, AutosolveRule>,
+) -> Vec<Part<'plan>> {
+    let run = &plan.blocks[blocks.clone()];
+    let start = run.first().map_or(0, |block| block.rows.start);
+    let end = run.last().map_or(start, |block| block.rows.end);
+    let tied = tied_rows(&plan.rows[start..end], plan.has_base());
+    let mut parts = Vec::new();
+    for (block, index) in run.iter().zip(blocks) {
+        let rows = &plan.rows[block.rows.clone()];
+        let mut row = block.rows.start - start;
+        let is_automatic = !block.original_conflict
+            && block.manual_content.is_none()
+            && block.selection == block.automatic_selection;
+        if !is_automatic {
+            *lines = lines.following_rows(rows, plan.has_base());
+            let rule = rules.get(&index).copied();
+            parts.push(Part {
+                is_tied: tied[row],
+                ..decided_part(plan, index, inputs, lines, rule)
+            });
+            continue;
+        }
+        // Lines only remote changed and lines both changed alike share a
+        // block, because both come from the remote file. They are two changes
+        // to somebody who wants to undo one.
+        for rows in rows.chunk_by(|a, b| row_origin(a) == row_origin(b)) {
+            *lines = lines.following_rows(rows, plan.has_base());
+            parts.push(Part {
+                is_tied: tied[row],
+                ..Part::automatic(lines.change(row_origin(&rows[0]), false))
+            });
+            row += rows.len();
+        }
+    }
+    parts
+}
+
+/// For every one of some changed rows, whether its lines belong with those
+/// above: a side replaced lines there and here by more or by fewer, and nothing
+/// tells which of them stand for which.
+fn tied_rows(rows: &[AlignedRow], has_base: bool) -> Vec<bool> {
+    if !has_base {
+        return vec![true; rows.len()];
+    }
+    let mut tied = vec![false; rows.len()];
+    for side in MergeSide::ALL {
+        let own = |row: &AlignedRow| match side {
+            MergeSide::Local => (row.b, row.equal_ab),
+            MergeSide::Remote => (row.c, row.equal_ac),
+        };
+        let is_unchanged = |row: &AlignedRow| {
+            let (line, is_equal) = own(row);
+            row.a.is_some() && line.is_some() && is_equal
+        };
+        let mut start = 0;
+        for hunk in rows.split_inclusive(is_unchanged) {
+            let end = start + hunk.len();
+            // Rows with a line of the other side only are not part of it.
+            let changed = |row: &AlignedRow| {
+                let (line, _) = own(row);
+                (row.a.is_some() || line.is_some()) && !is_unchanged(row)
+            };
+            let first = hunk.iter().position(changed);
+            let last = hunk.iter().rposition(changed);
+            if let (Some(first), Some(last)) = (first, last) {
+                let hunk = &hunk[first..=last];
+                let is_paired = |row: &AlignedRow| row.a.is_some() == own(row).0.is_some();
+                if !hunk.iter().all(is_paired) {
+                    tied[start + first + 1..=start + last].fill(true);
+                }
+            }
+            start = end;
+        }
+    }
+    tied
+}
+
 /// Who changed a row of the plan that is not a conflict.
 fn row_origin(row: &AlignedRow) -> ChangeOrigin {
     match (row.a, row.b, row.c) {
@@ -380,16 +474,11 @@ fn decided_part<'plan>(
         // The rules write the text of a side.
         let lines: Vec<_> = text.lines().collect();
         return match change.decision_with_lines(&lines, inputs) {
-            Some(decision) => Part {
-                change,
-                decision: ChangeDecision { rule, ..decision },
-                text: None,
-            },
-            None => Part {
-                change,
-                decision: ChangeDecision::for_text(origin, rule),
-                text: Some(Cow::Borrowed(text)),
-            },
+            Some(decision) => Part::new(change, ChangeDecision { rule, ..decision }, None),
+            None => {
+                let decision = ChangeDecision::for_text(origin, rule);
+                Part::new(change, decision, Some(Cow::Borrowed(text)))
+            }
         };
     }
 
@@ -416,20 +505,14 @@ fn decided_part<'plan>(
             };
             inputs.push_lines(input, change.lines(input), &mut text);
         }
-        return Part {
-            change,
-            decision: ChangeDecision::for_text(origin, rule),
-            text: Some(Cow::Owned(text)),
-        };
+        let decision = ChangeDecision::for_text(origin, rule);
+        return Part::new(change, decision, Some(Cow::Owned(text)));
     }
     let chosen = |side| selects(side) || (origin == ChangeOrigin::Both && selects(side.other()));
     let first = block.selection.as_slice().first();
-    Part {
-        change,
-        decision: ChangeDecision {
-            remote_first: first == Some(&source_of(MergeSide::Remote)),
-            ..ChangeDecision::for_sides(origin, chosen, rule)
-        },
-        text: None,
-    }
+    let decision = ChangeDecision {
+        remote_first: first == Some(&source_of(MergeSide::Remote)),
+        ..ChangeDecision::for_sides(origin, chosen, rule)
+    };
+    Part::new(change, decision, None)
 }

@@ -339,10 +339,9 @@ mod commit_signature;
 pub(crate) mod components;
 mod conflict_markers;
 mod review_navigation;
-pub(crate) use gitcomet_conflict_resolver as conflict_resolver;
-mod conflict_style_cache;
 #[cfg(feature = "benchmarks")]
 pub use diagram_preview::benchmarks::MermaidPreviewFixture;
+pub(crate) use gitcomet_conflict_resolver as conflict_resolver;
 use gitcomet_text::{date_time, path_display};
 use gitcomet_ui_media::rendered_preview::{
     RenderedPreviewKind, RenderedPreviewMode, RenderedPreviewModes,
@@ -463,7 +462,6 @@ use caches::{
     HistoryStashIdsCache, HistoryTextVm, WorktreeSummaryCache,
 };
 use chrome::TitleBarView;
-use conflict_resolver::{ConflictPickSide, ConflictResolverViewMode};
 #[cfg(test)]
 use date_time::format_datetime;
 #[cfg(test)]
@@ -491,8 +489,8 @@ use diff_text_model::CachedDiffStyledText;
 #[cfg(test)]
 use diff_text_model::CachedDiffTextSegment;
 use diff_text_selection::{
-    ConflictRowSelectionTracker, DiffTextEmptySpaceDecoration, DiffTextSelectionOverlay,
-    DiffTextSelectionTracker, empty_diff_text_document, flowing_diff_text_empty_space,
+    DiffTextEmptySpaceDecoration, DiffTextSelectionOverlay, DiffTextSelectionTracker,
+    empty_diff_text_document, flowing_diff_text_empty_space,
 };
 use diff_utils::{
     build_unified_patch_for_hunks, build_unified_patch_for_selected_lines_across_hunks,
