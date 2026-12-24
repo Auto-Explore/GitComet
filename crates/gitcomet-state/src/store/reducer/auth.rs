@@ -1043,6 +1043,11 @@ pub(super) fn repo_command_finished(
     }
 
     let maintenance_ended = matches!(command, RepoCommandKind::RunMaintenance);
+    let overview_effects = if matches!(command, RepoCommandKind::FetchAll) {
+        super::workspace_overview::fetch_finished(inputs, repos, state, repo_id, &result)
+    } else {
+        Vec::new()
+    };
     // Open first, like an action redirected to a worktree, so the origin tab
     // is inactive when its refresh runs.
     let mut effects = opened_worktree_path.map_or_else(Vec::new, |path| {
@@ -1072,6 +1077,7 @@ pub(super) fn repo_command_finished(
     effects.extend(actions_emit_effects::start_queued_large_file_commands(
         inputs, repos, state, repo_id,
     ));
+    effects.extend(overview_effects);
 
     if let Some(cleanup) = cleanup {
         repo_management::apply_worktree_cleanup(inputs, repos, state, cleanup, &mut effects);

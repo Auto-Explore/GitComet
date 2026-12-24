@@ -22,6 +22,23 @@ fn push_entry(
     debug_selectors.insert(ix, debug_selector.into());
 }
 
+fn push_workspace_overview_entry(
+    this: &PopoverHost,
+    items: &mut Vec<ContextMenuItem>,
+    debug_selectors: &mut FxHashMap<usize, SharedString>,
+) {
+    let reason = this.state.repos.is_empty();
+    push_entry(
+        items,
+        debug_selectors,
+        "app_menu_workspace_overview",
+        crate::menu_labels::WORKSPACE_OVERVIEW,
+        Shortcut::None,
+        reason.then_some(workspace_overview::NO_REPOSITORIES),
+        AppMenuAction::WorkspaceOverview,
+    );
+}
+
 fn push_settings_entries(
     items: &mut Vec<ContextMenuItem>,
     debug_selectors: &mut FxHashMap<usize, SharedString>,
@@ -144,6 +161,7 @@ pub(super) fn model_with_update_checks_disabled(
         None,
         AppMenuAction::OpenWorkspace,
     );
+    push_workspace_overview_entry(this, &mut items, &mut debug_selectors);
     if external_editor_configured {
         push_entry(
             &mut items,
@@ -329,6 +347,9 @@ pub(super) fn activate(
                 _ => Box::new(crate::app::ResetUiScale),
             };
             window.dispatch_action(action, cx);
+        }
+        AppMenuAction::WorkspaceOverview => {
+            this.open_popover_centered(PopoverKind::WorkspaceOverview, window, cx);
         }
         AppMenuAction::OpenWorkspace => {
             this.close_popover_and_restore_focus(window, cx);

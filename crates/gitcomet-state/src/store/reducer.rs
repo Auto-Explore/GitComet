@@ -66,6 +66,7 @@ pub(super) mod test_inputs;
 #[cfg(test)]
 pub(super) mod test_support;
 mod util;
+mod workspace_overview;
 mod worktree_removal;
 
 use crate::model::{AppState, ComparisonSource, Loadable, NavigationVisitKind, RepoId};
@@ -1801,6 +1802,7 @@ fn reduce_inner(
             remote,
             refspecs,
         }) => actions_emit_effects::fetch_refspecs(repos, state, repo_id, remote, refspecs),
+        Msg::WorkspaceOverview(m) => workspace_overview::reduce(inputs, repos, state, m),
         Msg::GitFlow(message) => git_flow::reduce_msg(inputs, id_alloc, repos, state, message),
         Msg::PruneMergedBranches { repo_id } => {
             actions_emit_effects::prune_merged_branches(repos, state, repo_id)

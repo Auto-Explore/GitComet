@@ -324,6 +324,7 @@ impl Msg {
             | Self::AbortCloneRepo { .. }
             | Self::AnswerSubmoduleTrustPrompt { .. }
             | Self::Fetch(..)
+            | Self::WorkspaceOverview(..)
             | Self::Internal(..) => None,
             Self::AnswerForceDeleteBranchPrompt { prompt, force } => {
                 force.then_some((prompt.repo_id, Repository))

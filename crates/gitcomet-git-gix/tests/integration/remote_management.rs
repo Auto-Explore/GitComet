@@ -3183,5 +3183,64 @@ fn fetch_streams_progress_but_returns_output_without_meters() {
     assert!(!output.stderr.contains('\r'), "{:?}", output.stderr);
     assert!(!output.stderr.contains("objects:"), "{:?}", output.stderr);
     assert!(!output.stderr.contains("Total "), "{:?}", output.stderr);
-    assert!(output.stderr.contains("origin/"), "{:?}", output.stderr);
+    // `--porcelain` lists the updated refs on stdout, for the fetch summary.
+    assert!(
+        output.stdout.contains("refs/remotes/origin/"),
+        "{:?}",
+        output.stdout
+    );
+}
+
+#[test]
+fn fetch_all_reports_each_ref_it_changed_for_the_fetch_summary() {
+    use gitcomet_core::fetch_summary::FetchSummary;
+
+    let _guard = remote_management_test_lock();
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = dir.path();
+    let remote_repo = root.join("remote.git");
+    let work_repo = root.join("work");
+    let other_repo = root.join("other");
+    fs::create_dir_all(&remote_repo).expect("create remote repo dir");
+    fs::create_dir_all(&work_repo).expect("create work repo dir");
+    run_git(&remote_repo, &["init", "--bare"]);
+    init_repo_with_user(&work_repo);
+    let remote_str = git_remote_url(&remote_repo);
+    run_git(&work_repo, &["remote", "add", "origin", &remote_str]);
+    let commit = |message: &str| {
+        fs::write(work_repo.join("file.txt"), message).expect("write file");
+        run_git(&work_repo, &["add", "file.txt"]);
+        run_git(
+            &work_repo,
+            &["-c", "commit.gpgsign=false", "commit", "-m", message],
+        );
+    };
+    commit("base");
+    run_git(&work_repo, &["push", "-u", "origin", "HEAD"]);
+    run_git(&work_repo, &["push", "origin", "HEAD:refs/heads/gone"]);
+    run_git(root, &["clone", "-q", &remote_str, "other"]);
+
+    commit("second");
+    run_git(&work_repo, &["push", "origin", "HEAD"]);
+    run_git(&work_repo, &["push", "origin", "HEAD:refs/heads/new"]);
+    run_git(&work_repo, &["tag", "v1"]);
+    run_git(&work_repo, &["push", "origin", "v1"]);
+    run_git(&work_repo, &["push", "origin", "--delete", "gone"]);
+
+    let opened = GixBackend.open(&other_repo).expect("open the other clone");
+    let output = opened.fetch_all(true).expect("fetch all with pruning");
+    let summary = FetchSummary::parse(&output.stdout);
+    assert_eq!(
+        (
+            summary.updated,
+            summary.new_branches,
+            summary.pruned,
+            summary.tags
+        ),
+        (1, 1, 1, 1),
+        "{}",
+        output.stdout
+    );
+    let again = opened.fetch_all(true).expect("fetch again");
+    assert!(!FetchSummary::parse(&again.stdout).changed_anything());
 }

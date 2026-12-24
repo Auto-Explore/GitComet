@@ -278,6 +278,8 @@ pub struct RepoState {
     /// the file or changing its status and line counts.
     pub diff_base_rev: u64,
     pub last_active_at: Option<SystemTime>,
+    /// The last fetch this window ran for the tab, with what it changed.
+    pub last_fetch: Option<crate::workspace_overview::LastFetch>,
     /// A document, hosted pane or reload used the tab without activating it.
     pub(crate) last_background_use_at: Option<SystemTime>,
     /// The tab was left with loads or a diff reload in flight. Leaving
@@ -542,6 +544,7 @@ impl RepoState {
             local_worktree_write_rev: 0,
             diff_base_rev: 0,
             last_active_at: None,
+            last_fetch: None,
             last_background_use_at: None,
             left_mid_refresh: false,
             feedback: Arc::default(),

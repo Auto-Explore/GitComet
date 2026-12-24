@@ -72,15 +72,14 @@ impl PopoverHost {
 
     fn prompt_scope(&self, panel: AnyElement, cx: &gpui::Context<Self>) -> AnyElement {
         let scope = self.tab_scope.wrap(panel);
-        if matches!(
-            self.popover,
-            Some(PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm)
-        ) {
-            scope
+        match self.popover {
+            Some(PopoverKind::CloseRepoGroupConfirm(_) | PopoverKind::CloseDeletesConfirm) => scope
                 .on_key_down(cx.listener(close_repo_group::scroll_list))
-                .into_any_element()
-        } else {
-            scope.into_any_element()
+                .into_any_element(),
+            Some(PopoverKind::WorkspaceOverview) => scope
+                .on_key_down(cx.listener(workspace_overview::key_down))
+                .into_any_element(),
+            _ => scope.into_any_element(),
         }
     }
 
@@ -141,6 +140,7 @@ impl PopoverHost {
                 error_details::panel(self, toast_id, window, cx)
             }
             PopoverKind::KeyboardShortcuts => keyboard_shortcuts::panel(self, window, cx),
+            PopoverKind::WorkspaceOverview => workspace_overview::panel(self, cx),
             PopoverKind::RepoPicker { .. } => repo_picker::panel(self, cx),
             PopoverKind::BranchPicker { .. } => branch_picker::panel(self, cx),
             PopoverKind::RemoteBranchPicker(picker) => {

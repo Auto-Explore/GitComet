@@ -728,6 +728,17 @@ impl GitCometView {
         }
     }
 
+    /// Home shows each open workspace's counts from here.
+    fn publish_workspace_sync_badge(&self, cx: &mut gpui::Context<Self>) {
+        let window_id = self.window_handle.window_id();
+        if let Some(workspace) =
+            crate::workspaces::with_workspace_for_window(cx, window_id, |workspace| workspace.id)
+        {
+            let badge = gitcomet_state::workspace_overview::sync_badge(&self.state);
+            super::workspace_sync_badge::publish(cx, workspace, badge);
+        }
+    }
+
     pub(super) fn apply_state_snapshot(
         &mut self,
         next: Arc<AppState>,
@@ -830,6 +841,7 @@ impl GitCometView {
         let uncover = (self.documents_active || self.canvas_overlay_shown())
             && canvas_requested(&self.state, next.as_ref());
         self.state = next;
+        self.publish_workspace_sync_badge(cx);
         if uncover {
             if self.documents_active {
                 self.show_repository_canvas(cx);

@@ -22,6 +22,7 @@ mod repo_tabs;
 mod status;
 mod unavailable;
 mod util;
+mod workspace_overview;
 pub(super) mod worktree_list;
 
 /// Releases one runtime's ownership without disturbing other stores or tabs.
@@ -242,6 +243,9 @@ pub(super) fn schedule_effect(
             msg_tx,
             work,
         ),
+        Effect::WorkspaceOverview(work) => {
+            workspace_overview::schedule(repo_load_executor, backend, msg_tx, work)
+        }
         Effect::GitFlow(work) => {
             git_flow::schedule(metadata_executor, thread_state, repos, msg_tx, work)
         }

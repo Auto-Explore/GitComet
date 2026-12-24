@@ -201,6 +201,9 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::WorkspaceOverview(reply) => {
+                f.debug_tuple("WorkspaceOverview").field(reply).finish()
+            }
             InternalMsg::HeadTrackingLoaded { repo_id, result } => f
                 .debug_struct("HeadTrackingLoaded")
                 .field("repo_id", repo_id)

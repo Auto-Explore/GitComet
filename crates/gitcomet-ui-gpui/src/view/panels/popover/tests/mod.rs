@@ -129,6 +129,7 @@ mod stash;
 mod status;
 mod submenus;
 mod submodule;
+mod workspace_overview;
 mod worktree;
 mod worktree_badge;
 

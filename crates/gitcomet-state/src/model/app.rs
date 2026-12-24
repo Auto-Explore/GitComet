@@ -266,6 +266,8 @@ pub struct AppState {
     pub watch_leases: Arc<FxHashMap<RepoId, u32>>,
     /// Leases for linked worktrees, scoped to the owning repository lifetime.
     pub worktree_watch_leases: Arc<FxHashMap<(RepoId, u64, std::path::PathBuf), u32>>,
+    /// Rows for the tabs without a live repository, and the batch fetch.
+    pub workspace_overview: crate::workspace_overview::WorkspaceOverviewState,
 }
 
 impl AppState {

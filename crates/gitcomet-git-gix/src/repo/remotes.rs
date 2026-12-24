@@ -1215,7 +1215,9 @@ impl GixRepo {
             return self.fetch_remotes_one_by_one(remotes, prune);
         }
         let mut cmd = self.git_workdir_cmd();
-        cmd.arg("fetch").arg("--progress");
+        // `--porcelain` lists each updated ref on stdout, which the fetch
+        // summary counts (`gitcomet_core::fetch_summary`).
+        cmd.arg("fetch").arg("--progress").arg("--porcelain");
         // `--all` would also try a git-annex special remote left without
         // `skipFetchAll`, and fail. Name the fetchable remotes instead. One
         // remote goes without `--multiple`, which would expand a remote group
@@ -1442,6 +1444,7 @@ impl GixRepo {
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("fetch")
             .arg("--progress")
+            .arg("--porcelain")
             .arg("--prune")
             .arg("--no-prune-tags")
             .arg("--")
