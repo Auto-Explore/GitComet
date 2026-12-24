@@ -100,6 +100,9 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
     cx.on_action(|_: &OpenRemoteInBrowser, cx| {
         cx.defer(open_remote_in_browser_in_active_window);
     });
+    cx.on_action(|_: &SearchRepositories, cx| {
+        cx.defer(search_repositories_in_active_window);
+    });
     cx.on_action(|_: &ShowReflog, cx| {
         cx.defer(|cx| {
             let _ = update_active_normal_gitcomet_window(cx, |view, cx| {

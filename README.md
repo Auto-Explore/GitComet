@@ -155,6 +155,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Git Flow: set up, start, finish, update and integrate branches, with Undo, on repositories git-flow AVH or git-flow-next set up ([docs](docs/git-flow.md))
   - Bare repository browsing and conversion ([docs](docs/bare-repositories.md))
   - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)
+  - Search commit messages and hashes across many repositories at once ([docs](docs/repository-search.md))
   - Inline and side-by-side diffs, line-level staging, and [Difftastic](docs/difftastic.md)
   - [Image diffs](docs/file-management.md#image-previews) with side-by-side, swipe and transparency views, zoom, pan and a checkerboard grid
   - 2-way and 3-way merge tools

@@ -9,6 +9,7 @@ pub mod branch_name;
 pub mod branch_ops;
 pub mod command_words;
 pub mod commit_message;
+pub mod commit_search;
 pub mod conflict_labels;
 pub mod conflict_output;
 pub mod conflict_session;

@@ -61,6 +61,7 @@ mod remote_edit_url_prompt;
 mod remote_remove_confirm;
 mod rename_branch_prompt;
 mod repo_picker;
+mod repo_search_panel;
 mod repository_requirements;
 mod reset_prompt;
 mod revert_commit_confirm;
@@ -261,6 +262,7 @@ pub(in super::super) struct PopoverHost {
     error_details_scroll: ScrollHandle,
     error_details_rail_scroll: ScrollHandle,
     keyboard_shortcuts: keyboard_shortcuts::State,
+    repo_search: repo_search_panel::State,
     /// Explicit 1-based mainline selected in the open merge-commit
     /// cherry-pick or revert confirmation. Reset every time either opens.
     commit_mainline: Option<usize>,
@@ -794,6 +796,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             }
             | PopoverKind::ErrorDetails { .. }
             | PopoverKind::KeyboardShortcuts
+            | PopoverKind::RepoSearch
             | PopoverKind::ForcePushConfirm { .. }
             | PopoverKind::CherryPickCommitConfirm { .. }
             | PopoverKind::InteractiveCherryPickConfirm { .. }
@@ -1332,6 +1335,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::StashPrompt(_) => Some(DIALOG_900_WIDTH),
         PopoverKind::KeyboardShortcuts => Some(keyboard_shortcuts::WIDTH),
+        PopoverKind::RepoSearch => Some(repo_search_panel::WIDTH),
         PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
         | PopoverKind::StashBranchPrompt { .. }

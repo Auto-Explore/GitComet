@@ -18,6 +18,7 @@ mod references;
 mod repo_actions;
 mod repo_commands;
 mod repo_load;
+mod repo_search;
 mod repo_tabs;
 mod status;
 mod unavailable;
@@ -71,6 +72,8 @@ pub(super) struct EffectExecutors<'a> {
     /// Whole-history find scans, one worker per store: one window's scan
     /// must not hold up another's.
     pub(super) history_find_executor: &'a std::sync::LazyLock<TaskExecutor>,
+    /// Cross-repository commit searches: a few at once, apart from loads.
+    pub(super) repo_search_executor: &'a std::sync::LazyLock<TaskExecutor>,
     /// Disk writes and explorer mutations, in submission order.
     pub(super) filesystem_executor: &'a std::sync::LazyLock<TaskExecutor>,
 }
@@ -216,6 +219,7 @@ pub(super) fn schedule_effect(
         session_persist_executor,
         metadata_executor,
         history_find_executor,
+        repo_search_executor,
         filesystem_executor,
         ..
     } = executors;
@@ -387,6 +391,9 @@ pub(super) fn schedule_effect(
             {
                 history_find::schedule(history_find_executor, repos, msg_tx, work, cancellation);
             }
+        }
+        Effect::RepoSearch(work) => {
+            repo_search::schedule(repo_search_executor, backend, repos, msg_tx, work)
         }
         Effect::IndexedHistory(work) => {
             let repo_id = work.repo_id();

@@ -29,6 +29,8 @@ pub(in crate::view) enum AppMenuAction {
         repo_id: Option<RepoId>,
     },
     CheckForUpdates,
+    /// Open Search repositories over this window.
+    SearchRepositories,
     /// Show the reflog panel for the active repository, in the bottom panel.
     ShowReflog {
         repo_id: Option<RepoId>,

@@ -141,6 +141,7 @@ impl PopoverHost {
                 error_details::panel(self, toast_id, window, cx)
             }
             PopoverKind::KeyboardShortcuts => keyboard_shortcuts::panel(self, window, cx),
+            PopoverKind::RepoSearch => repo_search_panel::panel(self, window, cx),
             PopoverKind::RepoPicker { .. } => repo_picker::panel(self, cx),
             PopoverKind::BranchPicker { .. } => branch_picker::panel(self, cx),
             PopoverKind::RemoteBranchPicker(picker) => {

@@ -62,6 +62,7 @@ mod bare_lifecycle;
 mod blame;
 mod branch_ops;
 mod commit_authors;
+mod commit_search;
 mod comparison;
 mod config;
 mod conflict_stages;
@@ -2385,6 +2386,34 @@ impl GitRepository for GixRepo {
         let worktrees = self.list_worktrees_cancellable_impl(cancellation)?;
         cancellation.check_cancelled()?;
         Ok(worktrees)
+    }
+
+    fn search_commits(
+        &self,
+        query: &gitcomet_core::commit_search::CommitSearchQuery,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::commit_search::CommitSearchPage> {
+        let _operation = self.operation_lease()?;
+        self.search_commits_impl(query, cancellation)
+    }
+
+    fn commit_search_files(
+        &self,
+        id: &CommitId,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<gitcomet_core::commit_search::CommitSearchFile>> {
+        let _operation = self.operation_lease()?;
+        self.commit_search_files_impl(id, cancellation)
+    }
+
+    fn commit_search_file_patch(
+        &self,
+        id: &CommitId,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<String> {
+        let _operation = self.operation_lease()?;
+        self.commit_search_file_patch_impl(id, path, cancellation)
     }
 
     fn list_ref_metadata(

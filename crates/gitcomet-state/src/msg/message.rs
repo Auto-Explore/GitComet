@@ -414,6 +414,8 @@ pub enum Msg {
     DiffSession(crate::diff_session::DiffSessionMsg),
     HistoryAuthors(crate::history_authors::HistoryAuthorsMsg),
     HistoryFind(crate::history_find::HistoryFindMsg),
+    /// Commit search across many repositories.
+    RepoSearch(crate::repo_search::RepoSearchMsg),
     OpenRepo(PathBuf),
     /// Opens a repository candidate supplied by an external file-system drop.
     /// The candidate is not persisted until the backend has opened it
@@ -1789,6 +1791,18 @@ pub enum InternalMsg {
     SubmodulesLoaded {
         repo_id: RepoId,
         result: Result<Vec<Submodule>, Error>,
+    },
+    /// One repository's reply to a cross-repository commit search.
+    RepoSearchFinished {
+        request: u64,
+        target: PathBuf,
+        result: Result<crate::repo_search::RepoSearchOutcome, Error>,
+    },
+    /// The search preview's file list (`path: None`) or one file's patch.
+    RepoSearchPreviewLoaded {
+        request: u64,
+        path: Option<String>,
+        result: Result<crate::repo_search::RepoSearchPreviewData, Error>,
     },
     LargeFileSupportLoaded {
         repo_id: RepoId,

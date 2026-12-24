@@ -293,6 +293,14 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::DiffSession(message) => diff_session(message),
         Msg::HistoryAuthors(..) => PLAIN,
         Msg::HistoryFind(..) => PLAIN,
+        Msg::RepoSearch(
+            crate::repo_search::RepoSearchMsg::Start { .. }
+            | crate::repo_search::RepoSearchMsg::Retry
+            | crate::repo_search::RepoSearchMsg::Preview { .. },
+        ) => GIT,
+        Msg::RepoSearch(
+            crate::repo_search::RepoSearchMsg::Cancel | crate::repo_search::RepoSearchMsg::Clear,
+        ) => PLAIN,
         Msg::OpenRepo(..) => GIT.control().prepares(PATHS_AND_QUERIES),
         Msg::OpenRepoFromExternalDrop(..) => GIT.control().prepares(PATHS_AND_QUERIES),
         Msg::AcknowledgeRepoOpenFailures { .. } => PLAIN,
@@ -597,6 +605,8 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
         InternalMsg::WorktreeDirtyLoaded { .. } => COMPLETION,
         InternalMsg::RefMetadataLoaded { .. } => COMPLETION,
         InternalMsg::SubmodulesLoaded { .. } => COMPLETION,
+        InternalMsg::RepoSearchFinished { .. } => COMPLETION,
+        InternalMsg::RepoSearchPreviewLoaded { .. } => COMPLETION,
         InternalMsg::LargeFileSupportLoaded { .. } => COMPLETION.prepares(QUERIES),
         InternalMsg::GitFlow(_) => COMPLETION,
         InternalMsg::LfsLocksLoaded { .. } => COMPLETION,

@@ -839,6 +839,15 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::SearchRepositories.id(),
+        label: "Search Repositories",
+        shortcut: Shortcut::Keystrokes("secondary-alt-g"),
+        category: "Navigation",
+        keywords: "commits text hash find across every repository open tabs",
+        requires_repo: false,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
         id: Command::PreviousCommit.id(),
         label: "Previous Commit",
         shortcut: Shortcut::Keystrokes("alt-shift-up"),
@@ -1125,7 +1134,6 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         requires_repo: false,
         needs: Needs::Nothing,
     },
-    // TODO: "search-commits"   - Search Commits (Navigation)
     // TODO: "checkout-remote-branch" - Checkout Remote Branch
     // TODO: "delete-remote-branch"   - Delete Remote Branch
     // TODO: "merge"                  - Merge Branch/Ref

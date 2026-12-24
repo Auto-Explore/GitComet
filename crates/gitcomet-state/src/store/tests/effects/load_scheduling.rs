@@ -1436,6 +1436,9 @@ fn open_repo_effects_are_bounded_by_repo_load_executor() {
         history_find_executor: &std::sync::LazyLock::new(|| {
             super::super::executor::TaskExecutor::new(1)
         }),
+        repo_search_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
         filesystem_executor: &crate::store::executor::FILESYSTEM_QUEUE,
     };
 
@@ -1823,6 +1826,9 @@ fn slow_large_file_and_remote_tag_loads_do_not_block_other_repo_metadata() {
             metadata_executor: &metadata_executor,
             signature_executor: &metadata_executor,
             history_find_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
+            repo_search_executor: &std::sync::LazyLock::new(|| {
                 super::super::executor::TaskExecutor::new(1)
             }),
             filesystem_executor: &crate::store::executor::FILESYSTEM_QUEUE,
@@ -2639,6 +2645,9 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         history_find_executor: &std::sync::LazyLock::new(|| {
             super::super::executor::TaskExecutor::new(1)
         }),
+        repo_search_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
         filesystem_executor: &crate::store::executor::FILESYSTEM_QUEUE,
     };
     for (effect, expected_messages) in effect_specs {
@@ -2754,6 +2763,7 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
         metadata_executor: &other,
         signature_executor: &other,
         history_find_executor: &find,
+        repo_search_executor: &find,
         filesystem_executor: &crate::store::executor::FILESYSTEM_QUEUE,
     };
     for effect in effects.into_iter().filter(|effect| {

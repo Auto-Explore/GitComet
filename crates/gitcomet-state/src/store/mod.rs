@@ -996,6 +996,14 @@ impl AppStore {
                     TaskExecutor::named(crate::history_find::HISTORY_FIND_THREAD, 1)
                 });
             #[allow(unused_mut)]
+            let mut repo_search_executor: std::sync::LazyLock<TaskExecutor> =
+                std::sync::LazyLock::new(|| {
+                    TaskExecutor::named(
+                        &crate::repo_search::REPO_SEARCH_THREAD,
+                        crate::repo_search::REPO_SEARCH_WORKERS,
+                    )
+                });
+            #[allow(unused_mut)]
             let mut store_filesystem_executor = scope.own_queue();
             let filesystem_executor = match store_filesystem_executor.as_ref() {
                 Some(own) => own,
@@ -1156,6 +1164,7 @@ impl AppStore {
                         metadata_executor: &metadata_executor,
                         signature_executor: &signature_executor,
                         history_find_executor: &history_find_executor,
+                        repo_search_executor: &repo_search_executor,
                         session_persist_executor: &session_persist_executor,
                         filesystem_executor,
                     },
@@ -1281,7 +1290,7 @@ impl AppStore {
             #[cfg(any(test, feature = "test-support"))]
             {
                 repo_load_executor.join_workers();
-                for executor in [&mut interactive_executor, &mut worktree_scan_executor, &mut tab_read_executor, &mut history_find_executor]
+                for executor in [&mut interactive_executor, &mut worktree_scan_executor, &mut tab_read_executor, &mut history_find_executor, &mut repo_search_executor]
                     .into_iter()
                     .chain(store_filesystem_executor.as_mut())
                     .filter_map(std::sync::LazyLock::get_mut)
