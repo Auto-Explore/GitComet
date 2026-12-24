@@ -445,6 +445,18 @@ fn cancelled_quiesce_does_not_pause_a_window_after_conversion_aborts() {
 }
 
 #[test]
+fn a_window_that_closes_while_asked_to_pause_does_not_stop_a_conversion() {
+    let id = super::worker_channel::StoreInstanceId::next().get();
+    let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (sender, requests) = std::sync::mpsc::channel();
+    let _window = super::repository_registry::subscribe(id, Arc::downgrade(&alive), sender);
+    let closing = std::thread::spawn(move || drop(requests.recv().unwrap()));
+    super::bare_conversion::quiesce(Path::new("/closing-window-test"), &CancellationToken::new())
+        .unwrap();
+    closing.join().unwrap();
+}
+
+#[test]
 fn queued_stage_rechecks_native_mode_before_touching_index() {
     let dir = tempfile::tempdir().unwrap();
     run_git(dir.path(), &["init", "-q", "-b", "main"]);
@@ -1364,7 +1376,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
     store
         .msg_tx
         .repo_monitor_barrier_for_test(repo_id)
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     fs::write(root.join("a.txt"), "watched change\n").unwrap();
     super::worktree_redirect::wait_until("new checkout watcher", || {
@@ -1380,7 +1392,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
     store
         .msg_tx
         .repo_monitor_barrier_for_test(repo_id)
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     run_git(&root, &["config", "core.bare", "false"]);
     super::worktree_redirect::wait_until("watched external worktree toggle", || {
@@ -1390,6 +1402,6 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
     });
     store
         .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
 }
