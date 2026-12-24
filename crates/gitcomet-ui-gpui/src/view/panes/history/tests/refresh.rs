@@ -2244,7 +2244,8 @@ fn indexed_displayed_rows_remain_selectable_during_range_handoff(cx: &mut gpui::
     wait_until(cx, "indexed viewport", |cx| {
         cx.debug_bounds("indexed_history_viewport").is_some()
     });
-    cx.run_until_parked();
+    // The store has to know which index is shown before it is replaced.
+    crate::view::test_support::drain_store_worker(&view, cx);
 
     // The replacement supplies ranges while the existing presentation is still visible.
     let mut state = (*store.snapshot()).clone();

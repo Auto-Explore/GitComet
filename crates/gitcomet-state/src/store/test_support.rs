@@ -172,13 +172,26 @@ impl AppStore {
 
     #[doc(hidden)]
     pub fn replace_snapshot_for_test(&self, state: Arc<AppState>) {
-        // Reduce what is already queued first (a new view's settings
-        // bootstrap), so a slow worker cannot apply it over the replacement.
+        self.reduce_queued_for_test();
+        let mut current = self.state.write().unwrap_or_else(|e| e.into_inner());
+        *current = state;
+    }
+
+    /// Changes the state in place. A test that replaces it with a changed copy
+    /// loses whatever the worker reduced after the copy was made.
+    #[doc(hidden)]
+    pub fn update_snapshot_for_test(&self, change: impl FnOnce(&mut AppState)) {
+        self.reduce_queued_for_test();
+        let mut current = self.state.write().unwrap_or_else(|e| e.into_inner());
+        change(Arc::make_mut(&mut current));
+    }
+
+    /// Reduces what is already queued (a new view's settings bootstrap), so a
+    /// slow worker cannot apply it over the state a test sets next.
+    fn reduce_queued_for_test(&self) {
         self.barrier_for_test()
             .recv()
             .expect("store worker acknowledged the queued reductions");
-        let mut current = self.state.write().unwrap_or_else(|e| e.into_inner());
-        *current = state;
     }
 
     #[doc(hidden)]

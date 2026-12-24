@@ -80,6 +80,23 @@ pub(super) fn apply_state(
     cx.run_until_parked();
 }
 
+/// Changes the store's state in place and shows it, so that nothing the store
+/// reduces in the meantime is lost.
+pub(super) fn change_state(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    change: impl FnOnce(&mut AppState),
+) {
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    store.update_snapshot_for_test(change);
+    let state = store.snapshot();
+    cx.update(|window, app| {
+        view.update(app, |this, cx| push_test_state(this, state, cx));
+        let _ = window.draw(app);
+    });
+    cx.run_until_parked();
+}
+
 pub(super) fn sync_store_snapshot(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,

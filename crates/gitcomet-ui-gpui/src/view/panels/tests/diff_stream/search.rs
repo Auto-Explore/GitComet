@@ -413,7 +413,13 @@ fn session_replies_do_not_rebuild_the_file_list(cx: &mut gpui::TestAppContext) {
     // submodules, which the list does read: wait for that one rebuild.
     wait_until(cx, "the store to load what the list reads", |cx| {
         sync_store_snapshot(cx, &view);
-        cx.update(|_, app| view.read(app).store.snapshot().repos[0].submodules_rev > 0)
+        cx.update(|_, app| {
+            let state = view.read(app).store.snapshot();
+            matches!(
+                state.repos[0].submodules,
+                Loadable::Ready(_) | Loadable::Error(_)
+            )
+        })
     });
     sync_store_snapshot(cx, &view);
     let settled = rebuilds(cx);

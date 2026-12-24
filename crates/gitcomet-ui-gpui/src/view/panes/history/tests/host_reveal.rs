@@ -95,8 +95,8 @@ fn an_extension_reveals_a_commit_selected_and_in_view(cx: &mut gpui::TestAppCont
         .expect("the example's view tab")
         .center();
     cx.simulate_click(tab, gpui::Modifiers::default());
-    cx.run_until_parked();
-    redraw(cx);
+    // A reveal waits until the store has seen the navigation before it.
+    drain_store_worker(&view, cx);
     assert!(cx.debug_bounds("example_review_view").is_some());
 
     reveal(&view, "c150", cx);

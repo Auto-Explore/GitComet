@@ -92,11 +92,9 @@ fn silent_annex_command_exposes_stop_without_hooks_or_progress(cx: &mut gpui::Te
         .debug_bounds("hook_activity_stop_730")
         .expect("silent annex command exposes Stop");
     cx.simulate_click(stop.center(), Modifiers::default());
-    sync_store_snapshot(cx, &view);
-    assert_eq!(
-        cx.update(|_, app| view.read(app).state.repos[0].feedback.hook_activity[0].status),
-        GitHookOperationStatus::Cancelling
-    );
+    sync_store_when(cx, &view, "the store to cancel the command", |state| {
+        state.repos[0].feedback.hook_activity[0].status == GitHookOperationStatus::Cancelling
+    });
 }
 
 #[gpui::test]

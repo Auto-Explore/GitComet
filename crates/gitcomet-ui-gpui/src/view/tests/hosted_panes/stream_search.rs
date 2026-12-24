@@ -299,9 +299,14 @@ fn background_results_refresh_the_panes_bar_once_settled(cx: &mut gpui::TestAppC
             .borrow()
             .contains(&("3 in 2 files".to_string(), true))
     );
+    // Other loads can have changed the state since it was last shown. Draw it
+    // twice, so that what the change sets off is drawn as well.
+    let shown = store.snapshot();
+    publish(cx, &view, shown.clone());
+    publish(cx, &view, shown.clone());
     notifications.borrow_mut().clear();
     cx.update(|_, app| stream.update(app, |_, cx| cx.notify()));
-    publish(cx, &view, store.snapshot());
+    publish(cx, &view, shown);
     assert!(
         notifications.borrow().is_empty(),
         "unchanged stream redraws leave the pane alone"

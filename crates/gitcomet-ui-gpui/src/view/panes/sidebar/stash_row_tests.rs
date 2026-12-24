@@ -39,28 +39,26 @@ fn open_stash_sidebar(
     (store, center, cx)
 }
 
-/// The repo's `ops_rev` once no action is in flight and it has stopped
-/// moving. Every action bumps it, so its growth counts the actions run.
+/// The repo's `ops_rev` once every action sent so far has finished. Every
+/// action bumps it, so its growth counts the actions run.
 fn settled_ops_rev(store: &AppStore) -> u64 {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let mut steady = (u64::MAX, 0);
+    let limit = std::time::Duration::from_secs(30);
+    store
+        .barrier_for_test()
+        .recv_timeout(limit)
+        .expect("the store handles every action sent to it");
+    let deadline = std::time::Instant::now() + limit;
     loop {
         let snapshot = store.snapshot();
         let repo = &snapshot.repos[0];
-        steady = match steady {
-            (rev, polls) if rev == repo.ops_rev && repo.local_actions_in_flight == 0 => {
-                (rev, polls + 1)
-            }
-            _ => (repo.ops_rev, 0),
-        };
-        if steady.1 >= 20 {
-            return steady.0;
+        if repo.local_actions_in_flight == 0 {
+            return repo.ops_rev;
         }
         assert!(
             std::time::Instant::now() < deadline,
             "actions never settled"
         );
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

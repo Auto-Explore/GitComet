@@ -237,7 +237,8 @@ fn wait_for_selection(
     });
 }
 
-/// Lets any queued store dispatches land, then checks the selection held.
+/// Lets the store handle what was dispatched and the view answer it, then
+/// checks the selection held.
 fn assert_selection_settles_on(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<GitCometView>,
@@ -245,11 +246,14 @@ fn assert_selection_settles_on(
     expected: Option<&str>,
     context: &str,
 ) {
-    for _ in 0..15 {
-        std::thread::sleep(Duration::from_millis(10));
+    for _ in 0..3 {
+        store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the store handles every message");
         sync_view_with_store(cx, view);
-        assert_eq!(store_selected(store).as_deref(), expected, "{context}");
     }
+    assert_eq!(store_selected(store).as_deref(), expected, "{context}");
     assert_eq!(view_selected(cx, view).as_deref(), expected, "{context}");
 }
 
