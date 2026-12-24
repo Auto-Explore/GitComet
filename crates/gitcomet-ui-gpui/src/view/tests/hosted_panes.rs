@@ -288,9 +288,6 @@ fn publish(
                 .update(cx, |model, cx| model.set_state(state, cx))
         });
     });
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-    });
     cx.run_until_parked();
 }
 

@@ -136,7 +136,6 @@ pub(super) fn history_view(
 fn draw_and_park(cx: &mut gpui::VisualTestContext) {
     cx.update(|window, app| {
         window.simulate_next_frame(app);
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }

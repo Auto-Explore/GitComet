@@ -23,7 +23,6 @@ fn keyboard_fixture() -> Arc<AppState> {
 
 fn press(cx: &mut gpui::VisualTestContext, keys: &str) {
     cx.simulate_keystrokes(keys);
-    test_support::redraw(cx);
 }
 
 fn focus_sidebar(cx: &mut gpui::VisualTestContext, pane: &Entity<SidebarPaneView>) {

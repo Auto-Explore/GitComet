@@ -462,10 +462,9 @@ pub(crate) fn drain_store_worker(
     let store = cx.update(|_window, app| view.read(app).store.clone());
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     for _ in 0..2 {
+        cx.run_until_parked();
         let barrier = store.barrier_for_test();
         loop {
-            redraw(cx);
-            cx.run_until_parked();
             match barrier.recv_timeout(Duration::from_millis(10)) {
                 Ok(_) => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -477,6 +476,7 @@ pub(crate) fn drain_store_worker(
                 std::time::Instant::now() < deadline,
                 "the store worker did not acknowledge its barrier"
             );
+            cx.run_until_parked();
         }
     }
 }

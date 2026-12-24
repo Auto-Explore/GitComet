@@ -159,7 +159,6 @@ impl Fit<'_> {
                 cx.notify();
             })
         });
-        test_support::redraw(self.cx);
     }
 
     fn row(&mut self, matches_row: impl Fn(&BranchSidebarRow) -> bool) -> usize {

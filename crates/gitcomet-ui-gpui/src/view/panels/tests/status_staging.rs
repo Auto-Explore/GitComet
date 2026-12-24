@@ -148,7 +148,7 @@ fn wait_for(
                 crate::view::test_support::push_test_state(this, Arc::clone(&snapshot), cx)
             });
         });
-        draw_and_drain_test_window(cx);
+        cx.run_until_parked();
         if is_ready {
             return snapshot;
         }

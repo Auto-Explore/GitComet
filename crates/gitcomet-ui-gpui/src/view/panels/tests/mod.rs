@@ -1474,9 +1474,6 @@ pub(super) fn wait_for_main_pane_condition_with_timeout<T, Ready, Snapshot>(
 {
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        cx.update(|window, app| {
-            let _ = window.draw(app);
-        });
         cx.run_until_parked();
 
         let ready = cx.update(|_window, app| {
@@ -1493,6 +1490,8 @@ pub(super) fn wait_for_main_pane_condition_with_timeout<T, Ready, Snapshot>(
             });
             panic!("timed out waiting for {description}: {snapshot:?}");
         }
+        // It may take another frame, such as one after a scroll.
+        draw_and_drain_test_window(cx);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }

@@ -194,7 +194,6 @@ fn sync_view_snapshot(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitC
     cx.update(|_window, app| {
         view.update(app, |this, cx| test_support::sync_store_snapshot(this, cx));
     });
-    test_support::redraw(cx);
 }
 
 fn focus_detached_window_focus(cx: &mut gpui::VisualTestContext) {
