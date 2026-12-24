@@ -354,6 +354,31 @@ The card shows up to four refs at first. Select **+N** to see the rest.
 Long lists scroll inside the card. Select **Show less** to return to the
 first four refs. The arrow on a branch or stash badge opens its actions.
 
+## Links in commit messages
+
+In the Commit details panel, web addresses, commit hashes and issue numbers in
+the message are links. Click one to open it or to copy it. Which numbers link
+depends on where the repository is hosted:
+
+| Host | Links |
+|---|---|
+| GitHub, Codeberg, Gitea | `#123`, `owner/repo#123` |
+| GitLab | `#123`, `!123`, `group/project#123`, `group/project!123` |
+| Bitbucket | `pull request #123` |
+| Azure DevOps | `#123` (a work item), `Merged PR 123` |
+
+GitComet treats other hosts like GitHub, and also links GitLab's
+`See merge request group/project!123` there. Numbers stay plain text for
+Bitbucket Server, Azure DevOps Server and AWS CodeCommit.
+
+A number on its own opens in the repository of the remote named `upstream`, so
+that a fork's messages lead to the project they were written for. Without one it
+opens in `origin`. `owner/repo#123` is a link when `owner/repo` is one of the
+repository's remotes.
+
+If your issues are in another tracker, such as Jira, add a link for them in
+[Repository Settings](repository-settings.md#links).
+
 ## Repository tab context menu
 
 In both the tab menu and the repository picker, **Open repository location**

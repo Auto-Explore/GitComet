@@ -1,6 +1,7 @@
 //! Preferences shared by all worktrees of one Git repository.
 
 use gitcomet_core::domain::HistoryMode;
+use gitcomet_core::issue_links::IssueLink;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -77,6 +78,10 @@ pub struct SharedRepositoryPreferences {
     /// The last "Also delete the remote branch" choice of a Git Flow finish,
     /// by branch type.
     pub flow_delete_remote: BTreeMap<String, bool>,
+    /// The user's issue links in commit messages: the text before a number,
+    /// and the address with `{id}` in the number's place.
+    #[serde(deserialize_with = "read_issue_links")]
+    pub issue_links: BTreeMap<String, String>,
 }
 
 impl Default for SharedRepositoryPreferences {
@@ -91,6 +96,7 @@ impl Default for SharedRepositoryPreferences {
             show_ignored_files: false,
             history_hidden_remotes: BTreeSet::new(),
             flow_delete_remote: BTreeMap::new(),
+            issue_links: BTreeMap::new(),
         }
     }
 }
@@ -126,6 +132,36 @@ pub enum RepositoryPreferenceUpdate {
         type_id: String,
         delete: bool,
     },
+    /// `None` removes the link.
+    IssueLink {
+        prefix: String,
+        address: Option<String>,
+    },
+}
+
+impl RepositoryPreferenceUpdate {
+    /// Whether the user saves this in Repository Settings, which waits for the
+    /// write and shows its error, so nothing changes until it is on disk.
+    pub(crate) fn is_explicit_save(&self) -> bool {
+        matches!(self, Self::CustomName(_) | Self::IssueLink { .. })
+    }
+}
+
+/// Drops an entry someone damaged and keeps the others.
+fn read_issue_links<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    let serde_json::Value::Object(entries) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|(prefix, address)| {
+            let address = address.as_str()?;
+            IssueLink::parse(&prefix, address).ok()?;
+            Some((prefix, address.to_owned()))
+        })
+        .collect())
 }
 
 fn read_custom_name<'de, D: serde::Deserializer<'de>>(
@@ -182,6 +218,14 @@ impl SharedRepositoryPreferences {
             RepositoryPreferenceUpdate::FlowDeleteRemote { type_id, delete } => {
                 self.flow_delete_remote.insert(type_id.clone(), *delete);
             }
+            RepositoryPreferenceUpdate::IssueLink { prefix, address } => match address {
+                Some(address) => {
+                    self.issue_links.insert(prefix.clone(), address.clone());
+                }
+                None => {
+                    self.issue_links.remove(prefix);
+                }
+            },
         }
     }
 }

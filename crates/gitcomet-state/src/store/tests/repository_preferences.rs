@@ -205,6 +205,73 @@ fn git_flow_export_preserves_an_unreadable_team_file() {
 }
 
 #[test]
+fn issue_links_follow_the_clone_and_change_one_prefix_at_a_time() {
+    let (dir, main, linked) = repo_with_linked_worktree();
+    let session = dir.path().join("session.json");
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let hub = crate::store::repository_preferences::PreferenceHub::new(Some(session.clone()));
+    let settings = RepositorySettings::new(backend.clone(), hub.clone());
+    let target = settings.lookup().resolve(&linked).unwrap();
+    let save = |prefix: &str, address: Option<&str>| {
+        settings
+            .save_issue_link(target.clone(), prefix.into(), address.map(Into::into))
+            .recv_blocking()
+            .unwrap()
+    };
+    save("ABC-", Some("https://a.test/{id}")).unwrap();
+    save("#", Some("https://b.test/{id}")).unwrap();
+    save("ABC-", Some("https://c.test/{id}")).unwrap();
+    save("#", None).unwrap();
+    let expected = BTreeMap::from([("ABC-".to_owned(), "https://c.test/{id}".to_owned())]);
+
+    let read = |hub| {
+        let settings = RepositorySettings::new(backend.clone(), hub);
+        let lookup = settings.lookup();
+        let target = lookup.resolve(&main).unwrap();
+        lookup.issue_links(&target.key)
+    };
+    assert_eq!(read(hub.clone()), expected);
+    let restarted =
+        || crate::store::repository_preferences::PreferenceHub::new(Some(session.clone()));
+    assert_eq!(read(restarted()), expected);
+
+    // A failed save changes nothing, here or on disk.
+    let saved = dir.path().join("saved.json");
+    fs::rename(&session, &saved).unwrap();
+    fs::create_dir(&session).unwrap();
+    assert!(save("X-", Some("https://x.test/{id}")).is_err());
+    assert!(save("ABC-", None).is_err());
+    fs::remove_dir(&session).unwrap();
+    fs::rename(&saved, &session).unwrap();
+    assert_eq!(read(hub), expected);
+    assert_eq!(read(restarted()), expected);
+}
+
+#[test]
+fn a_damaged_issue_link_is_dropped_alone() {
+    let read = |links: serde_json::Value| {
+        serde_json::from_value::<SharedRepositoryPreferences>(serde_json::json!({
+            "show_ignored_files": true,
+            "issue_links": links,
+        }))
+        .unwrap()
+    };
+    let preferences = read(serde_json::json!({
+        "ABC-": "https://a.test/{id}",
+        "NUMBER-": 7,
+        "SCRIPT-": "javascript:alert({id})",
+        "": "https://a.test/{id}",
+    }));
+    assert_eq!(
+        preferences.issue_links,
+        BTreeMap::from([("ABC-".into(), "https://a.test/{id}".into())])
+    );
+    assert!(preferences.show_ignored_files);
+    let preferences = read(serde_json::json!(["ABC-"]));
+    assert!(preferences.issue_links.is_empty() && preferences.show_ignored_files);
+}
+
+#[test]
 fn repository_settings_follow_the_clone_without_opening_tabs() {
     let (dir, main, linked) = repo_with_linked_worktree();
     let session = dir.path().join("session.json");
@@ -719,6 +786,7 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
             ("feature".into(), false),
             ("hotfix".into(), true),
         ]),
+        issue_links: BTreeMap::new(),
     };
     wait_until("all tabs and windows share all preferences", || {
         [

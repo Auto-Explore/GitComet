@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::text_selection::{MessageLinkKind, MessageLinkRange, commit_message_link_ranges};
+use gitcomet_core::issue_links::IssueLinker;
 use palette::IntoColor;
 
 pub(in crate::view) const COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX: f32 = 240.0;
@@ -10,7 +11,7 @@ pub(in crate::view) const COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX: f32 = 200.0;
 pub(in crate::view) type TextHighlight = (std::ops::Range<usize>, gpui::HighlightStyle);
 pub(in crate::view) type TextHighlights = Vec<TextHighlight>;
 
-/// Accent + underline for a SHA or URL inside a commit message.
+/// Accent + underline for a link inside a commit message.
 pub(in crate::view) fn commit_link_style(theme: AppTheme) -> gpui::HighlightStyle {
     gpui::HighlightStyle {
         color: Some(theme.colors.accent.foreground.into_color()),
@@ -59,7 +60,7 @@ pub(in crate::view) fn commit_message_summary_highlights(
 }
 
 /// Highlights for a commit message rendered without interaction: the summary
-/// line emphasised and any SHA or URL accented.
+/// line emphasised and any SHA, URL or issue reference accented.
 ///
 /// The result is sanitized, so it is safe to hand straight to `StyledText` --
 /// a highlight range that fell off a UTF-8 boundary would otherwise abort the
@@ -68,8 +69,9 @@ pub(in crate::view) fn commit_message_highlights(
     message: &str,
     theme: AppTheme,
     max_id_len: usize,
+    issues: &IssueLinker,
 ) -> TextHighlights {
-    let links = commit_message_link_ranges(message, max_id_len);
+    let links = commit_message_link_ranges(message, max_id_len, issues.find(message));
     let mut highlights = style_message(message, theme, &links);
     crate::text_runs::sanitize_highlights(message, &mut highlights);
     highlights
@@ -93,8 +95,9 @@ pub fn interactive_commit_message(
     message: &str,
     theme: AppTheme,
     max_id_len: usize,
+    issues: &IssueLinker,
 ) -> (TextHighlights, Arc<[components::MessageLink]>) {
-    let found = commit_message_link_ranges(message, max_id_len);
+    let found = commit_message_link_ranges(message, max_id_len, issues.find(message));
     let highlights = style_message(message, theme, &found);
     let links = found
         .into_iter()
@@ -105,6 +108,7 @@ pub fn interactive_commit_message(
                     commit_id: CommitId(text.to_ascii_lowercase().into()),
                 },
                 MessageLinkKind::Url => components::LinkTarget::Url(text.to_owned().into()),
+                MessageLinkKind::Reference(address) => components::LinkTarget::Url(address.into()),
             };
             components::MessageLink {
                 range: link.range,
@@ -127,8 +131,12 @@ mod tests {
     #[test]
     fn interactive_message_uses_the_same_styles_and_preserves_link_offsets() {
         let message = "Fix café at ABC1234\n\nSee https://example.org/fix";
-        let (styles, links) = interactive_commit_message(message, theme(), 40);
-        assert_eq!(styles, commit_message_highlights(message, theme(), 40));
+        let (styles, links) =
+            interactive_commit_message(message, theme(), 40, &IssueLinker::default());
+        assert_eq!(
+            styles,
+            commit_message_highlights(message, theme(), 40, &IssueLinker::default())
+        );
         assert_eq!(links.len(), 2);
         assert_eq!(&message[links[0].range.clone()], "ABC1234");
         assert_eq!(
@@ -146,9 +154,30 @@ mod tests {
     }
 
     #[test]
+    fn an_issue_reference_links_to_its_address() {
+        let remotes = [gitcomet_core::domain::Remote {
+            name: "origin".into(),
+            url: Some("https://github.com/o/r".into()),
+            default_branch: None,
+        }];
+        let issues = IssueLinker::new(gitcomet_core::permalink::issue_links(
+            &remotes,
+            &Default::default(),
+        ));
+        let message = "Fix café (#12)";
+        let (styles, links) = interactive_commit_message(message, theme(), 40, &issues);
+        assert!(styles.iter().any(|(range, _)| *range == links[0].range));
+        assert_eq!(&message[links[0].range.clone()], "#12");
+        assert_eq!(
+            links[0].target,
+            components::LinkTarget::Url("https://github.com/o/r/issues/12".into())
+        );
+    }
+
+    #[test]
     fn summary_line_is_emphasised_and_body_is_not() {
         let message = "Fix the thing\n\nA longer explanation.";
-        let highlights = commit_message_highlights(message, theme(), 40);
+        let highlights = commit_message_highlights(message, theme(), 40, &IssueLinker::default());
 
         assert!(
             highlights
@@ -166,7 +195,7 @@ mod tests {
     #[test]
     fn summary_emphasis_does_not_overlap_a_link_in_the_summary() {
         let message = "Revert 1234567890abcdef1234567890abcdef12345678 for now\n\nbody";
-        let highlights = commit_message_highlights(message, theme(), 40);
+        let highlights = commit_message_highlights(message, theme(), 40, &IssueLinker::default());
 
         for pair in highlights.windows(2) {
             assert!(
@@ -182,7 +211,7 @@ mod tests {
     fn highlights_survive_multibyte_text() {
         // A range landing mid-character would abort the process when shaped.
         let message = "Fix “smart quotes” and émoji 🎉\n\nbody é";
-        let highlights = commit_message_highlights(message, theme(), 40);
+        let highlights = commit_message_highlights(message, theme(), 40, &IssueLinker::default());
 
         assert!(crate::text_runs::highlights_are_shapeable(
             message,
@@ -192,6 +221,9 @@ mod tests {
 
     #[test]
     fn empty_summary_produces_no_highlights() {
-        assert!(commit_message_highlights("\nbody only", theme(), 40).is_empty());
+        assert!(
+            commit_message_highlights("\nbody only", theme(), 40, &IssueLinker::default())
+                .is_empty()
+        );
     }
 }
