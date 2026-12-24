@@ -537,7 +537,8 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
         // Hold the completed conflict on the store side, then cancel before
         // its notification reaches the UI. No render or prompt is involved.
         let mut reached_conflict = false;
-        for _ in 0..400 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
             reached_conflict = cx.update(|_, app| {
                 root.read(app)
                     .store
@@ -565,7 +566,8 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
     }
     // Deliver only model notifications. An occluded Wayland window may never
     // get a compositor frame, so neither draw nor render may finish the move.
-    for _ in 0..400 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.run_until_parked();
         let released = cx.update(|_, app| {
             root.update(app, |root, cx| {
@@ -691,7 +693,8 @@ fn replace_asks_about_unsaved_edits_in_a_themed_dialog(cx: &mut gpui::TestAppCon
     // Feeds store results to the view and renders until `done` holds.
     let pump_until = |cx: &mut gpui::VisualTestContext,
                       done: &dyn Fn(&GitCometView, &gpui::App) -> bool| {
-        for _ in 0..400 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
             cx.update(|_, app| {
                 root.update(app, |root, cx| {
                     crate::view::test_support::sync_store_snapshot(root, cx)
@@ -1063,7 +1066,8 @@ fn oversized_documents_show_the_size_error_without_loading_a_baseline(
 }
 
 fn drain(root: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
-    for _ in 0..400 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.run_until_parked();
         let done = cx.update(|_, app| {
             root.update(app, |root, cx| {
@@ -1293,7 +1297,8 @@ fn status_bar_documents_button_opens_a_picker_that_opens_typed_paths(
 
     cx.simulate_input(&path.display().to_string());
     cx.simulate_keystrokes("enter");
-    for _ in 0..400 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.run_until_parked();
         if cx.update(|_, app| {
             let root = root.read(app);

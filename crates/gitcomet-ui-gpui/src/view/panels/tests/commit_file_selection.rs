@@ -515,7 +515,8 @@ fn first_row_follow_filtered(
     });
     push(cx, true);
     let mut followed = None;
-    for _ in 0..300 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });

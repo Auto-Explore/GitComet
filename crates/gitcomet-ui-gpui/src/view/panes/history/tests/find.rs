@@ -2833,7 +2833,8 @@ fn indexed_history_find_jump_during_render_requests_another_frame(cx: &mut gpui:
         result: Ok(scan_chunk(&store, &[FAR_FIX_ROW], true)),
     }));
     // Wait for the store without drawing. The next draw performs the jump.
-    for _ in 0..100 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         if store_find(&store).done {
             break;
         }
