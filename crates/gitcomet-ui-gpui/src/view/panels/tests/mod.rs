@@ -16,6 +16,16 @@ use merging::{
     result_text, selected_conflict, take_local, type_at_end, wait_for_merge,
 };
 
+/// A new folder no other test uses. The time in a name does not make it unique:
+/// on Windows two tests can read the same time.
+fn unique_workdir(label: &str) -> std::path::PathBuf {
+    tempfile::Builder::new()
+        .prefix(&format!("gitcomet_ui_test_{label}_"))
+        .tempdir()
+        .expect("create a test folder")
+        .keep()
+}
+
 /// Holds a test store's filesystem engine, so that store's editor saves queued
 /// meanwhile stay in flight until [`HeldEditorSaves::release`]. The UI thread
 /// must not read through the editor while held: that read takes the same lock.
@@ -1379,9 +1389,6 @@ pub(super) fn wait_for_main_pane_condition_with_timeout<T, Ready, Snapshot>(
 {
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        cx.update(|window, app| {
-            let _ = window.draw(app);
-        });
         cx.run_until_parked();
 
         let ready = cx.update(|_window, app| {
@@ -1398,6 +1405,8 @@ pub(super) fn wait_for_main_pane_condition_with_timeout<T, Ready, Snapshot>(
             });
             panic!("timed out waiting for {description}: {snapshot:?}");
         }
+        // It may take another frame, such as one after a scroll.
+        draw_and_drain_test_window(cx);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }

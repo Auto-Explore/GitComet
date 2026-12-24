@@ -412,18 +412,19 @@ fn cancelling_a_dialog_or_pre_hook_stops_the_script_and_its_child() {
         install_hook(
             repo,
             hook,
-            "#!/bin/sh\nsh -c 'echo running > .git/hook-started; sleep 1; echo done > .git/hook-finished'\n",
+            // The child beats for at least a minute unless it is stopped.
+            "#!/bin/sh\nsh -c 'i=0; while [ $i -lt 600 ]; do echo beat >> .git/hook-beats; i=$((i+1)); sleep 0.1; done'\n",
         );
         let opened = open(repo);
         let config = read_config(opened.as_ref());
         let topic = config.topics.iter().find(|t| t.id == "release").unwrap();
         let options = StartOptions::new(topic, "1.1.0");
         let token = CancellationToken::new();
+        let beats = repo.join(".git/hook-beats");
         let result = std::thread::scope(|scope| {
             scope.spawn(|| {
-                let started = repo.join(".git/hook-started");
-                let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                while !started.exists() {
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while !beats.exists() {
                     assert!(std::time::Instant::now() < until, "{hook} never started");
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
@@ -455,8 +456,19 @@ fn cancelling_a_dialog_or_pre_hook_stops_the_script_and_its_child() {
             matches!(result, Err(ref e) if matches!(e.kind(), ErrorKind::Cancelled)),
             "{hook}: {result:?}"
         );
-        std::thread::sleep(std::time::Duration::from_millis(1100));
-        assert!(!repo.join(".git/hook-finished").exists(), "{hook}");
+        // A stopped child leaves the file alone; one that lives on never does.
+        let size = || fs::metadata(&beats).unwrap().len();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut before = size();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let now = size();
+            if now == before {
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "{hook} kept running");
+            before = now;
+        }
         assert!(!exists(repo, "release/1.1.0"));
     }
 }

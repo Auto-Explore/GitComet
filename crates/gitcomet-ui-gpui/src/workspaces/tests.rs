@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn pr530_focus_changes_persist_only_when_flushed(cx: &mut gpui::TestAppContext) {
+fn focus_changes_persist_only_when_flushed(cx: &mut gpui::TestAppContext) {
     let first = cx.add_window(|_, _| gpui::Empty);
     let second = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| initialize_for_test(cx, Vec::new()));
@@ -423,9 +423,7 @@ fn empty_ephemeral_window_is_not_saved_and_empty_durable_window_is_deleted(
 }
 
 #[gpui::test]
-fn review_regression_lifecycle_first_workspace_replays_the_empty_windows_focus(
-    cx: &mut gpui::TestAppContext,
-) {
+fn first_workspace_replays_the_empty_windows_focus(cx: &mut gpui::TestAppContext) {
     let first = cx.add_window(|_, _| gpui::Empty);
     let second = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| initialize_for_test(cx, Vec::new()));

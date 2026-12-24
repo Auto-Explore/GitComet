@@ -87,6 +87,9 @@ fn reader<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<io::Result<Ve
 mod tests {
     use super::*;
 
+    /// How long a fixture process that nothing stops holds its pipes.
+    const FIXTURE_LIFETIME: Duration = Duration::from_secs(30);
+
     fn fixture_command(mode: &str, marker: &std::path::Path) -> Command {
         let mut command = crate::process::background_command(std::env::current_exe().unwrap());
         command
@@ -112,7 +115,7 @@ mod tests {
             return; // The grandchild still owns the inherited output pipes.
         }
         std::fs::write(marker.with_extension("started"), b"started").unwrap();
-        thread::sleep(Duration::from_secs(2));
+        thread::sleep(FIXTURE_LIFETIME);
         std::fs::write(marker, b"escaped cancellation").unwrap();
     }
 
@@ -120,15 +123,20 @@ mod tests {
     fn deadline_includes_inherited_pipes_and_terminates_descendants() {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("escaped");
-        let started = Instant::now();
-        let result = probe_output(
-            fixture_command("parent", &marker),
-            Duration::from_millis(500),
-            &CancellationToken::new(),
-        );
-        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
-        assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(marker.with_extension("started").exists());
+        // On a loaded machine the deadline can pass before the grandchild runs,
+        // which proves nothing about it. Only then allow it more time.
+        let grandchild_ran = [500, 2_000, 8_000].into_iter().any(|timeout| {
+            let started = Instant::now();
+            let result = probe_output(
+                fixture_command("parent", &marker),
+                Duration::from_millis(timeout),
+                &CancellationToken::new(),
+            );
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+            assert!(started.elapsed() < FIXTURE_LIFETIME);
+            marker.with_extension("started").exists()
+        });
+        assert!(grandchild_ran, "the grandchild never started");
         // probe_output joins both pipe readers before returning. The fixture
         // holds those pipes until it writes the marker and exits, so an escaped
         // descendant would already have written it by the time we get here.
@@ -142,8 +150,8 @@ mod tests {
         let cancellation = CancellationToken::new();
         let token = cancellation.clone();
         let command = fixture_command("grandchild", &marker);
-        let work = thread::spawn(move || probe_output(command, Duration::from_secs(5), &token));
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let work = thread::spawn(move || probe_output(command, FIXTURE_LIFETIME, &token));
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !marker.with_extension("started").exists() {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(5));

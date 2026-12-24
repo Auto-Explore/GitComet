@@ -497,9 +497,7 @@ fn cached_sidebar_rerenders_when_the_mode_changes(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
-fn review_regression_repo_tab_move_to_new_window_does_not_reenter_popover_host(
-    cx: &mut gpui::TestAppContext,
-) {
+fn repo_tab_move_to_new_window_does_not_reenter_popover_host(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -551,9 +549,7 @@ fn unstaged_lane_sections_follow_their_line_stats() {
 /// Store ticks that change nothing must not lease the workspace manager:
 /// every lease notifies its observers, such as an open Settings window.
 #[gpui::test]
-fn review_regression_unchanged_snapshots_do_not_notify_workspace_observers(
-    cx: &mut gpui::TestAppContext,
-) {
+fn unchanged_snapshots_do_not_notify_workspace_observers(cx: &mut gpui::TestAppContext) {
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -610,7 +606,7 @@ fn review_regression_unchanged_snapshots_do_not_notify_workspace_observers(
 }
 
 #[gpui::test]
-fn pr530_home_rows_reuse_data_until_an_input_changes(cx: &mut gpui::TestAppContext) {
+fn home_rows_reuse_data_until_an_input_changes(cx: &mut gpui::TestAppContext) {
     let workspace = named_saved_workspace("Saved", "/tmp/pr530-home");
     let id = workspace.id;
     let (view, cx) = home_view_with(cx, vec![workspace], Vec::new());

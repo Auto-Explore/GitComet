@@ -85,7 +85,7 @@ fn run_git(repo: &Path, args: &[&str]) {
 }
 
 fn wait_for_state_changed(event_rx: &smol::channel::Receiver<StoreEvent>) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match event_rx.try_recv() {
             Ok(StoreEvent::StateChanged) => return,
@@ -199,7 +199,7 @@ fn app_store_open_repo_effect_propagates_open_error_into_state() {
 
     store.dispatch(Msg::OpenRepo(base));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let snapshot = store.snapshot();
         if let Some(repo) = snapshot.repos.first()

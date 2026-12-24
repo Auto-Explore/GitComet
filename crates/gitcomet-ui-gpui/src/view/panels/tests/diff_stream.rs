@@ -1,6 +1,8 @@
 //! The diff stream in the main pane.
 
-use super::shortcuts::{app_state_with_active_repo, apply_state, sync_store_snapshot, wait_until};
+use super::shortcuts::{
+    app_state_with_active_repo, apply_state, change_state, sync_store_snapshot, wait_until,
+};
 use super::*;
 use crate::view::test_support::drain_store_worker;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
@@ -508,9 +510,18 @@ fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
     draw_and_drain_test_window(cx);
     focus_diff_panel(cx, &view);
     let (_, tops) = stream_scroll(cx, &view);
-    // The key's file is selected, and the stream has scrolled to it.
+    // The key's file is selected, and the stream has scrolled to it. It has
+    // loaded too: a change step does nothing in a file that still loads.
     let wait_for = |cx: &mut gpui::VisualTestContext, ix: usize, why: &'static str| {
         wait_for_viewed_file(cx, &view, Some(Path::new(&paths[ix])), Some(ix), why);
+        wait_for_stream(cx, &view, "the selected file to load", |cx| {
+            cx.update(|_, app| {
+                let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+                stream
+                    .viewed_text_renderer()
+                    .is_some_and(|renderer| renderer.read(app).stream_file_loaded())
+            })
+        });
     };
 
     press_key(cx, "f4");

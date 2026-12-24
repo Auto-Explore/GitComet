@@ -92,11 +92,9 @@ fn silent_annex_command_exposes_stop_without_hooks_or_progress(cx: &mut gpui::Te
         .debug_bounds("hook_activity_stop_730")
         .expect("silent annex command exposes Stop");
     cx.simulate_click(stop.center(), Modifiers::default());
-    sync_store_snapshot(cx, &view);
-    assert_eq!(
-        cx.update(|_, app| view.read(app).state.repos[0].feedback.hook_activity[0].status),
-        GitHookOperationStatus::Cancelling
-    );
+    sync_store_when(cx, &view, "the store to cancel the command", |state| {
+        state.repos[0].feedback.hook_activity[0].status == GitHookOperationStatus::Cancelling
+    });
 }
 
 #[gpui::test]
@@ -496,6 +494,12 @@ fn hook_activity_text_layout_and_selected_fill_across_appearances(cx: &mut gpui:
     repo.feedback_mut().hook_activity.push(operation);
     repo.feedback_mut().hook_activity_rev = 1;
     apply_state(cx, &view, app_state_with_active_repo(repo));
+    // Some time zones have a longer date, which does not fit.
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_timezone_preference(crate::view::date_time::Timezone::Utc, cx)
+        })
+    });
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         for density in [
             crate::appearance::UiDensity::Compact,

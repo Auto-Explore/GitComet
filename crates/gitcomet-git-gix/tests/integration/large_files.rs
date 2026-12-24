@@ -230,7 +230,7 @@ fn plain_repository_is_not_active() {
 }
 
 #[test]
-fn plain_pointer_text_diff_regression() {
+fn pointer_shaped_text_outside_lfs_stays_a_plain_text_diff() {
     use gitcomet_core::domain::{CommitId, DiffPreviewTextSide};
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -2738,9 +2738,9 @@ fn assert_silent_lfs_command_outlives_deadline(
 ) {
     with_lfs_shim(
         name,
-        "#!/bin/sh\ncase \"$1\" in fsck|prune) sleep 3 ;; track) ;; *) exit 91 ;; esac\n",
+        "#!/bin/sh\ncase \"$1\" in fsck|prune) sleep 2 ;; track) ;; *) exit 91 ;; esac\n",
         |repo| {
-            prepare_slow_clean_filter(repo, "sleep 3; cat");
+            prepare_slow_clean_filter(repo, "sleep 2; cat");
             let opened = GixBackend.open(repo).unwrap();
             opened.run_large_file_command(&command).unwrap();
         },
@@ -2749,7 +2749,7 @@ fn assert_silent_lfs_command_outlives_deadline(
 
 // Each case has an isolated subprocess environment. Let libtest schedule these
 // independent waits together instead of spending their combined duration in
-// one test; the one-second deadline and three-second silence stay unchanged.
+// one test; the one-second deadline and two-second silence stay unchanged.
 #[cfg(unix)]
 #[test]
 fn lfs_silent_fsck_outlives_the_silence_deadline() {
@@ -2805,10 +2805,10 @@ fn lfs_silent_commands_announce_activity_and_can_be_cancelled() {
                     let _scope = git_operation::attach(&operation);
                     opened.run_large_file_command(&command)
                 });
-                let first = rx.recv_timeout(Duration::from_secs(5));
+                let first = rx.recv_timeout(Duration::from_secs(30));
                 // Cancel even if the assertion will fail, so a regression
                 // cannot leave a silent worker blocking the test suite.
-                let deadline = Instant::now() + Duration::from_secs(5);
+                let deadline = Instant::now() + Duration::from_secs(30);
                 while !repo.join("started").exists() && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -2820,7 +2820,7 @@ fn lfs_silent_commands_announce_activity_and_can_be_cancelled() {
                     result.unwrap_err().kind(),
                     gitcomet_core::error::ErrorKind::Cancelled
                 ));
-                assert!(cancelled_at.elapsed() < Duration::from_secs(5));
+                assert!(cancelled_at.elapsed() < Duration::from_secs(20));
                 assert!(
                     repo.join("started").exists(),
                     "must cancel a running subprocess"

@@ -288,12 +288,7 @@ fn publish(
                 .update(cx, |model, cx| model.set_state(state, cx))
         });
     });
-    for _ in 0..3 {
-        cx.update(|window, app| {
-            let _ = window.draw(app);
-        });
-        cx.run_until_parked();
-    }
+    cx.run_until_parked();
 }
 
 /// Hands the store's state to the window until `ready` holds for it.
@@ -2460,9 +2455,7 @@ fn hosted_renderer(
 }
 
 #[gpui::test]
-fn image_preview_regression_hosted_panes_zoom_without_changing_window_scale(
-    cx: &mut gpui::TestAppContext,
-) {
+fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::TestAppContext) {
     let (dir, store, view, cx) = open_repository(cx);
     let paths = ["first.png", "second.png"];
     for path in paths {

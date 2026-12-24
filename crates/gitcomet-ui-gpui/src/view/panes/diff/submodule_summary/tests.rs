@@ -111,7 +111,7 @@ fn wait_for_inline_selection(
     expected: Option<usize>,
 ) {
     let store = cx.update(|_window, app| Arc::clone(&view.read(app).store));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         let selected = state.repos[0]
@@ -276,7 +276,7 @@ fn large_submodule_summaries_render_a_bounded_window_and_reuse_their_rows(
                     });
             });
             wait_for_inline_selection(&view, cx, None);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while cx.debug_bounds(anchor_selector).is_none() && std::time::Instant::now() < deadline
             {
                 cx.run_until_parked();

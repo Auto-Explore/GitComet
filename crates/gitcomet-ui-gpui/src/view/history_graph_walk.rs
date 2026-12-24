@@ -781,7 +781,9 @@ mod tests {
     #[test]
     fn transitions_and_restored_checkpoints_match_original_frontier() {
         for width in [1, 8, 64, 512, 5261] {
-            let count = width * 3 + 2200;
+            // Every lane fills after `width` rows; the rest reuses freed lanes
+            // and crosses a checkpoint.
+            let count = width + 2 * width.min(512) + 2200;
             let mut walk = GraphWalk::new(Some((width / 2, 0)));
             let mut original = super::super::oracle::OracleGraphWalk::new(Some(width / 2));
             let mut no_paint = GraphWalk::new(Some((width / 2, 0)));

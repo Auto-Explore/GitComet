@@ -170,7 +170,7 @@ mod tests {
         }
         for _ in 0..2 {
             started_rx
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("remote worker started");
         }
 
@@ -201,7 +201,7 @@ mod tests {
             schedule(&local, &local, &state, &mut repos, sender.clone(), work);
         }
 
-        let first = rx.recv_timeout(Duration::from_secs(5));
+        let first = rx.recv_timeout(Duration::from_secs(30));
         // Always release the blocked pool before assertions (including failure).
         drop(releases);
         let first = first.expect("local tags must finish while network workers are blocked");
@@ -217,7 +217,7 @@ mod tests {
         assert!(matches!(result(first), InternalMsg::TagsLoaded { .. }));
         assert!(matches!(
             result(
-                rx.recv_timeout(Duration::from_secs(5))
+                rx.recv_timeout(Duration::from_secs(30))
                     .expect("remote tags complete after release")
             ),
             InternalMsg::RemoteTagsLoaded { .. },

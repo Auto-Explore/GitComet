@@ -150,8 +150,11 @@ fn deleted_files_annotate_the_lines_of_the_displayed_revision(test_cx: &mut gpui
     });
     let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
     let renderer = hosted_renderer(cx, &pane);
+    // Blame loads on its own and can arrive after the diff.
     settle(cx, &view, &store, "the deleted file and its blame", |cx| {
-        cx.update(|_, app| !pane.is_loading(app))
+        cx.update(|_, app| {
+            !pane.is_loading(app) && renderer.read(app).blame_render_ctx_for_test().is_some()
+        })
     });
     cx.update(|_, app| {
         let lines = renderer.read(app).blame_render_ctx_for_test().unwrap();

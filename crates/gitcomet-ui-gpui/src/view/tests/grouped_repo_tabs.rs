@@ -208,7 +208,7 @@ fn parent_refreshes_share_pending_submodule_reads_across_lists_and_windows(
     for (store, _) in stores {
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         assert!(store.snapshot().repos[3].is_submodule());
     }
@@ -297,7 +297,7 @@ fn restored_tabs_reuse_the_swept_location_for_names(cx: &mut gpui::TestAppContex
     store.dispatch(Msg::RepoTabs(RepoTabsMsg::Locations(vec![location])));
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     cx.update(|app| {
         crate::app::install_app_shortcuts_for_test(app, backend.clone());

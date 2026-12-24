@@ -618,7 +618,7 @@ fn deleting_an_open_workspace_from_settings_closes_its_window(cx: &mut gpui::Tes
     cx.update(|_window, app| {
         main_view.update(app, |view, cx| view.adopt_workspace(workspace, cx));
     });
-    cx.run_until_parked();
+    crate::view::test_support::drain_store_worker(&main_view, cx);
     // A second main window, so the deleted one closes instead of going Home.
     cx.update(|_window, app| crate::app::open_new_empty_window(app));
     cx.update(|_window, app| open_settings_window(app));

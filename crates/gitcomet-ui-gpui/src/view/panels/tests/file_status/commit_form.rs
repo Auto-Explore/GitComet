@@ -562,7 +562,7 @@ fn amend_asks_the_store_for_head_message(cx: &mut gpui::TestAppContext) {
     });
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
 
     assert!(!matches!(

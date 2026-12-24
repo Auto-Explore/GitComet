@@ -76,7 +76,7 @@ fn prepare(
 }
 
 fn wait_for_state(store: &AppStore, ready: impl Fn(&AppState) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !ready(&store.snapshot()) {
         assert!(Instant::now() < deadline, "bootstrap did not settle");
         std::thread::sleep(Duration::from_millis(5));
@@ -86,7 +86,7 @@ fn wait_for_state(store: &AppStore, ready: impl Fn(&AppState) -> bool) {
 fn shutdown(store: &AppStore) {
     store
         .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .expect("store and its effects shut down");
 }
 
@@ -96,7 +96,7 @@ fn flush_feedback_acknowledgments(store: &AppStore) {
     store.dispatch(Msg::SetDefaultTagType(store.snapshot().default_tag_type));
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .expect("feedback acknowledgments are reduced");
 }
 
@@ -196,7 +196,7 @@ fn empty_home_rejects_missing_and_stale_git_then_recovers_after_attachment(
     handoff.complete(other.clone(), &other);
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert!(matches!(
         store.snapshot().git_runtime.availability,
@@ -212,7 +212,7 @@ fn empty_home_rejects_missing_and_stale_git_then_recovers_after_attachment(
     handoff.complete(runtime.clone(), &runtime);
     store_for_assert
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert!(!store_for_assert.snapshot().git_runtime.is_available());
     store_for_assert.dispatch(Msg::SetGitRuntimeState(missing));
@@ -334,14 +334,14 @@ fn git_probe_handoff_attachment_wins_and_late_completion_leaves_recovery_to_view
     handoff.complete(runtime.clone(), &runtime);
     store_for_assert
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert!(!store_for_assert.snapshot().git_runtime.is_available());
     assert_eq!(opens.load(Ordering::SeqCst), 0);
     store_for_assert.dispatch(Msg::SetGitRuntimeState(runtime));
     store_for_assert
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -388,7 +388,7 @@ fn git_probe_handoff_rejects_missing_or_stale_results_and_keeps_restore(
     store.dispatch(Msg::SetGitRuntimeState(another.clone()));
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     handoff.complete(runtime.clone(), &runtime);
     assert!(bootstrap.attach_git_probe_handoff().is_none());
@@ -420,13 +420,13 @@ fn dropping_prepared_window_releases_git_probe_handoff(cx: &mut gpui::TestAppCon
     let worker = bootstrap.begin_git_probe_handoff(&store).unwrap();
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .expect("store initialization and bootstrap settings are reduced");
     drop(store);
     assert!(worker.upgrade().is_some());
     drop(bootstrap);
     assert!(worker.upgrade().is_none());
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while backend_lifetime.upgrade().is_some() {
         assert!(
             Instant::now() < deadline,
@@ -553,7 +553,7 @@ fn coalesced_bootstrap_runtime_does_not_reload_but_later_git_recovery_does(
     });
     store_for_assert
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert_eq!(
         store_for_assert.snapshot().repos[0]
@@ -574,7 +574,7 @@ fn coalesced_bootstrap_runtime_does_not_reload_but_later_git_recovery_does(
     });
     store_for_assert
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert!(
         store_for_assert.snapshot().repos[0]
@@ -805,7 +805,7 @@ fn unsettled_git_recovers_and_a_coalesced_failure_clears_loading(cx: &mut gpui::
     ));
     store_for_assert
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .expect("runtime recovery is reduced");
     cx.update(|_, app| {
         view.update(app, |view, cx| {

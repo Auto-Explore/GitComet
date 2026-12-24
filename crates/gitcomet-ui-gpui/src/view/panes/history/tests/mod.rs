@@ -204,11 +204,8 @@ fn wait_until(
     description: &str,
     ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        cx.update(|window, app| {
-            let _ = window.draw(app);
-        });
         cx.run_until_parked();
         if ready(cx) {
             return;
@@ -216,6 +213,8 @@ fn wait_until(
         if Instant::now() >= deadline {
             panic!("timed out waiting for {description}");
         }
+        // It may take another frame, such as one after a scroll.
+        crate::view::test_support::redraw(cx);
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -223,11 +222,10 @@ fn wait_until(
 /// The test runtime has no live store poller, so the view only sees what the
 /// reducer did once a test pulls the store's snapshot into it.
 fn sync_view_with_store(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
-    cx.update(|window, app| {
+    cx.update(|_, app| {
         view.update(app, |this, cx| {
             crate::view::test_support::sync_store_snapshot(this, cx);
         });
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
@@ -265,7 +263,6 @@ fn set_history_view_state_for_tests(
             cx.notify();
         });
         window.refresh();
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
@@ -281,7 +278,6 @@ fn ensure_history_cache_for_tests(
         let history_view = main_pane.read(app).history_view.clone();
         history_view.update(app, |history, cx| history.ensure_history_cache(cx));
         window.refresh();
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }

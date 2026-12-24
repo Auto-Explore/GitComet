@@ -22,7 +22,7 @@ fn await_close_fixture(
     description: &str,
     ready: impl Fn(&GitCometView, &gpui::App) -> bool,
 ) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         cx.update(|_, app| {
             view.update(app, |view, cx| {

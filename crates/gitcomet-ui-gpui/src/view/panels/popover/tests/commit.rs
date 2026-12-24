@@ -707,18 +707,12 @@ fn the_palettes_commit_in_a_submodule_tab_is_recorded_in_its_parent(cx: &mut gpu
     let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
 
     submit_palette_commit(&view, cx, child_id, "ship it");
-    drain_and_sync_store(&view, cx);
 
     // The test backend fails every commit, so a linked commit's plan ends
     // with this notice: the commit was sent to be recorded in the parent.
-    let notices: Vec<String> = store
-        .snapshot()
-        .notifications
-        .iter()
-        .map(|notice| notice.message.clone())
-        .collect();
-    assert!(
-        notices.contains(&"Nothing was recorded in app because the commit in lib failed.".into()),
-        "{notices:?}"
-    );
+    super::branch::wait_until("the notice that the parent records nothing", || {
+        store.snapshot().notifications.iter().any(|notice| {
+            notice.message == "Nothing was recorded in app because the commit in lib failed."
+        })
+    });
 }

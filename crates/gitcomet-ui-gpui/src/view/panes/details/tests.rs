@@ -48,7 +48,7 @@ fn submodule_status_updates_refresh_the_file_icons() {
 }
 
 #[test]
-fn indexed_regression_details_fingerprint_tracks_comparison_metadata() {
+fn indexed_details_fingerprint_tracks_comparison_metadata() {
     let mut state = AppState {
         active_repo: Some(RepoId(1)),
         repos: vec![repo_state(RepoId(1), "/tmp/indexed-comparison")],

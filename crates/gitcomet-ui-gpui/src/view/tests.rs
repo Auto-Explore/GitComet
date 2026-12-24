@@ -90,7 +90,7 @@ fn pump_until(
     mut ready: impl FnMut(&mut gpui::VisualTestContext) -> bool,
 ) {
     let _timer = FixtureTimer::new("ui-wait", description);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready(cx) {
             return;
@@ -113,7 +113,7 @@ fn pump_until(
 
 fn wait_until(description: &str, ready: impl Fn() -> bool) {
     let _timer = FixtureTimer::new("ui-wait", description);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready() {
             return;
@@ -194,7 +194,6 @@ fn sync_view_snapshot(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitC
     cx.update(|_window, app| {
         view.update(app, |this, cx| test_support::sync_store_snapshot(this, cx));
     });
-    test_support::redraw(cx);
 }
 
 fn focus_detached_window_focus(cx: &mut gpui::VisualTestContext) {

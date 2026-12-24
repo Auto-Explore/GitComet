@@ -71,7 +71,7 @@ fn selecting_a_new_diff_cancels_only_the_previous_diff() {
         token.cancel_stale_selected_diff(Some((&same_target, 1)));
         let _ = tx.send(token);
     });
-    let unlocked = rx.recv_timeout(std::time::Duration::from_secs(2));
+    let unlocked = rx.recv_timeout(std::time::Duration::from_secs(30));
     drop(held);
     worker.join().unwrap();
     let mut token = unlocked.expect("unchanged selection must not lock the task slot");

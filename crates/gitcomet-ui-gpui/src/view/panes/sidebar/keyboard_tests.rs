@@ -23,7 +23,6 @@ fn keyboard_fixture() -> Arc<AppState> {
 
 fn press(cx: &mut gpui::VisualTestContext, keys: &str) {
     cx.simulate_keystrokes(keys);
-    test_support::redraw(cx);
 }
 
 fn focus_sidebar(cx: &mut gpui::VisualTestContext, pane: &Entity<SidebarPaneView>) {
@@ -263,7 +262,7 @@ fn locate_active_worktree_reveals_a_filtered_detached_checkout_and_moves_keyboar
     assert!(!has_details(&pane, cx, ix));
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     let snapshot = store.snapshot();
     let log = &snapshot.repos[0].history_state;
@@ -327,7 +326,7 @@ fn arrows_reach_the_six_sections_and_space_toggles_each_item_without_revealing_i
     }
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(2))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     let snapshot = store.snapshot();
     let history = &snapshot.repos[0].history_state;
@@ -491,14 +490,14 @@ fn navigation_continues_from_the_clicked_stash_and_enter_focuses_its_commit(
     focus_rect(cx, second_ix);
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     let revision = store.snapshot().repos[0].diff_state.diff_state_rev;
     press(cx, "enter");
     assert!(revealed(&store, &CommitId("c0ffee1".into())));
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     assert_eq!(
         store.snapshot().repos[0].diff_state.diff_state_rev,
@@ -676,7 +675,7 @@ fn enter_reveals_worktrees_both_branch_kinds_and_tags_without_opening_details(
         press(cx, "enter");
         store
             .barrier_for_test()
-            .recv_timeout(std::time::Duration::from_secs(3))
+            .recv_timeout(std::time::Duration::from_secs(30))
             .unwrap();
         let state = store.snapshot();
         assert_eq!(
@@ -933,7 +932,7 @@ fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool, locat
     }
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     assert_eq!(
         store.snapshot().repos[0].diff_state.diff_state_rev,
@@ -1034,7 +1033,7 @@ fn sync_submodule_open(
 ) {
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     test_support::redraw_from_store(view, cx);
 }
@@ -1181,7 +1180,7 @@ fn enter_leaves_an_unloaded_submodule_and_the_sidebar_focus_alone(cx: &mut gpui:
     press(cx, "enter");
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     let after = store.snapshot();
     assert_eq!(before.active_repo, after.active_repo);
@@ -1277,7 +1276,7 @@ fn a_selection_after_submodule_enter_wins_while_the_tab_is_loading(cx: &mut gpui
     });
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     let mut next = (*store.snapshot()).clone();
     next.repos[1].open = Loadable::Ready(());
@@ -1336,7 +1335,7 @@ fn a_new_submodule_tab_reserves_the_child_and_drops_the_jump_if_open_fails(
     });
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     let mut state = (*store.snapshot()).clone();
     state.repos.truncate(1);

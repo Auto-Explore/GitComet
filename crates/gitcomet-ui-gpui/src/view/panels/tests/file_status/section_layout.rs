@@ -184,7 +184,7 @@ fn refresh_click_that_focuses_the_window_refreshes_once(cx: &mut gpui::TestAppCo
 
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     assert_eq!(store.snapshot().repos[0].worktree_change_rev, refreshes + 1);
     assert_eq!(refresh_toasts(cx, &view), 1);

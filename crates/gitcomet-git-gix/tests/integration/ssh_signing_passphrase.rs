@@ -703,14 +703,12 @@ fn reword_continue_keeps_a_later_signing_challenge_after_making_progress() {
     let quoted_key = gitcomet_core::text_utils::shell_single_quote(
         &second_key.to_string_lossy().replace('\\', "/"),
     );
-    fs::write(&signer, format!(
-        "#!/bin/sh\ncount_file=$(git rev-parse --git-path signing-attempt)\ncount=0\nif [ -f \"$count_file\" ]; then count=$(cat \"$count_file\"); fi\ncount=$((count + 1))\nprintf '%s' \"$count\" >\"$count_file\"\nif [ \"$count\" -lt 3 ]; then exec ssh-keygen \"$@\"; fi\nfor arg in \"$@\"; do input=$arg; done\nexec ssh-keygen -Y sign -n git -f {quoted_key} \"$input\"\n"
-    )).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&signer, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gitcomet_core::test_support::script::write_executable(
+        &signer,
+        &format!(
+            "#!/bin/sh\ncount_file=$(git rev-parse --git-path signing-attempt)\ncount=0\nif [ -f \"$count_file\" ]; then count=$(cat \"$count_file\"); fi\ncount=$((count + 1))\nprintf '%s' \"$count\" >\"$count_file\"\nif [ \"$count\" -lt 3 ]; then exec ssh-keygen \"$@\"; fi\nfor arg in \"$@\"; do input=$arg; done\nexec ssh-keygen -Y sign -n git -f {quoted_key} \"$input\"\n"
+        ),
+    );
     run_git(
         &repo,
         &[

@@ -14,7 +14,7 @@ fn wait_for_store(
     description: &str,
     ready: impl Fn(&AppState) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         // GPUI can be idle while the store's separate worker is still running.
         cx.run_until_parked();

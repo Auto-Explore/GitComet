@@ -163,7 +163,7 @@ fn repo_tab_tracking_takes_the_status_slot_without_narrowing_the_name(
     );
     store_for_assert
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     let closed = store_for_assert.snapshot();
     assert!(

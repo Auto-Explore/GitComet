@@ -1425,32 +1425,24 @@ fn pull_from_remote_branch_merges_it_into_the_checked_out_branch(cx: &mut gpui::
     let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
     store.disable_repo_monitors_for_test();
     store.dispatch(Msg::OpenRepo(work.clone()));
-    super::branch::wait_until("origin/dev to load in the store", || {
-        store.snapshot().repos.iter().any(|repo| {
+    // The picker lists a branch once its remote has loaded too.
+    let loaded = |state: &AppState| {
+        state.repos.iter().any(|repo| {
             repo.remote_branch("origin", "dev").is_some()
+                && repo.remotes.ready().is_some()
                 && repo.status.ready().is_some()
                 && repo.head_branch.ready().is_some()
                 && repo.branches.ready().is_some()
         })
+    };
+    super::branch::wait_until("origin/dev to load in the store", || {
+        loaded(&store.snapshot())
     });
-    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let (view, cx) = GitCometView::open_test_window(cx, store.clone(), events);
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     super::branch::wait_until("origin/dev to reach the view", || {
         cx.run_until_parked();
-        cx.update(|_window, app| {
-            view.read(app)
-                .popover_host
-                .read(app)
-                .state
-                .repos
-                .iter()
-                .any(|repo| {
-                    repo.remote_branch("origin", "dev").is_some()
-                        && repo.status.ready().is_some()
-                        && repo.head_branch.ready().is_some()
-                        && repo.branches.ready().is_some()
-                })
-        })
+        cx.update(|_window, app| loaded(&view.read(app).popover_host.read(app).state))
     });
 
     let action = cx.update(|_window, app| {
@@ -1488,10 +1480,17 @@ fn pull_from_remote_branch_merges_it_into_the_checked_out_branch(cx: &mut gpui::
     set_pull_query(&view, cx, "dev");
     simulate_key_press(cx, "enter");
 
-    super::branch::wait_until("origin/dev to merge into main", || {
+    super::branch::wait_until("the pull to finish", || {
         cx.run_until_parked();
-        git(&work, &["log", "--format=%s", "main"]).starts_with(b"dev work\n")
+        !store.snapshot().repos[0].feedback.command_log.is_empty()
     });
+    let pull = store.snapshot().repos[0]
+        .feedback
+        .command_log
+        .last()
+        .cloned();
+    assert!(pull.as_ref().is_some_and(|entry| entry.ok), "{pull:?}");
+    assert!(git(&work, &["log", "--format=%s", "main"]).starts_with(b"dev work\n"));
     assert_eq!(
         git(&work, &["rev-parse", "--abbrev-ref", "HEAD"]),
         b"main\n"

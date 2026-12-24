@@ -27,9 +27,11 @@ fn mergetool(
         focused_mergetool_exit_code: Some(exit_code),
         ..GitCometViewConfig::default()
     };
-    cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.add_window_view(|window, cx| {
         GitCometView::new_with_config(store, events, config, window, cx)
-    })
+    });
+    test_support::drain_store_worker(&view, cx);
+    (view, cx)
 }
 
 fn install_example_registry(cx: &mut gpui::TestAppContext) {
@@ -57,7 +59,7 @@ fn focused(
         },
         ..AppState::test_default()
     }));
-    cx.add_window_view(|window, cx| GitCometView::new_with_config(store, events, GitCometViewConfig {
+    let (view, cx) = cx.add_window_view(|window, cx| GitCometView::new_with_config(store, events, GitCometViewConfig {
         view_mode: GitCometViewMode::FocusedDiff,
         focused_diff: Some(crate::FocusedDiffConfig {
             label_left: "before".into(), label_right: "after".into(), display_path: Some("example.rs".into()),
@@ -65,7 +67,9 @@ fn focused(
         }),
         workspace: WorkspaceBootstrap::Empty,
         ..Default::default()
-    }, window, cx))
+    }, window, cx));
+    test_support::drain_store_worker(&view, cx);
+    (view, cx)
 }
 
 #[gpui::test]

@@ -31,7 +31,7 @@ fn lost_boundary_events_are_reconciled(error: bool) {
     // A refresh alone cannot pass: the callback must admit the next real edit
     // using a reconciled policy, and the monitor must refresh for that edit.
     fs::write(&boundary, "later in-place edit").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match callback_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(MonitorMsg::Event(Ok(event))) if event.paths.contains(&boundary) => {

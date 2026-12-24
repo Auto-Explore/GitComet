@@ -8,19 +8,6 @@ use gitcomet_core::text_format::{
 };
 use std::path::PathBuf;
 
-fn unique_workdir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_{label}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
 const FILE: &str = "menu.txt";
 
 /// A repo showing `FILE` from the working tree as a full-content view.
@@ -650,6 +637,9 @@ fn auto_save_close_waits_only_for_dispatched_writes(cx: &mut gpui::TestAppContex
                 ),
                 true,
             );
+            // Busy with the edit, the store would put the close off.
+            let store = cx.update(|_, app| view.read(app).store.clone());
+            let paused = store.pause_worker_for_test();
             cx.update(|window, app| {
                 view.update(app, |view, cx| {
                     view.diff_renderer.update(cx, |pane, cx| {
@@ -692,6 +682,7 @@ fn auto_save_close_waits_only_for_dispatched_writes(cx: &mut gpui::TestAppContex
                     }
                 });
             });
+            drop(paused);
             if writable {
                 // The queued write lands in the file's own encoding.
                 finish_editor_saves(&view, cx);

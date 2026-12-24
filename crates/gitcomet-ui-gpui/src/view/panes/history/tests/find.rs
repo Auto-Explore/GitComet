@@ -136,7 +136,6 @@ pub(super) fn history_view(
 fn draw_and_park(cx: &mut gpui::VisualTestContext) {
     cx.update(|window, app| {
         window.simulate_next_frame(app);
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
@@ -237,7 +236,8 @@ fn wait_for_selection(
     });
 }
 
-/// Lets any queued store dispatches land, then checks the selection held.
+/// Lets the store handle what was dispatched and the view answer it, then
+/// checks the selection held.
 fn assert_selection_settles_on(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<GitCometView>,
@@ -245,11 +245,14 @@ fn assert_selection_settles_on(
     expected: Option<&str>,
     context: &str,
 ) {
-    for _ in 0..15 {
-        std::thread::sleep(Duration::from_millis(10));
+    for _ in 0..3 {
+        store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the store handles every message");
         sync_view_with_store(cx, view);
-        assert_eq!(store_selected(store).as_deref(), expected, "{context}");
     }
+    assert_eq!(store_selected(store).as_deref(), expected, "{context}");
     assert_eq!(view_selected(cx, view).as_deref(), expected, "{context}");
 }
 
@@ -2833,7 +2836,8 @@ fn indexed_history_find_jump_during_render_requests_another_frame(cx: &mut gpui:
         result: Ok(scan_chunk(&store, &[FAR_FIX_ROW], true)),
     }));
     // Wait for the store without drawing. The next draw performs the jump.
-    for _ in 0..100 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         if store_find(&store).done {
             break;
         }

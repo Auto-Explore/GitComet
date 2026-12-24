@@ -95,11 +95,10 @@ fn git_difftool_never_passes_the_worktree_as_a_merge_output() {
 #[cfg(unix)]
 #[test]
 fn repo_can_select_a_builtin_with_a_trusted_path_and_git_arguments() {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = difftool_repo();
     let root = dir.path();
     let record = root.join("my kdiff3");
-    fs::write(
+    gitcomet_core::test_support::script::write_executable(
         &record,
         r#"#!/bin/sh
 printf '%s\n' "$@" > arguments
@@ -107,9 +106,7 @@ cat "$5" "$6" > result
 echo 'org.kde.kdiff3: Diff: A <-> B' >&2
 exit 1
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&record, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     run_git(root, &["config", "diff.tool", "kdiff3"]);
     let repo = open_test_repo_with_trusted_config(
         root,

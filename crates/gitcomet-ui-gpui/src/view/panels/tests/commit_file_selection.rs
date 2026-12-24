@@ -393,7 +393,7 @@ fn commit_file_click_opens_a_renamed_file_from_its_old_path(cx: &mut gpui::TestA
         gpui::Modifiers::default(),
     );
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let target = loop {
         let target = cx.update(|_window, app| {
             view.read(app).store.snapshot().repos[0]
@@ -515,7 +515,8 @@ fn first_row_follow_filtered(
     });
     push(cx, true);
     let mut followed = None;
-    for _ in 0..300 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });

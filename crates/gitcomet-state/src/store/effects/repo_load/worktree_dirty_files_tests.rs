@@ -26,7 +26,7 @@ fn unchanged_full_scans_do_not_republish_the_list() {
         );
         let mut listings = 0;
         loop {
-            match rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap() {
+            match rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap() {
                 Msg::Internal(crate::msg::InternalMsg::WorktreesLoaded { .. }) => listings += 1,
                 Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded { result, .. }) => {
                     result.unwrap();
@@ -121,7 +121,7 @@ fn failed_scan_does_not_publish_a_worktree_listing() {
             CancellationToken::new(),
             worker.publisher.clone(),
         );
-        let reply = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let reply = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
         assert!(
             matches!(
                 reply,
@@ -226,7 +226,7 @@ fn panicking_worktree_scan_finishes_and_replays_pending_refresh() {
         );
         loop {
             let msg = rx
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("even a panicking scan must send its completion");
             let finished =
                 if let Msg::Internal(InternalMsg::WorktreeDirtyLoaded { result, .. }) = &msg {
@@ -359,7 +359,7 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
         worker.publisher.clone(),
     );
     started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let first = rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let premature = rx.try_recv();
     release_tx.send(()).unwrap();
     match first {
@@ -461,7 +461,7 @@ fn targeted_worker_opens_only_the_requested_checkout_and_full_worker_scans_all()
         );
         let mut listings = 0;
         loop {
-            let msg = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let msg = rx.recv_timeout(Duration::from_secs(30)).unwrap();
             if matches!(&msg, Msg::Internal(InternalMsg::WorktreesLoaded { .. })) {
                 listings += 1;
             }

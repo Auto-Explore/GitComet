@@ -1773,7 +1773,7 @@ fn files_follow_toggle_reaches_the_global_store_setting(cx: &mut gpui::TestAppCo
     cx.run_until_parked();
 
     // GPUI parking only drains its executor; the store has a separate worker.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while store
         .snapshot()
         .file_browser_settings

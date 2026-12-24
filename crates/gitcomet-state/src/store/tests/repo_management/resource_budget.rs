@@ -739,7 +739,6 @@ fn stale_exhaustion_does_not_reopen_or_evict_a_newer_runtime() {
 #[test]
 fn a_push_finishing_after_its_tab_goes_cold_parks_without_failing_its_refresh() {
     use super::super::worktree_redirect::{open_repo_and_wait, wait_until};
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_path_buf());
     let remote = root.join("remote.git");
@@ -773,15 +772,13 @@ fn a_push_finishing_after_its_tab_goes_cold_parks_without_failing_its_refresh() 
     std::fs::create_dir(&hooks).unwrap();
     let release = root.join("release");
     let hook = hooks.join("pre-push");
-    std::fs::write(
+    gitcomet_core::test_support::script::write_executable(
         &hook,
-        format!(
+        &format!(
             "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\n",
             release.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     super::super::run_git(
         pushing,
         &["config", "core.hooksPath", hooks.to_str().unwrap()],

@@ -737,7 +737,7 @@ fn clicking_a_local_markdown_link_offers_open_in_gitcomet(cx: &mut gpui::TestApp
         std::path::PathBuf::from("docs/other.md"),
         gitcomet_core::domain::DiffArea::Unstaged,
     );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let navigated = cx.update(|_window, app| {
             let snapshot = view.read(app).store.snapshot();
@@ -877,7 +877,7 @@ fn ctrl_clicking_a_local_link_opens_the_file_without_a_menu(cx: &mut gpui::TestA
         std::path::PathBuf::from("docs/other.md"),
         gitcomet_core::domain::DiffArea::Unstaged,
     );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let navigated = cx.update(|_window, app| {
             let snapshot = view.read(app).store.snapshot();

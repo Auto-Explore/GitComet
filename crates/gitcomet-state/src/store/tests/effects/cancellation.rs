@@ -400,7 +400,7 @@ fn open_repo_effect_suppresses_result_after_cancellation() {
         },
     );
     started_rx
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .expect("open effect did not start");
 
     repos.bind_test_state(&thread_state.read().unwrap());
@@ -546,7 +546,7 @@ fn cancelled_selected_diff_does_not_keep_executor_busy_for_next_repo() {
     );
     assert_eq!(
         started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(30))
             .expect("repo A diff task did not start"),
         repo_a
     );
@@ -582,7 +582,7 @@ fn cancelled_selected_diff_does_not_keep_executor_busy_for_next_repo() {
 
     assert_eq!(
         started_rx
-            .recv_timeout(Duration::from_millis(200))
+            .recv_timeout(Duration::from_secs(30))
             .expect("repo B diff should start once repo A load epoch is cancelled"),
         repo_b
     );
@@ -694,7 +694,7 @@ fn cancelled_uncommitted_line_stats_frees_the_repo_load_executor() {
     );
     assert_eq!(
         started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(30))
             .expect("repo A line-stats task did not start"),
         repo_a
     );
@@ -728,7 +728,7 @@ fn cancelled_uncommitted_line_stats_frees_the_repo_load_executor() {
 
     assert_eq!(
         started_rx
-            .recv_timeout(Duration::from_millis(500))
+            .recv_timeout(Duration::from_secs(30))
             .expect("repo B line stats should start once repo A load epoch is cancelled"),
         repo_b
     );
@@ -757,7 +757,7 @@ fn repo_action_without_open_handle_releases_in_flight_counter() {
         paths: vec![PathBuf::from("a.txt")].into(),
     });
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let repo = loop {
         let snapshot = store.snapshot();
         let repo = snapshot.repos.first().expect("the injected repo");

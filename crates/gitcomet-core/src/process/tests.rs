@@ -76,9 +76,6 @@ fn a_locale_without_utf8_gets_a_utf8_charset_and_keeps_everything_else() {
     );
 }
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt as _;
-
 struct GitRuntimePreferenceResetGuard {
     original: GitExecutablePreference,
 }
@@ -248,35 +245,6 @@ fn create_git_probe_script(
 }
 
 #[cfg(unix)]
-fn write_executable_script(script_path: &Path, script: &str) {
-    // A concurrent test can fork while fs::write holds the script open,
-    // inheriting the writable fd until exec even though it is CLOEXEC.
-    // Probing the script in that window fails with ETXTBSY. Write in a
-    // child instead so the test runner never owns that writable fd, and
-    // wait for the writer to exit before making the script executable.
-    // https://github.com/rust-lang/rust/issues/114554
-    let output = Command::new("/bin/sh")
-        .args([
-            "-c",
-            "umask 077; printf '%s' \"$2\" > \"$1\"",
-            "write-git-fixture",
-        ])
-        .arg(script_path)
-        .arg(script)
-        .output()
-        .expect("run git fixture writer");
-    assert!(
-        output.status.success(),
-        "write git fixture {} failed ({}): {}",
-        script_path.display(),
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    fs::set_permissions(script_path, fs::Permissions::from_mode(0o700))
-        .expect("set git fixture permissions");
-}
-
-#[cfg(unix)]
 fn write_git_probe_script(
     script_path: &Path,
     stdout: &str,
@@ -296,7 +264,7 @@ fn write_git_probe_script(
     }
     script.push_str(&format!("exit {exit_code}\n"));
 
-    write_executable_script(script_path, &script);
+    crate::test_support::script::write_executable(script_path, &script);
 }
 
 #[cfg(windows)]
@@ -564,8 +532,8 @@ fn custom_git_can_resolve_sibling_helper_from_path() {
     let git = dir.path().join("git");
     let gpg = dir.path().join("gpg");
 
-    write_executable_script(&git, "#!/bin/sh\ngpg --version\n");
-    write_executable_script(&gpg, "#!/bin/sh\nprintf 'sibling gpg 1.0\\n'\n");
+    crate::test_support::script::write_executable(&git, "#!/bin/sh\ngpg --version\n");
+    crate::test_support::script::write_executable(&gpg, "#!/bin/sh\nprintf 'sibling gpg 1.0\\n'\n");
 
     let _restore = GitRuntimePreferenceResetGuard::install(GitExecutablePreference::Custom(git));
 

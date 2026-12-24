@@ -364,7 +364,7 @@ mod tests {
         assert!(errors.is_empty());
         // A new stream can still report fixture creation. Establish a positive
         // readiness observation; it is not a fence for delayed native events.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             assert!(std::time::Instant::now() < deadline, "no readiness event");
             std::fs::write(&source, "readiness edit").unwrap();
@@ -400,7 +400,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel::<notify::Result<Event>>();
         let (_watcher, errors) = FsEventsWatcher::new(vec![(root, Vec::new())], tx);
         assert!(errors.is_empty(), "{errors:?}");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             assert!(std::time::Instant::now() < deadline, "no source event");
             std::fs::write(&source, "source edit").unwrap();

@@ -1,16 +1,6 @@
 use super::*;
 
 #[gpui::test]
-fn text_input_constructs_without_panicking(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        cx.open_window(Default::default(), |_, cx| {
-            components::TextInput::single_line("Commit message", cx)
-        })
-        .unwrap();
-    });
-}
-
-#[gpui::test]
 fn text_input_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(TextInputHostView::new);
 
@@ -1015,7 +1005,7 @@ fn text_input_supports_up_down_with_sticky_column(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
-fn text_input_supports_shift_up_down_selection(cx: &mut gpui::TestAppContext) {
+fn text_input_select_up_and_down_extend_the_selection_by_a_line(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(SmokeView::new);
 
     cx.update(|window, app| {

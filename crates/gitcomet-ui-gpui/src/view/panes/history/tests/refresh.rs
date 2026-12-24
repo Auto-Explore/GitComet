@@ -48,6 +48,14 @@ pub(in super::super) fn mount(
                 && history.history_scroll.0.borrow().last_item_size.is_some()
         })
     });
+    // The first frames ask for the sidebar's data, whose loads fail here. The
+    // worker sends itself each failure, which the second barrier covers.
+    for _ in 0..2 {
+        store_for_test
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap();
+    }
     (view, cx, state, store_for_test)
 }
 
@@ -244,7 +252,7 @@ fn pagination_uses_the_laid_out_viewport(cx: &mut gpui::TestAppContext) {
             });
             store
                 .barrier_for_test()
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(Duration::from_secs(30))
                 .unwrap();
             assert_eq!(store.snapshot().repos[0].loads_in_flight, before);
             div()
@@ -253,7 +261,7 @@ fn pagination_uses_the_laid_out_viewport(cx: &mut gpui::TestAppContext) {
     scroll(cx, &view, None);
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert_ne!(store.snapshot().repos[0].loads_in_flight, before);
 }
@@ -820,7 +828,7 @@ fn revealing_the_current_worktrees_changes_cancels_an_older_branch_jump(
     });
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     let mut next = (*store.snapshot()).clone();
     let log = &mut next.repos[0].history_state;
@@ -840,7 +848,7 @@ fn revealing_the_current_worktrees_changes_cancels_an_older_branch_jump(
     crate::view::test_support::redraw(cx);
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert_eq!(
         history_primary_selection(&store.snapshot().repos[0]),
@@ -1038,7 +1046,7 @@ fn an_author_filtered_worktree_waits_for_the_branch_table_before_changing_scope(
     });
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert_eq!(
         store.snapshot().repos[0].history_state.history_scope,
@@ -1128,7 +1136,7 @@ fn reveal_author_filtered_tip(cx: &mut gpui::TestAppContext, indexed: bool) {
         });
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         assert_eq!(
             store.snapshot().repos[0]
@@ -2235,9 +2243,7 @@ fn assert_releasing_the_inactive_tab_drops_its_graph(
 }
 
 #[gpui::test]
-fn indexed_regression_displayed_rows_remain_selectable_during_range_handoff(
-    cx: &mut gpui::TestAppContext,
-) {
+fn indexed_displayed_rows_remain_selectable_during_range_handoff(cx: &mut gpui::TestAppContext) {
     let (index, commits) = indexed_fixture(500);
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..200].to_vec(), None)));
     install_index(&mut state, index.clone());
@@ -2246,7 +2252,8 @@ fn indexed_regression_displayed_rows_remain_selectable_during_range_handoff(
     wait_until(cx, "indexed viewport", |cx| {
         cx.debug_bounds("indexed_history_viewport").is_some()
     });
-    cx.run_until_parked();
+    // The store has to know which index is shown before it is replaced.
+    crate::view::test_support::drain_store_worker(&view, cx);
 
     // The replacement supplies ranges while the existing presentation is still visible.
     let mut state = (*store.snapshot()).clone();
@@ -2283,7 +2290,7 @@ fn indexed_regression_displayed_rows_remain_selectable_during_range_handoff(
 }
 
 #[gpui::test]
-fn indexed_regression_unanchored_worktree_arrow_preserves_selection_and_viewport(
+fn indexed_unanchored_worktree_arrow_preserves_selection_and_viewport(
     cx: &mut gpui::TestAppContext,
 ) {
     let (index, commits) = indexed_fixture(500);
@@ -2346,7 +2353,7 @@ fn indexed_regression_unanchored_worktree_arrow_preserves_selection_and_viewport
 }
 
 #[gpui::test]
-fn indexed_regression_stash_label_preserves_listed_message_and_summary_fallback(
+fn indexed_stash_label_preserves_listed_message_and_summary_fallback(
     cx: &mut gpui::TestAppContext,
 ) {
     let (index, mut commits) = indexed_fixture(10);

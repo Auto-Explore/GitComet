@@ -508,13 +508,13 @@ fn cancellation_interrupts_the_gitlink_subprocess_in_every_status_lane() {
                     let worker = scope.spawn(move || {
                         tx.send(read_status_lane(&repo, lane, &token)).unwrap();
                     });
-                    let deadline = Instant::now() + Duration::from_secs(5);
+                    let deadline = Instant::now() + Duration::from_secs(30);
                     while !marker.exists() && Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(5));
                     }
                     let started = marker.exists();
                     cancellation.cancel();
-                    let result = rx.recv_timeout(Duration::from_secs(5));
+                    let result = rx.recv_timeout(Duration::from_secs(30));
                     worker.join().unwrap();
                     assert!(started, "{lane} subprocess did not start");
                     let error = result

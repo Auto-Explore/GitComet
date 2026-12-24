@@ -21,19 +21,10 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 pub(super) fn write_failing_hook(hooks: &Path, name: &str) {
     fs::create_dir_all(hooks).expect("create hooks directory");
-    let path = hooks.join(name);
-    fs::write(
-        &path,
-        format!("#!/bin/sh\necho \"{name} refused\" >&2\nexit 1\n"),
-    )
-    .expect("write hook");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut permissions = fs::metadata(&path).expect("hook metadata").permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&path, permissions).expect("make hook executable");
-    }
+    gitcomet_core::test_support::script::write_executable(
+        &hooks.join(name),
+        &format!("#!/bin/sh\necho \"{name} refused\" >&2\nexit 1\n"),
+    );
 }
 
 struct Fixture {
@@ -1071,8 +1062,6 @@ exec git "$@"
 #[cfg(unix)]
 #[test]
 fn push_after_commit_without_hooks_publishes_the_uploaded_commit_when_the_branch_moves() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     if !git_lfs_available() {
         return;
     }
@@ -1088,9 +1077,9 @@ fn push_after_commit_without_hooks_publishes_the_uploaded_commit_when_the_branch
         let (committed, _remote_object) = commit_lfs_asset(&fixture, &repo);
         // A transfer agent that commits on the branch while it "uploads".
         let agent = fixture.work.parent().unwrap().join("moving-agent.sh");
-        fs::write(
+        gitcomet_core::test_support::script::write_executable(
             &agent,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 while IFS= read -r line; do
   case "$line" in
@@ -1105,9 +1094,7 @@ done
 "#,
                 work = fixture.work.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         git(
             &fixture.work,
             &[
