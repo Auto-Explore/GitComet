@@ -2,7 +2,7 @@
 //! where it changes the bytes the file view would otherwise show.
 
 use super::{
-    cached_preview_blob_matches, copy_and_hash, copy_git_stdout_to_temp_file,
+    cached_preview_blob_matches, copy_and_hash, copy_git_stdout_to_temp_file, preview_cache_dir,
     worktree_git_cache_files_match,
 };
 use crate::repo::{GixRepo, TEMP_FILE_MEMO_LIMIT};
@@ -136,8 +136,7 @@ impl GixRepo {
             .arg(format!("alias.{TEXTCONV_ALIAS}=!{}", conversion.command))
             .arg(TEXTCONV_ALIAS)
             .arg(path);
-        let mut file =
-            tempfile::NamedTempFile::new_in(std::env::temp_dir()).map_err(Error::from)?;
+        let mut file = tempfile::NamedTempFile::new_in(preview_cache_dir()?)?;
         let mut content = FxHasher::default();
         let copying = cancellation.clone();
         let (mut file, content) = run_git_parsed_stdout_cancellable(
