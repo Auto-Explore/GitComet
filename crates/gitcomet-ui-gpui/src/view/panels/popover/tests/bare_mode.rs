@@ -467,3 +467,73 @@ fn a_stale_checkout_menu_and_keyboard_prompt_cannot_start_checkout_in_bare_mode(
         })
     });
 }
+
+/// Moving a branch to its upstream needs no files; merging into it does.
+#[gpui::test]
+fn a_bare_repository_offers_only_the_fast_forward_of_a_drop(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{Branch, RemoteBranch, Upstream};
+    let mut bare = state(RepositoryMode::Bare);
+    let repo = &mut Arc::make_mut(&mut bare).repos[0];
+    repo.head_branch = Loadable::Ready("main".into());
+    let main = Branch {
+        name: "main".into(),
+        target: CommitId("a".into()),
+        upstream: Some(Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        }),
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    };
+    let free = Branch {
+        name: "free".into(),
+        upstream: None,
+        ..main.clone()
+    };
+    repo.branches = Loadable::Ready(Arc::new(vec![main, free]));
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
+        remote: "origin".into(),
+        name: "main".into(),
+        target: CommitId("b".into()),
+    }]));
+    let menus = ["main", "free"].map(|target| {
+        PopoverKind::BranchDropMenu(BranchDrop {
+            repo_id: RepoId(1),
+            source: BranchMenuTarget::remote("origin", "main"),
+            target: BranchMenuTarget::local(target),
+        })
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let [main, free] = cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            host.state = bare;
+            let entry = |item: &ContextMenuItem| match item {
+                ContextMenuItem::Entry {
+                    label,
+                    disabled_reason,
+                    ..
+                } => Some((label.to_string(), disabled_reason.clone())),
+                _ => None,
+            };
+            menus.map(|menu| {
+                let model = host.context_menu_model(&menu, cx).unwrap();
+                model.items.iter().filter_map(entry).collect::<Vec<_>>()
+            })
+        })
+    });
+    let merges = ["Merge", "Merge (no fast-forward)", "Squash"].map(|label| {
+        let off = "Requires a working tree; this repository is bare.";
+        (label.to_string(), Some(off.into()))
+    });
+    // No checkout is offered, since that needs a working tree too.
+    assert_eq!(free, merges);
+    let (fast_forward, others) = main.split_last().unwrap();
+    assert_eq!(others, merges);
+    assert_eq!(
+        fast_forward,
+        &("Fast-forward main to origin/main".to_string(), None)
+    );
+}

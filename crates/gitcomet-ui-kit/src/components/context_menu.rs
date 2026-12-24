@@ -514,7 +514,7 @@ fn context_menu_entry<V: 'static>(
         }
         None => primary_text
             .when(max_lines == 1, |s| s.whitespace_nowrap().overflow_hidden())
-            .when(max_lines > 1, |s| s.line_clamp(max_lines))
+            .when(max_lines > 1, |s| s.line_clamp(max_lines).text_ellipsis())
             .child(context_menu_text_content(
                 theme,
                 label,

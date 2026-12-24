@@ -286,7 +286,9 @@ impl SidebarPaneView {
             return;
         }
         let files = self.search_targets_files();
-        if self.sidebar_search_open(files) {
+        if self.cancel_branch_drag(window, cx) {
+            // The search or the popover stays for the next press.
+        } else if self.sidebar_search_open(files) {
             self.sidebar_search_escape(files, window, cx);
         } else if self.collapsed_popover_section.is_some() {
             let root = self.root_view.clone();
