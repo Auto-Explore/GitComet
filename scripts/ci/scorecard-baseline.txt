@@ -22,13 +22,12 @@ fn-lines crates/gitcomet-git-gix/examples/interaction-probe.rs::main 157 -
 fn-lines crates/gitcomet-git-gix/examples/operation-context-probe.rs::main 171 -
 fn-lines crates/gitcomet-git-gix/src/ignore.rs::repository_watch_info 203 -
 fn-lines crates/gitcomet-git-gix/src/repo/annex.rs::run_annex_command_inner 255 -
-fn-lines crates/gitcomet-git-gix/src/repo/diff.rs::conflict_session_with_encoding_impl 173 -
 fn-lines crates/gitcomet-git-gix/src/repo/history_transaction.rs::apply_branch_updates_impl 171 -
 fn-lines crates/gitcomet-git-gix/src/repo/mergetool_builtin.rs::builtin_merge_command 266 -
 fn-lines crates/gitcomet-markdown/src/flatten.rs::apply_html 193 -
 fn-lines crates/gitcomet-perf/src/bin/perf_budget_report/report.rs::build_report_markdown 166 -
 fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 263 one row per message variant; one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
-fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 721 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply
+fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 723 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply; a conflict load answers with its mode
 fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 419 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 311 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
@@ -38,7 +37,7 @@ fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 2
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 175 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 638 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
-fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 553 one arm per submodule sync message or effect; one arm for the tab sweep read
+fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 557 one arm per submodule sync message or effect; one arm for the tab sweep read; a conflict load answers with its mode
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 387 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1493 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 249 one arm per submodule sync message or effect
@@ -46,7 +45,7 @@ fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_com
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 242 -
 fn-lines crates/gitcomet-state/src/store/reducer/external_and_history.rs::repo_externally_changed 167 -
 fn-lines crates/gitcomet-state/src/store/reducer/indexed_history.rs::reduce 240 -
-fn-lines crates/gitcomet-state/src/store/reducer/internal.rs::reduce 565 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply
+fn-lines crates/gitcomet-state/src/store/reducer/internal.rs::reduce 567 one arm per submodule sync message or effect; who a commit will be from: the author load and the identity resolver's presence; one arm for the tab sweep reply; a conflict load answers with its mode
 fn-lines crates/gitcomet-state/src/store/reducer/prepared.rs::capture_internal 245 -
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::fill_set_active_repo_inline_impl 204 -
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 151 -

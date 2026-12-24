@@ -305,17 +305,19 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
     use crate::test_support::git;
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
     use gitcomet_core::domain::{DiffArea, FileConflictKind, FileStatusKind};
+    use gitcomet_core::services::GitBackend as _;
     use gitcomet_core::text_format::SideKind;
     let (view, cx) = open_window(cx);
-    let repo_id = gitcomet_state::model::RepoId(9520);
-    for (original, encoding) in [
-        (b"caf\xe9\n".as_slice(), TextEncoding::WINDOWS_1252),
-        (b"\xff\xfea\0\n\0".as_slice(), TextEncoding::UTF_16LE),
+    for (id, original, encoding) in [
+        (9520, b"caf\xe9\n".as_slice(), TextEncoding::WINDOWS_1252),
+        (9521, b"\xff\xfea\0\n\0".as_slice(), TextEncoding::UTF_16LE),
         (
+            9522,
             b"\x87\x90\n".as_slice(),
             TextEncoding::from_label("shift_jis").unwrap(),
         ),
     ] {
+        let repo_id = gitcomet_state::model::RepoId(id);
         let (base, _) = ConflictPayload::decode(
             Some(Arc::from(original)),
             None,
@@ -380,6 +382,11 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             })
         });
         cx.run_until_parked();
+        cx.update(|_, app| {
+            let store = &view.read(app).store;
+            store.insert_repo_for_test(repo_id, gitcomet_git_gix::GixBackend.open(root).unwrap());
+            store.barrier_for_test().recv().unwrap();
+        });
         cx.update(|_, app| {
             view.read(app)
                 .diff_renderer

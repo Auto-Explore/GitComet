@@ -1566,6 +1566,21 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Whether the conflicted file at `path` was handed over for its sides to
+    /// be merged into, and nothing is in it yet. An empty file in a Git
+    /// worktree is content.
+    fn conflict_output_is_unwritten(&self, _path: &Path) -> bool {
+        false
+    }
+
+    /// The whole of a conflicted file's side as it belongs in the worktree.
+    /// `bytes` are the side's as [`Self::conflict_session`] read them.
+    fn checked_out_conflict_side(&self, _path: &Path, _bytes: &[u8]) -> Result<Vec<u8>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "checking out a conflict side is not implemented for this backend",
+        )))
+    }
+
     /// Build a backend-native conflict session for a conflicted path.
     ///
     /// Backends that support conflict stages and conflict-kind detection should
@@ -3054,6 +3069,12 @@ pub trait GitBackend: Send + Sync {
         )))
     }
 
+    /// Whether what this backend opens belongs in the saved session and the
+    /// recent repositories.
+    fn remembers_repositories(&self) -> bool {
+        true
+    }
+
     /// Releases the object stores of every repository this backend opened on
     /// `common_dir`, in every window, so git can delete the packs they map.
     fn release_object_stores(&self, _common_dir: &Path) {}
@@ -3127,6 +3148,10 @@ impl ConfiguredBackend {
 }
 
 impl GitBackend for ConfiguredBackend {
+    fn remembers_repositories(&self) -> bool {
+        self.inner.remembers_repositories()
+    }
+
     fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
         self.inner.repository_location(workdir)
     }

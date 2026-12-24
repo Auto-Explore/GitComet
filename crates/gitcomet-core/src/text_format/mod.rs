@@ -20,6 +20,7 @@ pub use codec::{
 pub use encoding::TextEncoding;
 pub use line_ending::{
     LineEnding, LineEndingCounter, LineEndingStats, convert_line_endings, with_crlf_of,
+    with_line_endings_of,
 };
 pub use sniff::{ContentSniff, ContentSniffer};
 pub use utf8::Utf8Validator;

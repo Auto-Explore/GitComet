@@ -296,22 +296,45 @@ gitcomet mergetool --local <path> --remote <path> --merged <path> [--base <path>
 
 Also reads `LOCAL`/`REMOTE`/`MERGED`/`BASE` from environment. Base is optional for add/add conflicts.
 
-Add `--gui` to resolve the Git worktree conflict at `--merged` interactively.
-Relative paths start in the directory where you run the command. The target must
-stay inside its worktree and cannot pass through a symlink or Git metadata.
+Add `--gui` to resolve the conflict at `--merged` interactively. Relative paths
+start in the directory where you run the command. Inside a repository, the
+target must stay inside its worktree and cannot pass through a symlink or Git
+metadata.
 Use `--auto` (alias `--auto-merge`), `--marker-size`, `--conflict-style` and
 `--diff-algorithm` only for headless merges. The Git setup commands above work
 with existing Git merge and diff preferences.
 
 The focused editor stays open if it cannot write or delete the file. **Retry**
 checks the original file again. **Save As** exports a new copy and leaves the
-Git conflict unresolved. If another program changed the file, export your
+conflict unresolved. If another program changed the file, export your
 edits before reopening the conflict.
 
-Both modes refuse a symbolic link as the output file. Headless merges work
-outside a repository and write only the final result. Replacing an existing
+Both modes also merge files that are in no Git repository, and write only the
+final result. See [Jujutsu](#jujutsu). `--gui` treats files
+anywhere inside a repository as that repository's conflict, including a
+temporary folder below a tracked home directory.
+
+Both modes refuse a symbolic link as the output file. Replacing an existing
 file preserves its permissions and leaves other hard links on the original
 contents.
+
+#### Jujutsu
+
+Add GitComet to the file that `jj config edit --user` opens, then run
+`jj resolve`:
+
+```toml
+[ui]
+merge-editor = "gitcomet"
+
+[merge-tools.gitcomet]
+merge-args = ["mergetool", "--gui", "--base", "$base", "--local", "$left", "--remote", "$right", "--merged", "$output"]
+```
+
+Closing the window without saving leaves the conflict in Jujutsu. The merged
+file keeps the encoding and line endings of the left side, or UTF-8 when the
+other side has characters that encoding lacks. GitComet needs Git installed
+here too.
 
 #### Compatibility
 

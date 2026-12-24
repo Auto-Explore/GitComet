@@ -1769,6 +1769,9 @@ pub enum InternalMsg {
         request: crate::model::ConflictLoadRequestId,
         repo_id: RepoId,
         path: PathBuf,
+        /// What was read: more than was asked for when the file has no text to
+        /// show first.
+        mode: ConflictFileLoadMode,
         result: Box<Result<Option<crate::model::ConflictFile>, Error>>,
         conflict_session: Option<Box<ConflictSession>>,
     },

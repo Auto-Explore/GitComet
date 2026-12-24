@@ -210,6 +210,7 @@ fn unknown_repo_handlers_are_noops() {
             repo_id,
             crate::model::ConflictLoadRequestId::default(),
             path.clone(),
+            crate::model::ConflictFileLoadMode::Full,
             Ok(None),
             None
         )
@@ -965,6 +966,7 @@ fn conflict_file_loaded_builds_session_from_merged_markers() {
         repo_id,
         crate::model::ConflictLoadRequestId::default(),
         path.clone(),
+        crate::model::ConflictFileLoadMode::Full,
         Ok(Some(file)),
         None,
     );
@@ -1011,6 +1013,7 @@ fn conflict_file_loaded_uses_synthetic_session_for_non_marker_payloads() {
         repo_id,
         crate::model::ConflictLoadRequestId::default(),
         path,
+        crate::model::ConflictFileLoadMode::Full,
         Ok(Some(file)),
         None,
     );
@@ -1045,6 +1048,7 @@ fn conflict_file_loaded_prefers_provided_session_and_records_errors() {
         repo_id,
         crate::model::ConflictLoadRequestId::default(),
         tracked_path.clone(),
+        crate::model::ConflictFileLoadMode::Full,
         Err(backend_error("conflict failed")),
         Some(provided.clone()),
     );
@@ -1073,6 +1077,7 @@ fn conflict_file_loaded_prefers_provided_session_and_records_errors() {
         repo_id,
         crate::model::ConflictLoadRequestId::default(),
         other_path,
+        crate::model::ConflictFileLoadMode::Full,
         Ok(Some(empty_conflict_file(&tracked_path))),
         None,
     );

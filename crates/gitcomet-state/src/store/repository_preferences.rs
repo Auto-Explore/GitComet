@@ -56,6 +56,19 @@ impl PreferenceHub {
         })
     }
 
+    /// The hub `saved` gives, or one that saves nothing for a backend whose
+    /// repositories are not to be remembered.
+    pub(super) fn for_backend(
+        backend: &dyn gitcomet_core::services::GitBackend,
+        saved: impl FnOnce() -> Arc<Self>,
+    ) -> Arc<Self> {
+        if backend.remembers_repositories() {
+            saved()
+        } else {
+            Self::new(None)
+        }
+    }
+
     pub(super) fn shared() -> Arc<Self> {
         static HUBS: OnceLock<Mutex<HashMap<Option<PathBuf>, Arc<PreferenceHub>>>> =
             OnceLock::new();

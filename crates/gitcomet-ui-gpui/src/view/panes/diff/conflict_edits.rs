@@ -1,7 +1,4 @@
-use super::helpers::{
-    build_focused_mergetool_save_payload, checked_out_conflict_side,
-    focused_mergetool_save_exit_code,
-};
+use super::helpers::{build_focused_mergetool_save_payload, focused_mergetool_save_exit_code};
 use super::{
     DiffCommand, DiffRenderer, FOCUSED_MERGETOOL_EXIT_ERROR, FOCUSED_MERGETOOL_EXIT_SUCCESS,
 };
@@ -12,6 +9,7 @@ use gitcomet_core::filesystem::{
     DiskVersion, ItemOutcome, MergeOutput, Operation, OperationId, OperationResult, Request,
     absolute_identity,
 };
+use gitcomet_core::services::{CancellationToken, GitRepository};
 use gitcomet_state::msg::{ContentBytes, Msg};
 use gpui::Context;
 use std::path::{Path, PathBuf};
@@ -283,6 +281,7 @@ impl DiffRenderer {
             return;
         };
         let workdir = repo.spec.workdir.clone();
+        let (repo_id, lifetime) = (repo.id, repo.lifetime());
         let expected = if export.is_some() {
             None
         } else {
@@ -336,11 +335,14 @@ impl DiffRenderer {
             exporting: export.is_some(),
         };
         cx.notify();
+        let request = self.store.repository_read(repo_id, lifetime);
         cx.spawn(async move |view, cx| {
-            let operation = crate::ui_runtime::background_compute(move || {
-                prepare_focused_output(workdir, &submission, expected, contents, export)
-            })
-            .await;
+            let operation = request
+                .run(CancellationToken::new(), move |repo, _| {
+                    prepare_focused_output(workdir, &submission, expected, contents, export, repo)
+                })
+                .await
+                .unwrap_or_else(|| Err(std::io::Error::other("The save was cancelled.")));
             let _ = view.update(cx, |this, cx| {
                 let FocusedSave::Pending {
                     submission,
@@ -460,6 +462,7 @@ fn prepare_focused_output(
     expected: Option<DiskVersion>,
     contents: Option<ContentBytes>,
     export: Option<PathBuf>,
+    repo: Option<&dyn GitRepository>,
 ) -> std::io::Result<Operation> {
     let relative = gitcomet_core::path_utils::validated_repo_relative_path(&submission.path)?;
     let path = worktree.join(&relative);
@@ -484,7 +487,12 @@ fn prepare_focused_output(
             let bytes = payload.as_bytes().ok_or_else(|| {
                 std::io::Error::other("The selected side is unavailable. Reload the conflict.")
             })?;
-            MergeOutput::Write(checked_out_conflict_side(&worktree, &relative, bytes)?.into())
+            let repo = repo
+                .ok_or_else(|| std::io::Error::other("The repository is no longer available."))?;
+            let written = repo
+                .checked_out_conflict_side(&relative, bytes)
+                .map_err(std::io::Error::other)?;
+            MergeOutput::Write(written.into())
         }
         Action::Save => MergeOutput::Write(
             contents

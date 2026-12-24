@@ -136,10 +136,13 @@ impl AppStore {
     }
 
     pub fn new_test(backend: Arc<dyn GitBackend>) -> (Self, smol::channel::Receiver<StoreEvent>) {
+        let preferences = repository_preferences::PreferenceHub::for_backend(&*backend, || {
+            repository_preferences::PreferenceHub::new(crate::session::default_session_file_path())
+        });
         Self::with_initial_state(
             backend,
             AppState::test_default(),
-            repository_preferences::PreferenceHub::new(crate::session::default_session_file_path()),
+            preferences,
             auto_fetch::AutoFetchCoordinator::new(),
             FilesystemScope::Store,
         )
