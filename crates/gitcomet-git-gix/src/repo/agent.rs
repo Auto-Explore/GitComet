@@ -3,6 +3,7 @@ use gitcomet_core::agent::{
     Launcher, Mode, Reply, Request, Session, read_reply, write_frame, wsl_launcher,
 };
 use gitcomet_core::domain::{BlameSource, RepoStatus, UncommittedLineStats};
+use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
 use gitcomet_core::services::{BlameLine, CancellationToken};
 use std::path::Path;
 use std::sync::{Mutex, mpsc};
@@ -219,7 +220,35 @@ impl GixRepo {
         )
     }
 
-    pub(super) fn agent_blame(
+    /// Blames `source` through the agent when one serves this repository, and
+    /// locally otherwise. The caller holds the operation lease.
+    pub(super) fn blame_source_impl(
+        &self,
+        path: &Path,
+        source: &BlameSource,
+        cancellation: &CancellationToken,
+    ) -> gitcomet_core::services::Result<Vec<BlameLine>> {
+        let combined;
+        let cancel = if let Some(op) = gitcomet_core::git_operation::current() {
+            combined = op.cancellation().clone().with_parent(cancellation.clone());
+            &combined
+        } else {
+            cancellation
+        };
+        cancel.check_cancelled()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
+        if let Some(lines) = self.agent_blame(path, source, cancel)? {
+            return Ok(lines);
+        }
+        let result = match source {
+            BlameSource::Revision(rev) => self.blame_file_impl(path, rev.as_deref()),
+            BlameSource::WorkingTree(area) => self.blame_worktree_file_impl(path, *area),
+        };
+        cancel.check_cancelled()?;
+        result
+    }
+
+    fn agent_blame(
         &self,
         path: &Path,
         source: &BlameSource,
