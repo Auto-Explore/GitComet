@@ -12,7 +12,6 @@ use super::hosts::HostKey;
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
-use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Branches and Changes, made once: every frame looks them up.
@@ -26,6 +25,15 @@ static CHANGES: LazyLock<PanelId> = LazyLock::new(|| PanelId::from(panel_ids::CH
 #[derive(Debug, Default)]
 pub(in crate::view) struct DockPresence {
     by_repo: rustc_hash::FxHashMap<Option<RepoId>, u8>,
+    /// Whether the left and the right dock had nothing to draw in the last
+    /// frame, which leaves their columns out of the window.
+    empty_columns: (bool, bool),
+}
+
+impl DockPresence {
+    pub(in crate::view) fn set_columns_shown(&mut self, left: bool, right: bool) {
+        self.empty_columns = (!left, !right);
+    }
 }
 
 /// The drag that resizes the two halves of one dock.
@@ -83,12 +91,13 @@ impl GitCometView {
             PanelKind::Reflog => {
                 repo_id.is_some_and(|repo_id| self.reflog_panel_is_open(repo_id, cx))
             }
-            PanelKind::FileHistory => self
-                .file_history_pane
-                .read(cx)
-                .target
-                .as_ref()
-                .is_some_and(|(target, _)| Some(*target) == repo_id),
+            PanelKind::FileHistory => self.file_history(cx).is_some_and(|history| {
+                history
+                    .read(cx)
+                    .target
+                    .as_ref()
+                    .is_some_and(|(target, _)| Some(*target) == repo_id)
+            }),
             PanelKind::Unknown => false,
             PanelKind::Branches | PanelKind::Files | PanelKind::Changes | PanelKind::Custom => true,
         }
@@ -140,6 +149,16 @@ impl GitCometView {
             .is_some_and(|(side, _)| side == DockSide::Left)
     }
 
+    /// The room the left and the right dock take beside the main pane.
+    pub(in crate::view) fn side_column_widths(&self) -> (Pixels, Pixels) {
+        let (left_empty, right_empty) = self.dock_present.empty_columns;
+        let taken = |empty: bool, width: Pixels| if empty { px(0.0) } else { width };
+        (
+            taken(left_empty, self.sidebar_render_width),
+            taken(right_empty, self.details_render_width),
+        )
+    }
+
     /// Shows panels that just became present (a terminal opened, a file's
     /// history was asked for) and keeps the old collapse flags in step.
     pub(in crate::view) fn sync_dock_presence(&mut self, cx: &mut gpui::Context<Self>) {
@@ -178,16 +197,23 @@ impl GitCometView {
         }
     }
 
-    /// The reference sections the Branches panel lists, as header keys, or
-    /// `None` for today's sections in today's order.
-    fn branches_sections(&self) -> Option<Rc<[&'static str]>> {
-        let factory = DEFAULT_BRANCHES_SECTIONS
-            .iter()
-            .filter_map(|id| branch_sidebar::section_storage_key(id));
-        if self.reference_section_keys(&BRANCHES).eq(factory) {
-            return None;
+    /// What a sidebar pane that lists `tabs` draws: its branch list shows the
+    /// sections the layout keeps in Branches.
+    pub(super) fn sidebar_tabs_config(
+        &self,
+        tabs: panes::SidebarTabSet,
+        extension_tabs: bool,
+    ) -> panes::SidebarDockConfig {
+        let own_order = self.dock_layout.own_branches_order;
+        let every_section = self.reference_section_keys(&BRANCHES).count() == SidebarSection::COUNT;
+        panes::SidebarDockConfig {
+            tabs,
+            sections: (own_order || !every_section)
+                .then(|| self.reference_sections_in(&BRANCHES).into()),
+            own_order,
+            header: true,
+            extension_tabs,
         }
-        Some(self.reference_sections_in(&BRANCHES).into())
     }
 
     fn reference_section_keys<'a>(
@@ -197,8 +223,8 @@ impl GitCometView {
         self.dock_layout
             .sections_in(panel)
             .iter()
-            .filter(|section| section.kind() == SectionKind::References)
-            .filter_map(|section| branch_sidebar::section_storage_key(section.as_str()))
+            .filter_map(|section| SidebarSection::for_dock_section(section.as_str()))
+            .map(SidebarSection::storage_key)
     }
 
     pub(super) fn reference_sections_in(&self, panel: &PanelId) -> Vec<&'static str> {
@@ -261,12 +287,7 @@ impl GitCometView {
             return Some(pane);
         }
         // The next frame gives it the half's whole tab set.
-        let config = panes::SidebarDockConfig {
-            tabs: panes::SidebarTabSet::from_panels([panel]),
-            sections: self.branches_sections(),
-            header: true,
-            extension_tabs: false,
-        };
+        let config = self.sidebar_tabs_config(panes::SidebarTabSet::from_panels([panel]), false);
         Some(self.dock_sidebar_host(key, config, cx))
     }
 
@@ -351,7 +372,7 @@ impl GitCometView {
                     let offset: f32 = offset.into();
                     let permille = ((offset / total) * 1000.0).round().clamp(0.0, 1000.0) as u16;
                     if this.dock_layout.set_dock_split(side, permille) {
-                        this.schedule_ui_settings_persist(cx);
+                        this.schedule_layout_persist(cx);
                         cx.notify();
                     }
                 },
@@ -412,7 +433,7 @@ impl GitCometView {
                             .dock_layout
                             .set_dock_split(side, gitcomet_state::session::DEFAULT_SPLIT_PERMILLE)
                     {
-                        this.schedule_ui_settings_persist(cx);
+                        this.schedule_layout_persist(cx);
                         cx.notify();
                     }
                 }),
@@ -445,7 +466,7 @@ impl GitCometView {
     ) -> AnyElement {
         let all = |wanted: Family| tabs.iter().all(|tab| family(tab) == wanted);
         if all(Family::Sidebar) {
-            return self.render_sidebar_half(side, half, tabs, shown, window, cx);
+            return self.render_sidebar_half(side, half, tabs, shown, cx);
         }
         if all(Family::Changes) {
             return self.render_changes_panel(window, cx);
@@ -483,17 +504,11 @@ impl GitCometView {
         half: DockHalf,
         tabs: &[PanelId],
         shown: &PanelId,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let set = panes::SidebarTabSet::from_panels(tabs.iter().map(PanelId::as_str));
         let is_main = self.main_sidebar_half() == Some((side, half));
-        let config = panes::SidebarDockConfig {
-            tabs: set,
-            sections: self.branches_sections(),
-            header: true,
-            extension_tabs: is_main,
-        };
+        let config = self.sidebar_tabs_config(set, is_main);
         let pane = if is_main {
             self.sidebar_pane
                 .update(cx, |pane, cx| pane.set_dock_config(config, cx));
@@ -508,18 +523,12 @@ impl GitCometView {
         {
             let _ = self.dock_layout.show_panel(&PanelId::from(showing));
         }
-        let extension_sections = is_main
-            .then(|| self.sidebar_section_content(window, cx))
-            .flatten();
         let mut column = div().flex().flex_col().size_full().min_h(px(0.0)).child(
             div()
                 .flex_1()
                 .min_h(px(0.0))
                 .child(stable_cached_fill_view(pane.clone())),
         );
-        if let Some(sections) = extension_sections {
-            column = column.child(sections);
-        }
         // Change sections placed in Branches draw under its list.
         if pane.read(cx).shown_dock_panel(cx) == Some(panel_ids::BRANCHES) {
             let changes = self.change_sections_in(&BRANCHES);
@@ -626,7 +635,7 @@ impl GitCometView {
     ) -> AnyElement {
         match family(panel) {
             Family::Sidebar => {
-                self.render_sidebar_half(side, half, std::slice::from_ref(panel), panel, window, cx)
+                self.render_sidebar_half(side, half, std::slice::from_ref(panel), panel, cx)
             }
             Family::Changes => self.render_changes_panel(window, cx),
             Family::Bottom => self
@@ -735,7 +744,6 @@ impl GitCometView {
                     .on_drag(drag, move |drag, _offset, _window, cx| {
                         cx.new(|_| DockDragPreview {
                             title: drag.title.clone(),
-                            theme,
                         })
                     })
                     .on_pointer_click(

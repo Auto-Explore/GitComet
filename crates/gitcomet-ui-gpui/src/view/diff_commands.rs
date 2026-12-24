@@ -208,9 +208,10 @@ impl DiffNavigation for WindowNavigation {
     fn side_panes_width(&self, cx: &App) -> Option<Pixels> {
         self.0
             .read_with(cx, |root, _| {
+                let (left, right) = root.side_column_widths();
                 super::panes::diff::pane_non_main_width_for_layout(
-                    root.sidebar_render_width,
-                    root.details_render_width,
+                    left,
+                    right,
                     root.sidebar_collapsed,
                     root.details_collapsed,
                 )

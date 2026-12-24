@@ -103,8 +103,8 @@ impl GitCometView {
         let root = cx.entity();
         gpui::container_query(move |size, _, cx| {
             root.update(cx, |root, cx| {
-                let space =
-                    size.width - root.sidebar_render_width - root.details_render_width - px(2.);
+                let (left, right) = root.side_column_widths();
+                let space = size.width - left - right - px(2.);
                 root.repositories.side_panels.update(cx, |panels, _| {
                     panels.arrange(owner, space, root.ui_scale(), root.pane_resize.is_some());
                 });

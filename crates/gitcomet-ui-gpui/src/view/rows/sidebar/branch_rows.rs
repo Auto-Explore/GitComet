@@ -1609,7 +1609,7 @@ impl SidebarPaneView {
                 let dock_section = dock_section_of(&row).filter(|_| tree);
                 let element = Self::render_sidebar_row(this, &ctx, row, slot, cx);
                 let element = match dock_section {
-                    Some(section) => dock_section_header(section, ix, element, ctx.theme),
+                    Some(section) => dock_section_header(section, ix, element),
                     None => element,
                 };
                 if !spacer && (tree || stepped == Some(ix)) {
@@ -1986,12 +1986,7 @@ fn dock_section_of(row: &BranchSidebarRow) -> Option<&'static str> {
 
 /// A section header that can be dragged to another panel. Its right-click
 /// opens the section's own menu, which leads to the layout menu.
-fn dock_section_header(
-    section: &'static str,
-    ix: usize,
-    header: AnyElement,
-    theme: AppTheme,
-) -> AnyElement {
+fn dock_section_header(section: &'static str, ix: usize, header: AnyElement) -> AnyElement {
     let section = gitcomet_state::session::SectionId::from(section);
     let drag = crate::view::dock::DockSectionDrag {
         title: section.title().to_owned().into(),
@@ -2001,10 +1996,9 @@ fn dock_section_header(
         .id(("dock_section_header", ix))
         .w_full()
         .child(header)
-        .on_drag(drag, move |drag, _offset, _window, cx| {
+        .on_drag(drag, |drag, _offset, _window, cx| {
             cx.new(|_| crate::view::dock::DockDragPreview {
                 title: drag.title.clone(),
-                theme,
             })
         })
         .into_any_element()

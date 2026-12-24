@@ -345,7 +345,6 @@ impl SidebarPaneView {
             bg
         };
         let shown_panel = self.shown_dock_panel(cx);
-        let theme_for_drag = theme;
         let icon_size = scaled_px(14.0);
         let tools_row = active
             .tools()
@@ -395,10 +394,9 @@ impl SidebarPaneView {
                     title,
                 };
                 strip
-                    .on_drag(drag, move |drag, _offset, _window, cx| {
+                    .on_drag(drag, |drag, _offset, _window, cx| {
                         cx.new(|_| crate::view::dock::DockDragPreview {
                             title: drag.title.clone(),
-                            theme: theme_for_drag,
                         })
                     })
                     .on_pointer_click(

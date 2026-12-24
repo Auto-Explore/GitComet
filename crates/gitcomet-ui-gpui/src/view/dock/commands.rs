@@ -46,7 +46,6 @@ pub(crate) enum DockCommand {
     ApplySaved(usize),
     /// Forgets saved layout n, counting from 1.
     DeleteSaved(usize),
-    SetCentre(CentreSplitMode),
     PopOut(PanelId),
     ResetDockSize(DockSide),
     /// Grows (`grow`) or shrinks a dock by one step, for the keyboard.
@@ -92,22 +91,6 @@ fn preset_key(preset: LayoutPreset) -> &'static str {
     }
 }
 
-fn centre_key(mode: CentreSplitMode) -> &'static str {
-    match mode {
-        CentreSplitMode::Single => "single",
-        CentreSplitMode::Auto => "auto",
-        CentreSplitMode::SideBySide => "side-by-side",
-        CentreSplitMode::Stacked => "stacked",
-    }
-}
-
-const CENTRE_MODES: [CentreSplitMode; 4] = [
-    CentreSplitMode::Single,
-    CentreSplitMode::Auto,
-    CentreSplitMode::SideBySide,
-    CentreSplitMode::Stacked,
-];
-
 /// Panels that can open in a window of their own.
 pub(in crate::view) fn can_pop_out(panel: &PanelId) -> bool {
     matches!(
@@ -143,7 +126,6 @@ impl DockCommand {
             Self::SaveLayout => format!("{PREFIX}save"),
             Self::ApplySaved(index) => format!("{PREFIX}apply-saved:{index}"),
             Self::DeleteSaved(index) => format!("{PREFIX}delete-saved:{index}"),
-            Self::SetCentre(mode) => format!("{PREFIX}centre:{}", centre_key(*mode)),
             Self::PopOut(panel) => format!("{PREFIX}pop-out:{panel}"),
             Self::ResetDockSize(side) => format!("{PREFIX}reset-size:{}", side_key(*side)),
             Self::ResizeDock { side, grow } => format!(
@@ -193,11 +175,6 @@ impl DockCommand {
             ("save", []) => Self::SaveLayout,
             ("apply-saved", [index]) => Self::ApplySaved(index.parse().ok()?),
             ("delete-saved", [index]) => Self::DeleteSaved(index.parse().ok()?),
-            ("centre", [mode]) => Self::SetCentre(
-                CENTRE_MODES
-                    .into_iter()
-                    .find(|candidate| centre_key(*candidate) == *mode)?,
-            ),
             ("pop-out", [_, ..]) => Self::PopOut(PanelId::new(joined(0))),
             ("reset-size", [side]) => Self::ResetDockSize(side_from_key(side)?),
             ("grow", [side]) => Self::ResizeDock {
@@ -405,20 +382,6 @@ fn build_entries() -> Vec<CommandEntry> {
             DockCommand::DeleteSaved(index),
             format!("Delete Saved Layout {index}"),
             "named layout remove forget",
-            Shortcut::None,
-        ));
-    }
-    for mode in CENTRE_MODES {
-        let label = match mode {
-            CentreSplitMode::Single => "Centre: History or Diff",
-            CentreSplitMode::Auto => "Centre: History and Diff, Automatic",
-            CentreSplitMode::SideBySide => "Centre: History and Diff Side by Side",
-            CentreSplitMode::Stacked => "Centre: History Above Diff",
-        };
-        out.push(entry(
-            DockCommand::SetCentre(mode),
-            label.into(),
-            "split history diff centre center",
             Shortcut::None,
         ));
     }

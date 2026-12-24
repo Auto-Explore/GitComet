@@ -204,9 +204,9 @@ pub enum SectionKind {
     Changes,
 }
 
-/// The reference sections in the sidebar's default order. While the Branches
-/// panel lists exactly these, the sidebar's own preferences (Settings, for
-/// every window) decide their order and which ones are hidden.
+/// The reference sections in the sidebar's default order. The order Branches
+/// lists them in, and the ones hidden in every window, come from the
+/// sidebar's settings; see [`DockLayout::own_branches_order`].
 pub const DEFAULT_BRANCHES_SECTIONS: [&str; 7] = [
     section_ids::WORKTREES,
     section_ids::LOCAL_BRANCHES,
@@ -308,6 +308,11 @@ pub struct DockLayout {
     pub panels: BTreeMap<PanelId, PanelPlacement>,
     /// Each panel's sections, top to bottom.
     pub contents: BTreeMap<PanelId, Vec<SectionId>>,
+    /// The user moved a section up or down inside Branches. Until then
+    /// Branches lists its sections in the order the sidebar's settings give
+    /// every window, not in the one of [`Self::contents`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_branches_order: bool,
     /// Sections the user (or the factory layout) chose not to show.
     pub hidden_sections: BTreeSet<SectionId>,
     /// Relative heights inside a panel's section stack.
@@ -404,6 +409,7 @@ impl DockLayout {
             version: DOCK_LAYOUT_VERSION,
             panels,
             contents,
+            own_branches_order: false,
             hidden_sections: BTreeSet::new(),
             section_weights: BTreeMap::new(),
             custom_panels: Vec::new(),
@@ -716,6 +722,21 @@ impl DockLayout {
         self.section_location(section) != old
     }
 
+    /// Puts a panel's sections in `order`. Ones `order` leaves out follow.
+    pub fn reorder_sections(&mut self, panel: &PanelId, order: &[SectionId]) -> bool {
+        let Some(sections) = self.contents.get_mut(panel) else {
+            return false;
+        };
+        let before = std::mem::take(sections);
+        sections.extend(order.iter().filter(|id| before.contains(id)).cloned());
+        sections.extend(before.iter().filter(|id| !order.contains(id)).cloned());
+        let mut changed = *sections != before;
+        if panel.as_str() == panel_ids::BRANCHES {
+            changed |= !std::mem::replace(&mut self.own_branches_order, true);
+        }
+        changed
+    }
+
     /// Hides a section; [`Self::show_section`] brings it back.
     pub fn hide_section(&mut self, section: &SectionId) -> bool {
         if self.hidden_sections.contains(section) {
@@ -845,8 +866,8 @@ impl DockLayout {
 
     /// Puts a built-in panel back the way the factory layout has it: its
     /// place in the window and its sections in their original order. This is
-    /// how the user rebuilds the old sidebar after rearranging it. Sections
-    /// that were added to it (Tags, a custom choice) stay at the end.
+    /// how the user rebuilds the old sidebar after rearranging it. Change
+    /// sections that were moved into it stay at the end.
     pub fn restore_panel(&mut self, panel: &PanelId) -> bool {
         let factory = Self::factory();
         let before = self.clone();
@@ -868,6 +889,9 @@ impl DockLayout {
             let sections = self.contents.entry(panel.clone()).or_default();
             sections.extend(defaults);
             sections.extend(extras);
+            if panel.as_str() == panel_ids::BRANCHES {
+                self.own_branches_order = false;
+            }
         }
         self.show_panel(panel);
         *self != before

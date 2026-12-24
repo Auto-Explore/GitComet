@@ -14,12 +14,12 @@ pub(super) fn model(menu: &DockMenu) -> ContextMenuModel {
                 label,
                 command,
                 checked,
-                disabled,
+                disabled_reason,
             } => ContextMenuItem::Entry {
                 label: label.clone(),
                 icon: checked.then_some("icons/check.svg".into()),
                 shortcut: None,
-                disabled: *disabled,
+                disabled_reason: disabled_reason.map(Into::into),
                 action: Box::new(ContextMenuAction::Dock(command.clone())),
             },
         })
@@ -34,7 +34,7 @@ pub(super) fn with_layout_entry(
     mut model: ContextMenuModel,
     section: &'static str,
 ) -> ContextMenuModel {
-    if !model.entry_labels().is_empty() {
+    if !model.items.is_empty() {
         model.items.push(ContextMenuItem::Separator);
     }
     model.items.push(ContextMenuItem::Entry {

@@ -182,7 +182,7 @@ fn sections_move_between_panels_and_keep_one_home() {
     assert!(layout.move_section(
         &s(section_ids::STAGED),
         &p(panel_ids::BRANCHES),
-        Some(&s(section_ids::LOCAL_BRANCHES))
+        Some(&s(section_ids::WORKTREES))
     ));
     assert_eq!(
         layout.sections_in(&p(panel_ids::BRANCHES)).first(),
@@ -278,6 +278,55 @@ fn restoring_the_branches_panel_rebuilds_todays_left_hand_menu() {
     assert!(layout.is_panel_visible(&p(panel_ids::BRANCHES)));
     // A section the factory sidebar does not list stays where the user put it.
     assert_eq!(ids(layout.sections_in(&custom)), vec!["ext:notes"]);
+}
+
+#[test]
+fn reordering_branches_makes_its_order_the_layouts_own_until_it_is_restored() {
+    let mut layout = DockLayout::factory();
+    let branches = p(panel_ids::BRANCHES);
+    let before = layout.sections_in(&branches).to_vec();
+    assert!(!layout.own_branches_order);
+
+    // Even the order it already has counts: the sidebar's settings may name
+    // another one later.
+    assert!(layout.reorder_sections(&branches, &before));
+    assert!(layout.own_branches_order);
+    assert!(!layout.reorder_sections(&branches, &before));
+
+    // A section the panel does not hold is ignored, and one left out stays.
+    assert!(layout.reorder_sections(
+        &branches,
+        &[
+            s(section_ids::STASHES),
+            s(section_ids::STAGED),
+            s(section_ids::LOCAL_BRANCHES),
+        ],
+    ));
+    let mut expected = vec![s(section_ids::STASHES), s(section_ids::LOCAL_BRANCHES)];
+    expected.extend(
+        before
+            .iter()
+            .filter(|id| !expected.contains(id))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(layout.sections_in(&branches), expected);
+    assert_eq!(
+        layout.section_panel(&s(section_ids::STAGED)),
+        Some(p(panel_ids::CHANGES))
+    );
+    let stored = serde_json::to_string(&layout).unwrap();
+    assert_eq!(serde_json::from_str::<DockLayout>(&stored).unwrap(), layout);
+
+    assert!(layout.restore_panel(&branches));
+    assert!(!layout.own_branches_order);
+    assert_eq!(layout.sections_in(&branches), before);
+
+    // Another panel's order says nothing about Branches.
+    let changes = p(panel_ids::CHANGES);
+    assert!(layout.reorder_sections(&changes, &[s(section_ids::STAGED)]));
+    assert_eq!(layout.sections_in(&changes)[0], s(section_ids::STAGED));
+    assert!(!layout.own_branches_order);
 }
 
 #[test]

@@ -6,7 +6,8 @@
 //! which sections they draw, and saves the window.
 
 use super::*;
-use gitcomet_state::session::NAMED_LAYOUT_SLOTS;
+use crate::view::preferences::SidebarPreferences;
+use gitcomet_state::session::{self, NAMED_LAYOUT_SLOTS};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_MENU_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -29,7 +30,7 @@ impl GitCometView {
         }) {
             self.dock_zoomed = None;
         }
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
         cx.notify();
         true
     }
@@ -47,13 +48,6 @@ impl GitCometView {
         if self.details_collapsed != right {
             self.set_details_collapsed(right, cx);
         }
-    }
-
-    /// The centre shows history and a diff together when the layout says so.
-    pub(in crate::view) fn sync_centre_split(&mut self, cx: &mut gpui::Context<Self>) {
-        let centre = self.dock_layout.centre.clone();
-        self.main_pane
-            .update(cx, |pane, cx| pane.set_centre_layout(centre, cx));
     }
 
     pub(in crate::view) fn run_dock_command(
@@ -95,6 +89,7 @@ impl GitCometView {
             }
             DockCommand::RestoreDefault => {
                 self.dock_zoomed = None;
+                self.set_diff_placement(DiffPlacement::default(), cx);
                 self.update_dock_layout(DockLayout::restore_default, cx);
                 cx.notify();
             }
@@ -108,11 +103,16 @@ impl GitCometView {
                 self.update_dock_layout(|layout| layout.hide_section(&section), cx);
             }
             DockCommand::MoveSection { section, panel } => {
+                self.unhide_dock_section(&section, cx);
                 self.update_dock_layout(|layout| layout.move_section(&section, &panel, None), cx);
                 self.show_dock_panel(&panel, window, cx);
             }
             DockCommand::MoveSectionBy { section, delta } => {
-                self.update_dock_layout(|layout| move_section_by(layout, &section, delta), cx);
+                let settings = self.sidebar_pane.read(cx).latest_sidebar_preferences(cx);
+                self.update_dock_layout(
+                    |layout| move_section_by(layout, &section, delta, &settings),
+                    cx,
+                );
             }
             DockCommand::NewPanel(side) => {
                 self.update_dock_layout(
@@ -124,6 +124,7 @@ impl GitCometView {
                 );
             }
             DockCommand::NewPanelWithSection(section) => {
+                self.unhide_dock_section(&section, cx);
                 self.update_dock_layout(
                     |layout| {
                         let side = layout
@@ -143,6 +144,8 @@ impl GitCometView {
             }
             DockCommand::ApplyPreset(preset) => {
                 self.dock_zoomed = None;
+                let placement = preset_diff_placement(preset, self.last_window_size);
+                self.set_diff_placement(placement, cx);
                 self.update_dock_layout(|layout| layout.apply_preset(preset), cx);
             }
             DockCommand::SaveLayout => self.save_named_layout(cx),
@@ -158,17 +161,6 @@ impl GitCometView {
                         cx,
                     );
                 }
-            }
-            DockCommand::SetCentre(mode) => {
-                self.update_dock_layout(
-                    |layout| {
-                        let changed = layout.centre.mode != mode;
-                        layout.centre.mode = mode;
-                        changed
-                    },
-                    cx,
-                );
-                self.sync_centre_split(cx);
             }
             DockCommand::PopOut(panel) => self.pop_out_dock_panel(&panel, cx),
             DockCommand::ResetDockSize(side) => self.reset_dock_size(side, cx),
@@ -248,10 +240,22 @@ impl GitCometView {
         window: Option<&mut Window>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.unhide_dock_section(section, cx);
         let default_panel = section.default_panel();
         self.update_dock_layout(|layout| layout.show_section(section, &default_panel), cx);
         if let Some(panel) = self.dock_layout.section_panel(section) {
             self.show_dock_panel(&panel, window, cx);
+        }
+    }
+
+    /// The sidebar's settings can hide a section in every window. Asking for
+    /// it here takes that back, or the layout would list a section that
+    /// never draws.
+    fn unhide_dock_section(&self, section: &SectionId, cx: &mut gpui::Context<Self>) {
+        if let Some(section) = SidebarSection::for_dock_section(section.as_str()) {
+            self.sidebar_pane.update(cx, |pane, cx| {
+                pane.unhide_section(section.storage_key(), cx)
+            });
         }
     }
 
@@ -295,7 +299,7 @@ impl GitCometView {
         self.clamp_pane_widths_to_window();
         self.dock_layout
             .set_dock_split(side, gitcomet_state::session::DEFAULT_SPLIT_PERMILLE);
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
         cx.notify();
     }
 
@@ -324,14 +328,14 @@ impl GitCometView {
             }
         }
         self.clamp_pane_widths_to_window();
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
         cx.notify();
     }
 
     /// Once per install: says that panels move and how to get today's
     /// window back.
     pub(in crate::view) fn maybe_show_dock_hint(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.named_layouts.hint_seen || !crate::ui_runtime::current().persists_ui_settings() {
+        if self.named_layouts.hint_seen || !crate::ui_runtime::current().persists_session() {
             return;
         }
         // Set now so later frames do not queue it again; the file is written
@@ -364,7 +368,9 @@ impl GitCometView {
     /// Saves the layout in the first free slot, so the other saved layouts
     /// keep their numbers and shortcuts.
     fn save_named_layout(&mut self, cx: &mut gpui::Context<Self>) {
-        let layout = self.dock_layout.clone();
+        let mut layout = self.dock_layout.clone();
+        let placement = self.main_pane.read(cx).diff_placement(cx);
+        layout.diff_placement = Some(placement.key().to_owned());
         let Some(slot) = self.update_named_layouts(|layouts| layouts.save_in_free_slot(&layout))
         else {
             self.push_toast(
@@ -394,10 +400,10 @@ impl GitCometView {
 
     fn apply_named_layout(&mut self, slot: usize, cx: &mut gpui::Context<Self>) {
         // Another window may have saved it since this one last read the file.
-        if crate::ui_runtime::current().persists_ui_settings() {
+        if crate::ui_runtime::current().persists_session() {
             self.named_layouts = gitcomet_state::session::load_named_layouts();
         }
-        let Some(layout) = self.named_layouts.slot(slot).cloned() else {
+        let Some(mut layout) = self.named_layouts.slot(slot).cloned() else {
             self.push_toast(
                 components::ToastKind::Warning,
                 format!("No saved layout {slot}. Save one with Save Current Layout."),
@@ -406,6 +412,11 @@ impl GitCometView {
             return;
         };
         self.dock_zoomed = None;
+        // The window keeps where its diff sits outside the layout.
+        let placement = layout.diff_placement.take();
+        if let Some(placement) = placement.as_deref().and_then(DiffPlacement::from_key) {
+            self.set_diff_placement(placement, cx);
+        }
         self.update_dock_layout(
             |current| {
                 let changed = *current != layout;
@@ -414,7 +425,6 @@ impl GitCometView {
             },
             cx,
         );
-        self.sync_centre_split(cx);
     }
 
     /// Changes the saved layouts. With persistence on, the change is a
@@ -423,9 +433,8 @@ impl GitCometView {
     /// here rather than on a background task: Save needs the slot it got to
     /// name the shortcut, and the file is small.
     fn update_named_layouts<R>(&mut self, mut change: impl FnMut(&mut NamedLayouts) -> R) -> R {
-        if crate::ui_runtime::current().persists_ui_settings()
-            && let Some(Ok((layouts, result))) =
-                gitcomet_state::session::update_named_layouts(&mut change)
+        if let Some(Ok((layouts, result))) =
+            crate::session_writes::update_named_layouts(&mut change)
         {
             self.named_layouts = layouts;
             return result;
@@ -449,7 +458,8 @@ impl GitCometView {
         {
             self.dock_focus_side = placement.side;
         }
-        let menu = build_dock_menu(&self.dock_layout, &target);
+        let settings = self.sidebar_pane.read(cx).latest_sidebar_preferences(cx);
+        let menu = build_dock_menu(&self.dock_layout, &target, &settings);
         self.open_popover_at(PopoverKind::DockMenu(Arc::new(menu)), position, window, cx);
     }
 
@@ -498,27 +508,87 @@ pub(in crate::view) const DEFAULT_LEFT_DOCK_WIDTH: f32 = 280.0;
 /// Width the right dock starts at, in design units (today's details pane).
 pub(in crate::view) const DEFAULT_RIGHT_DOCK_WIDTH: f32 = 420.0;
 
+/// Where a preset puts an open diff. One that keeps the history in view
+/// splits a wide window side by side and any other one above and below.
+fn preset_diff_placement(preset: LayoutPreset, window: gpui::Size<Pixels>) -> DiffPlacement {
+    if !preset.splits_diff() {
+        DiffPlacement::FullScreen
+    } else if window.width >= window.height * 1.6 {
+        DiffPlacement::Side(session::SidePanelPlacement::SplitRight)
+    } else {
+        DiffPlacement::SplitBelow
+    }
+}
+
+/// `panel`'s sections in the order the window lists them, each with whether
+/// it shows: `settings` hides sections in every window, and orders the ones
+/// in Branches until the user does so here.
+fn panel_sections(
+    layout: &DockLayout,
+    panel: &PanelId,
+    settings: &SidebarPreferences,
+) -> Vec<(SectionId, bool)> {
+    let mut sections = layout.sections_in(panel).to_vec();
+    if panel.as_str() == panel_ids::BRANCHES && !layout.own_branches_order {
+        let order = settings.section_order.sections();
+        // Change sections, which the settings do not know, draw below.
+        sections.sort_by_key(|section| {
+            let listed = |known: &SidebarSection| known.dock_section() == section.as_str();
+            order.iter().position(listed).unwrap_or(order.len())
+        });
+    }
+    let shows = |section: &SectionId| {
+        SidebarSection::for_dock_section(section.as_str())
+            .is_none_or(|known| !settings.hidden_sections.contains(known.storage_key()))
+    };
+    sections
+        .into_iter()
+        .map(|section| {
+            let shows = shows(&section);
+            (section, shows)
+        })
+        .collect()
+}
+
+/// The place in `sections` that `section` moves to, one up (`delta < 0`) or
+/// down: past the next one that shows. References and changes draw as two
+/// lists, so a section passes only its own kind.
+fn move_target(
+    sections: &[(SectionId, bool)],
+    section: &SectionId,
+    delta: i32,
+) -> Option<(usize, usize)> {
+    let from = sections.iter().position(|(id, _)| id == section)?;
+    let passes = |ix: &usize| {
+        let (other, shows) = &sections[*ix];
+        *shows && other.kind() == section.kind()
+    };
+    let to = if delta < 0 {
+        (0..from).rev().find(passes)
+    } else {
+        (from + 1..sections.len()).find(passes)
+    };
+    Some((from, to?))
+}
+
 /// Moves a section one place up (`delta < 0`) or down within its panel.
-fn move_section_by(layout: &mut DockLayout, section: &SectionId, delta: i32) -> bool {
+fn move_section_by(
+    layout: &mut DockLayout,
+    section: &SectionId,
+    delta: i32,
+    settings: &SidebarPreferences,
+) -> bool {
     let Some(panel) = layout.section_panel(section) else {
         return false;
     };
-    let sections = layout.sections_in(&panel).to_vec();
-    let Some(index) = sections.iter().position(|id| id == section) else {
+    let mut sections = panel_sections(layout, &panel, settings);
+    let Some((from, to)) = move_target(&sections, section, delta) else {
         return false;
     };
-    let before = if delta < 0 {
-        match index.checked_sub(1) {
-            Some(previous) => Some(sections[previous].clone()),
-            None => return false,
-        }
-    } else {
-        if index + 1 >= sections.len() {
-            return false;
-        }
-        sections.get(index + 2).cloned()
-    };
-    layout.move_section(section, &panel, before.as_ref())
+    let moved = sections.remove(from);
+    sections.insert(to, moved);
+    let order: Vec<SectionId> = sections.into_iter().map(|(id, _)| id).collect();
+    layout.reorder_sections(&panel, &order)
 }
 
 fn item(label: impl Into<SharedString>, command: DockCommand) -> DockMenuEntry {
@@ -526,7 +596,7 @@ fn item(label: impl Into<SharedString>, command: DockCommand) -> DockMenuEntry {
         label: label.into(),
         command,
         checked: false,
-        disabled: false,
+        disabled_reason: None,
     }
 }
 
@@ -540,10 +610,14 @@ fn section_hosts(layout: &DockLayout) -> Vec<PanelId> {
     hosts
 }
 
-pub(in crate::view) fn build_dock_menu(layout: &DockLayout, target: &DockMenuTarget) -> DockMenu {
+pub(in crate::view) fn build_dock_menu(
+    layout: &DockLayout,
+    target: &DockMenuTarget,
+    settings: &SidebarPreferences,
+) -> DockMenu {
     let entries = match target {
-        DockMenuTarget::Panel(panel) => panel_menu(layout, panel),
-        DockMenuTarget::Section(section) => section_menu(layout, section),
+        DockMenuTarget::Panel(panel) => panel_menu(layout, panel, settings),
+        DockMenuTarget::Section(section) => section_menu(layout, section, settings),
     };
     DockMenu {
         seq: NEXT_MENU_SEQ.fetch_add(1, Ordering::Relaxed),
@@ -551,7 +625,11 @@ pub(in crate::view) fn build_dock_menu(layout: &DockLayout, target: &DockMenuTar
     }
 }
 
-fn panel_menu(layout: &DockLayout, panel: &PanelId) -> Vec<DockMenuEntry> {
+fn panel_menu(
+    layout: &DockLayout,
+    panel: &PanelId,
+    settings: &SidebarPreferences,
+) -> Vec<DockMenuEntry> {
     let title = panel_title(layout, panel);
     let placement = layout.placement(panel).cloned();
     let mut entries = vec![
@@ -571,7 +649,7 @@ fn panel_menu(layout: &DockLayout, panel: &PanelId) -> Vec<DockMenuEntry> {
                     half,
                 },
                 checked: here,
-                disabled: here,
+                disabled_reason: here.then_some("The panel is already here."),
             });
         }
     }
@@ -580,7 +658,8 @@ fn panel_menu(layout: &DockLayout, panel: &PanelId) -> Vec<DockMenuEntry> {
         label: format!("Hide {title}").into(),
         command: DockCommand::HidePanel(panel.clone()),
         checked: false,
-        disabled: !layout.is_panel_visible(panel),
+        disabled_reason: (!layout.is_panel_visible(panel))
+            .then_some("The panel is already hidden."),
     });
     entries.push(item("Maximize Dock", DockCommand::Maximize));
     if super::commands::can_pop_out(panel) {
@@ -615,23 +694,24 @@ fn panel_menu(layout: &DockLayout, panel: &PanelId) -> Vec<DockMenuEntry> {
     if layout.is_section_host(panel) {
         entries.push(DockMenuEntry::Separator);
         entries.push(DockMenuEntry::Header("Sections".into()));
-        for section in layout.sections_in(panel) {
+        let sections = panel_sections(layout, panel, settings);
+        for (section, _) in sections.iter().filter(|(_, shows)| *shows) {
             entries.push(item(
                 format!("Hide {}", section.title()),
                 DockCommand::HideSection(section.clone()),
             ));
         }
-        for section in gitcomet_state::session::builtin_sections() {
-            if layout.section_panel(&section).as_ref() == Some(panel) {
-                continue;
-            }
-            entries.push(item(
-                format!("Add {} Here", section.title()),
-                DockCommand::MoveSection {
+        for section in session::builtin_sections() {
+            let label = format!("Add {} Here", section.title());
+            let command = match sections.iter().find(|(id, _)| *id == section) {
+                Some((_, true)) => continue,
+                Some((_, false)) => DockCommand::ShowSection(section),
+                None => DockCommand::MoveSection {
                     section,
                     panel: panel.clone(),
                 },
-            ));
+            };
+            entries.push(item(label, command));
         }
     }
     entries.push(DockMenuEntry::Separator);
@@ -639,13 +719,17 @@ fn panel_menu(layout: &DockLayout, panel: &PanelId) -> Vec<DockMenuEntry> {
     entries
 }
 
-fn section_menu(layout: &DockLayout, section: &SectionId) -> Vec<DockMenuEntry> {
+fn section_menu(
+    layout: &DockLayout,
+    section: &SectionId,
+    settings: &SidebarPreferences,
+) -> Vec<DockMenuEntry> {
     let current = layout.section_panel(section);
     let siblings = current
         .as_ref()
-        .map(|panel| layout.sections_in(panel).to_vec())
+        .map(|panel| panel_sections(layout, panel, settings))
         .unwrap_or_default();
-    let index = siblings.iter().position(|id| id == section);
+    let stays = |delta| move_target(&siblings, section, delta).is_none();
     let mut entries = vec![
         DockMenuEntry::Header(section.title().to_owned().into()),
         DockMenuEntry::Separator,
@@ -656,7 +740,7 @@ fn section_menu(layout: &DockLayout, section: &SectionId) -> Vec<DockMenuEntry> 
                 delta: -1,
             },
             checked: false,
-            disabled: index.is_none_or(|ix| ix == 0),
+            disabled_reason: stays(-1).then_some("The section is already first in its panel."),
         },
         DockMenuEntry::Item {
             label: "Move Down".into(),
@@ -665,7 +749,7 @@ fn section_menu(layout: &DockLayout, section: &SectionId) -> Vec<DockMenuEntry> 
                 delta: 1,
             },
             checked: false,
-            disabled: index.is_none_or(|ix| ix + 1 >= siblings.len()),
+            disabled_reason: stays(1).then_some("The section is already last in its panel."),
         },
         DockMenuEntry::Separator,
     ];
@@ -678,17 +762,19 @@ fn section_menu(layout: &DockLayout, section: &SectionId) -> Vec<DockMenuEntry> 
                 panel,
             },
             checked: here,
-            disabled: here,
+            disabled_reason: here.then_some("The section is already in this panel."),
         });
     }
     entries.push(item(
         "Move to a New Panel",
         DockCommand::NewPanelWithSection(section.clone()),
     ));
-    entries.push(item(
-        format!("Hide {}", section.title()),
-        DockCommand::HideSection(section.clone()),
-    ));
+    // A reference section's own menu hides it in every window.
+    let hide = match section.kind() {
+        SectionKind::References => format!("Hide {} in This Window", section.title()),
+        SectionKind::Changes => format!("Hide {}", section.title()),
+    };
+    entries.push(item(hide, DockCommand::HideSection(section.clone())));
     entries.push(DockMenuEntry::Separator);
     let restore = match section.kind() {
         SectionKind::References => (
@@ -713,8 +799,10 @@ mod tests {
             .iter()
             .filter_map(|entry| match entry {
                 DockMenuEntry::Item {
-                    label, disabled, ..
-                } if !disabled => Some(label.to_string()),
+                    label,
+                    disabled_reason: None,
+                    ..
+                } => Some(label.to_string()),
                 _ => None,
             })
             .collect()
@@ -722,10 +810,12 @@ mod tests {
 
     #[test]
     fn the_branches_menu_can_rebuild_todays_sidebar_and_add_tags() {
-        let layout = DockLayout::factory();
+        let mut layout = DockLayout::factory();
+        layout.hide_section(&SectionId::from(section_ids::TAGS));
         let menu = build_dock_menu(
             &layout,
             &DockMenuTarget::Panel(PanelId::from(panel_ids::BRANCHES)),
+            &SidebarPreferences::default(),
         );
         let labels = labels(&menu);
         assert!(
@@ -738,17 +828,72 @@ mod tests {
         assert!(!labels.iter().any(|label| label == "Move to Left"));
     }
 
+    /// The sidebar's settings hide a section in every window. The menu then
+    /// offers it instead of a Hide that would change nothing.
+    #[test]
+    fn a_section_hidden_by_the_settings_is_offered_again() {
+        let tags = SidebarSection::Tags.storage_key().to_owned();
+        let menu = build_dock_menu(
+            &DockLayout::factory(),
+            &DockMenuTarget::Panel(PanelId::from(panel_ids::BRANCHES)),
+            &SidebarPreferences::hiding(std::collections::BTreeSet::from([tags])),
+        );
+        let command = |wanted: &str| {
+            menu.entries.iter().find_map(|entry| match entry {
+                DockMenuEntry::Item { label, command, .. } if label == wanted => {
+                    Some(command.clone())
+                }
+                _ => None,
+            })
+        };
+        let tags = SectionId::from(section_ids::TAGS);
+        assert_eq!(
+            command("Add Tags Here"),
+            Some(DockCommand::ShowSection(tags))
+        );
+        assert_eq!(command("Hide Tags"), None);
+    }
+
     #[test]
     fn moving_a_section_down_and_up_returns_it_to_its_place() {
+        let settings = SidebarPreferences::default();
         let mut layout = DockLayout::factory();
-        let stashes = SectionId::from(section_ids::STASHES);
-        let local = SectionId::from(section_ids::LOCAL_BRANCHES);
-        assert!(!move_section_by(&mut layout, &stashes, 1));
-        assert!(move_section_by(&mut layout, &local, 1));
         let branches = PanelId::from(panel_ids::BRANCHES);
-        assert_eq!(layout.sections_in(&branches)[1], local);
-        assert!(move_section_by(&mut layout, &local, -1));
-        assert_eq!(layout, DockLayout::factory());
+        let tags = SectionId::from(section_ids::TAGS);
+        let local = SectionId::from(section_ids::LOCAL_BRANCHES);
+        assert!(!move_section_by(&mut layout, &tags, 1, &settings));
+        assert!(!layout.own_branches_order);
+        assert!(move_section_by(&mut layout, &local, 1, &settings));
+        assert_eq!(layout.sections_in(&branches)[2], local);
+        assert!(layout.own_branches_order);
+        assert!(move_section_by(&mut layout, &local, -1, &settings));
+        assert_eq!(
+            layout.sections_in(&branches),
+            DockLayout::factory().sections_in(&branches)
+        );
+    }
+
+    /// Until a section is moved here, Branches lists its sections as the
+    /// sidebar's settings order them, and that is what the first move starts
+    /// from. It passes sections that do not show.
+    #[test]
+    fn the_first_move_starts_from_the_order_in_the_settings() {
+        use crate::view::branch_sidebar::section_order::SectionOrder;
+        use SidebarSection::{Annex, Local, Remote, Stashes, Submodules, Tags, Worktrees};
+        let order = [Tags, Local, Annex, Remote, Worktrees, Submodules, Stashes];
+        let keys = order.map(|section| section.storage_key().to_owned());
+        let settings = SidebarPreferences {
+            section_order: SectionOrder::from_keys(&keys),
+            ..SidebarPreferences::hiding(std::collections::BTreeSet::from([keys[2].clone()]))
+        };
+        let mut layout = DockLayout::factory();
+        let remote = SectionId::from(section_ids::REMOTE_BRANCHES);
+        assert!(move_section_by(&mut layout, &remote, -1, &settings));
+        assert_eq!(
+            layout.sections_in(&PanelId::from(panel_ids::BRANCHES)),
+            [Tags, Remote, Local, Annex, Worktrees, Submodules, Stashes]
+                .map(|section| SectionId::from(section.dock_section()))
+        );
     }
 
     fn dock_view(
@@ -816,31 +961,47 @@ mod tests {
         let (view, cx) = dock_view(cx);
         cx.update(|window, app| {
             view.update(app, |this, cx| {
-                let modes = [
-                    CentreSplitMode::Auto,
-                    CentreSplitMode::SideBySide,
-                    CentreSplitMode::Stacked,
-                ];
-                for mode in modes {
-                    this.dock_layout.centre.mode = mode;
+                use DiffPlacement::{FullScreen, SplitAbove, SplitBelow};
+                let side = DiffPlacement::Side(session::SidePanelPlacement::SplitRight);
+                for placement in [SplitAbove, side, SplitBelow] {
+                    this.set_diff_placement(placement, cx);
                     this.run_dock_command(DockCommand::SaveLayout, Some(window), cx);
                 }
                 this.run_dock_command(DockCommand::DeleteSaved(1), Some(window), cx);
-                this.dock_layout.centre.mode = CentreSplitMode::Single;
+                this.set_diff_placement(FullScreen, cx);
                 this.run_dock_command(DockCommand::SaveLayout, Some(window), cx);
                 // The new layout takes the freed slot; Layout 3 keeps its number.
-                let mode_in = |this: &GitCometView, slot| {
-                    this.named_layouts
-                        .slot(slot)
-                        .map(|layout| layout.centre.mode)
+                let placement_in = |this: &GitCometView, slot| {
+                    let layout = this.named_layouts.slot(slot)?;
+                    DiffPlacement::from_key(layout.diff_placement.as_deref()?)
                 };
-                assert_eq!(mode_in(this, 1), Some(CentreSplitMode::Single));
-                assert_eq!(mode_in(this, 2), Some(CentreSplitMode::SideBySide));
-                assert_eq!(mode_in(this, 3), Some(CentreSplitMode::Stacked));
+                assert_eq!(placement_in(this, 1), Some(FullScreen));
+                assert_eq!(placement_in(this, 2), Some(side));
+                assert_eq!(placement_in(this, 3), Some(SplitBelow));
                 this.run_dock_command(DockCommand::ApplySaved(3), Some(window), cx);
-                assert_eq!(this.dock_layout.centre.mode, CentreSplitMode::Stacked);
+                assert_eq!(this.main_pane.read(cx).diff_placement(cx), SplitBelow);
+                assert_eq!(this.dock_layout.diff_placement, None);
             });
         });
+    }
+
+    #[test]
+    fn the_review_preset_keeps_the_history_beside_an_open_diff() {
+        let wide = gpui::size(px(1600.0), px(1000.0));
+        let tall = gpui::size(px(1000.0), px(1000.0));
+        let placed = preset_diff_placement;
+        assert_eq!(
+            placed(LayoutPreset::Review, wide),
+            DiffPlacement::Side(session::SidePanelPlacement::SplitRight)
+        );
+        assert_eq!(
+            placed(LayoutPreset::Review, tall),
+            DiffPlacement::SplitBelow
+        );
+        assert_eq!(
+            placed(LayoutPreset::Commit, wide),
+            DiffPlacement::FullScreen
+        );
     }
 
     #[test]
@@ -849,6 +1010,7 @@ mod tests {
         let menu = build_dock_menu(
             &layout,
             &DockMenuTarget::Section(SectionId::from(section_ids::STAGED)),
+            &SidebarPreferences::default(),
         );
         let labels = labels(&menu);
         assert!(labels.iter().any(|label| label == "Move to Branches"));

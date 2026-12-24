@@ -488,8 +488,11 @@ pub(in super::super) struct SidebarPaneView {
     // Folds use the shared layout path. The pin menu still looks up pins by checkout.
     sidebar_collapsed_items_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
     sidebar_pinned_branches_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
-    /// Hidden sections and the built-in sections' order; a global preference.
+    /// Hidden sections and the built-in sections' order, for the sections
+    /// this pane draws.
     sidebar_preferences: SidebarPreferences,
+    /// The same, as every window shares them.
+    shared_sidebar_preferences: SidebarPreferences,
     root_view: WeakEntity<GitCometView>,
     pub(in crate::view) tooltip_host: WeakEntity<TooltipHost>,
     notify_fingerprint: SidebarNotifyFingerprint,
@@ -873,6 +876,7 @@ impl SidebarPaneView {
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
             sidebar_collapsed_items_by_repo,
             sidebar_pinned_branches_by_repo,
+            shared_sidebar_preferences: sidebar_preferences.clone(),
             sidebar_preferences,
             extension_tabs: None,
             file_history: None,
@@ -2605,23 +2609,6 @@ impl SidebarPaneView {
             let _ = root_view.update(cx, |root, cx| {
                 root.main_pane.update(cx, |pane, cx| {
                     pane.reveal_history_commit(repo_id, target, Some(LogScope::AllBranches), cx);
-                });
-            });
-        });
-    }
-
-    /// Select `commit_id` in the log, as a tag row's click does.
-    pub(in crate::view) fn reveal_commit_in_history(
-        &mut self,
-        repo_id: RepoId,
-        commit_id: CommitId,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let root_view = self.root_view.clone();
-        cx.defer(move |cx| {
-            let _ = root_view.update(cx, |root, cx| {
-                root.main_pane.update(cx, |pane, cx| {
-                    pane.reveal_history_commit(repo_id, commit_id, None, cx);
                 });
             });
         });

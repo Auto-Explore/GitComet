@@ -627,7 +627,7 @@ impl GitCometView {
         }
         self.active_context_menu_invoker = next.clone();
 
-        let sidebar_pane = self.sidebar_pane.clone();
+        let sidebar_panes = self.sidebar_panes();
         let diff_renderer =
             (self.diff_window(cx) == self.window_handle).then(|| self.diff_renderer.clone());
         let main_pane = self.main_pane.clone();
@@ -637,9 +637,11 @@ impl GitCometView {
         let bottom_status_bar = self.bottom_status_bar.clone();
 
         cx.defer(move |cx| {
-            sidebar_pane.update(cx, |pane, cx| {
-                pane.set_active_context_menu_invoker(next.clone(), cx);
-            });
+            for pane in sidebar_panes {
+                pane.update(cx, |pane, cx| {
+                    pane.set_active_context_menu_invoker(next.clone(), cx);
+                });
+            }
             if let Some(diff) = diff_renderer {
                 diff.update(cx, |pane, cx| {
                     pane.set_active_context_menu_invoker(next.clone(), cx)
@@ -1398,7 +1400,7 @@ impl GitCometView {
             dock_hosts: Default::default(),
             dock_zoomed: None,
             dock_focus_side: super::dock::DockSide::Left,
-            named_layouts: if crate::ui_runtime::current().persists_ui_settings() {
+            named_layouts: if crate::ui_runtime::current().persists_session() {
                 session::load_named_layouts()
             } else {
                 Default::default()
@@ -1568,7 +1570,9 @@ impl GitCometView {
             }
         }
         self.title_bar.update(cx, |_bar, cx| cx.notify());
-        self.sidebar_pane.update(cx, |_pane, cx| cx.notify());
+        for pane in self.sidebar_panes() {
+            pane.update(cx, |_pane, cx| cx.notify());
+        }
         self.diff_renderer
             .update(cx, |pane, cx| pane.invalidate_font_metrics(cx));
         self.details_pane.update(cx, |_pane, cx| cx.notify());
@@ -2782,10 +2786,8 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.sidebar_pane.read(cx).contains_focus(window, cx) {
-            return self
-                .sidebar_pane
-                .update(cx, |pane, cx| pane.step_search(forward, window, cx));
+        if let Some(pane) = self.focused_sidebar_pane(window, cx) {
+            return pane.update(cx, |pane, cx| pane.step_search(forward, window, cx));
         }
         if self.details_pane.read(cx).contains_focus(window, cx) {
             return self

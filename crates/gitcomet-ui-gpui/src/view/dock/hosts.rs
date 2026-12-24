@@ -10,7 +10,7 @@
 //! factory one drops them all and costs nothing.
 
 use super::*;
-use gitcomet_state::model::SidebarDataRequest;
+use gitcomet_state::model::{RepoLoadEpoch, SidebarDataRequest};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Which view a host stands for.
@@ -56,7 +56,7 @@ pub(in crate::view) struct DockHosts {
     used_sidebars: BTreeSet<HostKey>,
     used_changes: BTreeSet<PanelId>,
     /// The union of the sidebar panes' data requests the store was sent last.
-    sent_sidebar_request: Option<(RepoId, SidebarDataRequest)>,
+    sent_sidebar_request: Option<(RepoId, RepoLoadEpoch, SidebarDataRequest)>,
 }
 
 impl DockHosts {
@@ -107,14 +107,58 @@ impl GitCometView {
                 pane
             }
         };
-        let theme = self.theme;
+        self.configure_dock_sidebar_pane(&pane, config, cx);
+        pane
+    }
+
+    /// Tells `pane` what it draws. One that lists File History shows the
+    /// window's file history, which the main pane keeps.
+    pub(super) fn configure_dock_sidebar_pane(
+        &self,
+        pane: &Entity<SidebarPaneView>,
+        config: panes::SidebarDockConfig,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let history = self.file_history(cx).filter(|_| config.tabs.history);
         pane.update(cx, |pane, cx| {
-            if pane.theme() != theme {
-                pane.set_theme(theme, cx);
+            if let Some(history) = &history {
+                pane.share_file_history(history, cx);
             }
             pane.set_dock_config(config, cx);
         });
-        pane
+    }
+
+    /// The window's one file history, once a file's was asked for.
+    pub(super) fn file_history(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<Entity<panes::file_history::FileHistoryPaneView>> {
+        self.sidebar_pane.read(cx).file_history_pane().cloned()
+    }
+
+    /// Every pane that draws a part of the sidebar: the main one, those of
+    /// other docks and those in windows of their own.
+    pub(in crate::view) fn sidebar_panes(&self) -> Vec<Entity<SidebarPaneView>> {
+        std::iter::once(&self.sidebar_pane)
+            .chain(self.dock_hosts.sidebar_panes())
+            .chain(
+                self.dock_popped_out
+                    .values()
+                    .filter_map(PoppedOutPanel::sidebar_pane_ref),
+            )
+            .cloned()
+            .collect()
+    }
+
+    /// The one of [`Self::sidebar_panes`] that has the keyboard in `window`.
+    pub(in crate::view) fn focused_sidebar_pane(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<Entity<SidebarPaneView>> {
+        self.sidebar_panes()
+            .into_iter()
+            .find(|pane| pane.read(cx).contains_focus(window, cx))
     }
 
     /// A sidebar pane seeded from the main pane's collapse and pin state,
@@ -126,22 +170,13 @@ impl GitCometView {
         let (collapsed, pinned) = self.sidebar_pane.read(cx).collapse_and_pin_state();
         let store = Arc::clone(&self.store);
         let ui_model = self.ui_model.clone();
-        let theme = self.theme;
         let root = cx.entity().downgrade();
         let tooltip_host = self.tooltip_host.downgrade();
-        let file_history_pane = self.file_history_pane.clone();
         let pane = cx.new(|cx| {
-            SidebarPaneView::new(
-                store,
-                ui_model,
-                theme,
-                collapsed,
-                pinned,
-                root,
-                tooltip_host,
-                file_history_pane,
-                cx,
-            )
+            let mut pane =
+                SidebarPaneView::new(store, ui_model, collapsed, pinned, root, tooltip_host, cx);
+            pane.set_expanded_branches_visible(true, cx);
+            pane
         });
         let subscription = cx.subscribe(&pane, |_, _, _: &panes::SidebarHeaderChanged, cx| {
             cx.notify()
@@ -154,21 +189,14 @@ impl GitCometView {
     /// only what it asks for, so panes sending their own would leave the
     /// last one's narrower request in charge.
     pub(in crate::view) fn dispatch_sidebar_data_request(&mut self, cx: &mut gpui::Context<Self>) {
-        let mut union: Option<(RepoId, SidebarDataRequest)> = None;
-        let panes = std::iter::once(&self.sidebar_pane)
-            .chain(self.dock_hosts.sidebar_panes())
-            .chain(
-                self.dock_popped_out
-                    .values()
-                    .filter_map(PoppedOutPanel::sidebar_pane_ref),
-            );
-        for pane in panes {
-            let Some((repo_id, request)) = pane.read(cx).sidebar_data_request() else {
+        let mut union: Option<(RepoId, RepoLoadEpoch, SidebarDataRequest)> = None;
+        for pane in self.sidebar_panes() {
+            let Some((repo_id, epoch, request)) = pane.read(cx).sidebar_data_request() else {
                 continue;
             };
             match &mut union {
-                None => union = Some((repo_id, request)),
-                Some((id, all)) if *id == repo_id => {
+                None => union = Some((repo_id, epoch, request)),
+                Some((id, _, all)) if *id == repo_id => {
                     all.worktrees |= request.worktrees;
                     all.submodules |= request.submodules;
                     all.stashes |= request.stashes;
@@ -181,7 +209,7 @@ impl GitCometView {
             return;
         }
         self.dock_hosts.sent_sidebar_request = union;
-        if let Some((repo_id, request)) = union {
+        if let Some((repo_id, _, request)) = union {
             self.store
                 .dispatch(Msg::EnsureSidebarData { repo_id, request });
         }
