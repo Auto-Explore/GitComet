@@ -16,6 +16,7 @@ mod git_flow;
 mod navigation;
 #[cfg(test)]
 mod tests;
+mod wsl_git;
 
 use git_flow::GitFlowPage;
 pub(super) use navigation::RepositorySection;
@@ -164,6 +165,7 @@ pub(crate) struct RepositoryWindow {
     section: RepositorySection,
     git_flow: GitFlowPage,
     input: Entity<components::TextInput>,
+    wsl_git: Option<wsl_git::WslGitField>,
     save_state: SaveState,
     confirming: bool,
 }
@@ -239,7 +241,9 @@ impl RepositoryWindow {
             cx.notify();
         })
         .detach();
+        let wsl_git = wsl_git::WslGitField::new(&target.workdir, cx);
         Self {
+            wsl_git,
             toast_host: cx.new(|cx| super::ToastHost::for_window(window, cx)),
             title_bar: TitleBarState::default(),
             title,
@@ -275,7 +279,7 @@ impl RepositoryWindow {
     }
 
     fn dirty(&self, cx: &App) -> bool {
-        self.name_dirty(cx) || self.git_flow.dirty(cx)
+        self.name_dirty(cx) || self.git_flow.dirty(cx) || self.wsl_git_dirty(cx)
     }
 
     fn name_dirty(&self, cx: &App) -> bool {
@@ -497,7 +501,11 @@ impl Render for RepositoryWindow {
         let page = layout::page(
             self.navigation(theme, percent, cx),
             match self.section {
-                RepositorySection::General => self.general_card(theme, cx),
+                RepositorySection::General => {
+                    let wsl_git = self.wsl_git_section(theme, cx);
+                    self.general_card(theme, cx)
+                        .when_some(wsl_git, |card, section| card.child(section))
+                }
                 RepositorySection::GitFlow => self.git_flow_card(theme, percent, window, cx),
             },
             &self.settings_window_scroll,

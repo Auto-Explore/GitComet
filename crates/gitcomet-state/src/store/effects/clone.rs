@@ -128,16 +128,40 @@ fn clone_command_label(url: &str, dest: &Path) -> String {
 
 /// `--` keeps a URL or destination that starts with `-` from being parsed as
 /// a `git clone` option (`--upload-pack=<cmd>` would run `<cmd>` locally).
+///
+/// A destination inside a WSL distribution clones with that distribution's
+/// Git, given Linux paths.
 fn build_clone_command(url: &str, dest: &Path) -> Command {
-    let mut cmd = git_command();
+    let location = gitcomet_core::wsl::routing_location(dest);
+    let mut cmd = location
+        .as_ref()
+        .map_or_else(git_command, gitcomet_core::wsl::wsl_git_command);
     cmd.arg("-c")
         .arg("color.ui=false")
         .arg("clone")
         .arg("--progress")
-        .arg("--")
-        .arg(url)
-        .arg(dest);
+        .arg("--");
+    match location {
+        Some(location) => {
+            let distro = &location.distro;
+            let source = gitcomet_core::wsl::to_linux_path(url, distro)
+                .ok()
+                .flatten();
+            cmd.arg(source.as_deref().unwrap_or(url))
+                .arg(location.linux_path);
+        }
+        None => {
+            cmd.arg(url).arg(dest);
+        }
+    }
     cmd
+}
+
+/// Starts the clone. A clone into WSL forwards its variables, whose paths are
+/// GitComet's own temporary files on a Windows drive the distribution sees.
+fn spawn_clone(cmd: &mut Command) -> std::io::Result<Child> {
+    let _ = gitcomet_core::wsl::forward_environment(cmd);
+    cmd.spawn()
 }
 
 fn decode_clone_progress_fragment(fragment: &[u8]) -> Option<String> {
@@ -351,7 +375,7 @@ pub(super) fn schedule_clone_repo(
 
         let command_str = clone_command_label(&url, &dest);
 
-        let child = match cmd.spawn() {
+        let child = match spawn_clone(&mut cmd) {
             Ok(child) => child,
             Err(e) => {
                 let err = Error::from(e)

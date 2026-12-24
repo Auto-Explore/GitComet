@@ -8,21 +8,9 @@ pub enum WatchDisabledReason {
 }
 
 impl WatchDisabledReason {
+    /// Native watching never sees changes made inside a WSL distribution.
     pub(crate) fn for_path(path: &Path) -> Option<Self> {
-        #[cfg(windows)]
-        {
-            use std::path::{Component, Prefix};
-            if let Some(Component::Prefix(prefix)) = path.components().next()
-                && let Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) = prefix.kind()
-                && (server.eq_ignore_ascii_case("wsl.localhost")
-                    || server.eq_ignore_ascii_case("wsl$"))
-            {
-                return Some(Self::WslShare);
-            }
-        }
-        #[cfg(not(windows))]
-        let _ = path;
-        None
+        gitcomet_core::wsl::routing_location(path).map(|_| Self::WslShare)
     }
 }
 

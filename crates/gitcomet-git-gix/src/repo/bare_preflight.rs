@@ -373,6 +373,8 @@ fn check_existing_checkout(root: &Path, git_dir: &Path, head: &BareConversionHea
         output
     };
     let top = crate::util::path_buf_from_git_bytes(output, "checkout top level")?;
+    let location = gitcomet_core::wsl::routing_location(root);
+    let top = crate::util::host_path(location.as_ref(), top);
     if canonical_path(&top)? != root {
         return Err(refusal(BareConversionRefusal::ConflictingWorktree {
             path: top,

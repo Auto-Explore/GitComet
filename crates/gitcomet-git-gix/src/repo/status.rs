@@ -17,6 +17,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 
 mod cancellation;
+mod routed;
 mod scan;
 mod worker_limit;
 
@@ -93,7 +94,9 @@ impl GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<RepoStatus> {
-        cancellation.check_cancelled()?;
+        if let Some(status) = self.routed_status(cancellation)? {
+            return Ok(status);
+        }
         #[cfg(feature = "benchmarks")]
         let timing = crate::status_trace::StageTimer::new("repository-config");
         let repo = self.status_repo();
@@ -182,7 +185,9 @@ impl GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<FileStatus>> {
-        cancellation.check_cancelled()?;
+        if let Some(status) = self.routed_status(cancellation)? {
+            return Ok(std::sync::Arc::unwrap_or_clone(status.unstaged));
+        }
         let repo = self.status_repo();
         if repo.workdir().is_none() {
             return Ok(Vec::new());
@@ -223,7 +228,9 @@ impl GixRepo {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<FileStatus>> {
-        cancellation.check_cancelled()?;
+        if let Some(status) = self.routed_status(cancellation)? {
+            return Ok(std::sync::Arc::unwrap_or_clone(status.staged));
+        }
         let repo = self.repo();
         if repo.workdir().is_none() {
             return Ok(Vec::new());
@@ -1485,7 +1492,8 @@ fn map_directory_entry_status(status: gix::dir::entry::Status) -> Option<FileSta
 fn map_porcelain_v2_status_char(ch: char) -> Option<FileStatusKind> {
     match ch {
         'M' | 'T' => Some(FileStatusKind::Modified),
-        'A' => Some(FileStatusKind::Added),
+        // A copy is a new file, as the in-process status reports it.
+        'A' | 'C' => Some(FileStatusKind::Added),
         'D' => Some(FileStatusKind::Deleted),
         'R' => Some(FileStatusKind::Renamed),
         'U' => Some(FileStatusKind::Conflicted),

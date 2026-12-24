@@ -248,9 +248,20 @@ pub fn spawn_alacritty_terminal(
     workdir: &std::path::Path,
     window_id: u64,
 ) -> Result<SpawnedAlacTerminal, String> {
+    spawn_alacritty_terminal_with_args(shell_program, Vec::new(), workdir, window_id)
+}
+
+/// [`spawn_alacritty_terminal`] for a program that needs arguments, such as
+/// `wsl.exe -d <distro> --cd <path>` for a repository inside WSL.
+pub fn spawn_alacritty_terminal_with_args(
+    shell_program: &std::path::Path,
+    shell_args: Vec<String>,
+    workdir: &std::path::Path,
+    window_id: u64,
+) -> Result<SpawnedAlacTerminal, String> {
     let shell_program_str = shell_program.to_string_lossy().to_string();
 
-    let env: Vec<(String, String)> = vec![
+    let mut env: Vec<(String, String)> = vec![
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
         (
@@ -264,11 +275,28 @@ pub fn spawn_alacritty_terminal(
             gitcomet_base::identity::current().version().to_string(),
         ),
     ];
+    if !shell_args.is_empty() {
+        // Lets the terminal description cross into a WSL distribution.
+        // The user's own entries are kept.
+        let mut names: Vec<String> = std::env::var("WSLENV")
+            .ok()
+            .into_iter()
+            .flat_map(|inherited| {
+                inherited
+                    .split(':')
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        names.extend(env.iter().map(|(name, _)| format!("{name}/u")));
+        env.push(("WSLENV".to_string(), names.join(":")));
+    }
 
     let (events_tx, events_rx) = smol::channel::unbounded();
 
     let pty_options = tty::Options {
-        shell: Some(tty::Shell::new(shell_program_str, Vec::<String>::new())),
+        shell: Some(tty::Shell::new(shell_program_str, shell_args)),
         working_directory: Some(workdir.to_path_buf()),
         drain_on_exit: true,
         #[cfg(target_os = "windows")]

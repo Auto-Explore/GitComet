@@ -39,10 +39,28 @@ pub(crate) fn open_worktree_repo_with_options(
     workdir: &Path,
     options: gix::open::Options,
 ) -> gix::Result<gix::Repository> {
+    let options = allow_linux_names_in_wsl(options, workdir);
     let mut repo = gix::open_opts(git_dir_for_workdir(workdir), options)?;
     crate::refs::reload_conditional_includes(&mut repo)?;
     read_index_without_its_checksum(&mut repo)?;
     Ok(repo)
+}
+
+/// The override that lets gix read Linux file names in a WSL repository.
+const LINUX_NAMES: &str = "gitoxide.core.protectWindows=false";
+
+/// A repository inside a WSL distribution holds Linux file names that
+/// Windows forbids, such as `a:b.txt` or `notes.`. Git in the distribution
+/// writes those files; gix only reads the repository, and its Windows name
+/// checks would refuse trees Git accepts (building an index from `HEAD` for
+/// unstage, for example). The NTFS checks stay on, as they are in Git. Set at
+/// open: gix reads this check's setting once, so a later config edit is not
+/// seen. No caller sets other CLI overrides, which this replaces.
+fn allow_linux_names_in_wsl(options: gix::open::Options, workdir: &Path) -> gix::open::Options {
+    if gitcomet_core::wsl::wsl_location(workdir).is_none() {
+        return options;
+    }
+    options.cli_overrides([LINUX_NAMES])
 }
 
 /// Git checks an index's trailing checksum in `git fsck` alone. gix checks
@@ -95,6 +113,48 @@ pub(crate) fn map_open_error(error: gix::Error, context: &str, path: &Path) -> E
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wsl_repository_reads_linux_names_that_windows_forbids() {
+        use std::io::Write as _;
+        use std::process::Stdio;
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str], input: &str| -> String {
+            let mut command = gitcomet_core::test_support::git_fixture::git_command();
+            gitcomet_core::test_support::git_fixture::apply_isolated_git_config_env(&mut command);
+            let mut child = command
+                .args(args)
+                .current_dir(dir.path())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success(), "git {args:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"], "");
+        let blob = git(&["hash-object", "-w", "--stdin"], "a\n");
+        let tree = git(&["mktree"], &format!("100644 blob {blob}\ta:b.txt\n"));
+        let tree = gix::ObjectId::from_hex(tree.as_bytes()).unwrap();
+        let open = |workdir: &std::path::Path| {
+            let options = super::allow_linux_names_in_wsl(gix::open::Options::isolated(), workdir);
+            gix::open_opts(dir.path().join(".git"), options).unwrap()
+        };
+        let share = std::path::Path::new(r"\\wsl.localhost\Ubuntu\home\me\repo");
+        assert!(open(share).index_from_tree(&tree).is_ok());
+        // Elsewhere gix keeps its defaults: Windows names refused on Windows.
+        assert_eq!(
+            open(dir.path()).index_from_tree(&tree).is_ok(),
+            !cfg!(windows)
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn descriptor_exhaustion_at_the_gix_root_remains_classifiable() {

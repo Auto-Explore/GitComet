@@ -1495,7 +1495,7 @@ impl GitCometView {
         crate::app::record_startup_hook_invocation_for_test(cx, self.window_handle.window_id());
         self.maybe_show_user_survey_on_startup(cx);
         self.maybe_check_for_updates_on_startup(cx);
-        self.maybe_warn_outdated_git(cx);
+        self.maybe_warn_outdated_git(true, cx);
     }
 
     pub(super) fn set_theme(&mut self, theme: AppTheme, cx: &mut gpui::Context<Self>) {
