@@ -1529,9 +1529,13 @@ fn identical_content_diff_produces_no_change_hints() {
 
 #[test]
 fn code_block_lines_have_no_inline_spans() {
-    let doc = parse("```\n**not bold** `not code`\n```\n");
+    let doc = parse("```\n**not bold** `not code`\nsecond line\n```\n");
     let code_rows = code_rows(&doc);
-    assert_eq!(code_rows.len(), 1);
+    assert_eq!(code_rows.len(), 2);
+    assert!(Arc::ptr_eq(
+        &code_rows[0].inline_spans,
+        &code_rows[1].inline_spans
+    ));
     assert!(
         code_rows[0].inline_spans.is_empty(),
         "inline spans inside code blocks should be empty"

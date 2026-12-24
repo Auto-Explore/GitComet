@@ -33,6 +33,13 @@ fn html_tables_share_markdown_rows_and_header_styles() {
 }
 
 #[test]
+fn a_tab_in_a_table_cell_becomes_a_space() {
+    let doc = parse("| a | b |\n| - | - |\n| one\ttwo\tthree | `x\ty` |\n");
+    let body = doc.rows.last().expect("a body row");
+    assert_eq!(cells(body), ["one two three", "x y"]);
+}
+
+#[test]
 fn auth_token_readme_tables_render_with_markdown_code_samples() {
     let doc = parse(include_str!("fixtures/auth_token_tables.md"));
     let tables = markdown_document_blocks(&doc)

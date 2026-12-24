@@ -204,8 +204,10 @@ pub(crate) fn push_row(
             .collect::<Vec<_>>();
         trim_around_inline_images(row_text, row_spans, &images)
     };
-    let spans = if row_spans.len() > MAX_INLINE_SPANS_PER_ROW {
-        Arc::new(Vec::new())
+    // Most rows of a code block or a plain list have no spans: they share one
+    // empty list instead of allocating one each.
+    let spans = if row_spans.is_empty() || row_spans.len() > MAX_INLINE_SPANS_PER_ROW {
+        no_inline_spans()
     } else {
         Arc::new(row_spans)
     };

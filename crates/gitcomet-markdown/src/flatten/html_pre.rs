@@ -6,12 +6,11 @@ pub(super) struct PendingHtmlPre {
 }
 
 pub(super) fn pre_end(html: &str, after: usize) -> Option<Range<usize>> {
-    let lower = html[after..].to_ascii_lowercase();
-    let start = lower
-        .match_indices("</pre")
-        .find(|(start, _)| is_html_close_tag(&lower[*start..], "pre"))?
-        .0
-        + after;
+    let rest = &html[after..];
+    let (offset, _) = rest
+        .match_indices("</")
+        .find(|(at, _)| is_html_close_tag(&rest[*at..], "pre"))?;
+    let start = after + offset;
     let end = html[start..].find('>')? + start + 1;
     Some(start..end)
 }
@@ -113,7 +112,11 @@ impl Flattener<'_> {
             body.start += raw.len() - after_whitespace.len() + code.end;
             raw = &block.text[body.clone()];
             let trimmed = raw.trim_ascii_end();
-            if trimmed.to_ascii_lowercase().ends_with("</code>") {
+            if trimmed
+                .as_bytes()
+                .last_chunk::<7>()
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(b"</code>"))
+            {
                 body.end = body.start + trimmed.len() - "</code>".len();
             }
         }

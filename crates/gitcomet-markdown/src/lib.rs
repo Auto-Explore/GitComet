@@ -177,13 +177,20 @@ pub struct MarkdownPreviewRow {
     pub align: MarkdownTextAlign,
 }
 
+/// The span list of a row that has none, shared by every such row.
+fn no_inline_spans() -> Arc<Vec<MarkdownInlineSpan>> {
+    static EMPTY: std::sync::LazyLock<Arc<Vec<MarkdownInlineSpan>>> =
+        std::sync::LazyLock::new(Arc::default);
+    Arc::clone(&EMPTY)
+}
+
 impl Default for MarkdownPreviewRow {
     /// An empty spacer row; fixtures override what they need.
     fn default() -> Self {
         Self {
             kind: MarkdownPreviewRowKind::Spacer,
             text: SharedString::default(),
-            inline_spans: Arc::default(),
+            inline_spans: no_inline_spans(),
             code_language: None,
             diagram: None,
             details: None,
