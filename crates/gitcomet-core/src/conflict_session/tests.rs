@@ -72,7 +72,7 @@ fn payload_from_bytes_binary() {
 }
 
 #[test]
-fn payload_absent() {
+fn an_absent_payload_has_no_text_bytes_or_length() {
     let p = ConflictPayload::Absent;
     assert!(p.is_absent());
     assert!(p.as_text().is_none());
@@ -781,7 +781,7 @@ fn parse_regions_no_trailing_newline_on_file() {
 // -- ConflictSession counter & navigation tests --
 
 #[test]
-fn counters_all_unresolved() {
+fn counters_show_every_region_unsolved() {
     let session = make_session(vec![
         make_region(Some("b"), "a", "c"),
         make_region(Some("b"), "x", "y"),
@@ -794,7 +794,7 @@ fn counters_all_unresolved() {
 }
 
 #[test]
-fn counters_mixed_resolved() {
+fn counters_split_solved_and_unsolved_regions() {
     let mut session = make_session(vec![
         make_region(Some("b"), "a", "c"),
         make_region(Some("b"), "x", "y"),
@@ -807,7 +807,7 @@ fn counters_mixed_resolved() {
 }
 
 #[test]
-fn counters_all_resolved() {
+fn counters_show_every_region_solved() {
     let mut session = make_session(vec![
         make_region(Some("b"), "a", "c"),
         make_region(Some("b"), "x", "y"),

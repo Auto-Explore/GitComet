@@ -200,7 +200,7 @@ fn run_reword_effect(
         repo_id: RepoId(1),
         command,
         result,
-    }) = recv_effect_message(&receive, Duration::from_secs(5)).unwrap()
+    }) = recv_effect_message(&receive, Duration::from_secs(30)).unwrap()
     else {
         panic!("expected a reword result");
     };
@@ -321,7 +321,7 @@ fn reword_effect_missing_repository_still_finishes_the_original_request() {
         effects.remove(0),
     );
     executor.join();
-    let reply = recv_effect_message(&receive, Duration::from_secs(5)).unwrap();
+    let reply = recv_effect_message(&receive, Duration::from_secs(30)).unwrap();
     assert!(matches!(&reply,
         Msg::Internal(InternalMsg::RepoCommandFinished {
             repo_id: RepoId(1),

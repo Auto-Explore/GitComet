@@ -101,7 +101,7 @@ fn deinitialized_submodule_keeps_parent_coverage() {
     fs::write(root.join("src/real.txt"), "after").unwrap();
     let retained_head = retained_git_dir.join("HEAD");
     fs::write(&retained_head, fs::read(&retained_head).unwrap()).unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
+    let events = drain_monitor(&rx, QUIET_WINDOW);
     assert!(
         events
             .iter()
@@ -180,7 +180,7 @@ fn directory_created_during_scan_keeps_live_coverage(replacing: bool) {
     ready(&root, &rx);
     fs::write(root.join("late/nested/real.txt"), "after").unwrap();
     fs::write(root.join("late/node_modules/pkg/ignored"), "churn").unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
+    let events = drain_monitor(&rx, QUIET_WINDOW);
     assert!(
         events
             .iter()
@@ -532,7 +532,7 @@ fn linked_worktree_without_exclusions_keeps_native_coverage() {
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
     ready(&root, &rx);
     fs::write(linked.join("source.txt"), "edit").unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
+    let events = drain_monitor(&rx, QUIET_WINDOW);
     assert!(
         events
             .iter()
@@ -1067,20 +1067,16 @@ fn native_monitor_excludes_ignored_directory_created_after_startup() {
     fs::write(root.join(".gitignore"), "node_modules/\n").unwrap();
     let monitor = RunningMonitor::start(&root);
     fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Longer than the debounce, so churn meets the watcher before and after
+    // the exclusions are installed.
+    let deadline = Instant::now() + Duration::from_secs(1);
     while Instant::now() < deadline {
         fs::write(root.join("node_modules/pkg/generated"), "churn").unwrap();
         std::thread::sleep(Duration::from_millis(10));
     }
     // Creating the boundary can produce a bounded parent-directory event.
     // Descendant activity after installing the exclusions must remain silent.
-    for _ in 0..3 {
-        match monitor.rx.recv_timeout(Duration::from_secs(3)) {
-            Err(mpsc::RecvTimeoutError::Timeout) => break,
-            Ok(Msg::RepoExternallyChanged { .. }) => {}
-            other => panic!("unexpected monitor result: {other:?}"),
-        }
-    }
+    monitor.settle();
     for index in 0..100 {
         fs::write(root.join(format!("node_modules/pkg/{index}")), "churn").unwrap();
     }
@@ -1153,7 +1149,7 @@ fn native_ignored_tree_flood_does_not_hide_real_edits() {
     fs::write(root.join("node_modules/pkg/.gitignore"), "*").unwrap();
     fs::write(root.join("root.txt"), "after").unwrap();
     fs::write(root.join("src/real.txt"), "edit").unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
+    let events = drain_monitor(&rx, QUIET_WINDOW);
     assert!(events.iter().all(|event| {
         event
             .paths
@@ -1286,7 +1282,7 @@ fn native_real_lfs_status_does_not_requeue_refreshes() {
             "--ignore-submodules=none",
         ],
     );
-    let events = drain_monitor(&rx, Duration::from_secs(3));
+    let events = drain_monitor(&rx, QUIET_WINDOW);
     let raw_events: Vec<_> = raw_rx.try_iter().collect();
     for cache in &caches {
         assert!(
@@ -1315,7 +1311,7 @@ fn native_real_lfs_status_does_not_requeue_refreshes() {
     }
     // Real modified content must still be reported, and subsequent reads settle.
     fs::write(root.join("asset.lfsbin"), vec![b'y'; 1024 * 1024]).unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
+    let events = drain_monitor(&rx, QUIET_WINDOW);
     assert!(
         events
             .iter()
@@ -1338,7 +1334,7 @@ fn native_real_lfs_status_does_not_requeue_refreshes() {
         supplied_counts,
         repo.uncommitted_line_stats(&token).unwrap()
     );
-    let events = drain_monitor(&rx, Duration::from_secs(3));
+    let events = drain_monitor(&rx, QUIET_WINDOW);
     assert!(
         events.iter().all(|event| classify_change(
             &root,

@@ -52,7 +52,7 @@ fn image_preview_lifecycle_document_keeps_legacy_decoders_for_mislabeled_files(
 }
 
 #[test]
-fn image_preview_regression_standalone_sniffs_raster_bytes() {
+fn image_preview_standalone_sniffs_raster_bytes() {
     let pixels = image::RgbaImage::from_pixel(16, 12, image::Rgba([200, 100, 50, 255]));
     for (encoding, format, filename) in [
         (image::ImageFormat::Png, gpui::ImageFormat::Png, "image.jpg"),

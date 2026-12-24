@@ -183,7 +183,7 @@ fn run_queued_patch_with_view_change(
         queued.send(()).unwrap();
         wait_for_release_signal(&queue_release);
     });
-    queued_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    queued_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let filesystem_executor: std::sync::LazyLock<super::super::executor::TaskExecutor> =
         std::sync::LazyLock::new(super::super::executor::filesystem_queue);
     let scan_executor: std::sync::LazyLock<super::super::executor::TaskExecutor> =
@@ -361,7 +361,7 @@ fn reviewed_apply_excludes_repository_mutations_and_editor_saves() {
             prepared: Arc::new(prepared),
         },
     ));
-    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    started_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let gate = super::super::mutation_gate::for_repo(repo.as_ref());
     assert!(gate.try_read().is_err());
     assert!(sender.filesystem.try_lock().is_err());

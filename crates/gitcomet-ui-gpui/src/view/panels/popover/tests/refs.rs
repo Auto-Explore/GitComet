@@ -1946,7 +1946,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
 }
 
 #[gpui::test]
-fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppContext) {
+fn remote_branch_menu_offers_squash_in_its_merge_submenu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
 

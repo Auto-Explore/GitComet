@@ -453,6 +453,8 @@ impl PopoverHost {
                     operation: BranchExistsPromptOperation::CheckoutRemoteBranch { remote, branch },
                 },
             });
+            // The next prompt opens only once this one is closed.
+            self.close_popover(cx);
             return;
         }
 

@@ -2,7 +2,7 @@ use super::repository_registry::subscribers;
 use super::worker_channel::StoreWorkerCommand;
 use crate::msg::{InternalMsg, Msg};
 use gitcomet_core::domain::BareModeDisabled;
-use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::error::Error;
 use std::path::Path;
 use std::sync::mpsc;
 
@@ -32,10 +32,11 @@ pub(super) fn quiesce(
         for acknowledgement in acknowledgements {
             loop {
                 cancellation.check_cancelled()?;
+                // A window that closes instead of answering has nothing left to
+                // pause, like one that closed just before and was not asked.
                 match acknowledgement.recv_timeout(std::time::Duration::from_millis(50)) {
-                    Ok(()) => break,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(error @ mpsc::RecvTimeoutError::Disconnected) => return Err(Error::new(ErrorKind::Backend("A repository window closed before conversion could pause its work. Retry disabling bare mode.".into())).with_source(error)),
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
             }
         }

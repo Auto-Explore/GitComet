@@ -1562,7 +1562,7 @@ fn collapsed_tags_popover_requests_the_tag_list(cx: &mut gpui::TestAppContext) {
     finish_pane_transitions(cx, &view);
 
     // The request is reduced on the store's worker thread.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while !store.snapshot().repos[0].sidebar_data_request.tags {
         assert!(
             std::time::Instant::now() < deadline,

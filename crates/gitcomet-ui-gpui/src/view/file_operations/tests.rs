@@ -2,7 +2,9 @@
 //! "Apply to all remaining".
 
 use super::*;
-use crate::view::test_support::{TestBackend, popover_kind, sync_store_snapshot};
+use crate::view::test_support::{
+    TestBackend, drain_store_worker, popover_kind, sync_store_snapshot,
+};
 use gitcomet_core::filesystem::TransferIntent;
 use gitcomet_state::store::AppStore;
 use gpui::{Modifiers, MouseButton};
@@ -22,6 +24,7 @@ fn open_window(
         let _ = window.draw(app);
         window.activate();
     });
+    drain_store_worker(&root, cx);
     (root, cx)
 }
 
@@ -32,20 +35,25 @@ fn draw(cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Feeds store results to the view and renders until `done` holds.
+/// Feeds store results to the view and renders until `done` holds. GPUI's test
+/// clock moves along with the wait: a close that meets a busy store retries on
+/// that clock, and would otherwise never run again.
 fn pump_until(
     root: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     mut done: impl FnMut(&GitCometView, &gpui::App) -> bool,
 ) -> bool {
-    for _ in 0..400 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.update(|_, app| root.update(app, |root, cx| sync_store_snapshot(root, cx)));
         cx.run_until_parked();
         draw(cx);
         if cx.update(|_, app| done(root.read(app), app)) {
             return true;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        let step = std::time::Duration::from_millis(5);
+        std::thread::sleep(step);
+        cx.executor().advance_clock(step);
     }
     false
 }

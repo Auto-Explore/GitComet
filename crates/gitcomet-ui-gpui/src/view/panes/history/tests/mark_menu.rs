@@ -345,7 +345,8 @@ fn a_right_click_on_a_mark_opens_its_annotators_menu(cx: &mut gpui::TestAppConte
                 }
             }
             close(cx);
-            x -= px(2.0);
+            // Every chip is wider than this.
+            x -= px(6.0);
         }
         found
     };

@@ -185,6 +185,9 @@ fn set_remotes(
     cx: &mut gpui::VisualTestContext,
     remotes: Loadable<Arc<Vec<Remote>>>,
 ) {
+    // What the window asked for has no backend. Let those failures land in the
+    // state that goes away, or the new one could show one as a toast.
+    test_support::drain_store_worker(view, cx);
     // Bump the rev like the store does, so open popovers see the change.
     let rev = store
         .snapshot()

@@ -16,31 +16,42 @@ pub(super) fn load_section(
 ) {
     // Drawing queues the session on the store worker. Let its initial reads
     // finish before replacing the content so a late reply cannot overwrite it.
+    // A file that comes back into view reads a new session while the one it
+    // had can still be open, so the stream says which one to wait for.
     let store = cx.update(|_, app| view.read(app).store.clone());
-    wait_until(cx, &format!("the initial load of {path}"), |_| {
-        store.snapshot().repos[0]
-            .diff_sessions
-            .values()
-            .any(|session| {
-                session.target.file_path() == Some(Path::new(path)) && !session.is_loading()
-            })
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            let keys = stream.section_keys();
+            stream
+                .loaded_sections()
+                .into_iter()
+                .find_map(|(ix, session)| (keys[ix] == Path::new(path)).then_some(session))
+        })
+    };
+    wait_until(cx, &format!("the initial load of {path}"), |cx| {
+        let state = store.snapshot();
+        shown(cx)
+            .and_then(|shown| state.repos[0].diff_sessions.get(&shown))
+            .is_some_and(|session| !session.is_loading())
     });
-    let mut state = (*store.snapshot()).clone();
-    let session = Arc::make_mut(&mut state.repos[0].diff_sessions)
-        .values_mut()
-        .find(|session| session.target.file_path() == Some(Path::new(path)))
-        .expect("the section has a session");
-    session.rev += 1;
-    let diff = &mut session.diff_state;
-    diff.diff_state_rev += 1;
-    diff.diff_rev += 1;
-    diff.diff_file_rev += 1;
-    diff.diff_reload_in_flight = false;
-    diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(session.target.clone(), "")));
-    diff.diff_file = Loadable::NotLoaded;
-    diff.diff_file_image = Loadable::NotLoaded;
-    contents(diff);
-    apply_state(cx, view, Arc::new(state));
+    let shown = shown(cx).expect("the section is loaded");
+    // The other files can still be loading, so their replies must not be lost.
+    change_state(cx, view, |state| {
+        let session = Arc::make_mut(&mut state.repos[0].diff_sessions)
+            .get_mut(&shown)
+            .expect("the section has a session");
+        session.rev += 1;
+        let diff = &mut session.diff_state;
+        diff.diff_state_rev += 1;
+        diff.diff_rev += 1;
+        diff.diff_file_rev += 1;
+        diff.diff_reload_in_flight = false;
+        diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(session.target.clone(), "")));
+        diff.diff_file = Loadable::NotLoaded;
+        diff.diff_file_image = Loadable::NotLoaded;
+        contents(diff);
+    });
     draw_and_drain_test_window(cx);
 }
 

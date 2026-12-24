@@ -256,7 +256,8 @@ fn explorer_drag_autoscroll_repaints_while_the_pointer_is_parked(cx: &mut gpui::
 /// not drive; poll the published snapshot instead.
 fn wait_for_expanded(store: &AppStore, repo_id: RepoId, path: &str) -> bool {
     let wanted = Arc::new(PathBuf::from(path));
-    for _ in 0..200 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         let snapshot = store.snapshot();
         if snapshot
             .repos
@@ -1052,7 +1053,8 @@ fn move_focus_elsewhere(cx: &mut gpui::VisualTestContext) -> gpui::FocusHandle {
 
 /// The filesystem worker runs on its own thread; poll the disk.
 fn wait_for_path(cx: &mut gpui::VisualTestContext, path: &std::path::Path, exists: bool) {
-    for _ in 0..300 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         if path.exists() == exists {
             return;
         }
@@ -1141,7 +1143,8 @@ fn explorer_inline_edit_commits_on_focus_out_and_cancels_empty_or_unchanged_name
     cx.run_until_parked();
     assert!(inline_edit_focused(cx, &pane), "the field keeps the caret");
     let mut reported = false;
-    for _ in 0..200 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         reported = store.snapshot().repos[0]
             .feedback
             .diagnostics

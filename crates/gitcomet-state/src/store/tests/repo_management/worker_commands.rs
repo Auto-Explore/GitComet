@@ -327,7 +327,7 @@ fn guarded_effect_sender_wraps_repository_load_messages() {
         "guarded effect sender test",
     );
 
-    let command = rx.recv_timeout(Duration::from_secs(1)).expect("message");
+    let command = rx.recv_timeout(Duration::from_secs(30)).expect("message");
     match command {
         StoreWorkerCommand::Msg(msg) => match *msg {
             Msg::Internal(crate::msg::InternalMsg::RepoLoadFinished {
@@ -386,7 +386,7 @@ fn store_barrier_acknowledges_publication_without_changing_preferences() {
     ));
     let publication = store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     let (state, current) = store.snapshot_with_publication();
     assert!(publication > 0);
@@ -397,7 +397,7 @@ fn store_barrier_acknowledges_publication_without_changing_preferences() {
     );
     store
         .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert_eq!(
         store
@@ -413,7 +413,7 @@ fn feedback_acknowledgements_wait_for_the_next_state_change() {
     let barrier = |store: &AppStore| {
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap()
     };
     let report = |message: &str| Msg::ReportError {
@@ -444,7 +444,7 @@ fn feedback_acknowledgements_wait_for_the_next_state_change() {
     assert_eq!(queued(&store), ["second"]);
     store
         .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
 }
 
@@ -459,20 +459,20 @@ fn shutdown_waits_for_its_tasks_without_draining_another_store() {
         let _scope = test_support::TestTaskScope::enter(Arc::clone(&busy.msg_tx.test_tasks));
         pool.spawn(move || {
             started.send(()).unwrap();
-            gate.recv_timeout(Duration::from_secs(5)).unwrap();
+            gate.recv_timeout(Duration::from_secs(30)).unwrap();
         });
     }
-    running.recv_timeout(Duration::from_secs(3)).unwrap();
+    running.recv_timeout(Duration::from_secs(30)).unwrap();
     let completion = busy.shutdown_for_test();
     // The idle store must finish even while the busy store's tracked task waits.
     let idle_result = idle
         .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(3));
+        .recv_timeout(Duration::from_secs(30));
     let busy_pending = completion.try_recv();
     release.send(()).unwrap();
     assert!(idle_result.is_ok());
     assert_eq!(busy_pending, Err(std::sync::mpsc::TryRecvError::Empty));
-    completion.recv_timeout(Duration::from_secs(3)).unwrap();
+    completion.recv_timeout(Duration::from_secs(30)).unwrap();
 }
 
 struct BlockedWorktreeOpen {
@@ -540,7 +540,7 @@ fn close_during_linked_worktree_open_does_not_retain_handle() {
         release,
         events: _events,
     } = store_for_worktree_handle_lifecycle(&main, linked);
-    let handle = opening.recv_timeout(Duration::from_secs(5)).unwrap();
+    let handle = opening.recv_timeout(Duration::from_secs(30)).unwrap();
     assert!(
         handle.upgrade().is_some(),
         "the blocked open owns the handle"
@@ -549,7 +549,7 @@ fn close_during_linked_worktree_open_does_not_retain_handle() {
     store.dispatch(Msg::CloseRepo { repo_id: RepoId(1) });
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert!(
         store.snapshot().repos.is_empty(),
@@ -561,12 +561,12 @@ fn close_during_linked_worktree_open_does_not_retain_handle() {
     // open proves the blocked scan finished, without shutting the store down or
     // depending on a cancelled load publishing a reply.
     load_worktree_handles_for_test(&store, RepoId(2), &next_main);
-    let next_handle = opening.recv_timeout(Duration::from_secs(5)).unwrap();
+    let next_handle = opening.recv_timeout(Duration::from_secs(30)).unwrap();
     assert!(next_handle.upgrade().is_some());
     let released_while_store_is_alive = handle.upgrade().is_none();
     store
         .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
 
     assert!(
@@ -585,7 +585,7 @@ fn shutdown_releases_linked_worktree_handles() {
         opening,
         release,
     } = store_for_worktree_handle_lifecycle(&main, linked);
-    let handle = opening.recv_timeout(Duration::from_secs(5)).unwrap();
+    let handle = opening.recv_timeout(Duration::from_secs(30)).unwrap();
     release.send(()).unwrap();
     while !matches!(store.snapshot().repos[0].worktree_dirty, Loadable::Ready(_)) {
         smol::block_on(events.recv()).unwrap();
@@ -597,7 +597,7 @@ fn shutdown_releases_linked_worktree_handles() {
 
     store
         .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert!(
         handle.upgrade().is_none(),

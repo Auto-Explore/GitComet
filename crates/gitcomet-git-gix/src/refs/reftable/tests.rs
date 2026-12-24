@@ -46,13 +46,15 @@ fn fixture(hash: &str, block: &str) -> tempfile::TempDir {
             "--initial-branch=main",
         ],
     );
-    git(dir.path(), &["config", "user.name", "Reader Test"]);
-    git(
+    gitcomet_core::test_support::git_fixture::append_config(
         dir.path(),
-        &["config", "user.email", "reader@example.invalid"],
+        &[
+            ("user.name", "Reader Test"),
+            ("user.email", "reader@example.invalid"),
+            ("reftable.blockSize", block),
+            ("reftable.restartInterval", "3"),
+        ],
     );
-    git(dir.path(), &["config", "reftable.blockSize", block]);
-    git(dir.path(), &["config", "reftable.restartInterval", "3"]);
     git(dir.path(), &["commit", "--allow-empty", "-m", "root"]);
     dir
 }

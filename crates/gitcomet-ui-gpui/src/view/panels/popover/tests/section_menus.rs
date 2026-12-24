@@ -398,6 +398,7 @@ fn a_history_stash_loads_its_menu_without_unhiding_the_section(cx: &mut gpui::Te
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     hide_stashes(&view, cx);
+    settle_startup_stashes(&view, cx);
     let chosen = stash(0, "abcdef0123456789", "On main: saved");
     *backend.stashes.lock().unwrap() = vec![chosen.clone()];
     cx.update(|_, app| {
@@ -587,11 +588,26 @@ fn copying_a_sha_names_the_object_and_writes_the_full_id(cx: &mut gpui::TestAppC
     }
 }
 
+/// Lets the startup stash load finish. A snapshot copied while it is in
+/// flight restores that flag after the reply cleared it, and every later
+/// stash load then waits for a reply that never comes.
+fn settle_startup_stashes(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+    use gitcomet_state::model::LoadKind;
+    crate::view::test_support::drain_store_worker(view, cx);
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    super::branch::wait_until("the startup stash load to settle", || {
+        !store.snapshot().repos[0]
+            .loads_in_flight
+            .is_in_flight(LoadKind::Stashes)
+    });
+}
+
 pub(super) fn replace_stashes(
     view: &Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     entries: Vec<StashEntry>,
 ) {
+    settle_startup_stashes(view, cx);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             let mut state = view.store.snapshot();

@@ -1397,7 +1397,7 @@ class CacheTests(unittest.TestCase):
         # A miss costs these lanes a cold compile and, on the default branch, the pack as well. windows-arm64
         # had the short limit: it passed every test in an hour and was cancelled while uploading its reports.
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
-        long_lanes = re.search(r"^    timeout-minutes: \$\{\{ inputs\.execution-samples > 1 && 180 \|\| \((.+)\) && 90 \|\| 60 \}\}$",
+        long_lanes = re.search(r"^    timeout-minutes: \$\{\{ inputs\.execution-samples > 1 && 180 \|\| \((.+)\) && 120 \|\| 90 \}\}$",
                                workflow, re.MULTILINE)
         expected = {context.removesuffix("-workspace-ci-test") for context in cache.COMPILED_BUDGETS_MIB}
         expected.add("macos26-arm64")
@@ -1895,7 +1895,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual(command[command.index("--profile") + 1], profile)
                     if parallel:
                         self.assertEqual(command[-2:], ["--test-threads", str(cpus - max(1, cpus // 2))])
-                        barrier.wait(timeout=5)
+                        barrier.wait(timeout=30)
                     elif threads is not None:
                         self.assertEqual(command[-2:], ["--test-threads", str(threads)])
                     else:
@@ -1910,7 +1910,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual(binary, "ui", "Git integration suites must run through nextest")
                     if parallel:
                         self.assertEqual(kwargs["threads"], max(1, cpus // 2))
-                        barrier.wait(timeout=5)
+                        barrier.wait(timeout=30)
                     else:
                         self.assertEqual(completed, [] if group == "libtest" else ["nextest"])
                         self.assertEqual(kwargs.get("threads"), ui_threads)
@@ -1975,7 +1975,7 @@ class RunnerTests(unittest.TestCase):
                       "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]); time.sleep(60)")
 
             def fail_after_start(**kwargs):
-                deadline = time.monotonic() + 10
+                deadline = time.monotonic() + 30
                 while not (heartbeat.exists() and second_heartbeat.exists()) and time.monotonic() < deadline:
                     time.sleep(0.02)
                 self.assertTrue(heartbeat.exists(), "child did not start")
@@ -1984,8 +1984,8 @@ class RunnerTests(unittest.TestCase):
 
             with self.assertRaisesRegex(RuntimeError, "inventory failure"):
                 runner.run_parallel([
-                    partial(runner.run, "cancelled", [sys.executable, "-c", parent, child, str(heartbeat)], timeout=15),
-                    partial(runner.run, "also-cancelled", [sys.executable, "-c", parent, child, str(second_heartbeat)], timeout=15),
+                    partial(runner.run, "cancelled", [sys.executable, "-c", parent, child, str(heartbeat)], timeout=60),
+                    partial(runner.run, "also-cancelled", [sys.executable, "-c", parent, child, str(second_heartbeat)], timeout=60),
                     fail_after_start,
                 ])
             before = heartbeat.read_text()
@@ -2072,14 +2072,19 @@ class RunnerTests(unittest.TestCase):
             parent = ("import subprocess, sys, time; "
                       "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]); "
                       "time.sleep(60)")
-            with self.assertRaises(subprocess.CalledProcessError) as raised:
-                runner.run("hung-suite", [sys.executable, "-c", parent, child, str(heartbeat)],
-                           timeout=3 if os.name == "nt" else 1)
-            self.assertEqual(raised.exception.returncode, 124)
+            # On a loaded machine the timeout can pass before the descendant
+            # runs, which proves nothing about it. Only then allow it more time.
+            for timeout in (3 if os.name == "nt" else 1, 10, 30):
+                with self.assertRaises(subprocess.CalledProcessError) as raised:
+                    runner.run("hung-suite", [sys.executable, "-c", parent, child, str(heartbeat)], timeout=timeout)
+                self.assertEqual(raised.exception.returncode, 124)
+                if heartbeat.exists():
+                    break
+            self.assertTrue(heartbeat.exists(), "the descendant never started")
             before = heartbeat.read_text()
             time.sleep(0.15)
             self.assertEqual(heartbeat.read_text(), before, "descendant survived timeout")
-            timing = json.loads((Path(directory) / "timings.jsonl").read_text())
+            timing = json.loads((Path(directory) / "timings.jsonl").read_text().splitlines()[-1])
             self.assertTrue(timing["timed_out"])
             self.assertEqual(timing["returncode"], 124)
 

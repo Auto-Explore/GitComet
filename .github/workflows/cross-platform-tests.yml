@@ -136,8 +136,8 @@ jobs:
         "macos15-arm64":"macos-15", "macos26-arm64":"macos-26", "macos15-x64":"macos-15-intel",
         "windows-x64":"windows-latest", "windows-arm64":"windows-11-arm"
       }')[matrix.name] }}
-    # Allow for cold dependency builds and the separate GUI build on macOS 26.
-    timeout-minutes: ${{ inputs.execution-samples > 1 && 180 || (matrix.name == 'macos15-x64' || matrix.name == 'macos26-arm64' || matrix.name == 'windows-x64' || matrix.name == 'windows-arm64') && 90 || 60 }}
+    # Allow for cold dependency builds, the separate GUI build and a runner a third slower than usual.
+    timeout-minutes: ${{ inputs.execution-samples > 1 && 180 || (matrix.name == 'macos15-x64' || matrix.name == 'macos26-arm64' || matrix.name == 'windows-x64' || matrix.name == 'windows-arm64') && 120 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -251,7 +251,7 @@ jobs:
     if: inputs.lane == '' || inputs.lane == 'all' || inputs.lane == 'fedora45-x64'
     name: Linux Headless Suite (Fedora container)
     runs-on: ubuntu-22.04
-    timeout-minutes: ${{ inputs.execution-samples > 1 && 180 || 60 }}
+    timeout-minutes: ${{ inputs.execution-samples > 1 && 180 || 90 }}
     container:
       image: fedora:45
     steps:

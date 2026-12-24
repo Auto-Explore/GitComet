@@ -355,7 +355,6 @@ fn settle(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
             "navigation still publishing after {publication}"
         );
     }
-    test_support::redraw(cx);
 }
 
 fn ready_store(

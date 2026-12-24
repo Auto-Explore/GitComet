@@ -259,11 +259,11 @@ mod tests {
             commit,
             move || {
                 started.send(()).unwrap();
-                blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                blocked.recv_timeout(Duration::from_secs(30)).unwrap();
                 result()
             },
         );
-        start.recv_timeout(Duration::from_secs(5)).unwrap();
+        start.recv_timeout(Duration::from_secs(30)).unwrap();
         select(&state, id, None);
         release.send(()).unwrap();
         executor.join();

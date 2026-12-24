@@ -1,6 +1,7 @@
 //! Regression coverage for file-diff syntax cache retention and recovery.
 
 use super::*;
+use crate::view::panes::diff::diff_cache::PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENTRIES;
 use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::domain::{Diff, DiffArea, FileDiffText, FileDiffTextSource, FileStatusKind};
 use gitcomet_state::model::{Loadable, RepoId};
@@ -200,7 +201,10 @@ fn long_sessions_keep_both_file_diff_sides_coloured(cx: &mut gpui::TestAppContex
         let workdir = directory.path().to_path_buf();
         let (view, cx) = new_view(cx);
         let repo_id = RepoId(7101);
-        for i in 0..768 {
+        // A view prepares two documents, so stale ones would overflow the
+        // cache after half as many views as it has entries.
+        let overflow = PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENTRIES / 2;
+        for i in 0..overflow + 16 {
             let old = workdir.join(format!("old_{i}.rs"));
             let new = workdir.join(format!("new_{i}.rs"));
             std::fs::write(&old, fixture_text(i)).unwrap();
@@ -213,7 +217,7 @@ fn long_sessions_keep_both_file_diff_sides_coloured(cx: &mut gpui::TestAppContex
                 &file_diff_state(repo_id, &workdir, &path, rev, &old, &new, i, i + 1),
             );
             // `show` already drew this state, so drain its work before
-            // drawing again: a frame costs most of each of the 768 views.
+            // drawing again: a frame costs most of each view.
             cx.run_until_parked();
             let pane = crate::view::test_support::diff_renderer(cx, &view);
             let settled =

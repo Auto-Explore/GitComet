@@ -48,7 +48,7 @@ pub(in crate::store) fn repo_with_linked_worktree() -> (tempfile::TempDir, PathB
 }
 
 pub(super) fn wait_until(description: &str, ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !ready() {
         assert!(
             Instant::now() < deadline,
@@ -173,19 +173,13 @@ fn git_flow_finish_from_a_linked_hotfix_refreshes_the_main_tab_and_any_retained_
         });
         let state = store.snapshot();
         let active = state.active_repo.unwrap();
+        let main_tab = state.repos.iter().find(|r| r.id == active).unwrap();
+        assert_eq!(main_tab.spec.workdir, main);
+        let finished = main_tab.feedback.command_log.last().unwrap();
+        assert!(finished.ok, "{finished:?}");
         assert_no_error_diagnostics(&store, active);
         assert!(target.is_none_or(|id| id == active));
         assert_eq!(state.repos.len(), if remove { 1 } else { 2 });
-        assert_eq!(
-            state
-                .repos
-                .iter()
-                .find(|r| r.id == active)
-                .unwrap()
-                .spec
-                .workdir,
-            main
-        );
         assert_eq!(linked.exists(), !remove);
         if !remove {
             wait_until(

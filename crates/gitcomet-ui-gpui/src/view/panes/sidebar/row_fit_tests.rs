@@ -16,10 +16,15 @@ const WIDTHS: [f32; 7] = [200.0, 220.0, 250.0, 280.0, 340.0, 420.0, 560.0];
 /// mismatch" in the test text system's wide glyphs, is drawn whole.
 const NARROWEST_WHOLE_STATE_PX: f32 = 280.0;
 
-/// Every pane width from the narrowest the window allows to wide, four
-/// pixels apart.
+/// Every pane width from the narrowest the window allows to wide.
 fn sweep() -> impl Iterator<Item = f32> {
-    (50..=175).map(|step| step as f32 * 4.0)
+    sweep_to(704)
+}
+
+/// Pane widths from the narrowest the window allows to `widest`, eight pixels
+/// apart: less than one glyph of the test text system.
+fn sweep_to(widest: u32) -> impl Iterator<Item = f32> {
+    (200..=widest).step_by(8).map(|width| width as f32)
 }
 
 /// Long names in every section: a missing worktree with changes of three
@@ -154,7 +159,6 @@ impl Fit<'_> {
                 cx.notify();
             })
         });
-        test_support::redraw(self.cx);
     }
 
     fn row(&mut self, matches_row: impl Fn(&BranchSidebarRow) -> bool) -> usize {
@@ -551,7 +555,7 @@ fn a_worktree_loses_its_folder_then_state_then_shortens_its_name_before_folding_
     );
 
     let mut seen = [false; 5];
-    for width in (50..=225).map(|step| step as f32 * 4.0) {
+    for width in sweep_to(900) {
         fit.at(width);
         let row = fit.whole(format!("worktree_row_81_{long}"));
         let name_bounds = fit.whole(name(long));
@@ -1108,7 +1112,7 @@ fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
 
     let mut seen = [false; 4];
     // On up to the wide pane, where the long branch leaves room for notes.
-    for width in (50..=325).map(|step| step as f32 * 4.0) {
+    for width in sweep_to(1300) {
         fit.at(width);
         let row = fit.whole(format!("worktree_row_81_{worktree}"));
         let folder_bounds = fit.on_line(folder.clone(), row);

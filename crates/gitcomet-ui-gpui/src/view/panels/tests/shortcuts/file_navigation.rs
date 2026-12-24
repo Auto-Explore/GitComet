@@ -562,7 +562,12 @@ fn comparison_diff_steps_through_range_files_with_arrows_and_f1_f4(cx: &mut gpui
     cx.simulate_keystrokes("f1");
     draw_and_drain_test_window(cx);
     wait_until_store_diff_target_path(cx, &view, files[1].path.as_path());
-    sync_store_snapshot(cx, &view);
+    // The arrow keys do nothing while the file is loading.
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    wait_until(cx, "the comparison file to load", |cx| {
+        sync_store_snapshot(cx, &view);
+        cx.update(|_window, app| !renderer.read(app).review_diff_is_loading())
+    });
     assert_eq!(drawn_file_arrows(cx, &view), Some((true, true)));
 
     cx.simulate_keystrokes("down");

@@ -283,6 +283,8 @@ fn special_remote_prompt_confirms_or_removes_a_remote_someone_else_configured(
     assert!(cx.debug_bounds("annex_remote_check_confirm").is_none());
     click(cx, "annex_remote_check_back");
     click(cx, "annex_remote_check_confirm");
+    // Two commands under way at once can finish in either order.
+    super::branch::wait_until("the confirmation to run", || !tracking.actions().is_empty());
     click(cx, "annex_remote_check_not_mine");
     click(cx, "annex_remote_check_remove");
     super::branch::wait_until("both commands to run", || tracking.actions().len() == 2);

@@ -75,7 +75,7 @@ fn fixture_with_count(selected: &[usize], count: u32) -> (RepoState, Vec<Commit>
 }
 
 #[test]
-fn indexed_regression_comparison_cards_resolve_beyond_and_across_bootstrap_page() {
+fn indexed_comparison_cards_resolve_beyond_and_across_bootstrap_page() {
     for selected in [&[301, 300][..], &[301, 100, 300][..]] {
         let (repo, commits) = fixture(selected);
         let mut ordered = selected.to_vec();
@@ -96,7 +96,7 @@ fn indexed_regression_comparison_cards_resolve_beyond_and_across_bootstrap_page(
 }
 
 #[test]
-fn indexed_regression_comparison_endpoint_cards_resolve_from_ranges() {
+fn indexed_comparison_endpoint_cards_resolve_from_ranges() {
     let (repo, commits) = fixture(&[]);
     let ids = DetailsPaneView::range_comparison_commit_ids(&repo);
     let resolved: Vec<_> = DetailsPaneView::comparison_commits(&repo, &ids)
@@ -108,7 +108,7 @@ fn indexed_regression_comparison_endpoint_cards_resolve_from_ranges() {
 }
 
 #[test]
-fn indexed_regression_comparison_handoff_keeps_order_when_range_rows_move() {
+fn indexed_comparison_handoff_keeps_order_when_range_rows_move() {
     let (mut repo, commits) = fixture(&[301, 300]);
     repo.history_state.indexed.displayed_index = repo.history_state.indexed.index.clone();
     let mut builder = HistoryIndexBuilder::new(
@@ -146,9 +146,7 @@ fn indexed_regression_comparison_handoff_keeps_order_when_range_rows_move() {
 }
 
 #[gpui::test]
-fn indexed_regression_comparison_count_and_cache_survive_metadata_loading(
-    cx: &mut gpui::TestAppContext,
-) {
+fn indexed_comparison_count_and_cache_survive_metadata_loading(cx: &mut gpui::TestAppContext) {
     let (repo, _) = fixture(&[301, 100, 300]);
     let (store, events) =
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));

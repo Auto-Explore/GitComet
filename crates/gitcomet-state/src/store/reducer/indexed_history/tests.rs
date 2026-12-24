@@ -402,7 +402,7 @@ fn deliberate_indexed_single_selections_publish_separate_navigation_visits() {
 }
 
 #[test]
-fn indexed_regression_selection_uses_displayed_history_during_refresh() {
+fn indexed_selection_uses_displayed_history_during_refresh() {
     let (mut state, index) = fixture();
     reduce(
         &clock(),

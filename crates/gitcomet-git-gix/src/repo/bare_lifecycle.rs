@@ -223,7 +223,11 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-struct HeldFileLock(File);
+/// A held file lock that is released on drop even while another process has a
+/// copy of the descriptor. A child inherits every open file from the moment it
+/// is forked until it runs its program, so only closing ours can leave the lock
+/// held for a while.
+pub(super) struct HeldFileLock(pub(super) File);
 
 impl Drop for HeldFileLock {
     fn drop(&mut self) {

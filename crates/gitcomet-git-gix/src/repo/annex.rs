@@ -1333,7 +1333,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_whereis() {
+    fn whereis_output_lists_the_key_and_each_copy() {
         let json = r#"{"command":"whereis","key":"K","success":true,"untrusted":[],"whereis":[{"description":"lap","here":true,"urls":[],"uuid":"u1"},{"description":"[backup]","here":false,"urls":[],"uuid":"u2"}]}"#;
         let whereis = parse_whereis(json).unwrap();
         assert_eq!(whereis.key, "K");

@@ -140,6 +140,34 @@ impl GitCometView {
         }
     }
 
+    #[cfg(not(test))]
+    fn splash_backdrop_source(&self) -> gpui::ImageSource {
+        self.splash_backdrop_image.clone().into()
+    }
+
+    /// Nearly every test window opens on the splash, and each would decode the
+    /// backdrop again: decoded images are cached per app, and each test has
+    /// its own app.
+    #[cfg(test)]
+    fn splash_backdrop_source(&self) -> gpui::ImageSource {
+        type Decoded = std::collections::HashMap<u64, Arc<gpui::RenderImage>>;
+        static DECODED: std::sync::LazyLock<std::sync::Mutex<Decoded>> =
+            std::sync::LazyLock::new(Default::default);
+        let image = &self.splash_backdrop_image;
+        DECODED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(image.id())
+            .or_insert_with(|| {
+                let unused_fonts = Arc::new(resvg::usvg::FontdbResolver::default());
+                image
+                    .to_image_data(gpui::SvgRenderer::new(unused_fonts))
+                    .expect("decode splash backdrop")
+            })
+            .clone()
+            .into()
+    }
+
     fn splash_backdrop_image_layer(&self) -> AnyElement {
         div()
             .absolute()
@@ -149,7 +177,7 @@ impl GitCometView {
             .id("splash_backdrop_image")
             .debug_selector(|| "splash_backdrop_image".to_string())
             .child(
-                gpui::img(self.splash_backdrop_image.clone())
+                gpui::img(self.splash_backdrop_source())
                     .absolute()
                     .top_0()
                     .left_0()

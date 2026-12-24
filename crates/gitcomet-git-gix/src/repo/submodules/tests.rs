@@ -4,6 +4,7 @@ use super::*;
 use crate::test_support::{git_success, init_test_repo, open_repo};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::CancellationToken;
+use gitcomet_core::test_support::git_fixture::append_config_file;
 use std::cell::Cell;
 use std::error::Error as _;
 use std::ffi::OsStr;
@@ -287,13 +288,14 @@ fn commit_child(parent: &Path, path: &str, absorbed: bool) -> String {
         std::fs::create_dir_all(modules.parent().unwrap()).unwrap();
         let separate = format!("--separate-git-dir={}", modules.display());
         git_success(&child, &["init", "-q", &separate]);
-        for (key, value) in [
-            ("user.name", "t"),
-            ("user.email", "t@example.invalid"),
-            ("commit.gpgsign", "false"),
-        ] {
-            git_success(&child, &["config", key, value]);
-        }
+        append_config_file(
+            &modules.join("config"),
+            &[
+                ("user.name", "t"),
+                ("user.email", "t@example.invalid"),
+                ("commit.gpgsign", "false"),
+            ],
+        );
     } else {
         init_test_repo(&child);
     }
@@ -306,8 +308,8 @@ fn add_gitlink(repo: &Path, path: &str, id: &str) {
     git_success(repo, &["update-index", "--add", "--cacheinfo", &entry]);
 }
 
-/// Gitlinks at `paths`, in one Git call.
-fn add_gitlinks(repo: &Path, paths: impl Iterator<Item = String>, id: &str) {
+/// The `(path, id)` gitlinks, in one Git call.
+fn add_gitlinks(repo: &Path, links: impl Iterator<Item = (String, String)>) {
     use std::io::Write as _;
     let mut child = crate::test_support::git_command()
         .arg("-C")
@@ -317,7 +319,7 @@ fn add_gitlinks(repo: &Path, paths: impl Iterator<Item = String>, id: &str) {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    for path in paths {
+    for (path, id) in links {
         writeln!(stdin, "160000 {id}\t{path}").unwrap();
     }
     drop(stdin);
@@ -344,7 +346,7 @@ fn mappings_changed_under_the_listing_threads_are_listed_on_one() {
     for number in 0..40 {
         std::fs::create_dir_all(root.join(path(number))).unwrap();
     }
-    add_gitlinks(root, (0..40).map(path), &"1".repeat(40));
+    add_gitlinks(root, (0..40).map(|number| (path(number), "1".repeat(40))));
     std::fs::write(root.join(".gitmodules"), modules(&mut (0..40))).unwrap();
 
     let repo = gix::open(root).unwrap();
@@ -423,7 +425,7 @@ fn many_submodules_listed_on_several_threads_come_out_as_on_one() {
     let root = dir.path();
     init_test_repo(root);
     let mut modules = String::new();
-    let mut moved = Vec::new();
+    let mut gitlinks = Vec::new();
     for number in 0..40 {
         let path = format!("mods/m{number:02}");
         let configure = |modules: &mut String| {
@@ -436,20 +438,19 @@ fn many_submodules_listed_on_several_threads_come_out_as_on_one() {
             // repository checked out and a gitlink of its own.
             0 => {
                 let id = commit_child(root, &path, false);
-                add_gitlink(root, &path, &id);
                 add_gitlink(&root.join(&path), "inner", &id);
+                gitlinks.push((path, id));
             }
             1 => {
-                let id = commit_child(root, &path, true);
-                add_gitlink(root, &path, &id);
                 configure(&mut modules);
+                let id = commit_child(root, &path, true);
+                gitlinks.push((path, id));
             }
             // Checked out at another commit than the recorded one, and
             // every other one with a submodule of its own.
             2 => {
-                let id = commit_child(root, &path, true);
-                add_gitlink(root, &path, &id);
                 configure(&mut modules);
+                let id = commit_child(root, &path, true);
                 let child = root.join(&path);
                 if number % 8 == 2 {
                     let inner = commit_child(&child, "inner", true);
@@ -459,21 +460,20 @@ fn many_submodules_listed_on_several_threads_come_out_as_on_one() {
                     git_success(&child, &["add", ".gitmodules"]);
                 }
                 git_success(&child, &["commit", "-q", "--allow-empty", "-m", "moved"]);
-                moved.push(path.clone());
+                gitlinks.push((path, id));
             }
             _ => {
-                let id = "1".repeat(40);
-                add_gitlink(root, &path, &id);
                 std::fs::create_dir_all(root.join(&path)).unwrap();
                 configure(&mut modules);
+                gitlinks.push((path, "1".repeat(40)));
             }
         }
     }
     std::fs::write(root.join(".gitmodules"), modules).unwrap();
     git_success(root, &["add", ".gitmodules"]);
     // Enough plain unmapped gitlinks besides for eight threads.
-    let plain = (0..100).map(|number| format!("plain/p{number:03}"));
-    add_gitlinks(root, plain, &"2".repeat(40));
+    let plain = (0..100).map(|number| (format!("plain/p{number:03}"), "2".repeat(40)));
+    add_gitlinks(root, gitlinks.into_iter().chain(plain));
     git_success(root, &["commit", "-q", "-m", "submodules"]);
 
     let repo = gix::open(root).unwrap();

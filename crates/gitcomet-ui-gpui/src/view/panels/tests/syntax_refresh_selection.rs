@@ -29,7 +29,7 @@ fn wait_for_selected_file(
     loop {
         store
             .barrier_for_test()
-            .recv_timeout(std::time::Duration::from_secs(3))
+            .recv_timeout(std::time::Duration::from_secs(30))
             .expect("store must process the selection");
         let snapshot = store.snapshot();
         let diff = &snapshot.repos[0].diff_state;

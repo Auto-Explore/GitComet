@@ -713,16 +713,11 @@ impl GitBackend for TrackingBackend {
 }
 
 fn unique_temp_dir(label: &str) -> PathBuf {
-    let suffix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "gitcomet-ui-popover-{label}-{}-{suffix}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&path).expect("test workdir to be created");
-    path
+    tempfile::Builder::new()
+        .prefix(&format!("gitcomet-ui-popover-{label}-"))
+        .tempdir()
+        .expect("test workdir to be created")
+        .keep()
 }
 
 fn normalize_store_workdir(path: &Path) -> PathBuf {
@@ -730,7 +725,7 @@ fn normalize_store_workdir(path: &Path) -> PathBuf {
 }
 
 pub(super) fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready() {
             return;
@@ -1032,6 +1027,7 @@ fn open_checkout_remote_collision_prompt(
                 host.create_branch_input
                     .update(cx, |input, cx| input.set_text("main", cx));
                 host.submit_checkout_remote_branch(cx);
+                assert!(!host.is_open(), "an open dialog would hold back the prompt");
             });
         });
     });

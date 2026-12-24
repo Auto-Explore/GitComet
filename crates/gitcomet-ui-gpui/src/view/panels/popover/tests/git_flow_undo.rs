@@ -130,7 +130,8 @@ fn the_confirmation_runs_undo(cx: &mut gpui::TestAppContext) {
                 .any(|entry| entry.summary.contains("Git Flow undo"))
         })
     };
-    for _ in 0..300 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.run_until_parked();
         if undo_logged(cx) {
             return;

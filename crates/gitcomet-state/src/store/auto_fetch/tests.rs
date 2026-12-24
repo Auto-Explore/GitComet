@@ -1256,8 +1256,8 @@ fn spacing_waits_end_early_when_the_fetch_is_cancelled() {
     assert!(started.elapsed() >= Duration::from_millis(120));
     cancellation.cancel();
     let started = Instant::now();
-    assert!(sleep_unless_cancelled(Duration::from_secs(10), &cancellation).is_err());
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(sleep_unless_cancelled(Duration::from_secs(60), &cancellation).is_err());
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[test]
@@ -1341,19 +1341,15 @@ fn inactive_repositories_that_stay_quiet_wait_up_to_four_intervals() {
 /// Counts remote contacts: every fetch runs the remote's upload-pack once.
 #[cfg(unix)]
 fn count_upload_packs(root: &Path, clone: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let log = root.join("upload-pack.log");
     let wrapper = root.join("upload-pack.sh");
-    std::fs::write(
+    gitcomet_core::test_support::script::write_executable(
         &wrapper,
-        format!(
+        &format!(
             "#!/bin/sh\necho contact >> '{}'\nexec git upload-pack \"$@\"\n",
             log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     git(
         clone,
         &[

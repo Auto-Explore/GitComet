@@ -16,7 +16,7 @@ impl Render for Harness {
 }
 
 #[gpui::test]
-fn image_preview_regression_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::TestAppContext) {
+fn image_preview_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::TestAppContext) {
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="300">
         <defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs>
         <rect width="1100" height="300" fill="#c86432" filter="url(#blur)"/>
@@ -39,7 +39,7 @@ fn image_preview_regression_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::T
     let (root, cx) = GitCometView::open_test_window(cx, store, events);
     // Let the encoded asset finish loading before checking the handoff to
     // the image viewport, so a missing fallback fails deterministically.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let ready =
             cx.update(|window, app| encoded.clone().get_render_image(window, app).is_some());
@@ -78,7 +78,7 @@ fn image_preview_regression_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::T
             gpui::size(gpui::DevicePixels(1100), gpui::DevicePixels(300))
         );
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         crate::view::test_support::redraw(cx);
         cx.run_until_parked();

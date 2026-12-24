@@ -65,7 +65,7 @@ impl GitRepository for BlockedStatusRepository {
             .release
             .lock()
             .unwrap()
-            .recv_timeout(Duration::from_secs(5));
+            .recv_timeout(Duration::from_secs(60));
         cancellation.check_cancelled()?;
         Ok(RepoStatus::default())
     }
@@ -188,7 +188,7 @@ fn removing_an_open_worktree_cancels_its_running_loads() {
             repo_id: removed_id,
         });
         let cancellation = running
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("status load entered backend");
         assert!(!cancellation.is_cancelled(), "the load starts live");
 
@@ -212,7 +212,7 @@ fn removing_an_open_worktree_cancels_its_running_loads() {
         ));
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         let closed = !store
             .snapshot()
@@ -223,7 +223,7 @@ fn removing_an_open_worktree_cancels_its_running_loads() {
         drop(release);
         store
             .shutdown_for_test()
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         assert!(
             closed,

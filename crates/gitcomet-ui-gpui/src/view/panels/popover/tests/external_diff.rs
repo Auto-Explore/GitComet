@@ -315,7 +315,7 @@ fn launch_conflict<'a>(
     });
     drain_store_worker(&view, cx);
     let store = cx.update(|_, app| view.read(app).store.clone());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while store.snapshot().repos[0].local_actions_in_flight != 0 {
         assert!(
             std::time::Instant::now() < deadline,

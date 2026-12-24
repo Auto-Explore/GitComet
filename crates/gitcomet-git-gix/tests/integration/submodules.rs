@@ -141,12 +141,11 @@ pub(crate) fn setup_submodule_test() -> MutexGuard<'static, ()> {
 // Trust approvals update the global Git config. Give each writing test its
 // own config so Git commands elsewhere in the suite can keep reading theirs.
 fn in_isolated_submodule_config(test_name: &str) -> bool {
-    child_test::in_child(
-        "GITCOMET_SUBMODULE_CONFIG_TEST",
-        module_path!(),
-        test_name,
-        |_| {},
-    )
+    in_isolated_submodule_config_of(module_path!(), test_name)
+}
+
+pub(crate) fn in_isolated_submodule_config_of(module: &str, test_name: &str) -> bool {
+    child_test::in_child("GITCOMET_SUBMODULE_CONFIG_TEST", module, test_name, |_| {})
 }
 
 #[test]

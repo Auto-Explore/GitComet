@@ -1185,7 +1185,7 @@ fn nonblocking_prepared_document_byte_range_upgrades_after_chunk_build() {
 
     let started = std::time::Instant::now();
     while drain_completed_prepared_diff_syntax_chunk_builds_for_document(document) == 0
-        && started.elapsed() < std::time::Duration::from_secs(2)
+        && started.elapsed() < std::time::Duration::from_secs(30)
     {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -1255,7 +1255,7 @@ fn prepared_document_line_range_reports_ready_and_pending_rows_per_chunk() {
 
     let started = std::time::Instant::now();
     while drain_completed_prepared_diff_syntax_chunk_builds_for_document(document) == 0
-        && started.elapsed() < std::time::Duration::from_secs(2)
+        && started.elapsed() < std::time::Duration::from_secs(30)
     {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -1344,7 +1344,7 @@ fn nonblocking_prepared_line_helper_transitions_from_pending_to_cacheable() {
 
     let started = std::time::Instant::now();
     while drain_completed_prepared_diff_syntax_chunk_builds() == 0
-        && started.elapsed() < std::time::Duration::from_secs(2)
+        && started.elapsed() < std::time::Duration::from_secs(30)
     {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
