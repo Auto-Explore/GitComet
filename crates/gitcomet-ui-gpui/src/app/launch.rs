@@ -1001,7 +1001,15 @@ pub(super) fn open_gitcomet_window(
             },
         )
     })
-    .unwrap_or_else(|err| panic!("{}", window_open_failure_message(&err)));
+    .unwrap_or_else(|err| {
+        // Any open window proves that the graphics drivers work.
+        #[cfg(target_os = "linux")]
+        if cx.windows().is_empty() {
+            let nix_without_drivers = gitcomet_core::platform::nix::lacks_graphics_drivers();
+            super::startup_failure::announce(&err, nix_without_drivers);
+        }
+        panic!("{}", window_open_failure_message(&err))
+    });
 
     if let Some(readiness) = cx.try_read_global::<StartupReadiness>().cloned() {
         readiness.observe(cx);

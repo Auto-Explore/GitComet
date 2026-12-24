@@ -82,6 +82,36 @@ fn window_startup_failure_retains_the_full_cause() {
     assert!(!message.contains("not a GitComet bug"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_nix_package_without_drivers_ends_its_launch_with_advice_and_no_crash_report() {
+    let err = anyhow::anyhow!("Vulkan: Found no drivers").context("failed to initialize a GPU");
+    let launch = |nix_without_drivers| {
+        run_with_panic_guard(
+            "main window",
+            Some(|_, _| panic!("reported as a crash")),
+            || {
+                startup_failure::announce(&err, nix_without_drivers);
+                Ok(())
+            },
+        )
+    };
+    let failure = launch(true).expect_err("the launch cannot continue");
+    assert!(!failure.is_panic());
+    let message = failure.to_string();
+    for expected in [
+        "no graphics driver could be loaded",
+        "nix run --impure github:nix-community/nixGL -- gitcomet\n",
+        "targets.genericLinux.gpu.enable = true",
+        "Cause: failed to initialize a GPU: Vulkan: Found no drivers",
+    ] {
+        assert!(message.contains(expected), "{message}");
+    }
+    assert!(!message.contains("crash report"), "{message}");
+    // Any other failure stays the caller's to report as a crash.
+    assert!(launch(false).is_ok());
+}
+
 #[cfg(target_os = "windows")]
 #[gpui::test]
 fn dismissing_a_restart_terminal_guard_retains_the_saved_renderer(cx: &mut gpui::TestAppContext) {
