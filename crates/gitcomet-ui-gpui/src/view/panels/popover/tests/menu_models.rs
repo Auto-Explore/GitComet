@@ -163,6 +163,8 @@ fn picker_models_follow_the_state_they_show(cx: &mut gpui::TestAppContext) {
 
     let mut leased = open_repository();
     leased.repos[0].pending.force_push_lease = Some(gitcomet_core::services::ForcePushLease {
+        check_default_branch: false,
+        expected_destinations: None,
         remote: "origin".to_string(),
         branch: "main".to_string(),
         expected: CommitId("1111111111111111111111111111111111111111".into()),

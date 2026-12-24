@@ -147,6 +147,7 @@ mod tests {
                 shelve: None,
                 repo_id: RepoId(1),
                 request: gitcomet_state::model::CommitRequest {
+                    push_plan: None,
                     message: "message".into(),
                     amend,
                     push_after_commit: false,
@@ -280,6 +281,7 @@ mod tests {
         repo.feedback_mut()
             .push_command_result(entry("Amend", false, 1));
         repo.pending.commit_retry = Some(CommitRequest {
+            push_plan: None,
             message: "message".into(),
             amend: true,
             push_after_commit: false,

@@ -217,6 +217,19 @@ fn upstream_badge_state<'a>(
     ))
 }
 
+fn upstream_badge_tooltip(upstream: Option<&str>, has_upstream: bool) -> SharedString {
+    match upstream {
+        None => "No upstream branch configured\nClick to select one".into(),
+        Some(name) if has_upstream => {
+            format!("Tracking upstream {name}\nClick to change or unlink").into()
+        }
+        Some(name) => {
+            format!("The local tracking ref for {name} is missing.\nClick to change or unlink")
+                .into()
+        }
+    }
+}
+
 fn pull_tooltip_text(pull_count: usize, tracking_branch_name: Option<&str>) -> SharedString {
     match tracking_branch_name {
         Some(name) => format!("Pull {pull_count} behind\n{name}").into(),
@@ -224,11 +237,21 @@ fn pull_tooltip_text(pull_count: usize, tracking_branch_name: Option<&str>) -> S
     }
 }
 
-fn push_tooltip_text(push_count: usize, tracking_branch_name: Option<&str>) -> SharedString {
-    match tracking_branch_name {
-        Some(name) => format!("Push {push_count} ahead\n{name}").into(),
-        None => format!("Push {push_count} ahead").into(),
+fn push_tooltip_text(
+    push_count: usize,
+    tracking_branch_name: Option<&str>,
+    warning: Option<&str>,
+) -> SharedString {
+    let mut text = format!("Push {push_count} ahead");
+    if let Some(name) = tracking_branch_name {
+        text.push('\n');
+        text.push_str(name);
     }
+    if let Some(warning) = warning {
+        text.push_str("\n\n");
+        text.push_str(warning);
+    }
+    text.into()
 }
 
 fn stash_disabled_reason(repo: Option<&RepoState>) -> Option<&'static str> {
@@ -301,6 +324,7 @@ impl ActionBarView {
             repo.worktrees_rev.hash(&mut hasher);
             repo.branches_rev.hash(&mut hasher);
             repo.remotes_rev.hash(&mut hasher);
+            repo.default_branch_warning_enabled().hash(&mut hasher);
             repo.remote_branches_rev.hash(&mut hasher);
             repo.annex_takes_over_pull_push(&state.large_file_settings)
                 .hash(&mut hasher);
@@ -688,6 +712,16 @@ impl ActionBarView {
             .unwrap_or(theme.colors.accent.foreground)
     }
 
+    fn push(&mut self, anchor: Point<Pixels>, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if let Some(repo) = self.active_repo() {
+            self.root_view.request(
+                RootRequest::PushCurrentBranch(repo.id, anchor),
+                Some(window),
+                cx,
+            );
+        }
+    }
+
     fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -978,8 +1012,11 @@ impl BarItemOwner for ActionBarView {
         });
 
         let upstream_badge = self.active_repo().and_then(|repo| {
-            let (branch, upstream) = upstream_badge_state(&repo.head_branch, upstream)?;
             let has_upstream = upstream.is_some();
+            let configured = actions
+                .as_ref()
+                .and_then(BranchActions::configured_upstream);
+            let (branch, upstream) = upstream_badge_state(&repo.head_branch, configured)?;
             let repo_id = repo.id;
             let local_branch = branch.to_string();
             let label = upstream
@@ -991,12 +1028,7 @@ impl BarItemOwner for ActionBarView {
             } else {
                 theme.colors.foreground.secondary
             };
-            let tooltip: SharedString = upstream.as_deref().map_or_else(
-                || "No upstream branch configured\nClick to select one".into(),
-                |upstream| {
-                    format!("Tracking upstream {upstream}\nClick to change or unlink").into()
-                },
-            );
+            let tooltip = upstream_badge_tooltip(upstream.as_deref(), has_upstream);
             let invoker: SharedString = "upstream_badge".into();
             let is_active = active_invoker
                 .as_ref()
@@ -1120,12 +1152,21 @@ impl BarItemOwner for ActionBarView {
         } else {
             icon_muted
         };
+        let push_warning = actions
+            .as_ref()
+            .and_then(BranchActions::default_branch_push_warning);
         let mut push_main = components::Button::new("push_main", if tight { "" } else { "Push" })
             .busy(push_loading)
             .start_slot(if push_loading {
                 spinner(("push_spinner", active_repo_key), push_color)
+            } else if push_warning.is_some() {
+                icon("icons/warning.svg", theme.colors.status.warning.foreground)
+                    .debug_selector(|| "default_branch_push_warning".into())
+                    .into()
             } else {
-                icon("icons/arrow_up.svg", push_color).into()
+                icon("icons/arrow_up.svg", push_color)
+                    .debug_selector(|| "push_arrow".into())
+                    .into()
             });
         if push_count > 0 {
             push_main = push_main.end_slot(count_badge(push_count, push_color));
@@ -1143,7 +1184,11 @@ impl BarItemOwner for ActionBarView {
         } else {
             icon_muted
         };
-        let push_tooltip = push_tooltip_text(push_count, tracking_branch_name.as_deref());
+        let push_tooltip = push_tooltip_text(
+            push_count,
+            tracking_branch_name.as_deref(),
+            push_warning.as_deref(),
+        );
         let push_menu = components::Button::new("push_menu", "")
             .start_slot(icon("icons/chevron_down.svg", push_menu_icon_color))
             .tooltip(if push_unavailable.is_some() {
@@ -1165,26 +1210,7 @@ impl BarItemOwner for ActionBarView {
                     push_menu,
                     theme,
                     cx,
-                    |this, e, window, cx| {
-                        let Some(repo) = this.active_repo() else {
-                            return;
-                        };
-                        let repo_id = repo.id;
-                        match push_request(repo, &this.state.large_file_settings) {
-                            PushRequest::Push => this.store.dispatch(Msg::Push { repo_id }),
-                            PushRequest::SetUpstream { remote } => this.open_popover_at(
-                                PopoverKind::PushSetUpstreamPrompt {
-                                    repo_id,
-                                    remote: remote.to_owned(),
-                                    target: None,
-                                },
-                                e.position(),
-                                window,
-                                cx,
-                            ),
-                            PushRequest::NoRemotes | PushRequest::NotReady => {}
-                        }
-                    },
+                    |this, e, window, cx| this.push(e.position(), window, cx),
                     move |this, _e, bounds, window, cx| {
                         this.open_popover_for_bounds(
                             PopoverKind::PushPicker.invoked_by(push_picker_invoker.clone()),
@@ -1621,10 +1647,10 @@ mod tests {
     #[test]
     fn push_tooltip_text_includes_tracking_branch_on_second_line() {
         assert_eq!(
-            push_tooltip_text(2, Some("origin/main")).as_ref(),
+            push_tooltip_text(2, Some("origin/main"), None).as_ref(),
             "Push 2 ahead\norigin/main"
         );
-        assert_eq!(push_tooltip_text(0, None).as_ref(), "Push 0 ahead");
+        assert_eq!(push_tooltip_text(0, None, None).as_ref(), "Push 0 ahead");
     }
 
     #[test]

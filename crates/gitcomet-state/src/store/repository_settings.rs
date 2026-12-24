@@ -3,7 +3,7 @@ use super::repository_preferences::PreferenceHub;
 use crate::model::{RepositoryKey, RepositoryPreferenceUpdate};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{GitBackend, GitRepository, RepositoryLocation, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -27,6 +27,7 @@ pub struct RepositorySettings {
 pub struct RepositoryLookup {
     settings: RepositorySettings,
     names: BTreeMap<String, String>,
+    push_warnings_disabled: BTreeSet<String>,
 }
 
 impl RepositorySettings {
@@ -39,14 +40,22 @@ impl RepositorySettings {
     }
 
     pub fn lookup(&self) -> RepositoryLookup {
+        let mut names = BTreeMap::new();
+        let mut push_warnings_disabled = BTreeSet::new();
+        if let Some(path) = &self.hub.session_path {
+            for (key, preferences) in crate::session::saved_repository_preferences(path) {
+                if !preferences.warn_on_default_branch_push {
+                    push_warnings_disabled.insert(key.clone());
+                }
+                if let Some(name) = preferences.custom_name {
+                    names.insert(key, name);
+                }
+            }
+        }
         RepositoryLookup {
             settings: self.clone(),
-            names: self
-                .hub
-                .session_path
-                .as_deref()
-                .map(crate::session::repository_names)
-                .unwrap_or_default(),
+            names,
+            push_warnings_disabled,
         }
     }
 
@@ -54,6 +63,25 @@ impl RepositorySettings {
         &self,
         target: RepositorySettingsTarget,
         name: String,
+    ) -> smol::channel::Receiver<Result<()>> {
+        self.save(target, RepositoryPreferenceUpdate::CustomName(Some(name)))
+    }
+
+    pub fn save_default_branch_warning(
+        &self,
+        target: RepositorySettingsTarget,
+        enabled: bool,
+    ) -> smol::channel::Receiver<Result<()>> {
+        self.save(
+            target,
+            RepositoryPreferenceUpdate::WarnOnDefaultBranchPush(enabled),
+        )
+    }
+
+    fn save(
+        &self,
+        target: RepositorySettingsTarget,
+        update: RepositoryPreferenceUpdate,
     ) -> smol::channel::Receiver<Result<()>> {
         let (tx, rx) = smol::channel::bounded(1);
         let settings = self.clone();
@@ -67,7 +95,6 @@ impl RepositorySettings {
                 return;
             }
             TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1).spawn(move || {
-                let update = RepositoryPreferenceUpdate::CustomName(Some(name));
                 let _ = tx.try_send(
                     settings
                         .hub
@@ -123,6 +150,13 @@ impl RepositorySettingsTarget {
 }
 
 impl RepositoryLookup {
+    pub fn default_branch_warning_enabled(&self, key: &RepositoryKey) -> bool {
+        match self.settings.hub.latest(key) {
+            Some(snapshot) => snapshot.preferences.warn_on_default_branch_push,
+            None => !self.push_warnings_disabled.contains(&key.storage_key()),
+        }
+    }
+
     pub fn superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {
         self.settings.backend.repository_superprojects(workdir)
     }

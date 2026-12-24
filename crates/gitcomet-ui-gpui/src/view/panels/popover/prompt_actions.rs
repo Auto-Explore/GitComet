@@ -253,6 +253,9 @@ impl PopoverHost {
             PopoverKind::PushSetUpstreamPrompt {
                 repo_id, target, ..
             } => push_set_upstream_prompt::panel(self, repo_id, target, cx),
+            PopoverKind::DefaultBranchPushConfirm { repo_id, prompt } => {
+                default_branch_push_confirm::panel(self, repo_id, prompt, cx)
+            }
             PopoverKind::ForcePushConfirm { repo_id } => {
                 force_push_confirm::panel(self, repo_id, cx)
             }

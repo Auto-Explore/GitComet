@@ -227,6 +227,7 @@ pub enum GitOperationOuterOutcome {
 /// A commit or amend as the commit form asked for it; kept for an auth retry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommitRequest {
+    pub push_plan: Option<Arc<super::CommitPushPlan>>,
     pub message: String,
     pub amend: bool,
     pub push_after_commit: bool,

@@ -228,6 +228,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::CreateTagPrompt { repo_id, .. }
         | PopoverKind::Repo { repo_id, .. }
         | PopoverKind::PushSetUpstreamPrompt { repo_id, .. }
+        | PopoverKind::DefaultBranchPushConfirm { repo_id, .. }
         | PopoverKind::ForcePushConfirm { repo_id }
         | PopoverKind::CherryPickCommitConfirm { repo_id, .. }
         | PopoverKind::InteractiveCherryPickConfirm { repo_id, .. }
@@ -432,8 +433,7 @@ fn hash_repo_for_popover<H: Hasher>(
         }
 
         PopoverKind::PullReconcilePrompt { .. } | PopoverKind::ForcePushConfirm { .. } => {
-            hash_branch_refs(repo, hasher);
-            hash_pending_force_push_lease(repo, hasher);
+            hash_push_prompt(repo, hasher);
         }
 
         // The squash prompt tracks the message preview plus everything that
@@ -551,6 +551,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::ChangeFileMenu { .. }
         | PopoverKind::WorktreeFileMenu { .. }
         | PopoverKind::ExplorerSettingsMenu { .. }
+        | PopoverKind::DefaultBranchPushConfirm { .. }
         | PopoverKind::UnpushedSubmodulesConfirm(_)
         | PopoverKind::LinkedPushConfirm(_)
         | PopoverKind::SubmoduleCheckoutConfirm(_)
@@ -603,13 +604,16 @@ fn hash_repo_popover_kind<H: Hasher>(repo: &RepoState, kind: &RepoPopoverKind, h
     }
 }
 
-fn hash_pending_force_push_lease(repo: &RepoState, hasher: &mut impl Hasher) {
+fn hash_push_prompt(repo: &RepoState, hasher: &mut impl Hasher) {
+    hash_branch_refs(repo, hasher);
+    repo.default_branch_warning_enabled().hash(hasher);
     match &repo.pending.force_push_lease {
         Some(lease) => {
             1u8.hash(hasher);
             lease.remote.hash(hasher);
             lease.branch.hash(hasher);
             lease.expected.hash(hasher);
+            lease.expected_destinations.hash(hasher);
             lease.local_branch.hash(hasher);
             lease.local_head.hash(hasher);
         }
@@ -624,6 +628,8 @@ mod tests {
 
     fn test_force_push_lease() -> gitcomet_core::services::ForcePushLease {
         gitcomet_core::services::ForcePushLease {
+            check_default_branch: false,
+            expected_destinations: None,
             remote: "origin".to_string(),
             branch: "main".to_string(),
             expected: CommitId("1111111111111111111111111111111111111111".into()),

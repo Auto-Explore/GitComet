@@ -458,7 +458,7 @@ fn push_linked_branch(cx: &mut gpui::TestAppContext, tracked: bool) {
     super::branch::wait_until("the linked branch push", || !tracking.actions().is_empty());
     assert_eq!(
         tracking.actions(),
-        ["push:feat/x:origin/review/x:399f41d0000000000000000000000000000000aa"]
+        ["push:feat/x:origin/review/x:399f41d0000000000000000000000000000000aa:check-default=true"]
     );
 }
 

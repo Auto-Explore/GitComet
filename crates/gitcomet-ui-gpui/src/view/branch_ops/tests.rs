@@ -215,7 +215,10 @@ fn a_first_push_is_offered_whatever_the_suggested_destination_holds() {
     assert!(first.set_upstream, "the dialog picks the destination");
 
     for published in ['a', 'b'] {
-        let request = commit_actions(&repo, &id(published)).push.unwrap().unwrap();
+        let request = commit_actions(&repo, &Default::default(), &id(published))
+            .push
+            .unwrap()
+            .unwrap();
         assert!(request.set_upstream, "{published}");
     }
 }
@@ -223,12 +226,15 @@ fn a_first_push_is_offered_whatever_the_suggested_destination_holds() {
 #[test]
 fn push_up_to_here_publishes_only_unpublished_commits_of_the_branch() {
     let repo = repo();
-    let request = commit_actions(&repo, &id('c')).push.unwrap().unwrap();
+    let request = commit_actions(&repo, &Default::default(), &id('c'))
+        .push
+        .unwrap()
+        .unwrap();
     assert!(request.partial());
     assert_eq!(request.expected_remote_tip, Some(id('b')));
     assert_eq!(request.local_tip, id('d'));
     assert!(
-        !commit_actions(&repo, &id('d'))
+        !commit_actions(&repo, &Default::default(), &id('d'))
             .push
             .unwrap()
             .unwrap()
@@ -236,24 +242,65 @@ fn push_up_to_here_publishes_only_unpublished_commits_of_the_branch() {
     );
 
     assert_eq!(
-        reason(commit_actions(&repo, &id('b')).push.unwrap()),
+        reason(
+            commit_actions(&repo, &Default::default(), &id('b'))
+                .push
+                .unwrap()
+        ),
         ALREADY_PUBLISHED
     );
     assert_eq!(
-        reason(commit_actions(&repo, &id('a')).push.unwrap()),
+        reason(
+            commit_actions(&repo, &Default::default(), &id('a'))
+                .push
+                .unwrap()
+        ),
         ALREADY_PUBLISHED
     );
-    assert!(commit_actions(&repo, &id('e')).push.is_none());
+    assert!(
+        commit_actions(&repo, &Default::default(), &id('e'))
+            .push
+            .is_none()
+    );
     assert_ne!(
-        reason(commit_actions(&repo, &id('b')).push.unwrap()),
+        reason(
+            commit_actions(&repo, &Default::default(), &id('b'))
+                .push
+                .unwrap()
+        ),
         BRANCH_CHANGED
     );
 
     let mut loading = repo.clone();
     loading.history_state.log = Loadable::Loading;
     assert_eq!(
-        reason(commit_actions(&loading, &id('c')).push.unwrap()),
+        reason(
+            commit_actions(&loading, &Default::default(), &id('c'))
+                .push
+                .unwrap()
+        ),
         REPOSITORY_LOADING_REASON
+    );
+}
+
+#[test]
+fn push_up_to_here_leaves_an_adjusted_branch_to_git_annex() {
+    let mut repo = repo();
+    repo.head_branch = Loadable::Ready("adjusted/main(unlocked)".into());
+    let mut branches = repo.branches.ready().unwrap().as_ref().clone();
+    branches[0].name = "adjusted/main(unlocked)".into();
+    repo.branches = Loadable::Ready(Arc::new(branches));
+    let mut settings = gitcomet_state::model::LargeFileSettings::default();
+    assert_eq!(
+        reason(commit_actions(&repo, &settings, &id('c')).push.unwrap()),
+        "git-annex publishes this adjusted branch. Use Push in the toolbar instead."
+    );
+    settings.annex_pull_push = false;
+    assert!(
+        commit_actions(&repo, &settings, &id('c'))
+            .push
+            .unwrap()
+            .is_ok()
     );
 }
 
@@ -285,12 +332,23 @@ fn push_waits_for_the_named_remote_and_its_destination_snapshot() {
         REPOSITORY_LOADING_REASON
     );
     assert_eq!(
-        reason(commit_actions(&repo, &id('c')).push.unwrap()),
+        reason(
+            commit_actions(&repo, &Default::default(), &id('c'))
+                .push
+                .unwrap()
+        ),
         REPOSITORY_LOADING_REASON
     );
     repo.remotes = Loadable::Ready(Arc::new(vec![]));
     assert!(reason(push_branch(&repo, "ahead")).contains("unavailable"));
-    assert!(reason(commit_actions(&repo, &id('c')).push.unwrap()).contains("unavailable"));
+    assert!(
+        reason(
+            commit_actions(&repo, &Default::default(), &id('c'))
+                .push
+                .unwrap()
+        )
+        .contains("unavailable")
+    );
 }
 
 #[test]
@@ -309,7 +367,7 @@ fn a_truncated_history_leaves_membership_to_git() {
         commits: vec![commit('d', Some('e')), commit('c', Some('b'))],
         next_cursor: None,
     }));
-    let actions = commit_actions(&repo, &id('c'));
+    let actions = commit_actions(&repo, &Default::default(), &id('c'));
     assert!(!actions.in_head);
     assert_eq!(actions.push.unwrap().unwrap().new_tip, id('c'));
 }
@@ -338,16 +396,28 @@ fn merge_and_push_follow_second_parents_even_without_a_loaded_page() {
         )
         .unwrap(),
     );
-    let actions = commit_actions(&repo, &id('c'));
+    let actions = commit_actions(&repo, &Default::default(), &id('c'));
     assert!(actions.in_head);
     assert_eq!(actions.push.unwrap().unwrap().new_tip, id('c'));
     assert_eq!(
-        reason(commit_actions(&repo, &id('b')).push.unwrap()),
+        reason(
+            commit_actions(&repo, &Default::default(), &id('b'))
+                .push
+                .unwrap()
+        ),
         ALREADY_PUBLISHED
     );
     assert_eq!(
-        reason(commit_actions(&repo, &id('a')).push.unwrap()),
+        reason(
+            commit_actions(&repo, &Default::default(), &id('a'))
+                .push
+                .unwrap()
+        ),
         REMOTE_AHEAD
     );
-    assert!(commit_actions(&repo, &id('e')).push.is_none());
+    assert!(
+        commit_actions(&repo, &Default::default(), &id('e'))
+            .push
+            .is_none()
+    );
 }

@@ -4,10 +4,10 @@ use super::commands::Command;
 use super::{
     AnnexPopoverKind, AnnexPrompt, BranchPickerPurpose, CloseWindow, DecreaseUiScale, DiffArea,
     DiffPlacement, DiffViewMode, GitCometView, GitFlowPopoverKind, IncreaseUiScale, Loadable, Msg,
-    NewWindow, OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoId,
-    RepoPopoverKind, ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit,
-    Window, WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
-    head_is_detached, preference_sync, push_request,
+    NewWindow, OpenRepository, PopoverKind, PullMode, RemotePopoverKind, RepoId, RepoPopoverKind,
+    ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
+    WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
+    head_is_detached, preference_sync,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::panels::popover::git_flow::availability as git_flow_availability;
@@ -614,26 +614,10 @@ impl GitCometView {
                 });
             }
             Command::Push => {
-                let Some(repo) = self.active_repo() else {
-                    return;
-                };
-                let repo_id = repo.id;
-                match push_request(repo, &self.state.large_file_settings) {
-                    PushRequest::Push => self.store.dispatch(Msg::Push { repo_id }),
-                    PushRequest::SetUpstream { remote } => {
-                        if let Some(window) = window {
-                            self.open_popover_centered(
-                                PopoverKind::PushSetUpstreamPrompt {
-                                    repo_id,
-                                    remote: remote.to_owned(),
-                                    target: None,
-                                },
-                                window,
-                                cx,
-                            );
-                        }
-                    }
-                    PushRequest::NoRemotes | PushRequest::NotReady => {}
+                if let (Some(repo_id), Some(window)) = (self.active_repo_id(), window) {
+                    self.popover_host.update(cx, |host, cx| {
+                        host.push_current_branch(repo_id, None, window, cx);
+                    });
                 }
             }
             Command::ForcePush => {

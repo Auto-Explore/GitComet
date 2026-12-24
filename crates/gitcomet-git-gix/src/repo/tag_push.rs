@@ -30,13 +30,21 @@ impl GixRepo {
         }
         // The fetch URL shown in the sidebar can stay unchanged while Git
         // changes, adds or removes a push URL. Recheck even on auth retries.
-        if let Some(expected) = request.expected_destinations {
-            let repo = self.reopen_repo()?;
-            let current = repo.find_remote(request.remote.as_str()).ok();
-            if current.as_ref().map(super::remotes::push_destinations) != Some(expected) {
-                return Err(Error::new(ErrorKind::Backend(
-                    "The push destinations changed. Open Push again to confirm them.".into(),
-                )));
+        let repo = self.reopen_repo()?;
+        Self::check_push_config(&repo, &request.remote, request.expected_destinations)?;
+        if !preview {
+            Self::check_push_upstream(
+                &repo,
+                &request.local_branch,
+                request.previous_upstream.as_ref(),
+            )?;
+            if request.check_default_branch {
+                Self::check_unconfirmed_destination(
+                    &repo,
+                    &request.local_branch,
+                    &request.remote,
+                    &request.branch,
+                )?;
             }
         }
         let mut cmd = self.git_workdir_cmd();
@@ -52,18 +60,14 @@ impl GixRepo {
             // Hooks can have arbitrary side effects, even during a dry run.
             // Signing is also unnecessary for this read-only advertisement.
             cmd.args(["--dry-run", "--porcelain", "--no-verify", "--no-signed"]);
-        } else if request.set_upstream {
-            cmd.arg("--set-upstream");
         }
-        let refspec = format!("HEAD:refs/heads/{}", request.branch);
+        let refspec = super::remotes_push::commit_push_refspec(&request.head, &request.branch);
         cmd.arg("--").arg(&request.remote).arg(&refspec);
         let label = format!(
             "git push {}{} {} {refspec}",
             request.mode.flag(),
             if preview {
                 " --dry-run --porcelain --no-verify --no-signed"
-            } else if request.set_upstream {
-                " --set-upstream"
             } else {
                 ""
             },
@@ -75,14 +79,16 @@ impl GixRepo {
     pub(super) fn push_with_tags_impl(&self, request: &TagPushRequest) -> Result<CommandOutput> {
         let (cmd, label) = self.tag_push_command(request, false)?;
         let output = run_git_with_output(cmd, &label)?;
-        self.clear_pending_upstream_if_matches(
+        Ok(self.finish_branch_push(
+            output,
             &request.local_branch,
             &gitcomet_core::domain::Upstream {
                 remote: request.remote.clone(),
                 branch: request.branch.clone(),
             },
-        );
-        Ok(output)
+            request.set_upstream,
+            request.previous_upstream.as_ref(),
+        ))
     }
 
     pub(super) fn preview_tag_push_impl(

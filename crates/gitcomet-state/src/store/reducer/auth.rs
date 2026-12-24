@@ -18,6 +18,7 @@ use gitcomet_core::auth::{
     StagedGitAuth, clear_staged_git_auth,
 };
 use gitcomet_core::error::{Error, ErrorKind, GitFailure};
+use gitcomet_core::large_files::LargeFileCommand;
 use gitcomet_core::services::{
     CommandOutput, CommitOperationOutcome, SafePushAfterCommitContext, SafePushAfterCommitDecision,
 };
@@ -215,6 +216,11 @@ fn retry_msg_for_auth_operation(operation: AuthRetryOperation) -> Option<Msg> {
     }
 }
 
+pub(super) enum AnnexAction<'a> {
+    Pull,
+    Push(Option<&'a str>),
+}
+
 /// On an annex adjusted branch, Pull and Push go through git-annex: its pull
 /// propagates to the base branch and syncs the `git-annex` branch, where a
 /// plain merge would commit adjusted content to the wrong branch and a plain
@@ -224,29 +230,53 @@ pub(super) fn annex_takeover(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
-    pull: bool,
+    action: AnnexAction<'_>,
 ) -> Option<Vec<Effect>> {
     let settings = state.large_file_settings;
     let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
     if !repo.annex_takes_over_pull_push(&settings) {
         return None;
     }
+    let linked = state.linked_commit.as_ref();
+    let content = settings.annex_sync_content;
+    let (label, command) = match action {
+        AnnexAction::Pull if linked.is_some_and(|plan| plan.reconciling(repo_id)) => {
+            state.linked_commit = None;
+            return annex_refusal(
+                inputs,
+                state,
+                repo_id,
+                "Pull before pushing the submodule",
+                ADJUSTED_CONTENT,
+            );
+        }
+        AnnexAction::Push(Some(branch))
+            if repo.head_branch.ready().map(String::as_str) != Some(branch) =>
+        {
+            if linked.is_some_and(|plan| plan.pushing() == Some(repo_id)) {
+                state.linked_commit = None;
+            }
+            submodule_push::clear_override(state, repo_id);
+            return annex_refusal(
+                inputs,
+                state,
+                repo_id,
+                "Push",
+                "stopped because the branch changed",
+            );
+        }
+        AnnexAction::Pull => ("Pull", LargeFileCommand::AnnexPull { content }),
+        AnnexAction::Push(_) => ("Push", LargeFileCommand::AnnexPush { content }),
+    };
     if state.large_file_tools.git_annex.is_not_found() {
-        let action = if pull { "Pull" } else { "Push" };
         return annex_refusal(
             inputs,
             state,
             repo_id,
-            action,
+            label,
             "needs git-annex, which Git cannot find. Install git-annex where Git can find it",
         );
     }
-    let content = settings.annex_sync_content;
-    let command = if pull {
-        gitcomet_core::large_files::LargeFileCommand::AnnexPull { content }
-    } else {
-        gitcomet_core::large_files::LargeFileCommand::AnnexPush { content }
-    };
     Some(actions_emit_effects::run_large_file_command(
         inputs, repos, state, repo_id, command,
     ))
@@ -268,17 +298,29 @@ pub(super) fn annex_adjusted_refusal(
     annex_refusal(inputs, state, repo_id, action, ADJUSTED_CONTENT)
 }
 
-/// A push or fast-forward of a named adjusted branch is as unsafe as the
-/// current branch's, whichever branch HEAD is on.
-pub(super) fn annex_adjusted_branch_op_refusal(
+/// A push of an adjusted HEAD goes through git-annex. A push or fast-forward
+/// of a named adjusted branch is as unsafe as the current branch's, whichever
+/// branch HEAD is on, so it is refused.
+pub(super) fn annex_adjusted_branch_op(
     inputs: &ReducerInputs,
+    repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
     op: &crate::msg::BranchOp,
 ) -> Option<Vec<Effect>> {
     use crate::msg::BranchOp;
     let (branch, action) = match op {
-        BranchOp::Push(request) => (&request.local_branch, "Push"),
+        BranchOp::PushHead(request) => {
+            return annex_takeover(
+                inputs,
+                repos,
+                state,
+                repo_id,
+                AnnexAction::Push(Some(&request.local_branch)),
+            );
+        }
+        BranchOp::Push(request) if request.partial() => (&request.local_branch, "Push up to here"),
+        BranchOp::Push(request) => (&request.local_branch, "Push branch"),
         BranchOp::FastForward(request) => (&request.branch, "Fast-forward"),
         BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => return None,
     };
@@ -902,6 +944,11 @@ pub(super) fn commit_finished(
             state,
             repo_id,
             SafePushAfterCommitContext {
+                guard: request
+                    .push_plan
+                    .as_ref()
+                    .map(|plan| plan.guard(repo_id))
+                    .unwrap_or_default(),
                 amend: request.amend,
                 local_branch: outcome.local_branch,
                 pre_head: outcome.pre_head,
@@ -922,8 +969,10 @@ pub(super) fn push_after_commit_of(
     repo_id: RepoId,
     context: SafePushAfterCommitContext,
 ) -> Vec<Effect> {
-    annex_takeover(inputs, repos, state, repo_id, false)
-        .unwrap_or_else(|| actions_emit_effects::safe_push_after_commit(state, repo_id, context))
+    let action = AnnexAction::Push(context.local_branch.as_deref());
+    annex_takeover(inputs, repos, state, repo_id, action).unwrap_or_else(|| {
+        actions_emit_effects::safe_push_after_commit(state, repo_id, context, false)
+    })
 }
 
 pub(super) fn safe_push_after_commit_finished(

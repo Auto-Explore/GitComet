@@ -575,6 +575,7 @@ fn safe_push_after_commit_without_backend_reports_completion() {
     let repo_id = RepoId(3);
     let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
     let context = gitcomet_core::services::SafePushAfterCommitContext {
+        guard: Default::default(),
         amend: false,
         local_branch: Some("main".into()),
         pre_head: None,
@@ -589,6 +590,7 @@ fn safe_push_after_commit_without_backend_reports_completion() {
         msg_tx,
         Effect::RepoCommand(RepoCommandEffect::SafePushAfterCommit {
             repo_id,
+            after_pull: false,
             context: context.clone(),
             auth: None,
         }),
@@ -635,6 +637,7 @@ fn safe_push_after_commit_effect_carries_auth_to_finished_message() {
     );
     let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
     let context = gitcomet_core::services::SafePushAfterCommitContext {
+        guard: Default::default(),
         amend: false,
         local_branch: Some("main".to_string()),
         pre_head: None,
@@ -656,6 +659,7 @@ fn safe_push_after_commit_effect_carries_auth_to_finished_message() {
         msg_tx,
         Effect::RepoCommand(RepoCommandEffect::SafePushAfterCommit {
             repo_id,
+            after_pull: false,
             context: context.clone(),
             auth: Some(auth.clone()),
         }),
@@ -2855,6 +2859,7 @@ fn pull_lifecycle_retains_local_branch_without_tracking_metadata() {
         },
         msg_tx,
         Effect::RepoCommand(RepoCommandEffect::Pull {
+            guard: Default::default(),
             repo_id,
             mode: gitcomet_core::services::PullMode::Rebase,
             scope: gitcomet_core::services::PullFetchScope::UpstreamBranch,
@@ -3677,6 +3682,7 @@ fn pull_releases_the_object_store_before_its_refresh() {
         &mut repos,
         msg_tx,
         Effect::RepoCommand(RepoCommandEffect::Pull {
+            guard: Default::default(),
             repo_id: RepoId(1),
             mode: PullMode::Default,
             scope: gitcomet_core::services::PullFetchScope::UpstreamBranch,

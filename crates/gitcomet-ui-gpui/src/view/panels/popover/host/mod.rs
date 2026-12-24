@@ -633,7 +633,7 @@ impl PopoverHost {
                     Some(PopoverKind::PushSetUpstreamPrompt { .. })
                 )
             },
-            |this, _window, cx| this.submit_push_set_upstream(cx),
+            |this, window, cx| this.submit_push_set_upstream(window, cx),
         ));
         prompt_input_subscriptions.push(cx.subscribe(
             &worktree_new_branch_input,
@@ -2600,9 +2600,11 @@ impl PopoverHost {
         message: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        let _ = self
-            .root_view
-            .request(RootRequest::Toast(kind, message), None, cx);
+        // The root view may be the caller, in the middle of its own update.
+        let root = self.root_view.clone();
+        cx.defer(move |cx| {
+            let _ = root.request(RootRequest::Toast(kind, message), None, cx);
+        });
     }
 }
 

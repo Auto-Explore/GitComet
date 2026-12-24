@@ -1,12 +1,16 @@
 use super::pull::{unique_tracking_ref, upstream_matches};
-use super::remotes::{UpstreamBranch, push_destinations, write_branch_upstream_config};
+use super::remotes::{
+    UpstreamBranch, configured_upstream_for, tracking_refs_for_remote_branch,
+    write_branch_upstream_config,
+};
 use super::{GixRepo, object_id_from_commit_id, oid_to_arc_str};
 use crate::util::{
     SharedGitAuth, git_workdir_cmd_for, push_read_only_diff_flags, reject_cancelled_operation,
     run_git_capture, run_git_with_output, validate_ref_like_arg,
 };
 use gitcomet_core::branch_ops::{
-    BRANCH_CHANGED, DIVERGED, FastForwardBranch, PushBranchTo, REMOTE_AHEAD, UPSTREAM_GONE,
+    BRANCH_CHANGED, DIVERGED, FastForwardBranch, PushBranchTo, REMOTE_AHEAD, UNSUPPORTED_UPSTREAM,
+    UPSTREAM_GONE,
 };
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -45,7 +49,7 @@ fn check_local_branch(
 ) -> Result<()> {
     let local_ref = format!("refs/heads/{branch}");
     if direct_tip(refs, &local_ref)?.as_ref() != Some(tip)
-        || !upstream_matches(repo, branch, upstream)?
+        || !upstream_matches(repo.config_snapshot().plumbing(), branch, upstream)?
     {
         return Err(refused(BRANCH_CHANGED));
     }
@@ -69,6 +73,32 @@ fn tracking_branch(
     Ok((tracking, tip))
 }
 
+/// A push lease for a branch the remote's fetch mapping leaves out expects
+/// the remote branch to be absent, as there is no tracking tip to compare.
+fn push_tracking_tip(
+    repo: &gix::Repository,
+    refs: &crate::refs::RefsView<'_>,
+    destination: &Upstream,
+) -> Result<Option<CommitId>> {
+    validate_ref_like_arg(&destination.remote, "remote name")?;
+    validate_branch(&destination.branch)?;
+    if tracking_refs_for_remote_branch(repo, destination)?.is_empty() {
+        return Ok(None);
+    }
+    tracking_branch(repo, refs, destination).map(|(_, tip)| tip)
+}
+
+/// The branch list shows an upstream only for a branch on a named remote. A
+/// first push must not treat any other upstream setting as none.
+fn has_unlisted_upstream(repo: &gix::Repository, branch: &str) -> bool {
+    let config = repo.config_snapshot();
+    let name = Some(gix::bstr::BStr::new(branch));
+    let configured = ["remote", "merge"]
+        .iter()
+        .any(|key| config.plumbing().raw_value_by("branch", name, key).is_ok());
+    configured && configured_upstream_for(repo, format!("refs/heads/{branch}").as_bytes()).is_none()
+}
+
 fn check_linked_checkout(
     repo: &gix::Repository,
     path: &Path,
@@ -84,7 +114,11 @@ fn check_linked_checkout(
     }
     let reference = format!("refs/heads/{}", request.branch);
     if !crate::refs::head_name(repo)?.is_some_and(|name| name.as_bstr() == reference.as_str())
-        || !upstream_matches(repo, &request.branch, Some(&request.upstream))?
+        || !upstream_matches(
+            repo.config_snapshot().plumbing(),
+            &request.branch,
+            Some(&request.upstream),
+        )?
     {
         return Err(refused(BRANCH_CHANGED));
     }
@@ -359,6 +393,9 @@ impl GixRepo {
         validate_branch(&request.local_branch)?;
         let repo = self.reopen_repo()?;
         let refs = crate::refs::view(&repo)?;
+        if request.set_upstream && has_unlisted_upstream(&repo, &request.local_branch) {
+            return Err(refused(UNSUPPORTED_UPSTREAM));
+        }
         check_local_branch(
             &repo,
             &refs,
@@ -366,30 +403,20 @@ impl GixRepo {
             &request.local_tip,
             (!request.set_upstream).then_some(destination),
         )?;
-        let (_, tracking_tip) = tracking_branch(&repo, &refs, destination)?;
-        if request.expected_remote_tip != tracking_tip {
+        if request.expected_remote_tip != push_tracking_tip(&repo, &refs, destination)? {
             return Err(refused("The remote-tracking branch changed. Try again."));
         }
-        if let Some(expected) = request.expected_destinations {
-            let remote = repo.find_remote(request.remote.as_str()).ok();
-            if remote.as_ref().map(push_destinations) != Some(expected) {
-                return Err(refused(
-                    "The push destinations changed. Check the remote and try again.",
-                ));
-            }
+        if request.check_default_branch {
+            Self::check_unconfirmed_destination(
+                &repo,
+                &request.local_branch,
+                &request.remote,
+                &request.remote_branch,
+            )?;
         }
+        Self::check_push_config(&repo, &request.remote, request.expected_destinations)?;
         if object_id_from_commit_id(&request.new_tip, repo.object_hash()).is_none() {
             return Err(refused("Select a commit by its full ID."));
-        }
-        // Git can exit successfully without publishing the branch in this mode.
-        if repo
-            .config_snapshot()
-            .string("push.recurseSubmodules")
-            .is_some_and(|mode| mode.eq_ignore_ascii_case(b"only"))
-        {
-            return Err(refused(
-                "Git is set to push submodules only. Change push.recurseSubmodules to push this branch.",
-            ));
         }
         Ok(())
     }
@@ -420,7 +447,7 @@ impl GixRepo {
         // The walks can run long and the push resolves the remote again, so
         // read the live refs and push URLs once more, next to the push.
         self.check_push_target(request, &destination)?;
-        let mut output = self.push_refs_impl(
+        let output = self.push_refs_impl(
             &request.remote,
             &[RemoteRefUpdate::Branch {
                 branch: request.remote_branch.clone(),
@@ -429,33 +456,42 @@ impl GixRepo {
             }],
             false,
         )?;
-        if request.set_upstream {
-            let result = self.reopen_repo().and_then(|repo| {
-                check_local_branch(
-                    &repo,
-                    &crate::refs::view(&repo)?,
-                    &request.local_branch,
-                    &request.local_tip,
-                    None,
-                )?;
-                write_branch_upstream_config(
-                    &repo,
-                    &request.local_branch,
-                    &destination,
-                    UpstreamBranch::FirstPush,
-                )
-            });
-            if let Err(error) = result {
-                super::remotes_push::report_unsaved_upstream(
-                    &mut output,
-                    &request.local_branch,
-                    &destination,
-                    error,
-                );
-            }
-        } else {
-            self.clear_pending_upstream_if_matches(&request.local_branch, &destination);
+        Ok(self.finish_branch_push(
+            output,
+            &request.local_branch,
+            &destination,
+            request.set_upstream,
+            None,
+        ))
+    }
+
+    pub(super) fn finish_branch_push(
+        &self,
+        mut output: CommandOutput,
+        branch: &str,
+        destination: &Upstream,
+        set_upstream: bool,
+        previous: Option<&Upstream>,
+    ) -> CommandOutput {
+        if !set_upstream {
+            self.clear_pending_upstream_if_matches(branch, destination);
+            return output;
         }
-        Ok(output)
+        let result = self.reopen_repo().and_then(|repo| {
+            let local_ref = format!("refs/heads/{branch}");
+            if direct_tip(&crate::refs::view(&repo)?, &local_ref)?.is_none() {
+                return Err(refused(BRANCH_CHANGED));
+            }
+            write_branch_upstream_config(
+                &repo,
+                branch,
+                destination,
+                UpstreamBranch::FirstPush(previous),
+            )
+        });
+        if let Err(error) = result {
+            super::remotes_push::report_unsaved_upstream(&mut output, branch, destination, error);
+        }
+        output
     }
 }

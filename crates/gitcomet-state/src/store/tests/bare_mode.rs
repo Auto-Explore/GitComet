@@ -73,6 +73,7 @@ fn bare_worktree_commands_refuse_without_mutating_operation_counters() {
         Msg::Commit {
             repo_id,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 amend: false,
                 message: "message".into(),
                 push_after_commit: false,

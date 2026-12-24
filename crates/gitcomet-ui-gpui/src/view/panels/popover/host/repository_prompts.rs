@@ -327,13 +327,11 @@ impl PopoverHost {
             .parent_message_for(repo_id, false, cx);
         let mut pending = PendingCommit::new(&self.state, repo_id, false, message.clone().into());
         pending.parent_message = parent_message.clone().map(SharedString::from);
-        self.store
-            .dispatch(crate::view::panels::layout::CommitOptions::default().msg(
-                repo_id,
-                message,
-                shelve,
-                parent_message,
-            ));
+        self.store.dispatch(
+            crate::view::panels::layout::CommitOptions::default()
+                .submission(repo_id, message, shelve, parent_message)
+                .into_message(),
+        );
         self.pending_commit_prompts.insert(repo_id, pending);
     }
 

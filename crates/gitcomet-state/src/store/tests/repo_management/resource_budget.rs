@@ -25,6 +25,7 @@ fn commit_to_checked_push_keeps_its_backend_through_both_handoffs() {
             Msg::Commit {
                 repo_id: id,
                 request: crate::model::CommitRequest {
+                    push_plan: None,
                     amend: false,
                     message: "message".into(),
                     push_after_commit: true,
@@ -48,6 +49,7 @@ fn commit_to_checked_push_keeps_its_backend_through_both_handoffs() {
             Msg::Internal(InternalMsg::CommitFinished {
                 shelve: None,
                 request: crate::model::CommitRequest {
+                    push_plan: None,
                     amend: false,
                     message: "message".into(),
                     push_after_commit: true,
@@ -77,6 +79,7 @@ fn commit_to_checked_push_keeps_its_backend_through_both_handoffs() {
             "preflight takes over the commit pin"
         );
         let target = SafePushAfterCommitTarget {
+            guard: Default::default(),
             remote: "origin".into(),
             branch: "main".into(),
             local_branch: "main".into(),
@@ -143,6 +146,7 @@ fn safe_push_auth_retry_releases_preflight_on_all_terminal_outcomes() {
         let id = open_repo_ready(&mut repos, &ids, &mut state, "/tmp/preflight-background");
         state.repos[0].repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
         let context = SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: false,
             local_branch: Some("main".into()),
             pre_head: None,

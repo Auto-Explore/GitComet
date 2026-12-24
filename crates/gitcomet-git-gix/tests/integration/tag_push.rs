@@ -59,6 +59,8 @@ impl Fixture {
 
     fn request(&self, mode: TagPushMode) -> TagPushRequest {
         TagPushRequest {
+            check_default_branch: false,
+            previous_upstream: None,
             mode,
             remote: "origin".into(),
             expected_destinations: None,
@@ -363,4 +365,67 @@ fn preview_does_not_consume_credentials_staged_for_a_push() {
     let pending = take_staged_git_auth().expect("preview must leave the push's credentials staged");
     assert_eq!(pending.username.as_deref(), Some("alice"));
     assert_eq!(pending.secret, "test-token");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tag_push_publishes_the_approved_commit_when_head_moves_at_launch() {
+    gitcomet_core::test_support::localized_git::run(
+        module_path!(),
+        "a_tag_push_publishes_the_approved_commit_when_head_moves_at_launch",
+        r#"#!/bin/sh
+previous=
+for arg in "$@"; do
+    if [ "$previous" = -C ]; then
+        workdir=$arg
+    fi
+    if [ "$arg" = push ]; then
+        git -C "${workdir:?}" -c commit.gpgsign=false commit --allow-empty -qm concurrent || exit $?
+        break
+    fi
+    previous=$arg
+done
+exec git "$@"
+"#,
+        || {
+            let fixture = Fixture::new();
+            let request = fixture.request(TagPushMode::All);
+            let repo = GixBackend.open(&fixture.local).unwrap();
+            repo.push_with_tags(&request).unwrap();
+            assert_ne!(
+                git(&fixture.local, &["rev-parse", "HEAD"]),
+                request.head.as_ref()
+            );
+            assert_eq!(
+                git_bare(&fixture.remote, &["rev-parse", "refs/heads/release"]),
+                request.head.as_ref()
+            );
+            assert_eq!(
+                git(&fixture.local, &["config", "branch.main.merge"]),
+                "refs/heads/release"
+            );
+        },
+    );
+}
+
+#[test]
+fn first_push_with_tags_preserves_an_upstream_added_while_waiting() {
+    let fixture = Fixture::new();
+    let repo = GixBackend.open(&fixture.local).unwrap();
+    let request = fixture.request(TagPushMode::All);
+    git(&fixture.local, &["config", "branch.main.remote", "origin"]);
+    git(
+        &fixture.local,
+        &["config", "branch.main.merge", "refs/heads/another"],
+    );
+    let error = repo.push_with_tags(&request).unwrap_err();
+    assert!(error.to_string().contains("upstream changed"), "{error}");
+    assert_eq!(
+        git_bare(&fixture.remote, &["for-each-ref", "--format=%(refname)"]),
+        ""
+    );
+    assert_eq!(
+        git(&fixture.local, &["config", "branch.main.merge"]),
+        "refs/heads/another"
+    );
 }

@@ -595,8 +595,17 @@ fn refuse_skipped_hooks(hooks: GitHooks) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum CommitPushGuard {
+    #[default]
+    Disabled,
+    CheckDefault,
+    Expected(Arc<crate::branch_ops::PushHead>),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SafePushAfterCommitContext {
+    pub guard: CommitPushGuard,
     pub amend: bool,
     pub local_branch: Option<String>,
     pub pre_head: Option<CommitId>,
@@ -607,6 +616,7 @@ pub struct SafePushAfterCommitContext {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SafePushAfterCommitTarget {
+    pub guard: CommitPushGuard,
     pub remote: String,
     pub branch: String,
     pub local_branch: String,
@@ -615,6 +625,8 @@ pub struct SafePushAfterCommitTarget {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ForcePushLease {
+    pub check_default_branch: bool,
+    pub expected_destinations: Option<crate::tag_push::PushDestinations>,
     pub remote: String,
     pub branch: String,
     pub expected: CommitId,
@@ -2219,6 +2231,24 @@ pub trait GitRepository: Send + Sync {
     ) -> Result<CommandOutput> {
         let update = self.prepare_branch_fast_forward(request)?;
         update()
+    }
+
+    fn check_commit_push(&self, guard: &CommitPushGuard) -> Result<()> {
+        if matches!(guard, CommitPushGuard::Disabled) {
+            return Ok(());
+        }
+        Err(Error::new(ErrorKind::Unsupported(
+            "checking a push before committing",
+        )))
+    }
+
+    fn push_head_with_output(
+        &self,
+        _request: &crate::branch_ops::PushHead,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "pushing a confirmed branch tip",
+        )))
     }
 
     /// Publishes a branch tip, or one of its ancestors, through an exact

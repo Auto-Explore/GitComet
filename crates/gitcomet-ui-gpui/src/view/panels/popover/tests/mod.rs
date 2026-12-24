@@ -102,6 +102,7 @@ mod cherry_pick;
 mod clone;
 mod commit;
 mod context_shortcuts;
+mod default_branch_push;
 mod deferred_requests;
 mod dialog;
 mod export;

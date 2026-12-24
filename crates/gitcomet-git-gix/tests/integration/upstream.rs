@@ -262,6 +262,7 @@ fn safe_push_after_published_amend_blocks_and_offers_lease() {
     let opened = backend.open(&work_repo).unwrap();
     let decision = opened
         .safe_push_after_commit(&SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: true,
             local_branch: Some(branch.to_string()),
             pre_head: Some(pre_head.clone()),
@@ -282,6 +283,24 @@ fn safe_push_after_published_amend_blocks_and_offers_lease() {
     assert_eq!(lease.expected, pre_head);
     assert_eq!(lease.local_branch, branch);
     assert_eq!(lease.local_head, post_head);
+
+    let mut lease = lease;
+    let listing = opened
+        .list_remotes_with_push_destinations(&gitcomet_core::services::CancellationToken::new())
+        .unwrap();
+    lease.expected_destinations = Some(listing.push_destinations["origin"]);
+    run_git(
+        &work_repo,
+        &["config", "remote.origin.pushurl", "other.git"],
+    );
+    let error = opened
+        .push_force_with_lease_with_output(&lease)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("destinations changed"),
+        "{error}"
+    );
+    run_git(&work_repo, &["config", "--unset", "remote.origin.pushurl"]);
 
     run_git(&work_repo, &["checkout", "-b", "other"]);
     let stale_branch_error = opened
@@ -367,6 +386,7 @@ fn safe_push_after_commit_without_upstream_sets_upstream_for_new_branch() {
     let opened = backend.open(&work_repo).unwrap();
     let decision = opened
         .safe_push_after_commit(&SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: false,
             local_branch: Some("new-topic".to_string()),
             pre_head: None,
@@ -379,6 +399,7 @@ fn safe_push_after_commit_without_upstream_sets_upstream_for_new_branch() {
         decision,
         SafePushAfterCommitDecision::PushSetUpstream {
             target: gitcomet_core::services::SafePushAfterCommitTarget {
+                guard: Default::default(),
                 remote: "origin".to_string(),
                 branch: "new-topic".to_string(),
                 local_branch: "new-topic".to_string(),
@@ -440,6 +461,7 @@ fn push_after_commit_checked_push_rejects_stale_branch_and_head() {
     let opened = backend.open(&work_repo).unwrap();
     let decision = opened
         .safe_push_after_commit(&SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: false,
             local_branch: Some("safe-main".to_string()),
             pre_head: None,
@@ -526,6 +548,7 @@ fn safe_push_after_commit_rejects_branch_change_before_decision() {
     let opened = backend.open(&work_repo).unwrap();
     let decision = opened
         .safe_push_after_commit(&SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: false,
             local_branch: Some("safe-main".to_string()),
             pre_head: None,
@@ -633,6 +656,7 @@ fn safe_push_after_amend_blocks_when_remote_advanced_without_conflicting_worktre
     let opened = backend.open(&work_repo).unwrap();
     let decision = opened
         .safe_push_after_commit(&SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: true,
             local_branch: Some(branch),
             pre_head: Some(pre_head),
@@ -727,6 +751,7 @@ fn safe_push_after_commit_remote_advance_does_not_refresh_force_lease_tracking_r
     let opened = backend.open(&work_repo).unwrap();
     let decision = opened
         .safe_push_after_commit(&SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: false,
             local_branch: Some(branch.clone()),
             pre_head: None,

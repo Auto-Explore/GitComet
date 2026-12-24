@@ -192,6 +192,8 @@ fn expect_log_reply(
 
 fn test_force_push_lease() -> gitcomet_core::services::ForcePushLease {
     gitcomet_core::services::ForcePushLease {
+        check_default_branch: false,
+        expected_destinations: None,
         remote: "origin".to_string(),
         branch: "main".to_string(),
         expected: CommitId("1111111111111111111111111111111111111111".into()),
@@ -374,6 +376,7 @@ fn external_worktree_change_refreshes_status_and_selected_diff() {
         !effects.iter().any(|e| matches!(
             e,
             Effect::References(ReferenceEffect::LoadBranches { .. })
+                | Effect::References(ReferenceEffect::LoadRemotes { .. })
                 | Effect::References(ReferenceEffect::LoadRemoteBranches { .. })
         )),
         "did not expect branch refresh on pure worktree changes"
@@ -940,6 +943,68 @@ fn external_git_state_change_refreshes_history_and_selected_diff() {
             .any(|e| matches!(e, Effect::LoadDiff { repo_id, .. } if *repo_id == RepoId(1))),
         "expected diff refresh"
     );
+}
+
+#[test]
+fn external_default_branch_changes_refresh_the_push_warning_and_coalesce() {
+    let repo_id = RepoId(1);
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    state.repos.push(RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: "/tmp/repo".into(),
+        },
+    ));
+    state.active_repo = Some(repo_id);
+    let changed = || Msg::RepoExternallyChanged {
+        repo_id,
+        change: crate::msg::RepoExternalChange::GitState,
+    };
+    let loaded = |default_branch: Option<&str>| {
+        Msg::Internal(crate::msg::InternalMsg::RemotesLoaded {
+            repo_id,
+            result: Ok(crate::msg::LoadedRemotes {
+                remotes: vec![Remote {
+                    name: "team".into(),
+                    url: None,
+                    default_branch: default_branch.map(str::to_string),
+                }],
+                push_destinations: Default::default(),
+                ssh_config: Default::default(),
+            }),
+        })
+    };
+    let count = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::References(ReferenceEffect::LoadRemotes { .. })
+                )
+            })
+            .count()
+    };
+    let warns = |state: &AppState| {
+        state.repos[0].warns_on_default_branch_push("topic", "team", "release/current")
+    };
+    assert_eq!(count(&reduce(&mut repos, &ids, &mut state, changed())), 1);
+    assert_eq!(count(&reduce(&mut repos, &ids, &mut state, changed())), 0);
+    let follow_up = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        loaded(Some("release/current")),
+    );
+    assert!(warns(&state));
+    assert_eq!(count(&follow_up), 1);
+    assert_eq!(
+        count(&reduce(&mut repos, &ids, &mut state, loaded(None))),
+        0
+    );
+    assert!(!warns(&state));
 }
 
 #[test]

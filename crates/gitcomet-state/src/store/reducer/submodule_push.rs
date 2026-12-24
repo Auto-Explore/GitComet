@@ -161,9 +161,8 @@ pub(super) fn push_finished(
 pub(super) fn auth_cancelled(state: &mut AppState, operation: &AuthRetryOperation) {
     if let AuthRetryOperation::RepoCommand { repo_id, command } = operation
         && checks_submodule_pointers(command)
-        && overridden(state, *repo_id)
     {
-        state.submodule_push_override = None;
+        clear_override(state, *repo_id);
     }
 }
 
@@ -175,6 +174,10 @@ pub(super) fn forget_repo(state: &mut AppState, repo_id: RepoId) {
     {
         state.unpushed_submodules_prompt = None;
     }
+    clear_override(state, repo_id);
+}
+
+pub(super) fn clear_override(state: &mut AppState, repo_id: RepoId) {
     if overridden(state, repo_id) {
         state.submodule_push_override = None;
     }

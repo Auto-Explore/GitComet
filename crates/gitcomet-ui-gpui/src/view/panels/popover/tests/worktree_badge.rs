@@ -712,6 +712,112 @@ mod badges {
     }
 
     #[gpui::test]
+    fn push_warning_tracks_branch_default_and_shared_preference(cx: &mut gpui::TestAppContext) {
+        use gitcomet_state::model::{RepositoryPreferencesSnapshot, SharedRepositoryPreferences};
+        let repo_id = RepoId(1);
+        let mut repo = repo_with_upstream(repo_id);
+        let remote = |name: &str| {
+            Loadable::Ready(Arc::new(vec![Remote {
+                name: "origin".into(),
+                url: None,
+                default_branch: Some(name.into()),
+            }]))
+        };
+        repo.remotes = remote("main");
+        repo.upstream_divergence = Loadable::Ready(Some(UpstreamDivergence {
+            ahead: 2,
+            behind: 0,
+        }));
+        let (view, cx) = draw_with_repo(cx, repo.clone(), repo_id);
+        let id = "default_branch_push_warning";
+        assert!(cx.debug_bounds(id).is_none());
+        let arrow = cx.debug_bounds("push_arrow").unwrap();
+        let normal = cx.debug_bounds("push_main").unwrap();
+        let update = |cx: &mut gpui::VisualTestContext, repo: &RepoState| {
+            cx.update(|_, app| {
+                view.update(app, |this, cx| {
+                    push_test_state(this, app_state_with_repo(repo.clone(), repo_id), cx);
+                });
+            });
+            redraw(cx);
+        };
+        repo.head_branch = Loadable::Ready("feat/login".into());
+        repo.head_branch_rev += 1;
+        if let Loadable::Ready(branches) = &mut repo.branches {
+            Arc::make_mut(branches)[0].name = "feat/login".into();
+        }
+        repo.branches_rev += 1;
+        update(cx, &repo);
+        let button = cx.debug_bounds("push_main").unwrap();
+        let warning = cx.debug_bounds(id).unwrap();
+        assert!(cx.debug_bounds("push_arrow").is_none());
+        assert_eq!(button.size, normal.size);
+        assert_eq!(warning.size, arrow.size);
+        assert_eq!(warning.origin - button.origin, arrow.origin - normal.origin);
+        let tooltip = crate::kit::test_support::hover_tooltip(cx, "push_main").unwrap();
+        assert!(tooltip.starts_with("Push 2 ahead\norigin/main\n"));
+        assert!(tooltip.contains("feat/login tracks origin/main"));
+        assert!(tooltip.contains("default branch"));
+        assert!(tooltip.contains("disable this warning in Repository Settings"));
+        repo.push_in_flight = 1;
+        repo.ops_rev += 1;
+        update(cx, &repo);
+        assert!(cx.debug_bounds(id).is_none());
+        assert!(cx.debug_bounds("push_arrow").is_none());
+        repo.push_in_flight = 0;
+        repo.ops_rev += 1;
+        update(cx, &repo);
+        assert!(cx.debug_bounds(id).is_some());
+        let tracked = repo.branches.clone();
+        if let Loadable::Ready(branches) = &mut repo.branches {
+            let branch = &mut Arc::make_mut(branches)[0];
+            branch.publication = gitcomet_core::domain::BranchPublication::UpstreamGone(Arc::new(
+                branch.upstream.take().unwrap(),
+            ));
+        }
+        repo.branches_rev += 1;
+        update(cx, &repo);
+        let badge = crate::kit::test_support::hover_tooltip(cx, "upstream_badge").unwrap();
+        assert!(badge.contains("tracking ref for origin/main is missing"));
+        let warning = crate::kit::test_support::hover_tooltip(cx, id).unwrap();
+        assert!(warning.contains("upstream for feat/login is origin/main"));
+        assert!(warning.contains("local tracking ref is missing"));
+        if let Loadable::Ready(branches) = &mut repo.branches {
+            Arc::make_mut(branches)[0].publication = Default::default();
+        }
+        repo.branches_rev += 1;
+        update(cx, &repo);
+        assert!(cx.debug_bounds(id).is_none());
+        repo.branches = tracked;
+        repo.branches_rev += 1;
+        update(cx, &repo);
+        assert!(cx.debug_bounds(id).is_some());
+        repo.remotes = remote("other");
+        repo.remotes_rev += 1;
+        update(cx, &repo);
+        assert!(cx.debug_bounds(id).is_none());
+        repo.remotes = remote("main");
+        repo.remotes_rev += 1;
+        update(cx, &repo);
+        assert!(cx.debug_bounds(id).is_some());
+        repo.shared_preferences = Some(RepositoryPreferencesSnapshot {
+            key: repo.repository_key(),
+            revision: 1,
+            preferences: Arc::new(SharedRepositoryPreferences {
+                warn_on_default_branch_push: false,
+                ..Default::default()
+            }),
+        });
+        update(cx, &repo);
+        assert!(cx.debug_bounds(id).is_none());
+        assert!(cx.debug_bounds("push_arrow").is_some());
+        assert_eq!(
+            crate::kit::test_support::hover_tooltip(cx, "push_main").as_deref(),
+            Some("Push 2 ahead\norigin/main")
+        );
+    }
+
+    #[gpui::test]
     fn upstream_badge_arrow_pull_and_push_follow_the_local_branch(cx: &mut gpui::TestAppContext) {
         let repo_id = RepoId(1);
         let (_view, cx) = draw_with_repo(cx, repo_with_upstream(repo_id), repo_id);
@@ -803,13 +909,19 @@ mod badges {
         let repo_id = RepoId(1);
         let mut repo = repo_with_upstream(repo_id);
         let branch = "feature/current-with-a-representative-name".to_string();
+        let default = "release/default-with-a-representative-name";
+        repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
+            name: "origin".into(),
+            url: None,
+            default_branch: Some(default.into()),
+        }]));
         repo.head_branch = Loadable::Ready(branch.clone());
         repo.branches = Loadable::Ready(Arc::new(vec![Branch {
-            name: branch.clone(),
+            name: branch,
             target: CommitId(Arc::from("1111111111111111111111111111111111111111")),
             upstream: Some(Upstream {
                 remote: "origin".to_string(),
-                branch,
+                branch: default.into(),
             }),
             divergence: None,
             publication: Default::default(),
@@ -851,6 +963,7 @@ mod badges {
                 "upstream_badge",
                 "pull",
                 "push",
+                "default_branch_push_warning",
                 "create_branch",
                 "stash",
             ] {
@@ -869,6 +982,7 @@ mod badges {
                         | "upstream_badge"
                         | "pull"
                         | "push"
+                        | "default_branch_push_warning"
                 ) {
                     left_group
                 } else {

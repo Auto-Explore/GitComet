@@ -67,6 +67,7 @@ impl TagPushMode {
 /// starting authentication. Retries retain both the destination and the policy.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct TagPushRequest {
+    pub check_default_branch: bool,
     pub mode: TagPushMode,
     pub remote: String,
     /// Supplied by callers that have a remote configuration snapshot.
@@ -75,6 +76,7 @@ pub struct TagPushRequest {
     pub local_branch: String,
     pub head: CommitId,
     pub set_upstream: bool,
+    pub previous_upstream: Option<crate::domain::Upstream>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

@@ -15,7 +15,7 @@ impl RepositorySection {
     pub(super) fn matches(self, query: &str) -> bool {
         let terms = match self {
             Self::General => {
-                "general custom repository name display name custom name rename alias folder checkout worktree workspace"
+                "general custom repository name display name custom name rename alias folder checkout worktree workspace warn before pushing to the default branch warning remote tracking upstream confirmation"
             }
             Self::GitFlow => {
                 "git flow git-flow gitflow .gitflow setup presets classic github gitlab base branches branch types feature release hotfix support prefix parent merge strategy squash rebase worktree tag team settings"

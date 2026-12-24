@@ -54,6 +54,7 @@ pub(in crate::view) enum RootRequest {
         target: Option<gitcomet_state::session::WorkspaceId>,
     },
     SetChangeTrackingView(ChangeTrackingView),
+    PushCurrentBranch(RepoId, Point<Pixels>),
     OpenPopoverCentered(PopoverRequest),
     OpenPopoverAt(PopoverRequest, Point<Pixels>),
     OpenPopoverForBounds(PopoverRequest, Bounds<Pixels>),
@@ -410,16 +411,6 @@ impl GitCometView {
             } => self.main_pane.update(cx, |pane, cx| {
                 pane.reveal_history_branch_commit(repo_id, target, commit_id, fallback_scope, cx)
             }),
-            RootRequest::CommitPastSubmoduleGuard {
-                repo_id,
-                push_after_commit,
-                shelve,
-            } => {
-                self.details_pane.update(cx, |pane, cx| {
-                    let _ =
-                        pane.commit_past_submodule_guard(repo_id, push_after_commit, shelve, cx);
-                });
-            }
             RootRequest::MirrorBranchFilter { query, options } => self
                 .popover_host
                 .update(cx, |host, cx| host.set_branch_search(query, options, cx)),
@@ -442,6 +433,26 @@ impl GitCometView {
             RootRequest::PromptInitRepo => self.prompt_init_repo(window, cx),
             RootRequest::PerformCloseAction(action) => {
                 self.perform_close_action(action, window, cx)
+            }
+            RootRequest::CommitPastSubmoduleGuard {
+                repo_id,
+                push_after_commit,
+                shelve,
+            } => {
+                self.details_pane.update(cx, |pane, cx| {
+                    let _ = pane.commit_past_submodule_guard(
+                        repo_id,
+                        push_after_commit,
+                        shelve,
+                        window,
+                        cx,
+                    );
+                });
+            }
+            RootRequest::PushCurrentBranch(repo_id, anchor) => {
+                self.popover_host.update(cx, |host, cx| {
+                    host.push_current_branch(repo_id, Some(anchor), window, cx);
+                })
             }
             RootRequest::OpenPopoverCentered(kind) => self.open_popover_centered(kind, window, cx),
             RootRequest::OpenPopoverAt(kind, anchor) => {

@@ -96,14 +96,18 @@ impl PopoverHost {
             self.push_toast(components::ToastKind::Warning, CHANGED.into(), cx);
             return true;
         }
-        self.store.dispatch(Msg::PushWithTags {
+        self.submit_push(
             repo_id,
-            push: gitcomet_state::msg::TagPushCommand {
-                opening: repo.lifetime_id(),
-                request,
+            Msg::PushWithTags {
+                repo_id,
+                push: gitcomet_state::msg::TagPushCommand {
+                    opening: repo.lifetime_id(),
+                    request,
+                },
             },
-        });
-        false
+            window,
+            cx,
+        )
     }
 }
 

@@ -110,6 +110,7 @@ fn push_target(
 ) -> (SafePushAfterCommitTarget, bool) {
     let decision = repo
         .safe_push_after_commit(&SafePushAfterCommitContext {
+            guard: Default::default(),
             amend: false,
             local_branch: Some(branch.to_string()),
             pre_head: pre_head.map(|id| gitcomet_core::domain::CommitId(id.into())),
@@ -1057,6 +1058,41 @@ exec git "$@"
     );
 }
 
+#[cfg(unix)]
+fn install_transfer_agent(fixture: &Fixture, action: &str) {
+    let agent = fixture.work.parent().unwrap().join("moving-agent.sh");
+    gitcomet_core::test_support::script::write_executable(
+        &agent,
+        &format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"event":"init"'*) echo '{{}}' ;;
+    *'"event":"upload"'*)
+      oid=$(printf '%s' "$line" | sed 's/.*"oid":"\([0-9a-f]*\)".*/\1/')
+      git -C '{work}' {action} >/dev/null 2>&1
+      printf '{{"event":"complete","oid":"%s"}}\n' "$oid" ;;
+    *'"event":"terminate"'*) exit 0 ;;
+  esac
+done
+"#,
+            work = fixture.work.display()
+        ),
+    );
+    git(
+        &fixture.work,
+        &[
+            "config",
+            "lfs.customtransfer.moving.path",
+            agent.to_str().unwrap(),
+        ],
+    );
+    git(
+        &fixture.work,
+        &["config", "lfs.standalonetransferagent", "moving"],
+    );
+}
+
 /// A commit made while `git lfs push` uploads stays local: both push modes
 /// publish the captured commit whose objects were uploaded.
 #[cfg(unix)]
@@ -1075,38 +1111,7 @@ fn push_after_commit_without_hooks_publishes_the_uploaded_commit_when_the_branch
             None
         };
         let (committed, _remote_object) = commit_lfs_asset(&fixture, &repo);
-        // A transfer agent that commits on the branch while it "uploads".
-        let agent = fixture.work.parent().unwrap().join("moving-agent.sh");
-        gitcomet_core::test_support::script::write_executable(
-            &agent,
-            &format!(
-                r#"#!/bin/sh
-while IFS= read -r line; do
-  case "$line" in
-    *'"event":"init"'*) echo '{{}}' ;;
-    *'"event":"upload"'*)
-      oid=$(printf '%s' "$line" | sed 's/.*"oid":"\([0-9a-f]*\)".*/\1/')
-      git -C '{work}' commit -q --no-verify --allow-empty -m moved >/dev/null 2>&1
-      printf '{{"event":"complete","oid":"%s"}}\n' "$oid" ;;
-    *'"event":"terminate"'*) exit 0 ;;
-  esac
-done
-"#,
-                work = fixture.work.display()
-            ),
-        );
-        git(
-            &fixture.work,
-            &[
-                "config",
-                "lfs.customtransfer.moving.path",
-                agent.to_str().unwrap(),
-            ],
-        );
-        git(
-            &fixture.work,
-            &["config", "lfs.standalonetransferagent", "moving"],
-        );
+        install_transfer_agent(&fixture, "commit -q --no-verify --allow-empty -m moved");
 
         let (target, set_upstream) =
             push_target(&repo, branch, pre_head, &committed, GitHooks::Skip);
@@ -1125,4 +1130,61 @@ done
             "{branch}: the remote must receive the commit whose upload ran"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_lfs_upload_cannot_redirect_a_confirmed_default_branch_push() {
+    use gitcomet_core::branch_ops::PushHead;
+    use gitcomet_core::domain::{CommitId, Upstream};
+    use gitcomet_core::services::{CancellationToken, CommitPushGuard};
+    if !git_lfs_available() {
+        return;
+    }
+    let (fixture, repo) = lfs_fixture();
+    let alternate = fixture.work.parent().unwrap().join("alternate.git");
+    git(
+        &fixture.work,
+        &["init", "-q", "--bare", alternate.to_str().unwrap()],
+    );
+    git(&fixture.work, &["branch", "-m", "feat/assets"]);
+    git(&fixture.work, &["remote", "set-head", "origin", "main"]);
+    let base = head(&fixture.work);
+    let listing = repo
+        .list_remotes_with_push_destinations(&CancellationToken::new())
+        .unwrap();
+    let (committed, _) = commit_lfs_asset(&fixture, &repo);
+    let (mut target, set_upstream) = push_target(
+        &repo,
+        "feat/assets",
+        Some(&base),
+        &committed,
+        GitHooks::Skip,
+    );
+    assert!(!set_upstream);
+    target.guard = CommitPushGuard::Expected(Arc::new(PushHead {
+        local_branch: "feat/assets".into(),
+        local_head: Some(CommitId(base.clone().into())),
+        destination: Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        previous_upstream: None,
+        check_default_branch: false,
+        expected_destinations: Some(listing.push_destinations["origin"]),
+        set_upstream: false,
+    }));
+    install_transfer_agent(
+        &fixture,
+        &format!("config remote.origin.pushurl '{}'", alternate.display()),
+    );
+    let error = repo
+        .push_after_commit_with_hooks(&target, false, GitHooks::Skip)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("destinations changed"),
+        "{error}"
+    );
+    assert_eq!(remote_branch(&fixture.remote, "main"), Some(base));
+    assert_eq!(remote_branch(&alternate, "main"), None);
 }

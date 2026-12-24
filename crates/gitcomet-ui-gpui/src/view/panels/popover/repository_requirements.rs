@@ -98,6 +98,7 @@ impl PopoverKind {
             | Self::ReflogEntryMenu { .. }
             | Self::FileHistoryCommitMenu { .. }
             | Self::PushSetUpstreamPrompt { .. }
+            | Self::DefaultBranchPushConfirm { .. }
             | Self::ForcePushConfirm { .. }
             | Self::UnpushedSubmodulesConfirm(_)
             | Self::LinkedPushConfirm(_)

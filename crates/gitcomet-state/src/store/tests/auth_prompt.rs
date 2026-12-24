@@ -115,6 +115,7 @@ fn large_file_auth_retry_runs_with_the_submitted_credentials() {
     use gitcomet_core::large_files::LargeFileCommand as C;
     let _lock = super::staged_auth_test_lock();
     let context = gitcomet_core::services::SafePushAfterCommitContext {
+        guard: Default::default(),
         amend: false,
         local_branch: Some("adjusted/main(unlocked)".into()),
         pre_head: None,
@@ -197,6 +198,7 @@ fn safe_push_auth_retry_preserves_credentials_when_annex_takeover_is_queued() {
         operation: AuthRetryOperation::SafePushAfterCommit {
             repo_id,
             context: gitcomet_core::services::SafePushAfterCommitContext {
+                guard: Default::default(),
                 amend: false,
                 local_branch: Some("adjusted/main(unlocked)".into()),
                 pre_head: None,
@@ -427,6 +429,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
     state.repos[0].pending.commit_retry = Some(CommitRequest {
+        push_plan: None,
         message: "ship it".to_string(),
         amend: false,
         push_after_commit: false,
@@ -440,6 +443,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "ship it".to_string(),
                 amend: false,
                 push_after_commit: false,
@@ -462,6 +466,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
             shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "ship it".to_string(),
                 amend: false,
                 push_after_commit: false,
@@ -478,6 +483,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
     state.repos[0].pending.commit_retry = Some(CommitRequest {
+        push_plan: None,
         message: "fixup".to_string(),
         amend: true,
         push_after_commit: false,
@@ -491,6 +497,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
             shelve: None,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "fixup".to_string(),
                 amend: true,
                 push_after_commit: false,
@@ -513,6 +520,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
             shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "fixup".to_string(),
                 amend: true,
                 push_after_commit: false,
@@ -531,12 +539,14 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
     let failed = CommitRequest {
+        push_plan: None,
         message: "first".to_string(),
         amend: false,
         push_after_commit: false,
         hooks: gitcomet_core::services::GitHooks::Skip,
     };
     state.repos[0].pending.commit_retry = Some(CommitRequest {
+        push_plan: None,
         message: "second".to_string(),
         amend: true,
         push_after_commit: false,
@@ -568,19 +578,106 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
     );
 }
 
+fn confirmed_commit_context() -> gitcomet_core::services::SafePushAfterCommitContext {
+    let push = gitcomet_core::branch_ops::PushHead {
+        local_branch: "feat/login".into(),
+        local_head: Some(CommitId("1".repeat(40).into())),
+        destination: Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        previous_upstream: None,
+        set_upstream: false,
+        check_default_branch: false,
+        expected_destinations: None,
+    };
+    gitcomet_core::services::SafePushAfterCommitContext {
+        local_branch: Some(push.local_branch.clone()),
+        pre_head: push.local_head.clone(),
+        post_head: Some(CommitId("2".repeat(40).into())),
+        guard: gitcomet_core::services::CommitPushGuard::Expected(Arc::new(push)),
+        amend: true,
+        hooks: gitcomet_core::services::GitHooks::Run,
+    }
+}
+
+#[test]
+fn a_push_retry_cannot_switch_to_a_different_git_annex_branch() {
+    let _lock = super::staged_auth_test_lock();
+    let repo_id = RepoId(1);
+    let context = confirmed_commit_context();
+    let gitcomet_core::services::CommitPushGuard::Expected(push) = &context.guard else {
+        unreachable!()
+    };
+    let target = gitcomet_core::services::SafePushAfterCommitTarget {
+        guard: context.guard.clone(),
+        remote: push.destination.remote.clone(),
+        branch: push.destination.branch.clone(),
+        local_branch: push.local_branch.clone(),
+        local_head: context.post_head.clone().unwrap(),
+    };
+    for operation in [
+        AuthRetryOperation::RepoCommand {
+            repo_id,
+            command: RepoCommandKind::BranchOp(BranchOp::PushHead(push.as_ref().clone())),
+        },
+        AuthRetryOperation::RepoCommand {
+            repo_id,
+            command: RepoCommandKind::PushAfterCommit {
+                target,
+                set_upstream: false,
+                hooks: context.hooks,
+            },
+        },
+        AuthRetryOperation::SafePushAfterCommit { repo_id, context },
+    ] {
+        let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
+        state.repos[0].head_branch = Loadable::Ready("adjusted/main(unlocked)".into());
+        if let AuthRetryOperation::RepoCommand { command, .. } = &operation {
+            state.submodule_push_override = Some(crate::model::SubmodulePushOverride {
+                repo_id,
+                push: command.clone(),
+            });
+        }
+        state.auth_prompt = Some(AuthPromptState {
+            generation: 1,
+            challenge: None,
+            status: crate::model::AuthPromptStatus::AwaitingInput,
+            kind: AuthPromptKind::UsernamePassword,
+            output: None,
+            operation,
+        });
+        let effects = reduce(
+            &mut repos,
+            &AtomicU64::new(1),
+            &mut state,
+            Msg::SubmitAuthPrompt {
+                generation: 1,
+                username: Some("alice".into()),
+                secret: "test-token".into(),
+            },
+        );
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(state.submodule_push_override.is_none());
+        let repo = &state.repos[0];
+        assert!(repo.pending.large_file_commands.is_empty());
+        assert_eq!(repo.push_in_flight, 0);
+        assert!(
+            repo.feedback
+                .last_error
+                .as_deref()
+                .is_some_and(|error| error.contains("branch changed"))
+        );
+    }
+}
+
 #[test]
 fn safe_push_after_commit_auth_error_uses_safe_push_retry() {
     let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
-    let context = gitcomet_core::services::SafePushAfterCommitContext {
-        amend: true,
-        local_branch: Some("main".to_string()),
-        pre_head: Some(CommitId("1111111111111111111111111111111111111111".into())),
-        post_head: Some(CommitId("2222222222222222222222222222222222222222".into())),
-        hooks: gitcomet_core::services::GitHooks::Run,
-    };
+    let context = confirmed_commit_context();
 
     reduce(
         &mut repos,
@@ -804,6 +901,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
             shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "first".to_string(),
                 amend: false,
                 push_after_commit: false,
@@ -833,6 +931,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
     assert_eq!(
         state.repos[0].pending.commit_retry,
         Some(CommitRequest {
+            push_plan: None,
             message: "first".to_string(),
             amend: false,
             push_after_commit: false,
@@ -850,6 +949,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
             shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
+                push_plan: None,
                 message: "second".to_string(),
                 amend: true,
                 push_after_commit: false,
@@ -882,6 +982,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
     assert_eq!(
         state.repos[0].pending.commit_retry,
         Some(CommitRequest {
+            push_plan: None,
             message: "second".to_string(),
             amend: true,
             push_after_commit: false,
@@ -898,13 +999,7 @@ fn submit_auth_prompt_replays_safe_push_after_commit() {
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
-    let context = gitcomet_core::services::SafePushAfterCommitContext {
-        amend: true,
-        local_branch: Some("main".to_string()),
-        pre_head: Some(CommitId("1111111111111111111111111111111111111111".into())),
-        post_head: Some(CommitId("2222222222222222222222222222222222222222".into())),
-        hooks: gitcomet_core::services::GitHooks::Run,
-    };
+    let context = confirmed_commit_context();
 
     state.auth_prompt = Some(AuthPromptState {
         generation: 1,
@@ -1215,10 +1310,12 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
 
     let force_with_lease_effects = replay_case(RepoCommandKind::ForcePushWithLease {
         lease: gitcomet_core::services::ForcePushLease {
+            check_default_branch: true,
+            expected_destinations: None,
             remote: "origin".to_string(),
             branch: "main".to_string(),
             expected: CommitId("1111111111111111111111111111111111111111".into()),
-            local_branch: "main".to_string(),
+            local_branch: "feat/login".to_string(),
             local_head: CommitId("2222222222222222222222222222222222222222".into()),
         },
     });
@@ -1228,13 +1325,14 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
             repo_id: RepoId(1),
             lease,
             ..
-        })] if lease.remote == "origin" && lease.branch == "main"
+        })] if lease.remote == "origin" && lease.branch == "main" && lease.check_default_branch
     ));
 
     let push_after_commit_target = gitcomet_core::services::SafePushAfterCommitTarget {
+        guard: confirmed_commit_context().guard,
         remote: "origin".to_string(),
         branch: "main".to_string(),
-        local_branch: "main".to_string(),
+        local_branch: "feat/login".to_string(),
         local_head: CommitId("2222222222222222222222222222222222222222".into()),
     };
     let push_after_commit_effects = replay_case(RepoCommandKind::PushAfterCommit {
@@ -1518,6 +1616,8 @@ fn a_late_tag_preview_timer_cannot_replace_the_current_push_destination() {
                 repo_id,
                 opening,
                 request: TagPushRequest {
+                    check_default_branch: false,
+                    previous_upstream: None,
                     expected_destinations,
                     mode: TagPushMode::All,
                     remote: "publish".into(),
@@ -1567,6 +1667,8 @@ fn tag_auth_retry(replaced: bool) {
             gitcomet_core::tag_push::PushDestinations::from_urls(["origin", "mirror"]);
         state.repos[0].set_push_destinations([("publish".into(), destination)].into());
         let request = TagPushRequest {
+            check_default_branch: false,
+            previous_upstream: None,
             mode,
             expected_destinations: Some(destination),
             remote: "publish".into(),
@@ -1636,6 +1738,8 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
     let id_alloc = AtomicU64::new(1);
     state.repos[0].set_remotes(tag_remotes(&["origin", "publish"]));
     let mut request = TagPushRequest {
+        check_default_branch: false,
+        previous_upstream: None,
         expected_destinations: None,
         mode: TagPushMode::All,
         remote: "origin".into(),
@@ -1948,6 +2052,7 @@ fn a_shelving_commits_sign_in_retry_shelves_again() {
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
     let request = CommitRequest {
+        push_plan: None,
         message: "ship".to_string(),
         amend: false,
         push_after_commit: true,

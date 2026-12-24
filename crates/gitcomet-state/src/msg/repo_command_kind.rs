@@ -34,6 +34,7 @@ pub enum BranchOp {
     SetUpstream { branch: String, upstream: Upstream },
     UnsetUpstream { branch: String },
     FastForward(gitcomet_core::branch_ops::FastForwardBranch),
+    PushHead(gitcomet_core::branch_ops::PushHead),
     Push(gitcomet_core::branch_ops::PushBranchTo),
 }
 
@@ -44,6 +45,8 @@ impl BranchOp {
             Self::UnsetUpstream { .. } => "Unset upstream",
             Self::FastForward(request) if request.fetch => "Fetch and fast-forward",
             Self::FastForward(_) => "Fast-forward",
+            Self::PushHead(request) if request.set_upstream => "Push and set upstream",
+            Self::PushHead(_) => "Push",
             Self::Push(request) if request.partial() => "Push up to commit",
             Self::Push(_) => "Push branch",
         }
@@ -59,6 +62,10 @@ impl BranchOp {
             Self::FastForward(request) => format!(
                 "{} ← {}/{}",
                 request.branch, request.upstream.remote, request.upstream.branch
+            ),
+            Self::PushHead(request) => format!(
+                "{} → {}/{}",
+                request.local_branch, request.destination.remote, request.destination.branch
             ),
             Self::Push(request) => format!(
                 "{} → {}/{}",
@@ -84,10 +91,12 @@ impl BranchOp {
 
 /// Where a command runs the unpushed-submodule check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SubmodulePushCheck {
+pub(crate) enum SubmodulePushCheck<'a> {
     Unchecked,
     /// Before Git runs, on the commits HEAD would publish.
     Head,
+    /// Before Git runs, on the tip a push of the current branch is pinned to.
+    Tip(&'a CommitId),
     /// In the named push, on the selected commit and in the checkout that
     /// holds the branch.
     BranchPushStep,
@@ -325,7 +334,7 @@ pub enum RepoCommandKind {
 
 impl RepoCommandKind {
     /// Whether the push runs the unpushed-submodule check first, and where.
-    pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck {
+    pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck<'_> {
         use super::GitFlowCommandKind as Flow;
         match self {
             Self::Push
@@ -334,6 +343,10 @@ impl RepoCommandKind {
             | Self::ForcePush
             | Self::ForcePushWithLease { .. }
             | Self::PushSetUpstream { .. } => SubmodulePushCheck::Head,
+            Self::BranchOp(BranchOp::PushHead(request)) => match &request.local_head {
+                Some(head) => SubmodulePushCheck::Tip(head),
+                None => SubmodulePushCheck::Head,
+            },
             Self::BranchOp(BranchOp::Push(_)) => SubmodulePushCheck::BranchPushStep,
             Self::GitFlow(
                 Flow::Start { .. }
@@ -459,7 +472,9 @@ impl RepoCommandKind {
                     | Self::AddRemote { .. }
                     | Self::RemoveRemote { .. }
                     | Self::SetRemoteUrl { .. }
-                    | Self::BranchOp(BranchOp::FastForward(_) | BranchOp::Push(_))
+                    | Self::BranchOp(
+                        BranchOp::FastForward(_) | BranchOp::Push(_) | BranchOp::PushHead(_)
+                    )
             )
             || matches!(self, Self::LargeFile { command } if command.pulls() || command.pushes())
     }
@@ -693,7 +708,7 @@ impl RepoCommandKind {
             | Self::DeleteRemoteBranches { .. }
             | Self::PushTag { .. }
             | Self::DeleteRemoteTag { .. }
-            | Self::BranchOp(BranchOp::Push(_)) => false,
+            | Self::BranchOp(BranchOp::Push(_) | BranchOp::PushHead(_)) => false,
             Self::BranchOp(
                 BranchOp::FastForward(_)
                 | BranchOp::SetUpstream { .. }

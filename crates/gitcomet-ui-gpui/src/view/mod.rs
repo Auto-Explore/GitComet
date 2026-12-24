@@ -338,6 +338,7 @@ mod commit_message_text;
 mod commit_signature;
 pub(crate) mod components;
 mod conflict_markers;
+mod default_branch_push;
 mod review_navigation;
 pub(crate) use gitcomet_conflict_resolver as conflict_resolver;
 mod conflict_style_cache;

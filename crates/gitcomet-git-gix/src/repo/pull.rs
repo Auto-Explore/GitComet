@@ -102,9 +102,7 @@ pub(super) fn unique_tracking_ref(repo: &gix::Repository, upstream: &Upstream) -
 }
 
 impl PullTarget {
-    fn configured(repo: &gix::Repository, branch: &str) -> Result<Option<Self>> {
-        let config = repo.config_snapshot();
-        let config = config.plumbing();
+    fn configured(config: &gix::config::File, branch: &str) -> Result<Option<Self>> {
         let subsection = Some(gix::bstr::BStr::new(branch));
         let repository = config.raw_value_by("branch", subsection, "remote").ok();
         let merges = config
@@ -136,11 +134,11 @@ impl PullTarget {
 }
 
 pub(super) fn upstream_matches(
-    repo: &gix::Repository,
+    config: &gix::config::File,
     branch: &str,
     expected: Option<&Upstream>,
 ) -> Result<bool> {
-    Ok(match (PullTarget::configured(repo, branch)?, expected) {
+    Ok(match (PullTarget::configured(config, branch)?, expected) {
         (None, None) => true,
         (Some(target), Some(expected)) => {
             target.repository == expected.remote
@@ -236,7 +234,8 @@ impl GixRepo {
                 "Pull requires a checked-out branch. Check out a branch before pulling.",
             ))
         })?;
-        if let Some(target) = PullTarget::configured(&self.reopen_repo()?, &branch)? {
+        let repo = self.reopen_repo()?;
+        if let Some(target) = PullTarget::configured(repo.config_snapshot().plumbing(), &branch)? {
             let scope = self.configured_remote_scope(&target, scope)?;
             return self.pull_target(&target, mode, scope);
         }
