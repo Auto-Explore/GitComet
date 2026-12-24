@@ -65,6 +65,7 @@ mod commit_authors;
 mod comparison;
 mod config;
 mod conflict_stages;
+mod connection_test;
 mod diff;
 mod difftool;
 mod discard;
@@ -1418,6 +1419,16 @@ impl GitRepository for GixRepo {
         let remotes = self.list_remotes_impl()?;
         cancellation.check_cancelled()?;
         Ok(remotes)
+    }
+
+    fn test_remote_connection(
+        &self,
+        policy: &gitcomet_core::git_network::ProxyPolicy,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::git_network::RemoteConnectionTest> {
+        let _operation = self.operation_lease()?;
+        cancellation.check_cancelled()?;
+        self.test_remote_connection_impl(policy, cancellation)
     }
 
     fn list_remotes_with_push_destinations(

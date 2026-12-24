@@ -2,7 +2,10 @@ use super::executor::{StoreExecutorPool, TaskExecutor};
 use super::repository_preferences::PreferenceHub;
 use crate::model::{RepositoryKey, RepositoryPreferenceUpdate};
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::{GitBackend, GitRepository, RepositoryLocation, Result};
+use gitcomet_core::git_network::{ProxyPolicy, RemoteConnectionTest};
+use gitcomet_core::services::{
+    CancellationToken, GitBackend, GitRepository, RepositoryLocation, Result,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -55,6 +58,54 @@ impl RepositorySettings {
         target: RepositorySettingsTarget,
         name: String,
     ) -> smol::channel::Receiver<Result<()>> {
+        self.save_update(target, RepositoryPreferenceUpdate::CustomName(Some(name)))
+    }
+
+    /// Saves the repository's proxy rule; `None` inherits the global one.
+    pub fn save_proxy(
+        &self,
+        target: RepositorySettingsTarget,
+        rule: Option<ProxyPolicy>,
+    ) -> smol::channel::Receiver<Result<()>> {
+        self.save_update(target, RepositoryPreferenceUpdate::Proxy(rule))
+    }
+
+    /// The repository's own proxy rule, as last saved by any window.
+    pub fn proxy_rule(&self, key: &RepositoryKey) -> Option<ProxyPolicy> {
+        match self.hub.latest(key) {
+            Some(snapshot) => snapshot.preferences.proxy.clone(),
+            None => self
+                .hub
+                .session_path
+                .as_deref()
+                .and_then(|path| crate::session::repository_proxy(path, &key.storage_key())),
+        }
+    }
+
+    /// Tests how the repository reaches its HTTP remote under `policy`, on a
+    /// pool of its own so a slow network never delays local work.
+    pub fn test_connection(
+        &self,
+        target: RepositorySettingsTarget,
+        policy: ProxyPolicy,
+        cancellation: CancellationToken,
+    ) -> smol::channel::Receiver<Result<RemoteConnectionTest>> {
+        let (tx, rx) = smol::channel::bounded(1);
+        let settings = self.clone();
+        TaskExecutor::shared_for_store(StoreExecutorPool::RemoteMetadata, 2).spawn(move || {
+            let result = settings
+                .open_target(&target)
+                .and_then(|repo| repo.test_remote_connection(&policy, &cancellation));
+            let _ = tx.try_send(result);
+        });
+        rx
+    }
+
+    fn save_update(
+        &self,
+        target: RepositorySettingsTarget,
+        update: RepositoryPreferenceUpdate,
+    ) -> smol::channel::Receiver<Result<()>> {
         let (tx, rx) = smol::channel::bounded(1);
         let settings = self.clone();
         TaskExecutor::shared_for_store(
@@ -67,7 +118,6 @@ impl RepositorySettings {
                 return;
             }
             TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1).spawn(move || {
-                let update = RepositoryPreferenceUpdate::CustomName(Some(name));
                 let _ = tx.try_send(
                     settings
                         .hub

@@ -30,7 +30,7 @@ impl SettingsWindowView {
             SettingsCategory::Diff => self.diff_card(theme, cx),
             SettingsCategory::FileEditing => self.file_editing_card(theme, cx),
             SettingsCategory::GitLog => self.git_log_card(theme, cx),
-            SettingsCategory::Remotes => self.remotes_card(theme, cx),
+            SettingsCategory::Remotes => self.remotes_page(theme, cx),
             SettingsCategory::LargeFiles => self.large_files_card(theme, cx),
             SettingsCategory::Tags => self.tags_card(theme, cx),
             SettingsCategory::Maintenance => self.maintenance_card(theme, cx),
@@ -1830,6 +1830,12 @@ impl SettingsWindowView {
             ));
         }
         detail
+    }
+
+    /// Remotes, with the proxy Git uses to reach them.
+    fn remotes_page(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
+        let proxy = self.proxy.render(theme, self.row_scale(theme), cx);
+        self.remotes_card(theme, cx).child(proxy.pb_2())
     }
 
     fn remotes_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {

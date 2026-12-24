@@ -137,6 +137,8 @@ fn build_clone_command(url: &str, dest: &Path) -> Command {
         .arg("--")
         .arg(url)
         .arg(dest);
+    // A clone has no repository rule yet: the global proxy setting applies.
+    gitcomet_core::git_network::apply_proxy(&mut cmd, None);
     cmd
 }
 
