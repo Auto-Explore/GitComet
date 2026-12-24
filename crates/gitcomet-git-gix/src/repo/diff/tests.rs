@@ -597,6 +597,65 @@ fn read_worktree_image_file_bytes_rejects_oversized_file_before_reading() {
     assert!(message.contains("byte limit"));
 }
 
+#[cfg(unix)]
+#[test]
+fn worktree_diff_does_not_read_through_a_linked_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/example.png"), b"ordinary fixture bytes").unwrap();
+    std::os::unix::fs::symlink("docs", root.join("alias")).unwrap();
+
+    assert!(worktree_entry_optional(root, Path::new("docs/example.png")).is_some());
+    assert!(worktree_entry_optional(root, Path::new("alias/example.png")).is_none());
+    assert!(matches!(
+        read_worktree_image_file_bytes_optional(root, Path::new("docs/example.png")),
+        Ok(Some(bytes)) if bytes == b"ordinary fixture bytes"
+    ));
+    assert!(!matches!(
+        read_worktree_image_file_bytes_optional(root, Path::new("alias/example.png")),
+        Ok(Some(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_whose_folder_became_a_link_diffs_as_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let path = Path::new("docs/note.txt");
+    std::fs::create_dir(root.join("docs")).unwrap();
+    stage_blob(root, "docs/note.txt", b"committed\n");
+    git_success(root, &["commit", "-m", "note"]);
+    stage_blob(root, "docs/note.txt", b"staged\n");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("note.txt"), b"outside\n").unwrap();
+    std::fs::remove_dir_all(root.join("docs")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("docs")).unwrap();
+
+    let repo = open_repo(root);
+    let sides = |area| {
+        let target = DiffTarget::working_tree(path.into(), area);
+        let text = repo.diff_file_text_impl(&target).unwrap().unwrap();
+        [text.old_source, text.new_source]
+            .map(|side| side.map(|side| std::fs::read_to_string(side.path).unwrap()))
+    };
+    assert_eq!(sides(DiffArea::Unstaged), [Some("staged\n".into()), None]);
+    assert_eq!(
+        sides(DiffArea::Staged),
+        [Some("committed\n".into()), Some("staged\n".into())]
+    );
+    let new_side = repo
+        .diff_preview_text_file_impl_cancellable(
+            &DiffTarget::working_tree(path.into(), DiffArea::Unstaged),
+            DiffPreviewTextSide::New,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert!(new_side.is_none());
+}
+
 #[test]
 fn prefetch_checks_both_blob_sizes_before_extracting_either_side_and_skips_pointers() {
     let temp = tempfile::tempdir().unwrap();

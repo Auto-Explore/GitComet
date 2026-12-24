@@ -9,6 +9,7 @@ use gitcomet_core::error::ErrorKind;
 use gitcomet_core::mergetool_trace::{
     self, MergetoolTraceEvent, MergetoolTraceSideStats, MergetoolTraceStage,
 };
+use gitcomet_core::path_utils::{MAX_CONFLICT_WORKTREE_BYTES, read_worktree_file_bounded};
 use gitcomet_core::services::ConflictFileStages;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -204,7 +205,7 @@ fn finish_conflict_read(
         )
     } else {
         let current_bytes =
-            match gitcomet_core::filesystem::read_worktree_file_if_present(workdir, path) {
+            match read_worktree_file_bounded(workdir, path, MAX_CONFLICT_WORKTREE_BYTES) {
                 Ok(bytes) => bytes.map(Arc::<[u8]>::from),
                 Err(error) => {
                     read_error = Some(error);
