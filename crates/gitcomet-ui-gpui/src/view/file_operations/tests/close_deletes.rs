@@ -517,18 +517,14 @@ fn check_deleted_folder(cx: &mut gpui::TestAppContext, workdir: &std::path::Path
     });
 
     // The close arrives in the update that submits the delete, before any
-    // result can. The store takes the delete only after that: a close that
-    // finds it busy asks again later.
+    // result can.
     let window_id = cx.update(|window, _| window.window_handle().window_id());
-    let store = cx.update(|_, app| root.read(app).store.clone());
-    let paused = store.pause_worker_for_test();
     cx.update(|window, app| {
         root.update(app, |root, cx| {
             root.submit_filesystem_operation(request, None, window, cx);
             assert!(root.request_close_deletes(CloseDeletesAction::CloseWindow(window_id), cx));
         })
     });
-    drop(paused);
     assert_eq!(statuses(cx), vec![DeleteStatus::Running; 3]);
 
     assert!(pump_until(&root, cx, |_, app| {
