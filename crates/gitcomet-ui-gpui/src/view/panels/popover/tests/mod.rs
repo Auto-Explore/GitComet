@@ -131,5 +131,6 @@ mod submenus;
 mod submodule;
 mod worktree;
 mod worktree_badge;
+mod worktree_ops;
 
 mod appearance_and_refs;

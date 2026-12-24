@@ -632,6 +632,7 @@ fn populated_repo() -> RepoState {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -641,6 +642,7 @@ fn populated_repo() -> RepoState {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ]));
     repo.worktrees_rev = 1;
@@ -794,6 +796,7 @@ fn source_fingerprint_reuses_unchanged_partitions_when_worktrees_change() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         },
         Worktree {
             bare: false,
@@ -803,6 +806,7 @@ fn source_fingerprint_reuses_unchanged_partitions_when_worktrees_change() {
             detached: true,
             last_activity: None,
             missing: false,
+            locked: None,
         },
     ]));
     repo.worktrees_rev = repo.worktrees_rev.wrapping_add(1);

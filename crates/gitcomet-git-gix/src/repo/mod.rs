@@ -101,6 +101,7 @@ mod submodules;
 mod tags;
 mod text_attributes;
 mod text_decode;
+mod worktree_update;
 mod worktrees;
 
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
@@ -2425,6 +2426,38 @@ impl GitRepository for GixRepo {
     fn worktree_path_available(&self, path: &Path) -> Result<bool> {
         let _operation = self.operation_lease()?;
         worktrees::worktree_path_available(path)
+    }
+
+    fn lock_worktree_with_output(
+        &self,
+        path: &Path,
+        reason: Option<&str>,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.lock_worktree_with_output_impl(path, reason)
+    }
+
+    fn unlock_worktree_with_output(&self, path: &Path) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.unlock_worktree_with_output_impl(path)
+    }
+
+    fn preview_worktree_update(
+        &self,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::worktree_update::WorktreeUpdatePreview> {
+        let _operation = self.operation_lease()?;
+        self.preview_worktree_update_impl(path, cancellation)
+    }
+
+    fn update_worktree(
+        &self,
+        update: &gitcomet_core::worktree_update::WorktreeUpdate,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::worktree_update::WorktreeUpdateOutcome> {
+        let _operation = self.operation_lease()?;
+        self.update_worktree_impl(update, cancellation)
     }
 
     fn detach_worktree_head(&self, path: &Path) -> Result<CommandOutput> {

@@ -208,6 +208,7 @@ impl GitRepository for RepoActivationRecordingRepo {
                 detached: false,
                 last_activity: None,
                 missing: false,
+                locked: None,
             };
             Ok(std::iter::once(worktree(&self.spec.workdir, "main"))
                 .chain(self.linked.iter().map(|path| worktree(path, "feature")))
@@ -919,6 +920,7 @@ fn checked_activation_skips_only_the_settled_single_checkout_listing() {
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         };
         repo.set_worktrees(Loadable::Ready(vec![own.clone()]));
         repo.set_worktree_dirty(Loadable::Ready(Vec::new()));
@@ -933,6 +935,7 @@ fn checked_activation_skips_only_the_settled_single_checkout_listing() {
                     detached: false,
                     last_activity: None,
                     missing: false,
+                    locked: None,
                 },
             ])),
             "unknown list" => repo.set_worktrees(Loadable::NotLoaded),

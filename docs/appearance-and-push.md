@@ -279,6 +279,9 @@ then follows **Checkout branch**. If that branch is already checked out,
 **Open worktree** takes you there. Editing the folder, clearing it or choosing
 one with **Browse** stops automatic updates until you reopen the dialog.
 
+To compare a linked worktree with the main worktree, update it from the main
+worktree's branch, or lock it, see [Linked worktrees](worktrees.md).
+
 ### Rows in a narrow sidebar
 
 Items in the Branches tab stay on one line. As you narrow the sidebar,

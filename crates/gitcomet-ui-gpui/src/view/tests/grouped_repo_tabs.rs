@@ -440,6 +440,7 @@ fn restored_repo_tab_marks_use_the_active_log_palette_before_activation(
                 detached: branch.is_none(),
                 last_activity: None,
                 missing: false,
+                locked: None,
             })
             .collect(),
     ));

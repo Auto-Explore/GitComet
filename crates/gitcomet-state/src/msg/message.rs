@@ -97,6 +97,10 @@ pub enum RepoActionKind {
     PopStash,
     DropStash,
     StashBranch,
+    LockWorktree,
+    UnlockWorktree,
+    /// Brings the main worktree's branch into a linked worktree.
+    UpdateWorktree,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -128,6 +132,7 @@ impl RepoActionKind {
                 | Self::DeleteBranch
                 | Self::ForceDeleteBranch
                 | Self::DeleteBranches
+                | Self::UpdateWorktree
         )
     }
 
@@ -137,7 +142,11 @@ impl RepoActionKind {
             | Self::RenameBranch
             | Self::DeleteBranch
             | Self::ForceDeleteBranch
-            | Self::DeleteBranches => RepositoryRequirement::Repository,
+            | Self::DeleteBranches
+            // These act on another worktree, never this one's files.
+            | Self::LockWorktree
+            | Self::UnlockWorktree
+            | Self::UpdateWorktree => RepositoryRequirement::Repository,
             Self::CheckoutBranch
             | Self::CheckoutRemoteBranch
             | Self::CheckoutCommit
@@ -191,7 +200,10 @@ impl RepoActionKind {
             | Self::StagePaths
             | Self::UnstagePath
             | Self::UnstagePaths
-            | Self::DropStash => false,
+            | Self::DropStash
+            | Self::LockWorktree
+            | Self::UnlockWorktree
+            | Self::UpdateWorktree => false,
         }
     }
 
@@ -214,6 +226,9 @@ impl RepoActionKind {
             Self::PopStash => "Pop stash",
             Self::DropStash => "Drop stash",
             Self::StashBranch => "Create branch from stash",
+            Self::LockWorktree => "Lock worktree",
+            Self::UnlockWorktree => "Unlock worktree",
+            Self::UpdateWorktree => "Update worktree from main",
         }
     }
 }
@@ -505,6 +520,8 @@ pub enum Msg {
         repo_id: RepoId,
     },
     RepoTabs(super::RepoTabsMsg),
+    /// Linked worktrees against the main worktree, and locking them.
+    WorktreeOps(crate::worktree_ops::WorktreeOpsMsg),
     ReloadRepo {
         repo_id: RepoId,
     },
@@ -1698,6 +1715,10 @@ pub enum InternalMsg {
     StashesLoaded {
         repo_id: RepoId,
         result: Result<crate::model::LoadedStashes, Error>,
+    },
+    WorktreeOps {
+        repo_id: RepoId,
+        reply: crate::worktree_ops::WorktreeOpsReply,
     },
     ReflogLoaded {
         repo_id: RepoId,

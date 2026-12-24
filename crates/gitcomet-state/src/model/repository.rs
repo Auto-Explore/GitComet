@@ -207,6 +207,7 @@ pub struct RepoState {
     /// history pane can show work left behind in a worktree that is not the one
     /// being viewed. Only worktrees with changes are kept.
     pub worktree_dirty: Loadable<Arc<Vec<WorktreeDirtySummary>>>,
+    pub worktree_ops: crate::worktree_ops::WorktreeOpsState,
     pub worktree_dirty_rev: u64,
     /// Linked checkouts whose last status read failed. Any displayed rows
     /// for these paths are the previous observation.
@@ -503,6 +504,7 @@ impl RepoState {
             worktrees_rev: 0,
             worktrees_read_seq: 0,
             worktree_dirty: Loadable::NotLoaded,
+            worktree_ops: Default::default(),
             worktree_dirty_rev: 0,
             worktree_status_unknown: Default::default(),
             ref_metadata: Loadable::NotLoaded,

@@ -69,6 +69,7 @@ fn worktree(path: &str, branch: Option<&str>, missing: bool) -> Worktree {
         detached: branch.is_none(),
         last_activity: None,
         missing,
+        locked: None,
     }
 }
 

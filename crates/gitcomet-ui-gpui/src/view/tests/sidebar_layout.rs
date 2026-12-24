@@ -406,6 +406,7 @@ fn branch_sidebar_defaults_secondary_sections_to_collapsed() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
         path: PathBuf::from("vendor/lib"),
@@ -623,6 +624,7 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
         path: PathBuf::from("vendor/lib"),
@@ -1996,6 +1998,7 @@ fn worktree_rows_are_one_line_and_stack_by_their_heights(cx: &mut gpui::TestAppC
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     };
     state.repos[0].worktrees = Loadable::Ready(Arc::new(vec![
         worktree("/tmp/first-worktree"),
@@ -2060,6 +2063,7 @@ fn section_titles_and_item_icons_share_one_edge_with_the_chevron_after_the_count
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     state.repos[0].worktrees_rev = 1;
     store.replace_snapshot_for_test(Arc::new(state));
@@ -2492,6 +2496,7 @@ fn sidebar_worktree_badges_share_one_right_edge_before_the_actions_column(
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     };
     // Names and badge labels of deliberately different widths: the badges are
     // pushed against the trailing edge, so none of that may reach their right
@@ -3441,6 +3446,7 @@ fn state_with_linked_worktree(selected: &str) -> AppState {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev = 1;
     repo.history_state.selected_commit = Some(CommitId(selected.into()));
@@ -3930,6 +3936,7 @@ fn the_uncommitted_changes_row_selects_the_current_worktree(cx: &mut gpui::TestA
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }]));
         repo.worktrees_rev = 1;
         repo.worktree_status = Loadable::Ready(Arc::new(if changed {

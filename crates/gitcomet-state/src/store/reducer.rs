@@ -66,6 +66,7 @@ pub(super) mod test_inputs;
 #[cfg(test)]
 pub(super) mod test_support;
 mod util;
+mod worktree_ops;
 mod worktree_removal;
 
 use crate::model::{AppState, ComparisonSource, Loadable, NavigationVisitKind, RepoId};
@@ -2297,6 +2298,7 @@ fn reduce_inner(
         Msg::PopStash { repo_id, stash } => {
             stash::act(inputs, state, repo_id, stash, StashAction::Pop)
         }
+        Msg::WorktreeOps(msg) => worktree_ops::reduce(inputs, state, msg),
         Msg::DropStash { repo_id, stash } => {
             stash::act(inputs, state, repo_id, stash, StashAction::Drop)
         }

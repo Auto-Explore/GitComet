@@ -42,6 +42,7 @@ fn fit_fixture() -> Arc<AppState> {
         detached: false,
         last_activity: Some(hour_ago),
         missing,
+        locked: None,
     };
     repo.worktrees = Loadable::Ready(Arc::new(vec![
         worktree("/tmp/an-unrelated-folder-name", LONG_BRANCH, true),

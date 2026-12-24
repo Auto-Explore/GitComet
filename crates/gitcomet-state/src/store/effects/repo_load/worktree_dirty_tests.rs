@@ -19,6 +19,7 @@ fn worktree() -> Worktree {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }
 }
 

@@ -10,6 +10,7 @@ fn listing(branch: &str) -> Arc<Vec<Worktree>> {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }])
 }
 

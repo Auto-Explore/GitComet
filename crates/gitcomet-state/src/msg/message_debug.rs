@@ -247,6 +247,11 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::WorktreeOps { repo_id, reply } => f
+                .debug_struct("WorktreeOps")
+                .field("repo_id", repo_id)
+                .field("reply", reply)
+                .finish(),
             InternalMsg::StashesLoaded { repo_id, result } => f
                 .debug_struct("StashesLoaded")
                 .field("repo_id", repo_id)

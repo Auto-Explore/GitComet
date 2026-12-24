@@ -42,6 +42,7 @@ fn branch_worktree_badge_precedes_the_actions_button_and_right_click_opens_the_b
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -122,6 +123,7 @@ fn a_cut_worktree_branch_name_is_whole_in_the_rows_tooltip(cx: &mut gpui::TestAp
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -189,6 +191,7 @@ fn worktree_row_is_one_line_from_its_icon_to_its_activity_time(cx: &mut gpui::Te
             detached: false,
             last_activity: Some(std::time::SystemTime::now()),
             missing: false,
+            locked: None,
         }],
     );
 
@@ -289,6 +292,7 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -340,6 +344,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -413,6 +418,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -434,6 +440,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
             detached: true,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -508,6 +515,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -529,6 +537,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -582,6 +591,7 @@ fn a_detached_worktree_item_is_named_by_its_folder_and_says_detached(
             detached: true,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -641,6 +651,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -691,6 +702,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 
@@ -742,6 +754,7 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }],
     );
 

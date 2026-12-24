@@ -63,6 +63,7 @@ mod tag_push;
 mod text_encoding;
 mod upstream;
 mod upstream_divergence;
+mod worktree_update;
 mod worktrees;
 
 // Staged auth and cached passphrases are process-wide: hold this while staging

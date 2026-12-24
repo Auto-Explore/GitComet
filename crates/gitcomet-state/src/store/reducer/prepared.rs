@@ -902,6 +902,11 @@ fn capture_internal(
             repo: repository,
             ..
         } => inputs.resume_parked(state, repos, *repo_id, repository),
+        InternalMsg::WorktreeOps { reply, .. } => {
+            if let Some(path) = reply.opens_worktree() {
+                capture_opened_worktree(state, repos, inputs, path);
+            }
+        }
         InternalMsg::GitOperationFinished {
             repo_id,
             outer_outcome,

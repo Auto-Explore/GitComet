@@ -63,6 +63,7 @@ pub(super) fn worktrees_loaded(
                 Ok(worktrees) => {
                     repo_state.worktrees_read_seq = read.seq;
                     repo_state.set_worktrees_shared(Loadable::Ready(worktrees));
+                    effects.extend(super::worktree_ops::load_main_divergence(repo_state));
                 }
                 Err(e) => {
                     // Only explicit loads publish errors. Cancelled replies are

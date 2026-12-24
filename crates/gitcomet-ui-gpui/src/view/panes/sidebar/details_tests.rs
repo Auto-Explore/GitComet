@@ -859,6 +859,7 @@ fn a_worktrees_note_and_tooltip_distinguish_a_live_detached_head_from_an_unknown
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     };
     let unknown = Worktree {
         path: "/tmp/unknown".into(),
@@ -928,6 +929,7 @@ fn a_worktree_tooltip_keeps_the_live_branch_and_its_commit_together(cx: &mut gpu
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     let (_store, view, pane, cx) = open_with_state(cx, state);
     let ix = rows(&pane, cx)
@@ -958,6 +960,7 @@ fn current_worktree_state() -> Arc<AppState> {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     state
 }
@@ -1374,6 +1377,7 @@ fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
             detached: false,
             last_activity: None,
             missing: false,
+            locked: None,
         }]));
         repo.worktree_status = Loadable::Ready(Arc::new(
             (0..count)

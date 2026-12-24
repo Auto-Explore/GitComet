@@ -22,6 +22,7 @@ fn fixture() -> AppState {
         detached: branch.is_none(),
         last_activity: seconds.map(|s| UNIX_EPOCH + Duration::from_secs(s)),
         missing: path == MISSING,
+        locked: None,
     };
     repo.worktrees = Loadable::Ready(Arc::new(vec![
         tree(MAIN, Some("topic/alpha"), Some(10)),

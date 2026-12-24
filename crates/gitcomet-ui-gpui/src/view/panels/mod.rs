@@ -139,6 +139,20 @@ impl GitFlowResume {
     }
 }
 
+/// Worktree menu actions that run without a dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::view) enum WorktreeMenuAction {
+    Unlock {
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+    },
+    /// Compares the main worktree's head with this worktree's head.
+    CompareWithMain {
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+    },
+}
+
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum FileEdit {
     WorkingTree(std::path::PathBuf),
@@ -620,6 +634,7 @@ pub(in crate::view) enum ContextMenuAction {
     LoadStashes {
         repo_id: RepoId,
     },
+    WorktreeOps(WorktreeMenuAction),
     LoadWorktrees {
         repo_id: RepoId,
     },
@@ -1109,3 +1124,6 @@ pub(in crate::view) use repo_tabs_bar::repo_tab_insert_before_for_drag_cursor;
 #[cfg(test)]
 mod tests;
 pub(in crate::view) use popover::compare_with_mark_label;
+pub(in crate::view) use popover::{
+    worktree_linked_unavailable, worktree_listed, worktree_update_unavailable,
+};

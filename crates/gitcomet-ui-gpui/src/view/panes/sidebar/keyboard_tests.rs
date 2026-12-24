@@ -16,6 +16,7 @@ fn keyboard_fixture() -> Arc<AppState> {
         detached: false,
         last_activity: None,
         missing: false,
+        locked: None,
     }]));
     repo.worktrees_rev += 1;
     state

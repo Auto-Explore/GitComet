@@ -25,6 +25,10 @@ mod commit_mainline;
 mod commit_prompt;
 pub(in super::super) mod context_menu;
 pub(in crate::view) use context_menu::compare_with_mark_label;
+pub(in crate::view) use worktree_ops::{
+    linked_unavailable as worktree_linked_unavailable, listed as worktree_listed,
+    update_unavailable as worktree_update_unavailable,
+};
 mod create_branch_from_ref_prompt;
 mod create_tag_prompt;
 mod delete_branches_confirm;
@@ -88,6 +92,7 @@ mod unpushed_submodules_confirm;
 mod unsaved_file_edits_confirm;
 mod worktree_add_prompt;
 mod worktree_badge_picker;
+mod worktree_ops;
 mod worktree_picker;
 mod worktree_remove_confirm;
 
@@ -482,6 +487,7 @@ pub(in super::super) struct PopoverHost {
     rebase_reword_description_input: Entity<components::TextInput>,
     rebase_reword_description_scroll: ScrollHandle,
     git_flow: git_flow::GitFlowForms,
+    worktree_ops: worktree_ops::State,
 }
 
 type PinMenuEntries = std::rc::Rc<[(SharedString, SharedString)]>;
@@ -840,7 +846,11 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
                 ..
             }
             | PopoverKind::Repo {
-                kind: RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { .. }),
+                kind: RepoPopoverKind::Worktree(
+                    WorktreePopoverKind::RemoveConfirm { .. }
+                        | WorktreePopoverKind::Update { .. }
+                        | WorktreePopoverKind::Lock { .. }
+                ),
                 ..
             }
             | PopoverKind::Repo {
@@ -1256,6 +1266,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
 
 fn repo_popover_width(kind: &RepoPopoverKind) -> PopoverWidthSpec {
     match kind {
+        RepoPopoverKind::Worktree(WorktreePopoverKind::Update { .. }) => worktree_ops::UPDATE_WIDTH,
         RepoPopoverKind::RepositoryModeMenu
         | RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu)
         | RepoPopoverKind::Remote(RemotePopoverKind::Menu { .. })
@@ -1284,6 +1295,7 @@ fn repo_popover_width(kind: &RepoPopoverKind) -> PopoverWidthSpec {
             GitFlowPopoverKind::AbortConfirm | GitFlowPopoverKind::UndoConfirm,
         )
         | RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { .. })
+        | RepoPopoverKind::Worktree(WorktreePopoverKind::Lock { .. })
         | RepoPopoverKind::Submodule(
             SubmodulePopoverKind::RemoveConfirm { .. }
             | SubmodulePopoverKind::ChangePointerPrompt { .. },
