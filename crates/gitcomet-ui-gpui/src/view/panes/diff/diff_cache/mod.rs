@@ -21,8 +21,10 @@ pub(in crate::view) use self::file_diff::build_file_diff_cache_rebuild;
 pub(in crate::view) use self::file_diff::{PagedFileDiffInlineRows, PagedFileDiffRows};
 use self::file_diff::{file_diff_source_len, file_diff_text_signature, line_starts_describe};
 pub(in crate::view) use self::image_cache::render_raster_conflict_preview;
+#[cfg(test)]
+pub(in crate::view) use self::image_cache::take_image_diff_decodes_for_tests;
 pub(in crate::view) use self::image_cache::{
-    render_raster_image_diff_preview, render_svg_image_diff_preview,
+    render_raster_image_diff_preview, render_raster_preview, render_svg_image_diff_preview,
 };
 
 pub(in crate::view::panes::diff) use self::patch_diff::PatchEdit;
