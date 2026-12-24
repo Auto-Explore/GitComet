@@ -227,6 +227,16 @@ pub(super) fn reduce(
         InternalMsg::RemoteTagsLoaded { repo_id, result } => {
             effects::remote_tags_loaded(inputs, state, repo_id, result)
         }
+        InternalMsg::ShelfLoaded {
+            repo_id,
+            request,
+            result,
+        } => super::shelf::loaded(state, repo_id, request, result),
+        InternalMsg::ShelfPatchLoaded {
+            repo_id,
+            request,
+            result,
+        } => super::shelf::patch_loaded(state, repo_id, request, result),
         InternalMsg::StashesLoaded { repo_id, result } => {
             effects::stashes_loaded(inputs, state, repo_id, result)
         }

@@ -824,6 +824,7 @@ impl PopoverHost {
             }
             RepoPopoverKind::Submodule(kind) => submodule::menu_model(self, repo_id, kind),
             RepoPopoverKind::Annex(kind) => annex::menu_model(self, repo_id, kind),
+            RepoPopoverKind::Shelf(kind) => super::shelf::menu_model(self, repo_id, kind),
             _ => None,
         }
     }

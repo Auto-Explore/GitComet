@@ -321,6 +321,11 @@ pub(super) fn header_fold(row: &BranchSidebarRow) -> Option<(&SharedString, bool
             collapsed,
             ..
         }
+        | BranchSidebarRow::ShelfHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
         | BranchSidebarRow::TagsHeader {
             collapse_key,
             collapsed,
@@ -362,6 +367,7 @@ pub(super) fn row_key(row: &BranchSidebarRow) -> SharedString {
         BranchSidebarRow::StashItem { stash, .. } => {
             branch_sidebar::stash_row_key(&stash.key).into()
         }
+        BranchSidebarRow::ShelfItem { id, .. } => format!("shelf:{id}").into(),
         BranchSidebarRow::TagItem { name, .. } => format!("tag:{name}").into(),
         // The list keys a details row by its item's key; this is a fallback.
         BranchSidebarRow::ItemDetails { .. } => "details".into(),
@@ -522,6 +528,9 @@ pub(super) fn same_row(a: &BranchSidebarRow, b: &BranchSidebarRow) -> bool {
             BranchSidebarRow::StashItem { stash: a, .. },
             BranchSidebarRow::StashItem { stash: b, .. },
         ) => a.key == b.key,
+        (BranchSidebarRow::ShelfItem { id: a, .. }, BranchSidebarRow::ShelfItem { id: b, .. }) => {
+            a == b
+        }
         (BranchSidebarRow::TagItem { name: a, .. }, BranchSidebarRow::TagItem { name: b, .. }) => {
             a == b
         }

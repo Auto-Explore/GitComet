@@ -1250,6 +1250,7 @@ fn builtin_section(row: &BranchSidebarRow) -> Option<BuiltinSection> {
         BranchSidebarRow::SubmodulesHeader { .. } => BuiltinSection::Submodules,
         BranchSidebarRow::AnnexHeader { .. } => BuiltinSection::Annex,
         BranchSidebarRow::StashHeader { .. } => BuiltinSection::Stashes,
+        BranchSidebarRow::ShelfHeader { .. } => BuiltinSection::Shelf,
         BranchSidebarRow::TagsHeader { .. } => BuiltinSection::Tags,
         _ => return None,
     })

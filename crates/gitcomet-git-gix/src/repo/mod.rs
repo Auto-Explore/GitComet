@@ -93,6 +93,7 @@ mod remotes;
 mod remotes_push;
 mod shared;
 mod shared_ranges;
+mod shelf;
 mod signatures;
 mod stash;
 mod status;
@@ -1816,6 +1817,48 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.stash_drop_impl(index)
+    }
+
+    fn shelf_list(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<gitcomet_core::shelf::ShelfEntry>> {
+        let _operation = self.operation_lease()?;
+        if self.require_working_tree().is_err() {
+            return Ok(Vec::new());
+        }
+        self.shelf_list_impl(cancellation)
+    }
+
+    fn shelf_create(
+        &self,
+        request: &gitcomet_core::shelf::ShelfRequest,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::shelf::ShelfEntry> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.shelf_create_impl(request, cancellation)
+    }
+
+    fn shelf_file_patch(&self, id: &gitcomet_core::shelf::ShelfId, path: &Path) -> Result<String> {
+        let _operation = self.operation_lease()?;
+        self.shelf_file_patch_impl(id, path)
+    }
+
+    fn shelf_restore(
+        &self,
+        id: &gitcomet_core::shelf::ShelfId,
+        paths: Option<&[PathBuf]>,
+        keep: bool,
+    ) -> Result<gitcomet_core::shelf::ShelfRestoreOutcome> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.shelf_restore_impl(id, paths, keep)
+    }
+
+    fn shelf_delete(&self, id: &gitcomet_core::shelf::ShelfId) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.shelf_delete_impl(id)
     }
 
     fn stash_apply_on_new_branch(&self, name: &str, commit: &CommitId) -> Result<()> {

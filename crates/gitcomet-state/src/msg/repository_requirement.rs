@@ -28,6 +28,7 @@ impl Msg {
         match self {
             Self::Navigation(message) => message.repo_id().map(|id| (id, Repository)),
             Self::RepoTabs(message) => message.repo_id().map(|id| (id, Repository)),
+            Self::Shelf(message) => Some((message.repo_id(), message.repository_requirement())),
             Self::AcceptConflictDeletion { repo_id, .. }
             | Self::AddSubmodule { repo_id, .. }
             | Self::AddSubmoduleTrusted { repo_id, .. }

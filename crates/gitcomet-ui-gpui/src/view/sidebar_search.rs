@@ -40,6 +40,7 @@ impl SidebarSearch {
             | BranchSidebarRow::SubmodulesHeader { .. }
             | BranchSidebarRow::AnnexHeader { .. }
             | BranchSidebarRow::StashHeader { .. }
+            | BranchSidebarRow::ShelfHeader { .. }
             | BranchSidebarRow::TagsHeader { .. } => (0, true),
             BranchSidebarRow::RemoteHeader { .. } | BranchSidebarRow::ContributionGroup { .. } => {
                 (1, true)
@@ -148,6 +149,12 @@ impl SidebarSearch {
                 BranchSidebarRow::StashItem { stash, .. } => self
                     .matcher
                     .is_match(&format!("stash@{{{}}}: {}", stash.index, stash.key.message)),
+                BranchSidebarRow::ShelfItem { title, branch, .. } => {
+                    self.matcher.is_match(title)
+                        || branch
+                            .as_ref()
+                            .is_some_and(|branch| self.matcher.is_match(branch))
+                }
                 BranchSidebarRow::TagItem { name, .. } => self.matcher.is_match(name),
                 BranchSidebarRow::ContributionItem { search_text, .. } => {
                     self.matches_ref(search_text)
@@ -158,6 +165,7 @@ impl SidebarSearch {
                 | BranchSidebarRow::SubmodulePlaceholder { .. }
                 | BranchSidebarRow::AnnexPlaceholder { .. }
                 | BranchSidebarRow::StashPlaceholder { .. }
+                | BranchSidebarRow::ShelfPlaceholder { .. }
                 | BranchSidebarRow::TagPlaceholder { .. } => true,
                 _ => false,
             };

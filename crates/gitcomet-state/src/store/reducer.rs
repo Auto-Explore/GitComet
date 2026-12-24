@@ -54,6 +54,7 @@ mod repository_preferences;
 mod reword;
 mod sequencer;
 mod settings;
+mod shelf;
 mod stash;
 mod submodule_checkout;
 mod submodule_push;
@@ -2297,6 +2298,7 @@ fn reduce_inner(
         Msg::PopStash { repo_id, stash } => {
             stash::act(inputs, state, repo_id, stash, StashAction::Pop)
         }
+        Msg::Shelf(msg) => shelf::reduce(inputs, state, msg),
         Msg::DropStash { repo_id, stash } => {
             stash::act(inputs, state, repo_id, stash, StashAction::Drop)
         }

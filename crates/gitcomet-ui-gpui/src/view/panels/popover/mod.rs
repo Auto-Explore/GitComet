@@ -66,6 +66,7 @@ mod reset_prompt;
 mod revert_commit_confirm;
 pub(in crate::view) mod rows_cache;
 mod search_inputs;
+mod shelf;
 mod squash_prompt;
 mod stage_conflict_markers_confirm;
 mod stash_actions;
@@ -482,6 +483,7 @@ pub(in super::super) struct PopoverHost {
     rebase_reword_description_input: Entity<components::TextInput>,
     rebase_reword_description_scroll: ScrollHandle,
     git_flow: git_flow::GitFlowForms,
+    shelf: shelf::State,
 }
 
 type PinMenuEntries = std::rc::Rc<[(SharedString, SharedString)]>;
@@ -766,6 +768,12 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::Repo {
                 kind: RepoPopoverKind::Annex(
                     AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
+                ),
+                ..
+            }
+            | PopoverKind::Repo {
+                kind: RepoPopoverKind::Shelf(
+                    ShelfPopoverKind::SectionMenu | ShelfPopoverKind::Menu { .. },
                 ),
                 ..
             }
@@ -1256,6 +1264,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
 
 fn repo_popover_width(kind: &RepoPopoverKind) -> PopoverWidthSpec {
     match kind {
+        RepoPopoverKind::Shelf(kind) => shelf::width(kind),
         RepoPopoverKind::RepositoryModeMenu
         | RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu)
         | RepoPopoverKind::Remote(RemotePopoverKind::Menu { .. })

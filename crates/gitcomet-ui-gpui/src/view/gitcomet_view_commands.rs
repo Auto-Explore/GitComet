@@ -721,6 +721,17 @@ impl GitCometView {
                     self.open_popover_centered(PopoverKind::stash_all(), window, cx);
                 }
             }
+            Command::Shelve => {
+                if let Some(repo_id) = self.active_repo_id()
+                    && let Some(window) = window
+                {
+                    self.open_popover_centered(
+                        PopoverKind::shelf(repo_id, crate::view::ShelfPopoverKind::Shelve),
+                        window,
+                        cx,
+                    );
+                }
+            }
             Command::StashPop | Command::StashApply | Command::StashDrop => {
                 if let Some(repo_id) = self.active_repo_id()
                     && let Some(window) = window

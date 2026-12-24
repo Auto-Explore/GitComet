@@ -123,16 +123,23 @@ fn a_section_headers_menu_button_opens_its_menu_and_moves_nothing(cx: &mut gpui:
 #[gpui::test]
 fn every_section_header_has_the_menu_button(cx: &mut gpui::TestAppContext) {
     let (_store, _view, pane, cx) = open_sidebar(cx);
-    let headers = cx.update(|_, app| {
+    let (headers, available) = cx.update(|_, app| {
         pane.update(app, |pane, _| {
-            pane.branch_sidebar_presentation_cached()
+            let headers = pane
+                .branch_sidebar_presentation_cached()
                 .unwrap()
                 .structure
                 .sections
-                .clone()
+                .clone();
+            let available = SidebarSection::DEFAULT_ORDER
+                .into_iter()
+                .filter(|section| section.is_available(pane.active_repo()))
+                .count();
+            (headers, available)
         })
     });
-    assert_eq!(headers.len(), 6, "the built-in sections of a plain repo");
+    assert!(available >= 6, "the sections every repository has");
+    assert_eq!(headers.len(), available);
     for ix in headers {
         // Scroll each header into view: only painted rows have bounds.
         cx.update(|_, app| {
@@ -290,7 +297,7 @@ fn with_every_section_hidden_the_sidebar_shows_the_way_back(cx: &mut gpui::TestA
         .map(SidebarSection::hideable)
         .map(|section| section.key.to_string())
         .collect();
-    assert_eq!(every.len(), 7, "git-annex included");
+    assert_eq!(every.len(), 8, "git-annex included");
     cx.update(|_, app| publish_sidebar_preferences(SidebarPreferences::hiding(every), app));
     cx.run_until_parked();
     test_support::redraw(cx);
