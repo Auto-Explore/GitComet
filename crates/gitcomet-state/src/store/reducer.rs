@@ -29,6 +29,7 @@ mod force_offers;
 mod git_flow;
 mod git_hook_activity;
 mod git_operations;
+mod hidden_from_history;
 mod history_authors;
 mod history_filter;
 mod history_find;

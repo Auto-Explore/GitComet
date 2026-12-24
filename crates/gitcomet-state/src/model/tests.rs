@@ -1701,7 +1701,10 @@ fn history_remote_branches_leave_out_only_the_hidden_remotes() {
         key: RepositoryKey::Worktree(PathBuf::from("/repo")),
         revision: 1,
         preferences: Arc::new(SharedRepositoryPreferences {
-            history_hidden_remotes: ["origin".to_string()].into(),
+            hidden_from_history: crate::model::HiddenFromHistory {
+                remotes: ["origin".to_string()].into(),
+                ..Default::default()
+            },
             ..Default::default()
         }),
     });

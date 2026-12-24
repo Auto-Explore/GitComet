@@ -38,6 +38,12 @@ pub(crate) struct MainPaneView {
     pub(in crate::view) render_count: usize,
 }
 
+/// The ref a commit is revealed for, which decides what a miss says.
+enum RevealedRef {
+    Tag(SharedString),
+    Branch(BranchMenuTarget),
+}
+
 impl MainPaneView {
     pub(in crate::view) fn new(
         store: Arc<AppStore>,
@@ -438,7 +444,7 @@ impl MainPaneView {
         self.reveal_history_commit_inner(repo_id, commit_id, fallback_scope, None, cx);
     }
 
-    /// Reveal a tag's commit; when no branch reaches it, say so.
+    /// Reveal a tag's commit; when no shown branch reaches it, say so.
     pub(in crate::view) fn reveal_history_tag(
         &mut self,
         repo_id: RepoId,
@@ -446,7 +452,8 @@ impl MainPaneView {
         name: SharedString,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.reveal_history_commit_inner(repo_id, commit_id, None, Some(name), cx);
+        let tag = Some(RevealedRef::Tag(name));
+        self.reveal_history_commit_inner(repo_id, commit_id, None, tag, cx);
     }
 
     fn reveal_history_commit_inner(
@@ -454,8 +461,7 @@ impl MainPaneView {
         repo_id: RepoId,
         commit_id: CommitId,
         fallback_scope: Option<LogScope>,
-        // The tag being revealed, which replaces `fallback_scope`.
-        tag: Option<SharedString>,
+        named: Option<RevealedRef>,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.view_mode == GitCometViewMode::FocusedMergetool {
@@ -471,7 +477,7 @@ impl MainPaneView {
                 pane.clear_diff_selection_or_exit(repo_id, cx)
             });
         }
-        self.select_and_walk_to_commit(repo_id, commit_id, fallback_scope, tag, cx);
+        self.select_and_walk_to_commit(repo_id, commit_id, fallback_scope, named, cx);
     }
 
     pub(in crate::view) fn select_shown_diff_commit(
@@ -496,7 +502,7 @@ impl MainPaneView {
         repo_id: RepoId,
         commit_id: CommitId,
         fallback_scope: Option<LogScope>,
-        tag: Option<SharedString>,
+        named: Option<RevealedRef>,
         cx: &mut gpui::Context<Self>,
     ) {
         // Resolve and show the commit immediately; the history walk below only
@@ -506,8 +512,11 @@ impl MainPaneView {
             repo_id,
             reference: commit_id.clone(),
         });
-        self.history_view.update(cx, |view, cx| match tag {
-            Some(name) => view.request_reveal_tag(repo_id, commit_id, name, cx),
+        self.history_view.update(cx, |view, cx| match named {
+            Some(RevealedRef::Tag(name)) => view.request_reveal_tag(repo_id, commit_id, name, cx),
+            Some(RevealedRef::Branch(branch)) => {
+                view.request_reveal_branch(repo_id, commit_id, &branch, fallback_scope, cx)
+            }
             None => view.request_reveal_commit(repo_id, commit_id, fallback_scope, cx),
         });
         cx.notify();
@@ -535,9 +544,10 @@ impl MainPaneView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.history_view.update(cx, |view, cx| {
-            view.set_selected_branch(repo_id, target, cx);
+            view.set_selected_branch(repo_id, target.clone(), cx);
         });
-        self.reveal_history_commit(repo_id, commit_id, fallback_scope, cx);
+        let branch = Some(RevealedRef::Branch(target));
+        self.reveal_history_commit_inner(repo_id, commit_id, fallback_scope, branch, cx);
     }
 
     pub(in crate::view) fn set_history_highlight_commit_chain(

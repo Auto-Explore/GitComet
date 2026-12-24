@@ -73,7 +73,7 @@ fn multi_cherry_pick_plan(
         return None;
     }
 
-    let branches = repo.branches.ready().map_or(&[][..], |b| b.as_slice());
+    let branches = repo.history_branches();
     let stashes = repo.stashes.ready().map_or(&[][..], |s| s.as_slice());
     let remote_branches = repo.history_remote_branches();
     // The colours of the rows the history list shows for these commits.
@@ -81,7 +81,7 @@ fn multi_cherry_pick_plan(
         repo.history_state.history_scope,
         crate::view::lane_colors::detached_head(repo),
         repo.head_branch.ready().map(String::as_str),
-        branches,
+        &branches,
         &remote_branches,
         stashes,
         &page.commits,
@@ -197,21 +197,16 @@ fn model_with_header(
 
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let branch_names: Vec<String> = repo
-        .and_then(|r| match &r.branches {
-            Loadable::Ready(branches) => Some(
-                branches
-                    .iter()
-                    .filter(|b| {
-                        b.target == *commit_id
-                            && refs
-                                .admits(&HistoryMenuRef::Branch(BranchMenuTarget::local(&b.name)))
-                    })
-                    .map(|b| b.name.clone())
-                    .collect(),
-            ),
-            _ => None,
+        .into_iter()
+        .flat_map(RepoState::history_branches_iter)
+        .filter(|branch| {
+            branch.target == *commit_id
+                && refs.admits(&HistoryMenuRef::Branch(BranchMenuTarget::local(
+                    &branch.name,
+                )))
         })
-        .unwrap_or_default();
+        .map(|branch| branch.name.clone())
+        .collect();
 
     let first_branch = branch_names.first().cloned();
     let mut items = Vec::new();

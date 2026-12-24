@@ -35,7 +35,7 @@ impl PresentationRefs {
     pub(super) fn capture(repo: &RepoState, colors: Arc<BranchLaneColors>) -> Self {
         Self {
             colors,
-            branches: repo.branches.ready().cloned().unwrap_or_default(),
+            branches: repo.history_branches(),
             remotes: repo.history_remote_branches(),
             stashes: repo.stashes.ready().cloned().unwrap_or_default(),
             head_branch: repo.head_branch.ready().cloned(),
@@ -154,8 +154,7 @@ impl Presentation {
                 head_branch_rev: self.key.head_branch_rev,
                 detached_head_commit: request.detached_head_commit.clone(),
                 base_request: request,
-                branches_rev: self.key.branches_rev,
-                remote_branches: self.key.remote_branches.clone(),
+                branches: self.key.branches.clone(),
                 tags_rev: window.tags_rev,
             },
             row_vms: (window.start..window.end)

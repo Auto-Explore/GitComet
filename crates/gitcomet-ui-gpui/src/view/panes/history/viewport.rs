@@ -97,6 +97,7 @@ impl HistoryView {
                 repo_id: repo.id,
                 commit_id,
                 fallback_scope: Some(LogScope::FullReachable),
+                hidden_by: None,
                 target: HistoryRevealTarget::OpeningTip,
             });
         } else if !matches!(&repo.history_state.log, Loadable::Error(_))

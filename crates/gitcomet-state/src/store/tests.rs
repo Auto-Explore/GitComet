@@ -242,6 +242,7 @@ mod git_flow;
 mod git_flow_finish;
 mod git_flow_shared;
 mod git_flow_start;
+mod hidden_branches;
 mod history_hidden_refs;
 mod linked_commit;
 mod maintenance;

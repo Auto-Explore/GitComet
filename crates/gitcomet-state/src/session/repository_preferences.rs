@@ -188,6 +188,7 @@ fn legacy_workdir_keys(file: &UiSessionFile, workdirs: &[PathBuf]) -> Vec<String
 mod tests {
     use super::*;
     use gitcomet_core::domain::HistoryMode;
+    use gitcomet_core::hidden_branches::HiddenBranch;
     use gitcomet_core::test_support::UnconfiguredRepository;
 
     #[test]
@@ -285,7 +286,12 @@ mod tests {
             )]),
             show_hidden_files: false,
             show_ignored_files: true,
-            history_hidden_remotes: BTreeSet::from(["upstream".into()]),
+            hidden_from_history: crate::model::HiddenFromHistory {
+                remotes: BTreeSet::from(["upstream".into()]),
+                branches: [HiddenBranch::folder(Some("origin"), "bots")]
+                    .into_iter()
+                    .collect(),
+            },
             flow_delete_remote: BTreeMap::from([("release".into(), true)]),
         };
         persist_repository_preference_updates(

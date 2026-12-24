@@ -367,7 +367,7 @@ impl BranchLaneColors {
 
     pub(in crate::view) fn tip_colors<'a>(
         &self,
-        branches: &'a [Branch],
+        branches: impl IntoIterator<Item = &'a Branch>,
         remotes: impl IntoIterator<Item = &'a RemoteBranch>,
     ) -> TipColors {
         let mut owners = FxHashMap::default();

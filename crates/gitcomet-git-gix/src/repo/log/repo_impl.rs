@@ -911,8 +911,8 @@ impl GixRepo {
     /// follows first parents, it just starts at the focused refs' tips instead of
     /// HEAD. That is what makes focus compose with every history mode.
     ///
-    /// Hidden remotes only thin out the all-branches seed. A focus names its
-    /// refs outright, so a focused ref is walked even when its remote is hidden.
+    /// Hidden remotes and branches only thin out the all-branches seed. A focus
+    /// names its refs outright, so a focused ref is walked even when it is hidden.
     pub(super) fn history_tips(
         &self,
         repo: &gix::Repository,
@@ -948,7 +948,7 @@ impl GixRepo {
         let hidden_remote_refs = crate::repo::remotes::hidden_remote_tracking_refs(
             repo,
             &refs,
-            walk.hidden_remotes(),
+            walk,
             cancellation_token,
         )?;
         let hidden_refs = walk.hidden_refs();
@@ -962,6 +962,7 @@ impl GixRepo {
         let excluded_name = |name: &[u8]| fixed.excludes(name) || hidden_refs.excludes(name);
         let excluded = |reference: &crate::refs::Reference<'_>| {
             hidden_remote_refs.contains(reference.name())
+                || is_hidden_branch(walk.hidden_branches(), reference.name().as_bstr())
                 || excluded_name(reference.name().as_bstr())
         };
 
@@ -1426,6 +1427,16 @@ pub(super) fn focus_tips(
     }
     tips.sort_unstable();
     Ok(Arc::from(tips))
+}
+
+fn is_hidden_branch(
+    hidden: &gitcomet_core::hidden_branches::HiddenBranches,
+    ref_name: &[u8],
+) -> bool {
+    !hidden.is_empty()
+        && ref_name
+            .strip_prefix(b"refs/heads/")
+            .is_some_and(|name| hidden.covering(None, &name.to_str_lossy()).is_some())
 }
 
 /// Remote targets resolve through the remote's fetch refspecs, the way the

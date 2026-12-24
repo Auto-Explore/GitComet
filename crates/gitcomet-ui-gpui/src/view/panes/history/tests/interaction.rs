@@ -285,6 +285,7 @@ fn a_worktree_reveal_caches_the_commits_row_not_the_worktree_row(cx: &mut gpui::
                 repo_id,
                 commit_id: CommitId("tip".into()),
                 fallback_scope: None,
+                hidden_by: None,
             });
             history.drive_pending_history_reveal(cx);
 
@@ -619,7 +620,7 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
                 .read(app)
                 .history_cache
                 .as_ref()
-                .is_some_and(|cache| cache.base.request.branches_rev == 1)
+                .is_some_and(|cache| cache.base.request.branches.local_rev == 1)
         })
     });
     let (before, before_fresh) = selected_lane_colour(cx, &view);
@@ -639,7 +640,7 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
                 .read(app)
                 .history_cache
                 .as_ref()
-                .is_some_and(|cache| cache.base.request.branches_rev == 2)
+                .is_some_and(|cache| cache.base.request.branches.local_rev == 2)
         })
     });
     let (after, after_fresh) = selected_lane_colour(cx, &view);
@@ -2736,7 +2737,7 @@ fn current_branch_remote_branch_changes_reuse_base_cache_and_refresh_decorations
             let history = history_view.read(app);
             history.history_cache.as_ref().is_some_and(|cache| {
                 cache.base.request.history_scope == LogScope::CurrentBranch
-                    && cache.base.request.remote_branches == Default::default()
+                    && cache.base.request.branches == Default::default()
                     && cache.decorations.row_vms.len() == 1
                     && cache.decorations.row_vms[0]
                         .branches_text
@@ -2782,8 +2783,8 @@ fn current_branch_remote_branch_changes_reuse_base_cache_and_refresh_decorations
             let history = history_view.read(app);
             history.history_cache.as_ref().is_some_and(|cache| {
                 cache.base.request.history_scope == LogScope::CurrentBranch
-                    && cache.base.request.remote_branches == Default::default()
-                    && cache.decorations.request.remote_branches.rev == 2
+                    && cache.base.request.branches == Default::default()
+                    && cache.decorations.request.branches.remote_rev == 2
                     && cache.decorations.row_vms.len() == 1
                     && cache.decorations.row_vms[0]
                         .branches_text
@@ -2830,7 +2831,9 @@ fn current_branch_remote_branch_changes_reuse_base_cache_and_refresh_decorations
 }
 
 #[gpui::test]
-fn hiding_a_remote_drops_its_branch_labels_from_the_graph(cx: &mut gpui::TestAppContext) {
+fn hidden_branches_and_remotes_leave_the_graphs_labels_until_focused(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
@@ -2845,7 +2848,8 @@ fn hiding_a_remote_drops_its_branch_labels_from_the_graph(cx: &mut gpui::TestApp
     shown_repo.history_state.history_scope = LogScope::CurrentBranch;
     shown_repo.head_branch = Loadable::Ready("main".to_string());
     shown_repo.head_branch_rev = 1;
-    shown_repo.branches = Loadable::Ready(Arc::new(vec![branch("main", "tip")]));
+    shown_repo.branches =
+        Loadable::Ready(Arc::new(vec![branch("main", "tip"), branch("wip", "tip")]));
     shown_repo.branches_rev = 1;
     shown_repo.remote_branches = Loadable::Ready(Arc::new(vec![
         remote_branch("origin", "main", "tip"),
@@ -2857,7 +2861,19 @@ fn hiding_a_remote_drops_its_branch_labels_from_the_graph(cx: &mut gpui::TestApp
     shown_repo.history_state.log = Loadable::Ready(Arc::clone(&page));
     shown_repo.history_state.log_rev = 1;
     let mut hidden_repo = shown_repo.clone();
-    crate::view::test_support::hide_remotes_in_history(&mut hidden_repo, &["upstream"]);
+    let wip = gitcomet_core::hidden_branches::HiddenBranch::branch(None, "wip");
+    let hidden = gitcomet_state::model::HiddenFromHistory {
+        remotes: ["upstream".to_string()].into(),
+        branches: [wip].into_iter().collect(),
+    };
+    crate::view::test_support::hide_in_history(&mut hidden_repo, hidden);
+    let mut focused_repo = hidden_repo.clone();
+    focused_repo.history_state.history_focus = [
+        gitcomet_core::domain::HistoryFocus::local_branch("wip"),
+        gitcomet_core::domain::HistoryFocus::remote("upstream"),
+    ]
+    .into_iter()
+    .collect();
     let state_with = |repo: RepoState| {
         Arc::new(AppState {
             repos: vec![repo],
@@ -2888,22 +2904,28 @@ fn hiding_a_remote_drops_its_branch_labels_from_the_graph(cx: &mut gpui::TestApp
     });
 
     ensure_history_cache_for_tests(cx, &view, state_with(shown_repo));
-    wait_until(cx, "both remotes label the commit", |cx| {
-        branches_text(cx)
-            .is_some_and(|text| text.contains("origin/main") && text.contains("upstream/main"))
+    let labels_hidden_refs = |text: &str| [text.contains("wip"), text.contains("upstream/main")];
+    wait_until(cx, "every branch labels the commit", |cx| {
+        branches_text(cx).is_some_and(|text| labels_hidden_refs(&text) == [true, true])
     });
     let (graph_before, _) = shown_cache(cx).unwrap();
 
     ensure_history_cache_for_tests(cx, &view, state_with(hidden_repo));
-    wait_until(cx, "the hidden remote's label is gone", |cx| {
-        branches_text(cx)
-            .is_some_and(|text| text.contains("origin/main") && !text.contains("upstream/main"))
+    wait_until(cx, "only the hidden labels are gone", |cx| {
+        branches_text(cx).is_some_and(|text| {
+            text.contains("origin/main") && labels_hidden_refs(&text) == [false, false]
+        })
     });
     let (graph_after, _) = shown_cache(cx).unwrap();
     assert!(
         Arc::ptr_eq(&graph_before, &graph_after),
         "a HEAD-only graph keeps its rows; only the labels change"
     );
+
+    ensure_history_cache_for_tests(cx, &view, state_with(focused_repo));
+    wait_until(cx, "a focus brings its labels back", |cx| {
+        branches_text(cx).is_some_and(|text| labels_hidden_refs(&text) == [true, true])
+    });
 }
 
 #[gpui::test]
@@ -2962,7 +2984,7 @@ fn current_branch_local_branch_changes_reuse_base_cache_and_refresh_decorations(
             let history = history_view.read(app);
             history.history_cache.as_ref().is_some_and(|cache| {
                 cache.base.request.history_scope == LogScope::CurrentBranch
-                    && cache.base.request.branches_rev == 0
+                    && cache.base.request.branches.local_rev == 0
                     && cache.decorations.row_vms.len() == 1
                     && cache.decorations.row_vms[0]
                         .branches_text
@@ -3008,8 +3030,8 @@ fn current_branch_local_branch_changes_reuse_base_cache_and_refresh_decorations(
             let history = history_view.read(app);
             history.history_cache.as_ref().is_some_and(|cache| {
                 cache.base.request.history_scope == LogScope::CurrentBranch
-                    && cache.base.request.branches_rev == 0
-                    && cache.decorations.request.branches_rev == 2
+                    && cache.base.request.branches.local_rev == 0
+                    && cache.decorations.request.branches.local_rev == 2
                     && cache.decorations.row_vms.len() == 1
                     && cache.decorations.row_vms[0]
                         .branches_text
@@ -3111,7 +3133,7 @@ fn current_branch_head_target_changes_rebuild_base_cache_and_move_head_marker(
             let history = history_view.read(app);
             history.history_cache.as_ref().is_some_and(|cache| {
                 cache.base.request.history_scope == LogScope::CurrentBranch
-                    && cache.base.request.branches_rev == 0
+                    && cache.base.request.branches.local_rev == 0
                     && cache
                         .base
                         .request
@@ -3175,7 +3197,7 @@ fn current_branch_head_target_changes_rebuild_base_cache_and_move_head_marker(
             let history = history_view.read(app);
             history.history_cache.as_ref().is_some_and(|cache| {
                 cache.base.request.history_scope == LogScope::CurrentBranch
-                    && cache.base.request.branches_rev == 0
+                    && cache.base.request.branches.local_rev == 0
                     && cache
                         .base
                         .request
@@ -3230,8 +3252,8 @@ fn current_branch_head_target_changes_rebuild_base_cache_and_move_head_marker(
         !Arc::ptr_eq(&before_graph_rows, &after_graph_rows),
         "head target changes should rebuild the heavy base cache in current-branch mode"
     );
-    assert_eq!(before_base_request.branches_rev, 0);
-    assert_eq!(after_base_request.branches_rev, 0);
+    assert_eq!(before_base_request.branches.local_rev, 0);
+    assert_eq!(after_base_request.branches.local_rev, 0);
     assert_ne!(after_base_request, before_base_request);
     assert_eq!(
         before_base_request

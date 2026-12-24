@@ -139,6 +139,7 @@ pub(in crate::view) struct SidebarRowContext {
     selected_worktree: Option<std::path::PathBuf>,
     selected_worktree_branch: Option<SharedString>,
     history_focus: gitcomet_core::domain::HistoryFocusSet,
+    hidden_from_history: gitcomet_state::model::HiddenFromHistory,
     /// Whether rows carry the eye column: while the history is focused, and
     /// never in the collapsed rail's popover, which has no room for it.
     focus_eyes: bool,
@@ -167,6 +168,17 @@ pub(super) fn with_extension_tooltip_line(
             .line()
             .text(text.clone(), gitcomet_ui_kit::tooltip::TooltipTone::Muted),
         None => tooltip,
+    }
+}
+
+/// How to show a hidden row again: in its own menu, unless what it is in,
+/// `above`, is hidden too.
+fn hidden_in_history_note(above: Option<gitcomet_state::model::HiddenBy<'_>>) -> SharedString {
+    match above {
+        Some(above) => {
+            crate::view::hidden_from_history::hidden_from_history_note(&above.label()).into()
+        }
+        None => "Hidden from the history graph (right-click to show it again)".into(),
     }
 }
 
@@ -272,6 +284,10 @@ impl SidebarRowContext {
             selected_worktree_branch,
             focus_eyes: !history_focus.is_empty() && !is_collapsed_popover,
             history_focus,
+            hidden_from_history: this
+                .active_repo()
+                .map(|repo| repo.hidden_from_history().clone())
+                .unwrap_or_default(),
             content_inset: if is_collapsed_popover {
                 0.0
             } else {
@@ -346,6 +362,16 @@ impl SidebarRowContext {
                 .cursor_pointer()
                 .child(self.svg_icon(path, color, 12.0)),
         )
+    }
+
+    /// The crossed-out eye at the end of a row the user hid from the history.
+    fn hidden_in_history_eye(&self, ix: usize) -> gpui::Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .debug_selector(move || format!("sidebar_hidden_in_history_{ix}"))
+            .child(self.svg_icon("icons/eye_off.svg", self.icon_primary, 14.0))
     }
 
     /// The eye for a row that names one ref: toggles `target` in the focus.
@@ -1890,7 +1916,6 @@ impl SidebarPaneView {
                 count,
                 collapsed,
                 collapse_key,
-                hidden_in_history,
             } => Self::sidebar_remote_header_row(
                 this,
                 ctx,
@@ -1899,7 +1924,6 @@ impl SidebarPaneView {
                 count,
                 collapsed,
                 collapse_key,
-                hidden_in_history,
                 cx,
             ),
             BranchSidebarRow::GroupHeader {

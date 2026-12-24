@@ -42,14 +42,11 @@ pub(super) fn model(
         return model;
     };
     let mut targets = Vec::new();
-    if let Some(branches) = repo.branches.ready() {
-        targets.extend(
-            branches
-                .iter()
-                .filter(|branch| branch.target == *commit_id)
-                .map(|branch| HistoryMenuRef::Branch(BranchMenuTarget::local(&branch.name))),
-        );
-    }
+    targets.extend(
+        repo.history_branches_iter()
+            .filter(|branch| branch.target == *commit_id)
+            .map(|branch| HistoryMenuRef::Branch(BranchMenuTarget::local(&branch.name))),
+    );
     targets.extend(
         repo.history_remote_branches_iter()
             .filter(|branch| branch.target == *commit_id)

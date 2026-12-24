@@ -2095,33 +2095,63 @@ pub(super) fn tracking_refs_of_remote(
         .collect())
 }
 
-/// The remote-tracking refs that belong only to `hidden_remotes`: refs a shown
-/// remote also writes, or that no remote writes, stay in the walk.
+/// The remote-tracking refs of the remotes and remote branches `walk` hides: a
+/// ref that a shown one also writes, or that no remote writes, stays in the walk.
+/// A remote's `HEAD` alias, which no list shows, goes with the ref it names.
 pub(super) fn hidden_remote_tracking_refs(
     repo: &gix::Repository,
     refs: &crate::refs::RefsView<'_>,
-    hidden_remotes: &[std::sync::Arc<str>],
+    walk: &gitcomet_core::services::HistoryWalk,
     cancellation: &CancellationToken,
 ) -> Result<FxHashSet<gix::refs::FullName>> {
-    if hidden_remotes.is_empty() {
+    let (hidden_remotes, hidden_branches) = (walk.hidden_remotes(), walk.hidden_branches());
+    if hidden_remotes.is_empty() && hidden_branches.iter().all(|entry| entry.remote.is_none()) {
         return Ok(FxHashSet::default());
     }
     let tracking_refs = remote_tracking_ref_names(repo, refs, cancellation)?;
     let mut hidden = vec![false; tracking_refs.len()];
     let mut shown = vec![false; tracking_refs.len()];
+    let mut aliases = Vec::new();
     for owner in tracking_ref_owners(repo, &tracking_refs, cancellation)? {
-        if hidden_remotes.iter().any(|name| **name == *owner.remote) {
+        let branch = owner
+            .source
+            .strip_prefix(b"refs/heads/")
+            .map(|branch| branch.to_str_lossy());
+        if branch.as_deref() == Some("HEAD") {
+            aliases.push(owner.tracking_ix);
+        }
+        if hidden_remotes.iter().any(|name| **name == *owner.remote)
+            || branch.is_some_and(|branch| {
+                hidden_branches
+                    .covering(Some(&owner.remote), &branch)
+                    .is_some()
+            })
+        {
             hidden[owner.tracking_ix] = true;
         } else {
             shown[owner.tracking_ix] = true;
         }
     }
-    Ok(tracking_refs
-        .into_iter()
+    let mut hidden_refs: FxHashSet<_> = tracking_refs
+        .iter()
         .enumerate()
         .filter(|(ix, _)| hidden[*ix] && !shown[*ix])
-        .map(|(_, (name, _))| name)
-        .collect())
+        .map(|(_, (name, _))| name.clone())
+        .collect();
+    for alias in aliases {
+        let name = &tracking_refs[alias].0;
+        let reference = refs
+            .find(name.as_bstr())
+            .map_err(|e| Error::new(ErrorKind::Backend(format!("gix ref: {e}"))).with_source(e))?;
+        let hidden = reference.is_some_and(|reference| {
+            matches!(reference.target(), gix::refs::TargetRef::Symbolic(target)
+                if hidden_refs.contains(target))
+        });
+        if hidden {
+            hidden_refs.insert(name.clone());
+        }
+    }
+    Ok(hidden_refs)
 }
 
 #[cfg(test)]

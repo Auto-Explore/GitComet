@@ -13,7 +13,7 @@ use crate::msg::{ReferenceEffect, RepoCommandEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, CommitSignature, FileEntry, FileSource,
-    FileStatusKind, RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag,
+    FileStatusKind, RecentCommitMessage, RefMetadata, ReflogEntry, RemoteBranch, RemoteTag,
     RepoStatus, Submodule, Tag, UpstreamDivergence, Worktree, empty_tree_id_like, is_empty_tree_id,
 };
 use gitcomet_core::error::Error;
@@ -2242,6 +2242,11 @@ pub(super) fn branches_loaded(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         let background = repo_state.loads_in_flight.is_background(LoadKind::Branches);
         if !super::auto_fetch::has_quiet_failure(inputs, repo_state, background, &result) {
+            if let Ok(loaded) = &result {
+                effects.extend(super::hidden_from_history::branches_listed(
+                    repo_state, loaded,
+                ));
+            }
             let branches = match result {
                 Ok(v) => Loadable::Ready(v),
                 Err(e) => error_loadable(inputs, repo_state, &e),
@@ -2273,7 +2278,7 @@ pub(super) fn remotes_loaded(
         let background = repo_state.loads_in_flight.is_background(LoadKind::Remotes);
         if !super::auto_fetch::has_quiet_failure(inputs, repo_state, background, &result) {
             if let Ok(loaded) = &result {
-                effects.extend(forget_hidden_remotes_that_were_removed(
+                effects.extend(super::hidden_from_history::remotes_listed(
                     repo_state,
                     &loaded.remotes,
                 ));
@@ -2298,30 +2303,6 @@ pub(super) fn remotes_loaded(
         super::history_filter::FocusRefList::Remotes,
     ));
     effects
-}
-
-/// A remote added back under a removed one's name starts out shown. Only a
-/// remote the replaced listing held counts as removed, since another window
-/// may have added and hidden one this load predates; a Reload or a failed
-/// load starts the comparison over.
-fn forget_hidden_remotes_that_were_removed(repo: &RepoState, loaded: &[Remote]) -> Vec<Effect> {
-    let Loadable::Ready(previous) = &repo.remotes else {
-        return Vec::new();
-    };
-    let listed = |remotes: &[Remote], name: &str| remotes.iter().any(|remote| remote.name == name);
-    repo.history_hidden_remotes()
-        .iter()
-        .filter(|hidden| listed(previous, hidden) && !listed(loaded, hidden))
-        .filter_map(|gone| {
-            super::repository_preferences::update_effect(
-                repo,
-                crate::model::RepositoryPreferenceUpdate::RemoteHistoryVisibility {
-                    remote: gone.clone(),
-                    hidden: false,
-                },
-            )
-        })
-        .collect()
 }
 
 pub(super) fn remote_branches_loaded(
@@ -2353,6 +2334,11 @@ pub(super) fn remote_branches_loaded(
         }
 
         if !super::auto_fetch::has_quiet_failure(inputs, repo_state, background, &result) {
+            if let Ok(loaded) = &result {
+                effects.extend(super::hidden_from_history::remote_branches_listed(
+                    repo_state, loaded,
+                ));
+            }
             let branches = match result {
                 Ok(v) => Loadable::Ready(v),
                 Err(e) => error_loadable(inputs, repo_state, &e),
