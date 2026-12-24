@@ -1068,6 +1068,7 @@ pub(in crate::view) struct BranchSidebarSourceFingerprintParts {
     stash_rev: u64,
     stash_hash: u64,
     stash_reuse_identity: fingerprint::LoadableArcIdentity,
+    shelf_hash: u64,
     tags_rev: u64,
     tags_hash: u64,
     tags_reuse_identity: fingerprint::LoadableArcIdentity,
@@ -1164,6 +1165,7 @@ impl BranchSidebarSourceFingerprintParts {
                     || branch_sidebar_stash_source_hash(repo),
                     |parts| parts.stash_hash,
                 ),
+            shelf_hash: branch_sidebar_shelf_source_hash(repo),
             tags_rev,
             tags_reuse_identity,
             tags_hash: reuse
@@ -1189,6 +1191,8 @@ impl BranchSidebarSourceFingerprintParts {
         self.submodule_hash.hash(&mut hasher);
         4u8.hash(&mut hasher);
         self.stash_hash.hash(&mut hasher);
+        8u8.hash(&mut hasher);
+        self.shelf_hash.hash(&mut hasher);
         5u8.hash(&mut hasher);
         self.annex_hash.hash(&mut hasher);
         7u8.hash(&mut hasher);
@@ -1261,6 +1265,10 @@ pub(in crate::view) fn branch_sidebar_source_matches_cached(
     if cached.tags_rev != repo.tags_rev
         && cached.tags_reuse_identity != fingerprint::loadable_arc_identity(&repo.tags)
     {
+        return false;
+    }
+
+    if cached.shelf_hash != branch_sidebar_shelf_source_hash(repo) {
         return false;
     }
 
@@ -1441,6 +1449,21 @@ fn hash_branch_sidebar_stash_source<H: Hasher>(repo: &RepoState, hasher: &mut H)
 fn branch_sidebar_stash_source_hash(repo: &RepoState) -> u64 {
     let mut hasher = FxHasher::default();
     hash_branch_sidebar_stash_source(repo, &mut hasher);
+    hasher.finish()
+}
+
+/// Computed on every check: a shelf holds a handful of entries.
+fn branch_sidebar_shelf_source_hash(repo: &RepoState) -> u64 {
+    let mut hasher = FxHasher::default();
+    fingerprint::hash_loadable_kind(&repo.shelf.entries, &mut hasher);
+    if let Loadable::Ready(entries) = &repo.shelf.entries {
+        for entry in entries.iter() {
+            entry.id.hash(&mut hasher);
+            entry.name.hash(&mut hasher);
+            entry.branch.hash(&mut hasher);
+            entry.files.len().hash(&mut hasher);
+        }
+    }
     hasher.finish()
 }
 

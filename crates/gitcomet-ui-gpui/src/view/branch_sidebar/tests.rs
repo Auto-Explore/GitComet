@@ -1556,6 +1556,27 @@ fn shelf_entry(n: u32) -> gitcomet_core::shelf::ShelfEntry {
 }
 
 #[test]
+fn a_shelf_change_invalidates_both_sidebar_cache_reuse_paths() {
+    let mut repo = foldable_repo();
+    repo.shelf.entries = Loadable::Loading;
+    let (mut source, mut cached) = branch_sidebar_source_fingerprint(&repo, None);
+    for entries in [
+        Loadable::Ready(Arc::new(vec![shelf_entry(1)])),
+        Loadable::Ready(Arc::new(vec![shelf_entry(2), shelf_entry(1)])),
+        Loadable::Error("permission denied".into()),
+        Loadable::Ready(Arc::default()),
+    ] {
+        repo.shelf.entries = entries;
+        assert!(!branch_sidebar_source_matches_cached(&repo, &cached));
+        let (next, parts) = branch_sidebar_source_fingerprint(&repo, Some(&cached));
+        assert_ne!(source, next);
+        assert_eq!(parts.stash_hash, cached.stash_hash);
+        assert!(branch_sidebar_source_matches_cached(&repo, &parts));
+        (source, cached) = (next, parts);
+    }
+}
+
+#[test]
 fn a_section_header_counts_its_items_not_its_rows() {
     let repo = foldable_repo();
     let rows = expanded_sidebar_rows(

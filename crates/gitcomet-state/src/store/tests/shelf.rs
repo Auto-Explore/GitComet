@@ -85,6 +85,19 @@ fn an_older_list_reply_is_dropped() {
     assert_eq!(entries[0].id.as_str(), "shelf-2-2");
 }
 
+/// The sidebar keeps its rows until the repository's sidebar revision moves.
+#[test]
+fn a_loaded_list_refreshes_the_sidebar() {
+    let mut state = state_with_repo();
+    let request = load_request(&send(
+        &mut state,
+        Msg::Shelf(ShelfMsg::Load { repo_id: RepoId(1) }),
+    ));
+    let before = repo(&state).branch_sidebar_cache_rev();
+    send(&mut state, loaded(request, vec![entry("shelf-1-1")]));
+    assert_ne!(repo(&state).branch_sidebar_cache_rev(), before);
+}
+
 #[test]
 fn a_reply_after_a_reload_or_close_is_dropped() {
     let mut state = state_with_repo();
