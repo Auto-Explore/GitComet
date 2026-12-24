@@ -814,7 +814,7 @@ fn request_action_with_dirty_auto_saved_buffer(
         })
     });
     // Start the drain waiter before the clock moves.
-    cx.run_until_parked();
+    crate::view::test_support::drain_store_worker(view, cx);
     action
 }
 
@@ -824,11 +824,14 @@ fn advance_file_edit_drain(
     total: std::time::Duration,
 ) {
     crate::view::test_support::drain_store_worker(view, cx);
+    let store = cx.update(|_, app| view.read(app).store.clone());
     let step = std::time::Duration::from_millis(25);
     let mut elapsed = std::time::Duration::ZERO;
     while elapsed < total {
         cx.executor().advance_clock(step);
         cx.run_until_parked();
+        // A busy store would put the action off at every step.
+        let _ = store.barrier_for_test().recv();
         elapsed += step;
     }
 }
@@ -1096,15 +1099,20 @@ fn check_discard_after_save_timeout(
         });
     });
     cx.run_until_parked();
+    // While the store is busy with the discard, the action is put off.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while cx.update(|_, app| view.read(app).pending_unsaved_file_edits_flush.is_none()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the retried action waits for the queued write"
+        );
+        advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(25));
+    }
     cx.cx.update(|app| {
         assert!(
             app.windows()
                 .iter()
                 .any(|window| window.window_id() == window_id)
-        );
-        assert!(
-            view.read(app).pending_unsaved_file_edits_flush.is_some(),
-            "the retried action waits for the queued write"
         );
     });
     if matches!(action, UnsavedFileEditsAction::MoveRepo { .. }) {
@@ -1230,7 +1238,7 @@ fn check_quit_anyway_asks_about_a_running_removal_once(
             });
         });
     });
-    cx.run_until_parked();
+    crate::view::test_support::drain_store_worker(&view, cx);
 
     let shown = |cx: &mut gpui::VisualTestContext| {
         crate::view::test_support::redraw(cx);

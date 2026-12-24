@@ -3354,7 +3354,7 @@ fn deleting_a_workspace_closes_its_window_when_another_window_remains(
     let alpha_id = alpha.id;
     let (view, cx, window_id) = empty_window_for_adoption(cx, vec![alpha.clone()]);
     cx.update(|_window, app| view.update(app, |view, cx| view.adopt_workspace(alpha, cx)));
-    cx.run_until_parked();
+    crate::view::test_support::drain_store_worker(&view, cx);
     cx.cx.update(open_new_empty_window);
     cx.run_until_parked();
     let other = cx.cx.update(|app| {
@@ -3405,6 +3405,7 @@ fn deleting_the_last_windows_workspace_returns_it_to_home(cx: &mut gpui::TestApp
     cx.cx
         .update(|app| crate::workspaces::set_workspace_name(app, workspace_id, "Alpha"));
 
+    crate::view::test_support::drain_store_worker(&view, cx);
     cx.cx.update(|app| delete_workspace(app, workspace_id));
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {

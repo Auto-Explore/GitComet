@@ -55,8 +55,14 @@ fn result(id: OperationId, items: &[(&str, ItemOutcome)]) -> OperationResult {
     }
 }
 
-/// The store reports `result` to this window.
+/// The store reports `result` to this window and has no work left.
 fn deliver(root: &Root, cx: &mut gpui::VisualTestContext, result: OperationResult) {
+    push_result(root, cx, result);
+    drain_store_worker(root, cx);
+}
+
+/// The store reports `result` to this window.
+fn push_result(root: &Root, cx: &mut gpui::VisualTestContext, result: OperationResult) {
     let mut state = AppState::test_default();
     state.filesystem.completed.push_back(result);
     cx.update(|_, app| {
@@ -293,7 +299,7 @@ fn close_anyway_stops_the_deletes_and_waits_for_them(cx: &mut gpui::TestAppConte
     // The store may still be publishing when the last file delete stops.
     let store = cx.update(|_, app| root.read(app).store.clone());
     let publishing = store.hold_state_for_test();
-    deliver(
+    push_result(
         &root,
         cx,
         result(request.id, &[("/work/a.txt", ItemOutcome::Cancelled)]),
@@ -456,8 +462,7 @@ fn pushing_state(completed: Option<OperationResult>) -> Arc<AppState> {
 fn dismissing_a_later_guard_of_the_close_ends_the_attempt(cx: &mut gpui::TestAppContext) {
     let (root, cx) = open_window(cx);
     let store = cx.update(|_, app| root.read(app).store.clone());
-    store.replace_snapshot_for_test(pushing_state(None));
-    assert!(pump_until(&root, cx, |root, _| root.state.repos.len() == 1));
+    report(&root, cx, pushing_state(None));
     let request = hold(&root, cx, trash(&["/work/a.txt"]));
 
     quit(cx);
@@ -517,18 +522,18 @@ fn check_deleted_folder(cx: &mut gpui::TestAppContext, workdir: &std::path::Path
     });
 
     // The close arrives in the update that submits the delete, before any
-    // result can.
+    // result can. The store takes the delete only after that: a close that
+    // finds it busy asks again later.
     let window_id = cx.update(|window, _| window.window_handle().window_id());
+    let store = cx.update(|_, app| root.read(app).store.clone());
+    let paused = store.pause_worker_for_test();
     cx.update(|window, app| {
         root.update(app, |root, cx| {
             root.submit_filesystem_operation(request, None, window, cx);
-            // A store busy taking the delete puts the close off for later,
-            // which could be after the result: ask again at once.
-            while close_deletes::record(cx).is_none() {
-                assert!(root.request_close_deletes(CloseDeletesAction::CloseWindow(window_id), cx));
-            }
+            assert!(root.request_close_deletes(CloseDeletesAction::CloseWindow(window_id), cx));
         })
     });
+    drop(paused);
     assert_eq!(statuses(cx), vec![DeleteStatus::Running; 3]);
 
     assert!(pump_until(&root, cx, |_, app| {
@@ -561,7 +566,8 @@ fn with_removals(mut state: AppState, records: Vec<WorktreeRemovalRecord>) -> Ar
     Arc::new(state)
 }
 
-/// The window's store holds `state`, and the window has read it.
+/// The window's store holds `state` and has no work left, and the window has
+/// read it.
 fn report(root: &Root, cx: &mut gpui::VisualTestContext, state: Arc<AppState>) {
     let store = cx.update(|_, app| root.read(app).store.clone());
     store.replace_snapshot_for_test(Arc::clone(&state));
@@ -570,7 +576,7 @@ fn report(root: &Root, cx: &mut gpui::VisualTestContext, state: Arc<AppState>) {
             crate::view::test_support::push_test_state(root, state, cx)
         })
     });
-    cx.run_until_parked();
+    drain_store_worker(root, cx);
 }
 
 #[gpui::test]
@@ -683,10 +689,9 @@ fn add_window(cx: &mut gpui::TestAppContext) -> (Root, gpui::VisualTestContext) 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
     let root = window.root(cx).unwrap();
-    (
-        root,
-        gpui::VisualTestContext::from_window(window.into(), cx),
-    )
+    let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    drain_store_worker(&root, &mut cx);
+    (root, cx)
 }
 
 #[gpui::test]

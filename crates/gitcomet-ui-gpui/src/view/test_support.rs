@@ -24,12 +24,17 @@ pub(in crate::view) fn terminal_instance(
 }
 
 impl GitCometView {
+    /// Opens a window and lets its store finish the startup work, so that a
+    /// test can close it: see [`drain_store_worker`].
     pub(crate) fn open_test_window(
         cx: &mut gpui::TestAppContext,
         store: AppStore,
         events: smol::channel::Receiver<StoreEvent>,
     ) -> (Entity<Self>, &mut gpui::VisualTestContext) {
-        cx.add_window_view(|window, cx| Self::new(store, events, None, window, cx))
+        let (view, cx) =
+            cx.add_window_view(|window, cx| Self::new(store, events, None, window, cx));
+        drain_store_worker(&view, cx);
+        (view, cx)
     }
 }
 
@@ -455,6 +460,10 @@ pub(crate) fn scheduled_frames_show(
 /// queued by then, so a second one covers them.
 /// What a task on another thread sends can still land later; wait on its own
 /// state when a test depends on it.
+///
+/// Call this before a test closes a window, deletes its workspace or quits.
+/// The app puts that off while the store is busy, and tries again on GPUI's
+/// clock, which stands still in tests.
 pub(crate) fn drain_store_worker(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,

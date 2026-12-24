@@ -2,7 +2,9 @@
 //! "Apply to all remaining".
 
 use super::*;
-use crate::view::test_support::{TestBackend, popover_kind, sync_store_snapshot};
+use crate::view::test_support::{
+    TestBackend, drain_store_worker, popover_kind, sync_store_snapshot,
+};
 use gitcomet_core::filesystem::TransferIntent;
 use gitcomet_state::store::AppStore;
 use gpui::{Modifiers, MouseButton};
@@ -22,6 +24,7 @@ fn open_window(
         let _ = window.draw(app);
         window.activate();
     });
+    drain_store_worker(&root, cx);
     (root, cx)
 }
 

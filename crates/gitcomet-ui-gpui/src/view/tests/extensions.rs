@@ -820,6 +820,11 @@ fn retained_panes_bottom_panels_and_overlays_do_not_keep_a_closed_windows_store_
     cx.run_until_parked();
     assert!(!panels.borrow().shown(key).is_empty());
     assert!(overlays.borrow().view(key, 0).is_some());
+    // The app keeps a store that is busy as its window closes.
+    let root = window.root(cx).unwrap();
+    let mut window_cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    test_support::drain_store_worker(&root, &mut window_cx);
+    drop(root);
     window
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
@@ -1406,7 +1411,7 @@ fn running_git_operations_ask_before_the_window_closes(cx: &mut gpui::TestAppCon
             test_support::push_test_state(this, Arc::new(state), cx);
         });
     });
-    test_support::redraw(cx);
+    test_support::drain_store_worker(&view, cx);
     cx.update(|window, app| {
         let window_id = window.window_handle().window_id();
         view.update(app, |this, cx| {

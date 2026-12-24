@@ -639,6 +639,9 @@ fn auto_save_close_waits_only_for_dispatched_writes(cx: &mut gpui::TestAppContex
                 ),
                 true,
             );
+            // Busy with the edit, the store would put the close off.
+            let store = cx.update(|_, app| view.read(app).store.clone());
+            let paused = store.pause_worker_for_test();
             cx.update(|window, app| {
                 view.update(app, |view, cx| {
                     view.diff_renderer.update(cx, |pane, cx| {
@@ -681,6 +684,7 @@ fn auto_save_close_waits_only_for_dispatched_writes(cx: &mut gpui::TestAppContex
                     }
                 });
             });
+            drop(paused);
             if writable {
                 // The queued write lands in the file's own encoding.
                 finish_editor_saves(&view, cx);

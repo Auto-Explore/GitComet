@@ -1279,7 +1279,7 @@ fn confirm_terminal_shutdown_delete_workspace_keeps_the_last_window(cx: &mut gpu
         let _ = window.draw(app);
     });
     cx.update(|_window, app| view.update(app, |view, cx| view.adopt_workspace(workspace, cx)));
-    cx.run_until_parked();
+    test_support::drain_store_worker(&view, cx);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
