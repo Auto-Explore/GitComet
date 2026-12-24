@@ -9,8 +9,8 @@
 
 use super::*;
 pub(in crate::view) use gitcomet_state::session::{
-    CentreSplitMode, DEFAULT_BRANCHES_SECTIONS, DockHalf, DockLayout, DockSide, LayoutPreset,
-    NamedLayouts, PanelId, SectionId, SectionKind, panel_ids, section_ids,
+    DockHalf, DockLayout, DockSide, LayoutPreset, NamedLayouts, PanelId, SectionId, SectionKind,
+    panel_ids, section_ids,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -176,9 +176,9 @@ pub(in crate::view) fn static_section_id(section: &SectionId) -> Option<&'static
 
 /// Every built-in section in catalogue order (matches `builtin_sections`).
 pub(in crate::view) const ALL_SECTIONS: [&str; 11] = [
+    section_ids::WORKTREES,
     section_ids::LOCAL_BRANCHES,
     section_ids::REMOTE_BRANCHES,
-    section_ids::WORKTREES,
     section_ids::SUBMODULES,
     section_ids::ANNEX,
     section_ids::STASHES,
@@ -206,12 +206,11 @@ pub(in crate::view) struct DockSectionDrag {
 /// The pill that follows the pointer during a dock drag.
 pub(in crate::view) struct DockDragPreview {
     pub(in crate::view) title: SharedString,
-    pub(in crate::view) theme: AppTheme,
 }
 
 impl Render for DockDragPreview {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let theme = self.theme;
+        let theme = AppTheme::current(cx);
         let scale = ui_scale::UiScale::current(cx);
         div()
             .px(scale.px(10.0))
@@ -235,7 +234,8 @@ pub(crate) enum DockMenuEntry {
         label: SharedString,
         command: DockCommand,
         checked: bool,
-        disabled: bool,
+        /// Why the command has nothing to do now.
+        disabled_reason: Option<&'static str>,
     },
 }
 
@@ -267,5 +267,15 @@ mod tests {
             assert_eq!(static_section_id(section), Some(id));
         }
         assert_eq!(static_section_id(&SectionId::from("ext:example")), None);
+    }
+
+    /// The factory layout leaves the order to the sidebar's own settings,
+    /// which only works while both start from the same one.
+    #[test]
+    fn the_factory_layout_lists_the_sidebars_sections_in_its_default_order() {
+        assert_eq!(
+            SidebarSection::DEFAULT_ORDER.map(SidebarSection::dock_section),
+            gitcomet_state::session::DEFAULT_BRANCHES_SECTIONS
+        );
     }
 }

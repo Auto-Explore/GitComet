@@ -511,6 +511,7 @@ impl DetailsPaneView {
                 .map(|reason| Self::watch_controls(v, reason, cx)),
             (v.state(names.section).count > 0).then_some(actions),
         );
+        let header = self.dock_movable_header(names.section, names.header_id, header, cx);
         self.status_section_container(names.section, header, cx)
             .flex()
             .flex_col()
@@ -1149,7 +1150,7 @@ impl DetailsPaneView {
         use gitcomet_state::session::section_ids;
         if self.active_repo().is_some_and(RepoState::is_bare) {
             return components::empty_state(
-                self.theme,
+                AppTheme::current(cx),
                 "No working tree in bare mode",
                 "Staging needs a working tree.",
             )
@@ -1218,19 +1219,17 @@ impl DetailsPaneView {
     /// it for its layout menu.
     fn dock_movable_header(
         &self,
-        v: &StatusViewInputs,
+        section: StatusSection,
         header_id: &'static str,
         header: AnyElement,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
         use gitcomet_state::session::{SectionId, section_ids};
-        let section = match header_id {
-            "untracked_header" => section_ids::UNTRACKED,
-            "staged_header" => section_ids::STAGED,
-            _ => section_ids::UNSTAGED,
-        };
-        let section = SectionId::from(section);
-        let theme = v.theme;
+        let section = SectionId::from(match section {
+            StatusSection::CombinedUnstaged | StatusSection::Unstaged => section_ids::UNSTAGED,
+            StatusSection::Untracked => section_ids::UNTRACKED,
+            StatusSection::Staged => section_ids::STAGED,
+        });
         let drag = crate::view::dock::DockSectionDrag {
             title: section.title().to_owned().into(),
             section: section.clone(),
@@ -1239,10 +1238,9 @@ impl DetailsPaneView {
             .id(SharedString::from(format!("dock_change_{header_id}")))
             .w_full()
             .child(header)
-            .on_drag(drag, move |drag, _offset, _window, cx| {
+            .on_drag(drag, |drag, _offset, _window, cx| {
                 cx.new(|_| crate::view::dock::DockDragPreview {
                     title: drag.title.clone(),
-                    theme,
                 })
             })
             .on_pointer_click(

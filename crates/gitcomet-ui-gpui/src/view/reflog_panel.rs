@@ -98,16 +98,15 @@ impl GitCometView {
             .retain(|repo_id, _| active_repo_ids.contains(repo_id));
     }
 
-    /// The bottom panel: the terminal, the reflog panel, extension panels,
-    /// or — when more than one is open for the active repo — a small tab
-    /// switcher above whichever one is selected. Mirrors
-    /// `render_terminal_panel`'s `None` contract, so a repo with none open
-    /// still renders nothing here.
+    /// The bottom panel limited to the tabs `allowed` admits: the terminal,
+    /// the reflog panel, extension panels, or, when more than one is open for
+    /// the active repo, a small tab switcher above whichever one is selected.
+    /// With `fill` it takes the height its parent gives it (a side dock)
+    /// instead of its own.
     ///
-    /// With only the terminal open this returns exactly what
-    /// `render_terminal_panel` would have returned on its own.
-    /// The bottom panel limited to the tabs `allowed` admits. With `fill` it
-    /// takes the height its parent gives it (a side dock) instead of its own.
+    /// Mirrors `render_terminal_panel`'s `None` contract, so a repo with none
+    /// open still renders nothing here, and with only the terminal open this
+    /// returns exactly what `render_terminal_panel` would have returned.
     pub(in crate::view) fn render_bottom_panel_filtered(
         &mut self,
         theme: AppTheme,

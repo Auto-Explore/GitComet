@@ -81,6 +81,14 @@ impl SidebarPaneView {
         true
     }
 
+    /// Asks the extensions again: which of their sections this pane lists
+    /// follows the panel it draws.
+    pub(super) fn forget_contributed_rows(&mut self) {
+        if let Some(contributions) = &mut self.contributions {
+            contributions.repository = None;
+        }
+    }
+
     pub(super) fn awaiting_section_overrides(&self, repo: &RepoState) -> bool {
         self.contributions.as_ref().is_some_and(|c| {
             !c.decorators.is_empty() && c.repository != Some((repo.id, repo.lifetime()))
@@ -94,6 +102,7 @@ impl SidebarPaneView {
     }
 
     fn update_contributed_rows(&mut self, cx: &App) -> bool {
+        let lists_sections = self.dock.draws_branches_panel();
         let Some(providers) = &mut self.contributions else {
             return false;
         };
@@ -126,7 +135,7 @@ impl SidebarPaneView {
         let Some(providers) = &mut self.contributions else {
             return true;
         };
-        for (id, provider) in &providers.providers {
+        for (id, provider) in providers.providers.iter().filter(|_| lists_sections) {
             crate::view::perf::extension_dispatch();
             for section in (provider.sections)(&context, cx) {
                 push_section(&mut providers.sections, id, section);
@@ -208,7 +217,9 @@ impl SidebarPaneView {
             }
             None => builtins.iter().map(|section| section.rail_item()).collect(),
         };
-        items.extend(CollapsedSidebarSection::Files.builtin_item());
+        if self.dock.tabs.files {
+            items.extend(CollapsedSidebarSection::Files.builtin_item());
+        }
         items
     }
 

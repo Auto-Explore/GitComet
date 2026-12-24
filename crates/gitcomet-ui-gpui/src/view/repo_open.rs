@@ -627,6 +627,7 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         let layout = workspace.layout.clone();
+        let dock = layout.dock_layout();
         self.repositories.side_panels.update(cx, |panels, _| {
             panels.restore(layout.side_panels);
         });
@@ -657,7 +658,6 @@ impl GitCometView {
                 cx,
             )
         });
-        let dock = layout.dock_layout();
         if let Some(height) = dock.dock(session::DockSide::Bottom).size {
             self.terminal_panel_height = scale.px(height as f32);
         }

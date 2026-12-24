@@ -685,9 +685,8 @@ pub(super) fn with_diff_actions<E: gpui::InteractiveElement>(
                     cx.stop_propagation();
                     return;
                 }
-                let handled = if this.sidebar_pane.read(cx).contains_focus(window, cx) {
-                    this.sidebar_pane
-                        .update(cx, |pane, cx| pane.open_search(window, cx))
+                let handled = if let Some(pane) = this.focused_sidebar_pane(window, cx) {
+                    pane.update(cx, |pane, cx| pane.open_search(window, cx))
                 } else if this.details_pane.read(cx).contains_focus(window, cx) {
                     this.details_pane
                         .update(cx, |pane, cx| pane.open_review_search(window, cx))

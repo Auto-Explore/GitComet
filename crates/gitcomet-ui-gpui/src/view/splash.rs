@@ -1016,7 +1016,6 @@ impl GitCometView {
             self.dock_hosts.begin_frame();
             self.sync_dock_presence(cx);
             self.sync_dock_section_hosts(cx);
-            self.sync_centre_split(cx);
             if self.active_repo_id().is_some() {
                 self.maybe_show_dock_hint(cx);
             }
@@ -1035,6 +1034,7 @@ impl GitCometView {
             let show_right = zoomed.is_none()
                 && (right_dock.is_some()
                     || (self.details_collapsed && self.dock_has_content(DockSide::Right, cx)));
+            self.dock_present.set_columns_shown(show_left, show_right);
             let bottom_panel = (zoomed.is_none()
                 && !self.dock_layout.dock(DockSide::Bottom).hidden)
                 .then(|| self.render_dock(DockSide::Bottom, false, window, cx))

@@ -57,8 +57,8 @@ impl SidebarPaneView {
 
     /// The preferences a change starts from: the latest published ones,
     /// which this window may not have applied yet.
-    pub(super) fn latest_sidebar_preferences(&self, cx: &App) -> SidebarPreferences {
-        current_sidebar_preferences(cx).unwrap_or_else(|| self.sidebar_preferences.clone())
+    pub(in crate::view) fn latest_sidebar_preferences(&self, cx: &App) -> SidebarPreferences {
+        current_sidebar_preferences(cx).unwrap_or_else(|| self.shared_sidebar_preferences.clone())
     }
 
     pub(in crate::view) fn set_worktree_sort(&self, sort: WorktreeSort, cx: &mut App) {
@@ -75,6 +75,16 @@ impl SidebarPaneView {
         preferences: SidebarPreferences,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.shared_sidebar_preferences = preferences;
+        self.apply_section_preferences(cx);
+    }
+
+    /// Redraws the list when the shared preferences or the sections the dock
+    /// layout gives this pane changed what it shows.
+    pub(super) fn apply_section_preferences(&mut self, cx: &mut gpui::Context<Self>) {
+        let preferences = self
+            .dock
+            .section_preferences(&self.shared_sidebar_preferences);
         if self.sidebar_preferences == preferences {
             return;
         }

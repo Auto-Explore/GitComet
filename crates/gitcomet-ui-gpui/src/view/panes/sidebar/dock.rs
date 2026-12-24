@@ -6,6 +6,7 @@
 //! when the user moves them elsewhere. Each pane is told its share here.
 
 use super::*;
+use crate::view::branch_sidebar::section_order::SectionOrder;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::session::panel_ids;
 
@@ -58,9 +59,12 @@ impl SidebarTabSet {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) struct SidebarDockConfig {
     pub(in crate::view) tabs: SidebarTabSet,
-    /// Header keys of the reference sections the branch list draws, in
-    /// order; `None` draws today's sections in today's order.
+    /// Header keys of the reference sections the branch list draws; `None`
+    /// draws all of them.
     pub(in crate::view) sections: Option<Rc<[&'static str]>>,
+    /// Whether the list follows the order of `sections`, not the one the
+    /// sidebar's settings give every window.
+    pub(in crate::view) own_order: bool,
     /// Whether the tab strip (with its search and locate tools) shows. A
     /// pane that only hosts sections moved into another panel hides it.
     pub(in crate::view) header: bool,
@@ -73,6 +77,7 @@ impl Default for SidebarDockConfig {
         Self {
             tabs: SidebarTabSet::ALL,
             sections: None,
+            own_order: false,
             header: true,
             extension_tabs: true,
         }
@@ -85,9 +90,50 @@ impl SidebarDockConfig {
         Self {
             tabs: SidebarTabSet::only_branches(),
             sections: Some(sections),
+            own_order: true,
             header: false,
             extension_tabs: false,
         }
+    }
+
+    /// Whether the pane draws the Branches panel. Extensions list their
+    /// sections there, not in a panel a few sections were moved into.
+    pub(in crate::view) fn draws_branches_panel(&self) -> bool {
+        self.header && self.tabs.branches
+    }
+
+    /// The sidebar's settings, `shared` by every window, narrowed to the
+    /// sections this pane draws.
+    pub(super) fn section_preferences(&self, shared: &SidebarPreferences) -> SidebarPreferences {
+        let mut preferences = shared.clone();
+        let Some(listed) = self.sections.as_deref() else {
+            return preferences;
+        };
+        let default_order = SidebarSection::DEFAULT_ORDER.map(SidebarSection::storage_key);
+        Arc::make_mut(&mut preferences.hidden_sections).extend(
+            default_order
+                .iter()
+                .filter(|key| !listed.contains(key))
+                .map(|key| (*key).to_owned()),
+        );
+        if self.own_order {
+            // Extension sections keep the places Settings gave them among
+            // the built-in ones.
+            let mut keys = shared.section_order.keys();
+            if keys.is_empty() {
+                keys.extend(default_order.map(str::to_owned));
+            }
+            let mut wanted = listed.iter();
+            for key in &mut keys {
+                if listed.contains(&key.as_str())
+                    && let Some(next) = wanted.next()
+                {
+                    *key = (*next).to_owned();
+                }
+            }
+            preferences.section_order = SectionOrder::from_keys(&keys);
+        }
+        preferences
     }
 }
 
@@ -102,19 +148,14 @@ impl SidebarPaneView {
         if self.dock == config {
             return;
         }
-        if self.dock.sections != config.sections {
-            self.sticky_context = None;
-            self.pending_sidebar_navigation = None;
-            self.sidebar_scroll_animation = None;
+        if self.dock.draws_branches_panel() != config.draws_branches_panel() {
+            self.forget_contributed_rows();
         }
         self.dock = config;
+        self.apply_section_preferences(cx);
         self.dispatch_sidebar_data_request_if_needed(cx);
         cx.emit(SidebarHeaderChanged);
         cx.notify();
-    }
-
-    pub(in crate::view) fn theme(&self) -> AppTheme {
-        self.theme
     }
 
     /// The per-repository collapse and pin state, to seed another pane with.
@@ -145,7 +186,7 @@ impl SidebarPaneView {
     /// Whether the file history tab is the one showing.
     pub(super) fn dock_shows_history(&self, cx: &gpui::App) -> bool {
         self.dock.tabs.history
-            && self.file_history_visible(cx)
+            && self.visible_file_history(cx).is_some()
             && (self.file_history_selected || self.dock.tabs.only_history())
     }
 
@@ -155,10 +196,11 @@ impl SidebarPaneView {
         if self.dock_shows_history(cx) {
             return Some(panel_ids::FILE_HISTORY);
         }
-        if self
-            .extension_tabs
-            .as_ref()
-            .is_some_and(|tabs| tabs.selected.is_some() && tabs.view.is_some())
+        if self.dock.extension_tabs
+            && self
+                .extension_tabs
+                .as_ref()
+                .is_some_and(|tabs| tabs.showing().is_some())
         {
             return None;
         }

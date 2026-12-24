@@ -446,9 +446,11 @@ impl GitCometView {
                 pane.set_date_settings(format, timezone, show_timezone, cx)
             });
         }
-        self.sidebar_pane.update(cx, |pane, cx| {
-            pane.set_date_settings(format, timezone, show_timezone, cx)
-        });
+        for pane in self.sidebar_panes() {
+            pane.update(cx, |pane, cx| {
+                pane.set_date_settings(format, timezone, show_timezone, cx)
+            });
+        }
         self.popover_host.update(cx, |host, cx| {
             host.set_date_time_format(format, cx);
             host.set_timezone(timezone, cx);
@@ -513,8 +515,11 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.sidebar = preference;
         });
-        self.sidebar_pane
-            .update(cx, |pane, cx| pane.set_sidebar_preferences(sidebar, cx));
+        for pane in self.sidebar_panes() {
+            pane.update(cx, |pane, cx| {
+                pane.set_sidebar_preferences(sidebar.clone(), cx)
+            });
+        }
         // Redraws the rail and closes the flyout of a section now hidden.
         self.collapsed_rail_changed(cx);
     }

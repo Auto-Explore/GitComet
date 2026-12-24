@@ -650,13 +650,7 @@ impl Render for MainPaneView {
             history.set_last_window_size(window.viewport_size());
             history.set_history_content_width(width, self.canvas_width.is_some());
         });
-        let content = self.active_content(cx);
-        if content == MainPaneContent::Diff
-            && let Some(split) = self.split_centre(width, window, cx)
-        {
-            return split;
-        }
-        match content {
+        match self.active_content(cx) {
             MainPaneContent::History => self.history_view.clone().into_any_element(),
             MainPaneContent::Diff => self.diff_renderer.clone().into_any_element(),
             MainPaneContent::Split
