@@ -94,8 +94,9 @@ pub use status::StatusEffect;
 pub use message::{
     BranchExistsChoice, CommitSelectMode, ConflictAutosolveMode, ConflictAutosolveStats,
     ConflictBulkChoice, ConflictBulkScope, ConflictRegionChoice, ConflictRegionResolutionUpdate,
-    ContentBytes, InternalMsg, LoadedRemotes, Msg, RepoActionKind, RepoWatchDegradedReason,
-    WatchReport, WatchWarning, WorktreeListRead, WorktreeSaveBaseline, WorktreeSaveOutcome,
+    ContentBytes, InternalMsg, LoadedCommitDetails, LoadedRemotes, Msg, RepoActionKind,
+    RepoWatchDegradedReason, WatchReport, WatchWarning, WorktreeListRead, WorktreeSaveBaseline,
+    WorktreeSaveOutcome,
 };
 pub(crate) use repo_command_kind::SubmodulePushCheck;
 pub(crate) use repo_command_kind::worktree_checkout_label;

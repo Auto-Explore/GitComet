@@ -1979,6 +1979,7 @@ fn commit_reword_blocker_explains_ineligible_commits() {
     // Amending and rebasing both need a working tree.
     let mut bare = rewordable_repo(repo_id, REWORD_HEAD_SHA, "c", false);
     bare.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+    bare.head_commit = Some(reword_commit_id(REWORD_HEAD_SHA));
     assert_eq!(
         blocker(&bare),
         Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE)
@@ -2067,6 +2068,37 @@ fn commit_reword_blocker_explains_ineligible_commits() {
     let mut head_unknown = rewordable_repo(repo_id, REWORD_HEAD_SHA, "c", false);
     head_unknown.status = Loadable::NotLoaded;
     assert_eq!(blocker(&head_unknown), None);
+
+    // Without a rebase, only running operations and the way down from HEAD
+    // still matter.
+    let in_place = |mut repo: gitcomet_state::model::RepoState| {
+        repo.reword.in_place = true;
+        repo
+    };
+    for repo in [
+        rewordable_repo(repo_id, REWORD_OLDER_SHA, "b", true),
+        rewordable_repo(repo_id, REWORD_ROOT_SHA, "a", false),
+        with_extra_parent(rewordable_repo(repo_id, REWORD_OLDER_SHA, "b", false)),
+        unknown,
+        bare.clone(),
+    ] {
+        assert_eq!(blocker(&in_place(repo)), None);
+    }
+    // A conversion drops the request, whatever Git could do.
+    let mut converting = in_place(bare);
+    converting.bare_mode_conversion = gitcomet_state::model::BareModeConversionState::Converting;
+    assert_eq!(
+        blocker(&converting),
+        Some("Wait for bare mode conversion to finish.")
+    );
+    assert_eq!(
+        blocker(&in_place(busy)),
+        Some("Finish the running Git operation to edit this commit's message")
+    );
+    assert_eq!(
+        blocker(&in_place(elsewhere)),
+        Some("Only commits in the current branch's loaded history can be edited")
+    );
 }
 
 /// `rewordable_repo` on branch `main`, tracking `origin/main` with `ahead`
@@ -2239,6 +2271,60 @@ fn reword_of_a_message_the_editor_reshapes_waits_for_an_edit(cx: &mut gpui::Test
         let _ = window.draw(app);
     });
     assert_eq!(submittable(cx), Some(true));
+}
+
+/// A bare repository has no working tree for a rebase, so the commit's menu
+/// offers the edit only where Git needs none.
+#[gpui::test]
+fn a_bare_repository_edits_a_message_only_without_a_rebase(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = gitcomet_state::model::RepoId(65);
+    let bare = |in_place: bool| {
+        let mut repo = rewordable_repo(repo_id, REWORD_OLDER_SHA, "Older subject", false);
+        repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+        repo.head_commit = Some(reword_commit_id(REWORD_HEAD_SHA));
+        repo.reword.in_place = in_place;
+        repo
+    };
+    let edit_refusal = |cx: &mut gpui::VisualTestContext| {
+        let kind = PopoverKind::CommitShaLinkMenu {
+            repo_id,
+            commit_id: reword_commit_id(REWORD_OLDER_SHA),
+            edit_message: true,
+        };
+        let model = cx.update(|_window, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.context_menu_model(&kind, cx))
+        });
+        model
+            .expect("the commit's menu")
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ContextMenuItem::Entry {
+                    label,
+                    disabled_reason,
+                    ..
+                } if label.as_ref() == "Edit commit message" => Some(disabled_reason.clone()),
+                _ => None,
+            })
+            .expect("the edit entry")
+    };
+
+    show_rewordable_commit(cx, &view, bare(false));
+    assert_eq!(
+        edit_refusal(cx).as_deref(),
+        Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE)
+    );
+
+    show_rewordable_commit(cx, &view, bare(true));
+    assert_eq!(edit_refusal(cx), None);
+    open_commit_reword_from_menu(cx);
+    assert_eq!(
+        reword_draft_text(cx, &view).as_deref(),
+        Some("Older subject")
+    );
 }
 
 #[gpui::test]

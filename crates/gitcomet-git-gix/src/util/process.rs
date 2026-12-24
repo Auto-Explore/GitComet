@@ -128,6 +128,7 @@ pub(super) fn command_may_require_auth(cmd: &Command) -> bool {
                 | "tag"
                 | "merge"
                 | "rebase"
+                | "history"
                 | "cherry-pick"
                 | "revert"
                 | "am"

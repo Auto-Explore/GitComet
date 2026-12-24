@@ -1020,7 +1020,8 @@ fn an_extension_reveal_resolved_after_the_tab_switch_is_one_visit(cx: &mut gpui:
                 committed_at_unix: 0,
                 parent_ids: vec![],
                 files: vec![],
-            }),
+            }
+            .into()),
         }),
     );
     let resolved = assert_history(&view, cx, 2, Some(full));

@@ -8,13 +8,13 @@ use crate::model::{
     PendingFileBrowserReopen, RangeSelection, RepoId, RepoState, SelectedWorkingTree,
     SidebarDataRequest, SidebarMode, WorktreeDirtyScope,
 };
-use crate::msg::{CommitSelectMode, Effect, WorktreeListRead};
+use crate::msg::{CommitSelectMode, Effect, LoadedCommitDetails, WorktreeListRead};
 use crate::msg::{ReferenceEffect, RepoCommandEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{
-    Branch, Commit, CommitDetails, CommitId, CommitSignature, FileEntry, FileSource,
-    FileStatusKind, RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag,
-    RepoStatus, Submodule, Tag, UpstreamDivergence, Worktree, empty_tree_id_like, is_empty_tree_id,
+    Branch, Commit, CommitId, CommitSignature, FileEntry, FileSource, FileStatusKind,
+    RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag, RepoStatus,
+    Submodule, Tag, UpstreamDivergence, Worktree, empty_tree_id_like, is_empty_tree_id,
 };
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{InteractiveRebaseAction, InteractiveRebaseEntry};
@@ -3233,7 +3233,7 @@ pub(super) fn commit_reveal_resolved(
     state: &mut AppState,
     repo_id: RepoId,
     reference: CommitId,
-    result: std::result::Result<CommitDetails, Error>,
+    result: std::result::Result<LoadedCommitDetails, Error>,
 ) -> Vec<Effect> {
     let signature_formats = if state.active_repo == Some(repo_id) {
         state.signature_verification_formats()
@@ -3248,8 +3248,8 @@ pub(super) fn commit_reveal_resolved(
         return Vec::new();
     }
 
-    let details = match result {
-        Ok(details) => details,
+    let loaded = match result {
+        Ok(loaded) => loaded,
         Err(e) => {
             repo_state.set_reveal_target(None);
             push_notification(
@@ -3264,9 +3264,9 @@ pub(super) fn commit_reveal_resolved(
 
     // Publish the details before selecting: the selection path then sees them
     // already loaded and does not ask git for the same commit twice.
-    let commit_id = details.id.clone();
+    let commit_id = loaded.details.id.clone();
     repo_state.set_reveal_target(Some(commit_id.clone()));
-    repo_state.set_commit_details(Loadable::Ready(Arc::new(details)));
+    publish_commit_details(repo_state, loaded);
     let signature_effect = super::util::verify_commit_signatures_effect(
         signature_formats,
         repo_state,
@@ -3278,12 +3278,17 @@ pub(super) fn commit_reveal_resolved(
     effects
 }
 
+fn publish_commit_details(repo_state: &mut RepoState, loaded: LoadedCommitDetails) {
+    repo_state.reword.in_place = loaded.reword_in_place;
+    repo_state.set_commit_details(Loadable::Ready(Arc::new(loaded.details)));
+}
+
 pub(super) fn commit_details_loaded(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
     commit_id: CommitId,
-    result: std::result::Result<CommitDetails, Error>,
+    result: std::result::Result<LoadedCommitDetails, Error>,
 ) -> Vec<Effect> {
     let signature_formats = if state.active_repo == Some(repo_id) {
         state.signature_verification_formats()
@@ -3297,11 +3302,13 @@ pub(super) fn commit_details_loaded(
         let previous_plan = selected_target
             .as_ref()
             .map(|target| selected_diff_load_plan(inputs, repo_state, target));
-        let value = match result {
-            Ok(v) => Loadable::Ready(Arc::new(v)),
-            Err(e) => error_loadable(inputs, repo_state, &e),
-        };
-        repo_state.set_commit_details(value);
+        match result {
+            Ok(loaded) => publish_commit_details(repo_state, loaded),
+            Err(e) => {
+                let error = error_loadable(inputs, repo_state, &e);
+                repo_state.set_commit_details(error);
+            }
+        }
         super::diff_selection::resume_restored_stream(inputs, repo_state);
         let session_effects = super::diff_session::record_one_sided_sides(repo_state);
 

@@ -1,6 +1,7 @@
 //! End-to-end coverage for session reuse of an SSH signing-key passphrase.
 
 use crate::git_cli::{git_stdout, run_git};
+use crate::squash::rewrite_by_rebase;
 use gitcomet_core::auth::{
     AuthOutcome, GitAuthKind, SSH_PASSPHRASE_PROMPT_MARKER, StagedGitAuth,
     clear_session_passphrase, clear_staged_git_auth, load_session_passphrases,
@@ -8,7 +9,10 @@ use gitcomet_core::auth::{
 };
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::ErrorKind;
-use gitcomet_core::services::{GitBackend, GitRepository, SequencerState};
+use gitcomet_core::process::GitVersion;
+use gitcomet_core::services::{
+    CancellationToken, GitBackend, GitRepository, InteractiveRebaseAction, SequencerState,
+};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::Path;
@@ -60,6 +64,19 @@ fn init_signing_repo(dir: &Path) -> std::path::PathBuf {
     run_git(&repo, &["config", "commit.gpgsign", "true"]);
     fs::write(repo.join("file.txt"), "contents").expect("write file");
     run_git(&repo, &["add", "."]);
+    repo
+}
+
+/// Four unsigned commits in a repository that signs the ones made from now on.
+fn init_unsigned_history(dir: &Path) -> std::path::PathBuf {
+    let repo = init_signing_repo(dir);
+    for subject in ["Base", "Second", "Target", "Descendant"] {
+        fs::write(repo.join("file.txt"), subject).unwrap();
+        run_git(
+            &repo,
+            &["-c", "commit.gpgsign=false", "commit", "-am", subject],
+        );
+    }
     repo
 }
 
@@ -518,6 +535,7 @@ fn reword_signing_continuation_keeps_its_target_through_repeated_failures() {
     clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_signing_repo(dir.path());
+    rewrite_by_rebase(&repo);
     run_git(
         &repo,
         &["-c", "commit.gpgsign=false", "commit", "-m", "Base"],
@@ -672,6 +690,7 @@ fn reword_continue_keeps_a_later_signing_challenge_after_making_progress() {
     clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_signing_repo(dir.path());
+    rewrite_by_rebase(&repo);
     run_git(
         &repo,
         &["-c", "commit.gpgsign=false", "commit", "-m", "Base"],
@@ -770,4 +789,116 @@ fn reword_continue_keeps_a_later_signing_challenge_after_making_progress() {
         "Descendant"
     );
     clear_session_passphrase();
+}
+
+/// `git history` signs every commit before it moves the branch: without the
+/// passphrase there is nothing to resume, and the retry starts over.
+#[test]
+fn reword_in_place_starts_over_with_the_signing_passphrase() {
+    if !ssh_signing_available() {
+        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+        return;
+    }
+    if !crate::git_is_at_least(GitVersion::HISTORY_SQUASH) {
+        return;
+    }
+    let _auth_guard = auth_test_lock();
+    test_git_env::ensure_initialized();
+    clear_staged_git_auth();
+    clear_session_passphrase();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_unsigned_history(dir.path());
+    let target = CommitId(git_stdout(&repo, &["rev-parse", "HEAD^"]).into());
+    let head = git_stdout(&repo, &["rev-parse", "HEAD"]);
+    fs::write(repo.join("file.txt"), "unstaged\n").unwrap();
+
+    let backend = open(&repo);
+    assert!(backend.can_reword_in_place(&target));
+    let error = backend
+        .reword_commit_with_output(&target, "Signed target")
+        .unwrap_err();
+    let ErrorKind::Git(failure) = error.kind() else {
+        panic!("expected a signing failure: {error}");
+    };
+    assert!(matches!(
+        failure.auth_outcome(),
+        Some(AuthOutcome::NeedsInput(_))
+    ));
+    assert!(
+        !backend
+            .reword_commit_in_progress(&target, "Signed target")
+            .unwrap()
+    );
+    assert_eq!(git_stdout(&repo, &["rev-parse", "HEAD"]), head);
+
+    stage_git_auth_for_current_thread(StagedGitAuth {
+        challenge: None,
+        kind: GitAuthKind::Passphrase,
+        username: None,
+        secret: PASSPHRASE.into(),
+    });
+    let outcome = backend
+        .reword_commit_with_output(&target, "Signed target")
+        .unwrap();
+    clear_staged_git_auth();
+    clear_session_passphrase();
+    assert_eq!(
+        outcome.rewritten_id,
+        Some(CommitId(git_stdout(&repo, &["rev-parse", "HEAD^"]).into()))
+    );
+    assert_eq!(
+        git_stdout(&repo, &["log", "--format=%s"]),
+        "Descendant\nSigned target\nSecond\nBase"
+    );
+    for revision in ["HEAD", "HEAD^"] {
+        assert!(git_stdout(&repo, &["cat-file", "-p", revision]).contains("gpgsig"));
+    }
+    assert_eq!(
+        fs::read_to_string(repo.join("file.txt")).unwrap(),
+        "unstaged\n"
+    );
+}
+
+/// The prompt's retry continues a paused rebase, so a squash without the
+/// passphrase has to leave one.
+#[test]
+fn squash_without_the_signing_passphrase_pauses_a_rebase() {
+    if !ssh_signing_available() {
+        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+        return;
+    }
+    if !crate::git_is_at_least(GitVersion::HISTORY_SQUASH) {
+        return;
+    }
+    let _auth_guard = auth_test_lock();
+    test_git_env::ensure_initialized();
+    clear_staged_git_auth();
+    clear_session_passphrase();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_unsigned_history(dir.path());
+    let base = git_stdout(&repo, &["rev-parse", "HEAD~3"]);
+    let head = git_stdout(&repo, &["rev-parse", "HEAD"]);
+    let backend = open(&repo);
+    let mut entries = backend.list_commits_for_interactive_rebase(&base).unwrap();
+    entries[0].action = InteractiveRebaseAction::Reword;
+    entries[0].new_message = Some("Squashed".into());
+    entries[1].action = InteractiveRebaseAction::Fixup;
+
+    let error = backend
+        .interactive_rebase_with_output(&base, &entries)
+        .unwrap_err();
+    let ErrorKind::Git(failure) = error.kind() else {
+        panic!("expected a signing failure: {error}");
+    };
+    assert!(matches!(
+        failure.auth_outcome(),
+        Some(AuthOutcome::NeedsInput(_))
+    ));
+    assert!(
+        backend
+            .rebase_in_progress(&CancellationToken::new())
+            .unwrap()
+    );
+    backend.rebase_abort_with_output().unwrap();
+    assert_eq!(git_stdout(&repo, &["rev-parse", "HEAD"]), head);
 }

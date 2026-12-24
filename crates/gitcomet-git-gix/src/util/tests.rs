@@ -1232,6 +1232,7 @@ fn command_may_require_auth_covers_ssh_signing_commands() {
         vec!["tag", "-s", "v1", "HEAD"],
         vec!["merge", "--no-ff", "topic"],
         vec!["rebase", "--continue"],
+        vec!["history", "reword", "abc123"],
         vec!["cherry-pick", "abc123"],
         vec!["revert", "--no-edit", "abc123"],
         vec!["revert", "--continue"],

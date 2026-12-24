@@ -3,6 +3,7 @@
 use super::*;
 use gitcomet_core::domain::{CommitDetails, FileStatusKind};
 use gitcomet_core::squash::FirstParentPosition;
+use gitcomet_state::model::BareModeConversionState;
 
 /// Whether and how the shown commit's message can be edited, worked out
 /// once per render.
@@ -16,18 +17,23 @@ pub(in crate::view) struct CommitRewordAvailability {
     pub(in crate::view) published_on: Option<String>,
 }
 
-/// HEAD is amended in place, merge or not. An older commit is reworded by a
-/// rebase that replays its descendants, so it must sit on HEAD's linear
-/// first-parent history with a clean worktree.
+/// HEAD is amended, merge or not. An older commit must sit on HEAD's linear
+/// first-parent history, whose commits are replayed on top of it. Where that
+/// takes a rebase, it also needs a clean worktree and a single parent.
 pub(in crate::view) fn commit_reword_availability(
     repo: &RepoState,
     details: &CommitDetails,
 ) -> CommitRewordAvailability {
-    // The reducer refuses a bare repository's reword before recording the
-    // request, which would leave the submitted editor waiting.
-    if repo.is_bare() {
+    // The reducer drops what arrives during a bare-mode conversion before
+    // recording the request, which would leave the submitted editor waiting.
+    // A bare repository has no working tree for a rebase.
+    let converting = matches!(
+        repo.bare_mode_conversion,
+        BareModeConversionState::Converting | BareModeConversionState::Reopening
+    );
+    if converting || (repo.is_bare() && !repo.reword.in_place) {
         return CommitRewordAvailability {
-            blocker: Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE),
+            blocker: repo.worktree_unavailable_reason(),
             published_on: None,
         };
     }
@@ -40,6 +46,7 @@ pub(in crate::view) fn commit_reword_availability(
     let position = repo.first_parent_position_from_head(&details.id);
     let blocker = match position {
         FirstParentPosition::Linear { distance: 0 } => None,
+        FirstParentPosition::Linear { .. } if repo.reword.in_place => None,
         _ if details.parent_ids.len() > 1 => {
             Some("A merge commit's message can only be edited while it is HEAD")
         }

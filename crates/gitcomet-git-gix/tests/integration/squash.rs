@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-fn init_repo(repo: &Path) {
+pub(crate) fn init_repo(repo: &Path) {
     fs::create_dir_all(repo).expect("create repo directory");
     run_git(repo, &["init"]);
     append_config(
@@ -22,7 +22,7 @@ fn init_repo(repo: &Path) {
     );
 }
 
-fn commit_file(repo: &Path, name: &str, content: &str, message: &str) {
+pub(crate) fn commit_file(repo: &Path, name: &str, content: &str, message: &str) {
     commit_file_with_env(repo, name, content, message, &[]);
 }
 
@@ -42,7 +42,7 @@ fn commit_file_with_env(
     );
 }
 
-fn rev_parse(repo: &Path, spec: &str) -> String {
+pub(crate) fn rev_parse(repo: &Path, spec: &str) -> String {
     git_stdout(repo, &["rev-parse", spec])
 }
 
@@ -55,16 +55,22 @@ fn git_path(repo: &Path, path: &str) -> PathBuf {
     }
 }
 
-fn commit_id(sha: &str) -> CommitId {
+pub(crate) fn commit_id(sha: &str) -> CommitId {
     CommitId(sha.into())
 }
 
-fn open_backend(repo: &Path) -> Arc<dyn GitRepository> {
+pub(crate) fn open_backend(repo: &Path) -> Arc<dyn GitRepository> {
     GixBackend.open(repo).expect("open repository")
 }
 
+/// Keeps rewrites in `repo` a rebase, whichever Git another test in this
+/// process has found: `git history` can't copy notes.
+pub(crate) fn rewrite_by_rebase(repo: &Path) {
+    append_config(repo, &[("notes.rewriteRef", "refs/notes/commits")]);
+}
+
 /// root <- a <- b <- c <- d(HEAD); returns (root, a, b, c, d) shas.
-fn linear_repo(repo: &Path) -> (String, String, String, String, String) {
+pub(crate) fn linear_repo(repo: &Path) -> (String, String, String, String, String) {
     init_repo(repo);
     commit_file(repo, "file.txt", "root\n", "Root commit");
     let root = rev_parse(repo, "HEAD");
@@ -1388,6 +1394,7 @@ fn reword_refuses_older_commits_it_cannot_replay_linearly() {
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path().join("repo");
     init_repo(&repo);
+    rewrite_by_rebase(&repo);
     commit_file(&repo, "base.txt", "base\n", "Base");
     let base = rev_parse(&repo, "HEAD");
     run_git(&repo, &["checkout", "-b", "feature"]);
@@ -1443,6 +1450,7 @@ fn reword_refuses_older_commits_it_cannot_replay_linearly() {
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path().join("repo");
     init_repo(&repo);
+    rewrite_by_rebase(&repo);
     commit_file(&repo, "file.txt", "root\n", "Root");
     let root = rev_parse(&repo, "HEAD");
     run_git(&repo, &["checkout", "-b", "side"]);
@@ -1564,7 +1572,7 @@ fn reword_rolls_back_when_a_hook_rejects_an_older_commits_message() {
     );
 }
 
-fn write_reword_hook(repo: &Path, name: &str, script: &str) {
+pub(crate) fn write_reword_hook(repo: &Path, name: &str, script: &str) {
     let path = git_path(repo, &format!("hooks/{name}"));
     gitcomet_core::test_support::script::write_executable(&path, script);
 }

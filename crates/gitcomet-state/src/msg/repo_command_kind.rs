@@ -482,6 +482,10 @@ impl RepoCommandKind {
             | Self::DeleteRemoteBranch { .. }
             | Self::DeleteRemoteBranches { .. }
             | Self::SquashCommits { .. }
+            | Self::RewordCommit {
+                rebase_paused: false,
+                ..
+            }
             | Self::CreateTag { .. }
             | Self::DeleteTag { .. }
             | Self::PushTag { .. }
@@ -507,7 +511,10 @@ impl RepoCommandKind {
             | Self::RebaseContinue
             | Self::RebaseAbort
             | Self::InteractiveRebase { .. }
-            | Self::RewordCommit { .. }
+            | Self::RewordCommit {
+                rebase_paused: true,
+                ..
+            }
             | Self::InteractiveCherryPick { .. }
             | Self::CherryPick { .. }
             | Self::Revert { .. }

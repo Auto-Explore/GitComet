@@ -1251,7 +1251,7 @@ pub(super) fn schedule_resolve_commit_for_reveal(
             Msg::Internal(crate::msg::InternalMsg::CommitRevealResolved {
                 repo_id,
                 reference: reference.clone(),
-                result: repo.commit_details(&reference),
+                result: super::commit_details::load(repo.as_ref(), &reference),
             }),
         );
     });
