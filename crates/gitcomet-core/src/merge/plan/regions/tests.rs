@@ -308,3 +308,32 @@ fn timing_plan_of_large_files() {
         );
     }
 }
+
+#[test]
+fn differing_line_ranges_leave_out_the_lines_both_texts_have() {
+    let ranges = |left: &str, right: &str| differing_line_ranges(left.lines(), right.lines());
+    assert_eq!(ranges("", ""), []);
+    assert_eq!(ranges("a\nb\n", "a\nb"), []);
+    assert_eq!(ranges("", "a\nb\n"), [(0..0, 0..2)]);
+    assert_eq!(
+        ranges("a\nb\nc\nd\ne\n", "b\nc\nx\ny\ne\nf\n"),
+        [(0..1, 0..0), (3..4, 2..4), (5..5, 5..6)]
+    );
+
+    for seed in 0..200 {
+        let inputs = inputs(300, 9, seed);
+        let left: Vec<_> = inputs.base.lines().collect();
+        let right: Vec<_> = inputs.local.lines().collect();
+        let mut done = (0, 0);
+        let end = (left.len()..left.len(), right.len()..right.len());
+        let ranges = differing_line_ranges(left.iter().copied(), right.iter().copied());
+        for (left_range, right_range) in ranges.into_iter().chain([end]) {
+            assert_eq!(
+                left[done.0..left_range.start],
+                right[done.1..right_range.start],
+                "seed {seed}"
+            );
+            done = (left_range.end, right_range.end);
+        }
+    }
+}

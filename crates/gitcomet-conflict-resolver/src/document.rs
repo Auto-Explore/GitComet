@@ -1,0 +1,541 @@
+//! The merge of one file as it is edited: every change between the inputs,
+//! what was decided about it, and where its text is in the result.
+//!
+//! The result itself lives in an editor. This model only keeps how many bytes
+//! every change and the unchanged text between two of them take there, so that
+//! typing anywhere moves the changes along, and a decision becomes one edit.
+//!
+//! An undecided conflict shows its base text. Everything else follows from the
+//! sides that were applied, unless the text was typed or merged from both.
+
+mod adopt;
+mod build;
+mod decide;
+mod edit;
+mod inputs;
+mod output;
+
+pub use decide::{MergeAction, MergeEdit};
+pub use inputs::{InputText, MergeInputs};
+
+use gitcomet_core::conflict_session::AutosolveRule;
+use gitcomet_text::rope::{Point, Rope};
+use gpui_sum_tree::{Bias, ContextLessSummary, Dimension, Dimensions, Item, SumTree};
+use std::ops::Range;
+use std::sync::Arc;
+
+/// A side that takes part in the merge.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MergeSide {
+    Local,
+    Remote,
+}
+
+impl MergeSide {
+    pub const ALL: [Self; 2] = [Self::Local, Self::Remote];
+
+    pub fn other(self) -> Self {
+        match self {
+            Self::Local => Self::Remote,
+            Self::Remote => Self::Local,
+        }
+    }
+}
+
+/// A text the merge reads.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MergeInput {
+    Base,
+    Local,
+    Remote,
+}
+
+impl From<MergeSide> for MergeInput {
+    fn from(side: MergeSide) -> Self {
+        match side {
+            MergeSide::Local => Self::Local,
+            MergeSide::Remote => Self::Remote,
+        }
+    }
+}
+
+/// Who changed the base text.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ChangeOrigin {
+    Local,
+    Remote,
+    /// Both sides, in the same way.
+    Both,
+    /// Both sides, in different ways.
+    Conflict,
+}
+
+impl ChangeOrigin {
+    pub fn includes(self, side: MergeSide) -> bool {
+        match self {
+            Self::Local => side == MergeSide::Local,
+            Self::Remote => side == MergeSide::Remote,
+            Self::Both | Self::Conflict => true,
+        }
+    }
+}
+
+/// What a change did to the base text.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Removed,
+}
+
+/// One stretch where the inputs differ, as line ranges of each.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MergeChange {
+    pub origin: ChangeOrigin,
+    pub base: Range<usize>,
+    pub local: Range<usize>,
+    pub remote: Range<usize>,
+    /// The sides of this conflict only differ in whitespace.
+    pub whitespace_only: bool,
+}
+
+impl MergeChange {
+    pub fn is_conflict(&self) -> bool {
+        self.origin == ChangeOrigin::Conflict
+    }
+
+    pub fn lines(&self, input: MergeInput) -> &Range<usize> {
+        match input {
+            MergeInput::Base => &self.base,
+            MergeInput::Local => &self.local,
+            MergeInput::Remote => &self.remote,
+        }
+    }
+
+    pub fn kind(&self) -> ChangeKind {
+        let removed = MergeSide::ALL
+            .into_iter()
+            .filter(|&side| self.origin.includes(side))
+            .all(|side| self.lines(side.into()).is_empty());
+        if self.base.is_empty() {
+            ChangeKind::Added
+        } else if removed {
+            ChangeKind::Removed
+        } else {
+            ChangeKind::Modified
+        }
+    }
+
+    /// Append the text a decision gives this change, which is the base text
+    /// until a side is applied.
+    fn push_text(&self, decision: &ChangeDecision, inputs: &MergeInputs, out: &mut String) {
+        let mut sides = decision.applied().peekable();
+        if sides.peek().is_none() {
+            inputs.push_lines(MergeInput::Base, &self.base, out);
+        }
+        // Sides that agree say the same thing once.
+        let count = if self.is_conflict() { 2 } else { 1 };
+        for side in sides.take(count) {
+            inputs.push_lines(side.into(), self.lines(side.into()), out);
+        }
+    }
+}
+
+/// How much two ranges have in common.
+fn overlap(a: &Range<usize>, b: &Range<usize>) -> usize {
+    a.end.min(b.end).saturating_sub(a.start.max(b.start))
+}
+
+/// The newline `text` ends with, or nothing.
+fn trailing_newline(text: &str) -> &str {
+    let content = text.strip_suffix('\n').unwrap_or(text);
+    let content = if content.len() < text.len() {
+        content.strip_suffix('\r').unwrap_or(content)
+    } else {
+        content
+    };
+    &text[content.len()..]
+}
+
+/// Grow or shrink the last piece of text `records` place: the last change with
+/// text, or the unchanged text before a change if that comes later.
+fn resize_last_piece(records: &mut [ChangeRecord], grow: usize, shrink: usize) -> bool {
+    for record in records.iter_mut().rev() {
+        for piece in [&mut record.len, &mut record.gap] {
+            if *piece > 0 {
+                *piece = (*piece + grow).saturating_sub(shrink);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// What was decided about one side of a change.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SideState {
+    #[default]
+    Open,
+    Applied,
+    /// Handled without using it. Also a side that did not change the base.
+    Ignored,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ChangeDecision {
+    pub local: SideState,
+    pub remote: SideState,
+    /// The remote text comes first when both sides are applied.
+    pub remote_first: bool,
+    /// The text was typed, or merged from both sides, so the applied sides no
+    /// longer say what it is.
+    pub edited: bool,
+    /// The rule that made this decision, when it was not the user.
+    pub rule: Option<AutosolveRule>,
+}
+
+impl ChangeDecision {
+    pub fn side(&self, side: MergeSide) -> SideState {
+        match side {
+            MergeSide::Local => self.local,
+            MergeSide::Remote => self.remote,
+        }
+    }
+
+    fn set_side(&mut self, side: MergeSide, state: SideState) {
+        match side {
+            MergeSide::Local => self.local = state,
+            MergeSide::Remote => self.remote = state,
+        }
+    }
+
+    /// Nothing is left to decide.
+    pub fn is_resolved(&self) -> bool {
+        self.edited || (self.local != SideState::Open && self.remote != SideState::Open)
+    }
+
+    /// The applied sides, in the order of their texts.
+    pub fn applied(&self) -> impl Iterator<Item = MergeSide> + use<> {
+        let decision = *self;
+        let order = if self.remote_first {
+            [MergeSide::Remote, MergeSide::Local]
+        } else {
+            [MergeSide::Local, MergeSide::Remote]
+        };
+        order
+            .into_iter()
+            .filter(move |&side| decision.side(side) == SideState::Applied)
+    }
+}
+
+/// How much of the result one change takes, and what was decided about it.
+#[derive(Clone, Debug, PartialEq)]
+struct ChangeRecord {
+    /// Bytes of unchanged text between the change before and this one.
+    gap: usize,
+    /// Bytes of the change's own text.
+    len: usize,
+    decision: ChangeDecision,
+    is_conflict: bool,
+}
+
+impl ChangeRecord {
+    fn is_open_conflict(&self) -> bool {
+        self.is_conflict && !self.decision.is_resolved()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct RecordSummary {
+    count: usize,
+    bytes: usize,
+    open_conflicts: usize,
+    applied: usize,
+}
+
+impl Item for ChangeRecord {
+    type Summary = RecordSummary;
+
+    fn summary(&self, _: ()) -> RecordSummary {
+        RecordSummary {
+            count: 1,
+            bytes: self.gap + self.len,
+            open_conflicts: usize::from(self.is_open_conflict()),
+            applied: usize::from(!self.is_conflict && self.decision.applied().next().is_some()),
+        }
+    }
+}
+
+impl ContextLessSummary for RecordSummary {
+    fn zero() -> Self {
+        Self::default()
+    }
+
+    fn add_summary(&mut self, other: &Self) {
+        self.count += other.count;
+        self.bytes += other.bytes;
+        self.open_conflicts += other.open_conflicts;
+        self.applied += other.applied;
+    }
+}
+
+macro_rules! record_dimension {
+    ($(#[$doc:meta])* $name:ident, $field:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+        struct $name(usize);
+
+        impl Dimension<'_, RecordSummary> for $name {
+            fn zero(_: ()) -> Self {
+                Self::default()
+            }
+
+            fn add_summary(&mut self, summary: &RecordSummary, _: ()) {
+                self.0 += summary.$field;
+            }
+        }
+    };
+}
+
+record_dimension!(
+    /// Changes before a position.
+    ChangeCount,
+    count
+);
+record_dimension!(
+    /// Bytes of the result before a position.
+    ResultBytes,
+    bytes
+);
+record_dimension!(
+    /// Undecided conflicts before a position.
+    OpenConflictCount,
+    open_conflicts
+);
+
+/// The changes and decisions at one moment. Cheap to keep, so undo stores one
+/// beside every text it can go back to.
+#[derive(Clone, Debug)]
+pub struct MergeState {
+    changes: Arc<[MergeChange]>,
+    records: SumTree<ChangeRecord>,
+    /// Bytes in the whole result.
+    len: usize,
+}
+
+impl MergeState {
+    fn new(changes: Vec<MergeChange>, records: Vec<ChangeRecord>, len: usize) -> Self {
+        debug_assert_eq!(changes.len(), records.len());
+        Self {
+            changes: changes.into(),
+            records: SumTree::from_iter(records, ()),
+            len,
+        }
+    }
+
+    /// The record of a change, and the bytes before it and its gap.
+    fn record(&self, index: usize) -> Option<(usize, &ChangeRecord)> {
+        let mut cursor = self
+            .records
+            .cursor::<Dimensions<ChangeCount, ResultBytes>>(());
+        cursor.seek(&ChangeCount(index), Bias::Right);
+        cursor
+            .item()
+            .map(|record| (cursor.start().1.0, record))
+            .filter(|_| index < self.changes.len())
+    }
+
+    /// Replace the records of `indices`.
+    fn splice(&mut self, indices: Range<usize>, records: impl IntoIterator<Item = ChangeRecord>) {
+        let mut cursor = self.records.cursor::<ChangeCount>(());
+        let mut spliced = cursor.slice(&ChangeCount(indices.start), Bias::Right);
+        spliced.extend(records, ());
+        cursor.seek(&ChangeCount(indices.end), Bias::Right);
+        spliced.append(cursor.suffix(), ());
+        drop(cursor);
+        self.records = spliced;
+    }
+
+    fn records_in(&self, indices: Range<usize>) -> Vec<ChangeRecord> {
+        let mut cursor = self.records.cursor::<ChangeCount>(());
+        cursor.seek(&ChangeCount(indices.start), Bias::Right);
+        cursor.take(indices.len()).cloned().collect()
+    }
+}
+
+/// The merge of one file; see the module documentation.
+#[derive(Clone, Debug)]
+pub struct MergeDocument {
+    inputs: Arc<MergeInputs>,
+    state: MergeState,
+}
+
+impl MergeDocument {
+    pub fn inputs(&self) -> &Arc<MergeInputs> {
+        &self.inputs
+    }
+
+    /// The decisions as they are now, to [`Self::restore`] later.
+    pub fn state(&self) -> &MergeState {
+        &self.state
+    }
+
+    /// Go back to an earlier state of this document, whose text the result has
+    /// again.
+    pub fn restore(&mut self, state: MergeState) {
+        self.state = state;
+    }
+
+    pub fn changes(&self) -> &Arc<[MergeChange]> {
+        &self.state.changes
+    }
+
+    pub fn change(&self, index: usize) -> Option<&MergeChange> {
+        self.state.changes.get(index)
+    }
+
+    pub fn decision(&self, index: usize) -> Option<ChangeDecision> {
+        self.state.record(index).map(|(_, record)| record.decision)
+    }
+
+    pub fn is_open_conflict(&self, index: usize) -> bool {
+        self.state
+            .record(index)
+            .is_some_and(|(_, record)| record.is_open_conflict())
+    }
+
+    /// The bytes of the result this document describes.
+    pub fn result_len(&self) -> usize {
+        self.state.len
+    }
+
+    /// The bytes of a change in the result.
+    pub fn result_range(&self, index: usize) -> Option<Range<usize>> {
+        let (before, record) = self.state.record(index)?;
+        let start = before + record.gap;
+        Some(start..start + record.len)
+    }
+
+    /// The lines of a change in the result. Empty, above the line it stands
+    /// before, for a change without text.
+    pub fn result_lines(&self, index: usize, result: &Rope) -> Option<Range<usize>> {
+        let range = self.result_range(index)?;
+        let start = result.offset_to_point(range.start);
+        // Only the end of a text without a final newline is inside a line.
+        let row = |point: Point| point.row as usize + usize::from(point.column > 0);
+        if range.is_empty() {
+            return Some(row(start)..row(start));
+        }
+        Some(start.row as usize..row(result.offset_to_point(range.end)))
+    }
+
+    /// The changes with text in `range` of the result, or without any text but
+    /// placed in or beside it.
+    pub fn changes_in_result(&self, range: Range<usize>) -> Range<usize> {
+        let mut cursor = self
+            .state
+            .records
+            .cursor::<Dimensions<ResultBytes, ChangeCount>>(());
+        cursor.seek(&ResultBytes(range.start), Bias::Left);
+        // This change may end where the range starts.
+        if let Some(record) = cursor.item()
+            && record.len > 0
+            && cursor.end().0.0 == range.start
+        {
+            cursor.next();
+        }
+        let first = cursor.start().1.0;
+        let mut end = first;
+        while let Some(record) = cursor.item()
+            && {
+                let start = cursor.start().0.0 + record.gap;
+                start < range.end || (start == range.end && record.len == 0)
+            }
+        {
+            end += 1;
+            cursor.next();
+        }
+        first..end
+    }
+
+    /// The changes with lines in `lines` of an input, or without any but placed
+    /// in or beside them.
+    pub fn changes_in_lines(&self, input: MergeInput, lines: &Range<usize>) -> Range<usize> {
+        let changes = &self.state.changes;
+        let first = changes.partition_point(|change| {
+            let own = change.lines(input);
+            own.end < lines.start || (own.end == lines.start && !own.is_empty())
+        });
+        let count = changes[first..].partition_point(|change| {
+            let own = change.lines(input);
+            own.start < lines.end || (own.start == lines.end && own.is_empty())
+        });
+        first..first + count
+    }
+
+    pub fn conflict_count(&self) -> usize {
+        self.state
+            .changes
+            .iter()
+            .filter(|change| change.is_conflict())
+            .count()
+    }
+
+    pub fn open_conflict_count(&self) -> usize {
+        self.state.records.summary().open_conflicts
+    }
+
+    /// Changes only one side made, or both in the same way, that are in the
+    /// result.
+    pub fn applied_change_count(&self) -> usize {
+        self.state.records.summary().applied
+    }
+
+    /// How many undecided conflicts come before a change.
+    pub fn open_conflicts_before(&self, index: usize) -> usize {
+        let mut cursor = self
+            .state
+            .records
+            .cursor::<Dimensions<ChangeCount, OpenConflictCount>>(());
+        cursor.seek(&ChangeCount(index), Bias::Right);
+        cursor.start().1.0
+    }
+
+    /// The undecided conflict with `position` others before it.
+    pub fn open_conflict(&self, position: usize) -> Option<usize> {
+        let mut cursor = self
+            .state
+            .records
+            .cursor::<Dimensions<OpenConflictCount, ChangeCount>>(());
+        cursor.seek(&OpenConflictCount(position), Bias::Right);
+        cursor.item().map(|_| cursor.start().1.0)
+    }
+
+    pub fn next_open_conflict(&self, after: Option<usize>) -> Option<usize> {
+        self.open_conflict(after.map_or(0, |index| self.open_conflicts_before(index + 1)))
+    }
+
+    pub fn previous_open_conflict(&self, before: usize) -> Option<usize> {
+        let position = self.open_conflicts_before(before).checked_sub(1)?;
+        self.open_conflict(position)
+    }
+
+    /// The nearest conflict after a change, decided or not.
+    pub fn next_conflict(&self, after: Option<usize>) -> Option<usize> {
+        let first = after.map_or(0, |index| index + 1);
+        let changes = self.state.changes.get(first..)?;
+        let distance = changes.iter().position(MergeChange::is_conflict)?;
+        Some(first + distance)
+    }
+
+    pub fn previous_conflict(&self, before: usize) -> Option<usize> {
+        self.state
+            .changes
+            .get(..before)?
+            .iter()
+            .rposition(MergeChange::is_conflict)
+    }
+}
+
+#[cfg(test)]
+mod tests;

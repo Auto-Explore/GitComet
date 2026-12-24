@@ -227,8 +227,30 @@ fn changed_regions(lines: SourceLines<'_, '_>) -> Vec<Region> {
     join_hunks(&b_hunks, Some(&line_hunks(&input)), lines.a.len())
 }
 
+/// The line ranges in which two texts differ, in order. The lines between two
+/// of them are the same in both.
+///
+/// Fast enough for texts of millions of lines, however much of them differs.
+pub fn differing_line_ranges<'a>(
+    left: impl IntoIterator<Item = &'a str>,
+    right: impl IntoIterator<Item = &'a str>,
+) -> Vec<(Range<usize>, Range<usize>)> {
+    let mut input = InternedInput::default();
+    input.update_before(left.into_iter());
+    input.update_after(right.into_iter());
+    line_hunks(&input)
+        .into_iter()
+        .map(|hunk| {
+            let lines = |range: Range<u32>| range.start as usize..range.end as usize;
+            (lines(hunk.before), lines(hunk.after))
+        })
+        .collect()
+}
+
+/// The histogram algorithm would take time proportional to the lines times the
+/// hunks, since it looks at all remaining lines again after each one.
 fn line_hunks(input: &InternedInput<&str>) -> Vec<Hunk> {
-    let mut diff = Diff::compute(Algorithm::Histogram, input);
+    let mut diff = Diff::compute(Algorithm::Myers, input);
     diff.postprocess_no_heuristic(input);
     diff.hunks().collect()
 }

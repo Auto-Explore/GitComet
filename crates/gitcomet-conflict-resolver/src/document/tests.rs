@@ -1,0 +1,148 @@
+use super::*;
+use gitcomet_core::conflict_output::ConflictMarkerLabels;
+use gitcomet_core::merge::{
+    ConflictStyle, MergeOptions, build_merge_plan_with_optional_base, render_merge_plan,
+};
+use gitcomet_core::text_utils::common_affix_len;
+use rustc_hash::FxHashMap;
+
+mod adopting;
+mod deciding;
+mod opening;
+mod random;
+mod typing;
+
+const LOCAL: MergeSide = MergeSide::Local;
+const REMOTE: MergeSide = MergeSide::Remote;
+
+const LABELS: ConflictMarkerLabels<'static> = ConflictMarkerLabels {
+    local: "ours",
+    remote: "theirs",
+    base: "base",
+};
+
+/// A document together with the text of its result.
+struct Editing {
+    document: MergeDocument,
+    result: Rope,
+    /// As it was before any decision.
+    fresh: (MergeDocument, String),
+}
+
+impl Editing {
+    fn new(base: &str, local: &str, remote: &str) -> Self {
+        Self::with_base(Some(base), local, remote)
+    }
+
+    fn with_base(base: Option<&str>, local: &str, remote: &str) -> Self {
+        let options = MergeOptions::default();
+        let plan = build_merge_plan_with_optional_base(base, local, remote, &options);
+        Self::from(MergeDocument::from_plan(
+            &plan,
+            &FxHashMap::default(),
+            plan.line_ending,
+        ))
+    }
+
+    /// The same merge without any decision.
+    fn restart(&self) -> Self {
+        Self::from(self.fresh.clone())
+    }
+
+    fn text(&self) -> String {
+        self.result.text_for_range(0..self.result.len())
+    }
+
+    fn change_text(&self, index: usize) -> String {
+        let range = self.document.result_range(index).unwrap();
+        self.result.text_for_range(range)
+    }
+
+    fn origins(&self) -> Vec<ChangeOrigin> {
+        let changes = self.document.changes().iter();
+        changes.map(|change| change.origin).collect()
+    }
+
+    fn sides(&self, index: usize) -> (SideState, SideState) {
+        let decision = self.document.decision(index).unwrap();
+        (decision.local, decision.remote)
+    }
+
+    fn act(&mut self, index: usize, action: MergeAction) -> &mut Self {
+        if let Some(edit) = self.document.decide(index, action, &self.result) {
+            self.result.replace(edit.range, &edit.text);
+        }
+        self.check();
+        self
+    }
+
+    /// Turn the first `old` in the result into `new` by typing the difference.
+    fn replace(&mut self, old: &str, new: &str) -> &mut Self {
+        let start = self.text().find(old).unwrap();
+        let (prefix, suffix) = common_affix_len(old.as_bytes(), new.as_bytes());
+        let old = start + prefix..start + old.len() - suffix;
+        self.type_at(old, &new[prefix..new.len() - suffix])
+    }
+
+    fn type_after(&mut self, text: &str, typed: &str) -> &mut Self {
+        let end = self.text().find(text).unwrap() + text.len();
+        self.type_at(end..end, typed)
+    }
+
+    fn type_at(&mut self, range: Range<usize>, text: &str) -> &mut Self {
+        self.result.replace(range.clone(), text);
+        self.document.note_edit(range, text.len(), &self.result);
+        self.check();
+        self
+    }
+
+    fn with_markers(&self) -> String {
+        self.document.text_with_markers(&self.result, LABELS, 7)
+    }
+
+    fn adopt(&self, text: &str) -> Self {
+        let (document, fresh) = &self.fresh;
+        Self::from(document.adopt(fresh, text))
+    }
+
+    /// The model and the text agree: every change that was not typed over has
+    /// the text its decision says, at its place.
+    fn check(&self) {
+        let document = &self.document;
+        assert_eq!(document.result_len(), self.result.len());
+        let mut end = 0;
+        for index in 0..document.changes().len() {
+            let range = document.result_range(index).unwrap();
+            assert!(range.start >= end && range.end <= self.result.len());
+            end = range.end;
+            let decision = document.decision(index).unwrap();
+            if decision.edited {
+                continue;
+            }
+            let mut expected = String::new();
+            document.changes()[index].push_text(&decision, document.inputs(), &mut expected);
+            let actual = self.result.text_for_range(range.clone());
+            assert!(
+                actual == expected
+                    || (range.end == self.result.len()
+                        && actual == expected.trim_end_matches(['\r', '\n'])),
+                "change {index} has {actual:?} and not {expected:?} in {:?}",
+                self.text(),
+            );
+        }
+        let open = (0..document.changes().len()).filter(|&index| document.is_open_conflict(index));
+        assert_eq!(open.count(), document.open_conflict_count());
+    }
+}
+
+impl From<(MergeDocument, String)> for Editing {
+    fn from((document, fresh): (MergeDocument, String)) -> Self {
+        let editing = Self {
+            result: Rope::from_text(&fresh),
+            fresh: (document.clone(), fresh),
+            document,
+        };
+        editing.check();
+        editing
+    }
+}

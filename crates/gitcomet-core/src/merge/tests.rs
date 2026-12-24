@@ -73,18 +73,11 @@ fn render_merge_plan_uncached_for_test(plan: &MergePlan, options: &MergeOptions)
         conflict_count += 1;
     }
     if !final_block_is_manual {
-        let base_text = plan.base.as_deref().unwrap_or_default();
-        let base_lines = split_lines(base_text);
-        let local_lines = split_lines(&plan.local);
-        let remote_lines = split_lines(&plan.remote);
         apply_trailing_newline_decision(
             &mut output,
-            base_text,
-            &base_lines,
+            plan.base.as_deref(),
             &plan.local,
-            &local_lines,
             &plan.remote,
-            &remote_lines,
         );
     }
     MergeResult {
@@ -337,6 +330,31 @@ fn merge_preserves_trailing_newline() {
     let result = merge_file(base, ours, theirs, &default_opts());
     assert!(result.is_clean());
     assert!(result.output.ends_with('\n'));
+}
+
+#[test]
+fn the_final_newline_is_merged_like_any_other_change() {
+    let ends = |last_line, base, ours, theirs| {
+        merged_text_ends_with_newline(last_line, base, ours, theirs)
+    };
+    // Both sides end in the merged last line: whoever changed its newline wins.
+    assert!(ends("a", Some("a\n"), "a\n", "a\n"));
+    assert!(!ends("a", Some("a\n"), "a", "a"));
+    assert!(!ends("a", Some("a\n"), "a", "a\n"));
+    assert!(!ends("a", Some("a\n"), "a\n", "a"));
+    assert!(ends("a", Some("a"), "a\n", "a"));
+    assert!(ends("a", Some("a"), "a", "a\n"));
+    // Without a base that says who changed it, ours does.
+    assert!(ends("a", None, "a\n", "a"));
+    assert!(!ends("a", Some("b\n"), "a", "a\n"));
+    // Only one side ends in it, or only the base does.
+    assert!(!ends("b", Some("a\n"), "b", "a\n"));
+    assert!(!ends("b", Some("a\n"), "a\n", "a\r\nb"));
+    assert!(!ends("a", Some("x\na"), "x\n", "y\n"));
+    assert!(ends("a", Some("x\na\n"), "x", "y"));
+    // A line that no input ends with, such as a conflict marker.
+    assert!(ends(">>>>>>> theirs", Some("a"), "b", "c"));
+    assert!(ends("a", None, "b", "c"));
 }
 
 #[test]

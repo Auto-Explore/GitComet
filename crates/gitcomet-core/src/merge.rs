@@ -19,7 +19,8 @@ pub use plan::{
     AlignedRow, InteractiveMergePlanBudget, ManualAlignment, ManualAlignmentList, MergeBlock,
     MergeBlockClassification, MergeBlockId, MergePlan, MergeSource, OrderedSelection,
     build_merge_plan, build_merge_plan_with_alignments, build_merge_plan_with_optional_base,
-    interactive_merge_plan_is_practical, try_build_interactive_merge_plan_with_alignments,
+    differing_line_ranges, interactive_merge_plan_is_practical,
+    try_build_interactive_merge_plan_with_alignments,
     try_build_interactive_merge_plan_with_optional_base,
 };
 
@@ -643,20 +644,11 @@ pub fn render_merge_plan(plan: &MergePlan, options: &MergeOptions) -> MergeResul
     }
 
     if !final_block_is_manual {
-        let base_text = plan.base.as_deref().unwrap_or_default();
-        let base_lines = if plan.has_base() {
-            lines.source(MergeSource::A)
-        } else {
-            &[]
-        };
         apply_trailing_newline_decision(
             &mut output,
-            base_text,
-            base_lines,
+            plan.base.as_deref(),
             &plan.local,
-            lines.source(plan.local_source()),
             &plan.remote,
-            lines.source(plan.remote_source()),
         );
     }
 
@@ -666,65 +658,56 @@ pub fn render_merge_plan(plan: &MergePlan, options: &MergeOptions) -> MergeResul
     }
 }
 
-/// 3-way merge decision for whether the output should end with a trailing
-/// newline. Checks which input(s) contributed the output's last line, then
-/// applies merge logic to the trailing-LF "bit".
+/// Whether a merged text whose last line is `last_line` ends with a newline.
+///
+/// The inputs that end in the same line decide, and their final newline is
+/// merged like any other change. A line no input ends with keeps its newline.
+pub fn merged_text_ends_with_newline(
+    last_line: &str,
+    base: Option<&str>,
+    ours: &str,
+    theirs: &str,
+) -> bool {
+    let has_trailing = |text: &str| text.is_empty() || text.ends_with('\n');
+    let ends_in = |text: &str| text.lines().next_back() == Some(last_line);
+    let base = base.unwrap_or_default();
+    let ours_has_trailing = has_trailing(ours);
+    let theirs_has_trailing = has_trailing(theirs);
+
+    match (ends_in(ours), ends_in(theirs)) {
+        (true, true) => {
+            // The side whose newline differs from the base changed it. Both
+            // changing it is a conflict, which goes to ours.
+            let only_theirs_changed = ours_has_trailing != theirs_has_trailing
+                && ends_in(base)
+                && has_trailing(base) == ours_has_trailing;
+            if only_theirs_changed {
+                theirs_has_trailing
+            } else {
+                ours_has_trailing
+            }
+        }
+        (true, false) => ours_has_trailing,
+        (false, true) => theirs_has_trailing,
+        (false, false) => !ends_in(base) || has_trailing(base),
+    }
+}
+
+/// Drop the output's final newline unless the inputs give it one.
 fn apply_trailing_newline_decision(
     output: &mut String,
-    base_text: &str,
-    base_lines: &[&str],
-    ours_text: &str,
-    ours_lines: &[&str],
-    theirs_text: &str,
-    theirs_lines: &[&str],
+    base: Option<&str>,
+    ours: &str,
+    theirs: &str,
 ) {
-    let ours_has_trailing = ours_text.is_empty() || ours_text.ends_with('\n');
-    let theirs_has_trailing = theirs_text.is_empty() || theirs_text.ends_with('\n');
-    let base_has_trailing = base_text.is_empty() || base_text.ends_with('\n');
-
-    let output_last = output
-        .trim_end_matches('\n')
-        .trim_end_matches('\r')
-        .rsplit('\n')
-        .next()
-        .unwrap_or("");
-
-    let ours_last_matches = ours_lines.last().is_some_and(|l| *l == output_last);
-    let theirs_last_matches = theirs_lines.last().is_some_and(|l| *l == output_last);
-    let base_last_matches = base_lines.last().is_some_and(|l| *l == output_last);
-
-    // Each branch has distinct semantics even when the result expression
-    // happens to be the same (`ours_has_trailing`):
-    //   - agree    → both match, pick either
-    //   - ours-only→ only ours diverged from base, pick ours
-    //   - conflict → both diverged, prefer ours
-    #[allow(clippy::if_same_then_else)]
-    let want_trailing = if ours_last_matches && theirs_last_matches {
-        if ours_has_trailing == theirs_has_trailing {
-            ours_has_trailing
-        } else if base_last_matches && base_has_trailing == theirs_has_trailing {
-            ours_has_trailing // only ours changed
-        } else if base_last_matches && base_has_trailing == ours_has_trailing {
-            theirs_has_trailing // only theirs changed
-        } else {
-            ours_has_trailing // both changed; prefer ours
-        }
-    } else if ours_last_matches {
-        ours_has_trailing
-    } else if theirs_last_matches {
-        theirs_has_trailing
-    } else if base_last_matches {
-        base_has_trailing
-    } else {
-        true // conflict marker or union content — keep trailing LF
-    };
-
-    if !want_trailing {
-        if output.ends_with("\r\n") {
-            output.truncate(output.len() - 2);
-        } else if output.ends_with('\n') {
-            output.truncate(output.len() - 1);
-        }
+    let last_line = output.lines().next_back().unwrap_or_default();
+    if merged_text_ends_with_newline(last_line, base, ours, theirs) {
+        return;
+    }
+    if output.ends_with("\r\n") {
+        output.truncate(output.len() - 2);
+    } else if output.ends_with('\n') {
+        output.truncate(output.len() - 1);
     }
 }
 

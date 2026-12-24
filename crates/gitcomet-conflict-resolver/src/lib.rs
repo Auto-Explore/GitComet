@@ -58,6 +58,7 @@ pub enum AutosolveTraceMode {
 
 mod autosolve;
 mod block_diff;
+pub mod document;
 mod generated_text;
 mod markers;
 mod nav;

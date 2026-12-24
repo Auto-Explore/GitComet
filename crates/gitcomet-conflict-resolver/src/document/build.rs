@@ -1,0 +1,435 @@
+//! Making a document from a merge plan or from conflict markers.
+
+use super::{
+    ChangeDecision, ChangeKind, ChangeOrigin, ChangeRecord, MergeChange, MergeDocument, MergeInput,
+    MergeInputs, MergeSide, MergeState, resize_last_piece, trailing_newline,
+};
+use gitcomet_core::conflict_session::{
+    AutosolveRule, ConflictRegionResolution, ConflictSession, ParsedConflictBlockRanges,
+    ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
+};
+use gitcomet_core::merge::{AlignedRow, MergePlan, MergeSource};
+use gitcomet_core::text_format::{LineEnding, LineEndingStats};
+use gitcomet_core::text_utils::{LineEndingDetectionMode, detect_line_ending_from_texts};
+use rustc_hash::FxHashMap;
+use std::borrow::Cow;
+use std::ops::Range;
+use std::sync::Arc;
+
+/// The lines a stretch of the merge covers in every input.
+#[derive(Clone, Debug, Default)]
+struct InputLines {
+    base: Range<usize>,
+    local: Range<usize>,
+    remote: Range<usize>,
+}
+
+impl InputLines {
+    /// The stretch right after this one, with so many lines of every input.
+    fn following(&self, base: usize, local: usize, remote: usize) -> Self {
+        let after = |previous: &Range<usize>, count: usize| previous.end..previous.end + count;
+        Self {
+            base: after(&self.base, base),
+            local: after(&self.local, local),
+            remote: after(&self.remote, remote),
+        }
+    }
+
+    fn following_rows(&self, rows: &[AlignedRow], has_base: bool) -> Self {
+        let mut counts = [0usize; 3];
+        for row in rows {
+            for (count, line) in counts.iter_mut().zip([row.a, row.b, row.c]) {
+                *count += usize::from(line.is_some());
+            }
+        }
+        let [a, b, c] = counts;
+        if has_base {
+            self.following(a, b, c)
+        } else {
+            self.following(0, a, b)
+        }
+    }
+
+    fn change(&self, origin: ChangeOrigin, whitespace_only: bool) -> MergeChange {
+        MergeChange {
+            origin,
+            base: self.base.clone(),
+            local: self.local.clone(),
+            remote: self.remote.clone(),
+            whitespace_only,
+        }
+    }
+
+    /// Who changed these lines, going by what they say.
+    fn origin(&self, inputs: &MergeInputs) -> ChangeOrigin {
+        let local = inputs.side(MergeSide::Local).slice(&self.local);
+        let remote = inputs.side(MergeSide::Remote).slice(&self.remote);
+        if local.lines().eq(remote.lines()) {
+            return ChangeOrigin::Both;
+        }
+        let Some(base) = inputs.text(MergeInput::Base) else {
+            return ChangeOrigin::Conflict;
+        };
+        let base = base.slice(&self.base);
+        if base.lines().eq(local.lines()) {
+            ChangeOrigin::Remote
+        } else if base.lines().eq(remote.lines()) {
+            ChangeOrigin::Local
+        } else {
+            ChangeOrigin::Conflict
+        }
+    }
+}
+
+/// A block of the plan, or the part of one with a single origin.
+struct Part<'plan> {
+    change: MergeChange,
+    decision: ChangeDecision,
+    /// The text of an edited part.
+    text: Option<Cow<'plan, str>>,
+}
+
+impl Part<'_> {
+    fn open_conflict(change: MergeChange) -> Self {
+        Self {
+            change,
+            decision: ChangeDecision::default(),
+            text: None,
+        }
+    }
+
+    /// Lines the merge took without asking.
+    fn automatic(change: MergeChange) -> Self {
+        let rule = match change.origin {
+            ChangeOrigin::Local => AutosolveRule::OnlyOursChanged,
+            ChangeOrigin::Remote => AutosolveRule::OnlyTheirsChanged,
+            ChangeOrigin::Both | ChangeOrigin::Conflict => AutosolveRule::IdenticalSides,
+        };
+        Self {
+            decision: ChangeDecision::for_sides(change.origin, |_| true, Some(rule)),
+            change,
+            text: None,
+        }
+    }
+
+    fn is_open_conflict(&self) -> bool {
+        !self.decision.is_resolved()
+    }
+
+    /// Whether this part joins a conflict it touches, so that taking one side
+    /// never leaves lines of the other behind. Lines both sides agree on, and a
+    /// conflict that is decided already, stay apart.
+    fn joins_conflicts(&self) -> bool {
+        match self.change.origin {
+            ChangeOrigin::Conflict => self.is_open_conflict(),
+            ChangeOrigin::Both => self.change.kind() == ChangeKind::Removed,
+            ChangeOrigin::Local | ChangeOrigin::Remote => true,
+        }
+    }
+}
+
+/// Collects the result text and the changes in it, from top to bottom.
+struct Builder<'a> {
+    inputs: &'a MergeInputs,
+    text: String,
+    /// Where the unchanged text after the last change starts.
+    gap_start: usize,
+    changes: Vec<MergeChange>,
+    records: Vec<ChangeRecord>,
+}
+
+impl<'a> Builder<'a> {
+    fn new(inputs: &'a MergeInputs, capacity: usize) -> Self {
+        Self {
+            inputs,
+            text: String::with_capacity(capacity),
+            gap_start: 0,
+            changes: Vec::new(),
+            records: Vec::new(),
+        }
+    }
+
+    fn push_unchanged(&mut self, lines: &InputLines) {
+        let input = if self.inputs.text(MergeInput::Base).is_some() {
+            MergeInput::Base
+        } else {
+            MergeInput::Local
+        };
+        let lines = match input {
+            MergeInput::Base => &lines.base,
+            _ => &lines.local,
+        };
+        self.inputs.push_lines(input, lines, &mut self.text);
+    }
+
+    /// Add parts with no unchanged line between them.
+    fn push_adjacent(&mut self, parts: &[Part<'_>]) {
+        for run in parts.chunk_by(|a, b| a.joins_conflicts() && b.joins_conflicts()) {
+            let (Some(first), Some(last)) = (run.first(), run.last()) else {
+                continue;
+            };
+            if run.len() > 1 && run.iter().any(Part::is_open_conflict) {
+                let (first, last) = (&first.change, &last.change);
+                self.push_change(&Part::open_conflict(MergeChange {
+                    origin: ChangeOrigin::Conflict,
+                    base: first.base.start..last.base.end,
+                    local: first.local.start..last.local.end,
+                    remote: first.remote.start..last.remote.end,
+                    whitespace_only: run.iter().all(|part| part.change.whitespace_only),
+                }));
+            } else {
+                run.iter().for_each(|part| self.push_change(part));
+            }
+        }
+    }
+
+    fn push_change(&mut self, part: &Part<'_>) {
+        let change = &part.change;
+        let start = self.text.len();
+        match &part.text {
+            Some(text) => self.text.push_str(text),
+            None => change.push_text(&part.decision, self.inputs, &mut self.text),
+        }
+        self.records.push(ChangeRecord {
+            gap: start - self.gap_start,
+            len: self.text.len() - start,
+            decision: part.decision,
+            is_conflict: change.is_conflict(),
+        });
+        self.changes.push(change.clone());
+        self.gap_start = self.text.len();
+    }
+
+    /// The state and the text. `last_is_given` keeps the end of a text that
+    /// was not made from the inputs as it is.
+    fn finish(mut self, last_is_given: bool) -> (MergeState, String) {
+        let last_line = self.text.lines().next_back().unwrap_or_default();
+        if !last_is_given && !self.inputs.ends_with_newline(last_line) {
+            let newline = trailing_newline(&self.text).len();
+            if self.gap_start == self.text.len() {
+                resize_last_piece(&mut self.records, 0, newline);
+            }
+            self.text.truncate(self.text.len() - newline);
+        }
+        let state = MergeState::new(self.changes, self.records, self.text.len());
+        (state, self.text)
+    }
+}
+
+impl MergeDocument {
+    /// The document of a planned session with `text` as its result, and that
+    /// text as the result shows it. `text` is what the file says now, or what
+    /// an earlier document of it said. `None` when the session has no plan.
+    ///
+    /// The result has the line endings of `text`: Git stores LF in the stages
+    /// of a file that it checks out with CRLF.
+    pub fn from_session(session: &ConflictSession, text: Option<&str>) -> Option<(Self, String)> {
+        let plan = session.merge_plan.as_ref()?;
+        let rules = session
+            .region_plan_blocks
+            .iter()
+            .zip(&session.regions)
+            .filter_map(|(&block, region)| match &region.resolution {
+                ConflictRegionResolution::AutoResolved { rule, .. } => Some((block, *rule)),
+                _ => None,
+            })
+            .collect();
+        let line_ending = text
+            .and_then(|text| LineEndingStats::from_bytes(text.as_bytes()).uniform())
+            .filter(|ending| *ending != LineEnding::Cr)
+            .map_or(plan.line_ending, LineEnding::as_str);
+        let (document, fresh) = Self::from_plan(plan, &rules, line_ending);
+        Some(match text {
+            Some(text) => document.adopt(&fresh, text),
+            None => (document, fresh),
+        })
+    }
+
+    /// The document of a plan without any decision by a person, and the text
+    /// its result starts with. `rules` names the rule that decided a conflict,
+    /// by the index of its block.
+    pub fn from_plan(
+        plan: &MergePlan,
+        rules: &FxHashMap<usize, AutosolveRule>,
+        line_ending: &'static str,
+    ) -> (Self, String) {
+        let inputs = MergeInputs::new(
+            plan.base.clone(),
+            plan.local.clone(),
+            plan.remote.clone(),
+            line_ending,
+        );
+        let mut builder = Builder::new(&inputs, plan.local.len().max(plan.remote.len()));
+        let mut lines = InputLines::default();
+        let mut parts = Vec::new();
+        for (index, block) in plan.blocks.iter().enumerate() {
+            let rows = &plan.rows[block.rows.clone()];
+            if !block.is_delta {
+                builder.push_adjacent(&parts);
+                parts.clear();
+                lines = lines.following_rows(rows, plan.has_base());
+                builder.push_unchanged(&lines);
+                continue;
+            }
+            let is_automatic = !block.original_conflict
+                && block.manual_content.is_none()
+                && block.selection == block.automatic_selection;
+            if !is_automatic {
+                lines = lines.following_rows(rows, plan.has_base());
+                let rule = rules.get(&index).copied();
+                parts.push(decided_part(plan, index, &inputs, &lines, rule));
+                continue;
+            }
+            // Lines only remote changed and lines both changed alike share a
+            // block, because both come from the remote file. They are two
+            // changes to somebody who wants to undo one.
+            for rows in rows.chunk_by(|a, b| row_origin(a) == row_origin(b)) {
+                lines = lines.following_rows(rows, plan.has_base());
+                parts.push(Part::automatic(lines.change(row_origin(&rows[0]), false)));
+            }
+        }
+        builder.push_adjacent(&parts);
+        let last_is_given = plan
+            .blocks
+            .last()
+            .is_some_and(|block| block.manual_content.is_some());
+        let (state, text) = builder.finish(last_is_given);
+        let inputs = Arc::new(inputs);
+        (Self { inputs, state }, text)
+    }
+
+    /// The document of a file with conflict markers whose inputs are not loaded
+    /// yet. It only knows the marked conflicts, and what the markers say of the
+    /// inputs.
+    pub fn from_markers(text: &str) -> (Self, String) {
+        use ParsedConflictSegmentRanges as Segment;
+
+        let segments = parse_conflict_marker_ranges(text);
+        let has_base = segments.iter().all(|segment| match segment {
+            Segment::Text(_) => true,
+            Segment::Conflict(block) => block.base.is_some(),
+        });
+        let input = |own: fn(&ParsedConflictBlockRanges) -> Range<usize>| -> Arc<str> {
+            segments
+                .iter()
+                .map(|segment| match segment {
+                    Segment::Text(range) => &text[range.clone()],
+                    Segment::Conflict(block) => &text[own(block)],
+                })
+                .collect::<String>()
+                .into()
+        };
+        let inputs = MergeInputs::new(
+            has_base.then(|| input(|block| block.base.clone().unwrap_or_default())),
+            input(|block| block.ours.clone()),
+            input(|block| block.theirs.clone()),
+            detect_line_ending_from_texts([text], LineEndingDetectionMode::DominantCrlfVsLf),
+        );
+
+        let count = |range: &Range<usize>| text[range.clone()].lines().count();
+        let mut builder = Builder::new(&inputs, text.len());
+        let mut lines = InputLines::default();
+        for segment in &segments {
+            match segment {
+                Segment::Text(range) => {
+                    let count = count(range);
+                    lines = lines.following(count, count, count);
+                    builder.push_unchanged(&lines);
+                }
+                Segment::Conflict(block) => {
+                    let base = block.base.as_ref().filter(|_| has_base).map_or(0, count);
+                    lines = lines.following(base, count(&block.ours), count(&block.theirs));
+                    let change = lines.change(ChangeOrigin::Conflict, false);
+                    builder.push_change(&Part::open_conflict(change));
+                }
+            }
+        }
+        let (state, text) = builder.finish(false);
+        let inputs = Arc::new(inputs);
+        (Self { inputs, state }, text)
+    }
+}
+
+/// Who changed a row of the plan that is not a conflict.
+fn row_origin(row: &AlignedRow) -> ChangeOrigin {
+    match (row.a, row.b, row.c) {
+        (Some(_), None, None) => ChangeOrigin::Both,
+        (_, Some(_), Some(_)) if row.equal_bc => ChangeOrigin::Both,
+        (Some(_), Some(_), _) if row.equal_ab => ChangeOrigin::Remote,
+        (None, None, Some(_)) => ChangeOrigin::Remote,
+        _ => ChangeOrigin::Local,
+    }
+}
+
+/// A conflict block, or one whose automatic decision was replaced.
+fn decided_part<'plan>(
+    plan: &'plan MergePlan,
+    index: usize,
+    inputs: &MergeInputs,
+    lines: &InputLines,
+    rule: Option<AutosolveRule>,
+) -> Part<'plan> {
+    let block = &plan.blocks[index];
+    if !block.is_resolved() {
+        let origin = ChangeOrigin::Conflict;
+        return Part::open_conflict(lines.change(origin, block.whitespace_conflict));
+    }
+    let origin = lines.origin(inputs);
+    let change = lines.change(origin, block.whitespace_conflict);
+    if let Some(text) = &block.manual_content {
+        // The rules write the text of a side.
+        let lines: Vec<_> = text.lines().collect();
+        return match change.decision_with_lines(&lines, inputs) {
+            Some(decision) => Part {
+                change,
+                decision: ChangeDecision { rule, ..decision },
+                text: None,
+            },
+            None => Part {
+                change,
+                decision: ChangeDecision::for_text(origin, rule),
+                text: Some(Cow::Borrowed(text)),
+            },
+        };
+    }
+
+    let source_of = |side| match side {
+        MergeSide::Local => plan.local_source(),
+        MergeSide::Remote => plan.remote_source(),
+    };
+    let selects = |side| block.selection.contains(source_of(side));
+    let sides = MergeSide::ALL
+        .into_iter()
+        .filter(|&side| selects(side))
+        .count();
+    let uses_base = plan.has_base() && block.selection.contains(MergeSource::A);
+    if (uses_base && sides > 0) || (sides > 1 && origin != ChangeOrigin::Conflict) {
+        // More texts than the applied sides can stand for.
+        let mut text = String::new();
+        for source in block.selection.iter() {
+            let input = if source == plan.local_source() {
+                MergeInput::Local
+            } else if source == plan.remote_source() {
+                MergeInput::Remote
+            } else {
+                MergeInput::Base
+            };
+            inputs.push_lines(input, change.lines(input), &mut text);
+        }
+        return Part {
+            change,
+            decision: ChangeDecision::for_text(origin, rule),
+            text: Some(Cow::Owned(text)),
+        };
+    }
+    let chosen = |side| selects(side) || (origin == ChangeOrigin::Both && selects(side.other()));
+    let first = block.selection.as_slice().first();
+    Part {
+        change,
+        decision: ChangeDecision {
+            remote_first: first == Some(&source_of(MergeSide::Remote)),
+            ..ChangeDecision::for_sides(origin, chosen, rule)
+        },
+        text: None,
+    }
+}

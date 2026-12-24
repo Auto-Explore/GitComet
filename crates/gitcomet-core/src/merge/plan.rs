@@ -6,6 +6,8 @@
 
 mod regions;
 
+pub use regions::differing_line_ranges;
+
 use super::{DiffAlgorithm, MergeOptions};
 use crate::file_diff::{Edit, EditKind, histogram_edits, myers_edits_within, split_lines};
 use gix_imara_diff::{Algorithm, Diff, InternedInput};
