@@ -3,6 +3,7 @@ use super::{
     conflict_stages::{
         gix_index_stage_blob_bytes_optional, gix_index_stage_exists, gix_index_stage_mode_optional,
     },
+    maintenance::was_killed,
     oid_to_arc_str,
 };
 use crate::util::{
@@ -448,7 +449,8 @@ impl GixRepo {
             })?,
             rewrites: configured_rewrites(&repo),
         };
-        let key = || cache::Key::read(&repo, generation, suspect, path, options);
+        let ignore_lists = self.blame_ignore_lists(&repo);
+        let key = || cache::Key::read(&repo, generation, suspect, path, options, &ignore_lists);
         let before = key();
         if let Some(key) = &before {
             let cached = self
@@ -460,7 +462,15 @@ impl GixRepo {
                 return Ok((*lines).clone());
             }
         }
-        let lines = Self::committed_blame_lines(&repo, path, suspect, options)?;
+        // Git's blame can follow copied lines, but not a copied file.
+        let copies = options.rewrites.is_some_and(|r| r.copies.is_some());
+        let by_git = (!copies).then(|| self.committed_blame_lines(&repo, path, suspect, options));
+        let lines = match by_git {
+            Some(Ok(lines)) => lines,
+            Some(Err(error)) if was_killed(error.kind()) => return Err(error),
+            // Git fails if this repository lacks the `blame.ignoreRevsFile`.
+            _ => Self::committed_blame_lines_by_gix(&repo, path, suspect, options)?,
+        };
         if let Some(before) = before
             && key().as_ref() == Some(&before)
         {
@@ -478,7 +488,73 @@ impl GixRepo {
         Ok(lines)
     }
 
+    /// The files that may list revisions for `git blame` to look behind. Git 2.98
+    /// reads the first by itself.
+    fn blame_ignore_lists(&self, repo: &gix::Repository) -> [PathBuf; 2] {
+        let configured = repo
+            .config_snapshot()
+            .trusted_path("blame.ignoreRevsFile")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        [Path::new(".git-blame-ignore-revs"), &configured].map(|list| self.spec.workdir.join(list))
+    }
+
+    /// Git says which commit each line comes from. What is shown of the commit is
+    /// read from its object, as the porcelain output has no message body.
     fn committed_blame_lines(
+        &self,
+        repo: &gix::Repository,
+        path: &Path,
+        suspect: gix::ObjectId,
+        options: cache::WholeFileOptions,
+    ) -> Result<Vec<BlameLine>> {
+        let mut cmd = self.blame_porcelain_cmd();
+        if options.rewrites.is_none() {
+            // Git's own blame follows renames whatever `diff.renames` says.
+            cmd.arg("--no-follow");
+        }
+        cmd.arg(suspect.to_string()).arg("--").arg(path);
+        let output = run_git_capture_bytes(cmd, "git blame --porcelain")?;
+        let mut lines = parse_blame_porcelain(&output, path);
+        let mut metadata_cache = FxHashMap::default();
+        for group in lines.chunk_by_mut(|line, next| {
+            line.commit_id == next.commit_id && line.source_path == next.source_path
+        }) {
+            let commit_id = gix::ObjectId::from_hex(group[0].commit_id.as_bytes())
+                .map_err(|e| Error::new(ErrorKind::Backend(format!("git blame: {e}"))))?;
+            let source_path = group[0].source_path.clone();
+            let metadata = blame_commit_metadata(
+                repo,
+                &mut metadata_cache,
+                commit_id,
+                source_path.as_deref(),
+                path,
+            )?;
+            for line in group {
+                line.commit_id = metadata.commit_id_text.clone();
+                line.author = metadata.author.clone();
+                line.author_time_unix = metadata.author_time_unix;
+                line.summary = metadata.summary.clone();
+                line.body = metadata.body.clone();
+                line.prior_exists = metadata.prior_exists;
+            }
+        }
+        Ok(lines)
+    }
+
+    fn blame_porcelain_cmd(&self) -> std::process::Command {
+        let mut cmd = self.git_workdir_cmd();
+        // `core.quotePath=false` leaves bytes outside ASCII raw in the porcelain
+        // paths; `parse_blame_porcelain` undoes the quoting Git still applies.
+        cmd.args(["-c", "core.quotePath=false"])
+            .args(["blame", "--no-textconv", "--porcelain"]);
+        cmd
+    }
+
+    /// For what Git cannot answer. gix can lose a line where unrelated histories
+    /// meet, fails in shallow clones and needs gigabytes for some large files.
+    fn committed_blame_lines_by_gix(
         repo: &gix::Repository,
         path: &Path,
         suspect: gix::ObjectId,
@@ -569,15 +645,7 @@ impl GixRepo {
         let repo = self.repo();
         let at_head = path_exists_at_head(&repo, path)?;
 
-        let mut cmd = self.git_workdir_cmd();
-        // `core.quotePath=false` leaves bytes outside ASCII raw in the porcelain
-        // paths; `parse_blame_porcelain` undoes the quoting Git still applies.
-        cmd.arg("-c")
-            .arg("core.quotePath=false")
-            .arg("blame")
-            .arg("--no-textconv")
-            .arg("--porcelain");
-
+        let mut cmd = self.blame_porcelain_cmd();
         if area == DiffArea::Unstaged && at_head {
             cmd.arg("--").arg(path);
             return Ok(parse_blame_porcelain(

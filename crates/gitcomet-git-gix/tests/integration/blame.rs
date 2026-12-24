@@ -543,3 +543,152 @@ fn blame_file_folds_multiline_subject_and_preserves_body() {
     assert_eq!(blame_b[0].summary.as_ref(), "subject crlf");
     assert_eq!(blame_b[0].body.as_deref(), Some("body crlf line"));
 }
+
+/// Names the commit of each line, as `git blame` does.
+fn blamed_subjects(repo: &Path, path: &str) -> Vec<String> {
+    let opened = GixBackend.open(repo).unwrap();
+    let lines = opened.blame_file(Path::new(path), None).unwrap();
+    let subjects = lines.iter().map(|line| line.summary.to_string());
+    subjects.collect()
+}
+
+fn init_and_import(repo: &Path, stream: &str) {
+    use std::io::Write as _;
+    run_git(repo, &["init", "-q", "-b", "main"]);
+    let mut child = git_cmd(repo)
+        .args(["fast-import", "--quiet", "--force"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(stream.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    run_git(repo, &["reset", "-q", "--hard"]);
+}
+
+/// A `fast-import` commit whose subject is its mark, before its parents.
+fn import_commit(mark: usize, time: usize) -> String {
+    format!(
+        "commit refs/heads/main\nmark :{mark}\ncommitter C <c@example.com> {time} +0000\ndata 1\n{mark}\n"
+    )
+}
+
+fn import_file(path: &str, text: &str) -> String {
+    format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len())
+}
+
+/// gix lost a line where a merge adds one of its own and the first of two
+/// unrelated parents is the newer. In tmux, which merges OpenBSD's history, all
+/// lines of `window.c` below such a merge's were off by one.
+#[test]
+fn blame_has_every_line_where_unrelated_histories_meet() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let stream = [
+        &import_commit(1, 1_600_000_100),
+        &import_file("file", "a\n"),
+        "reset refs/heads/main\n\n",
+        &import_commit(2, 1_600_000_000),
+        &import_file("file", "b\n"),
+        &import_commit(3, 1_600_000_200),
+        "from :1\nmerge :2\n",
+        &import_file("file", "c\na\n"),
+    ];
+    init_and_import(repo, &stream.concat());
+    assert_eq!(blamed_subjects(repo, "file"), ["3", "1"]);
+}
+
+/// Lock files are often marked so. gix refused to blame them.
+#[test]
+fn blame_reads_a_file_whose_changes_are_not_to_be_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let stream = [
+        import_commit(1, 1_600_000_000),
+        import_file(".gitattributes", "*.lock -diff\n"),
+        import_file("a.lock", "one\n"),
+        import_commit(2, 1_600_000_001),
+        import_file("a.lock", "one\ntwo\n"),
+    ];
+    init_and_import(repo, &stream.concat());
+    assert_eq!(blamed_subjects(repo, "a.lock"), ["1", "2"]);
+}
+
+/// Revisions such as a reformatting, which Git is told to look behind.
+#[test]
+fn blame_follows_the_lists_of_revisions_to_ignore() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let stream = [
+        import_commit(1, 1_600_000_000),
+        import_file("file", "fn a(){}\n"),
+        import_commit(2, 1_600_000_001),
+        import_file("file", "fn a() {}\n"),
+    ];
+    init_and_import(repo, &stream.concat());
+    let list = repo.join("ignored");
+    std::fs::write(&list, git_stdout(repo, &["rev-parse", "HEAD"])).unwrap();
+    run_git(repo, &["config", "blame.ignoreRevsFile", "ignored"]);
+    let opened = GixBackend.open(repo).unwrap();
+    let subject = || {
+        let lines = opened.blame_file(Path::new("file"), None).unwrap();
+        lines[0].summary.to_string()
+    };
+    assert_eq!(subject(), "1");
+    std::fs::write(&list, "").unwrap();
+    assert_eq!(subject(), "2", "the list changed");
+    // Git gives up then. A list for all repositories is missing from most.
+    std::fs::remove_file(&list).unwrap();
+    assert_eq!(subject(), "2", "no list");
+}
+
+#[test]
+fn blame_follows_a_copied_file_where_copies_are_to_be_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let stream = [
+        import_commit(1, 1_600_000_000),
+        import_file("file", "one\ntwo\nthree\n"),
+        import_commit(2, 1_600_000_001),
+        import_file("file", "one\ntwo\nfour\n"),
+        import_file("copy", "one\ntwo\nthree\n"),
+    ];
+    init_and_import(repo, &stream.concat());
+    assert_eq!(blamed_subjects(repo, "copy"), ["2", "2", "2"]);
+    run_git(repo, &["config", "diff.renames", "copies"]);
+    assert_eq!(blamed_subjects(repo, "copy"), ["1", "1", "1"]);
+}
+
+/// gix failed on every file whose lines reach the oldest commit of the clone.
+#[test]
+fn blame_ends_at_the_oldest_commit_of_a_shallow_clone() {
+    let dir = tempfile::tempdir().unwrap();
+    let full = dir.path().join("full");
+    std::fs::create_dir(&full).unwrap();
+    let stream = [
+        import_commit(1, 1_600_000_000),
+        import_file("file", "one\n"),
+        import_commit(2, 1_600_000_001),
+        import_file("file", "one\ntwo\n"),
+        import_commit(3, 1_600_000_002),
+        import_file("file", "one\ntwo\nthree\n"),
+    ];
+    init_and_import(&full, &stream.concat());
+    let clone = [
+        "clone",
+        "-q",
+        "--no-local",
+        "--depth",
+        "2",
+        "full",
+        "shallow",
+    ];
+    run_git(dir.path(), &clone);
+    let shallow = dir.path().join("shallow");
+    assert_eq!(blamed_subjects(&shallow, "file"), ["2", "2", "3"]);
+    let opened = GixBackend.open(&shallow).unwrap();
+    let lines = opened.blame_file(Path::new("file"), None).unwrap();
+    let priors: Vec<_> = lines.iter().map(|line| line.prior_exists).collect();
+    assert_eq!(priors, [false, false, true]);
+}

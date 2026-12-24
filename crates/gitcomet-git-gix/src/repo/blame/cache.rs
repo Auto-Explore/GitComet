@@ -1,3 +1,4 @@
+use crate::repo::{RepoFileStamp, repo_file_stamp};
 use gitcomet_core::services::BlameLine;
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -49,6 +50,7 @@ pub(super) struct Key {
     options: WholeFileOptions,
     index: AttributeIndex,
     external_attributes: Vec<Vec<u8>>,
+    ignore_lists: [RepoFileStamp; 2],
 }
 
 impl Key {
@@ -58,6 +60,7 @@ impl Key {
         suspect: gix::ObjectId,
         path: &Path,
         options: WholeFileOptions,
+        ignore_lists: &[PathBuf; 2],
     ) -> Option<Self> {
         if repo.is_shallow().ok()? {
             return None;
@@ -91,6 +94,7 @@ impl Key {
             options,
             index,
             external_attributes,
+            ignore_lists: ignore_lists.each_ref().map(|list| repo_file_stamp(list)),
         })
     }
 
@@ -187,6 +191,7 @@ mod tests {
             },
             index: AttributeIndex::HeadTree(oid),
             external_attributes: Vec::new(),
+            ignore_lists: Default::default(),
         }
     }
 
