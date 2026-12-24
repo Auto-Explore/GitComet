@@ -32,9 +32,9 @@ impl RepoActivationCallCounts {
         )
     }
 
-    fn has_activation_refresh_calls(&self) -> bool {
+    fn has_every_activation_refresh_call(&self) -> bool {
         let (status, log, branches, remote_branches) = self.refresh_call_counts();
-        status > 0 || log > 0 || branches > 0 || remote_branches > 0
+        status > 0 && log > 0 && branches > 0 && remote_branches > 0
     }
 }
 
@@ -332,7 +332,7 @@ fn wait_for_monitor_failure_count(kind: monitor_impl::MonitorFailureKind, expect
 fn wait_for_activation_refresh_calls(calls: &RepoActivationCallCounts) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        if calls.has_activation_refresh_calls() {
+        if calls.has_every_activation_refresh_call() {
             return;
         }
         assert!(

@@ -522,7 +522,11 @@ fn check_deleted_folder(cx: &mut gpui::TestAppContext, workdir: &std::path::Path
     cx.update(|window, app| {
         root.update(app, |root, cx| {
             root.submit_filesystem_operation(request, None, window, cx);
-            assert!(root.request_close_deletes(CloseDeletesAction::CloseWindow(window_id), cx));
+            // A store busy taking the delete puts the close off for later,
+            // which could be after the result: ask again at once.
+            while close_deletes::record(cx).is_none() {
+                assert!(root.request_close_deletes(CloseDeletesAction::CloseWindow(window_id), cx));
+            }
         })
     });
     assert_eq!(statuses(cx), vec![DeleteStatus::Running; 3]);

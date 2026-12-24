@@ -434,6 +434,16 @@ fn closing_finish_cancels_the_requested_check_before_the_next_ui_refresh(
     repo.remotes = Loadable::Ready(Arc::new(vec![]));
     let (view, cx) = window_with(cx, repo.clone(), tracking.clone());
     open(&view, finish_kind(), cx);
+    // The dialog's own facts would cancel the check if they loaded after it
+    // started.
+    crate::view::test_support::drain_store_worker(&view, cx);
+    let store = cx.update(|_window, app| view.read(app).store.clone());
+    super::branch::wait_until("the facts requested by the dialog", || {
+        store.snapshot().repos[0]
+            .git_flow_facts
+            .as_ref()
+            .is_some_and(|asked| !matches!(asked.facts, Loadable::Loading))
+    });
     repo.git_flow_facts_rev += 1;
     super::git_flow::apply_repo(&view, repo, cx);
     super::branch::wait_until("the check requested by Finish", || {
