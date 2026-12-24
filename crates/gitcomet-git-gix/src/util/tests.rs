@@ -286,17 +286,7 @@ fn sleep_command(seconds: u64) -> Command {
 fn write_test_hook(workdir: &Path, name: &str, script: &str) {
     let hooks = workdir.join(".githooks");
     std::fs::create_dir_all(&hooks).expect("create test hooks directory");
-    let path = hooks.join(name);
-    std::fs::write(&path, script).expect("write test hook");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut permissions = std::fs::metadata(&path)
-            .expect("read test hook metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(path, permissions).expect("make test hook executable");
-    }
+    gitcomet_core::test_support::script::write_executable(&hooks.join(name), script);
 }
 
 #[test]

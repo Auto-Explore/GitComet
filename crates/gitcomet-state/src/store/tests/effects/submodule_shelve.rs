@@ -165,12 +165,7 @@ fn a_commit_that_fails_gives_the_shelved_changes_back() {
     let child = parent.join("mods/child");
     let hook = parent.join(".git/hooks/pre-commit");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gitcomet_core::test_support::script::write_executable(&hook, "#!/bin/sh\nexit 1\n");
 
     commit_shelving(&parent, vec![PathBuf::from("mods/child")]);
 

@@ -1341,19 +1341,15 @@ fn inactive_repositories_that_stay_quiet_wait_up_to_four_intervals() {
 /// Counts remote contacts: every fetch runs the remote's upload-pack once.
 #[cfg(unix)]
 fn count_upload_packs(root: &Path, clone: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let log = root.join("upload-pack.log");
     let wrapper = root.join("upload-pack.sh");
-    std::fs::write(
+    gitcomet_core::test_support::script::write_executable(
         &wrapper,
-        format!(
+        &format!(
             "#!/bin/sh\necho contact >> '{}'\nexec git upload-pack \"$@\"\n",
             log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     git(
         clone,
         &[

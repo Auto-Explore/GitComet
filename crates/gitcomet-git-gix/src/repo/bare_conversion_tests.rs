@@ -441,11 +441,11 @@ fn symlinked_config_is_never_replaced_or_changed() {
 #[cfg(unix)]
 #[test]
 fn relocation_uses_native_required_smudge_and_crlf_checkout() {
-    use std::os::unix::fs::PermissionsExt;
     let (directory, root) = bare_fixture();
-    let hook = root.join("hooks/post-checkout");
-    fs::write(&hook, "#!/bin/sh\nexit 93\n").unwrap();
-    fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+    gitcomet_core::test_support::script::write_executable(
+        &root.join("hooks/post-checkout"),
+        "#!/bin/sh\nexit 93\n",
+    );
     let checkout = directory.path().join("checkout");
     fs::write(
         checkout.join(".gitattributes"),
