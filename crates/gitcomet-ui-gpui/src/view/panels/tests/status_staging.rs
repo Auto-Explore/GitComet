@@ -176,11 +176,13 @@ fn wait_for(
 
 fn click(cx: &mut gpui::VisualTestContext, selector: &str) {
     let selector = Box::leak(selector.to_string().into_boxed_str());
+    // The first frame with a file's content has no change map yet. The next one
+    // does, and that moves the buttons.
+    draw_and_drain_test_window(cx);
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"));
     cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-    draw_and_drain_test_window(cx);
     cx.simulate_click(bounds.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
 }
