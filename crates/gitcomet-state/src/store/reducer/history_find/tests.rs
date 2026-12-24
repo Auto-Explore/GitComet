@@ -1,5 +1,5 @@
 use super::*;
-use crate::history_find::{HistoryFindChunk, HistoryFindRequest};
+use crate::history_find::{HistoryFindCache, HistoryFindChunk, HistoryFindRequest};
 use crate::model::RepoState;
 use gitcomet_core::domain::{LogScope, RepoSpec};
 use gitcomet_core::history_find::HistoryFindQuery;
@@ -7,6 +7,7 @@ use gitcomet_core::history_index::HistoryProjection;
 use gitcomet_core::history_index::{HistoryIndexBuilder, HistoryIndexHandle};
 use gitcomet_core::services::{CancellationToken, HistorySnapshot};
 use gitcomet_core::text_search::TextSearchOptions;
+use std::sync::Mutex;
 
 fn fixture() -> AppState {
     AppState {
@@ -71,6 +72,13 @@ fn work(effects: Vec<Effect>) -> HistoryFindEffect {
     }
 }
 
+fn text_cache(work: &HistoryFindEffect) -> &Arc<Mutex<HistoryFindCache>> {
+    match &work.cache {
+        FindCache::Commits(cache) => cache,
+        other => panic!("expected the text cache, got {other:?}"),
+    }
+}
+
 fn found(state: &mut AppState, seq: u64, matches: Vec<u32>, done: bool) {
     let matches: Arc<[u32]> = matches.into();
     reduce(
@@ -80,6 +88,7 @@ fn found(state: &mut AppState, seq: u64, matches: Vec<u32>, done: bool) {
             seq,
             result: Ok(HistoryFindChunk {
                 visible: matches.clone(),
+                searched_to: matches.last().map_or(0, |&row| row as usize + 1),
                 matches,
                 done,
             }),
@@ -122,7 +131,7 @@ fn history_find_restarts_when_stash_rows_change_without_a_new_index() {
     let next = work(find(&mut state, "main", &index));
     assert!(first.cancellation.is_cancelled());
     assert_ne!(next.seq, first.seq);
-    assert!(Arc::ptr_eq(&first.cache, &next.cache));
+    assert!(Arc::ptr_eq(text_cache(&first), text_cache(&next)));
     found(&mut state, first.seq, vec![7], true);
     assert!(state.repos[0].history_state.find.matches.is_empty());
     assert_eq!(next.request.stashes.len(), 1);
@@ -218,7 +227,7 @@ fn stopping_the_search_keeps_the_commit_text() {
     );
     assert!(first.cancellation.is_cancelled());
     let next = work(find(&mut state, "fix", &index));
-    assert!(Arc::ptr_eq(&first.cache, &next.cache));
+    assert!(Arc::ptr_eq(text_cache(&first), text_cache(&next)));
 }
 
 #[test]
@@ -232,7 +241,7 @@ fn history_find_searching_another_repo_releases_the_previous_text_cache() {
     ));
     let index = index(8);
     let first = work(find(&mut state, "fix", &index));
-    let cache = Arc::downgrade(&first.cache);
+    let cache = Arc::downgrade(text_cache(&first));
     let cancellation = first.cancellation.clone();
     drop(first);
     reduce(
@@ -259,7 +268,7 @@ fn closing_the_find_bar_releases_the_commit_text_of_every_repo() {
     let mut state = fixture();
     let index = index(8);
     let scan = work(find(&mut state, "fix", &index));
-    let cache = Arc::downgrade(&scan.cache);
+    let cache = Arc::downgrade(text_cache(&scan));
     drop(scan);
     reduce(&mut state, HistoryFindMsg::Close);
     let find = &state.repos[0].history_state.find;
@@ -419,7 +428,7 @@ fn a_search_queued_for_a_closed_tab_leaves_live_and_idle_tabs_untouched() {
         idle_generation
     );
     let next = work(find(&mut state, "fix up", &index));
-    assert!(Arc::ptr_eq(&active.cache, &next.cache));
+    assert!(Arc::ptr_eq(text_cache(&active), text_cache(&next)));
 }
 
 #[test]
@@ -433,7 +442,7 @@ fn switching_repos_after_suspension_still_releases_cached_text() {
     ));
     let index = index(8);
     let first = work(find(&mut state, "fix", &index));
-    let cache = Arc::downgrade(&first.cache);
+    let cache = Arc::downgrade(text_cache(&first));
     drop(first);
     assert!(find(&mut state, "", &index).is_empty());
     assert!(cache.upgrade().is_some());
@@ -452,4 +461,66 @@ fn switching_repos_after_suspension_still_releases_cached_text() {
         },
     ));
     assert!(cache.upgrade().is_none());
+}
+
+fn find_lines(state: &mut AppState, repo_id: RepoId, index: &HistoryIndexHandle) -> Vec<Effect> {
+    let query = HistoryFindQuery::new("fix", TextSearchOptions::default())
+        .unwrap()
+        .with_target(HistoryFindTarget::ChangedLines);
+    let request = Some(HistoryFindRequest {
+        query,
+        projection: HistoryProjection::new(index.clone(), Vec::new()),
+        stashes: Arc::default(),
+        stashes_rev: 0,
+    });
+    reduce(state, HistoryFindMsg::Find { repo_id, request })
+}
+
+/// The two kinds of search share the field, not their results.
+#[test]
+fn searching_changed_lines_drops_the_commit_search() {
+    let mut state = fixture();
+    let index = index(8);
+    let commits = work(find(&mut state, "fix", &index));
+    let lines = work(find_lines(&mut state, RepoId(1), &index));
+    assert!(commits.cancellation.is_cancelled());
+    assert!(matches!(commits.cache, FindCache::Commits(_)));
+    assert!(matches!(lines.cache, FindCache::ChangedLines(_)));
+    found(&mut state, commits.seq, vec![1], true);
+    let find = &state.repos[0].history_state.find;
+    assert_eq!((find.match_rows().count(), find.done), (0, false));
+    found(&mut state, lines.seq, vec![2], false);
+    let find = &state.repos[0].history_state.find;
+    assert_eq!(find.match_rows().collect::<Vec<_>>(), [2]);
+    assert_eq!(find.searched_to, 3);
+}
+
+/// Finding them again would take minutes, while the text is quick to read.
+/// Freeing the text must not wait for a scan that still holds the answers.
+#[test]
+fn searching_another_repo_keeps_the_changed_line_answers() {
+    let mut state = fixture();
+    let spec = RepoSpec {
+        workdir: "/tmp/find-other".into(),
+    };
+    state.repos.push(RepoState::new_opening(RepoId(2), spec));
+    let index = index(8);
+    find(&mut state, "fix", &index);
+    let scan = work(find_lines(&mut state, RepoId(1), &index));
+    let FindCache::ChangedLines(cache) = &scan.cache else {
+        panic!("expected the changed-line cache");
+    };
+    let _busy = cache.lock().unwrap();
+
+    find_lines(&mut state, RepoId(2), &index);
+    assert!(scan.cancellation.is_cancelled());
+    let find = &state.repos[0].history_state.find;
+    assert!(find.query.is_none() && find.cache.is_none());
+    let kept = find.changed_lines.as_ref().unwrap();
+    assert!(Arc::ptr_eq(kept, cache));
+
+    reduce(&mut state, HistoryFindMsg::Close);
+    for repo in &state.repos {
+        assert!(repo.history_state.find.changed_lines.is_none());
+    }
 }

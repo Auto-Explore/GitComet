@@ -175,9 +175,7 @@ fn commit_adds_lfs_pointer(
         };
         let from_other_parent = || {
             parents.iter().skip(1).flatten().any(|parent| {
-                parent
-                    .lookup_entry(path.split(|&byte| byte == b'/'))
-                    .is_ok_and(|entry| entry.is_some_and(|entry| entry.oid() == oid))
+                super::log::blob_at(parent, path.as_ref()).is_ok_and(|entry| entry == Some(oid))
             })
         };
         if entry_mode.is_blob() && git_lfs_uploads(repo, oid)? && !from_other_parent() {

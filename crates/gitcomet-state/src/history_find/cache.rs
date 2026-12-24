@@ -23,9 +23,32 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 const MISSING: u64 = u64::MAX;
-const REPORT_INTERVAL: Duration = Duration::from_millis(100);
+pub(super) const REPORT_INTERVAL: Duration = Duration::from_millis(100);
 /// Cap each worker projection and published allocation, including replays.
-const CHUNK_ROWS: usize = 32 * 1024;
+pub(super) const CHUNK_ROWS: usize = 32 * 1024;
+
+/// Spaces out the reports of a running search.
+pub(super) struct ReportTimer {
+    interval: Duration,
+    last: Instant,
+}
+
+impl ReportTimer {
+    pub(super) fn start(interval: Duration) -> Self {
+        Self {
+            interval,
+            last: Instant::now(),
+        }
+    }
+
+    pub(super) fn is_due(&self) -> bool {
+        self.last.elapsed() >= self.interval
+    }
+
+    pub(super) fn restart(&mut self) {
+        *self = Self::start(self.interval);
+    }
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct HistoryFindCache {
@@ -142,7 +165,7 @@ impl HistoryFindCache {
             Some(old) => {
                 let same = old.query == *query;
                 Box::new(
-                    merge_ascending(old.rows(), &old.unchecked)
+                    merge_ascending(old.rows(), old.unchecked.iter().copied())
                         .map(move |(row, matched)| (row as usize, matched && same)),
                 )
             }
@@ -153,7 +176,7 @@ impl HistoryFindCache {
         let mut decoded = None;
         let mut matches = Vec::new();
         let mut pending = Vec::new();
-        let mut last_report = Instant::now();
+        let mut timer = ReportTimer::start(REPORT_INTERVAL);
         for (visited, (row, known)) in rows.enumerate() {
             if visited.is_multiple_of(HISTORY_BLOCK_SIZE) {
                 cancellation.check_cancelled()?;
@@ -171,14 +194,12 @@ impl HistoryFindCache {
             {
                 pending.push(row as u32);
             }
-            if pending.len() == CHUNK_ROWS
-                || (!pending.is_empty() && last_report.elapsed() >= REPORT_INTERVAL)
-            {
+            if pending.len() == CHUNK_ROWS || (!pending.is_empty() && timer.is_due()) {
                 cancellation.check_cancelled()?;
                 let rows: Arc<[u32]> = std::mem::take(&mut pending).into();
                 report(rows.clone(), false);
                 matches.push(rows);
-                last_report = Instant::now();
+                timer.restart();
             }
         }
         cancellation.check_cancelled()?;
@@ -412,11 +433,11 @@ fn advance_to(sorted: &[u64], next: &mut usize, offset: u64) -> bool {
 
 /// Two ascending, disjoint row lists as one ascending sequence, each row
 /// paired with whether it came from `a`.
-fn merge_ascending<'a>(
-    a: impl Iterator<Item = u32> + 'a,
-    b: &'a [u32],
-) -> impl Iterator<Item = (u32, bool)> + 'a {
-    let (mut a, mut b) = (a.peekable(), b.iter().copied().peekable());
+pub(super) fn merge_ascending(
+    a: impl Iterator<Item = u32>,
+    b: impl Iterator<Item = u32>,
+) -> impl Iterator<Item = (u32, bool)> {
+    let (mut a, mut b) = (a.peekable(), b.peekable());
     std::iter::from_fn(move || match (a.peek(), b.peek()) {
         (Some(x), Some(y)) if y < x => b.next().map(|row| (row, false)),
         _ => a

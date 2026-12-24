@@ -87,9 +87,9 @@ pub use picker_prompt::{
     row_height as picker_row_height, selected_hint_pill,
 };
 pub use quick_search_bar::{
-    QUICK_SEARCH_CLOSE_TOOLTIP, QUICK_SEARCH_ICON, QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
+    MatchLabelSlot, QUICK_SEARCH_CLOSE_TOOLTIP, QUICK_SEARCH_ICON, QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
     QUICK_SEARCH_PREV_MATCH_TOOLTIP, QuickSearchBar, QuickSearchFeatures, QuickSearchState,
-    QuickSearchStatus, QuickSearchTier, SearchToggles, quick_search_row_height,
+    QuickSearchStatus, QuickSearchTier, QuickSearchToggle, SearchToggles, quick_search_row_height,
     quick_search_selected_bg, quick_search_tier_for_width, quick_search_toggle,
     quick_search_toggle_tooltip,
 };

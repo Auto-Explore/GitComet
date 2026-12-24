@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 mod authors;
 pub(in crate::repo) mod cache;
+mod changed_lines;
 mod commit_stats;
 mod decode;
 mod extend;
@@ -40,6 +41,7 @@ mod snapshot;
 mod topology;
 mod walk;
 
+pub(super) use changed_lines::blob_at;
 pub(super) use commit_stats::*;
 pub(super) use decode::*;
 pub(super) use extend::extend_history_index;
