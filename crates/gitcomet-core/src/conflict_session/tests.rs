@@ -1312,25 +1312,17 @@ fn stage_session_preserves_worktree_text_separately_from_marker_projection() {
 }
 
 #[test]
-fn stage_session_uses_marker_fallback_before_planning_large_unrelated_files() {
-    let make_side = |prefix: &str| {
-        (0..10_000)
-            .map(|index| format!("{prefix}-{index}\n"))
-            .collect::<String>()
-    };
-    let base = make_side("base");
-    let ours = make_side("ours");
-    let theirs = make_side("theirs");
+fn stage_session_uses_marker_fallback_past_the_plan_budget() {
     let current = "manual worktree result\n";
-
-    let session = ConflictSession::from_stage_inputs_with_current(
+    let mut session = ConflictSession::from_stage_inputs_with_current(
         PathBuf::from("large.txt"),
         FileConflictKind::BothModified,
-        ConflictPayload::Text(base.into()),
-        ConflictPayload::Text(ours.into()),
-        ConflictPayload::Text(theirs.into()),
+        ConflictPayload::Text("same\nbase\n".into()),
+        ConflictPayload::Text("same\nours\n".into()),
+        ConflictPayload::Text("same\ntheirs\n".into()),
         Some(ConflictPayload::Text(current.into())),
     );
+    session.rebuild_merge_plan_within(&MergeOptions::default(), BUDGET_OF_FIVE_LINES);
 
     assert_eq!(session.current_text(), Some(current));
     assert!(session.merge_plan.is_none());
@@ -2946,13 +2938,17 @@ fn plan_autosolve_with_a_short_marker_size_does_not_pass_markers_off_as_resolved
     );
 }
 
-/// Past the interactive plan budget (here: 3,000 lines with nothing shared)
-/// the session falls back to one coarse whole-file block.
+/// A budget the smallest three-way conflicts already exceed.
+const BUDGET_OF_FIVE_LINES: InteractiveMergePlanBudget =
+    InteractiveMergePlanBudget { max_total_lines: 5 };
+
+/// Past the interactive plan budget the session falls back to one coarse
+/// whole-file block.
 #[test]
 fn coarse_fallback_keeps_a_setext_underline_inside_its_side() {
-    let side = |prefix: &str| -> String { (0..1000).map(|n| format!("{prefix} {n}\n")).collect() };
-    let ours = format!("{}Heading\n=======\n", side("ours"));
-    let session = stage_session(&side("base"), &ours, &side("theirs"));
+    let ours = "ours\nHeading\n=======\n";
+    let mut session = stage_session("base\nmiddle\nend\n", ours, "theirs\nmiddle\nend\n");
+    session.rebuild_merge_plan_within(&MergeOptions::default(), BUDGET_OF_FIVE_LINES);
     assert!(session.merge_plan.is_none(), "expected the coarse fallback");
     assert_eq!(session.regions.len(), 1);
     assert_eq!(session.regions[0].ours.as_str(), ours);

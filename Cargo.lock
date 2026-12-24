@@ -2550,6 +2550,7 @@ dependencies = [
  "gitcomet-base",
  "gitcomet-core",
  "gitcomet-filesystem-native",
+ "gix-imara-diff",
  "gix-quote",
  "gix-validate",
  "jiff",

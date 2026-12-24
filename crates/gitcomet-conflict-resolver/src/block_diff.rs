@@ -64,12 +64,7 @@ pub fn should_use_large_conflict_block_preview(block: &ConflictBlock) -> bool {
 }
 
 /// Whether computing the three-way alignment is practical for these sides
-/// (aligned row space).
-///
-/// The alignment diff is O(size × dissimilarity): a whole-file conflict on a
-/// large file makes Myers effectively quadratic. Small files always align;
-/// large ones only when each side still shares a reasonable fraction of its
-/// lines with base.
+/// (aligned row space). Only files of millions of lines are too large.
 pub fn three_way_alignment_is_practical(base: &str, ours: &str, theirs: &str) -> bool {
     gitcomet_core::merge::interactive_merge_plan_is_practical(
         Some(base),
@@ -80,9 +75,7 @@ pub fn three_way_alignment_is_practical(base: &str, ours: &str, theirs: &str) ->
 }
 
 /// Whether computing the direct two-way alignment is practical (aligned
-/// row space, no-base fallback). Same rationale as
-/// [`three_way_alignment_is_practical`], with ours standing in for the base
-/// as the similarity anchor.
+/// row space, no-base fallback); see [`three_way_alignment_is_practical`].
 pub fn two_way_alignment_is_practical(ours: &str, theirs: &str) -> bool {
     gitcomet_core::merge::interactive_merge_plan_is_practical(
         None,

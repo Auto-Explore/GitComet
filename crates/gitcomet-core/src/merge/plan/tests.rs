@@ -30,9 +30,8 @@ fn block_fingerprint_preserves_existing_hash_values() {
 
 #[test]
 fn builds_plan_for_an_empty_side_against_a_large_base() {
-    // The preflight admits an empty side because it shares nothing to
-    // require. Planning must then stay linear: a trace-storing search at
-    // depth 30_000 would allocate over a gigabyte before the plan exists.
+    // Planning must stay linear here: a trace-storing search at depth 30_000
+    // would allocate over a gigabyte before the plan exists.
     let base: String = (0..30_000).map(|line| format!("line {line}\n")).collect();
     let mut local = base.clone();
     local.push_str("local tail\n");
@@ -417,27 +416,19 @@ fn contributor_alignment_cannot_discard_a_one_sided_edit() {
 }
 
 #[test]
-fn interactive_budget_rejects_large_unrelated_inputs_before_planning() {
-    let base = (0..10_000)
-        .map(|line| format!("base {line}\n"))
-        .collect::<String>();
-    let local = (0..10_000)
-        .map(|line| format!("local {line}\n"))
-        .collect::<String>();
-    let remote = (0..10_000)
-        .map(|line| format!("remote {line}\n"))
-        .collect::<String>();
-
-    assert!(
+fn interactive_budget_rejects_inputs_over_its_line_limit() {
+    let budget = InteractiveMergePlanBudget { max_total_lines: 6 };
+    let plan = |remote: &str| {
         try_build_interactive_merge_plan_with_optional_base(
-            Some(&base),
-            &local,
-            &remote,
+            Some("one\ntwo\n"),
+            "one\nlocal\n",
+            remote,
             &MergeOptions::default(),
-            InteractiveMergePlanBudget::default(),
+            budget,
         )
-        .is_none()
-    );
+    };
+    assert!(plan("one\nremote\n").is_some());
+    assert!(plan("one\nremote\nthree\n").is_none());
 }
 
 #[test]

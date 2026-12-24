@@ -14,7 +14,6 @@ fn-lines crates/gitcomet-conflict-resolver/src/projection.rs::from_segments 662 
 fn-lines crates/gitcomet-conflict-resolver/src/split_row_index.rs::build_page 173 -
 fn-lines crates/gitcomet-conflict-resolver/src/word_highlight.rs::compute_three_way_word_highlights 187 -
 fn-lines crates/gitcomet-core/src/conflict_session/subchunk.rs::merge_line_hunks 170 -
-fn-lines crates/gitcomet-core/src/file_diff/edits.rs::myers_edits 186 -
 fn-lines crates/gitcomet-core/src/filesystem/engine.rs::transfer_inner 210 -
 fn-lines crates/gitcomet-core/src/merge/plan.rs::trim_rows 214 -
 fn-lines crates/gitcomet-core/src/word_diff.rs::word_diff_ranges_with_bufs 203 -

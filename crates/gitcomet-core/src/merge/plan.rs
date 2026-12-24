@@ -4,10 +4,13 @@
 //! and their default selections from that list. Keeping the same separation
 //! here gives the GUI and headless renderer one source of truth.
 
+mod regions;
+
 use super::{DiffAlgorithm, MergeOptions};
-use crate::file_diff::{Edit, EditKind, histogram_edits, myers_edits, split_lines};
+use crate::file_diff::{Edit, EditKind, histogram_edits, myers_edits_within, split_lines};
+use gix_imara_diff::{Algorithm, Diff, InternedInput};
 use rustc_hash::FxHashMap;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -173,27 +176,20 @@ impl ManualAlignmentList {
     }
 }
 
-/// Conservative preflight limits for an interactive merge plan.
+/// Preflight limit for an interactive merge plan.
 ///
 /// The regular plan builders remain available to callers that explicitly
-/// accept their algorithmic cost. Resolver sessions use this budget before
-/// invoking Myers so opening a file cannot allocate an effectively quadratic
-/// trace for large, unrelated inputs.
+/// accept the cost of any input. Planning time and memory grow with the
+/// number of lines, so resolver sessions refuse only files too large to show.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InteractiveMergePlanBudget {
-    pub always_plan_total_lines: usize,
     pub max_total_lines: usize,
-    pub minimum_shared_line_numerator: usize,
-    pub minimum_shared_line_denominator: usize,
 }
 
 impl Default for InteractiveMergePlanBudget {
     fn default() -> Self {
         Self {
-            always_plan_total_lines: 2_000,
-            max_total_lines: 100_000,
-            minimum_shared_line_numerator: 1,
-            minimum_shared_line_denominator: 4,
+            max_total_lines: 6_000_000,
         }
     }
 }
@@ -205,52 +201,11 @@ pub fn interactive_merge_plan_is_practical(
     remote: &str,
     budget: InteractiveMergePlanBudget,
 ) -> bool {
-    let base_count = base.map_or(0, |text| text.lines().count());
-    let local_count = local.lines().count();
-    let remote_count = remote.lines().count();
-    let total = base_count
-        .saturating_add(local_count)
-        .saturating_add(remote_count);
-    if total > budget.max_total_lines {
-        return false;
-    }
-    if total <= budget.always_plan_total_lines {
-        return true;
-    }
-    if budget.minimum_shared_line_denominator == 0 {
-        return false;
-    }
-
-    let shared_enough = |shared: usize, side_count: usize| {
-        side_count == 0
-            || shared.saturating_mul(budget.minimum_shared_line_denominator)
-                >= side_count.saturating_mul(budget.minimum_shared_line_numerator)
-    };
-
-    if let Some(base) = base {
-        // `std`'s seeded `HashSet`, not `FxHashSet`: the keys are raw file
-        // lines an untrusted repository controls, and this is the guard that
-        // bounds pathological input -- it must not be what degrades on it.
-        let mut base_lines = HashSet::with_capacity(base_count);
-        base_lines.extend(base.lines());
-        let local_shared = local
-            .lines()
-            .filter(|line| base_lines.contains(line))
-            .count();
-        let remote_shared = remote
-            .lines()
-            .filter(|line| base_lines.contains(line))
-            .count();
-        shared_enough(local_shared, local_count) && shared_enough(remote_shared, remote_count)
-    } else {
-        let mut local_lines = HashSet::with_capacity(local_count);
-        local_lines.extend(local.lines());
-        let remote_shared = remote
-            .lines()
-            .filter(|line| local_lines.contains(line))
-            .count();
-        shared_enough(remote_shared, remote_count)
-    }
+    [base.unwrap_or_default(), local, remote]
+        .into_iter()
+        .map(line_count)
+        .sum::<usize>()
+        <= budget.max_total_lines
 }
 
 /// Build an interactive plan only when its preflight budget permits it.
@@ -412,6 +367,14 @@ impl AlignedRow {
             MergeSource::A => self.a,
             MergeSource::B => self.b,
             MergeSource::C => self.c,
+        }
+    }
+
+    fn line_mut(&mut self, source: MergeSource) -> &mut Option<usize> {
+        match source {
+            MergeSource::A => &mut self.a,
+            MergeSource::B => &mut self.b,
+            MergeSource::C => &mut self.c,
         }
     }
 }
@@ -978,16 +941,62 @@ fn pair_chunks(edits: &[Edit<'_>]) -> Vec<PairChunk> {
     chunks
 }
 
+/// How the lines of two inputs are matched inside one alignment.
+#[derive(Clone, Copy, Debug)]
+struct LineMatching {
+    algorithm: DiffAlgorithm,
+    /// Inputs that differ by more lines than this are matched by
+    /// [`histogram_chunks`], whose cost stays close to linear. The other
+    /// searches take time and memory that grow with the square of the edits.
+    max_edits: usize,
+    /// For the pairs A↔B, A↔C and B↔C, in this order.
+    ends: [EqualEnds; 3],
+}
+
+/// Which ends of a pair match line by line before anything is searched.
+///
+/// Whole files match both. A region inside larger files only matches an end
+/// that no other difference between the two files lies behind, because the
+/// lines there are the ones the whole files would match.
+#[derive(Clone, Copy, Debug)]
+struct EqualEnds {
+    start: bool,
+    end: bool,
+}
+
+impl LineMatching {
+    /// Up to about 32 MiB of search trace for one pair of inputs.
+    const MAX_EDITS: usize = 4_000;
+
+    fn new(algorithm: DiffAlgorithm) -> Self {
+        Self {
+            algorithm,
+            max_edits: Self::MAX_EDITS,
+            ends: [EqualEnds {
+                start: true,
+                end: true,
+            }; 3],
+        }
+    }
+}
+
 fn diff_chunks<'a>(
     left: &[&'a str],
     right: &[&'a str],
-    algorithm: DiffAlgorithm,
+    matching: LineMatching,
+    ends: EqualEnds,
 ) -> Vec<PairChunk> {
     // GNU diff peels byte-identical prefixes and suffixes before applying its
     // whitespace-insensitive equivalence classes. Preserve that detail: it
     // makes an exact repeated line win over an earlier whitespace-equivalent
     // candidate (one of KDiff3's upstream alignment regressions).
-    let (prefix, suffix) = crate::text_utils::common_affix_len(left, right);
+    let (mut prefix, mut suffix) = crate::text_utils::common_affix_len(left, right);
+    if !ends.start {
+        prefix = 0;
+    }
+    if !ends.end {
+        suffix = 0;
+    }
     let left_mid = &left[prefix..left.len() - suffix];
     let right_mid = &right[prefix..right.len() - suffix];
 
@@ -1003,9 +1012,13 @@ fn diff_chunks<'a>(
         .collect();
     let left_normalized: Vec<&str> = left_normalized.iter().map(String::as_str).collect();
     let right_normalized: Vec<&str> = right_normalized.iter().map(String::as_str).collect();
-    let edits = match algorithm {
-        DiffAlgorithm::Myers => myers_edits(&left_normalized, &right_normalized),
-        DiffAlgorithm::Histogram => histogram_edits(&left_normalized, &right_normalized),
+    let edits = match matching.algorithm {
+        DiffAlgorithm::Myers => {
+            myers_edits_within(&left_normalized, &right_normalized, matching.max_edits)
+        }
+        DiffAlgorithm::Histogram => (left_normalized.len() + right_normalized.len()
+            <= matching.max_edits)
+            .then(|| histogram_edits(&left_normalized, &right_normalized)),
     };
     let mut chunks = Vec::new();
     if prefix > 0 {
@@ -1014,10 +1027,41 @@ fn diff_chunks<'a>(
             ..PairChunk::default()
         });
     }
-    chunks.extend(pair_chunks(&edits));
+    chunks.extend(match edits {
+        Some(edits) => pair_chunks(&edits),
+        None => histogram_chunks(&left_normalized, &right_normalized),
+    });
     if suffix > 0 {
         chunks.push(PairChunk {
             equal: suffix,
+            ..PairChunk::default()
+        });
+    }
+    chunks
+}
+
+/// Match lines whose edit script is too long for a traced search.
+fn histogram_chunks(left: &[&str], right: &[&str]) -> Vec<PairChunk> {
+    let mut input = InternedInput::default();
+    input.reserve(left.len() as u32, right.len() as u32);
+    input.update_before(left.iter().copied());
+    input.update_after(right.iter().copied());
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_no_heuristic(&input);
+
+    let mut chunks = Vec::new();
+    let mut line = 0usize;
+    for hunk in diff.hunks() {
+        chunks.push(PairChunk {
+            equal: hunk.before.start as usize - line,
+            left: hunk.before.len(),
+            right: hunk.after.len(),
+        });
+        line = hunk.before.end as usize;
+    }
+    if line < left.len() {
+        chunks.push(PairChunk {
+            equal: left.len() - line,
             ..PairChunk::default()
         });
     }
@@ -1089,11 +1133,12 @@ fn push_segment(
 fn diff_chunks_segmented<'a>(
     left: &[&'a str],
     right: &[&'a str],
-    algorithm: DiffAlgorithm,
+    matching: LineMatching,
+    ends: EqualEnds,
     segments: &[(Range<usize>, Range<usize>)],
 ) -> Vec<PairChunk> {
     if segments.is_empty() {
-        return diff_chunks(left, right, algorithm);
+        return diff_chunks(left, right, matching, ends);
     }
     segments
         .iter()
@@ -1101,7 +1146,8 @@ fn diff_chunks_segmented<'a>(
             diff_chunks(
                 &left[left_range.clone()],
                 &right[right_range.clone()],
-                algorithm,
+                matching,
+                ends,
             )
         })
         .collect()
@@ -1224,15 +1270,28 @@ impl RowList {
         None
     }
 
+    /// Whether `left` is ahead of `right`.
+    ///
+    /// Walks on from both at once, so the cost is the distance between them
+    /// and not the distance to the end of the list.
     fn comes_before(&self, left: usize, right: usize) -> bool {
-        let mut cursor = Some(left);
-        while let Some(id) = cursor {
-            if id == right {
-                return true;
+        let mut from_left = left;
+        let mut from_right = right;
+        while from_left != right {
+            let Some(next) = self.next(from_left) else {
+                return false;
+            };
+            from_left = next;
+            if from_left == right {
+                break;
             }
-            cursor = self.next(id);
+            match self.next(from_right) {
+                Some(next) if next == left => return false,
+                Some(next) => from_right = next,
+                None => return true,
+            }
         }
-        false
+        true
     }
 
     fn ids_between(&self, start: usize, end: usize) -> Vec<usize> {
@@ -1353,15 +1412,77 @@ fn integrate_ac(rows: &mut RowList, chunks: &[PairChunk]) {
     }
 }
 
+/// Move the line `source` has on row `from` up to the earlier row `to`.
+///
+/// Lines of `source` between the two rows go to new rows above `to`, so they
+/// stay ahead of the moved line, and base lines matched among them go along.
+/// Returns how many rows lie between.
+fn pull_line_up(
+    rows: &mut RowList,
+    source: MergeSource,
+    from: usize,
+    to: usize,
+    changed_rows: &mut Vec<usize>,
+) -> usize {
+    let equal_a = |rows: &RowList, id: usize| {
+        let row = &rows.nodes[id].row;
+        match source {
+            MergeSource::B => row.whitespace_equal_ab,
+            _ => row.whitespace_equal_ac,
+        }
+    };
+    let between = rows.ids_between(to, from);
+    let walked = between.len();
+    if between
+        .iter()
+        .any(|id| rows.nodes[*id].row.line(source).is_some())
+    {
+        let last_equal_a = between.iter().rev().copied().find(|id| equal_a(rows, *id));
+        let mut before_or_on_equal_a = last_equal_a.is_some();
+        for id in between {
+            let row = &mut rows.nodes[id].row;
+            if row.line(source).is_some() || (before_or_on_equal_a && row.a.is_some()) {
+                let mut moved = AlignedRow::default();
+                if before_or_on_equal_a {
+                    moved.a = row.a.take();
+                }
+                *moved.line_mut(source) = row.line_mut(source).take();
+                let inserted = rows.insert_before(Some(to), moved);
+                changed_rows.extend([id, inserted]);
+            }
+            if Some(id) == last_equal_a {
+                before_or_on_equal_a = false;
+            }
+        }
+    }
+    let line = rows.nodes[from].row.line_mut(source).take();
+    *rows.nodes[to].row.line_mut(source) = line;
+    changed_rows.extend([from, to]);
+    walked
+}
+
+/// Rows [`integrate_bc`] may walk between matched lines before it gives up.
+///
+/// The walks are short unless the contributors hold the same lines in very
+/// different places, where their total grows with the square of the input.
+const MAX_CONTRIBUTOR_WALK: usize = 20_000_000;
+
+/// Bring equal local and remote lines onto one row.
+///
+/// Returns whether the pass finished; the rows are unusable when it did not.
 fn integrate_bc(
     rows: &mut RowList,
     chunks: &[PairChunk],
     a_lines: &[&str],
     b_lines: &[&str],
     c_lines: &[&str],
-) {
+) -> bool {
     let mut cursor_b = rows.first;
     let mut cursor_c = rows.first;
+    // The first row that can hold line `b`: never behind `cursor_b`, and ahead
+    // of it once unmatched lines were placed at the cursor.
+    let mut search_b = rows.first;
+    let mut walked = 0usize;
     let mut b = 0usize;
     let mut c = 0usize;
 
@@ -1370,7 +1491,7 @@ fn integrate_bc(
         while chunk.equal > 0 {
             let mut changed_rows = Vec::new();
             let row_b = rows
-                .find_from(cursor_b, MergeSource::B, b)
+                .find_from(search_b, MergeSource::B, b)
                 .expect("B line from B↔C diff must exist");
             let row_c = rows
                 .find_from(cursor_c, MergeSource::C, c)
@@ -1380,74 +1501,10 @@ fn integrate_bc(
                 // Already aligned.
             } else if rows.comes_before(row_c, row_b) && !rows.nodes[row_b].row.whitespace_equal_ab
             {
-                let between = rows.ids_between(row_c, row_b);
-                if between.iter().any(|id| rows.nodes[*id].row.b.is_some()) {
-                    let last_equal_a = between
-                        .iter()
-                        .rev()
-                        .copied()
-                        .find(|id| rows.nodes[*id].row.whitespace_equal_ab);
-                    let mut before_or_on_equal_a = last_equal_a.is_some();
-                    for id in between {
-                        let should_move = rows.nodes[id].row.b.is_some()
-                            || (before_or_on_equal_a && rows.nodes[id].row.a.is_some());
-                        if should_move {
-                            let a = if before_or_on_equal_a {
-                                rows.nodes[id].row.a.take()
-                            } else {
-                                None
-                            };
-                            let moved = AlignedRow {
-                                a,
-                                b: rows.nodes[id].row.b.take(),
-                                ..AlignedRow::default()
-                            };
-                            let inserted = rows.insert_before(Some(row_c), moved);
-                            changed_rows.extend([id, inserted]);
-                        }
-                        if Some(id) == last_equal_a {
-                            before_or_on_equal_a = false;
-                        }
-                    }
-                }
-                rows.nodes[row_b].row.b = None;
-                rows.nodes[row_c].row.b = Some(b);
-                changed_rows.extend([row_b, row_c]);
+                walked += pull_line_up(rows, MergeSource::B, row_b, row_c, &mut changed_rows);
             } else if rows.comes_before(row_b, row_c) && !rows.nodes[row_c].row.whitespace_equal_ac
             {
-                let between = rows.ids_between(row_b, row_c);
-                if between.iter().any(|id| rows.nodes[*id].row.c.is_some()) {
-                    let last_equal_a = between
-                        .iter()
-                        .rev()
-                        .copied()
-                        .find(|id| rows.nodes[*id].row.whitespace_equal_ac);
-                    let mut before_or_on_equal_a = last_equal_a.is_some();
-                    for id in between {
-                        let should_move = rows.nodes[id].row.c.is_some()
-                            || (before_or_on_equal_a && rows.nodes[id].row.a.is_some());
-                        if should_move {
-                            let a = if before_or_on_equal_a {
-                                rows.nodes[id].row.a.take()
-                            } else {
-                                None
-                            };
-                            let moved = AlignedRow {
-                                a,
-                                c: rows.nodes[id].row.c.take(),
-                                ..AlignedRow::default()
-                            };
-                            let inserted = rows.insert_before(Some(row_b), moved);
-                            changed_rows.extend([id, inserted]);
-                        }
-                        if Some(id) == last_equal_a {
-                            before_or_on_equal_a = false;
-                        }
-                    }
-                }
-                rows.nodes[row_c].row.c = None;
-                rows.nodes[row_b].row.c = Some(c);
-                changed_rows.extend([row_c, row_b]);
+                walked += pull_line_up(rows, MergeSource::C, row_c, row_b, &mut changed_rows);
             }
 
             // Only moved rows lose or gain cells. Recomputing the entire list
@@ -1458,17 +1515,22 @@ fn integrate_bc(
             for id in changed_rows {
                 recompute_row_metadata(&mut rows.nodes[id].row, a_lines, b_lines, c_lines);
             }
+            if walked > MAX_CONTRIBUTOR_WALK {
+                return false;
+            }
             chunk.equal -= 1;
             b += 1;
             c += 1;
             cursor_b = rows.next(row_b);
+            search_b = cursor_b;
             cursor_c = rows.next(row_c);
         }
 
         while chunk.left > 0 {
             let found = rows
-                .find_from(cursor_b, MergeSource::B, b)
+                .find_from(search_b, MergeSource::B, b)
                 .expect("B diff line must exist");
+            search_b = rows.next(found);
             if Some(found) != cursor_b && !rows.nodes[found].row.whitespace_equal_ab {
                 rows.nodes[found].row.b = None;
                 rows.insert_before(
@@ -1491,6 +1553,7 @@ fn integrate_bc(
         }
         c += chunk.right;
     }
+    true
 }
 
 pub(crate) fn normalized_without_whitespace(text: &str) -> String {
@@ -2192,63 +2255,22 @@ pub fn build_merge_plan_with_alignments(
     let a_lines = split_lines(a_text);
     let b_lines = split_lines(b_text);
     let c_lines = split_lines(c_text);
-
-    let entries = alignments.as_slice();
-    let barriers = AlignmentBarriers::new(entries, three_way);
-    let segments = |left: MergeSource, left_len: usize, right: MergeSource, right_len: usize| {
-        alignment_segments(entries, three_way, left, left_len, right, right_len)
+    let lines = SourceLines {
+        a: &a_lines,
+        b: &b_lines,
+        c: &c_lines,
+        three_way,
     };
-
-    let mut list = build_ab(&diff_chunks_segmented(
-        &a_lines,
-        &b_lines,
-        options.diff_algorithm,
-        &segments(MergeSource::A, a_lines.len(), MergeSource::B, b_lines.len()),
-    ));
-    recompute_rows_in_list(&mut list, &a_lines, &b_lines, &c_lines);
-
-    let rows = if three_way {
-        integrate_ac(
-            &mut list,
-            &diff_chunks_segmented(
-                &a_lines,
-                &c_lines,
-                options.diff_algorithm,
-                &segments(MergeSource::A, a_lines.len(), MergeSource::C, c_lines.len()),
-            ),
-        );
-        recompute_rows_in_list(&mut list, &a_lines, &b_lines, &c_lines);
-        let first_trim = trim_rows(list.into_rows(), &a_lines, &b_lines, &c_lines, &barriers);
-        let mut list = RowList::from_rows(first_trim);
-        recompute_rows_in_list(&mut list, &a_lines, &b_lines, &c_lines);
-        if options.align_contributors && a_text != b_text && a_text != c_text && b_text != c_text {
-            let baseline = list.clone().into_rows();
-            let chunks = diff_chunks_segmented(
-                &b_lines,
-                &c_lines,
-                options.diff_algorithm,
-                &segments(MergeSource::B, b_lines.len(), MergeSource::C, c_lines.len()),
-            );
-            integrate_bc(&mut list, &chunks, &a_lines, &b_lines, &c_lines);
-            recompute_rows_in_list(&mut list, &a_lines, &b_lines, &c_lines);
-            let candidate = trim_rows(list.into_rows(), &a_lines, &b_lines, &c_lines, &barriers);
-            if contributor_alignment_preserves_base_anchors(
-                &baseline,
-                &candidate,
-                a_lines.len(),
-                b_lines.len(),
-                c_lines.len(),
-            ) && alignment_preserves_manual_pins(&candidate, entries, three_way)
-            {
-                candidate
-            } else {
-                baseline
-            }
-        } else {
-            list.into_rows()
-        }
+    let entries = alignments.as_slice();
+    let rows = if regions::is_large(lines) {
+        regions::align_rows(lines, options, entries)
     } else {
-        list.into_rows()
+        align_rows(
+            lines,
+            LineMatching::new(options.diff_algorithm),
+            entries,
+            options.align_contributors && a_text != b_text && a_text != c_text && b_text != c_text,
+        )
     };
 
     let blocks = build_blocks(&rows, three_way, &a_lines, &b_lines, &c_lines);
@@ -2269,6 +2291,91 @@ pub fn build_merge_plan_with_alignments(
             [base.unwrap_or_default(), local, remote],
             crate::text_utils::LineEndingDetectionMode::DominantCrlfVsLf,
         ),
+    }
+}
+
+/// The lines of every input, in the plan's A/B/C space.
+#[derive(Clone, Copy)]
+struct SourceLines<'lines, 'text> {
+    a: &'lines [&'text str],
+    b: &'lines [&'text str],
+    c: &'lines [&'text str],
+    three_way: bool,
+}
+
+/// Align whole inputs, or one changed region of large ones.
+fn align_rows(
+    lines: SourceLines<'_, '_>,
+    matching: LineMatching,
+    entries: &[ManualAlignment],
+    align_contributors: bool,
+) -> Vec<AlignedRow> {
+    let SourceLines {
+        a: a_lines,
+        b: b_lines,
+        c: c_lines,
+        three_way,
+    } = lines;
+    let barriers = AlignmentBarriers::new(entries, three_way);
+    let segments = |left: MergeSource, left_len: usize, right: MergeSource, right_len: usize| {
+        alignment_segments(entries, three_way, left, left_len, right, right_len)
+    };
+    let [ab_ends, ac_ends, bc_ends] = matching.ends;
+
+    let mut list = build_ab(&diff_chunks_segmented(
+        a_lines,
+        b_lines,
+        matching,
+        ab_ends,
+        &segments(MergeSource::A, a_lines.len(), MergeSource::B, b_lines.len()),
+    ));
+    recompute_rows_in_list(&mut list, a_lines, b_lines, c_lines);
+    if !three_way {
+        return list.into_rows();
+    }
+
+    integrate_ac(
+        &mut list,
+        &diff_chunks_segmented(
+            a_lines,
+            c_lines,
+            matching,
+            ac_ends,
+            &segments(MergeSource::A, a_lines.len(), MergeSource::C, c_lines.len()),
+        ),
+    );
+    recompute_rows_in_list(&mut list, a_lines, b_lines, c_lines);
+    let first_trim = trim_rows(list.into_rows(), a_lines, b_lines, c_lines, &barriers);
+    let mut list = RowList::from_rows(first_trim);
+    recompute_rows_in_list(&mut list, a_lines, b_lines, c_lines);
+    if !align_contributors {
+        return list.into_rows();
+    }
+
+    let baseline = list.clone().into_rows();
+    let chunks = diff_chunks_segmented(
+        b_lines,
+        c_lines,
+        matching,
+        bc_ends,
+        &segments(MergeSource::B, b_lines.len(), MergeSource::C, c_lines.len()),
+    );
+    if !integrate_bc(&mut list, &chunks, a_lines, b_lines, c_lines) {
+        return baseline;
+    }
+    recompute_rows_in_list(&mut list, a_lines, b_lines, c_lines);
+    let candidate = trim_rows(list.into_rows(), a_lines, b_lines, c_lines, &barriers);
+    if contributor_alignment_preserves_base_anchors(
+        &baseline,
+        &candidate,
+        a_lines.len(),
+        b_lines.len(),
+        c_lines.len(),
+    ) && alignment_preserves_manual_pins(&candidate, entries, three_way)
+    {
+        candidate
+    } else {
+        baseline
     }
 }
 

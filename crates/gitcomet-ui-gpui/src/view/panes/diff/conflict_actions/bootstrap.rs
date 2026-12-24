@@ -350,10 +350,8 @@ pub(super) fn bootstrap_marker_layout(
     // a base version (e.g. both-added conflicts) align ours↔theirs
     // directly with empty base ranges, so the two-way view gets the same
     // whole-file row space. Fall back to the identity map when side texts
-    // are unavailable (CurrentOnly load) or when the alignment diff would
-    // be impractical (large files whose sides no longer share most of
-    // their lines — whole-file conflicts make Myers effectively
-    // quadratic).
+    // are unavailable (CurrentOnly load) or when the files are too large to
+    // plan.
     let three_way_aligned = if let Some(plan) =
         session.and_then(|session| session.merge_plan.as_ref())
     {
@@ -652,6 +650,8 @@ pub(super) fn bootstrap_split_rows(
 }
 
 /// Three-way and two-way word highlights over the aligned row space.
+///
+/// A large file goes without: a pass over all its rows would hold up opening it.
 pub(super) fn bootstrap_word_highlights(
     three_way_aligned: &conflict_resolver::ThreeWayAlignedMap,
     base_text: &str,
@@ -672,7 +672,10 @@ pub(super) fn bootstrap_word_highlights(
     // had to skip). Identity maps (no side texts / impractical alignment)
     // and both-added conflicts (two-way highlight path) stay empty.
     let three_way_word_highlights_started = Instant::now();
-    let three_way_word_highlights = if !three_way_aligned.is_identity() && !base_text.is_empty() {
+    let has_row_pairs = !three_way_aligned.is_identity()
+        && three_way_aligned.aligned_len()
+            <= conflict_resolver::LARGE_CONFLICT_BLOCK_DIFF_MAX_LINES;
+    let three_way_word_highlights = if has_row_pairs && !base_text.is_empty() {
         let (wh_base, wh_ours, wh_theirs) =
             conflict_resolver::compute_aligned_three_way_word_highlights(
                 three_way_aligned,
@@ -706,9 +709,7 @@ pub(super) fn bootstrap_word_highlights(
     // per-render/per-column inline word diff. Independent of base, so this
     // runs even for both-added conflicts where the three-way pass stays empty.
     let two_way_word_highlights_started = Instant::now();
-    let two_way_aligned_word_highlights = if three_way_aligned.is_identity() {
-        FxHashMap::default()
-    } else {
+    let two_way_aligned_word_highlights = if has_row_pairs {
         conflict_resolver::compute_aligned_two_way_word_highlights(
             three_way_aligned,
             ours_text,
@@ -716,6 +717,8 @@ pub(super) fn bootstrap_word_highlights(
             theirs_text,
             three_way_line_starts.theirs.starts(theirs_text),
         )
+    } else {
+        FxHashMap::default()
     };
     mergetool_trace::record_with(|| {
         trace_ctx

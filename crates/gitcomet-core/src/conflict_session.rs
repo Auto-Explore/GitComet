@@ -871,6 +871,14 @@ impl ConflictSession {
     /// need to keep the user's decisions pair this with
     /// [`restore_plan_decisions_from`](Self::restore_plan_decisions_from).
     fn rebuild_merge_plan(&mut self, options: &MergeOptions) {
+        self.rebuild_merge_plan_within(options, InteractiveMergePlanBudget::default());
+    }
+
+    fn rebuild_merge_plan_within(
+        &mut self,
+        options: &MergeOptions,
+        budget: InteractiveMergePlanBudget,
+    ) {
         if self.strategy != ConflictResolverStrategy::FullTextResolver {
             return;
         }
@@ -895,7 +903,7 @@ impl ConflictSession {
             ours_text,
             theirs_text,
             options,
-            InteractiveMergePlanBudget::default(),
+            budget,
             &session.manual_alignments,
         );
         session.merge_plan = None;
