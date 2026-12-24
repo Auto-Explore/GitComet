@@ -102,6 +102,18 @@ fn builds_pure_components_without_panics() {
     }
 }
 
+/// CI runs this one by name under every Linux display profile
+/// (`scripts/ci/run.py display`), where opening the window is the check.
+#[gpui::test]
+fn smoke_view_renders_without_panicking(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.open_window(Default::default(), |window, cx| {
+            cx.new(|cx| SmokeView::new(window, cx))
+        })
+        .unwrap();
+    });
+}
+
 #[gpui::test]
 fn tab_selection_border_keeps_content_inset_stable(cx: &mut gpui::TestAppContext) {
     let (_view, cx) = cx.add_window_view(SmokeView::new);
