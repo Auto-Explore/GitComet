@@ -21,7 +21,7 @@ const SEEDS: [u32; 2] = [0x293a_e76f, 0x7e64_6e2c];
 /// The layers of a commit-graph, oldest first. A commit's place is its position
 /// counted over all of them, which is how a commit names its parents.
 #[derive(Default)]
-pub(super) struct CommitGraph {
+pub(in crate::repo) struct CommitGraph {
     layers: Vec<Layer>,
 }
 
@@ -67,7 +67,7 @@ impl PathKey {
 
 /// The versions of filters that `commitGraph.changedPathsVersion` lets Git read,
 /// of which -1 is any.
-fn filter_versions(repo: &gix::Repository) -> &'static [u32] {
+pub(in crate::repo) fn filter_versions(repo: &gix::Repository) -> &'static [u32] {
     let config = repo.config_snapshot();
     match config.integer("commitGraph.changedPathsVersion") {
         Some(-1) => &[1, 2],
@@ -81,7 +81,7 @@ fn filter_versions(repo: &gix::Repository) -> &'static [u32] {
 
 impl CommitGraph {
     /// The commit-graph of `repo`, or an empty one if there is none to read.
-    pub(super) fn of(repo: &gix::Repository) -> Self {
+    pub(in crate::repo) fn of(repo: &gix::Repository) -> Self {
         let objects = repo.objects.store_ref().path();
         match repo.config_snapshot().boolean("core.commitGraph") {
             Some(false) => Self::default(),
@@ -125,6 +125,11 @@ impl CommitGraph {
             });
         }
         Some(graph)
+    }
+
+    /// Whether it has commits without a filter to read.
+    pub(in crate::repo) fn lacks_filters(&self) -> bool {
+        self.layers.iter().any(|layer| layer.filters.is_none())
     }
 
     pub(super) fn len(&self) -> u32 {
